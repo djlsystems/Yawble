@@ -37,7 +37,7 @@ public static class TranscriptSteps
         if (text.Length < 2 || text[0] != '{') return [];
         // Cheap: most bytes of a transcript are tool results (the user events), which say nothing the Monitor draws.
         if (!text.Contains("\"assistant\"", StringComparison.Ordinal) && !text.Contains("\"init\"", StringComparison.Ordinal)
-            && !text.Contains("\"item.", StringComparison.Ordinal)) return [];
+            && !text.Contains("\"item.", StringComparison.Ordinal) && !text.Contains("\"step_update\"", StringComparison.Ordinal)) return [];
         JsonDocument doc;
         try { doc = JsonDocument.Parse(line); }
         catch (JsonException) { return []; }
@@ -78,9 +78,63 @@ public static class TranscriptSteps
             }
             if (type == "item.completed" && root.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object)
                 return CodexItem(item, context);
+            // Antigravity's stream-json: {"event":"init","init":{"cwd"}}, then {"event":"step_update","step_update":{...}}.
+            switch (Str(root, "event"))
+            {
+                case "init" when root.TryGetProperty("init", out var init) && init.ValueKind == JsonValueKind.Object:
+                    if (Str(init, "cwd") is { } agyCwd) context.Cwd = agyCwd;
+                    return [];
+                case "step_update" when root.TryGetProperty("step_update", out var step) && step.ValueKind == JsonValueKind.Object:
+                    return AgyStep(step, context);
+            }
             return [];
         }
     }
+
+    /// <summary>
+    /// An Antigravity step as its steps, once it is done (a step is reported as it starts and as it ends): a tool by its
+    /// name and parameters (PascalCase: TargetFile, AbsolutePath, CommandLine...), a response as "say".
+    /// </summary>
+    private static IReadOnlyList<ParsedStep> AgyStep(JsonElement step, TranscriptContext context)
+    {
+        if (Str(step, "state") != "DONE") return [];
+        switch (Str(step, "step_type"))
+        {
+            case "agent_response":
+                return [new ParsedStep("say", "", null)];
+            case "tool":
+                var name = Str(step, "tool_name") ?? "";
+                var p = step.TryGetProperty("tool_info", out var info) && info.ValueKind == JsonValueKind.Object
+                    && info.TryGetProperty("parameters", out var ps) && ps.ValueKind == JsonValueKind.Object ? ps : default;
+                string? In(params string[] keys)
+                {
+                    if (p.ValueKind != JsonValueKind.Object) return null;
+                    foreach (var prop in p.EnumerateObject())
+                        if (keys.Any(k => prop.Name.Equals(k, StringComparison.OrdinalIgnoreCase)) && prop.Value.ValueKind == JsonValueKind.String) return prop.Value.GetString();
+                    return null;
+                }
+                string? File() => In("TargetFile", "AbsolutePath", "Path", "File", "FilePath") is { } f ? Relative(f, context) : null;
+                return name switch
+                {
+                    "view_file" or "read_file" or "read_resource" => [new ParsedStep("read", name, File())],
+                    "write_to_file" => [new ParsedStep("create", name, File())],
+                    "replace_file_content" or "multi_replace_file_content" or "sed_file" or "notebook_edit" => [new ParsedStep("edit", name, File())],
+                    "run_command" => [new ParsedStep("run", name, Clip(FirstLine(In("CommandLine", "Command"))))],
+                    "grep_search" or "find_by_name" => [new ParsedStep("search", name, Clip(In("Query", "Pattern", "SearchPath")))],
+                    "list_dir" => [new ParsedStep("search", name, File() ?? Clip(In("DirectoryPath")))],
+                    "search_web" or "read_url_content" or "open_browser_url" => [new ParsedStep("web", name, Clip(In("Url", "Query")))],
+                    "invoke_subagent" or "browser_subagent" => [new ParsedStep("agent", name, null)],
+                    "manage_task" => [new ParsedStep("plan", name, null)],
+                    "call_mcp_tool" => [AgyMcp(In("ServerName", "Server") ?? "", In("ToolName", "Tool") ?? "")],
+                    _ => [new ParsedStep("tool", name, null)],
+                };
+            default:
+                return [];
+        }
+    }
+
+    private static ParsedStep AgyMcp(string server, string tool) =>
+        server.Contains("bus", StringComparison.OrdinalIgnoreCase) ? new ParsedStep("bus", tool, null) : new ParsedStep("tool", $"{server}/{tool}", null);
 
     /// <summary>A Claude Code tool call as a step.</summary>
     internal static ParsedStep ClaudeTool(string name, JsonElement input, TranscriptContext context)

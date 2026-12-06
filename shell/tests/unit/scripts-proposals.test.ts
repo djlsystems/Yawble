@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ScriptProposals, { type ScriptProposal } from '../../src/renderer/src/scripts/ScriptProposals.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { CoreEvent, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // The Managers' proposals of scripts on the Scripts page: what each says, the three answers, and that the list follows
 // the core's "proposals changed" event. A fake core only.

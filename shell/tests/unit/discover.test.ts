@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import DiscoverChecklist from '../../src/renderer/src/components/DiscoverChecklist.vue';
-import type { DiscoverChecklistData, DiscoverNode, YawbleApi } from '../../src/shared/api';
+import type { DiscoverChecklistData, DiscoverNode } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];

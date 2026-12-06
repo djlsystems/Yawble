@@ -38,6 +38,7 @@ public class PushAccessTests
     [InlineData("terminal.output")]
     [InlineData("terminal.state")]
     [InlineData("link.state")]
+    [InlineData("link.devicesChanged")]
     [InlineData("connections.changed")]
     [InlineData("tools.installProgress")]
     [InlineData("companion.changed")]
@@ -75,11 +76,12 @@ public class PushAccessTests
     [InlineData("scripts.debugPaused")]
     [InlineData("scripts.debugResumed")]
     [InlineData("scripts.breakpointsChanged")]
+    [InlineData("scripts.explainChanged")]
     public void TheRefreshAndStateEventsAReadOnlyViewMayRead_AreRead(string name) => Assert.Equal(RemoteAccess.Read, PushAccess.Of(name));
 
     [Fact]
-    public void TheReadEvents_AreExactlyTheTwentyListed() =>
-        Assert.Equal(20, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
+    public void TheReadEvents_AreExactlyTheTwentyOneListed() =>
+        Assert.Equal(21, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
 
     [Fact]
     public void APushGoesUpMarkedAsAnEvent_WithItsLeastAccess()
@@ -119,6 +121,28 @@ public class PushAccessTests
         Assert.Null(CloudLink.PushMessage(Code(cloud: false)));
         Assert.Null(CloudLink.PushMessage(Code(cloud: true), showCode: false));
         Assert.Equal("read", CloudLink.PushMessage(Code(cloud: true))!["access"]!.GetValue<string>());
+    }
+
+    /// <summary>
+    /// The enrolled devices and the waiting enrol requests are full, and never go up: no cloud viewer, read or full, gets
+    /// them, whatever the switches. Beside it, the link's own state does go up, to full viewers only.
+    /// </summary>
+    [Fact]
+    public void TheDeviceList_IsFullAndStaysOnTheComputer_WhileTheLinkStateGoesUpAsFull()
+    {
+        Assert.Equal(RemoteAccess.Full, PushAccess.Levels[DeviceKeys.ChangedEvent]);
+        JsonObject Devices() => new()
+        {
+            ["event"] = DeviceKeys.ChangedEvent,
+            ["data"] = new JsonObject { ["devices"] = new JsonArray(new JsonObject { ["fingerprint"] = "A1B2-C3D4-E5F6-0718" }), ["pending"] = new JsonArray() },
+        };
+        Assert.Null(CloudLink.PushMessage(Devices()));
+        Assert.Null(CloudLink.PushMessage(Devices(), showCode: true, agentTerminals: true));
+        Assert.False(CloudLink.Forwards(DeviceKeys.ChangedEvent, agentTerminals: true));
+
+        var state = CloudLink.PushMessage(new JsonObject { ["event"] = CloudLink.StateEvent, ["data"] = new JsonObject() })!;
+        Assert.Equal("event", state["type"]!.GetValue<string>());
+        Assert.Equal(RemoteAccess.Full, state[PushAccess.Field]!.GetValue<string>());
     }
 
     /// <summary>A push marked read carries only what a Visitor may call for: no terminal event is a read.</summary>

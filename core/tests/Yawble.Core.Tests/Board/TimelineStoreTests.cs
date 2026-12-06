@@ -302,6 +302,42 @@ public class TimelineStoreTests
         Assert.Equal(2, r.Lines.Count(l => l.Marker == TimeMarkers.Handback));
     }
 
+    [Fact]
+    public void VerdictLinesForOtherCards_RebuildToTheSameTimeline()
+    {
+        var (db, store, p, _) = Rig(At("10:00"));
+        using var __ = db;
+        var testers = new HashSet<string>(["TesterKofi"], StringComparer.OrdinalIgnoreCase);
+        p.TestersOf = _ => testers;
+        var dev = store.AddCard("web", null, null, "Fix it", "", "queued", Lanes.Todo, 70, TimelineCalculator.Iso(At("10:00")));
+        var verify = store.AddCard("web", null, null, "Verify it", "", "queued", Lanes.Todo, 70, TimelineCalculator.Iso(At("10:00")));
+        foreach (var c in new[] { dev, verify }) store.AddTrail(c.Id, "Manager", "planned", c.Title, TimelineCalculator.Iso(At("10:00")));
+        p.Apply(Tell("DeveloperAda", "fix it", 70, At("10:01"), extra: new { card = dev.Id }));
+        p.Apply(M(MessageTypes.Progress, new { status = "fixing" }, "web/DeveloperAda", 70, At("10:05")));
+        p.Apply(Tell("TesterKofi", "verify it", 70, At("10:10"), extra: new { card = verify.Id }));
+        p.Apply(M(MessageTypes.Progress, new { status = "testing" }, "web/TesterKofi", 70, At("10:15")));
+        // A mis-addressed FAIL on the verify card's run: the developer's card gets the verdict, the verify card is held out of Done.
+        p.Apply(M(MessageTypes.Handback, new { delivered = $"FAIL: card {dev.Id} the list is empty" }, "web/TesterKofi", 70, At("10:30")));
+        p.Apply(Tell("TesterKofi", "verify it again", 70, At("10:40"), extra: new { card = verify.Id }));
+        p.Apply(M(MessageTypes.Handback, new { delivered = $"FAIL: card {dev.Id} still empty\nPASS: card {verify.Id} steps ran" }, "web/TesterKofi", 70, At("11:00")));
+        Assert.Contains(store.Trail(dev.Id), t => t.Kind == TesterRule.VerdictKind);
+        Assert.Contains(store.Trail(verify.Id), t => t.Kind == "comment" && t.Text.StartsWith("Not Done yet"));
+        // The PASS line is read on the verify card: its 11:00 hand-back gets no "No verdict" note and puts it in Done.
+        var at11 = TimelineCalculator.Iso(At("11:00"));
+        Assert.DoesNotContain(store.Trail(verify.Id), t => t.At == at11 && t.Text.StartsWith(TesterRule.NoVerdictPrefix));
+        Assert.Equal(Lanes.Done, store.Card(verify.Id)!.Lane);
+
+        foreach (var id in new[] { dev.Id, verify.Id })
+        {
+            var live = TimeOf(store, id, At("12:00"));
+            MakeOld(db, id);
+            var rebuilt = TimeOf(store, id, At("12:00"));
+            Assert.True(rebuilt.Time.Rebuilt);
+            Assert.Equal(live.Bands, rebuilt.Bands);
+            Assert.Equal(live.Markers.Select(m => (m.Kind, m.At)), rebuilt.Markers.Select(m => (m.Kind, m.At)));
+        }
+    }
+
     // ---------------------------------------------------------------- the reference case: deliverable 3573
 
     /// <summary>

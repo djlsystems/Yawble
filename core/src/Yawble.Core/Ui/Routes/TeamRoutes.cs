@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
@@ -31,6 +32,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
         routes.Change("teams.generateNames", async (p, ct) => await GenerateNamesAsync(p, ct));
         routes.Read("teams.agents", async (p, ct) => await AgentsAsync(p.Long("teamId"), ct));
+        // The Team page's banner: { bottleneck } the team's bottleneck line (Teams.Bottleneck, as the status tool says it), or null.
+        // Read from the cards teams.agents sends (beside the bus gate, as the page polls it).
+        routes.Read("teams.bottleneck", async (p, ct) => new JsonObject { ["bottleneck"] = Teams.Bottleneck.Line(await bus.AgentCardsForScreenAsync(p.Long("teamId"), ct)) });
         // Settings > Teams > Roles: the role catalog; Team settings > Hiring: who the team's Manager may hire.
         routes.Read("roles.list", async (p, ct) => S(await bus.RolesAsync(ct)));
         routes.Change("roles.save", async (p, ct) => S(await bus.SaveRoleAsync(new RoleRow(p.OptStr("name") ?? "", p.OptStr("job") ?? "", p.OptStr("agent") ?? "", p.OptStr("model")),
@@ -51,6 +55,15 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.ReadOrSet("teams.deliverableExpiry", "days", async (p, ct) => await DeliverableExpiryAsync(p, ct));
         // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on }.
         routes.ReadOrSet("teams.localhost", "on", async (p, ct) => await LocalhostSettingAsync(p, ct));
+        // Read the web (0081, off by default): { teamId } reads it, { teamId, on, confirm? } sets it; the passthrough hosts are
+        // added and removed by the person only; the sites the team read, per host. Sets and passthrough changes are audited
+        // and are a full viewer's (RemoteAccess).
+        routes.ReadOrSet("teams.readWeb", "on", async (p, ct) => await ReadWebSettingAsync(p, ct));
+        routes.Change("teams.addReadWebPassthrough", async (p, ct) =>
+            ReadWebJson(await bus.AddReadWebPassthroughAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("host"), ct)));
+        routes.Change("teams.removeReadWebPassthrough", async (p, ct) =>
+            ReadWebJson(await bus.RemoveReadWebPassthroughAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("host"), ct)));
+        routes.Read("teams.readWebSites", async (p, ct) => ReadWebSitesJson(await bus.ReadWebSitesAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         // Over the Cloud Link the names are shown and every value is TeamEnv.HiddenValue, on the read and on a save's
         // answer; a save that sends that text back for a variable keeps the variable's stored value.
         routes.Read("teams.env", async (p, ct) => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), ct))));
@@ -71,11 +84,38 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             ?? throw new RpcException("no_such_team", $"there is no team {name}");
     }
 
-    /// <summary>Hire list rows [{role, agent, model|null}] (null when the field is absent).</summary>
+    /// <summary>
+    /// Hire list rows [{role, agent, model|null, count?, ratioOf?, ratioEvery?}] (null when the field is absent). count and
+    /// ratioEvery are whole numbers or null, ratioOf is text or null (anything else is bad_params, never read as unset);
+    /// their ranges and the rest are the bus's (bad_hire_list).
+    /// </summary>
     private static List<HireListRow>? HireRows(JsonNode? rows) =>
         rows is JsonArray a
-            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"))).ToList()
+            ? a.Select(r => new RpcArgs(r)).Select(r => new HireListRow(r.OptStr("role") ?? "", r.OptStr("agent") ?? "", r.OptStr("model"),
+                HireNumber(r, "count"), HireText(r, "ratioOf"), HireNumber(r, "ratioEvery"))).ToList()
             : null;
+
+    private static int? HireNumber(RpcArgs r, string key) =>
+        r.Object?[key] is null ? null
+        : r.OptLong(key) is { } l ? (int)Math.Clamp(l, int.MinValue, int.MaxValue) // out of range: refused by the bus with the range
+        : throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be a whole number");
+
+    /// <summary>
+    /// Missing or JSON null = unset; a string = the value; an empty or white-space-only string (space, tab, NBSP, U+3000,
+    /// CR/LF) = bad_params, never read as unset; a number, true/false, an object or an array = bad_params.
+    /// </summary>
+    private static string? HireText(RpcArgs r, string key) =>
+        r.Object?[key] switch
+        {
+            null => null,
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>() is { } s && !string.IsNullOrWhiteSpace(s)
+                ? s
+                : throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must name a role"),
+            _ => throw new RpcException("bad_params", $"{HireRowName(r)}'s {key} must be text (a role's name)"),
+        };
+
+    private static string HireRowName(RpcArgs r) =>
+        r.OptStr("role") is { } role && !string.IsNullOrWhiteSpace(role) ? $"the {role.Trim()} hire list row" : "a hire list row";
 
     /// <summary>
     /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
@@ -302,6 +342,60 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         }
         return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
     }
+
+    /// <summary>
+    /// teams.readWeb: reads, or sets with "on" (true or false; anything else is refused), the team's Read the web.
+    /// Turning it on for a team whose runs hold a repository, a variable or a Connection needs "confirm": true (the
+    /// dialog's explicit confirmation; anything but true or false is refused); without it the answer is confirm_needed
+    /// and nothing changes. A set is audited and is a full-access change (RemoteAccess: refused for a Visitor).
+    /// Answers { on, passthrough: [host], risks: { repository, variables: [name], connections: [name], any }, limits }.
+    /// </summary>
+    private async Task<JsonNode> ReadWebSettingAsync(RpcArgs p, CancellationToken ct)
+    {
+        bool? on = null;
+        if (p["on"] is { } raw)
+        {
+            if (raw is not JsonValue v || !v.TryGetValue<bool>(out var b)) throw new RpcException("bad_request", "on must be true or false");
+            on = b;
+        }
+        var confirm = false;
+        if (p["confirm"] is { } rawConfirm)
+        {
+            if (rawConfirm is not JsonValue c || !c.TryGetValue<bool>(out confirm)) throw new RpcException("bad_request", "confirm must be true or false");
+        }
+        return ReadWebJson(await bus.TeamReadWebAsync(await TeamNameOf(p.Long("teamId"), ct), on, confirm, ct));
+    }
+
+    /// <summary>A team's Read the web as Team settings > Network shows it, with the gateway's caps (GatewayHostOptions' defaults).</summary>
+    internal static JsonObject ReadWebJson(ReadWebState s)
+    {
+        var limits = new Gateway.GatewayHostOptions();
+        return new JsonObject
+        {
+            ["on"] = s.On,
+            ["passthrough"] = new JsonArray(s.Passthrough.Select(h => (JsonNode?)h).ToArray()),
+            ["risks"] = new JsonObject
+            {
+                ["repository"] = s.Risks.Repository,
+                ["variables"] = new JsonArray(s.Risks.Variables.Select(v => (JsonNode?)v).ToArray()),
+                ["connections"] = new JsonArray(s.Risks.Connections.Select(c => (JsonNode?)c).ToArray()),
+                ["any"] = s.Risks.Any,
+            },
+            ["limits"] = new JsonObject
+            {
+                ["methods"] = new JsonArray("GET", "HEAD"),
+                ["maxUrlBytes"] = Gateway.RunGateway.MaxUrlBytes,
+                ["maxResponseBytes"] = limits.ReadWebMaxResponseBytes,
+                ["maxRunBytes"] = limits.ReadWebMaxRunBytes,
+            },
+        };
+    }
+
+    /// <summary>teams.readWebSites: { sites: [{ host, requests, bytes }] }, the most bytes first.</summary>
+    private static JsonObject ReadWebSitesJson(IReadOnlyList<Gateway.ReadWebHostTotal> sites) => new()
+    {
+        ["sites"] = new JsonArray(sites.Select(s => (JsonNode?)new JsonObject { ["host"] = s.Host, ["requests"] = s.Requests, ["bytes"] = s.Bytes }).ToArray()),
+    };
 
     /// <summary>A team is deleted only when the person typed its name (the confirmation, checked here too).</summary>
     private async Task<JsonNode?> DeleteTeamAsync(long teamId, string confirm, CancellationToken ct)

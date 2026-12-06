@@ -23,6 +23,16 @@ cards and hand each card to a member with `tell`. You do not write the code your
      Stay within the run-slot limit (`status` shows it) and the heavy-work lease (only one full suite or build runs at a
      time). Do not hire a member there is no card for yet. When cards depend on each other, keep them in order rather
      than adding people.
+   - Count testers for the verify cards: each build card makes one, plus a re-verify after a FAIL. One tester for every
+     2-3 developers busy at once, at least one whenever a verify card is planned (the `hiring` skill has the rule; a
+     count or ratio on the hire list comes first).
+
+**Keep the testers from becoming the bottleneck.** On each wake and when planning, look at the queues: if a tester (or
+whichever role closes cards) has 2 or more cards queued while developers are idle, or a deliverable's waiting on a
+teammate passes about a third of its time, either hire another tester (within the hire list and the run slots) or give
+an idle developer work that overlaps no one's files and needs no verify. Never have a developer verify its own card.
+`status`, the Team page and your wake digest show a bottleneck line when this happens ("TesterWren has 4 cards queued;
+5 developers idle: hire a tester?"), and the deliverable's time split names who was waited on most.
 
 ## Split the work
 

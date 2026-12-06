@@ -14,7 +14,9 @@ internal sealed class StatsRoutes(BusEngine bus) : BusRoutes(bus)
 
     /// <summary>
     /// stats.workSeries {filter?, bucket?, from, to, tz?}: {buckets: [{start, deliverables: {open, completed, closed}, agentMs,
-    /// scriptMs}], bucket, tz, end, now}. filter is deliverables.list's own (read by <see cref="DeliverableRoutes.FilterAsync"/>;
+    /// scriptMs, busyMs, agents, peakAgents}], bucket, tz, end, now}. busyMs: the time in the bucket at least one agent's run
+    /// was going (the union of the runs agentMs sums); agents: the distinct members with a run in it; peakAgents: the most
+    /// runs going at one moment in it. filter is deliverables.list's own (read by <see cref="DeliverableRoutes.FilterAsync"/>;
     /// its limit is not applied). bucket: day, week, month, quarter or year; missing, the range's default. tz: an IANA zone
     /// (missing, this computer's); buckets start at local midnight there and are given as UTC instants. A bad argument is
     /// a bad_params error.
@@ -48,6 +50,9 @@ internal sealed class StatsRoutes(BusEngine bus) : BusRoutes(bus)
                 ["deliverables"] = new JsonObject { ["open"] = x.Open, ["completed"] = x.Completed, ["closed"] = x.Closed },
                 ["agentMs"] = x.AgentMs,
                 ["scriptMs"] = x.ScriptMs,
+                ["busyMs"] = x.BusyMs,
+                ["agents"] = x.Agents,
+                ["peakAgents"] = x.PeakAgents,
             })]),
             ["bucket"] = page.Bucket,
             ["tz"] = tzId ?? zone.Id,

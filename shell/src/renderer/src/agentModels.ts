@@ -1,6 +1,7 @@
 import { reactive, ref } from 'vue';
-import type { AgentProfileRow, YawbleApi } from '../../shared/api';
-import { modelOptions, type ModelOption } from './modelOptions';
+import type { AgentModelList, AgentProfileRow } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
+import { isOffered, modelOptions, type ModelOption } from './modelOptions';
 
 /**
  * The models each agent offers to a model picker: the agent profiles (each with its base CLI and default model) and,
@@ -9,21 +10,28 @@ import { modelOptions, type ModelOption } from './modelOptions';
 export function useAgentModels(api: YawbleApi) {
   const profiles = ref<AgentProfileRow[]>([]);
   const lists = reactive<Record<string, ModelOption[]>>({});
+  const answers = reactive<Record<string, AgentModelList>>({});
   const profileOf = (cli: string) => profiles.value.find((r) => r.name === cli);
   const baseOf = (cli: string) => profileOf(cli)?.baseCli ?? cli;
   const defaultLabel = (cli: string) => { const d = profileOf(cli)?.defaultModel; return d ? `default (${d})` : 'default'; };
   const modelsOf = (cli: string) => lists[baseOf(cli)] ?? [];
+  /** Whether the agent still offers a stored name (isOffered); every name stands until its list has come. */
+  const offeredOf = (cli: string) => (model: string) => isOffered(answers[baseOf(cli)], model);
   async function loadModels(cli: string) {
     if (!cli) return;
     const base = baseOf(cli);
     if (lists[base]) return;
     lists[base] = [];
-    try { lists[base] = modelOptions(await api.call('agents.models', { cli: base })); } catch { /* the default only */ }
+    try {
+      const answer = await api.call('agents.models', { cli: base });
+      lists[base] = modelOptions(answer);
+      if (answer) answers[base] = answer;
+    } catch { /* the default only */ }
   }
   async function loadProfiles() {
     try { const rows = await (api.call('agentProfiles.list') as Promise<AgentProfileRow[] | null>); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
   }
-  return { profiles, defaultLabel, modelsOf, loadModels, loadProfiles };
+  return { profiles, defaultLabel, modelsOf, offeredOf, loadModels, loadProfiles };
 }
 
 /** The role a member was hired as: member.hireRole from teams.agents; null when none. member.role stays

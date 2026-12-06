@@ -14,13 +14,22 @@ namespace Yawble.Core.Gateway;
 /// Every call is first checked against <see cref="BusLimits"/> (text sizes, the member's write rate).
 /// MCP over Streamable HTTP, JSON responses only (no server-initiated stream).
 /// </summary>
-public sealed class McpBusServer(RunContext run) : IBusEndpoint
+public sealed class McpBusServer : IBusEndpoint
 {
     public static readonly string[] SupportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "status", "hiring", "hire", "board", "backlog", "skills_get", "skills_list", "wake_me", "deliverable_show", "deliverable_digest", "lease", "repo", "request_host", "request_tool",
-         "request_folder", "team_retros_write", "scripts_list", "script_run", "script_result", "script_propose"];
+         "request_folder", "team_retros_write", "team_lessons_topic_write", "scripts_list", "script_run", "script_result", "script_propose"];
+
+    private readonly RunContext run;
+
+    /// <summary>From here on the run knows its agent is offered the bus's tools; each request marks whether it reached them.</summary>
+    public McpBusServer(RunContext run)
+    {
+        this.run = run;
+        run.BusToolsServed();
+    }
 
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
@@ -53,6 +62,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
         var id = message["id"]?.DeepClone();
         var method = message["method"]?.GetValue<string>();
         if (id is null) return null; // notifications/initialized, notifications/cancelled: nothing to answer
+        if (method is "tools/list" or "tools/call") run.BusToolsReached();
         JsonNode result;
         try
         {
@@ -122,6 +132,7 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                     .RequestFromAgentAsync(run.Member, a.Text("path", trim: false), a.Text("access", trim: false), a.Text("reason", trim: false), a.OptText("member", trim: false),
                         run.Correlation, run.Causation, ct),
                 "team_retros_write" => await run.TeamRetrosWriteAsync(a.Text("text", trim: false), ct),
+                "team_lessons_topic_write" => await run.TeamLessonsTopicWriteAsync(a.Text("topic", trim: false), a.OptText("about", trim: false), a.OptText("text", trim: false) ?? "", ct),
                 "scripts_list" => Scripts().List(run.Member),
                 "script_run" => await Scripts().RunAsync(run, a.Text("name", trim: false), ScriptInput(args["input"]), ct),
                 "script_result" => Scripts().Result(run.Member, OptionalLong(a, "run") ?? throw new RpcError(-32602, "script_result needs run")),
@@ -213,12 +224,23 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
 
-    /// <summary>status: the roster, then the computer's run slots (how many members can run at once: the limit on parallel work).</summary>
+    /// <summary>
+    /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the team's host
+    /// runs (programs run on this computer for it, running or queued), then the computer's run slots (how many members can
+    /// run at once: the limit on parallel work).
+    /// </summary>
     private async Task<string> StatusTextAsync(CancellationToken ct)
     {
-        var roster = JsonSerializer.Serialize(await run.StatusAsync(ct), RpcJson);
+        var members = await run.StatusAsync(ct);
+        var roster = JsonSerializer.Serialize(members, RpcJson);
+        var bottleneck = JsonSerializer.Serialize(new { bottleneck = Teams.Bottleneck.Line(members) }, RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
-        return roster + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
+        // Programs run on this computer for the team: the team is busy while one goes, even with no agent running.
+        var hostLines = BusEngine.HostRunLines(await run.Engine.HostRunsNowAsync(run.Member.TeamId, ct), run.Engine.UtcNow);
+        var hostRuns = hostLines.Count == 0 ? "Host runs of your team: none."
+            : $"Host runs of your team (programs run on this computer; the team is busy while one goes): {string.Join("; ", hostLines)}.";
+        return roster + Environment.NewLine + bottleneck + Environment.NewLine + hostRuns + Environment.NewLine
+            + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
     }
 
     /// <summary>
@@ -232,7 +254,10 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
             {
                 hireList = offer.HireList,
                 rule = "Hire only these roles: hire with role (and name only to give a first name). The agent, model and job are the row's; " +
-                       "a different cli or job is refused. Hire only rows whose agent is ready.",
+                       "a different cli or job is refused. Hire only rows whose agent is ready." +
+                       (offer.HireList.Any(r => r.Setting is not null)
+                           ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
+                           : ""),
             }, RpcJson);
 
     private static string Hired(MemberRow m) =>
@@ -408,6 +433,15 @@ public sealed class McpBusServer(RunContext run) : IBusEndpoint
                                   $"At most {Skills.TeamRetros.MaxChars} characters. Refused when the text changed since you read it: read it again and merge. " +
                                   "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
             ("text", "string", "The whole new text of team_retros (Markdown), at most " + Skills.TeamRetros.MaxChars + " characters.", true)),
+        Tool("team_lessons_topic_write", "The Manager: write one of your team's lesson topics, the skill lessons-<topic>. team_retros (in every prompt) keeps the lessons most runs act on; " +
+                                         "a lesson only some work needs (one tool, one area of the repository, releases) goes to a topic instead of being dropped. A topic is not in the prompt: " +
+                                         "every run sees it in its list of skills, by its about line, and loads it with skills_get when its work touches it. " +
+                                         "Give the WHOLE new text of the topic: load it first with skills_get lessons-<topic> when it exists, keep the person's edits, merge. Same line layout as team_retros. " +
+                                         $"At most {Skills.TeamLessonTopics.MaxChars} characters a topic and {Skills.TeamLessonTopics.MaxTopics} topics. An empty text removes the topic. " +
+                                         "Each write is kept as a version the person can see and restore. No secrets, tokens, personal data or command output.",
+            ("topic", "string", "The topic's short name: lower-case letters, digits and hyphens, e.g. git, e2e-tests, release.", true),
+            ("about", "string", $"One line on what the topic's lessons cover, shown in every run's list of skills (at most {Skills.TeamLessonTopics.AboutChars} characters). Required for a new topic.", false),
+            ("text", "string", "The whole new text of the topic (Markdown), or empty to remove it.", true)),
         Tool("scripts_list", "The scripts enabled on your team: programs the person saved for steps a team repeats (a build and check, a release step, a report). " +
                              "Each line says what the script does, the input it takes and how its last run went. Before you do known, repeated steps by hand, look here."),
         Tool("script_run", "Run one of the saved scripts enabled on your team, as your team, and get its outcome: its status, its result and the last lines of its output. One tool call instead of " +

@@ -1,31 +1,51 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { AgentProfileRow, YawbleApi } from '../../../shared/api';
+import type { AgentModelList, AgentProfileRow } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import AgentModelPicker from './AgentModelPicker.vue';
-import { modelOptions, type ModelOption } from '../modelOptions';
+import { isOffered, modelOptions, type ModelOption } from '../modelOptions';
 
 // An agent's default model. A built-in's is saved with agentProfiles.setDefaultModel; a custom agent's with
-// agentProfiles.update (its arguments unchanged). The list is agents.models' (the core may run the CLI's own model listing, cached 5 minutes), each model with where it comes from.
+// agentProfiles.update (its arguments unchanged). The list is agents.models' (the core may run the CLI's own model listing, cached 5 minutes), each model with where it comes from;
+// Refresh list reads it again past that cache (a CLI that gained models since).
 const props = defineProps<{ api?: YawbleApi; agent: AgentProfileRow; title: string }>();
 const emit = defineEmits<{ close: []; saved: [string] }>();
 const api = resolveApi(props.api);
 
 const models = ref<ModelOption[]>([]);
+const answer = ref<AgentModelList | null>(null);
+const offered = (m: string) => isOffered(answer.value, m);
 const modelsReady = ref(false); // the picker waits for the list, so a listed model is not first shown as Custom…
 const model = ref(props.agent.defaultModel ?? '');
 const error = ref<string | null>(null);
 const saving = ref(false);
 const incomplete = ref(false); // Custom… with no name
+const refreshing = ref(false);
+
+async function load(refresh: boolean) {
+  error.value = null;
+  try {
+    answer.value = await api.call('agents.models', refresh ? { cli: props.agent.baseCli, refresh: true } : { cli: props.agent.baseCli });
+    models.value = modelOptions(answer.value);
+  }
+  catch (e) { error.value = errorText(e); }
+}
 
 onMounted(async () => {
-  try { models.value = modelOptions(await api.call('agents.models', { cli: props.agent.baseCli })); }
-  catch (e) { error.value = errorText(e); }
+  await load(false);
   modelsReady.value = true;
 });
+
+async function refreshList() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try { await load(true); }
+  finally { refreshing.value = false; }
+}
 
 async function save() {
   if (saving.value) return;
@@ -54,9 +74,11 @@ async function save() {
     <div data-test="model-dialog">
       <p class="muted small">Members on this agent use it unless they pick their own model.</p>
       <LoadingNote v-if="!modelsReady" text="Loading the models…" />
-      <AgentModelPicker v-else v-model="model" :models="models" test-id="model-dialog-pick" @incomplete="incomplete = $event" />
+      <AgentModelPicker v-else v-model="model" :models="models" :offered="offered" test-id="model-dialog-pick" @incomplete="incomplete = $event" />
       <p v-if="error" class="error" data-test="model-dialog-error">{{ error }}</p>
-      <div class="row actions"><span class="grow"></span>
+      <div class="row actions">
+        <button data-test="model-dialog-refresh" :disabled="!modelsReady || refreshing || saving" :aria-busy="refreshing" title="Read the agent's model list again" @click="refreshList"><BusyLabel :busy="refreshing" text="Refreshing…">Refresh list</BusyLabel></button>
+        <span class="grow"></span>
         <button data-test="model-dialog-cancel" :disabled="saving" @click="emit('close')">Cancel</button>
         <button class="primary" data-test="model-dialog-save" :disabled="saving || !modelsReady || incomplete" :aria-busy="saving" @click="save"><BusyLabel :busy="saving" text="Saving…">Save</BusyLabel></button>
       </div>

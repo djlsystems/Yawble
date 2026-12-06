@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import mark from '../assets/yawble-mark.png';
 import { computed } from 'vue';
-import type { ConciergeToolUse } from '../../../shared/api';
+import type { ConciergeToolUse } from '../../../shared/coreTypes';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
 import Icon from './Icon.vue';
 import { usePhone } from '../phone';

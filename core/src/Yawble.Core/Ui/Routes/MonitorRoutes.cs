@@ -17,8 +17,38 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
     {
         routes.Read("monitor.snapshot", async (p, ct) => await MonitorSnapshotAsync(ct));
         routes.Read("monitor.messages", async (p, ct) => await MonitorMessagesAsync(p.OptLong("after") ?? 0, (int)(p.OptLong("limit") ?? 200), ct));
+        // One feed row with its whole text (the feed cuts it at 240 characters): an activity line opened to read it all.
+        routes.Read("monitor.message.get", async (p, ct) => await bus.FindMessageAsync(p.Long("seq"), ct) is { } m ? MonitorRow(m, whole: true) : null);
         routes.Read("monitor.steps", (p, ct) => MonitorSteps(p.OptLong("after") ?? 0, (int)(p.OptLong("sinceMinutes") ?? 30), (int)(p.OptLong("limit") ?? 2000)));
         routes.Read("monitor.codeEvents", (p, ct) => MonitorCodeEvents(p));
+        routes.Read("monitor.readWeb", async (p, ct) => await MonitorReadWebAsync(p, ct));
+    }
+
+    /// <summary>The longest window monitor.readWeb looks back (the step feed's own, four hours).</summary>
+    internal const int MaxReadWebMinutes = 240;
+
+    /// <summary>
+    /// monitor.readWeb {sinceMinutes?, limit?}: the runs' Read the web requests, ONE group per run and host, never a row
+    /// per request: { groups: [{ key: "&lt;run&gt;|&lt;host&gt;", run, team, member, host, requests, refused, bytes, firstAt,
+    /// lastAt }] }, oldest first. A group's counts grow while its run reads; the Monitor updates its one line.
+    /// </summary>
+    private async Task<JsonNode?> MonitorReadWebAsync(RpcArgs p, CancellationToken ct)
+    {
+        var minutes = Math.Clamp(p.OptLong("sinceMinutes") ?? 30, 1, MaxReadWebMinutes);
+        var limit = (int)Math.Clamp(p.OptLong("limit") ?? 500, 1, 2000);
+        var groups = await bus.ReadWebGroupsAsync(DateTimeOffset.UtcNow.AddMinutes(-minutes), limit, ct);
+        var list = new JsonArray();
+        foreach (var g in groups)
+        {
+            var slash = g.Member.IndexOf('/');
+            if (slash <= 0) continue;
+            list.Add(new JsonObject
+            {
+                ["key"] = $"{g.RunId}|{g.Host}", ["run"] = g.RunId, ["team"] = g.Member[..slash], ["member"] = g.Member[(slash + 1)..],
+                ["host"] = g.Host, ["requests"] = g.Requests, ["refused"] = g.Refused, ["bytes"] = g.Bytes, ["firstAt"] = g.FirstAt, ["lastAt"] = g.LastAt,
+            });
+        }
+        return new JsonObject { ["groups"] = list };
     }
 
     /// <summary>
@@ -107,7 +137,8 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         return array;
     }
 
-    internal static JsonObject? MonitorRow(Message m)
+    /// <summary>A bus message as a feed row, or null when the feed leaves it out; its text cut at 240 characters unless whole.</summary>
+    internal static JsonObject? MonitorRow(Message m, bool whole = false)
     {
         static (string? Team, string? Member) Split(string qualified) =>
             qualified.IndexOf('/') is > 0 and var i ? (qualified[..i], qualified[(i + 1)..]) : (null, null);
@@ -143,7 +174,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         }
         if (about.team is null) return null;
         var from = m.Source is MessageTypes.PersonSource or MessageTypes.HostSource ? m.Source : Split(m.Source).Member ?? m.Source;
-        if (text is { Length: > 240 }) text = text[..240] + "…";
+        if (!whole && text is { Length: > 240 }) text = text[..240] + "…";
         var row = new JsonObject
         {
             ["seq"] = m.Seq, ["kind"] = kind, ["team"] = about.team, ["member"] = about.member, ["from"] = from,

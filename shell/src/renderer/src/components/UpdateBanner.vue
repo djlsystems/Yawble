@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { UpdateInfo, UpdateStatus, YawbleApi } from '../../../shared/api';
+import type { UpdateInfo, UpdateWait, YawbleApi } from '../../../shared/ipc';
+import type { UpdateStatus } from '../../../shared/coreTypes';
+import { HOST_TASKS_UNREAD, hostTasksOf, hostTasksRunning, whenWaitEnds, type HostTask } from '../../../shared/hostTasks';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { cloudAllowed, cloudLine } from '../cloudAllows';
+import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy } from '../updateActivity';
 
 /**
  * The line at the top of the window about an update to the app itself (updates.status): downloading, ready to install
- * (Restart to update) or available. Restart asks first while agents are working or other people on this computer have
- * the app open. An all-users install needs an administrator. "Later" hides it until a newer version. Nothing shows
+ * (Restart to update) or available. Restart asks first while agents are working, a task runs on this computer itself
+ * (a release build: then it offers to wait for it, a wait the app's main process holds) or other people on this
+ * computer have the app open. An all-users install needs an administrator. "Later" hides it until a newer version. Nothing shows
  * when the organization manages updates or in a development run; a cloud viewer is told to install on the computer.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
@@ -19,8 +23,16 @@ const packaged = ref<boolean | null>(null);
 const later = ref<string | null>(readLater());
 const busy = ref<'download' | 'install' | null>(null);
 const info = ref<UpdateInfo | null>(null);
-/** Why Restart to update waits for a second yes: agents working here, other people with the app open. */
-const confirm = ref<{ agents: number; others: number } | null>(null);
+/** Why Restart to update waits for a second yes: agents working here, tasks running on this computer, other people with the app open. */
+const confirm = ref<{ agents: number; others: number; tasks: HostTask[] | null } | null>(null);
+/** The host tasks could not be read (tasks null: one may be running), or some are listed: the question offers to wait. */
+const tasksAsk = computed(() => !!confirm.value && (confirm.value.tasks === null || confirm.value.tasks.length > 0));
+/** The restart waits for these host tasks to end (held by the app's main process; null: not waiting). */
+const waitingFor = ref<string[] | null>(null);
+/** The last read could not read the host tasks: the restart waits until they can be read and have ended. */
+const waitingUnknown = ref(false);
+const WAIT_READ_MS = 2000;
+let waitTimer: ReturnType<typeof setInterval> | null = null;
 const error = ref<string | null>(null);
 /** "You have the latest version" after a check the person asked for (Help > Check for updates). */
 const told = ref<string | null>(null);
@@ -43,12 +55,16 @@ const show = computed(() => {
 /** Why this copy cannot install updates itself (the core's installProblem): the release page is offered instead. */
 const installProblem = computed(() => (status.value && !status.value.canInstall && status.value.installProblem) || null);
 const adminOnly = computed(() => !!info.value?.allUsers && !info.value.admin);
-const percent = computed(() => (status.value && status.value.size > 0 ? Math.min(100, Math.round((status.value.downloaded / status.value.size) * 100)) : null));
+const percent = computed(() => downloadPercent(status.value));
 
 async function refresh() {
   try { status.value = await props.api.call('updates.status'); }
   catch { return false; /* an older core: no updates */ }
+  if (updateBusy(status.value)) fast.follow();
 }
+
+// While the core checks or downloads (or a check was just asked for here or in Settings), read every second, not every 30.
+const fast = fastUpdateReads(async () => { try { status.value = await props.api.call('updates.status'); } catch { return null; } return status.value; });
 
 async function download() {
   busy.value = 'download';
@@ -58,26 +74,65 @@ async function download() {
   finally { busy.value = null; }
 }
 
-/** Restart to update: while agents run, or others have the app open, say so and wait for a second yes. */
+/** Restart to update: while agents run, a host task runs, or others have the app open, say so and wait for a second yes. */
 async function install(confirmed = false) {
   error.value = null;
   if (!confirmed) {
     let agents = 0;
-    try { agents = (await props.api.call('app.overview')).slots.running; } catch { /* install anyway, as quitting does */ }
+    let tasks: HostTask[] | null = [];
+    try {
+      const o = await props.api.call('app.overview');
+      agents = o.slots.running;
+      tasks = hostTasksOf(o); // an older core lists none: as before; null: the core could not read them
+    } catch { /* install anyway, as quitting does */ }
     let others = 0;
     try { others = (await props.api.updateInfo?.())?.otherUsers ?? 0; } catch { /* none known */ }
-    if (agents > 0 || others > 0) { confirm.value = { agents, others }; return; }
+    if (agents > 0 || others > 0 || tasks === null || tasks.length > 0) { confirm.value = { agents, others, tasks }; return; }
   }
   confirm.value = null;
   busy.value = 'install';
-  try { await props.api.installUpdate?.(); }
+  // The app asks again while a host run is running or queued; an answer of Wait or Cancel comes back here without restarting.
+  try { await props.api.installUpdate?.(); busy.value = null; await readWait(); }
   catch (e) { error.value = errorText(e); busy.value = null; }
+}
+
+/** "Wait, then restart": the app's main process restarts to update once the host tasks end, even with this window closed. */
+async function waitThenInstall() {
+  error.value = null;
+  const tasks = confirm.value ? confirm.value.tasks : [];
+  confirm.value = null;
+  try { showWait(await props.api.waitToInstallUpdate!(), tasks ? tasks.map((t) => t.task) : [], tasks === null); }
+  catch (e) { error.value = errorText(e); }
+}
+
+async function cancelWait() {
+  try { showWait(await props.api.cancelUpdateWait!()); }
+  catch (e) { error.value = errorText(e); }
+}
+
+/** What main says about the wait: still waiting (and for what), done, or the restart after it failed. */
+function showWait(w: UpdateWait | null | undefined, known: string[] = [], knownUnread = false) {
+  if (w?.waiting) {
+    waitingFor.value = w.tasks.length ? w.tasks : (waitingFor.value ?? known);
+    waitingUnknown.value = w.tasksUnknown ?? (w.tasks.length ? false : knownUnread || waitingUnknown.value);
+    if (!waitTimer && !gone) waitTimer = setInterval(() => void readWait(), WAIT_READ_MS);
+    return;
+  }
+  waitingFor.value = null;
+  waitingUnknown.value = false;
+  if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
+  if (w?.error) error.value = w.error;
+}
+
+async function readWait() {
+  try { showWait(await props.api.updateWait?.()); } catch { /* main answers again on the next read */ }
 }
 
 /** Help > Check for updates: checks now, and says so when there is nothing newer. */
 async function checkNow() {
   told.value = null;
   later.value = null;
+  fast.follow();
   try { status.value = await props.api.call('updates.check'); }
   catch (e) { told.value = errorText(e); return; }
   const s = status.value;
@@ -87,13 +142,15 @@ async function checkNow() {
 
 let gone = false;
 const poll = usePoll(refresh, props.pollMs ?? 30_000, { autoStart: false, immediate: false });
+const offActivity = onUpdateActivity(() => { later.value = null; fast.follow(); });
 onMounted(async () => {
   try { packaged.value = (await props.api.shellSettings?.())?.packaged ?? (props.api.remote ? null : false); } catch { packaged.value = false; }
   try { info.value = (await props.api.updateInfo?.()) ?? null; } catch { info.value = null; }
+  await readWait(); // a restart this window (or one closed before it) asked to wait for
   await refresh();
   if (!gone) poll.start();
 });
-onBeforeUnmount(() => { gone = true; });
+onBeforeUnmount(() => { gone = true; fast.stop(); offActivity(); if (waitTimer) clearInterval(waitTimer); waitTimer = null; });
 defineExpose({ checkNow, refresh });
 </script>
 
@@ -113,12 +170,17 @@ defineExpose({ checkNow, refresh });
     </template>
     <template v-else-if="status!.state === 'ready' && status!.canInstall">
       <span class="text">Yawble {{ status!.latest }} is ready to install. The app restarts to update<template v-if="info?.allUsers">; it is installed for everyone on this computer, so Windows asks for administrator permission</template>.</span>
-      <button type="button" class="primary" :disabled="busy === 'install'" data-test="update-install" @click="install()">
+      <template v-if="waitingFor">
+        <span class="waiting" data-test="update-waiting">Restarts when {{ whenWaitEnds(waitingFor, waitingUnknown) }}</span>
+        <button type="button" class="mini" data-test="update-cancel-wait" @click="cancelWait">Cancel waiting</button>
+      </template>
+      <button v-else type="button" class="primary" :disabled="busy === 'install'" data-test="update-install" @click="install()">
         <BusyLabel :busy="busy === 'install'" text="Restarting…">Restart to update</BusyLabel>
       </button>
     </template>
     <template v-else-if="status!.state === 'downloading'">
-      <span class="text" data-test="update-downloading">Downloading Yawble {{ status!.latest }}<template v-if="percent !== null">… {{ percent }}%</template></span>
+      <span class="text" data-test="update-downloading">{{ downloadingText(status!) }}</span>
+      <progress class="update-progress" data-test="update-progress" :value="percent ?? undefined" max="100" :aria-label="downloadingText(status!)" />
     </template>
     <template v-else>
       <span class="text">Yawble {{ status!.latest }} is available.</span>
@@ -130,10 +192,19 @@ defineExpose({ checkNow, refresh });
     <a v-else :href="status!.notesUrl" target="_blank" rel="noopener" data-test="update-notes">What's new</a>
     <button v-if="!api.remote" type="button" class="mini" data-test="update-later" @click="hide">Later</button>
     <span v-if="confirm" class="confirm" data-test="update-confirm">
+      <template v-if="confirm.tasks === null"><span data-test="update-tasks-unread">{{ HOST_TASKS_UNREAD }}; restarting now would stop it.</span> </template>
+      <template v-else-if="confirm.tasks.length">{{ hostTasksRunning(confirm.tasks) }}; restarting now stops {{ confirm.tasks.length === 1 ? 'it' : 'them' }}. </template>
       <template v-if="confirm.agents">{{ confirm.agents }} agent{{ confirm.agents === 1 ? ' is' : 's are' }} working; updating stops {{ confirm.agents === 1 ? 'it' : 'them' }} now. </template>
       <template v-if="confirm.others">Yawble is open for {{ confirm.others }} other {{ confirm.others === 1 ? 'person' : 'people' }} signed in to this computer; updating closes it for them. </template>
-      <button type="button" class="danger mini" data-test="update-anyway" @click="install(true)">Update now</button>
-      <button type="button" class="mini" data-test="update-wait" @click="confirm = null">Wait</button>
+      <template v-if="tasksAsk">
+        <button v-if="api.waitToInstallUpdate" type="button" class="primary mini" data-test="update-wait-tasks" @click="waitThenInstall">Wait, then restart</button>
+        <button type="button" class="danger mini" data-test="update-anyway" @click="install(true)">Restart now</button>
+        <button type="button" class="mini" data-test="update-cancel" @click="confirm = null">Cancel</button>
+      </template>
+      <template v-else>
+        <button type="button" class="danger mini" data-test="update-anyway" @click="install(true)">Update now</button>
+        <button type="button" class="mini" data-test="update-wait" @click="confirm = null">Wait</button>
+      </template>
     </span>
     <span v-if="error || (status!.state === 'error' && status!.error)" class="error" data-test="update-error">{{ error ?? status!.error }}</span>
   </div>
@@ -143,6 +214,7 @@ defineExpose({ checkNow, refresh });
 <style scoped>
 .update-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 18px; margin: 0; border-bottom: 1px solid var(--line); background: var(--info-bg); color: var(--ink); }
 .update-banner .text { flex: 1 1 280px; }
+.update-banner .update-progress { flex: 0 1 220px; height: 8px; accent-color: var(--accent); }
 .update-banner .confirm, .update-banner .error { flex-basis: 100%; }
 .update-banner .error { color: var(--bad); }
 .told { padding: 6px 18px; margin: 0; }

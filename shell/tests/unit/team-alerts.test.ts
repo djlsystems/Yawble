@@ -5,7 +5,7 @@ import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
 import AlertMark from '../../src/renderer/src/components/AlertMark.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import { alertCounts, alertKindSays, alertsOf, alertsSay } from '../../src/renderer/src/teamAlerts';
-import type { Overview, TeamAlert, TeamSummary } from '../../src/shared/api';
+import type { Overview, TeamAlert, TeamSummary } from '../../src/shared/coreTypes';
 
 // What waits for the person: the bell in the title bar lists it with each one's team, and the same bell marks the
 // team in the sidebar.

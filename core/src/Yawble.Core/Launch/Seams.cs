@@ -55,6 +55,18 @@ public interface IRunGateway : IAsyncDisposable
     /// here and never from the CLI's exit code: grok -p exits 0 on a revoked credential (on Linux).
     /// </summary>
     GatewayVerdict Verdict();
+
+    /// <summary>
+    /// What the run is given to trust this computer's Read the web CA when its team has Read the web on and the gateway
+    /// reads https for it (public certificates only); null otherwise, and the run gets none of it.
+    /// </summary>
+    ReadWebTrust? ReadWeb => null;
+
+    /// <summary>
+    /// The model this run's first Grok model request used, as the provider reported it, else as the request named it;
+    /// null when none went through (or the run is not Grok's).
+    /// </summary>
+    string? ModelUsed => null;
 }
 
 /// <summary>

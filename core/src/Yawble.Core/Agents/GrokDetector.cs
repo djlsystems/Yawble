@@ -21,18 +21,105 @@ namespace Yawble.Core.Agents;
 /// Config/credentials (never opened, reported to be blocked): ~/.grok as a whole (auth.json, sessions, config.toml,
 /// memory ...), and $GROK_HOME when set. The granted downloads/bin folder lies inside it: the launcher must block
 /// ~/.grok and allow only that one folder read-only. Auto-update is off for the probe: GROK_DISABLE_AUTOUPDATER=1 and
-/// --no-auto-update (grok --no-auto-update --version with an empty HOME writes nothing).
+/// --no-auto-update (grok --no-auto-update --version with an empty HOME writes nothing), and so are experiments.
+/// <para>
+/// Two builds answer to 'grok': the 1.0.x CLI ("grok 1.0.100 (a43f92cc35ed) [stable]") and the unified 2.x CLI, xAI's
+/// agent-host binary, which the installer also copies to ~/.grok/bin/grok.exe beside agent-host.exe ("grok 2.0.9
+/// (a43f92cc35ed, public 1.0.100) [unified]"). The app runs them as two agents: this detector is the "Grok" agent's (1.0.x),
+/// <see cref="GrokUnifiedDetector"/> the "Grok (unified)" agent's. Both find the same program; <see cref="KindOf"/> tells
+/// which build it is, and the agent that cannot run it gets <see cref="DetectedCli.WrongAgent"/>.
+/// </para>
 /// </summary>
-public sealed class GrokDetector : AgentCliDetector
+public partial class GrokDetector : AgentCliDetector
 {
-    public override string CliId => "grok";
+    /// <summary><see cref="DetectedCli.Variant"/> of the 1.0.x CLI.</summary>
+    public const string Legacy = "legacy";
+
+    /// <summary><see cref="DetectedCli.Variant"/> of the unified 2.x CLI.</summary>
+    public const string Unified = "unified";
+
+    public override string CliId => AgentClis.Grok;
+
+    /// <summary>The build this agent runs: <see cref="Legacy"/> here, <see cref="Unified"/> for <see cref="GrokUnifiedDetector"/>.</summary>
+    protected virtual string Runs => Legacy;
 
     protected override string Command => "grok";
 
     protected override IReadOnlyDictionary<string, string> VersionEnvironment { get; } = new Dictionary<string, string>
     {
         ["GROK_DISABLE_AUTOUPDATER"] = "1",
+        ["GROK_DISABLE_EXPERIMENTS"] = "1",
     };
+
+    /// <summary>
+    /// Which build printed this --version output: <see cref="Unified"/> or <see cref="Legacy"/>, or null when it is not
+    /// "grok &lt;version&gt; ...". The version line is read (<see cref="VersionLine"/>); it names a build only when it is a
+    /// real version line ("grok x.y.z", then nothing, a "(...)" or a "[...]" marker), never a notice such as
+    /// "grok 3.0.0 is available" or a line with no version. A trailing [unified] or [stable] marker on it decides; without
+    /// one, the first version after "grok " (the CLI's own; 2.x also prints the public version it matches) is unified from
+    /// major 2 up.
+    /// </summary>
+    public static string? KindOf(string? output)
+    {
+        var line = VersionLine(output);
+        if (line is null) return null;
+        var version = GrokVersion().Match(line);
+        if (!version.Success) return null;
+        if (line.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase)) return Unified;
+        if (line.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase)) return Legacy;
+        if (!int.TryParse(version.Groups[1].Value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var major)) return null;
+        return major >= 2 ? Unified : Legacy;
+    }
+
+    /// <summary>
+    /// The line of a --version output that names the build, trimmed: a leading byte order mark is dropped, and blank lines,
+    /// lines that are not "grok x.y.z ..." (a warning) and notices ("grok 3.0.0 is available": words after the version
+    /// rather than a "(...)" or a marker) are skipped. A version line ending in a [unified] or [stable] marker comes before
+    /// one without. With no version line, the first non-blank line (which then names no build); null for empty output.
+    /// </summary>
+    public static string? VersionLine(string? output)
+    {
+        var lines = Lines(output);
+        if (lines.Count == 0) return null;
+        var versions = lines.Where(l => GrokVersion().IsMatch(l)).ToList();
+        return versions.FirstOrDefault(l => l.EndsWith("[unified]", StringComparison.OrdinalIgnoreCase) || l.EndsWith("[stable]", StringComparison.OrdinalIgnoreCase))
+            ?? versions.FirstOrDefault() ?? lines[0];
+    }
+
+    private static List<string> Lines(string? output) =>
+        (output ?? "").Split('\n').Select(l => l.TrimStart(Bom).Trim()).Where(l => l.Length > 0).ToList();
+
+    private const char Bom = '\uFEFF';
+
+    /// <summary>
+    /// A version line: "grok " then the CLI's own version (an optional v, then x.y.z in ASCII digits, then any suffix
+    /// without spaces) at the start of a line, followed by nothing or by a "(" or "[" after a space. Words after the
+    /// version ("grok 3.0.0 is available") make it a notice, not a version line.
+    /// </summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^grok \s*v?([0-9]+)\.[0-9]+\.[0-9]+\S*(?:\s*$|\s+[(\[])", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex GrokVersion();
+
+    /// <summary>"grok " then an x.y.z version at the start of a line: a version line or a notice.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^grok \s*v?[0-9]+\.[0-9]+\.[0-9]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex GrokVersionOrNotice();
+
+    /// <summary>The version line when there is one; otherwise the output without notices, whose version is not the CLI's own.</summary>
+    protected override string VersionSource(string stdout) => VersionLine(stdout) is { } line && GrokVersion().IsMatch(line)
+        ? line
+        : string.Join("\n", Lines(stdout).Where(l => !GrokVersionOrNotice().IsMatch(l)));
+
+    protected override DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput)
+    {
+        if (KindOf(versionOutput) is not { } kind) return found;
+        if (kind == Runs) return found with { Variant = kind };
+        var wrong = kind == Unified
+            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: "
+              + "set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x."
+            : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
+              + "Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
+        return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong] };
+    }
 
     protected override IReadOnlyList<string> VersionArguments => ["--no-auto-update", "--version"];
 
@@ -42,7 +129,7 @@ public sealed class GrokDetector : AgentCliDetector
         yield return h.Combine(h.Home, ".grok", "bin", h.Exe("grok"));
     }
 
-    public override CliSignIn? SignIn(DetectionHost h) => SignInCatalog.Grok(h);
+    public override CliSignIn? SignIn(DetectionHost h) => Runs == Unified ? SignInCatalog.GrokUnified(h) : SignInCatalog.Grok(h);
 
     public override IReadOnlyList<string> ConfigFolders(DetectionHost h)
     {
@@ -59,6 +146,7 @@ public sealed class GrokDetector : AgentCliDetector
 
         var bin = h.FromVar("GROK_BIN_DIR") ?? h.Combine(grokDir, "bin");
         var dir = h.Parent(p.Executable) ?? "";
+        // The whole bin folder: grok.exe, and on Windows the unified CLI's agent-host.exe beside it (2.x is that binary).
         if (h.Paths.Same(dir, bin) || h.Paths.Same(dir, h.Combine(grokDir, "bin")))
         {
             var folders = new List<string> { dir };
@@ -74,7 +162,7 @@ public sealed class GrokDetector : AgentCliDetector
             : null;
 
     protected override string? CheckVersionOutput(string stdout) =>
-        stdout.TrimStart().StartsWith("grok ", StringComparison.OrdinalIgnoreCase)
+        VersionLine(stdout) is { } line && line.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)
             ? null
             : "Its --version output does not look like xAI's Grok Build CLI ('grok <version> ...').";
 
@@ -84,4 +172,19 @@ public sealed class GrokDetector : AgentCliDetector
         : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
           + "Open a new terminal, run 'grok login', then reopen this dialog. Official page: https://x.ai/cli "
           + "(not the community 'grok-cli' npm package).";
+}
+
+/// <summary>
+/// The "Grok (unified)" agent's CLI: xAI's grok 2.x, found exactly as <see cref="GrokDetector"/> finds grok (same command,
+/// install folders, config folders and sign-in file). Its runs use the person's own xAI/Grok session, held by the gateway.
+/// </summary>
+public sealed class GrokUnifiedDetector : GrokDetector
+{
+    public override string CliId => AgentClis.GrokUnified;
+
+    protected override string Runs => Unified;
+
+    public override string InstallHelp(TargetOs os) =>
+        "Install xAI's Grok CLI 2.x (the unified CLI) yourself, then sign in once in your own terminal with 'grok login' and choose "
+        + "your xAI/Grok account: the app uses that session (a Cursor sign-in alone is not used). Then reopen this dialog. Official page: https://x.ai/cli";
 }

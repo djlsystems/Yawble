@@ -9,7 +9,8 @@ import path from 'node:path';
 import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
 import AgentCard from '../../src/renderer/src/components/MemberPane.vue';
 import { diagnosticLog } from '../../src/main/diagnostic-log';
-import type { LogSourceInfo, YawbleApi } from '../../src/shared/api';
+import type { LogSourceInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake core only: the logs below are made up here, and nothing is pruned anywhere.
 const col = (key: string, label: string, kind: 'time' | 'text' | 'number' = 'text', filter = false) => ({ key, label, kind, filter });
@@ -178,6 +179,23 @@ describe('LogsDialog', () => {
     await flushPromises();
     expect(calls.find((c) => c.method === 'logs.setRetention')?.params).toEqual({ source: 'runs', days: 30 });
     w.unmount();
+  });
+
+  it('ALinkToRetention_OpensThePageWithRetentionOpen_AndEachNewLinkOpensItAgain', async () => {
+    const { api } = fakeApi();
+    const w = mount(LogsDialog, { props: { api, page: true, retention: 1 }, attachTo: document.body });
+    await flushPromises();
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(true);
+    await w.get('[data-test=logs-retention-open]').trigger('click');
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(false);
+    await w.setProps({ retention: 2 });
+    expect(w.find('[data-test=logs-retention]').exists()).toBe(true);
+    w.unmount();
+    // Without a link the page opens with no panel.
+    const plain = mount(LogsDialog, { props: { api, page: true, retention: null }, attachTo: document.body });
+    await flushPromises();
+    expect(plain.find('[data-test=logs-retention]').exists()).toBe(false);
+    plain.unmount();
   });
 
   it('ACloudViewerReads_AndPrunesOrSetsRetentionOnlyUnderLogsCleanUp', async () => {

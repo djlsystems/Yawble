@@ -1,7 +1,7 @@
 // Scripts as the window reads them (the core's scripts.* calls, Ui/ScriptsRpc.cs), and what the designer works out
 // itself: the files as a tree, script.json as a form, setting values by type.
 import { ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 
 /** Settings > Scripts: what applies to every script. tellOtherTeams: a tell may name another team (on by default). */
 export interface ScriptsAppSettings { tellOtherTeams: boolean }
@@ -96,12 +96,17 @@ export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
 
 /**
  * A team's use of a script (the script is enabled on the team): the team's member for it, its limits, whether its run
- * goes and its last run. The setting values, the triggers, the saved values and the runs are each team's own.
+ * goes, its last run and what its runs reported. The setting values, the triggers, the saved values and the runs are each team's own.
  */
 export interface ScriptTeam {
   useId: number; teamId: number; team: string; memberId: number; member: string;
   timeoutMin: number | null; maxTells: number; running: boolean; lastRun: ScriptRun | null;
+  /** The newest lines its runs reported (report()), newest first; absent from an older core. */
+  reports?: ScriptReport[];
 }
+
+/** One line a run reported (report() in the yawble module): what the script did, with when (ISO time). */
+export interface ScriptReport { id: number; runId: number; text: string; test: boolean; at: string }
 
 /** A script: it stands by itself, and `teams` are the teams that use it (none: it is Unassigned). */
 export interface ScriptSummary {
@@ -376,6 +381,23 @@ export function changeRows(c: CodeChanges | null): { path: string; what: 'Added'
     ...c.deleted.map((path) => ({ path, what: 'Deleted' as const, opens: false })),
   ];
 }
+
+// ---------------------------------------------------------------- the Explain dialog's words
+
+/**
+ * The words of a script's Explain dialog (scripts.explain; scripts.explainRefresh answers the same; the
+ * scripts.explainChanged push carries it with the script's id), typed once in the shared core types.
+ */
+export type { ExplainWords, ScriptExplainAnswer, ScriptExplainChanged, ScriptExplainNeeds } from '../../../shared/coreTypes';
+
+/** The push that says a script's words changed, or a pass over them started or ended (data: ScriptExplainChanged). */
+export const SCRIPT_EXPLAIN_CHANGED = 'scripts.explainChanged';
+
+/** A script's words: read them as kept (scripts.explain), or ask the core to write them again (scripts.explainRefresh, the person's click). */
+export const scriptExplainApi = (api: YawbleApi) => ({
+  get: (id: number) => api.call('scripts.explain', { id }),
+  refresh: (id: number) => api.call('scripts.explainRefresh', { id }),
+});
 
 /** Whether the code concierge pane is shown beside the editor, kept for the next visit (shown until hidden). */
 const CODE_PANE_KEY = 'yawble.scriptCodePane';

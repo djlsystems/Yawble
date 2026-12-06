@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { BacklogItem, BacklogItemDetail, TeamSummary, YawbleApi } from '../../../shared/api';
+import type { BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import BusyLabel from '../components/BusyLabel.vue';
@@ -178,7 +179,7 @@ const stop = computed(() => !!doing.value || !!props.held);
         <label>New team's name<input v-model="newTeam.name" data-test="backlog-bulk-new-team" placeholder="e.g. Billing" /></label>
         <label>Its repository (address or folder, optional)<input v-model="newTeam.repo" class="mono" placeholder="https://git.example.com/owner/repo.git" /></label>
         <label>Manager's agent
-          <select v-model="newTeam.cli"><option value="">Default (Settings &gt; Teams)</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="grok">Grok</option><option value="copilot">Copilot</option><option value="antigravity">Antigravity</option></select>
+          <select v-model="newTeam.cli"><option value="">Default (Settings &gt; Teams)</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="grok">Grok</option><option value="grok-unified">Grok (unified)</option><option value="copilot">Copilot</option><option value="antigravity">Antigravity</option></select>
         </label>
       </template>
       <p v-if="confirmAgain" class="warn small" data-test="backlog-bulk-again-confirm">

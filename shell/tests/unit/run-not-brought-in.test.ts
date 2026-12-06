@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { defineComponent, h } from 'vue';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import { memberStateLabel, memberStateOf } from '../../src/renderer/src/faces/faces';
-import type { AgentCard, YawbleApi } from '../../src/shared/api';
+import type { AgentCard } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 /**
  * A run whose agent finished, but whose branch the app could not bring into the team repository (the core's failure

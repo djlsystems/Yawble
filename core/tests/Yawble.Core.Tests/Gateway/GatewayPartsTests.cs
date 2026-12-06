@@ -104,6 +104,44 @@ public class GatewayPartsTests
         }
     }
 
+    [Trait("Speed", "Slow")]
+    [Fact]
+    public async Task SandboxGrokAuth_JsonForm_IsTheSameOnEveryCall_AndAnExpiredAskWithNothingHeldFailsAtOnce()
+    {
+        const string expected = "{\"access_token\":\"yawrt_placeholder-for-test\",\"expires_in\":3600,\"issuer\":\"https://auth.x.ai\"}\n";
+        foreach (var expired in new string?[] { null, "1" })
+        {
+            var psi = Binaries.GrokAuth();
+            psi.Environment["YAWBLE_RUN_TOKEN"] = "yawrt_placeholder-for-test";
+            psi.Environment[Yawble.Core.Sandboxing.AgentPresets.GrokAuthJsonVariable] = "1";
+            if (expired is not null) psi.Environment["GROK_AUTH_EXPIRED"] = expired;
+            using var p = Process.Start(psi)!;
+            p.StandardInput.Close();
+            var stdout = await p.StandardOutput.ReadToEndAsync(Ct);
+            await p.WaitForExitAsync(Ct);
+            Assert.Equal(0, p.ExitCode);
+            Assert.Equal(expected, stdout);
+            using var doc = System.Text.Json.JsonDocument.Parse(stdout);
+            Assert.Equal("https://auth.x.ai", doc.RootElement.GetProperty("issuer").GetString());
+        }
+
+        var none = Binaries.GrokAuth();
+        none.Environment.Remove("YAWBLE_RUN_TOKEN");
+        none.Environment[Yawble.Core.Sandboxing.AgentPresets.GrokAuthJsonVariable] = "1";
+        none.Environment["GROK_AUTH_EXPIRED"] = "1";
+        var started = Stopwatch.StartNew();
+        using (var p = Process.Start(none)!)
+        {
+            // stdin stays open: it must not wait for input.
+            var stdout = await p.StandardOutput.ReadToEndAsync(Ct);
+            await p.WaitForExitAsync(Ct);
+            Assert.Equal(1, p.ExitCode);
+            Assert.Equal("", stdout);
+            p.StandardInput.Close();
+        }
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(20), $"took {started.Elapsed}");
+    }
+
     [Fact]
     public void GrokHome_ReadsTheObservedShapes_AndNothingElse()
     {
@@ -123,6 +161,15 @@ public class GatewayPartsTests
         // Two entries: the one that expires last wins. Milliseconds and ISO strings are read too.
         File.WriteAllText(home.AuthFile, """{"a":{"access_token":"FAKE-old","expires_at":1700000000000},"b":{"access_token":"FAKE-new","expires_at":"2099-01-01T00:00:00Z"}}""");
         Assert.Equal("FAKE-new", home.ReadSession()!.AccessToken);
+
+        // Grok CLI 2.x (unified account) keeps Cursor's session beside the xAI one, expiring much later: never sent.
+        File.WriteAllText(home.AuthFile, """{"cursor::session":{"key":"FAKE-cursor","auth_mode":"oidc","refresh_token":"FAKE-cr","expires_at":"2099-01-01T00:00:00Z"},"https://auth.x.ai::abc":{"key":"FAKE-xai","auth_mode":"oidc","refresh_token":"FAKE-xr","expires_at":"2098-01-01T00:00:00Z"}}""");
+        Assert.Equal("FAKE-xai", home.ReadSession()!.AccessToken);
+        // Cursor's session alone is no Grok sign-in.
+        var cursorOnly = """{"cursor::session":{"key":"FAKE-cursor","refresh_token":"FAKE-cr","expires_at":"2099-01-01T00:00:00Z"}}""";
+        File.WriteAllText(home.AuthFile, cursorOnly);
+        Assert.Null(home.ReadSession());
+        Assert.Equal(GrokAuthState.NoToken, GrokHome.Inspect(cursorOnly, DateTimeOffset.UnixEpoch));
 
         File.WriteAllText(home.AuthFile, "{ not json");
         Assert.Null(home.ReadSession());

@@ -90,6 +90,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 if (page.Count == 0) return read;
                 var testers = TesterRule.ByTeam(await bus.AllMemberRowsAsync(ct));
                 _projector.TestersOf = team => testers.TryGetValue(team, out var s) ? s : NoTesters;
+                // A tester's hand-back is read over its deliverable's thread, as the completion check reads it.
+                var threads = new Dictionary<long, IReadOnlyList<Message>>();
+                foreach (var m in page)
+                    if (m.Type == MessageTypes.Handback && !threads.ContainsKey(m.CorrelationId) && m.Source.IndexOf('/') is > 0 and var slash
+                        && testers.TryGetValue(m.Source[..slash], out var teamTesters) && teamTesters.Contains(m.Source[(slash + 1)..]))
+                        threads[m.CorrelationId] = await bus.DeliverableThreadAsync(m.CorrelationId, ct);
+                _projector.ThreadOf = d => threads.TryGetValue(d, out var t) ? t : null;
                 // One transaction per page: one disk flush for the page, and the cursor moves with what it read.
                 store.InBatch(() =>
                 {
@@ -150,7 +157,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
             "backlog.list" => Items(store.Items(p.Flag("archived"))),
             "backlog.add" => ItemJson(store.AddItem(Required(p.Str("title"), "a title"), p.OptText("body", trim: false) ?? "", p.OptText("team", trim: false))),
-            "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), p.OptText("body", trim: false), p.OptText("state", trim: false), p.OptText("team", trim: false)),
+            "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), EditedText(p, "body"), p.OptText("state", trim: false), EditedText(p, "team")),
             "backlog.move" => MoveItem(p.Long("id"), p.Str("direction")),
             "backlog.archive" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = store.Now() })),
             "backlog.restore" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = null })),
@@ -354,7 +361,23 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     // ---------------------------------------------------------------- the backlog
 
-    private JsonNode EditItem(long id, string? title, string? body, string? state, string? team = null)
+    /// <summary>
+    /// A text field of an edit: null when it is absent or JSON null (the old value stays), otherwise the text exactly as
+    /// it came, blank included. Any other type is refused.
+    /// </summary>
+    private static string? EditedText(RpcArgs p, string key) =>
+        p[key] switch
+        {
+            null => null,
+            JsonValue v when v.TryGetValue<string>(out var s) => s,
+            _ => throw p.Bad($"{key} must be text"),
+        };
+
+    /// <summary>
+    /// Title and state: null keeps the old value (a blank title keeps it too). Body and team: null keeps the old value;
+    /// blank text empties the body and clears the team.
+    /// </summary>
+    private JsonNode EditItem(long id, string? title, string? body, string? state, string? team)
     {
         var item = ItemOr(id);
         if (state is not null && state is not ("pending" or "ready" or "implemented"))
@@ -363,9 +386,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         return ItemJson(Save(item with
         {
             Title = title?.Trim() is { Length: > 0 } t ? t : item.Title,
-            Body = body ?? item.Body,
+            Body = body is null ? item.Body : string.IsNullOrWhiteSpace(body) ? "" : body,
             State = state ?? item.State,
-            Team = team ?? item.Team,
+            Team = team is null ? item.Team : string.IsNullOrWhiteSpace(team) ? null : team,
         }));
     }
 

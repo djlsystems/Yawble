@@ -5,7 +5,7 @@ import { MonitorScene } from '../../src/renderer/src/monitor/scene';
 import { capEffects, cardOf, DensityCaps, FocusDim, focusAlpha, onYouNode, pulsePeriodMs, runFill, teamOfKey, youNodeAt } from '../../src/renderer/src/monitor/rhythm';
 import { busyMembers, openDeliverables, deliverableEnds, deliverableLook, deliverableNodeLook, DeliverableNodesEach } from '../../src/renderer/src/monitor/deliverables';
 import { readStep, type StepKind, type StepRow } from '../../src/renderer/src/monitor/steps';
-import type { DeliverableSummary } from '../../src/shared/api';
+import type { DeliverableSummary } from '../../src/shared/coreTypes';
 
 /**
  * The scene's deliverable nodes, work rhythm, You node, card-numbered comets, density, focus and reduced

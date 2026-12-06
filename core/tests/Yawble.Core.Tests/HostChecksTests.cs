@@ -62,10 +62,11 @@ public class HostChecksTests
     }
 
     [Fact]
-    public void OnlyLinuxHasChecks()
+    public void LinuxHasItsChecksAndTheLimits_MacOSTheLimitsOnly_WindowsNone()
     {
         var checks = HostChecks.ForThisHost().Run();
-        if (OperatingSystem.IsLinux()) Assert.Equal(["apparmor-userns", "bwrap", "slirp4netns"], checks.Select(c => c.Id));
+        if (OperatingSystem.IsLinux()) Assert.Equal(["apparmor-userns", "bwrap", "slirp4netns", "run-limits"], checks.Select(c => c.Id));
+        else if (OperatingSystem.IsMacOS()) Assert.Equal(["run-limits"], checks.Select(c => c.Id));
         else Assert.Empty(checks);
     }
 }

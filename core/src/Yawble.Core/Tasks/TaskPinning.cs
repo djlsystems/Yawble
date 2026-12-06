@@ -209,18 +209,34 @@ public static class TaskPinning
             ["watch"] = new JsonArray(d.Watch.OrderBy(x => x, StringComparer.Ordinal).Select(x => (JsonNode?)x).ToArray()),
             ["pin_mode"] = d.PinMode,
         };
-        // The bindings (where each value comes from), never a value: replacing an expired token asks nothing, re-pointing a binding asks
-        // again. Absent when there are none, so a task saved before bindings existed keeps the hash it was approved at.
-        if (d.EnvFromConnections.Count > 0)
-            node["env_from_connections"] = new JsonArray(d.EnvFromConnections.OrderBy(b => b.Name, StringComparer.Ordinal).Select(b => (JsonNode?)new JsonObject
-            {
-                ["name"] = b.Name, ["connection_id"] = b.ConnectionId, ["field"] = b.Field, ["connection_name"] = b.ConnectionName,
-            }).ToArray());
+        // Absent when there are no bindings, so a task saved before bindings existed keeps the hash it was approved at.
+        if (SecretPlaces(d) is { } places) node["env_from_connections"] = places;
         // Absent for a program that runs in a repository, so such a definition keeps the hash it was approved at.
         if (d.Folder is not null) node["folder"] = OperatingSystem.IsWindows() ? d.Folder.ToLowerInvariant() : d.Folder;
+        // Absent for a task without parameters, so such a definition keeps the hash it was approved at. The parameters
+        // (names, kinds, ranges, choices) are pinned; the values a run gives are not, so Always allow covers each value that passes.
+        if (d.Params.Count > 0) node["params"] = TaskParams.Json(d.Params);
         var json = node.ToJsonString();
         return (json, Sha256(json));
     }
+
+    /// <summary>
+    /// The rule "a secret's place changed asks again", in one place: where each of a task's secrets comes from (the
+    /// variable's name, the Connection by id and by the name the person was shown, and its field), sorted by variable,
+    /// never a value. It is part of the pinned definition (<see cref="Definition"/>), so "Always allow" stops covering a
+    /// task when any place changes, and replacing a value inside the Connection changes nothing here and asks nothing.
+    /// Null when the task takes nothing from a Connection.
+    /// </summary>
+    public static JsonArray? SecretPlaces(HostTaskDef d) =>
+        d.EnvFromConnections.Count == 0 ? null
+        : new JsonArray(d.EnvFromConnections.OrderBy(b => b.Name, StringComparer.Ordinal).Select(b => (JsonNode?)new JsonObject
+        {
+            ["name"] = b.Name, ["connection_id"] = b.ConnectionId, ["field"] = b.Field, ["connection_name"] = b.ConnectionName,
+        }).ToArray());
+
+    /// <summary>True when a secret's place differs between the approved definition and this one (<see cref="SecretPlaces"/>): it asks again.</summary>
+    public static bool SecretPlaceChanged(HostTaskDef approved, HostTaskDef now) =>
+        !JsonNode.DeepEquals(SecretPlaces(approved), SecretPlaces(now));
 
     /// <summary>SHA-256 over the sorted "path NUL blob" lines of the pinned files, as read from the commit.</summary>
     public static string FilesHash(IReadOnlyList<(string Path, string Blob)> files) =>

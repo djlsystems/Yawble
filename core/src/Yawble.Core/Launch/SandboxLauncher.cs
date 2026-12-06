@@ -677,6 +677,7 @@ public sealed record LaunchOutcome(
         ["guardrails"] = Guardrails.Select(g => new Dictionary<string, string> { ["kind"] = g.Kind, ["path"] = g.Path, ["action"] = g.Action }).ToList(),
         ["retryAfter"] = RateLimitedUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         ["sandboxRefusal"] = Refusal?.WireCode,
+        ["limit"] = Exit?.Limit?.Reason,
     };
 }
 
@@ -703,7 +704,8 @@ public sealed class SandboxLauncher(
     Func<int, RunTree?>? runTrees = null,
     IRunFolderHolders? runFolderHolders = null,
     Action<string>? log = null,
-    Agents.ICliModelSettings? cliSettings = null)
+    Agents.ICliModelSettings? cliSettings = null,
+    IDiskMeasurer? diskMeasurer = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -729,6 +731,32 @@ public sealed class SandboxLauncher(
     /// </summary>
     public Agents.ModelResolution ResolveModel(LaunchMember member) =>
         Agents.AgentModels.Resolve(member.Model, member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli), member.Cli, cliSettings);
+
+    /// <summary>
+    /// Whether the agent still offers a model name, per base CLI (<see cref="Agents.ModelCatalog.OfferedAsync"/>); set
+    /// once the catalog exists. Null: every name stands.
+    /// </summary>
+    public Func<AgentCli, CancellationToken, Task<Func<string, bool>>>? OfferedModels { get; set; }
+
+    /// <summary>
+    /// The model a run is launched with: <see cref="ResolveModel"/>, passing over a name the agent no longer offers
+    /// (<see cref="Agents.ModelResolution.Replaced"/>), so the stale name never reaches the CLI or the gateway.
+    /// </summary>
+    public async Task<Agents.ModelResolution> ResolveRunModelAsync(LaunchMember member, CancellationToken ct)
+    {
+        var plain = ResolveModel(member);
+        if (OfferedModels is null || plain.Source == Agents.ModelSources.Cli) return plain;
+        var offered = await OfferedModels(member.Cli, ct);
+        return Agents.AgentModels.Resolve(member.Model, member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli),
+            () => cliSettings?.DefaultModel(member.Cli), offered);
+    }
+
+    /// <summary>
+    /// The model a run's record names at launch: the resolved one, except that a Grok (unified) run with none is given
+    /// <see cref="AgentPresets.GrokUnifiedModel"/> (its --model and GROK_DEFAULT_MODEL), so it records that.
+    /// </summary>
+    public static string RecordedModel(AgentCli cli, string resolved) =>
+        cli == AgentCli.GrokUnified ? AgentPresets.GrokUnifiedModel(resolved) : resolved;
 
     /// <summary>The credential mode a run of this CLI and kind uses (the one place it is decided; Describe uses it too).</summary>
     private CredentialMode ModeFor(AgentCli cli, RunKind kind, CredentialMode? configured)
@@ -813,6 +841,9 @@ public sealed class SandboxLauncher(
             var help = detected?.InstallHelp is { Length: > 0 } h ? " " + h : "";
             throw new ArgumentException($"{id} is not installed on this computer, so this member cannot run.{help}");
         }
+        // The other build of the same command (Grok 1.0.x for the unified agent, 2.x for the legacy one): the run stops here.
+        if (!forProbe && detected.WrongAgent is { } wrong)
+            throw new ArgumentException($"This member's agent is '{cli.DisplayName()}', which cannot run the CLI installed here. {wrong}");
         return CliInstall.FromDetected(host.Os, Root(host.Home), detected, host.Folders ?? DiskFolders.Instance, host.Canonicalize);
     }
 
@@ -950,9 +981,12 @@ public sealed class SandboxLauncher(
             // The team's documents, made on a member's first run (owner-only, like the member's own folders).
             if (synthetic is null && layout.TeamRoot.Length > 0)
                 layout = layout with { TeamDocuments = layout.TeamDocumentsCandidate };
+            // The deny list's look at the host (as DeniedLstat below): a denial through a dangling link then ".." that reads
+            // as a grant refuses the run (card 1037).
+            var deniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat;
             var merged = synthetic is not null
-                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize)
-                : policies.Effective(member.Id, layout);
+                ? PolicyMerger.Merge(policies.GetGlobal(), null, null, layout, host.Canonicalize, deniedLstat: deniedLstat, atLaunch: true)
+                : policies.Effective(member.Id, layout, deniedLstat: deniedLstat);
             if (merged.Violations.Count > 0) return Fail("the effective policy is refused: " + string.Join("; ", merged.Violations));
             policy = merged.Policy;
         }
@@ -961,7 +995,27 @@ public sealed class SandboxLauncher(
             return Fail("cannot lay out this run: " + ex.Message);
         }
 
-        var resolvedModel = ResolveModel(member);
+        var resolvedModel = await ResolveRunModelAsync(member, ct);
+        if (resolvedModel.Replaced is not null)
+        {
+            var note = Agents.AgentModels.ReplacedNote(resolvedModel, member.Cli);
+            log?.Invoke($"{runKey}: {note}");
+            if (request.Bus is { } said && probe is null)
+            {
+                try { await said.ProgressAsync(note, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log?.Invoke($"{runKey}: the model note was not posted: {ex.Message}"); }
+            }
+        }
+        // A prompt too long for the command line goes to a file in the member's home; the CLI is told to read it.
+        string? prompt;
+        try
+        {
+            prompt = LongPrompt.Place(layout, request.Prompt);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Fail("the run's prompt is too long for a command line and could not be written to a file: " + ex.Message);
+        }
         var activity = new RunActivity(_clock);
         // The heavy-work lease holds this run's idle watchdog while the run waits in the lease's queue.
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
@@ -998,7 +1052,7 @@ public sealed class SandboxLauncher(
                         Layout = layout,
                         Credential = mode,
                         Kind = kind,
-                        Prompt = request.Prompt,
+                        Prompt = prompt,
                         Model = string.IsNullOrEmpty(resolvedModel.Model) ? null : resolvedModel.Model,
                         Custom = member.Custom,
                         RunId = runKey,
@@ -1011,26 +1065,38 @@ public sealed class SandboxLauncher(
                         // Linux and macOS: the deny list is looked at on the host at every launch (a link mended or
                         // broken since the last run counts).
                         DeniedLstat = host.Os == TargetOs.Windows ? null : host.Lstat ?? DeniedLinks.HostLstat,
+                        // Read the web: the CA's public certificate and the env that points the run's clients at it,
+                        // only when this run's team has it on (the gateway factory decided, GatewayRunFactory).
+                        ReadWeb = gateway.ReadWeb,
                     };
                     Compiling?.Invoke(spec);
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
                     foreach (var change in compiled.DeniedChanges) log?.Invoke($"{runKey}: {change.Describe()}");
                     // What this run really ran with, for the run's record (and cost over time): agent, resolved model, CLI version, argv.
-                    records.RanWith(runKey, member.Agent ?? cliName, resolvedModel.Model, resolvedModel.Source, cliInstall.Version,
-                        Agents.RunArgv.ForRecord(compiled.Argv, request.Prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
+                    records.RanWith(runKey, member.Agent ?? cliName, RecordedModel(member.Cli, resolvedModel.Model), resolvedModel.Source, cliInstall.Version,
+                        Agents.RunArgv.ForRecord(compiled.Argv, prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
                     RunFolders.Prepare(layout, compiled.Seeds);
+                    // Read the web off for this run: an earlier run's CA files (public certificates) are removed, so a
+                    // client that looks for them by name finds none.
+                    if (spec.ReadWeb is null)
+                        foreach (var file in new[] { SandboxRequestCompiler.ReadWebCaFile(layout), SandboxRequestCompiler.ReadWebBundleFile(layout) })
+                            if (Ops.HostWrites.Exists(layout.Workspace, file)) Ops.HostWrites.Delete(layout.Workspace, file);
                     if (spec.RunTemp is { } folder)
                     {
                         runTemp = folder;
                         RunTempFolder.Create(folder, host.RunTempOwner);
                     }
                     // Codex, gateway-held: the placeholder replaces whatever is there (an earlier run's copy of the real sign-in).
+                    // A terminal session gets the run token as an API key: Codex's terminal UI exits on the ChatGPT-shaped
+                    // one, whose account it cannot read through the plain-http gateway host (TerminalPlaceholderAuthJson).
                     if (mode == CredentialMode.CodexGatewaySignIn)
                     {
-                        var placeholder = codexHostAuth is null ? null : new Credentials.CodexHostSession(codexHostAuth, () => null).PlaceholderAuthJson(token)
-                            ?? throw new InvalidOperationException("Codex's sign-in on this computer could not be read: run 'codex login' in your own terminal");
+                        var hostSession = codexHostAuth is null ? null : new Credentials.CodexHostSession(codexHostAuth, () => null);
+                        var placeholder = hostSession is null ? null
+                            : (kind == RunKind.Interactive ? hostSession.TerminalPlaceholderAuthJson(token) : hostSession.PlaceholderAuthJson(token))
+                              ?? throw new InvalidOperationException("Codex's sign-in on this computer could not be read: run 'codex login' in your own terminal");
                         Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.CodexAuthFile(layout), placeholder ?? "{}");
                     }
                     // Codex: a copy of the person's sign-in in the member's own Codex home (copied back if refreshed).
@@ -1073,9 +1139,12 @@ public sealed class SandboxLauncher(
                 try
                 {
                     activity.Touch();
+                    // The run's memory, process and CPU limits, where the backend enforces them (RunLimits).
+                    // A memory or CPU limit the policy leaves unset gets the default (RunLimits.WithDefaults).
+                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(RunLimits.WithDefaults(compiled.Compute, RunLimits.MachineMemoryMb())) : backend;
                     process = kind == RunKind.Headless
-                        ? backend.Spawn(requestJson)
-                        : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
+                        ? spawner.Spawn(requestJson)
+                        : spawner.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
                 }
                 catch (SandboxStartException ex)
                 {
@@ -1101,19 +1170,24 @@ public sealed class SandboxLauncher(
                     if (probe?.Output is { } sink)
                     {
                         output.Data += sink;
-                        errors!.Data += sink;
+                        errors!.Data += probe.ErrorOutput ?? sink;
                     }
                     // A headless agent run ends once the CLI's final answer is out, even if a leftover process keeps the CLI
                     // waiting (FinalAnswer). Not for a probe (its script is not a CLI) nor an interactive session.
                     var answer = kind == RunKind.Headless && probe is null && FinalAnswer.Detects(member.Cli) ? new FinalAnswer(member.Cli, _clock) : null;
                     if (answer is not null) output.Data += answer.Write;
+                    // The disk quota: the member's folder (its clones, home and temp folder are all under it), not a probe's.
+                    var disk = probe is null && compiled.Compute.DiskMb is { } diskMb
+                        ? new DiskQuota([layout.MemberRoot], diskMb, diskMeasurer, _clock, supervisorOptions?.DiskEvery)
+                        : null;
                     // The run's temp folder goes only once its processes are gone (a live build holds sockets in it), and
                     // before the run is reported done.
+                    var tree = TreeFor(process.Id);
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
-                        answer is null ? null : () => answer.At, TreeFor(process.Id),
+                        answer is null ? null : () => answer.At, tree,
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },
-                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"));
-                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output);
+                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk);
+                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output, tree);
                     registry.Add(live);
                     SupervisedExit exit;
                     try
@@ -1124,23 +1198,29 @@ public sealed class SandboxLauncher(
                     {
                         registry.Remove(live);
                     }
+                    // A run stopped on a hard limit says so at the end of its own output too, not only on its card.
+                    if (exit.Limit is { } hit) output.Write(System.Text.Encoding.UTF8.GetBytes($"\r\n[yawble] {hit.Reason}\r\n"));
 
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
+                    // A Grok run launched on the CLI's own default: the record names the model its model requests used.
+                    if (member.Cli is AgentCli.Grok or AgentCli.GrokUnified && gateway.ModelUsed is { Length: > 0 } used)
+                        records.ModelUsed(runKey, used);
                     var end = exit.End;
                     // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it
                     // shares stderr with the workload, so only the last such line that agrees with the exit code counts.
-                    var refusal = end == RunEnd.Failed && backend.ExecutorReportsOnStderr
+                    // A run stopped on a hard limit (exit.Limit) ends on that limit: never a refusal, a credential or a usage limit.
+                    var refusal = end == RunEnd.Failed && exit.Limit is null && backend.ExecutorReportsOnStderr
                         ? Yawble.Core.Sandboxing.SandboxDiagnostics.ExecutorRefusal((errors ?? output).Snapshot(), exit.ExitCode)
                         : null;
                     // A code refused before launch means the agent never started: the run did not start, as on the
                     // in-process route. backend_error can come from an accepted run, so that run stays failed.
                     if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
-                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && verdict.CredentialRejected) end = RunEnd.Credential;
+                    if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && exit.Limit is null && verdict.CredentialRejected) end = RunEnd.Credential;
                     var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
                     var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
-                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null ? verdict.RateLimitedUntil : null };
+                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null && exit.Limit is null ? verdict.RateLimitedUntil : null };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
@@ -1193,7 +1273,8 @@ public sealed class SandboxLauncher(
 
     private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
     {
-        var reason = end switch
+        // A hard limit (the backend's, or the disk quota) is the run's end reason, word for word.
+        var reason = exit.Limit is { } limit ? limit.Reason : end switch
         {
             RunEnd.Completed => null,
             RunEnd.Failed => $"the agent CLI exited with code {exit.ExitCode}",
@@ -1204,12 +1285,13 @@ public sealed class SandboxLauncher(
             RunEnd.Credential => credentialReason ?? GatewayVerdict.CredentialReason,
             _ => end.ToString(),
         };
-        if (exit.EndedAfterAnswer)
+        if (exit.EndedAfterAnswer && exit.Limit is null)
             reason = "the agent gave its final answer but did not exit (a leftover process kept it waiting), so its sandbox was ended";
         if (exit.LeftBehind > 0)
             reason = (reason is null ? "" : reason + "; ") + $"{exit.LeftBehind} of the run's processes were still running after SIGTERM and SIGKILL";
         else if (exit.TreeSurvived)
             reason =(reason is null ? "" : reason + "; ") + "the sandbox was not gone within 5 s of the kill, so its handle was freed";
+        reason = ShownWindows.WithShown(reason, exit.WindowShown);
         return reason;
     }
 

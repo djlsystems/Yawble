@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import { availableWidth, reloadTileSize, resetTileSize, setTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
-import type { YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 const mk = (id: number, name: string, over: Partial<TeamSummary> = {}) =>
   ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over }) as TeamSummary;
@@ -17,22 +18,23 @@ function fakeApi(calls: string[] = []): YawbleApi {
 function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], api = fakeApi()) {
   return mount(TeamsList, { props: { teams, archived, api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
 }
-const tiles = (w: ReturnType<typeof mountList>) => [...w.findAll('[data-test=team-card]'), w.get('[data-test=team-card-new-tile]')];
+const tiles = (w: ReturnType<typeof mountList>) => w.findAll('[data-test=team-card]');
 const move = (x: number, y: number) => window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, pointerId: 1 }));
 const up = () => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
 
 describe('Teams list tiles: one shared size', () => {
   beforeEach(() => { localStorage.clear(); resetTileSize(); document.body.innerHTML = ''; });
 
-  it('gives every team tile and the New team tile the shared size', async () => {
+  it('gives every team tile the shared size; New team is the toolbar\'s, not a tile', async () => {
     const w = mountList([mk(1, 'a'), mk(2, 'b')]);
     await flushPromises();
     const grid = w.get('[data-test=team-grid]');
     expect(grid.attributes('style')).toContain('--tile-w: 320px');
     expect(grid.attributes('style')).toContain('--tile-h: 260px');
-    expect(tiles(w)).toHaveLength(3); // two teams and the New team tile, all in the one grid
+    expect(tiles(w)).toHaveLength(2); // the two teams, in the one grid
     for (const t of tiles(w)) expect(grid.element.contains(t.element)).toBe(true);
-    expect(w.get('[data-test=team-card-new-tile]').find('[data-test=tile-grip]').exists()).toBe(true);
+    expect(grid.find('[data-test=team-card-new-tile]').exists()).toBe(false);
+    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
     w.unmount();
   });
 
@@ -119,11 +121,11 @@ describe('Teams list tiles: the gaps are resize handles', () => {
   beforeEach(() => { localStorage.clear(); resetTileSize(); document.body.innerHTML = ''; });
   const down = (h: any, x = 0, y = 0) => h.trigger('pointerdown', { clientX: x, clientY: y, pointerId: 1, button: 0 });
 
-  it('every tile, the New team tile and archived tiles have a width and a height handle with labels', async () => {
+  it('every tile and archived tile has a width and a height handle with labels', async () => {
     const w = mountList([mk(1, 'a'), mk(2, 'b')], [mk(3, 'old', { archived: true })]);
     await w.get('[data-test=show-archived]').trigger('click');
-    expect(w.findAll('[data-test=tile-handle-w]')).toHaveLength(4);
-    expect(w.findAll('[data-test=tile-handle-h]')).toHaveLength(4);
+    expect(w.findAll('[data-test=tile-handle-w]')).toHaveLength(3);
+    expect(w.findAll('[data-test=tile-handle-h]')).toHaveLength(3);
     expect(w.get('[data-test=tile-handle-w]').attributes('aria-label')).toBe('Resize all team tiles: width');
     expect(w.get('[data-test=tile-handle-h]').attributes('aria-label')).toBe('Resize all team tiles: height');
     // outside the tile, so they never cover its content or clicks

@@ -62,6 +62,15 @@ public sealed class ConciergeService
     private readonly ConcurrentDictionary<string, bool> _eventful = new();
     /// <summary>The chats whose plan came to its end after something cost time: their next turn without a message is the retrospective.</summary>
     private readonly ConcurrentDictionary<string, byte> _retroDue = new();
+
+    /// <summary>Chats whose next turn, once this one ends, compacts the notes and lessons (the prompt found them too long).</summary>
+    private readonly ConcurrentDictionary<string, byte> _compactDue = new();
+
+    /// <summary>The last compaction turn: the notes' version it started from, and when. One per version, <see cref="CompactEvery"/> apart.</summary>
+    private (int NotesVersion, DateTimeOffset At)? _lastCompaction;
+
+    /// <summary>The least time between two compaction turns.</summary>
+    public static readonly TimeSpan CompactEvery = TimeSpan.FromHours(6);
     /// <summary>After this many turns in a row without a message from the person, a result is only posted: the person writes to go on.</summary>
     public const int MaxCarryOnTurns = 8;
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
@@ -396,6 +405,8 @@ public sealed class ConciergeService
             }
             // A plan's end after something cost time: this turn looks back on it (a result that arrived meanwhile comes first).
             var retro = text is null && !carriesOn && _retroDue.TryRemove(id, out _);
+            // Notes or lessons the last prompt found too long: this turn compacts them (after a retrospective, if one is due).
+            var compact = text is null && !carriesOn && !retro && _compactDue.TryRemove(id, out _);
             var focus = await TeamNameAsync(conversation.TeamId, ct);
             // Who started this turn decides what its tools may do: only a message from the app's window on this computer is
             // local; anything else (the Cloud Link, or a caller not known) keeps to what a remote viewer may do, and so do
@@ -413,15 +424,19 @@ public sealed class ConciergeService
             var scope = new ConciergeTurn(id, byPerson, actsRemote, carriesOn);
             var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
             var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
-            tools.LessonsSeen = lessons.Version;
             var notes = _store.NotesNow();
             var notesLimit = _store.NotesLimit();
             var lessonsLimit = _store.LessonsLimit();
-            // A turn whose prompt carries the notes whole may write them; one that saw only part must read them first.
-            tools.NotesSeen = ConciergePrompt.NotesWhole(notes.Text, notesLimit) ? notes.Version : null;
-            var prompt = ConciergePrompt.Build(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
+            var built = ConciergePrompt.BuildTurn(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
-                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit);
+                waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit,
+                compact: compact);
+            if (compact) _lastCompaction = (notes.Version, _clock.GetUtcNow());
+            else if (built.NeedsCompaction && CompactionAllowed(notes.Version)) _compactDue[id] = 0;
+            // A turn whose prompt carries the notes (the lessons) whole may write them; one that saw only part must read them first.
+            tools.NotesSeen = built.NotesWhole ? notes.Version : null;
+            tools.LessonsSeen = built.LessonsWhole ? lessons.Version : null;
+            var prompt = built.Text;
             Publish(TurnJson(turn, "running", null));
             _ = Task.Run(() => RunTurnAsync(turn, prompt, tools, carriesOn));
         }
@@ -573,6 +588,8 @@ public sealed class ConciergeService
     {
         if (ConciergeHostTasks.IsCompanion(wake.Member)) return true;
         if (ConciergeHostTasks.ConversationOf(wake.Member) is not { } conversationId) return false;
+        // A notice on the way (queued, or a queued run started) is no result: the chat gets its Update when the run is over.
+        if (wake.Progress) return true;
         if (_store.Get(conversationId) is null) return true; // the chat was deleted meanwhile: nobody to tell
         var (kind, text) = ConciergeHostTasks.UpdateFor(wake, team);
         var id = _store.AddUpdate(conversationId, text, team, kind, null);
@@ -680,7 +697,14 @@ public sealed class ConciergeService
             _retroDue[turn.ConversationId] = 0;
             _followUps[turn.ConversationId] = _clock.GetUtcNow() + _followUpAfter;
         }
+        // Notes the prompt found too long: a compaction turn follows (stopped by the person: not now).
+        if (state == "stopped") _compactDue.TryRemove(turn.ConversationId, out _);
+        else if (_compactDue.ContainsKey(turn.ConversationId)) _followUps.TryAdd(turn.ConversationId, _clock.GetUtcNow() + _followUpAfter);
     }
+
+    /// <summary>A compaction turn may start: none yet, or the notes changed since the last one and <see cref="CompactEvery"/> passed.</summary>
+    private bool CompactionAllowed(int notesVersion) =>
+        _lastCompaction is not { } last || (last.NotesVersion != notesVersion && _clock.GetUtcNow() - last.At >= CompactEvery);
 
     /// <summary>Streams a turn's output into its pushes: the launcher adds the run before its output starts.</summary>
     private void Attach(LiveRun run)
@@ -745,6 +769,7 @@ public sealed class ConciergeService
         _carriedOn.TryRemove(id, out _);
         _eventful.TryRemove(id, out _);
         _retroDue.TryRemove(id, out _);
+        _compactDue.TryRemove(id, out _);
         Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         return _store.Delete(id);

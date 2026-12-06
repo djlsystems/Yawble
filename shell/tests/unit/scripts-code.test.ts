@@ -6,7 +6,8 @@ import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
 import { changeRows, scriptRequest, type CodeMessage, type CodeTurn } from '../../src/renderer/src/scripts/scripts';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
-import type { CoreEvent, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
+import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // The code concierge: the chat beside the script's editor (its messages, the agent picker, a turn as it streams, the
 // files a turn changed, Undo on the latest turn, Stop), what a Visitor may do, and the designer around it (the editor

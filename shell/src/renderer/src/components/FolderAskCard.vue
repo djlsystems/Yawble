@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { readOnly, vChange } from '../remoteAccess';
 import { computed, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, isRemoteRefusal } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';

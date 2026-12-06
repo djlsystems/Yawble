@@ -1,6 +1,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { TEAMS_CHANGED, usePoll } from '../usePoll';
-import type { YawbleApi } from '../../../shared/api';
+import { MONITOR_READ_WEB, type ReadWebGroup } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { readReadWebGroup } from '../readWeb';
 import { MonitorModel, type ActivityRow, type FeedRow } from './model';
 import { readStep, type StepRow } from './steps';
 import { timeOf } from './timeline';
@@ -25,6 +27,9 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
   let after = 0;
   let stepAfter = 0;
   let stepsOff = false;
+  let readWebOff = false;
+  let readWebBusy = false;
+  let readWebWasRunning = false;
   let busy = false;
   let generation = 0;
 
@@ -54,6 +59,33 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
     return got;
   }
 
+  /**
+   * This team's Read the web groups (monitor.readWeb): one line per run and host. Read at the start, while a member
+   * runs (live) and once after, beside the tick, never holding it; nothing at rest. A core without it: none, not asked again.
+   */
+  function readWebSoon(first: boolean, gen: number): void {
+    const running = live();
+    if (readWebOff || readWebBusy || !(first || running || readWebWasRunning)) return;
+    readWebWasRunning = running;
+    readWebBusy = true;
+    void (async () => {
+      try {
+        const res = await api.call(MONITOR_READ_WEB, { sinceMinutes: StepMinutes });
+        if (gen !== generation) return;
+        let grew = false;
+        for (const raw of res?.groups ?? []) {
+          const g: ReadWebGroup | null = readReadWebGroup(raw);
+          if (g && mine(g.team) && model.applyReadWeb(g)) grew = true;
+        }
+        if (grew) rows.value = [...model.activity];
+      } catch {
+        readWebOff = true;
+      } finally {
+        readWebBusy = false;
+      }
+    })();
+  }
+
   async function tick(first = false): Promise<boolean | void> {
     if (busy) return;
     busy = true;
@@ -72,6 +104,7 @@ export function useTeamActivity(api: YawbleApi, team: () => string, pollMs: () =
         else model.applyStep(ss[j++]!, 0, false);
       }
       if (rs.length || ss.length || first) rows.value = [...model.activity];
+      readWebSoon(first, gen);
     } catch {
       ok = false; // keeps what it shows; the next poll tries again, later while it keeps failing
     } finally {

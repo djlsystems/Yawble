@@ -3,7 +3,7 @@
 // http/https addresses, through the app's external-link path (window.open(url, '_blank')).
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { activateTerminalLink, isWebLink, linkQuestion, terminalLinkHandler } from '../../src/renderer/src/terminalLinks';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';

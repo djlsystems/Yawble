@@ -8,11 +8,14 @@ export type { WorkBucket, WorkBucketSize };
 
 const Day = 86_400_000;
 
-/** The bucket a range gets until the person picks one: Day up to 30 days, Week up to about 6 months, Month up to 2 years, else Quarter. */
+/**
+ * The bucket a range gets until the person picks one: Day up to 30 days, Week up to 183 days (about 6 months), Month up to
+ * 731 days (2 years), else Quarter. The same edges as the core's WorkSeries.DefaultBucket.
+ */
 export function defaultBucket(from: Date | string | number, to: Date | string | number): WorkBucketSize {
   const days = (new Date(to).getTime() - new Date(from).getTime()) / Day;
   if (!Number.isFinite(days) || days <= 30) return 'day';
-  if (days <= 184) return 'week';
+  if (days <= 183) return 'week';
   if (days <= 731) return 'month';
   return 'quarter';
 }
@@ -67,6 +70,33 @@ export function hoursText(ms: number): string {
   if (h < 1) return `${Math.round(h * 100) / 100} h`;
   if (h < 10) return `${Math.round(h * 10) / 10} h`;
   return `${Math.round(h).toLocaleString()} h`;
+}
+
+/** A field an older core leaves out: the number when it is one, else null (absent, never 0). */
+export const given = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** A bucket's Busy hours (clock time with an agent running) as the table writes them; an em dash when the core gave none. */
+export const busyText = (b: WorkBucket): string => { const ms = given(b.busyMs); return ms === null ? '—' : hoursText(ms); };
+/** A count as the table writes it; an em dash when the core gave none. */
+export const countText = (v: unknown): string => { const c = given(v); return c === null ? '—' : String(c); };
+
+/**
+ * The tooltip's agent line: "Agents: 8, up to 7 at once, 2.6 on average while busy" (the average is agent hours over
+ * busy hours, one decimal), "no agent ran" when the period had no busy time, null when the core gave no busy time.
+ */
+export function agentLine(b: WorkBucket): string | null {
+  const busy = given(b.busyMs);
+  if (busy === null) return null;
+  if (busy === 0) return 'no agent ran';
+  const agents = given(b.agents);
+  const peak = given(b.peakAgents);
+  const parts = [
+    agents === null ? null : `Agents: ${agents}`,
+    peak === null ? null : `up to ${peak} at once`,
+    `${(hoursOf(b.agentMs) / hoursOf(busy)).toFixed(1)} on average while busy`,
+  ].filter((p): p is string => p !== null);
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** The axis: `ticks` equal steps of 1, 2 or 5 x 10^n reaching the highest value (whole steps for counts). */

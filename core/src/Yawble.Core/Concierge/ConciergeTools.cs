@@ -52,7 +52,7 @@ public sealed class ConciergeTools(
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
         ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
-         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
+         ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
 
     /// <summary>What a turn that carries on after a program's result may do besides reading: ask for or run a program.</summary>
     public static readonly IReadOnlyList<string> CarryOn = [ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool];
@@ -64,7 +64,7 @@ public sealed class ConciergeTools(
     /// script tools only read.
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
-        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, .. ScriptChatTools.Acting];
+        ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
@@ -229,6 +229,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(a, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
                 ConciergeHostTasks.RequestTool => await ProgramRequestAsync(a, ct),
+                ConciergeReleaseSetup.Tool => await ReleaseSetupAsync(a, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
                 _ when ScriptChatTools.Handles(name) => await ScriptToolAsync(name, args, ct),
                 _ when ConciergeReadTools.Handles(name) => await _read.CallAsync(name, args, ct),
@@ -295,6 +296,24 @@ public sealed class ConciergeTools(
         var tasks = HostTasks();
         var team = await TeamAsync(args.Text("team", trim: false), ct);
         return await tasks.RequestAsync(team.Id, team.Name, args.Object!, _turn, ct);
+    }
+
+    /// <summary>
+    /// release_computer_setup: the one plan for the team on this computer (the platform from its OS) through the actions'
+    /// confirmation flow; once approved, every step runs as this turn's actor carrying that yes (the scripts.* calls need it).
+    /// </summary>
+    private async Task<string> ReleaseSetupAsync(RpcArgs args, CancellationToken ct)
+    {
+        if (actions?.ReleaseSetup() is not { } setup)
+            throw new ArgumentException("refused: setting up a release computer is not available on this computer (no team repositories yet). Nothing was changed.");
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        var platform = Tasks.ReleaseComputer.PlatformOf(actions.Os());
+        return await setup.RequestAsync(team.Id, args.OptText("repo", trim: false), platform, (plan, key, run, t) =>
+            actions.ConfirmAsync(ConciergeReleaseSetup.Tool, args.Object!, plan, key, async t2 =>
+            {
+                using var approved = Provenance.Actor.Use(_actingFor with { ApprovedBy = _actingFor.User ?? Provenance.Actor.LocalUser });
+                return await run(t2);
+            }, t), ct);
     }
 
     private async Task<string> HostTaskStatusAsync(JsonObject args, CancellationToken ct)
@@ -374,15 +393,27 @@ public sealed class ConciergeTools(
     private async Task<string> TeamStatusAsync(TeamSummary team, CancellationToken ct)
     {
         var sb = new StringBuilder($"Team {team.Name} (repository {team.RepoPath ?? "none"})\n");
-        foreach (var c in await bus.AgentCardsAsync(team.Id, ct))
+        var now = bus.UtcNow;
+        var cards = await bus.AgentCardsAsync(team.Id, ct);
+        foreach (var c in cards)
         {
-            sb.Append($"- {c.Member.Name} ({c.Member.Role}, {c.Member.Cli}): {c.State}");
+            // A member whose own host run goes while it does not run waits on it: it is not idle.
+            sb.Append($"- {c.Member.Name} ({c.Member.Role}, {c.Member.Cli}): {(c.WaitingOnHostRun is { } wait && c.State == "idle" ? wait.Line(now) : c.State)}");
             if (c.QueuePosition is { } q) sb.Append($", queued {q} of {c.QueueLength}");
             if (c.QueuedInstructions > 0)
                 sb.Append($", {c.QueuedInstructions} instruction(s) waiting ({WaitStates.Text(c.WaitState ?? WaitStates.Pending, c.WaitsFor)})");
             if (c.StatusLine is { Length: > 0 } s) sb.Append($"; says: {s}");
             else if (c.LastRunState is { } last) sb.Append($"; last run {(c.LastRunStopped ? "stopped" : last)}{(c.LastRunReason is { } r ? $" ({r})" : "")}");
             sb.AppendLine();
+        }
+        // Programs run on this computer for the team: activity like a run, so a team with only a host run going is busy.
+        var hostRuns = await bus.HostRunsNowAsync(team.Id, ct);
+        if (hostRuns.Count > 0)
+        {
+            if (!cards.Any(c => c.State == "running"))
+                sb.AppendLine($"Team is busy: {HostRunsCount(hostRuns)} (a restart or quit would stop them).");
+            sb.AppendLine("Host runs (programs run on this computer for the team):");
+            foreach (var l in BusEngine.HostRunLines(hostRuns, now)) sb.AppendLine("- " + l);
         }
         if (bus.Repos is { } repos && await repos.BehindLineAsync(team.Id, team.Name, ct) is { } behind) sb.AppendLine("Branch: " + behind + ".");
         var decisions = await bus.OpenDecisionsAsync(team.Name, ct);
@@ -406,6 +437,15 @@ public sealed class ConciergeTools(
             }
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>"1 host run going", "1 host run going, 2 queued", "1 host run queued".</summary>
+    internal static string HostRunsCount(IReadOnlyCollection<HostRunNow> runs)
+    {
+        int running = runs.Count(r => r.Running), queued = runs.Count - running;
+        return running > 0
+            ? $"{running} host run{(running == 1 ? "" : "s")} going{(queued > 0 ? $", {queued} queued" : "")}"
+            : $"{queued} host run{(queued == 1 ? "" : "s")} queued";
     }
 
     private async Task<string> ActivityAsync(TeamSummary team, int limit, CancellationToken ct)

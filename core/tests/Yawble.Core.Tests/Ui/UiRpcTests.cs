@@ -58,6 +58,41 @@ public sealed class UiRpcTests : IAsyncLifetime
     private async Task<RpcException> Refused(string method, object? args = null) =>
         await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 
+    [Fact]
+    public async Task GlobalMemorySaveUsesTheRoutesMachineMemory()
+    {
+        var global = GlobalPolicy.Default;
+        var allowed = global with { Compute = global.Compute with { MemoryMb = 12288 } };
+        await Call("policy.saveGlobal", new { policy = allowed.ToJson() });
+        foreach (var mb in new[] { 12289, 32768, int.MaxValue })
+        {
+            var refused = global with { Compute = global.Compute with { MemoryMb = mb } };
+            Assert.Equal("policy_refused", (await Refused("policy.saveGlobal", new { policy = refused.ToJson() })).Code);
+            Assert.Equal(12288, new PolicyStore(_db.ConnectionString).GetGlobal().Compute.MemoryMb);
+        }
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    [InlineData(long.MinValue)]
+    public async Task GlobalMemorySaveTreatsNonpositiveMachineMemoryAsUnknown(long machineMb)
+    {
+        var policies = new PolicyStore(_db.ConnectionString);
+        var home = Path.Combine(_db.Dir, "home");
+        var ui = new UiRpc(_bus, policies,
+            new MemberLayouts(Path.Combine(_db.Dir, "data"), Path.Combine(_db.Dir, "install"), home),
+            new FakeModelCredentials(), new FakeHostTerminals(_terminals, TimeSpan.FromMilliseconds(5)),
+            _interactive, _terminals, machineMb);
+        var rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+        var global = GlobalPolicy.Default;
+        var allowed = global with { Compute = global.Compute with { MemoryMb = int.MaxValue } };
+        var result = await rpc.DispatchAsync("policy.saveGlobal", new JsonObject { ["policy"] = allowed.ToJson() },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(int.MaxValue, result!["compute"]!["memoryMb"]!.GetValue<int>());
+        Assert.Equal(int.MaxValue, policies.GetGlobal().Compute.MemoryMb);
+    }
+
     /// <summary>The mixed team's repository: a git folder of the test's own.</summary>
     private string PaymentsRepo => Path.Combine(_db.Dir, "src", "payments");
 

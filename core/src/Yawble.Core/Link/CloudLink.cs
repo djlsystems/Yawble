@@ -20,14 +20,15 @@ public sealed record LinkSettings(
     bool AllowHostTerminals = false,
     // "Show members' code to cloud viewers" (Settings > Cloud Link). On by default.
     bool ShowCode = true,
-    // The other groups (CloudAllows): each off until the person turns it on.
+    // The other groups (CloudAllows): each off until the person turns it on, but Work statistics, a read group that is on
+    // until the person turns it off (also when an older cloud-link.json has no allowWorkStats).
     bool AllowConciergeActions = false,
     bool AllowInstalls = false,
     bool AllowCredentials = false,
     bool AllowBackups = false,
     bool AllowLogs = false,
     bool AllowAgentTerminals = false,
-    bool AllowWorkStats = false)
+    bool AllowWorkStats = true)
 {
     /// <summary>The groups these settings allow for cloud viewers.</summary>
     public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);
@@ -106,6 +107,7 @@ public sealed class CloudLink : IAsyncDisposable
         _dispatch = dispatch;
         _events = events;
         _log = log;
+        Devices = new DeviceKeys(dataDir, log) { Changed = devices => _events.Publish(DeviceKeys.ChangedEvent, devices) };
         // Before the rename to Cloud Link these files were management-link.json and management-link-audit.log.
         MoveOld(Path.Combine(dataDir, "management-link.json"), _settingsFile);
         MoveOld(Path.Combine(dataDir, "management-link-audit.log"), _auditFile);
@@ -120,6 +122,15 @@ public sealed class CloudLink : IAsyncDisposable
     }
 
     public string AuditFile => _auditFile;
+
+    /// <summary>The browsers' device keys approved in the window, the requests waiting, and the signing mode (signed calls).</summary>
+    public DeviceKeys Devices { get; }
+
+    /// <summary>
+    /// The session the cloud site's own calls use (its org dashboard: the site's LinkHub.HubSession). With read access
+    /// and only the methods the site calls (<see cref="DeviceKeys.SiteReads"/>) they run unsigned in every mode.
+    /// </summary>
+    public const string HubSession = "org-hub";
 
     private void MoveOld(string from, string to)
     {
@@ -318,6 +329,7 @@ public sealed class CloudLink : IAsyncDisposable
             _error = null;
             TryDelete(_settingsFile);
         }
+        Devices.Forget();
         PublishState();
     }
 
@@ -520,6 +532,7 @@ public sealed class CloudLink : IAsyncDisposable
                     _settings = null;
                     TryDelete(_settingsFile);
                 }
+                Devices.Forget();
                 SetState("off", "the cloud site no longer knows this computer (it was detached there)");
                 return;
             }
@@ -625,6 +638,7 @@ public sealed class CloudLink : IAsyncDisposable
                             _settings = null;
                             TryDelete(_settingsFile);
                         }
+                        Devices.Forget();
                         SetState("off", "this computer was detached on the cloud site");
                         _work?.Cancel();
                         return;
@@ -723,31 +737,79 @@ public sealed class CloudLink : IAsyncDisposable
     internal async Task AnswerAsync(JsonObject call, Func<JsonObject, Task> send, CancellationToken ct)
     {
         var method = call["method"]?.GetValue<string>() ?? "";
-        var parameters = call["params"] as JsonObject;
         var user = call["user"]?.GetValue<string>() ?? "unknown";
         var reply = new JsonObject { ["type"] = "result", ["session"] = call["session"]?.DeepClone(), ["id"] = call["id"]?.DeepClone() };
+        async Task Refuse(string code, string message)
+        {
+            reply["error"] = new JsonObject { ["code"] = code, ["message"] = message };
+            Audit(user, method, message);
+            try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+        }
         // "full" (Owner, workgroup Member) or "read" (workgroup Visitor). A call that says neither is refused: nothing
         // runs for a caller whose access is not known.
-        if (RemoteAccess.AccessOf(call["access"]) is not { } access)
+        if (RemoteAccess.AccessOf(call["access"]) is not { } cloudAccess)
         {
-            reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = RemoteAccess.NoAccessRefusal };
-            Audit(user, method, RemoteAccess.NoAccessRefusal);
-            try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+            await Refuse("remote_refused", RemoteAccess.NoAccessRefusal).ConfigureAwait(false);
             return;
         }
         var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
-        if (session is not null) _sessionAccess[session] = access;
         CloudAllows allows;
         bool showCode;
+        string? instanceId;
         lock (_lock)
         {
             allows = _settings?.Allows ?? CloudAllows.None;
             showCode = _settings?.ShowCode ?? true;
+            instanceId = _settings?.InstanceId;
         }
+        // Signed calls: a call with sig runs with the parameters it signed (p) and the lower of the person's access on
+        // this computer and the cloud's; with signing off, sig is ignored. Without sig: as before, logged in warn mode,
+        // and refused in required mode but for enrolment and the site's own reads.
+        var signing = Devices.Signing;
+        JsonObject? parameters;
+        var access = cloudAccess;
+        if (signing != DeviceKeys.Off && call["sig"] is { } sig)
+        {
+            var verdict = Devices.Check(sig, instanceId, method, user, cloudAccess);
+            if (verdict.Reason is { } reason)
+            {
+                await Refuse(DeviceKeys.BadSignatureCode, DeviceKeys.BadSignatureMessage(reason)).ConfigureAwait(false);
+                return;
+            }
+            access = verdict.Access!;
+            parameters = verdict.Parameters;
+        }
+        else
+        {
+            parameters = call["params"] as JsonObject;
+            if (signing != DeviceKeys.Off && !DeviceKeys.AlwaysUnsigned(method, session, cloudAccess))
+            {
+                if (signing == DeviceKeys.Required)
+                {
+                    await Refuse(DeviceKeys.UnsignedCode, DeviceKeys.UnsignedMessage).ConfigureAwait(false);
+                    return;
+                }
+                Devices.NoteUnsigned(user, method);
+            }
+        }
+        if (session is not null) _sessionAccess[session] = access;
         var refusal = RemoteAccess.Refusal(method, parameters, allows, access, IsIntegration, IsRemoteMcp, showCode);
+        // Enrolment is a person's browser's: never the site's own session.
+        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod && session == HubSession) refusal = DeviceRefusedForSite;
         if (refusal is not null)
         {
             reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = refusal };
+        }
+        else if (method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod)
+        {
+            try
+            {
+                reply["result"] = DeviceCall(method, user, cloudAccess, parameters);
+            }
+            catch (RpcException e)
+            {
+                reply["error"] = new JsonObject { ["code"] = e.Code, ["message"] = e.Message };
+            }
         }
         else
         {
@@ -784,6 +846,17 @@ public sealed class CloudLink : IAsyncDisposable
         Audit(user, method, refusal);
         try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
+
+    /// <summary>A browser's enrolment calls, answered here: they need the call's user and the cloud's access, which the dispatcher does not see.</summary>
+    private JsonObject DeviceCall(string method, string user, string cloudAccess, JsonObject? parameters) => method switch
+    {
+        "device.enroll" => Devices.Enroll(user, cloudAccess, parameters),
+        "device.status" => Devices.Status(user, parameters),
+        _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
+    };
+
+    /// <summary>What the site's own session reads for device.enroll or device.status: enrolment is a person's browser's.</summary>
+    public const string DeviceRefusedForSite = "device enrolment is for a person's browser, not the cloud site's own calls";
 
     private void Audit(string user, string method, string? refusal)
     {
@@ -833,7 +906,9 @@ public sealed class CloudLink : IAsyncDisposable
     /// while "Agent terminals and Debug runs" is allowed (<paramref name="agentTerminals"/>).
     /// </summary>
     internal static bool Forwards(string? eventName, bool agentTerminals = false) =>
-        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && (agentTerminals || eventName != Agents.AgentTestSessions.ChangedEvent);
+        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && (agentTerminals || eventName != Agents.AgentTestSessions.ChangedEvent)
+        // The enrolled devices and the requests waiting are the window's alone.
+        && eventName != DeviceKeys.ChangedEvent;
 
     /// <summary>
     /// Whether this push goes up: <see cref="Forwards(string?, bool)"/>, and an agent's Terminal / Test session's output or

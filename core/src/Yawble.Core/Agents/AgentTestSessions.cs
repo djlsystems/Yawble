@@ -75,6 +75,7 @@ public sealed class AgentTestSessions(
         {
             "claude" => AgentCli.Claude,
             "grok" => AgentCli.Grok,
+            "grok-unified" => AgentCli.GrokUnified,
             "codex" => AgentCli.Codex,
             "copilot" => AgentCli.Copilot,
             "antigravity" => AgentCli.Antigravity,

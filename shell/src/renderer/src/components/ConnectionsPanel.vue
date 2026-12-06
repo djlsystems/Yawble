@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { Connection, EmailIntegration, TeamSummary, YawbleApi } from '../../../shared/api';
+import type { Connection, EmailIntegration, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
@@ -145,6 +148,7 @@ onBeforeUnmount(() => off?.());
     <template v-else>
       <p class="muted small">
         The keys and tokens your APIs sign in with, your website logins, and your email accounts. They stay on this computer, are shown masked, and are never given to an agent.
+        <InfoTip :text="integrationsTips.connections" label="Connections" test="tip-integrations-connections" />
       </p>
       <p v-if="api.remote" class="muted small" data-test="connections-signin-note">{{ SIGN_IN_AT_COMPUTER }}</p>
       <LoadingNote v-if="!loaded" text="Loading connections…" />

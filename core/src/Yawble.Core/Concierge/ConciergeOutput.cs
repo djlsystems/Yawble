@@ -12,7 +12,9 @@ namespace Yawble.Core.Concierge;
 /// <item>Claude (stream-json): assistant text blocks and tool_use blocks as they come; the result event's text is the
 ///   final answer.</item>
 /// <item>Grok (json): one summary object at the end; its "text" is the answer.</item>
-/// <item>Codex, Copilot, Antigravity: plain text; the whole output (without terminal escapes) is the answer.</item>
+/// <item>Antigravity (stream-json): each agent_response step's text as it is written, each tool step once it is done;
+///   the result event's "response" is the final answer.</item>
+/// <item>Codex, Copilot: plain text; the whole output (without terminal escapes) is the answer.</item>
 /// </list>
 /// </summary>
 public sealed partial class ConciergeOutput(AgentCli cli)
@@ -24,6 +26,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
     private readonly List<string> _texts = [];
     private readonly List<ConciergeToolUse> _tools = [];
     private StringBuilder? _object; // Grok's summary object
+    private readonly SortedDictionary<int, StringBuilder> _agySteps = []; // Antigravity: each response step's text so far
 
     /// <summary>The CLI's own bookkeeping steps, not something the person needs to see (Claude's deferred-tool lookup).</summary>
     private static readonly HashSet<string> Hidden = new(StringComparer.Ordinal) { "ToolSearch", "TodoWrite" };
@@ -60,7 +63,8 @@ public sealed partial class ConciergeOutput(AgentCli cli)
             {
                 if (_final is not null) return _final;
                 if (cli == AgentCli.Claude) return string.Join("\n\n", _texts);
-                if (cli == AgentCli.Grok) return "";
+                if (cli.IsGrok()) return "";
+                if (cli == AgentCli.Antigravity) return string.Join("\n\n", _agySteps.Values.Select(s => s.ToString().Trim()).Where(s => s.Length > 0));
                 return Clean(_plain.ToString() + _line);
             }
         }
@@ -102,7 +106,11 @@ public sealed partial class ConciergeOutput(AgentCli cli)
                 ClaudeLine(line);
                 break;
             case AgentCli.Grok:
+            case AgentCli.GrokUnified:
                 GrokLine(line);
+                break;
+            case AgentCli.Antigravity:
+                AgyLine(line);
                 break;
             default:
                 _plain.Append(line).Append('\n');
@@ -142,17 +150,72 @@ public sealed partial class ConciergeOutput(AgentCli cli)
         }
     }
 
+    private void AgyLine(string line)
+    {
+        if (!line.StartsWith('{')) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            var ev = Str(root, "event");
+            if (ev == "step_update" && root.TryGetProperty("step_update", out var step) && step.ValueKind == JsonValueKind.Object)
+            {
+                var index = step.TryGetProperty("step_index", out var i) && i.TryGetInt32(out var n) ? n : -1;
+                var kind = Str(step, "step_type");
+                if (kind == "agent_response" && Str(step, "text_delta") is { } delta)
+                {
+                    if (!_agySteps.TryGetValue(index, out var sb)) _agySteps[index] = sb = new StringBuilder();
+                    sb.Append(delta);
+                }
+                else if (kind == "tool" && Str(step, "state") == "DONE" && Str(step, "tool_name") is { } name)
+                {
+                    var info = step.TryGetProperty("tool_info", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
+                    var parameters = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("parameters", out var p) ? Detail(p) : null;
+                    _tools.Add(new ConciergeToolUse(name == "call_mcp_tool" ? AgyMcpTool(info) ?? name : name, parameters));
+                }
+            }
+            else if (ev == "result" && root.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object)
+            {
+                var response = Str(result, "response");
+                if (Str(result, "status") is { } status && status != "SUCCESS")
+                    _error = Str(result, "error") ?? response ?? $"the agent ended with {status}";
+                _final = (response ?? string.Join("\n\n", _agySteps.Values.Select(s => s.ToString().Trim()))).Trim();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    /// <summary>The MCP tool an Antigravity call_mcp_tool step called (its ToolName parameter), or null.</summary>
+    private static string? AgyMcpTool(JsonElement info)
+    {
+        if (info.ValueKind != JsonValueKind.Object || !info.TryGetProperty("parameters", out var p) || p.ValueKind != JsonValueKind.Object) return null;
+        foreach (var prop in p.EnumerateObject())
+            if (prop.Name.Equals("ToolName", StringComparison.OrdinalIgnoreCase) && prop.Value.ValueKind == JsonValueKind.String) return ToolName(prop.Value.GetString()!);
+        return null;
+    }
+
     private void GrokLine(string line)
     {
+        string json;
         if (_object is null)
         {
-            if (line == "{") _object = new StringBuilder("{\n");
-            return;
+            // Grok 2.x may print the summary object on one line.
+            if (cli == AgentCli.GrokUnified && line.Length > 1 && line[0] == '{' && line[^1] == '}') json = line;
+            else
+            {
+                if (line == "{") _object = new StringBuilder("{\n");
+                return;
+            }
         }
-        _object.Append(line).Append('\n');
-        if (line != "}") return;
-        var json = _object.ToString();
-        _object = null;
+        else
+        {
+            _object.Append(line).Append('\n');
+            if (line != "}") return;
+            json = _object.ToString();
+            _object = null;
+        }
         try
         {
             using var doc = JsonDocument.Parse(json);

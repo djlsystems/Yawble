@@ -47,6 +47,8 @@ public static class PushAccess
             Ui.ScriptsRpc.ProposalsEvent,
             // A turn of a script's code concierge as it streams: what scripts.codeChat reads.
             Scripts.ScriptCodeConcierge.TurnEvent,
+            // A script's Explain words changed, or a pass over them started or ended: what scripts.explain reads.
+            Scripts.ScriptExplain.WordsEvent,
             // A Debug run paused (the place only: its file, line and reason, what scripts.debugState gives any viewer) or
             // went on, and a script's breakpoints changed (scripts.breakpoints is a read).
             Ui.ScriptsRpc.DebugPausedEvent,
@@ -60,6 +62,9 @@ public static class PushAccess
             Ui.TerminalHub.StateEvent,
             // The Cloud Link's own state (the site, who is viewing): link. calls are the computer's alone.
             CloudLink.StateEvent,
+            // The enrolled devices (fingerprints per person) and the enrol requests waiting: approving a device is the
+            // person's own, in the window. It never goes up (CloudLink.Forwards); full should that ever change.
+            DeviceKeys.ChangedEvent,
             // Connections hold sign-ins: their calls are the computer's alone.
             Connections.ConnectionService.ChangedEvent,
             // An installer's progress on this computer (tools.install is the window's alone).

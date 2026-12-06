@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
-import type { Connection, YawbleApi } from '../../../shared/api';
+import type { Connection } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 
@@ -394,7 +395,7 @@ async function save() {
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow: auto; z-index: 60; }
+.overlay { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: var(--dialog-top) 16px 40px; overflow: auto; z-index: 60; }
 .box { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: min(560px, 100%); box-sizing: border-box; }
 h3 { margin: 0 0 4px; font-size: 16px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }

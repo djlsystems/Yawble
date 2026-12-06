@@ -21,7 +21,8 @@ public interface IScriptHostTasks
 /// A script run's host tasks over <see cref="HostTaskService"/>: a run is asked for exactly as an agent of the team asks
 /// (<see cref="HostTaskService.RequestAsync"/>), as the script's member. The same preconditions (the clean base branch
 /// of the person's checkout), the same approval (the person's Run once or Always in Needs you, pinned to what will
-/// execute; a standing approval starts it at once), the same limits (one run of a task and of a checkout at a time, the
+/// execute; a standing approval starts it at once), the same limits (one run of a task and of a checkout at a time, an
+/// allowed run waiting its turn while another holds them, the
 /// pause after a decline, the asks per team per hour). The script names the task and may give a reason; nothing else.
 ///
 /// - Where an agent is answered at once and woken later, the script's call waits: for the person, then for the run.
@@ -79,6 +80,7 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
         switch (asked.Kind)
         {
             case RequestKind.Started:
+            case RequestKind.Queued: // waits for the run ahead of it, then runs
                 using (waits.Waiting()) return await OutcomeAsync(asked.RunId!.Value, ct);
             case RequestKind.Asked:
                 break;
@@ -151,11 +153,13 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
     {
         await tasks.WaitForRunAsync(runId).WaitAsync(ct);
         var r = tasks.Store.Run(runId) ?? throw new ScriptRefusal($"the host task's run {runId} is not recorded");
+        if (r.State == "not-run" || (r.State == "refused" && r.NotRunReason is not null && r.MissingEnv is null))
+            throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) did not run: {r.NotRunReason ?? "it left the queue"}");
         if (r.State == "refused")
             throw new ScriptRefusal(r.MissingEnv is { Length: > 0 } missing
                 ? $"the host task {r.TaskName} did not run: a variable it takes from a Connection cannot be read ({missing}). The person fixes the Connection in Settings > Integrations > Connections, or the task."
                 : $"the host task {r.TaskName} did not run: its checkout moved to another commit or was no longer clean between the decision and the start");
-        if (r.State == "interrupted") throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) was cut off when the app closed");
+        if (r.State == "interrupted") throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) was {HostTaskRunText.Interrupted}");
         if (r.ExitCode is null && !r.TimedOut && r.KilledBy is null)
             throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) could not start; the log 'Programs run on this computer' has the run");
         var def = r.TaskId is { } id ? tasks.Store.TaskById(id)?.Def : null;

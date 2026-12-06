@@ -5,7 +5,8 @@ import BoardCardItem from '../../src/renderer/src/board/BoardCardItem.vue';
 import { retryDeliverables, retryLabel } from '../../src/renderer/src/board/cards';
 import NetworkAsks from '../../src/renderer/src/components/NetworkAsks.vue';
 import NetworkSettings from '../../src/renderer/src/components/NetworkSettings.vue';
-import type { BoardCard, CoreEvent, NetworkAsk, YawbleApi } from '../../src/shared/api';
+import type { BoardCard, NetworkAsk } from '../../src/shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // A tester's verify of the shell side of retry in place and the certificate-check list: the retry chip for every shape
 // of "retries", Settings > Network for good, failed and malformed replies, and Needs you counting only pending asks.
@@ -98,7 +99,8 @@ describe('Settings > Network', () => {
     expect(w.findAll('[data-test=cert-check-path]').map((p) => p.text())).toEqual(['only /pki/']);
     expect(w.get('[data-test=cert-check-how]').text()).toContain('port 80');
     expect(w.get('[data-test=cert-check-how]').text()).toContain('GET or POST');
-    expect(w.findAll('input, textarea, select, button')).toHaveLength(0);
+    // Read-only: no field and no button, apart from the (i) that explains.
+    expect(w.findAll('input, textarea, select, button:not(.infotip-btn)')).toHaveLength(0);
     w.unmount();
   });
 

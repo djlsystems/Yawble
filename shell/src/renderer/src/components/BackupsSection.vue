@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { BackupItem, YawbleApi, RestoreStatus } from '../../../shared/api';
+import type { BackupItem, RestoreStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
+import InfoTip from './InfoTip.vue';
+import { generalTips } from '../settingsTips';
 import { cloudAllowed } from '../cloudAllows';
 import { vChange } from '../remoteAccess';
 
@@ -90,7 +93,7 @@ onMounted(load);
     <p v-if="restoreStatus && statusText(restoreStatus)" :class="restoreStatus.last?.state === 'restored' ? 'muted' : 'error'"
        data-test="restore-status" :data-state="restoreStatus.last?.state ?? 'pending'">{{ statusText(restoreStatus) }}</p>
     <label class="keep">
-      <span>Daily backups to keep</span>
+      <span>Daily backups to keep <InfoTip :text="generalTips.keepDaily" label="Daily backups to keep" test="tip-general-keep-daily" /></span>
       <input type="number" min="1" :value="keepDaily" :disabled="!may" data-test="keep-daily" @change="setKeep(Number(($event.target as HTMLInputElement).value))" />
     </label>
     <OnlyOnComputer :api="api" group="backups" />

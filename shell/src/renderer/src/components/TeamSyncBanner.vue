@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { discussWithConcierge, syncNotePrompt } from '../conciergeDiscuss';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { agoWords } from '../programAsks';
 import { usePoll } from '../usePoll';
-import { GIT_COMMIT_RANGE } from '../../../shared/api';
-import type { CommitRange, CommitRow, YawbleApi, TeamSummary, TeamSyncState } from '../../../shared/api';
+import { GIT_COMMIT_RANGE } from '../../../shared/coreTypes';
+import type { CommitRange, CommitRow, TeamSummary, TeamSyncState } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { commitsInHeading } from '../gitRange';
 import BusyLabel from './BusyLabel.vue';
@@ -12,6 +14,8 @@ import CommitList from './CommitList.vue';
 // On the team page: how far the team branch is behind its base, with Sync now (the same sync as before new work:
 // merges in the team's repository, never a rebase or a force; a conflict changes nothing), and the note of a sync or a
 // fetch-back that could not be done, with the conflicting files. Read from teams.syncToBase (no fetch, read-only git).
+// "Needs you" holds only the note (what the person must act on); member conflicts the team is still handling are a
+// calm "Merging" line under it.
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
 const api = resolveApi(props.api);
 
@@ -69,13 +73,23 @@ async function toggleRange() {
 const lines = (note: string) => note.split('\n').map((l) => l.trim()).filter(Boolean);
 const files = (line: string) => /conflicts in: ([^)]*)\)/.exec(line)?.[1].split(',').map((f) => f.trim()).filter(Boolean) ?? [];
 
+// Member branches the team is still bringing up to the team branch (not escalated: an escalated one is in the note).
+// A calm, collapsed line; the core drops a member once its branch is merged, so the next poll shortens the list.
+const merging = computed(() => (state.value?.members ?? []).filter((m) => !m.escalated));
+const mergingOpen = ref(false);
+const mergingText = computed(() => {
+  const n = merging.value.length;
+  return `Merging: ${n} member${n === 1 ? ' is' : 's are'} bringing ${n === 1 ? 'their branch' : 'their branches'} up to the team branch`;
+});
+const sinceText = (at: string) => { const a = agoWords(at); return a ? `since ${a}` : ''; };
+
 usePoll(load, props.pollMs ?? 60000);
-watch(() => props.team.id, () => { done.value = null; error.value = null; cameIn.value = null; range.value = null; void load(); });
+watch(() => props.team.id, () => { mergingOpen.value = false; done.value = null; error.value = null; cameIn.value = null; range.value = null; void load(); });
 defineExpose({ load });
 </script>
 
 <template>
-  <div v-if="state && (state.note || state.behind || done || error)" class="sync" data-test="team-sync">
+  <div v-if="state && (state.note || merging.length || state.behind || done || error)" class="sync" data-test="team-sync">
     <div v-if="state.note" class="note" data-test="team-sync-note" role="alert">
       <div class="head">
         <strong>Needs you: the branches could not be brought up automatically.</strong>
@@ -88,6 +102,20 @@ defineExpose({ load });
           <li v-for="f in files(l)" :key="f"><code>{{ f }}</code></li>
         </ul>
       </div>
+    </div>
+    <div v-if="merging.length" class="merging small" data-test="team-sync-merging" role="status">
+      <button type="button" class="toggle" data-test="team-sync-merging-toggle" :aria-expanded="mergingOpen"
+        aria-controls="team-sync-merging-list" title="Show who is merging and which files conflict" @click="mergingOpen = !mergingOpen">
+        <span class="caret" aria-hidden="true">{{ mergingOpen ? '▾' : '▸' }}</span>{{ mergingText }}</button>
+      <ul v-if="mergingOpen" id="team-sync-merging-list" class="who">
+        <li v-for="m in merging" :key="`${m.repo ?? ''}/${m.member}/${m.branch}`" data-test="team-sync-merging-member">
+          <strong>{{ m.member }}</strong> <code>{{ m.branch }}</code><span v-if="m.repo"> in {{ m.repo }}</span><span
+            v-if="sinceText(m.since)" class="since"> {{ sinceText(m.since) }}</span>
+          <ul v-if="m.files.length" class="files" data-test="team-sync-files">
+            <li v-for="f in m.files" :key="f"><code>{{ f }}</code></li>
+          </ul>
+        </li>
+      </ul>
     </div>
     <p v-if="state.behind" class="behind small" data-test="team-behind">
       <button v-if="state.behind.from && state.behind.to" type="button" class="count" data-test="team-behind-count"
@@ -118,6 +146,14 @@ defineExpose({ load });
 .note .head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
 .discuss { flex: none; font-size: 12px; }
 .files { margin: 2px 0 0 18px; padding: 0; }
+/* The team is handling these: muted text, no warning colours. */
+.merging { margin: 4px 0; color: var(--muted); }
+.merging .toggle { all: unset; cursor: pointer; color: var(--muted); border-radius: 3px; }
+.merging .toggle:hover { color: var(--ink); }
+.merging .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.merging .caret { display: inline-block; width: 1em; }
+.merging .who { margin: 2px 0 0 18px; padding: 0; }
+.merging .who > li { margin-top: 2px; }
 .behind { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 /* The count is a link, as in the Git dialog. */
 .count { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
@@ -127,6 +163,7 @@ defineExpose({ load });
 @media (max-width: 759.98px) {
   .note .head { flex-wrap: wrap; }
   .sync button { min-height: 44px; }
+  .merging .toggle { display: flex; align-items: center; min-height: 44px; }
   /* On a phone "N commits behind" is one compact row, the text beside Sync now (the off-for-this-team aside left out). */
   .sync { margin: 4px 0; }
   .behind { flex-wrap: nowrap; justify-content: space-between; margin: 0; min-height: 44px; }

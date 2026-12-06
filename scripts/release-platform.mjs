@@ -32,14 +32,32 @@
 //   6. uploads with gh release upload (never --clobber), and checks the release then lists each file at its size.
 // macOS also signs a scratch file first, with a time limit, so a keychain prompt for the Developer ID key fails the run
 // at once instead of hanging the build (answer it with Always Allow once, at the Mac).
-// One run at a time per platform (a lock in ~/.config/yawble-release). Nothing prompts: gh must already be signed in.
+// One run at a time per platform (a lock in ~/.config/yawble-release naming its owner process; a lock whose owner is
+// gone, as after a run killed mid-build, is taken over at once). Nothing prompts: gh must already be signed in.
 // The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
+//
+// The secrets come first from environment variables (a host task binds each to a field of a Connection), then from the
+// files above; when both are there the variable wins: APPLE_NOTARY_KEY (the .p8's contents), APPLE_NOTARY_KEY_ID and
+// APPLE_NOTARY_ISSUER; LINUX_RELEASE_SIGNING_KEY (the release key's PEM, for both platforms); GH_TOKEN (for gh, ahead of
+// gh's own sign-in). notarytool needs the .p8 as a file: it goes into a user-only temp folder (0700, the file 0600) that
+// is deleted when the run ends, also on a failure, a time-out or SIGINT/SIGTERM/SIGHUP (a run killed outright leaves
+// it to the next run, which deletes it). The PEM is only ever read by this process and is never written. The values
+// are kept from every program that does not need them, and masked in everything this prints.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/**
+ * The smoke checks' scratch folder. macOS keeps a Unix socket's path under 104 bytes, and a host task's os.tmpdir() there
+ * is /var/folders/<..>/T/ (49 characters): the started app's core socket under TMPDIR would pass the limit, and the app
+ * then shows no window. So on macOS the folder is short and in /tmp; elsewhere it is in the system's temp folder.
+ */
+export function checksScratch(hostPlatform, tmpdir, pid) {
+  return hostPlatform === 'darwin' ? path.posix.join('/tmp', `yawble-rc-${pid}`) : path.join(tmpdir, `yawble-release-checks-${pid}`);
+}
 
 export const Repo = 'djlsystems/Yawble';
 export const TagPattern = /^v\d{4}\.\d{2}\.\d{2}\.\d+$/;
@@ -149,6 +167,141 @@ export function buildPath(givenPath, home, platform, nodeDir, delimiter = path.d
   return [...front, ...(givenPath ?? '').split(delimiter), ...back].filter((d) => d && !seen.has(d) && seen.add(d)).join(delimiter);
 }
 
+// ---- secrets: variables first, then files ----
+
+/** The variables the secrets come from (each bound to a Connection's field by the host task). None is reserved for the app. */
+export const SecretVars = {
+  notaryKey: 'APPLE_NOTARY_KEY', notaryKeyId: 'APPLE_NOTARY_KEY_ID', notaryIssuer: 'APPLE_NOTARY_ISSUER',
+  releaseKey: 'LINUX_RELEASE_SIGNING_KEY', ghToken: 'GH_TOKEN',
+};
+
+/** What a person does to give this computer its secrets: the Connection the host task binds the variables to. */
+export const SetupConnection = {
+  mac: 'Add the Connection Release keys (Mac) with fields key, keyId, issuer, signingKey, githubToken',
+  linux: 'Add the Connection Release keys (Linux) with fields signingKey, githubToken',
+};
+
+/** How a source is said in --check-setup: "Connection variable <NAME>" or the file's path. Never a value. */
+export const fromVariable = (name) => `Connection variable ${name}`;
+
+/** A variable's value, or null when it is not set or blank. */
+function varOf(env, name) {
+  const v = env[name];
+  return typeof v === 'string' && v.trim() ? v : null;
+}
+
+/**
+ * The notarization sign-in: the variables when any is set (all three then needed), else notary.json. Returns
+ * { source, keyText | key (a .p8 path) | profile, keyId, issuer }; throws, saying what to do, when there is none.
+ */
+export function notarySecret(env, config) {
+  const names = [SecretVars.notaryKey, SecretVars.notaryKeyId, SecretVars.notaryIssuer];
+  if (names.some((n) => varOf(env, n))) {
+    const lacking = names.filter((n) => !varOf(env, n));
+    if (lacking.length) throw new Error(`${lacking.join(' and ')} not set (the notary key needs ${names.join(', ')}): ${SetupConnection.mac}`);
+    return { source: fromVariable(SecretVars.notaryKey), keyText: env[SecretVars.notaryKey], keyId: env[SecretVars.notaryKeyId].trim(), issuer: env[SecretVars.notaryIssuer].trim() };
+  }
+  const file = path.join(config, 'notary.json');
+  if (!existsSync(file)) throw new Error(`missing: ${SetupConnection.mac} (or put ${file}: { "key": "<.p8 path>", "keyId": "...", "issuer": "..." })`);
+  return { source: file, ...readNotary(config) };
+}
+
+/** The release key's PEM: LINUX_RELEASE_SIGNING_KEY, else the file. Returns { source, pem }. */
+export function releaseKeySecret(env, config, platform) {
+  const v = varOf(env, SecretVars.releaseKey);
+  if (v) return { source: fromVariable(SecretVars.releaseKey), pem: v };
+  const file = releaseKeyFile(config);
+  if (!existsSync(file)) {
+    throw new Error(`missing: set ${SecretVars.releaseKey} from a field of the Connection (${SetupConnection[platform] ?? SetupConnection.linux}, and a field for the release key's PEM), or put ${file} (or linux-signing.pem); the release key signs SHA256SUMS-linux and SHA256SUMS-mac`);
+  }
+  return { source: file, pem: readFileSync(file, 'utf8') };
+}
+
+/**
+ * Every secret value in the environment, and each line of 8 or more characters of a multi-line one (a PEM, with LF
+ * or CRLF line ends: a child that prints it with other line ends still has each line masked), for masking.
+ */
+export function secretValues(env) {
+  const out = new Set();
+  for (const name of Object.values(SecretVars)) {
+    const v = varOf(env, name);
+    if (!v) continue;
+    out.add(v.trim());
+    for (const line of v.split(/\r?\n|\r/)) if (line.trim().length >= 8 && !line.trim().startsWith('-----')) out.add(line.trim());
+  }
+  return [...out].filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
+}
+
+/** `text` with each of `values` replaced by ***, the longest first (so one inside another is masked whole). */
+export function maskSecrets(text, values) {
+  let s = String(text);
+  for (const v of values) s = s.split(v).join('***');
+  return s;
+}
+
+/**
+ * What a child printed (stdout, then stderr), for a message: masked WHOLE first, then trimmed and cut to its last
+ * `max` characters. Every place that puts child output into a message goes through this, so a cut never splits a
+ * secret before it is masked (a split one would no longer match and its fragment would be printed).
+ */
+export function childOutput(r, values, max) {
+  const s = maskSecrets(`${r?.stdout ?? ''}${r?.stderr ? `\n${r.stderr}` : ''}`, values).trim();
+  return s.length > max ? s.slice(-max) : s;
+}
+
+/** The environment without the secret variables: what every program but the one that needs a secret gets. */
+export function withoutSecrets(env) {
+  const out = { ...env };
+  for (const name of Object.values(SecretVars)) delete out[name];
+  return out;
+}
+
+const SecretDirPrefix = 'yawble-release-secrets-';
+const ExitSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/**
+ * A user-only temp folder for the secrets a program needs as a file (0700; each file 0600 where the OS has modes; on
+ * Windows the user's own temp folder). Made on the first write; deleted by close(), on process exit and on SIGINT,
+ * SIGTERM and SIGHUP (then the process exits 128+signal). A folder an earlier run left (it was killed outright) is
+ * deleted when the next one starts. `proc` and `alive` are for tests.
+ */
+export function secretDir({ tmp = os.tmpdir(), proc = process, alive = pidAlive } = {}) {
+  let dir = null;
+  const remove = () => { if (dir) rmSync(dir, { recursive: true, force: true }); };
+  const onSignal = (signal) => { remove(); proc.exit(128 + (os.constants.signals[signal] ?? 1)); };
+  const listen = () => { for (const s of ExitSignals) proc.on(s, onSignal); proc.on('exit', remove); };
+  const unlisten = () => { for (const s of ExitSignals) proc.off(s, onSignal); proc.off('exit', remove); };
+  // Left over by an earlier run that was killed (its process is gone): deleted now.
+  try {
+    for (const name of readdirSync(tmp)) {
+      const m = new RegExp(`^${SecretDirPrefix}(\\d+)-`).exec(name);
+      if (m && Number(m[1]) !== proc.pid && !alive(Number(m[1]))) {
+        try { rmSync(path.join(tmp, name), { recursive: true, force: true }); } catch { /* another user's: not ours to delete */ }
+      }
+    }
+  } catch { /* no temp folder to look in */ }
+  return {
+    get dir() { return dir; },
+    /** Writes `text` to a user-only file `name` in the folder and returns its path. */
+    write(name, text) {
+      if (!dir) {
+        dir = mkdtempSync(path.join(tmp, `${SecretDirPrefix}${proc.pid}-`));
+        listen();
+        chmodSync(dir, 0o700);
+      }
+      const file = path.join(dir, name);
+      writeFileSync(file, text, { mode: 0o600 });
+      chmodSync(file, 0o600);
+      return file;
+    },
+    close() { remove(); if (dir) unlisten(); dir = null; },
+  };
+}
+
 function parseArgs(argv) {
   const o = { platform: null, tag: null, dryRun: false, buildDir: null, checkSetup: false };
   for (let i = 0; i < argv.length; i++) {
@@ -167,24 +320,44 @@ function parseArgs(argv) {
 
 /**
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
- * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are.
+ * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are. `owner`
+ * ({ pid, alive(pid), startOf(pid) }) is this process and how the lock's owner is checked: tests give a fake.
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), proc = process, owner = realOwner } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
   const config = path.join(home, '.config', 'yawble-release');
-  const childEnv = { ...env, PATH: buildPath(env.PATH, home, platform, nodeDir) };
+  // The secret variables reach only gh (GH_TOKEN); the keys go by file (the .p8) or stay in this process (the PEM).
+  const childEnv = { ...withoutSecrets(env), PATH: buildPath(env.PATH, home, platform, nodeDir) };
   if (exists(path.join(home, '.dotnet', 'dotnet'))) childEnv.DOTNET_ROOT = path.join(home, '.dotnet');
   for (const k of Object.keys(childEnv)) if (/^YAWBLE_BUILD_/.test(k)) delete childEnv[k]; // the version comes from the tag
+  const ghEnv = varOf(env, SecretVars.ghToken) ? { ...childEnv, [SecretVars.ghToken]: env[SecretVars.ghToken] } : childEnv;
+  const masked = secretValues(env);
+  const mask = (text) => maskSecrets(text, masked);
+  const say = (line) => log(mask(line));
+  // gh gets GH_TOKEN, so its output is ALWAYS captured and masked (never inherited: a gh that echoed the token would
+  // print it straight to the terminal). `capture` comes last so no caller can turn it off.
   const gh = (args, opts = {}) => {
-    const r = cmd('gh', args, { env: childEnv, capture: true, ...opts });
-    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-400)}`);
+    const r = cmd('gh', args, { env: ghEnv, ...opts, capture: true });
+    if (r.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}): ${childOutput(r, masked, 400)}`);
+    if (r.stderr?.trim()) say(r.stderr.trimEnd()); // gh's warnings: still shown, masked
     return r.stdout ?? '';
   };
+  const secrets = secretDir({ tmp, proc });
+  try {
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked, owner };
+    return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
+  } catch (e) {
+    if (e instanceof Error) e.message = mask(e.message);
+    throw e;
+  } finally {
+    secrets.close();
+  }
+}
 
-  if (o.checkSetup) return await checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned });
-
+/** A release run (not --check-setup): see the top of this file. */
+async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked, owner }) {
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -204,19 +377,18 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 
   // Settings this platform needs, checked before the long build.
   const buildEnv = { ...childEnv };
-  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(readNotary(config)));
-  const releaseKey = readReleaseKey(config);
+  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(notaryFor(notarySecret(env, config), secrets)));
+  const releaseKeyFrom = releaseKeySecret(env, config, o.platform);
+  const releaseKey = releaseKeyFrom.pem;
 
   // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
-  if (o.platform === 'mac') await checkCodesign(cmd, childEnv);
+  if (o.platform === 'mac') await checkCodesign(cmd, childEnv, masked);
 
   // One run at a time per platform.
   mkdirSync(config, { recursive: true });
   const lock = path.join(config, `${o.platform}.lock`);
-  if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 3 * 3600_000) {
-    return result(log, 4, `another ${o.platform} release run holds ${lock} (since ${statSync(lock).mtime.toISOString()}): nothing was changed`);
-  }
-  writeFileSync(lock, `${target.tag} ${new Date().toISOString()}\n`);
+  const refused = takeLock(lock, o.platform, target.tag, owner, log);
+  if (refused) return result(log, 4, refused);
   try {
     // 3. Its own clone, at the tag, clean; the tag must be on origin/main.
     const dir = o.buildDir ?? path.join(home, 'yawble-release', `${o.platform}-build`);
@@ -251,7 +423,9 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     const sums = readFileSync(sumsFile);
     const keys = pinnedKeysFrom(readFileSync(path.join(dir, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8'));
     const sig = signSums(sums, releaseKey);
-    if (!signatureValid(sums, sig, keys)) throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${path.basename(releaseKeyFile(config))}?`);
+    if (!signatureValid(sums, sig, keys)) {
+      throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${varOf(env, SecretVars.releaseKey) ? SecretVars.releaseKey : path.basename(releaseKeyFrom.source)}?`);
+    }
     writeFileSync(path.join(out, `${p.sums}.sig`), sig + '\n');
     const files = want.map((n) => path.join(out, n));
     const missing = files.filter((f) => !existsSync(f));
@@ -270,13 +444,188 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     if (gone.length) throw new Error(`${gone.map((f) => path.basename(f)).join(', ')} went missing: nothing uploaded`);
     const sigProblem = sumsSignatureProblem(out, p.sums, keys);
     if (sigProblem) throw new Error(`${sigProblem}: nothing uploaded`);
-    gh(['release', 'upload', target.tag, ...files, '--repo', Repo], { capture: false });
+    // Captured like every gh call: its stderr is shown masked by gh(), its stdout here, masked by log.
+    const uploaded = gh(['release', 'upload', target.tag, ...files, '--repo', Repo]);
+    if (uploaded.trim()) log(uploaded.trimEnd());
     const listed = new Map(assetsOf().map((a) => [a.name, a.size]));
     const wrong = files.filter((f) => listed.get(path.basename(f)) !== statSync(f).size);
     if (wrong.length) throw new Error(`after the upload the release does not list ${wrong.map((f) => path.basename(f)).join(', ')} at its size`);
     return result(log, 0, `uploaded ${want.join(', ')} to ${target.tag}`);
   } finally {
-    rmSync(lock, { force: true });
+    releaseLock(lock, owner);
+  }
+}
+
+// ---- the per-platform lock ----
+
+/** A lock younger than this is kept when its owner cannot be checked (no pid in it, or a start time that cannot be read). */
+const LockMaxAgeMs = 3 * 3600_000;
+
+/**
+ * A lock file's owner: { pid, start, tag, time } from its JSON line, or null when it names none (the older
+ * "<tag> <time>" line, an empty or half-written file, garbage, or a pid that is not a positive whole number).
+ */
+export function parseLock(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (!j || typeof j !== 'object' || !Number.isSafeInteger(j.pid) || j.pid <= 0) return null;
+  const str = (v) => (typeof v === 'string' && v.trim() ? v : null);
+  return { pid: j.pid, start: str(j.start), tag: str(j.tag), time: str(j.time) };
+}
+
+/** When a process started, as `ps -o lstart=` says it (the same on Linux and macOS), or null when it cannot be read. */
+export function processStart(pid) {
+  const env = { ...process.env, LC_ALL: 'C', PATH: [process.env.PATH, '/bin', '/usr/bin'].filter(Boolean).join(path.delimiter) };
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+  const s = (r.stdout ?? '').trim().replace(/\s+/g, ' ');
+  return r.status === 0 && s ? s : null;
+}
+
+/** This process, and how another one is checked: the real ones. Tests pass their own to run() as `owner`. */
+export const realOwner = { pid: process.pid, alive: pidAlive, startOf: processStart };
+
+/** A value read from a lock file, safe to print on one line. */
+const shown = (v) => String(v ?? 'unknown').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80);
+
+/** A takeover guard younger than this is kept when its owner cannot be checked. A guard is held for milliseconds. */
+const GuardMaxAgeMs = 60_000;
+
+/** A start time as compared: runs of white space as one space, none at the ends ("Thu Dec  5" is "Thu Dec 5"). */
+const normalStart = (s) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * A lock (or guard) file as read now, through one open file: its text, its mtime, and which file it is. A file that was
+ * replaced, even by one with the same text, has another `id`.
+ */
+function readHeld(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    return { text: readFileSync(fd, 'utf8'), mtime: fstatSync(fd).mtime, id: `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` };
+  } finally { closeSync(fd); }
+}
+
+/** Whether a guard file's owner is gone: its pid is not running or is now another process, or it is unreadable and old. */
+function guardStale(g, owner) {
+  const held = parseLock(g.text);
+  const young = Date.now() - g.mtime.getTime() < GuardMaxAgeMs;
+  if (!held) return !young;
+  if (!owner.alive(held.pid)) return true;
+  const start = owner.startOf(held.pid);
+  if (held.start && start) return normalStart(start) !== normalStart(held.start);
+  return !young;
+}
+
+/**
+ * Takes `<lock>.takeover`, the guard only whose holder may replace an existing lock: null when it is ours, else the
+ * refusal. `busy` is the refusal while another run holds the guard. A guard is never removed here: no check made before
+ * removing a file by its name can stop another run from putting its own live guard there in between. A guard whose owner
+ * is gone (a run that ended inside a takeover, which lasts milliseconds) is left for a person to delete, and this run
+ * refuses. A guard that vanished while it was read is tried once more.
+ */
+function takeGuard(guard, owner, log, busy) {
+  const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { writeFileSync(guard, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let g;
+    try { g = readHeld(guard); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+    if (!guardStale(g, owner)) {
+      log(`> another run is taking over the lock right now (${guard}, ${shown(g.text.trim())})`);
+      return busy;
+    }
+    const held = parseLock(g.text);
+    log(`> ${guard} was left by a run that ended during a takeover (pid ${shown(held?.pid)}, started ${shown(held?.start)}, since ${shown(held?.time ?? g.mtime.toISOString())})`);
+    return `another release run ended during a takeover and left ${guard}, which is safe to delete once no release is running on this machine: nothing was changed`;
+  }
+  return busy;
+}
+
+/** Removes `guard` only while it is still this run's. */
+function releaseGuard(guard, owner) {
+  let held;
+  try { held = parseLock(readFileSync(guard, 'utf8')); } catch { return; }
+  if (held?.pid === owner.pid) rmSync(guard, { force: true });
+}
+
+/**
+ * Takes `lock` for this run: null when it is ours, else the refusal (the RESULT text). The lock is one short JSON line
+ * { pid, start, tag, time }: a new lock is created exclusively ('wx') with the whole line in one write. A lock that
+ * cannot be read as an owner (empty, cut short) only ever counts as naming no owner, never as a live one. A lock that is
+ * there is kept when its owner still runs: its pid is alive and that process started when the lock says (the same pid
+ * used by a later process does not count). A lock whose owner is gone is taken over at once. A lock naming no owner (the
+ * older format, or unreadable), or whose owner's start time cannot be compared, is kept until it is 3 h old.
+ * A takeover replaces the lock only under the guard `<lock>.takeover` (created 'wx'), and only when the lock is still
+ * the very file, with the very text, that was inspected: a lock another run took or made meanwhile is inspected again
+ * (its owner normally runs, so this run refuses). After two such rounds it refuses. A guard left by a run that ended
+ * inside a takeover is never removed by this run: it refuses and names the file for a person to delete. The new line goes to a temp file
+ * that is renamed into place. Each take-over says so in one line.
+ */
+export function takeLock(lock, platform, tag, owner, log) {
+  const line = JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), tag, time: new Date().toISOString() }) + '\n';
+  const tmpFile = `${lock}.${owner.pid}.tmp`;
+  const guard = `${lock}.takeover`;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { writeFileSync(lock, line, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      let seen;
+      try { seen = readHeld(lock); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      const { text, mtime } = seen;
+      const refusal = `another ${platform} release run holds ${lock} (since ${mtime.toISOString()}): nothing was changed`;
+      const old = Date.now() - mtime.getTime() >= LockMaxAgeMs;
+      const held = parseLock(text);
+      let takeOver;
+      if (!held) {
+        if (!old) { log(`> ${lock} names no owner process (an older run's format, or unreadable): kept until it is 3 h old`); return refusal; }
+        takeOver = `it names no owner process (an older run's format, or unreadable) and is from ${mtime.toISOString()}, over 3 h ago`;
+      } else {
+        const who = `pid ${held.pid}, started ${shown(held.start)}, since ${shown(held.time ?? mtime.toISOString())}`;
+        const alive = owner.alive(held.pid);
+        const start = alive ? owner.startOf(held.pid) : null;
+        if (!alive) takeOver = `its owner (${who}) is no longer running`;
+        else if (held.start && start && normalStart(start) !== normalStart(held.start)) takeOver = `its owner (${who}) is gone; pid ${held.pid} is now another process (started ${shown(start)})`;
+        else if (!old) {
+          if (!held.start || !start) log(`> the start time of pid ${held.pid}, which holds ${lock}, cannot be compared: it is taken as still running`);
+          return refusal;
+        } else takeOver = `its owner (${who}) still runs, but the lock is over 3 h old`;
+      }
+      const guardRefusal = takeGuard(guard, owner, log, refusal);
+      if (guardRefusal) return guardRefusal;
+      try {
+        let now = null;
+        try { now = readHeld(lock); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (!now || now.id !== seen.id || now.text !== seen.text) {
+          log(`> ${lock} changed while its owner was checked: looking at it again`);
+          continue;
+        }
+        log(`> taking over ${lock}: ${takeOver}`);
+        writeFileSync(tmpFile, line);
+        renameSync(tmpFile, lock);
+        return null;
+      } finally {
+        releaseGuard(guard, owner);
+      }
+    }
+    return `another ${platform} release run keeps taking ${lock}: nothing was changed`;
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}
+
+/**
+ * Removes `lock` only while it is still this run's: a run that was taken over leaves its successor's lock alone. It
+ * does so under the takeover guard, so a takeover between its read and its removal cannot be undone. When another run
+ * holds the guard the lock is left: once this process has ended, its lock names a dead owner and is taken over at once.
+ */
+export function releaseLock(lock, owner) {
+  const guard = `${lock}.takeover`;
+  try { writeFileSync(guard, JSON.stringify({ pid: owner.pid, start: owner.startOf(owner.pid), time: new Date().toISOString() }) + '\n', { flag: 'wx' }); }
+  catch { return; }
+  try {
+    let held;
+    try { held = parseLock(readFileSync(lock, 'utf8')); } catch { return; }
+    if (held?.pid === owner.pid) rmSync(lock, { force: true });
+  } finally {
+    releaseGuard(guard, owner);
   }
 }
 
@@ -294,9 +643,14 @@ function readNotary(config) {
   throw new Error(`${file} names neither an API key nor a profile`);
 }
 
-/** The environment build.mjs reads the notarization sign-in from. */
+/** The environment build.mjs reads the notarization sign-in from (a path to the .p8, never its contents). */
 function notaryEnv(n) {
   return n.key ? { YAWBLE_NOTARY_KEY: n.key, YAWBLE_NOTARY_KEY_ID: n.keyId, YAWBLE_NOTARY_ISSUER: n.issuer } : { YAWBLE_NOTARY_PROFILE: n.profile };
+}
+
+/** The sign-in with a .p8 path: a key from the variable is written to the run's user-only temp folder. */
+function notaryFor(n, secrets) {
+  return n.keyText ? { key: secrets.write('AuthKey.p8', n.keyText), keyId: n.keyId, issuer: n.issuer } : n;
 }
 
 /**
@@ -307,12 +661,6 @@ export function releaseKeyFile(config, exists = existsSync) {
   const preferred = path.join(config, 'release-signing.pem');
   const legacy = path.join(config, 'linux-signing.pem');
   return exists(preferred) || !exists(legacy) ? preferred : legacy;
-}
-
-function readReleaseKey(config) {
-  const file = releaseKeyFile(config);
-  if (!existsSync(file)) throw new Error(`no ${file} (or linux-signing.pem): the release key signs SHA256SUMS-linux and SHA256SUMS-mac`);
-  return readFileSync(file, 'utf8');
 }
 
 /**
@@ -329,61 +677,88 @@ export function sumsSignatureProblem(dir, sumsName, pinnedKeys) {
 }
 
 /** Signs a scratch file with the Developer ID identity within a minute; a keychain prompt or no identity throws. */
-async function checkCodesign(cmd, env) {
+async function checkCodesign(cmd, env, masked) {
   const scratch = path.join(os.tmpdir(), `yawble-sign-check-${process.pid}`);
   writeFileSync(scratch, '#!/bin/sh\nexit 0\n');
   try {
     const r = await cmd('codesign', ['--force', '--sign', 'Developer ID Application', '--timestamp=none', scratch], { env, capture: true, timeoutMs: 60_000 });
-    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac, run this once and answer Always Allow');
-    if (r.status !== 0) throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${(r.stdout ?? '').trim().slice(-300)}`);
+    if (r.timedOut) throw new Error('codesign waited over a minute: the keychain is asking to use the Developer ID key. At the Mac: run this once and answer Always Allow on the keychain prompt for codesign');
+    if (r.status !== 0) {
+      throw new Error(`codesign cannot sign with the Developer ID Application identity (exit ${r.status}): ${childOutput(r, masked, 300)}. At the Mac: import the Developer ID Application certificate and its key into the login keychain`);
+    }
   } finally { rmSync(scratch, { force: true }); }
 }
 
-/** --check-setup: every check of this computer's setup, each line ok or the problem; nothing is built or uploaded. */
-async function checkSetup({ o, cmd, config, childEnv, platform, exists, log, gh, pinned }) {
+/**
+ * --check-setup: every check of this computer's setup, one line each, nothing built or uploaded. The line format is
+ * read by the app (the release setup checklist): keep it exactly `ok    <what>: <said>` or `FAIL  <what>: <message>`,
+ * the message saying what a person does about it. Each secret says where it was found ("Connection variable <NAME>" or
+ * the file's path), never its value.
+ */
+async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pinned, secrets, masked }) {
   const problems = [];
   const check = async (what, fn) => {
     try { const said = await fn(); log(`ok    ${what}${said ? `: ${said}` : ''}`); }
     catch (e) { problems.push(what); log(`FAIL  ${what}: ${e.message}`); }
   };
-  const version = async (program, args = ['--version']) => {
+  const connection = SetupConnection[o.platform];
+  const version = async (program, args = ['--version'], install = `install ${program}`) => {
     const r = await cmd(program, args, { env: childEnv, capture: true, timeoutMs: 60_000 });
-    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}`);
+    if (r.status !== 0) throw new Error(`${program} not found or failed (exit ${r.status}) on PATH ${childEnv.PATH}: ${install}, or put it on that PATH`);
     return (r.stdout ?? '').trim().split('\n')[0];
   };
-  await check('gh signed in', () => { gh(['auth', 'status']); return 'yes'; });
-  await check(`gh can read ${Repo}'s releases`, () => `newest ${pickRelease(JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'])))?.tag ?? 'none'}`);
+  await check('GitHub token', () => {
+    if (varOf(env, SecretVars.ghToken)) return fromVariable(SecretVars.ghToken);
+    try { gh(['auth', 'status']); } catch { throw new Error(`missing: no ${SecretVars.ghToken} and gh is not signed in. ${connection}`); }
+    return "gh's own sign-in";
+  });
+  await check(`gh can read ${Repo}'s releases`, () => {
+    let listed;
+    try { listed = gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt']); }
+    catch (e) { throw new Error(`${e.message}. Give the GitHub token (githubToken) read and write access to ${Repo}'s releases (Contents: read and write)`); }
+    return `newest ${pickRelease(JSON.parse(listed))?.tag ?? 'none'}`;
+  });
   await check('git', () => version('git'));
   await check('Node.js 22 or later', async () => {
-    const v = await version('node');
-    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22`);
+    const v = await version('node', undefined, 'install Node.js 22 or later');
+    if (Number(/^v(\d+)/.exec(v)?.[1] ?? 0) < 22) throw new Error(`${v} is older than 22: install Node.js 22 or later`);
     return v;
   });
-  await check('npm', () => version('npm'));
-  await check('.NET SDK', () => version('dotnet'));
+  await check('npm', () => version('npm', undefined, 'install npm (it comes with Node.js)'));
+  await check('.NET SDK', () => version('dotnet', undefined, 'install the .NET SDK into ~/.dotnet'));
   if (o.platform === 'mac') {
-    await check('notary.json', () => { const n = readNotary(config); return n.key ? `API key ${n.keyId}` : `keychain profile ${n.profile}`; });
+    let notary = null;
+    await check('notary key', () => { notary = notarySecret(env, config); return notary.source; });
     await check('notarytool signs in', async () => {
-      const n = readNotary(config);
+      if (!notary) throw new Error(`no notary key (see "notary key"): ${connection}`);
+      const n = notaryFor(notary, secrets);
       const signIn = n.key ? ['--key', n.key, '--key-id', n.keyId, '--issuer', n.issuer] : ['--keychain-profile', n.profile];
       const r = await cmd('xcrun', ['notarytool', 'history', ...signIn, '--output-format', 'json'], { env: childEnv, capture: true, timeoutMs: 120_000 });
-      if (r.status !== 0) throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})`);
+      if (r.status !== 0) {
+        const said = childOutput(r, masked, 300);
+        throw new Error(`notarytool history failed (exit ${r.status}${r.timedOut ? ', timed out' : ''})${said ? ` (${said})` : ''}: check that the key, its key ID and issuer are the App Store Connect API key's (${connection})`);
+      }
       return 'yes';
     });
-    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv); return 'yes'; });
+    await check('codesign uses the Developer ID key without a prompt', async () => { await checkCodesign(cmd, childEnv, masked); return 'yes'; });
   }
+  let releaseKey = null;
+  await check('release key', () => { releaseKey = releaseKeySecret(env, config, o.platform); return releaseKey.source; });
   await check('the release key signs, verified with the key the app pins', () => {
-    const pem = readReleaseKey(config);
+    if (!releaseKey) throw new Error('no release key (see "release key")');
     const bytes = Buffer.from(`check ${new Date().toISOString()}\n`);
     const cs = fileURLToPath(new URL('../core/src/Yawble.Core/Updates/ReleaseSignature.cs', import.meta.url));
-    if (!signatureValid(bytes, signSums(bytes, pem), pinned ?? pinnedKeysFrom(readFileSync(cs, 'utf8')))) throw new Error('its signature does not verify with the pinned key');
-    return path.basename(releaseKeyFile(config));
+    let ok;
+    try { ok = signatureValid(bytes, signSums(bytes, releaseKey.pem), pinned ?? pinnedKeysFrom(readFileSync(cs, 'utf8'))); }
+    catch (e) { throw new Error(`${e.message}: put the release key's PEM (EC P-256) in ${SecretVars.releaseKey}`); }
+    if (!ok) throw new Error(`its signature does not verify with the key the app pins: put the release key the app pins in ${SecretVars.releaseKey}`);
+    return 'yes';
   });
   if (o.platform === 'linux') {
     await check('a display for the smoke check (xvfb-run)', async () => {
       if ((await cmd('xvfb-run', ['--help'], { env: childEnv, capture: true, timeoutMs: 20_000 })).status === 0) return 'xvfb-run';
       if (childEnv.DISPLAY || childEnv.WAYLAND_DISPLAY) return 'a display, but a host task gets none: install xvfb-run';
-      throw new Error('no xvfb-run: sudo dnf install xorg-x11-server-Xvfb');
+      throw new Error('no xvfb-run. Install Xvfb: sudo dnf install xorg-x11-server-Xvfb');
     });
   }
   return result(log, problems.length ? 7 : 0, problems.length ? `setup has ${problems.length} problem(s): ${problems.join('; ')}` : `setup ok for ${o.platform} releases`);
@@ -421,7 +796,7 @@ async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exist
     }
     // The started apps get a scratch companion home (YAWBLE_HOME: their core never replaces the person's control.json)
     // and a scratch TMPDIR (xvfb-run's own folder and the smoke check's go there), all deleted after the checks.
-    const scratch = path.join(os.tmpdir(), `yawble-release-checks-${process.pid}`);
+    const scratch = checksScratch(process.platform, os.tmpdir(), process.pid);
     rmSync(scratch, { recursive: true, force: true });
     for (const d of ['companion', 'tmp', 'data']) mkdirSync(path.join(scratch, d), { recursive: true });
     const checkEnv = { ...childEnv, YAWBLE_HOME: path.join(scratch, 'companion'), TMPDIR: path.join(scratch, 'tmp') };
@@ -455,15 +830,16 @@ function result(log, code, text) {
  * Runs a program. Without a time limit: synchronously, and its result. With one (`timeoutMs`): a promise. The program
  * then starts in a process group of its own (POSIX), and at the limit the WHOLE group is killed, so nothing it started
  * survives it: xvfb-run's Xvfb, an app's helpers and its core. Before the promise settles the group is gone, so the
- * caller may delete what they were using.
+ * caller may delete what they were using. `capture: true` returns stdout and stderr apart (stderr is never printed
+ * straight to the terminal, so the caller masks it); `capture: 'all'` returns both in stdout.
  */
 export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
-  const stdio = capture === 'all' ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : ['ignore', 'inherit', 'inherit'];
+  const stdio = capture ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'];
+  const done = (status, out, err, extra = {}) => (capture === 'all' ? { status, stdout: `${out}${err}`, ...extra } : { status, stdout: out, stderr: err, ...extra });
   if (!timeoutMs) {
     const r = spawnSync(program, args, { cwd, env, encoding: 'utf8', stdio });
     if (r.error) return { status: 127, stdout: String(r.error.message) };
-    const stdout = capture === 'all' ? `${r.stdout ?? ''}${r.stderr ?? ''}` : r.stdout ?? '';
-    return { status: r.status ?? 1, stdout };
+    return done(r.status ?? 1, r.stdout ?? '', r.stderr ?? '');
   }
   return new Promise((resolve) => {
     const posix = process.platform !== 'win32';
@@ -471,8 +847,9 @@ export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
     try { child = spawn(program, args, { cwd, env, stdio, detached: posix }); }
     catch (e) { resolve({ status: 127, stdout: String(e.message) }); return; }
     let out = '';
+    let err = '';
     child.stdout?.setEncoding('utf8').on('data', (d) => { out += d; });
-    child.stderr?.setEncoding('utf8').on('data', (d) => { out += d; });
+    child.stderr?.setEncoding('utf8').on('data', (d) => { if (capture === 'all') out += d; else err += d; });
     let timedOut = false;
     const killGroup = () => {
       try { if (posix) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* already gone */ }
@@ -483,7 +860,7 @@ export function spawnCmd(program, args, { cwd, env, capture, timeoutMs } = {}) {
       clearTimeout(timer);
       // The group leader can end before what it started (a launcher that hands off): whatever is left goes too.
       killGroup();
-      resolve({ status: timedOut ? 124 : code ?? 1, stdout: out, timedOut });
+      resolve(done(timedOut ? 124 : code ?? 1, out, err, { timedOut }));
     });
   });
 }

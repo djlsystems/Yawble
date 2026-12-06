@@ -6,7 +6,8 @@ import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import { decisionLayout } from '../../src/renderer/src/questionFormat';
 import { memberReport } from '../../src/renderer/src/reportFormat';
 import { memberStateOf } from '../../src/renderer/src/faces/faces';
-import type { AgentCard, Decision, DecisionOption, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, Decision, DecisionOption } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The decision card (plain ask first, the asker's answers as buttons, Details collapsed), the one-click action
 // option, and the member tile's "Waiting on you". Fakes only.

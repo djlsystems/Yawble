@@ -53,7 +53,7 @@ public sealed class UsageMeter(string? contentEncoding, int cap = 4 * 1024 * 102
         return Parse(text);
     }
 
-    private static string Decode(byte[] bytes, string? encoding)
+    internal static string Decode(byte[] bytes, string? encoding)
     {
         Stream? decoder = encoding?.Trim().ToLowerInvariant() switch
         {

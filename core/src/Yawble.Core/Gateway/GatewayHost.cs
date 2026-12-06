@@ -131,6 +131,23 @@ public sealed class GatewayHostOptions
 
     /// <summary>How CONNECT resolves and reaches its target; null = <see cref="SocketConnectDialer"/>.</summary>
     public IConnectDialer? ConnectDialer { get; init; }
+
+    // Read the web (a team setting, RunGatewaySpec.ReadWeb).
+
+    /// <summary>Read the web: the most bytes one response may pass back; a larger one is refused (known length) or cut.</summary>
+    public long ReadWebMaxResponseBytes { get; init; } = 20L * 1024 * 1024;
+
+    /// <summary>Read the web: the most response bytes one run may read in all; past it every request is refused.</summary>
+    public long ReadWebMaxRunBytes { get; init; } = 200L * 1024 * 1024;
+
+    /// <summary>Read the web: how long a client has to finish the TLS handshake with the gateway's stand-in certificate.</summary>
+    public TimeSpan ReadWebHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Tests only: the roots a site's certificate is checked against instead of the system's (a fake site's test CA).
+    /// Null in production: the system store, full validation (chain, name, dates); any error refuses the request.
+    /// </summary>
+    public System.Security.Cryptography.X509Certificates.X509Certificate2Collection? ReadWebUpstreamRoots { get; init; }
 }
 
 /// <summary>What became of a host refusal: the person was asked (or already is), or it stays a plain refusal.</summary>
@@ -214,9 +231,22 @@ public sealed record RunGatewaySpec(
     /// <summary>Codex with the gateway holding the sign-in: the person's own ~/.codex sign-in per request.</summary>
     public bool CodexFromHost { get; init; }
 
+    /// <summary>
+    /// The run's team has Read the web on: a CONNECT to an https host off the allowlist is read through the gateway's
+    /// TLS interception (GET/HEAD only), or is a plain tunnel for a passthrough host. Null (off): CONNECT is as without it.
+    /// </summary>
+    public ReadWebTeamSetting? ReadWeb { get; init; }
+
+    /// <summary>
+    /// Hosts this run never reaches by CONNECT, whatever <see cref="AllowHosts"/> or Read the web say (a floor for the run's
+    /// mode, <see cref="Sandboxing.AgentPresets.NeverConnectHosts"/>). Each entry is an exact host or "*.domain" for its
+    /// subdomains, matched case-insensitively and without trailing dots. Refused without a network ask.
+    /// </summary>
+    public IReadOnlyList<string> NeverConnect { get; init; } = [];
+
     public static IReadOnlySet<string> VhostsFor(string cli, GrokMode grokMode) => cli switch
     {
-        "grok" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
+        "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
         // Codex, Copilot, Antigravity: their own hosts by CONNECT (AgentPresets.PassthroughHosts); no model vhost.
         "codex" or "copilot" or "antigravity" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
         _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Vhosts.Model },
@@ -260,8 +290,14 @@ public sealed class GatewayHost : IDisposable
     /// <summary>The latest Grok sign-in outcome across every run's gateway (the Agents tile shows a refusal).</summary>
     public GrokSignInWatch GrokSignIn { get; } = new();
 
+    /// <summary>The model lists agents were answered through every run's gateway, for the model pickers (Copilot's).</summary>
+    public ModelListsSeen ModelLists { get; init; } = new();
+
     /// <summary>The network asks: a host refused for not being on the allowlist is reported here (null: plain refusals only). Set by the host at start.</summary>
     public IHostRefusals? Refusals { get; set; }
+
+    /// <summary>This computer's Read the web CA (null: Read the web is off for every run, whatever the team setting).</summary>
+    public ReadWebCa? ReadWebCa { get; set; }
 
     /// <summary>
     /// Issues the run's token and binds 127.0.0.1:&lt;ephemeral&gt; (IPv4 only; never 0.0.0.0) for it.

@@ -45,7 +45,8 @@ public static class TreeRemoval
 
     private static void Remove(string folder, bool keepFolder, List<string> left)
     {
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        // A \\?\ folder (TeamDocuments gives "notes." so) is walked by its plain form, never normalised (see N).
+        var root = Path.TrimEndingDirectorySeparator(WindowsDelete.Given(folder));
         if (PathLinks.IsLink(root, N(root)))
         {
             left.Add($"{root}: is a link, which is not followed: left as it is");
@@ -94,7 +95,7 @@ public static class TreeRemoval
                 }
                 else
                 {
-                    RemoveFile(entry, attributes, left);
+                    RemoveListedFile(entry, attributes, left);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -114,11 +115,34 @@ public static class TreeRemoval
     /// </summary>
     public static void DeleteFile(string path)
     {
-        var full = Path.GetFullPath(path);
+        var full = WindowsDelete.Given(path);
         var left = new List<string>();
         if (PathLinks.IsLink(full, N(full))) RemoveLink(full, left);
         else RemoveFile(full, File.GetAttributes(N(full)), left);
         if (left.Count > 0) throw new IOException(string.Join("; ", left));
+    }
+
+    /// <summary>
+    /// One plain file of the walk, removed as <see cref="RemoveFile"/> removes it; a refusal of its own calls is reported in
+    /// <paramref name="left"/> as "{entry}: {message}" (what the walk reports for any entry) and the walk goes on with the
+    /// next name, so a refused "ro" never stops "ro." and is never retried by another name. Tests call it with fake
+    /// <see cref="Files"/> for a UNC name the sandbox cannot reach.
+    /// </summary>
+    internal static void RemoveListedFile(string entry, FileAttributes attributes, List<string> left)
+    {
+        try { RemoveFile(entry, attributes, left); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{entry}: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// One link of the walk, removed as <see cref="RemoveLink"/> removes it (the link itself, never its target); a refusal is
+    /// reported in <paramref name="left"/> as "{entry}: {message}", as the walk reports it. Tests call it with fake
+    /// <see cref="Files"/> for a UNC link the sandbox cannot reach.
+    /// </summary>
+    internal static void RemoveListedLink(string entry, List<string> left)
+    {
+        try { RemoveLink(entry, left); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{entry}: {e.Message}"); }
     }
 
     /// <summary>
@@ -129,7 +153,9 @@ public static class TreeRemoval
     /// <item>a file that is not read-only: File.Delete;</item>
     /// <item>a read-only file on Windows: deleted through a handle with FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     /// its attribute never touched, whatever its link count (checking the count first is a race);</item>
-    /// <item>only where that is unsupported (FAT, old Windows): with one name its ReadOnly is cleared and it is deleted;
+    /// <item>only where that is unsupported (FAT, old Windows, and a share reached over SMB: the redirector does not take
+    /// FileDispositionInfoEx, and no other handle route deletes a read-only file there): with one name its
+    /// ReadOnly is cleared on that one name and it is deleted by that name (both calls with its \\?\ or \\?\UNC\ form);
     /// with more it is left as it is and reported, and the folder holding it stays.</item>
     /// </list>
     /// </summary>
@@ -163,6 +189,18 @@ public static class TreeRemoval
         public required Action<string, FileAttributes> SetAttributes { get; init; }
         public required Func<string, DisposeResult> DisposeIgnoringReadOnly { get; init; }
 
+        // The link calls of RemoveLink (the handle delete above is shared). A fake that leaves one out gets the real call,
+        // so a fake made for files (its DeleteFile recorder) sees no link call, as before.
+
+        /// <summary>A link's attributes, read on the link itself.</summary>
+        public Func<string, FileAttributes> GetAttributes { get; init; } = p => File.GetAttributes(N(p));
+
+        /// <summary>A file link's delete (and the first try for a link whose attributes cannot be read).</summary>
+        public Action<string> DeleteLink { get; init; } = p => File.Delete(N(p));
+
+        /// <summary>A folder link's non-recursive delete (RemoveDirectory removes the link, never what is behind it).</summary>
+        public Action<string> DeleteDirectory { get; init; } = p => Directory.Delete(N(p));
+
         /// <summary>The real calls, each made with the \\?\ form of the walked path (see <see cref="N"/>).</summary>
         public static readonly FileOps Real = new()
         {
@@ -170,6 +208,9 @@ public static class TreeRemoval
             DeleteFile = p => File.Delete(N(p)),
             SetAttributes = (p, a) => File.SetAttributes(N(p), a),
             DisposeIgnoringReadOnly = p => WindowsDelete.IgnoringReadOnly(N(p)),
+            GetAttributes = p => File.GetAttributes(N(p)),
+            DeleteLink = p => File.Delete(N(p)),
+            DeleteDirectory = p => Directory.Delete(N(p)),
         };
     }
 
@@ -187,32 +228,33 @@ public static class TreeRemoval
     /// </summary>
     private static void RemoveLink(string path, List<string> left)
     {
-        var native = N(path);
+        // Every call on the link goes through FileOps' link members with the walked path (Real makes the \\?\ or \\?\UNC\
+        // form): tests fake a read-only link over a UNC root the sandbox cannot reach. The platform is the OS, as before.
+        var ops = Files.Value ?? FileOps.Real;
         FileAttributes attributes;
-        try { attributes = File.GetAttributes(native); }
+        try { attributes = ops.GetAttributes(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            try { File.Delete(native); }
-            catch (Exception) when (OperatingSystem.IsWindows()) { Directory.Delete(native); }
+            try { ops.DeleteLink(path); }
+            catch (Exception) when (OperatingSystem.IsWindows()) { ops.DeleteDirectory(path); }
             return;
         }
         if (!OperatingSystem.IsWindows())
         {
-            File.Delete(native);
+            ops.DeleteLink(path);
             return;
         }
         if ((attributes & FileAttributes.ReadOnly) == 0)
         {
             try
             {
-                if ((attributes & FileAttributes.Directory) != 0) Directory.Delete(native);
-                else File.Delete(native);
+                if ((attributes & FileAttributes.Directory) != 0) ops.DeleteDirectory(path);
+                else ops.DeleteLink(path);
                 return;
             }
             catch (UnauthorizedAccessException) { }
             catch (IOException e) when ((e.HResult & 0xFFFF) == 5) { }
         }
-        var ops = Files.Value ?? FileOps.Real;
         if (ops.DisposeIgnoringReadOnly(path).Deleted) return;
         left.Add($"{path}: is a read-only link, and this file system cannot delete it without clearing its read-only attribute: left as it is");
     }

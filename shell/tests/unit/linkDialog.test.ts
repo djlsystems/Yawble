@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
-import type { CloudAllows, CoreEvent, LinkStatus, YawbleApi } from '../../src/shared/api';
+import type { CloudAllows, LinkStatus } from '../../src/shared/coreTypes';
+import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 const base: LinkStatus = {
   state: 'off', url: null, defaultUrl: 'https://cloud.yawble.ai/', pairUrl: null, machineName: 'DESK', code: null, codeExpiresAt: null,

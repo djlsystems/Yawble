@@ -38,7 +38,7 @@ also work as attributes.
 
 | Property | Type | What |
 |---|---|---|
-| `buckets` | `{ start, deliverables: { open, completed, closed }, agentMs, scriptMs }[]` | The periods, oldest first, as `stats.workSeries` returns them (`start` a UTC ISO instant). Empty periods are given as zeros. |
+| `buckets` | `{ start, deliverables: { open, completed, closed }, agentMs, scriptMs, busyMs?, agents?, peakAgents? }[]` | The periods, oldest first, as `stats.workSeries` returns them (`start` a UTC ISO instant; the chart shows it as a local date). Empty periods are given as zeros. `agentMs` is every agent's time added up, `busyMs` the clock time with any agent running, `agents` and `peakAgents` the agents that ran and the most at once. Leave the last three out when a computer's core does not give them: no Busy point, no agent line in the tooltip and "—" in the table, not 0. |
 | `bucket` | `'day' \| 'week' \| 'month' \| 'quarter' \| 'year'` | The period the buckets are in: the switch shows it and the labels use it. |
 | `breakdowns` | `{ label, buckets }[]` (optional) | Per-point split for the tooltip (per computer, per workgroup), matched to a period by `start`; a part without that period says "no data". |
 | `footnote` | `string` (optional) | A line under the chart ("2 of 3 computers"). |
@@ -50,12 +50,13 @@ also work as attributes.
 array). Sent when the person picks a period other than `bucket`, and once on mount when `storageKey` has a remembered
 period other than `bucket`, so a page that does not read the remembered one itself still gets it. The host asks
 `stats.workSeries` again with that bucket and sets `buckets` and `bucket`. The bucket a range gets before the person
-picks one is `defaultBucket(from, to)`: Day up to 30 days, Week up to about 6 months, Month up to 2 years, else Quarter.
+picks one is `defaultBucket(from, to)`: Day up to 30 days, Week up to 183 days (about 6 months), Month up to 731 days (2 years), else Quarter, the
+same edges as the core's default for a call that names no bucket.
 
 ## Look
 
 The styles are inside the shadow root. The colours come from the page's theme variables, which a custom element
-inherits: `--accent` (Deliverables), `--state-decision` (Agent work hours), `--state-blocked` (Script run time), `--ink`,
+inherits: `--accent` (Deliverables), `--state-decision` (Agent hours), `--state-running` (Busy hours), `--state-blocked` (Script run time), `--ink`,
 `--ink-soft`, `--muted`, `--line`, `--line-soft`, `--line-strong`, `--surface`; each has a light fallback for a page
 without them. Set them on the page (as the desktop's `styles.css` does for light and dark) and the chart follows.
 Below 760 px wide the buttons are 44 px tall and the period switch takes its own row. Labels are in the viewer's

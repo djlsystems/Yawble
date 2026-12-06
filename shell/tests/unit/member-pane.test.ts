@@ -7,7 +7,8 @@ import { resolve } from 'node:path';
 import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import { setOutputHeight } from '../../src/renderer/src/agentOutputHeight';
 import { getMemberView, resetMemberViews, setMemberView } from '../../src/renderer/src/memberPaneView';
-import type { AgentCard, TerminalBanner, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, TerminalBanner } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // One member's pane on the team page: one frame with a title bar (its ☰ menu holds every action), a row of tabs
 // (Report, Activity, Terminal) and one view, the chosen tab's.

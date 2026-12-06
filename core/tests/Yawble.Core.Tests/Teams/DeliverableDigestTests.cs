@@ -195,4 +195,44 @@ public class DeliverableDigestTests
         Assert.True(DeliverableDigest.Build(Input([runs[0], runs[1] with { Transcript = failing }])).Counts.Eventful);
         Assert.True(DeliverableDigest.Build(Input(runs, [new DigestAsk("host", "Ada", "registry.npmjs.org", null, "pending", 1)])).Counts.Eventful);
     }
+
+    [Fact]
+    public void EachVerdictAndCloseOverFailLine_SaysTheHandBackItCameFrom()
+    {
+        var t = new Thread();
+        var root = t.Add("agent.instruction.Alpha/Manager", new { text = "ship the parser" }, MessageTypes.PersonSource);
+        t.Add("agent.instruction.Alpha/Ada", new { text = "build the parser", card = 7 }, "Alpha/Manager", root.Seq, 1);
+        t.Add("agent.instruction.Alpha/TesterTess", new { text = "verify the parser", card = 8 }, "Alpha/Manager", root.Seq, 2);
+        // One hand-back on card 8: a FAIL for card 7 and a PASS for card 8. Then a plain FAIL on card 8, and a FAIL naming
+        // a card outside the deliverable, which stays on the told card.
+        t.Add(MessageTypes.Handback, new { delivered = "Checked both.\n- FAIL: card 7 drops the last line\n1. PASS: card 8 the verify steps ran" },
+            "Alpha/TesterTess", root.Seq, 10);
+        t.Add("agent.instruction.Alpha/TesterTess", new { text = "verify again", card = 8 }, "Alpha/Manager", root.Seq, 11);
+        t.Add(MessageTypes.Handback, new { delivered = "FAIL: card 9999 is not ours" }, "Alpha/TesterTess", root.Seq, 12);
+        t.Add(MessageTypes.Handback, new { delivered = "PASS: card 7 done" }, "Alpha/Ada", root.Seq, 13); // not a tester: no verdict
+        t.Add(MessageTypes.DeliverableCompleted, new
+        {
+            delivered = "shipped",
+            closedOverFail = new object[]
+            {
+                new { card = 7, tester = "Alpha/TesterTess", failLine = "- FAIL: card 7 drops the last line", kind = "accepted", reason = (string?)null, toldCard = 8 },
+                new { card = 8, tester = "Alpha/TesterTess", failLine = "FAIL: card 9999 is not ours", kind = "accepted", reason = (string?)null, toldCard = 8 },
+            },
+        }, "Alpha/Manager", root.Seq, 20);
+        var input = new DigestInput(1, "Alpha", "completed", t.All, [], [], [],
+            new HashSet<string>(["TesterTess"], StringComparer.OrdinalIgnoreCase), T0.AddMinutes(30), Cards: new HashSet<long> { 7, 8 });
+
+        var lines = DeliverableDigest.Build(input).Text.Split('\n');
+
+        var verdicts = lines.SkipWhile(l => l != "== tester verdicts ==").Skip(1).TakeWhile(l => l.Length > 0).ToList();
+        Assert.Equal(
+            [
+                "- card 7: FAIL, from TesterTess's hand-back on card 8: «- FAIL: card 7 drops the last line»",
+                "- card 8: PASS, from TesterTess's hand-back: «1. PASS: card 8 the verify steps ran»",
+                "- card 8: FAIL, from TesterTess's hand-back: «FAIL: card 9999 is not ours»",
+            ],
+            verdicts);
+        Assert.Contains("- card 7 (tester TesterTess, from its hand-back on card 8): " + Yawble.Core.Board.ClosedOverFail.AcceptedPrefix + "«- FAIL: card 7 drops the last line»", lines);
+        Assert.Contains("- card 8 (tester TesterTess): " + Yawble.Core.Board.ClosedOverFail.AcceptedPrefix + "«FAIL: card 9999 is not ours»", lines);
+    }
 }

@@ -11,7 +11,7 @@ You build your own team with two tools:
   - When the person set a hire list for your team, it lists its rows: `role`, `description` (the job a member of
     that role gets), `agent`, `model`, and whether the agent is `ready` on this computer now. The list is a hard limit:
     hire only those roles.
-  - Without a hire list, it lists every agent CLI (claude, grok, codex, copilot, antigravity, and the person's custom
+  - Without a hire list, it lists every agent CLI (claude, grok, grok-unified, codex, copilot, antigravity, and the person's custom
     agents) with `ready` and a reason.
   - An agent is ready when the person has installed it on this computer and signed in to it in their own terminal.
     Hire only ready agents; never ask the person to paste a key or token into anything.
@@ -40,6 +40,12 @@ You build your own team with two tools:
   need one take turns anyway.
 - Cards that depend on each other run in order with the members you have; adding people does not speed them up.
 - A member you have no card for yet is not hired.
+- Count the verify cards too: each build card makes a verify card, plus a re-verify after every FAIL. Hire one tester
+  for every 2-3 developers busy at once, and at least one tester whenever any verify card is planned. Never have more
+  developers busy than the testers can verify: their work only queues behind the tester. The same rule holds for a
+  reviewer, or any role on the hire list that checks and closes other members' cards.
+- When the hire list sets a count or a ratio for a role, follow it instead: `hiring` shows it on the row as
+  "count: 2" (hire that many) or "1 per 3 Developer" (one for every 3 busy members of that role).
 
 ## Good practice
 

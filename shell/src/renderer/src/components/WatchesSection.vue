@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi, TeamSummary, WatchInfo } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { TeamSummary, WatchInfo } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
 import { useBusy } from '../busy';
+import { vAutofocus } from '../autofocus';
 
 /**
  * A team's watches: an integration's read-only command looked at every few minutes on this
  * computer (no model run); each new item in its JSON output becomes an event, which the team's event triggers act on.
+ * New watch opens the watch in a dialog; Save keeps it (integrations.saveWatch) and closes it, a refused save keeps the
+ * dialog open with the core's message.
  */
 const props = defineProps<{ api?: YawbleApi; team: TeamSummary }>();
 const api = resolveApi(props.api);
@@ -36,7 +41,18 @@ function split(line: string): string[] {
   return (line.match(/"[^"]*"|\S+/g) ?? []).map((a) => a.replace(/^"(.*)"$/, '$1'));
 }
 
+function openAdd() {
+  error.value = null;
+  adding.value = true;
+}
+/** Cancel, Escape or the dialog's close: the dialog closes and nothing is saved (held while a save is out). */
+function cancel() {
+  if (work.is('save')) return;
+  adding.value = false;
+  error.value = null;
+}
 const save = () => work.run('save', doSave);
+const submit = () => { if (form.value.name.trim() && !work.is('save')) void save(); };
 async function doSave() {
   error.value = null;
   try {
@@ -58,7 +74,7 @@ onMounted(load);
 <template>
   <section class="watches" data-test="watches">
     <h3>Watches <span class="muted small">(no model run: a command looked at every few minutes; each new item is an event)</span></h3>
-    <p v-if="error" class="error" data-test="watches-error">{{ error }}</p>
+    <p v-if="error && !adding" class="error" data-test="watches-error">{{ error }}</p>
     <LoadingNote v-if="!loaded" text="Loading watches…" />
     <p v-else-if="!clis.length" class="muted small">Enable an integration for this team (Settings › Integrations) to watch it.</p>
     <ul class="list">
@@ -70,10 +86,11 @@ onMounted(load);
         <button class="mini" :title="work.is(`watch-${w.id}`, 'remove') ? 'Removing…' : 'Remove'" :disabled="work.is(`watch-${w.id}`)" :aria-busy="work.is(`watch-${w.id}`, 'remove')" @click="remove(w.id)"><BusyLabel :busy="work.is(`watch-${w.id}`, 'remove')">✕</BusyLabel></button>
       </li>
     </ul>
-    <button v-if="!adding && clis.length" data-test="watch-new" @click="adding = true">+ New watch</button>
-    <div v-if="adding" class="form">
+    <button v-if="clis.length" data-test="watch-new" @click="openAdd">+ New watch</button>
+    <Modal v-if="adding" :title="`New watch · ${team.name}`" @close="cancel">
+    <form class="form" data-test="watch-form" @submit.prevent="submit">
       <div class="row">
-        <label>Name <input v-model="form.name" placeholder="open PRs" data-test="watch-name" /></label>
+        <label>Name <input v-model="form.name" v-autofocus placeholder="open PRs" data-test="watch-name" /></label>
         <label>Integration <select v-model="form.integration"><option v-for="c in clis" :key="c" :value="c">{{ c }}</option></select></label>
         <label>Every <input v-model.number="form.minutes" type="number" min="1" class="num" /> min</label>
       </div>
@@ -84,8 +101,10 @@ onMounted(load);
       </div>
       <p class="muted small">The command must be allowed for this team without asking (a watch runs with nobody there). Then add an Event trigger above
         with this event's name to have an agent act on each new item.</p>
-      <div class="row"><span class="grow" /><button :disabled="work.is('save')" @click="adding = false">Cancel</button><button class="primary" :disabled="!form.name.trim() || work.is('save')" data-test="watch-save" :aria-busy="work.is('save')" @click="save"><BusyLabel :busy="work.is('save')" text="Saving…">Save</BusyLabel></button></div>
-    </div>
+      <p v-if="error" class="error" data-test="watch-form-error">{{ error }}</p>
+      <div class="row"><span class="grow" /><button type="button" data-test="watch-cancel" :disabled="work.is('save')" @click="cancel">Cancel</button><button type="button" class="primary" :disabled="!form.name.trim() || work.is('save')" data-test="watch-save" :aria-busy="work.is('save')" @click="submit"><BusyLabel :busy="work.is('save')" text="Saving…">Save</BusyLabel></button></div>
+    </form>
+    </Modal>
   </section>
 </template>
 
@@ -93,7 +112,7 @@ onMounted(load);
 .watches { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
 h3 { margin: 0 0 6px; font-size: 14px; }
 .list { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 4px; }
-.form { display: flex; flex-direction: column; gap: 6px; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; }
+.form { display: flex; flex-direction: column; gap: 6px; }
 .form label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-soft); }
 .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .grow { flex: 1; }

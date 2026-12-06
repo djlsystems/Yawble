@@ -16,6 +16,16 @@ namespace Yawble.Core.Tests.Link;
 /// </summary>
 public class RemoteAccessLevelTests
 {
+    [Fact]
+    public void ReleaseChanges_RefuseVisitorAndAllowFull_InTheSameTest()
+    {
+        foreach (var method in new[] { "teams.releaseCheckAgain", "teams.releaseUpdateCheckout" })
+        {
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Full));
+        }
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private const string Visitor = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";
@@ -59,6 +69,7 @@ public class RemoteAccessLevelTests
     [InlineData("board.list")]
     [InlineData("backlog.item")]
     [InlineData("monitor.messages")]
+    [InlineData("monitor.message.get")]
     [InlineData("logs.query")]
     [InlineData("policy.getGlobal")]
     [InlineData("code.read")]
@@ -229,6 +240,36 @@ public class RemoteAccessLevelTests
         Assert.Null(fx.Link.SessionAccess("v1"));
         var audit = await File.ReadAllLinesAsync(fx.Link.AuditFile, Ct);
         Assert.Contains(audit, l => l.Contains("\tvisitor@example.com\tbus.tellManager\trefused: "));
+    }
+
+    /// <summary>
+    /// A program's Always allow switch over the link: a Visitor's call (looking at what it covers, turning it on, turning
+    /// it off) is refused with the Visitor sentence before it reaches the core; the same calls of a full viewer reach it.
+    /// </summary>
+    [Fact]
+    public async Task TheAlwaysAllowSwitch_IsRefusedForAVisitor_AndReachesTheCoreForAFullViewer()
+    {
+        await using var fx = new Fixture();
+        JsonObject[] calls =
+        [
+            new() { ["teamId"] = 1, ["name"] = "release" },
+            new() { ["teamId"] = 1, ["name"] = "release", ["on"] = true, ["key"] = "k" },
+            new() { ["teamId"] = 1, ["name"] = "release", ["on"] = false },
+        ];
+        var id = 0;
+        foreach (var p in calls)
+        {
+            var refused = await fx.CallAsync("visitor", ++id, "tasks.alwaysAllow", (JsonObject)p.DeepClone(), "read");
+            Assert.Equal(Visitor, refused["error"]!["message"]!.GetValue<string>());
+        }
+        Assert.Empty(fx.Calls);
+        foreach (var p in calls)
+        {
+            var allowed = await fx.CallAsync("member", ++id, "tasks.alwaysAllow", (JsonObject)p.DeepClone(), "full");
+            Assert.Null(allowed["error"]);
+            Assert.Equal("tasks.alwaysAllow", allowed["result"]!["echo"]!.GetValue<string>());
+        }
+        Assert.Equal(3, fx.Calls.Count);
     }
 
     [Fact]
@@ -429,6 +470,17 @@ public class RemoteAccessLevelTests
     {
         foreach (var method in new[] { "link.settings", "credentials.setAnthropicApiKey", "ops.restore", "git.install", "tools.install", "companion.approve" })
             Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+    }
+
+    [Fact]
+    public void AHostRunsLiveView_IsARead_ButStoppingIt_NeedsThePersonsLevel()
+    {
+        var p = new JsonObject { ["runId"] = 59 };
+        Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["tasks.run"]);
+        Assert.Null(RemoteAccess.Refusal("tasks.run", (JsonObject)p.DeepClone(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["tasks.stop"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
     }
 
     [Fact]

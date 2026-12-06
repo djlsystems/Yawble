@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Directive, type VNode } from 'vue';
-import type { CoreInfo, RemoteAccess } from '../../shared/api';
+import type { CoreInfo, RemoteAccess } from '../../shared/coreTypes';
 
 // A remote view's access to the instance: "full" (an Owner, or a workgroup Member) or "read" (a workgroup
 // Visitor). The core says it in core.getInfo over the link (remoteAccess); a missing or unknown value is "full", so an

@@ -23,7 +23,9 @@ public class UiRouteTests
     private const string Pinned = """
         app.overview: read
         app.setTeamTiles: change
+        app.setTeamsView: change
         app.teamTiles: read
+        app.teamsView: read
         bus.answer: change
         bus.closeDeliverable: change
         bus.decisions: read
@@ -77,7 +79,9 @@ public class UiRouteTests
         members.remove: change
         members.update: change
         monitor.codeEvents: read
+        monitor.message.get: read
         monitor.messages: read
+        monitor.readWeb: read
         monitor.snapshot: read
         monitor.steps: read
         policy.addTeamFolder: change
@@ -96,17 +100,21 @@ public class UiRouteTests
         roles.list: read
         roles.remove: change
         roles.save: change
+        runs.processes: read
         skills.conciergeLessons: read
         skills.delete: change
         skills.list: read
         skills.restore: change
         skills.save: change
         skills.versions: read
+        stats.workSeries: read
         teams.addApproval: change
+        teams.addReadWebPassthrough: change
         teams.addRepo: change
         teams.agents: read
         teams.approvals: read
         teams.archive: change
+        teams.bottleneck: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
@@ -124,7 +132,13 @@ public class UiRouteTests
         teams.pause: change
         teams.push: read, change with on
         teams.quiet: read
+        teams.readWeb: read, change with on
+        teams.readWebSites: read
+        teams.releaseCheckAgain: change
+        teams.releaseChecklists: read
+        teams.releaseUpdateCheckout: change
         teams.removeApproval: change
+        teams.removeReadWebPassthrough: change
         teams.removeRepo: change
         teams.repos: read
         teams.reset: change
@@ -214,7 +228,7 @@ public class UiRouteTests
     public void ASettingsRoute_ReadsWithoutItsValue_AndChangesWithIt()
     {
         var settings = Routes().Where(r => r.Kind == RouteKind.ReadOrSet).ToList();
-        Assert.Equal(["teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
+        Assert.Equal(["teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.readWeb", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
         foreach (var r in settings)
         {
             var bare = new JsonObject { ["teamId"] = 1 };
@@ -233,6 +247,37 @@ public class UiRouteTests
     {
         Assert.All(Routes(), r => Assert.True(UiRpc.Handles(r.Method), r.Method));
         Assert.All(Routes(), r => Assert.False(ScriptsRpc.Handles(r.Method), r.Method));
+    }
+
+    /// <summary>
+    /// The signed-call methods, outside the screens' route table: how the audit log sees each, and what the Cloud Link
+    /// makes of it. A browser's device.enroll and device.status reach every viewer; every link. device call stays the window's.
+    /// </summary>
+    private const string PinnedDeviceMethods = """
+        device.enroll: change, remote any viewer
+        device.status: read, remote any viewer
+        link.approveDevice: change, window only
+        link.denyDevice: change, window only
+        link.devices: read, window only
+        link.removeDevice: change, window only
+        link.setDeviceAccess: change, window only
+        link.setSigning: change, window only
+        """;
+
+    [Fact]
+    public void TheSignedCallMethods_AndHowTheAuditAndTheCloudLinkSeeEach_AreTheseExactly()
+    {
+        var expected = PinnedDeviceMethods.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var actual = expected.Select(l => l[..l.IndexOf(':')]).Select(m =>
+        {
+            var full = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Full);
+            var read = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Read);
+            var remote = full is null && read is null && RemoteAccess.Kinds.TryGetValue(m, out var k) && k == RemoteAccess.Kind.Reads ? "remote any viewer"
+                : full == RemoteAccess.LinkLocalOnly && read is RemoteAccess.LinkLocalOnly or RemoteAccess.ReadOnlyRefusal ? "window only"
+                : $"other ({full} / {read})";
+            return $"{m}: {AuditKind(m)}, {remote}";
+        }).ToList();
+        Assert.Equal(expected, actual);
     }
 
     /// <summary>The routes every area registers. No route is called here, so the areas are given nothing to work with.</summary>

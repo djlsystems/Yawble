@@ -81,13 +81,16 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         return c.Scalar(tx, "SELECT policy_json FROM policy_global WHERE id = 1;") is string json ? GlobalPolicy.Parse(json) : GlobalPolicy.Default;
     }
 
-    /// <summary>Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.</summary>
-    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null)
+    /// <summary>
+    /// Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.
+    /// <paramref name="machineMemoryMb"/>, when known, refuses a memoryMb above the floor's ceiling (75% of it).
+    /// </summary>
+    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null, long? machineMemoryMb = null)
     {
-        var errors = new List<string>(PolicyMerger.CheckGlobal(policy));
+        var errors = new List<string>(PolicyMerger.CheckGlobal(policy, machineMemoryMb));
         if (sample is not null)
         {
-            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize);
+            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize, machineMemoryMb);
             errors.AddRange(merged.Violations);
             if (errors.Count == 0 && dryRun is not null) errors.AddRange(dryRun(policy, null, null, sample));
         }
@@ -161,12 +164,13 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     /// <summary>
     /// The effective policy for a member's next run (changes never reach a running sandbox): with its team's network allow
-    /// list and its team's folder list.
+    /// list and its team's folder list. <paramref name="deniedLstat"/> (Linux and macOS, the launch's look at the host) lets
+    /// the merger refuse a denial through a dangling link then ".." that reads as a grant (card 1037).
     /// </summary>
-    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb = null)
+    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb = null, Func<string, PathEntry>? deniedLstat = null)
     {
         var m = GetMember(memberId);
-        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId));
+        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId), deniedLstat, atLaunch: true);
     }
 
     /// <summary>What every member of a team shares in its effective policy: the global policy, the team's network allow list and the team's folder list.</summary>
@@ -181,7 +185,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb, TeamShared shared)
     {
         var m = GetMember(memberId);
-        return PolicyMerger.Merge(shared.Global, m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, shared.Hosts, shared.Folders);
+        return PolicyMerger.Merge(shared.Global, m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, shared.Hosts, shared.Folders, atLaunch: true);
     }
 
     // ---------------------------------------------------------------- the team's network allow list (0041)

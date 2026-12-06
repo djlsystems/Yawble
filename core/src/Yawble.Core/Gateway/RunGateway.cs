@@ -20,6 +20,7 @@ public sealed record BusReply(int Status, string? Json);
 ///   bus.yawble.internal/mcp      → this run's MCP tools, identity from the run (never from arguments);
 ///   model.yawble.internal        → api.anthropic.com, run token swapped for the Claude credential (Bearer or x-api-key);
 ///   grok.yawble.internal         → cli-chat-proxy.grok.com, run token swapped for the host Grok home's session token;
+///                               only Grok models are listed and allowed there (RunGateway.GrokOnly.cs);
 ///   xai.yawble.internal          → api.x.ai, run token swapped for the xAI API key;
 ///   CONNECT host:443          → only with the run token in Proxy-Authorization (407 otherwise; see RunGatewaySpec.ConnectNeedsToken),
 ///                               and only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
@@ -27,7 +28,7 @@ public sealed record BusReply(int Status, string? Json);
 /// (anthropic-beta, anthropic-version, x-xai-token-auth, x-grok-client-*) verbatim, and the response — rate-limit
 /// headers included — streams back unbuffered. Every denial is written to the gateway log.
 /// </summary>
-public sealed class RunGateway : IAsyncDisposable
+public sealed partial class RunGateway : IAsyncDisposable
 {
     private readonly GatewayHost _host;
     private readonly RunGatewaySpec _spec;
@@ -190,14 +191,26 @@ public sealed class RunGateway : IAsyncDisposable
     private async Task<bool> HandleAsync(Stream s, WireRequest head, CancellationToken ct)
     {
         string vhost, pathAndQuery;
-        if (head.Target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(head.Target, UriKind.Absolute, out var uri))
+        var absolute = head.Target.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        var originForm = !absolute && head.Target.StartsWith('/');
+        // The host text as sent is checked before anything parses it (Uri may unescape or map it to another name), and
+        // before the certificate checks, the floor, the allowlist or any connection see it.
+        var rawHost = absolute || originForm ? PlainHttpHost(head.Target, head.Header("Host")) : null;
+        if ((absolute || originForm) && rawHost is null)
+        {
+            const string why = "the host is missing, carries user info or a bad port, or is not plain ASCII letters, digits, '-' and '.' or a bracketed IPv6 literal";
+            Write(GatewayEventKinds.BadRequest, true, null, head.Method, Redact(head.Target), 400, why);
+            await DrainAndRespondAsync(s, head, 400, why, ct);
+            return false;
+        }
+        if (absolute && Uri.TryCreate(head.Target, UriKind.Absolute, out var uri))
         {
             vhost = uri.Host;
             pathAndQuery = uri.PathAndQuery;
         }
-        else if (head.Target.StartsWith('/'))
+        else if (originForm && rawHost is not null)
         {
-            vhost = (head.Header("Host") ?? "").Split(':')[0];
+            vhost = rawHost;
             pathAndQuery = head.Target;
         }
         else
@@ -267,6 +280,14 @@ public sealed class RunGateway : IAsyncDisposable
         {
             Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, "path not on the allowlist");
             await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error($"{head.Method} {path} is not allowed on {vhost}"), keepAlive, ct);
+            return keepAlive;
+        }
+
+        // grok.yawble.internal: a model request naming a model other than Grok's is refused before anything goes upstream.
+        if (IsGrok(vhost) && head.Method == "POST" && GrokModelRefusal(body, RequestContentEncoding(head)) is { } notGrok)
+        {
+            Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, notGrok);
+            await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error(notGrok), keepAlive, ct);
             return keepAlive;
         }
 
@@ -358,9 +379,13 @@ public sealed class RunGateway : IAsyncDisposable
     {
         using var request = new HttpRequestMessage(new HttpMethod(head.Method), new Uri(upstream, pathAndQuery));
         if (body.Length > 0 || head.Method is "POST" or "PUT" or "PATCH") request.Content = new ByteArrayContent(body);
+        // The Grok model list is read and filtered here: it is asked for only in encodings the gateway can decode.
+        var grokList = IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]);
+        if (grokList) request.Headers.TryAddWithoutValidation("Accept-Encoding", GrokModelsAcceptEncoding);
         foreach (var (name, value) in head.Headers)
         {
             if (HttpWire.HopByHop.Contains(name)) continue;
+            if (grokList && name.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
             if (NotForwarded.Contains(name) && !(credential.Header is null && IsCredentialHeader(name))) continue;
             if (credential.Extra?.ContainsKey(name) == true) continue;
             if (name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase))
@@ -382,8 +407,10 @@ public sealed class RunGateway : IAsyncDisposable
         {
             response = await _host.Upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
         {
+            // An upstream that fails or drops the request (a cancellation the gateway did not ask for included) is
+            // answered 502, never by closing the CLI's connection with no answer.
             Write(GatewayEventKinds.UpstreamError, false, vhost, head.Method, pathAndQuery, 502, e.Message);
             await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("the model API could not be reached"), keepAlive, ct);
             return keepAlive;
@@ -398,6 +425,8 @@ public sealed class RunGateway : IAsyncDisposable
             if (status == 429)
                 Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429,
                     RetryAt(response, _host.Log.Now).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            if (status is >= 200 and < 300 && grokList)
+                return await GrokModelListAsync(s, head, response, vhost, pathAndQuery, keepAlive, ct);
 
             var sb = new StringBuilder();
             sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(response.ReasonPhrase ?? HttpWire.Reason(status)).Append("\r\n");
@@ -419,6 +448,8 @@ public sealed class RunGateway : IAsyncDisposable
             // Unbuffered: every read from upstream is written and flushed at once, so SSE events arrive as they are sent.
             // A model request's bytes are also copied aside for the usage meter, read once the response has ended.
             var meter = head.Method == "POST" ? new Provenance.UsageMeter(string.Join(",", response.Content.Headers.ContentEncoding)) : null;
+            // A model list the pickers read (ModelListsSeen): its bytes copied aside too, up to a cap.
+            var list = status is >= 200 and < 300 && ModelListsSeen.IsListRequest(vhost, head.Method, pathAndQuery) ? new MemoryStream() : null;
             await using var from = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[16 * 1024];
             int n;
@@ -426,6 +457,7 @@ public sealed class RunGateway : IAsyncDisposable
             {
                 _spec.ModelActivity?.Invoke(); // a long answer streaming back is the agent working
                 meter?.Add(buffer.AsSpan(0, n));
+                if (list is not null) { if (list.Length + n > ModelListsSeen.MaxReplyBytes) list = null; else list.Write(buffer, 0, n); }
                 if (chunked)
                 {
                     await HttpWire.WriteAsync(s, n.ToString("X") + "\r\n", ct);
@@ -440,7 +472,8 @@ public sealed class RunGateway : IAsyncDisposable
             }
             // Filed before the response's end reaches the CLI (a streamed one's last chunk), so whatever reads the
             // usage after a request has finished finds it.
-            if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter);
+            if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter, IsGrok(vhost) ? GrokRequestModel(body, RequestContentEncoding(head)) : null);
+            if (list is not null) _host.ModelLists.Record(vhost, list.ToArray(), string.Join(",", response.Content.Headers.ContentEncoding));
             _spec.ModelActivity?.Invoke();
             if (chunked) await HttpWire.WriteAsync(s, "0\r\n\r\n", ct);
             await s.FlushAsync(ct);
@@ -484,13 +517,22 @@ public sealed class RunGateway : IAsyncDisposable
         return span > TimeSpan.Zero;
     }
 
-    /// <summary>Files what the request used (as reported). Never fails the run: usage is a record, not a gate.</summary>
-    private void RecordUsage(string vhost, string pathAndQuery, int status, Provenance.UsageMeter meter)
+    /// <summary>
+    /// Files what the request used (as reported). Never fails the run: usage is a record, not a gate. A Grok request whose
+    /// response names no model is filed under the model the request named (<paramref name="requestModel"/>); the first
+    /// Grok model a successful request used is kept as <see cref="GrokModelUsed"/>.
+    /// </summary>
+    private void RecordUsage(string vhost, string pathAndQuery, int status, Provenance.UsageMeter meter, string? requestModel = null)
     {
         try
         {
             var q = pathAndQuery.IndexOf('?');
-            _host.Log.WriteUsage(_spec.RunKey, _spec.RunId, _spec.Member, vhost, q < 0 ? pathAndQuery : pathAndQuery[..q], status, meter.Read());
+            var reading = meter.Read();
+            if (reading.Model is null && requestModel is not null) reading = reading with { Model = requestModel };
+            if (IsGrok(vhost) && status is >= 200 and < 300
+                && new[] { reading.Model, requestModel }.FirstOrDefault(m => IsGrokModel(m) && Agents.AgentModels.IsValidModel(m!)) is { } used)
+                Interlocked.CompareExchange(ref _grokModelUsed, used, null);
+            _host.Log.WriteUsage(_spec.RunKey, _spec.RunId, _spec.Member, vhost, q < 0 ? pathAndQuery : pathAndQuery[..q], status, reading);
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
         {
@@ -733,16 +775,41 @@ public sealed class RunGateway : IAsyncDisposable
                 return;
             }
         }
-        var (host, port) = SplitAuthority(head.Target);
+        var (host, port, badPort) = SplitAuthority(head.Target);
         async Task Refuse(string why, string? told = null)
         {
             Write(GatewayEventKinds.ConnectDenied, true, null, "CONNECT", head.Target, 403, why);
             await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error($"CONNECT {head.Target} refused: {told ?? why}"), false, ct);
         }
+        // The host is acceptable but the port is not 1 to 5 ASCII digits in 1..65535: a bad request, answered before the
+        // port allowlist, the floor, the allowlist or any lookup see it.
+        if (badPort)
+        {
+            const string why = "the port is not 1 to 5 ASCII digits in 1..65535";
+            Write(GatewayEventKinds.BadRequest, true, null, "CONNECT", Redact(head.Target), 400, why);
+            await HttpWire.RespondJsonAsync(s, 400, "Bad Request", Error($"CONNECT refused: {why}"), false, ct);
+            return;
+        }
         if (host is null || port is null) { await Refuse("malformed authority"); return; }
         if (!_host.Options.ConnectPorts.Contains(port.Value)) { await Refuse($"port {port} is not allowed"); return; }
         if (Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
-        if (!Vhosts.HostAllowed(host, _spec.AllowHosts))
+        // Before the allowlist and Read the web: no team list can open these for this run's mode, and nothing is asked.
+        if (Vhosts.OnRunFloor(host, _spec.NeverConnect))
+        {
+            await Refuse("not reachable in this run's sign-in mode: the gateway holds its credential",
+                $"{host} is not reachable in this run's sign-in mode (the gateway holds the sign-in; no allow list can open it)");
+            return;
+        }
+        var allowed = Vhosts.HostAllowed(host, _spec.AllowHosts);
+        // Read the web (the team's setting): an https host off the allowlist is read through the gateway, GET/HEAD only
+        // (RunGateway.ReadWeb.cs). A name the network asks would never ask about (an IP, a private or app host, a
+        // trailing dot, a floor-rule host) is not: it is refused below as without Read the web.
+        if (!allowed && ReadWebOn && port == 443 && Integrations.NetworkAskFilter.Problem(host) is null)
+        {
+            await ReadWebConnectAsync(s, head, NormalizeHost(host), port.Value, Refuse, ct);
+            return;
+        }
+        if (!allowed)
         {
             await Refuse(NotOnAllowlist, await AllowlistRefusalAsync(host, "CONNECT", null, ct));
             return;
@@ -787,24 +854,102 @@ public sealed class RunGateway : IAsyncDisposable
 
     private IConnectDialer Dialer => _host.Options.ConnectDialer ?? SocketConnectDialer.Instance;
 
-    private static (string? Host, int? Port) SplitAuthority(string target)
+    /// <summary>
+    /// A CONNECT target split into host and port. Host and Port are null when the authority is malformed (no ':port',
+    /// bad brackets, a host that fails <see cref="IsPlainHostText"/>); BadPort is true when the host is acceptable but
+    /// the port text fails <see cref="ParsePort"/>.
+    /// </summary>
+    private static (string? Host, int? Port, bool BadPort) SplitAuthority(string target)
     {
         string host, portText;
-        if (target.StartsWith('['))
+        bool bracketed = target.StartsWith('[');
+        if (bracketed)
         {
             var close = target.IndexOf(']');
-            if (close < 0 || close + 1 >= target.Length || target[close + 1] != ':') return (null, null);
+            if (close < 0 || close + 1 >= target.Length || target[close + 1] != ':') return (null, null, false);
             host = target[1..close];
             portText = target[(close + 2)..];
         }
         else
         {
             var colon = target.LastIndexOf(':');
-            if (colon <= 0) return (null, null);
+            if (colon <= 0) return (null, null, false);
             host = target[..colon];
             portText = target[(colon + 1)..];
         }
-        return int.TryParse(portText, out var port) && port is > 0 and < 65536 && host.Length > 0 ? (host, port) : (null, null);
+        if (!IsPlainHostText(host, bracketed)) return (null, null, false);
+        return ParsePort(portText) is { } port ? (host, port, false) : (host, null, true);
+    }
+
+    /// <summary>
+    /// A port as sent: 1 to 5 ASCII digits '0'-'9' and nothing else (no sign, space, NUL, other digits), value 1 to
+    /// 65535. Leading zeros are taken ("00080" is 80). Null for anything else.
+    /// </summary>
+    internal static int? ParsePort(string text)
+    {
+        if (text.Length is 0 or > 5) return null;
+        var value = 0;
+        foreach (var c in text)
+        {
+            if (c is < '0' or > '9') return null;
+            value = value * 10 + (c - '0');
+        }
+        return value is >= 1 and <= 65535 ? value : null;
+    }
+
+    /// <summary>
+    /// The host a plain-http request names, as sent: for absolute-form the authority of the target (after "http://", up
+    /// to the first '/', '?' or '#'), for origin-form the Host header. Split as <see cref="SplitAuthority"/> splits a
+    /// CONNECT target, except that the port may be left out (80). Null when the host is missing, carries user info,
+    /// has a malformed port, or fails <see cref="IsPlainHostText"/>. A bracketed IPv6 literal comes back in brackets.
+    /// </summary>
+    internal static string? PlainHttpHost(string target, string? hostHeader)
+    {
+        string authority;
+        if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = target[7..];
+            var end = rest.IndexOfAny(['/', '?', '#']);
+            authority = end < 0 ? rest : rest[..end];
+        }
+        else
+        {
+            authority = hostHeader ?? "";
+        }
+        if (authority.Length == 0 || authority.Contains('@')) return null;
+        string host, portText;
+        var bracketed = authority.StartsWith('[');
+        if (bracketed)
+        {
+            var close = authority.IndexOf(']');
+            if (close < 0) return null;
+            host = authority[1..close];
+            if (close + 1 == authority.Length) portText = "80";
+            else if (authority[close + 1] == ':') portText = authority[(close + 2)..];
+            else return null;
+        }
+        else
+        {
+            var colon = authority.LastIndexOf(':');
+            host = colon < 0 ? authority : authority[..colon];
+            portText = colon < 0 ? "80" : authority[(colon + 1)..];
+        }
+        if (!IsPlainHostText(host, bracketed)) return null;
+        if (ParsePort(portText) is null) return null;
+        return bracketed ? "[" + host + "]" : host;
+    }
+
+    // A host the gateway takes is plain ASCII letters, digits, '-' and '.', or inside brackets an IPv6 literal (hex
+    // digits, ':' and '.' only). Anything else (a NUL, a control character, a space, '%', a non-ASCII character) is
+    // refused before the floor and the allowlist see it: the system resolver stops reading at a NUL, so the name it
+    // looks up could differ from the name the floor checked.
+    private static bool IsPlainHostText(string host, bool bracketed)
+    {
+        if (host.Length == 0) return false;
+        if (bracketed)
+            return host.All(c => char.IsAsciiHexDigit(c) || c is ':' or '.')
+                && IPAddress.TryParse(host, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6;
+        return host.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.');
     }
 
     public static bool IsPrivate(IPAddress address)

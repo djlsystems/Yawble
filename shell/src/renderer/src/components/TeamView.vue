@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, Decision, IntegrationAsk, YawbleApi, TeamSummary } from '../../../shared/api';
+import type { AgentCard as Card, Decision, IntegrationAsk, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
@@ -19,6 +20,8 @@ import { closePhoneTerminals, memberFocus, takeMemberFocus } from '../memberPane
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
+import { vAutofocus } from '../autofocus';
 import { useBusy } from '../busy';
 import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
@@ -28,6 +31,8 @@ import { decisionLayout, questionMarkdown, type DecisionButton } from '../questi
 import { useImageAttachments } from '../imageAttachments';
 import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
+import HostRunChips from './HostRunChips.vue';
+import { hostCountChips, hostRunsNow, teamHostRuns } from '../hostRuns';
 
 // A team's agent list: the Tell Manager box, open needs_decision questions, the cards, and Add agent.
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
@@ -46,6 +51,10 @@ const phone = useNarrow();
 const moreOpen = ref(false);
 const TellShort = 'Tell the Manager…';
 const PhoneActivityRows = 5;
+
+/** The header's host-run counts (TeamSummary hostRunning / hostQueued) and the team's runs from the overview. */
+const hostChips = computed(() => hostCountChips(props.team));
+const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
 const decisions = ref<Decision[]>([]);
@@ -73,8 +82,20 @@ const newAgent = ref({ name: '', cli: 'claude' as AgentCliId });
 
 // The first answer for this team has arrived (later polls keep what is shown: no loading flash).
 const loaded = ref(false);
-async function refresh() {
+/** Where work piles up (teams.bottleneck: a tester holding cards while developers sit idle), or null: the one-line banner. */
+const bottleneck = ref<string | null>(null);
+/** Read beside the cards, never holding them up: a core without teams.bottleneck (or one slow to answer) shows no banner. */
+function refreshBottleneck(id: number): Promise<void> {
+  try {
+    return Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
+      (r) => { if (id === props.team.id) setIfChanged(bottleneck, typeof r?.bottleneck === 'string' && r.bottleneck ? r.bottleneck : null); },
+      () => { /* no banner */ });
+  } catch { return Promise.resolve(); /* no banner */ }
+}
+/** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
+async function refresh(withBottleneck = true) {
   const id = props.team.id;
+  if (withBottleneck) void refreshBottleneck(id);
   try {
     const got = await Promise.all([
       (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
@@ -169,28 +190,39 @@ const md = (text: string) => renderMarkdown(questionMarkdown(text));
 type Scope = 'team' | 'all';
 const askScope = ref<Record<number, Scope>>({});
 const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
-const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, () => api.call('integrations.approve',
-  remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope }), remember)();
+// A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
+const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
+  const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
+  if (r.kind === 'refused') throw new Error(r.text);
+}, remember)();
 const decline = (a: IntegrationAsk, remember?: 'never', scope?: Scope) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline',
   { id: a.id, note: declineNote.value[a.id] || undefined, ...(remember ? { remember, scope: scope ?? 'team' } : {}) }), remember ?? 'decline')();
 const declineTask = (a: IntegrationAsk, note: string) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline', { id: a.id, note: note || undefined }), 'decline')();
-// The "New member" tile, last in the grid: its + opens the add form in the tile; Add closes it once the member is
-// there (a refused add keeps the form and what was typed, the error shows above), Cancel or Escape closes it.
+// The "New member" tile, last in the grid: its + opens the New member dialog; Add closes it once the member is
+// there (a refused add keeps the dialog and what was typed, the error shows in it), Cancel, Escape or its close closes it.
 const adding = ref(false);
-const addName = ref<HTMLInputElement | null>(null);
-async function openAdd() {
+const addError = ref<string | null>(null);
+function openAdd() {
+  addError.value = null;
   adding.value = true;
-  await nextTick();
-  addName.value?.focus();
 }
 function cancelAdd() {
+  if (busy.is('add-agent')) return;
   adding.value = false;
+  addError.value = null;
   newAgent.value = { name: '', cli: 'claude' };
 }
-const addAgent = busyFor('add-agent', async () => {
-  await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
+const addAgent = () => busy.run('add-agent', async () => {
+  addError.value = null;
+  try {
+    await api.call('members.add', { teamId: props.team.id, name: newAgent.value.name.trim(), cli: newAgent.value.cli });
+  } catch (e) {
+    addError.value = errorText(e);
+    return;
+  }
   newAgent.value = { name: '', cli: 'claude' };
   adding.value = false;
+  await act(() => Promise.resolve());
 });
 const canAdd = computed(() => !!newAgent.value.name.trim() && !busy.is('add-agent'));
 
@@ -230,10 +262,38 @@ watch([() => memberFocus(), () => props.team.name, () => cards.value.map((c) => 
 
 // Every second, or (a core that sends change events) when the bus moves or a tool call starts to wait for approval,
 // and every 15 s beside that.
-usePoll(refresh, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
+// The bottleneck line is read at the poll's first run, then on its own when the core says the bus or the overview
+// moved (or a remote view reconnects), not on the poll's slow turns at rest. A core not known to send those events
+// gets it on every run of the poll, as the cards.
+let polledOnce = false;
+usePoll(() => {
+  const first = !polledOnce;
+  polledOnce = true;
+  return refresh(first || !sendsChangeEvents(api));
+}, props.pollMs ?? 1000, { on: { api, events: [TEAMS_CHANGED, OVERVIEW_CHANGED] } });
+// One read at a time: events that arrive while one is out ask once more when it is back.
+let bottleneckOut = false;
+let bottleneckAgain = false;
+async function bottleneckOnEvent() {
+  if (bottleneckOut) { bottleneckAgain = true; return; }
+  bottleneckOut = true;
+  try {
+    do {
+      bottleneckAgain = false;
+      await refreshBottleneck(props.team.id);
+    } while (bottleneckAgain);
+  } finally { bottleneckOut = false; }
+}
+let offBottleneckEvents: (() => void) | null = null;
+onMounted(() => {
+  offBottleneckEvents = api.onEvent?.((e) => {
+    if (sendsChangeEvents(api) && (e.event === TEAMS_CHANGED || e.event === OVERVIEW_CHANGED || e.event === RECONNECTED)) void bottleneckOnEvent();
+  }) ?? null;
+});
+onBeforeUnmount(() => { offBottleneckEvents?.(); offBottleneckEvents = null; });
 watch(() => props.team.id, () => {
   cancelAdd();
-  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = [];
+  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = []; bottleneck.value = null;
   void refresh();
 });
 // A phone: the page opens with every member on Activity, so leaving it (or its team) closes that team's terminal.
@@ -262,6 +322,8 @@ defineExpose({ refresh, openDocuments });
         <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
+        <!-- Its host runs (programs run on this computer for it), beside the agents: "1 host run", "1 queued". -->
+        <span v-for="c in hostChips" :key="c.kind" class="kpi host" :class="{ live: c.kind === 'running' }" :data-test="`kpi-host-${c.kind}`"><span class="sep"> · </span>{{ c.text }}</span>
       </div>
       <!-- A phone: the title and the actions are one row, the actions behind ⋯. Documents and Deliverables are in the
            ⋯ menu first and in the drawer, under the team's name (App.vue, Sidebar.vue). Every item
@@ -300,7 +362,10 @@ defineExpose({ refresh, openDocuments });
     <CodeDialog v-if="codeTarget" :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
+    <!-- The team's host runs, each a chip that opens its live view (a phone too: the header's count chips are hidden there). -->
+    <div v-if="teamRuns.length" class="host-line" data-test="team-host-runs"><span class="muted small">Host runs:</span> <HostRunChips :runs="teamRuns" /></div>
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
+    <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"
@@ -387,26 +452,28 @@ defineExpose({ refresh, openDocuments });
         <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
       </div>
       <div class="member-cell new-cell">
-        <div class="new-tile" :class="{ open: adding }" data-test="member-card-new-tile">
-          <button v-if="!adding" v-change class="new-open" data-test="member-card-new" title="Add a member to this team" @click="openAdd"><Icon name="plus" />New member</button>
-          <form v-else class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()" @keydown.esc.stop="cancelAdd">
-            <strong class="add-title">New member</strong>
-            <label>Job and first name
-              <input ref="addName" v-model="newAgent.name" placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
-            </label>
-            <label>CLI
-              <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
-            </label>
-            <div class="add-buttons">
-              <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
-              <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
-            </div>
-          </form>
+        <div class="new-tile" data-test="member-card-new-tile">
+          <button v-change class="new-open" data-test="member-card-new" title="Add a member to this team" @click="openAdd"><Icon name="plus" />New member</button>
         </div>
         <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
       </div>
     </div>
     <LogsDialog v-if="logsFor" :api="api" source="activity" :member="logsFor" @close="logsFor = null" />
+    <Modal v-if="adding" :title="`New member · ${team.name}`" @close="cancelAdd">
+      <form class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()">
+        <label>Job and first name
+          <input v-model="newAgent.name" v-autofocus placeholder="e.g. Developer Priya" title="Named for the job, a space, then a first name. Its id is the name without the space (DeveloperPriya)." maxlength="60" data-test="add-agent-name" />
+        </label>
+        <label>CLI
+          <select v-model="newAgent.cli" data-test="add-agent-cli"><option v-for="o in agentOptions" :key="o.id" :value="o.id">{{ o.label }}</option></select>
+        </label>
+        <p v-if="addError" class="error" data-test="add-agent-error">{{ addError }}</p>
+        <div class="add-buttons">
+          <button type="button" data-test="add-agent-cancel" :disabled="busy.is('add-agent')" @click="cancelAdd">Cancel</button>
+          <button type="submit" class="primary" v-change data-test="add-agent" :disabled="!canAdd" :aria-busy="busy.is('add-agent')"><BusyLabel :busy="busy.is('add-agent')" text="Adding…">Add</BusyLabel></button>
+        </div>
+      </form>
+    </Modal>
   </section>
 </template>
 
@@ -419,6 +486,7 @@ h2 { font-size: 16px; margin: 0; }
 .kpi b { color: var(--ink); font-weight: 600; margin-right: 3px; }
 .kpi.live { background: var(--ok-bg); color: var(--ok); }
 .kpi.live b { color: var(--ok); }
+.host-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* In the text, not on screen: the title reads "Team X · 3 agents · 1 running · 0 queued". */
 .sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -443,10 +511,10 @@ h2 { font-size: 16px; margin: 0; }
 .new-tile:hover { border-color: var(--line-strong); }
 .new-open { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: var(--muted); }
 .new-open:hover:not(:disabled) { color: var(--accent); }
-.add { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.add { display: flex; flex-direction: column; gap: 8px; }
 .add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .add input, .add select { font: inherit; font-size: 13px; }
-.add-buttons { display: flex; gap: 6px; }
+.add-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .decision { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; }
 .decision p { margin: 0 0 6px; }
 .decision > .row { margin-top: 6px; }
@@ -473,6 +541,9 @@ h2 { font-size: 16px; margin: 0; }
 .muted { color: var(--muted); }
 .paused { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; }
 .small { font-size: 12px; }
+/* The bottleneck banner: one line, cut with … when narrower (the whole line is the status text). */
+.bottleneck { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; margin: 0 0 10px; font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The Tell buttons draw monochrome line icons (currentColor), not emoji iOS paints in colour. */
 .tell .ticon { display: inline-block; vertical-align: middle; flex: none; }
 /* On the desktop the 20 px icons take the room the 14 px emoji took, so the 29 px buttons, their widths,

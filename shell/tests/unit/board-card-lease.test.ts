@@ -2,7 +2,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BoardCardItem from '../../src/renderer/src/board/BoardCardItem.vue';
-import type { BoardCard } from '../../src/shared/api';
+import type { BoardCard } from '../../src/shared/coreTypes';
 
 // The Kanban card shows the heavy-work lease of its member on the card it works on: held or waited for. Fakes only.
 const card = (lease?: BoardCard['lease']): BoardCard => ({

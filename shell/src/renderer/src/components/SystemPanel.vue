@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { AvailableBackend, CoreInfo, YawbleApi } from '../../../shared/api';
+import type { AvailableBackend, CoreInfo } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import AboutSection from './AboutSection.vue';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { systemTips } from '../settingsTips';
 
 const props = defineProps<{ api?: YawbleApi }>();
 const panelApi = props.api ?? window.yawble;
@@ -35,18 +38,18 @@ onMounted(async () => {
         <dl>
           <dt>Version</dt><dd data-test="core-version">{{ info.version }}</dd>
           <dt>Platform</dt><dd>{{ info.platform }} · {{ info.os }} · .NET {{ info.dotnet }}</dd>
-          <dt>Sandbox SDK</dt><dd data-test="sandbox-sdk">{{ info.sandbox.sdkVersion }} (native {{ info.sandbox.nativeVersion }})</dd>
-          <dt>Request contract</dt>
+          <dt>Sandbox SDK <InfoTip :text="systemTips.sandboxSdk" label="Sandbox SDK" test="tip-system-sandbox-sdk" /></dt><dd data-test="sandbox-sdk">{{ info.sandbox.sdkVersion }} (native {{ info.sandbox.nativeVersion }})</dd>
+          <dt>Request contract <InfoTip :text="systemTips.requestContract" label="Request contract" test="tip-system-request-contract" /></dt>
           <dd data-test="sandbox-contract">{{ info.sandbox.requestContract }} · optional telemetry {{ info.sandbox.telemetryEnabled ? 'ON' : 'off' }}</dd>
           <template v-if="info.sandbox.sends">
             <dt>Sent by the sandbox</dt><dd data-test="sandbox-sends">{{ info.sandbox.sends }}</dd>
           </template>
-          <dt>Schema</dt><dd>{{ info.schema.join(', ') || 'none' }}</dd>
+          <dt>Schema <InfoTip :text="systemTips.schema" label="Schema" test="tip-system-schema" /></dt><dd>{{ info.schema.join(', ') || 'none' }}</dd>
         </dl>
       </section>
 
       <section data-test="backends">
-        <h2>getAvailableBackends()</h2>
+        <h2>getAvailableBackends() <InfoTip :text="systemTips.backends" label="the sandbox backends" test="tip-system-backends" /></h2>
         <p v-if="backends && backends.length === 0" data-test="no-backends">
           No containment backend is available on this computer.
         </p>

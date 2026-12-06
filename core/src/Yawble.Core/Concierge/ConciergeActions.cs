@@ -214,7 +214,10 @@ public sealed class ConciergeActions(
     /// <summary>The same actions for a new turn (the person's yes is a later turn than the list); with <paramref name="book"/>,
     /// bound to that book instead of these actions' own (the companion keeps its own, so neither accepts the other's tokens).</summary>
     public ConciergeActions ForTurn(ConciergeTurn turn, ConfirmationBook? book = null) =>
-        new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli) { HostTasks = HostTasks, Approvals = book is null ? Approvals : null };
+        new(bus, ui, board, git, repos, book ?? _book, gh, audit, turn, cli)
+        {
+            HostTasks = HostTasks, Approvals = book is null ? Approvals : null, ReleaseCheck = ReleaseCheck, Os = Os, ReleaseSetupHost = ReleaseSetupHost,
+        };
 
     /// <summary>
     /// Where a list that needs the person's yes waits for their click in the app's window; null: it waits for a yes typed
@@ -227,6 +230,26 @@ public sealed class ConciergeActions(
 
     /// <summary>The teams' host tasks (host_task_list / run / status), set by the app when this computer has them; null: none.</summary>
     public ConciergeHostTasks? HostTasks { get; set; }
+
+    /// <summary>
+    /// The last step of release_computer_setup: runs the team's check and posts its checklist (team id, platform). Set by
+    /// the app (CoreServices.BindActionsToConcierge); null: the setup is not offered.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task>? ReleaseCheck { get; set; }
+
+    /// <summary>This computer's OS, which gives the release platform (tests set another).</summary>
+    public Func<Policy.TargetOs> Os { get; set; } = () => Policy.TargetOsExtensions.Host;
+
+    /// <summary>What release_computer_setup reads and changes; null: the app's own (<see cref="ConciergeReleaseSetup.Host"/>). Tests give a fake.</summary>
+    public Tasks.IReleaseSetupHost? ReleaseSetupHost { get; set; }
+
+    /// <summary>The release computer setup for this computer, or null when it is not available here (no host tasks, no check).</summary>
+    public Tasks.ReleaseComputerSetup? ReleaseSetup()
+    {
+        if (ReleaseCheck is not { } check) return null;
+        var host = ReleaseSetupHost ?? (HostTasks is { } tasks ? new ConciergeReleaseSetup.Host(bus, ui, tasks.Service, repos) : null);
+        return host is null ? null : new Tasks.ReleaseComputerSetup(host, check);
+    }
 
     /// <summary>
     /// What a turn started through the Cloud Link may not do unless the person allows "Concierge actions" for cloud viewers
@@ -297,8 +320,12 @@ public sealed class ConciergeActions(
         {
             case "backlog_edit":
             {
-                var p = new JsonObject { ["id"] = ItemId(args), ["title"] = args.OptText("title", trim: false), ["body"] = args.OptText("body", trim: false),
-                    ["team"] = args.OptText("team", trim: false) is { } t ? (await TeamAsync(t, ct)).Name : null };
+                // Body and team: absent or null keeps the old value, blank text ("") empties the body and clears the team.
+                // A blank team is not looked up: there is no team to resolve.
+                var id = ItemId(args);
+                var body = EditedText(args, "body");
+                var team = EditedText(args, "team") is { } t ? (t.Length == 0 ? "" : (await TeamAsync(t, ct)).Name) : null;
+                var p = new JsonObject { ["id"] = id, ["title"] = args.OptText("title", trim: false), ["body"] = body, ["team"] = team };
                 if (p["title"] is null && p["body"] is null && p["team"] is null) throw new ArgumentException("give a new title, body or team");
                 return $"ok: edited {Label(await board("backlog.edit", p, ct))}.";
             }
@@ -736,6 +763,17 @@ public sealed class ConciergeActions(
                ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
     }
 
+    /// <summary>
+    /// A field backlog_edit can empty: null when it is absent or null (keep the old value), "" when it is text of spaces only,
+    /// else the text as it came. Another type is refused.
+    /// </summary>
+    private static string? EditedText(RpcArgs args, string key) => args[key] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => string.IsNullOrWhiteSpace(s) ? "" : s,
+        _ => throw new ArgumentException($"'{key}' must be text"),
+    };
+
     private static long ItemId(RpcArgs args)
     {
         var raw = args.Text("item", trim: false).Trim().TrimStart('B', 'b');
@@ -764,7 +802,9 @@ public sealed class ConciergeActions(
     public static JsonArray Tools() =>
     [
         Tool("backlog_edit", "Edit a backlog item (title, body and/or the team it is meant for), when the person asks.",
-            ("item", "string", "The item, e.g. B006.", true), ("title", "string", "New title.", false), ("body", "string", "New body (the whole text).", false), ("team", "string", "Team it is meant for.", false)),
+            ("item", "string", "The item, e.g. B006.", true), ("title", "string", "New title.", false),
+            ("body", "string", "New body (the whole text). \"\" empties the spec; leave it out to keep the body.", false),
+            ("team", "string", "Team it is meant for. \"\" removes the team; leave it out to keep it.", false)),
         Tool("backlog_ready", "Mark a backlog item ready to dispatch, when the person says it is ready.", ("item", "string", "The item, e.g. B006.", true)),
         Tool("backlog_dispatch", "Dispatch a ready backlog item to a team's Manager (or to a brand-new team with new_team), when the person asks or accepts. It starts paid agent work.",
             ("item", "string", "The item.", true), ("team", "string", "The team to dispatch to.", false),

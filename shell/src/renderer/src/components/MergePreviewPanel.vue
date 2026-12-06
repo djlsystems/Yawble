@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue';
 import { DiffView } from '@yawble/code-browser';
-import { GIT_MERGE_DIFF, type CommitDiff, type CommitFile, type MergePreview, type YawbleApi } from '../../../shared/api';
+import { GIT_MERGE_DIFF, type CommitDiff, type CommitFile, type MergePreview } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { mergePreviewView } from '../gitRange';
 import { fileStatusWord } from '../commitView';
 import CommitList from './CommitList.vue';
@@ -12,7 +13,7 @@ import { branchLocalOnly, branchLocalTitle } from '../localMark';
 // Merge to <base>… shows this before its Merge button: the core's outcome sentence, the commits that land (each
 // opens the Commit view), and the files changed all together with their combined diff (git.mergeDiff, in the code
 // browser's DiffView, as the Commit view shows a commit's).
-const props = defineProps<{ api: YawbleApi; team: string; params: Record<string, unknown>; preview: MergePreview }>();
+const props = defineProps<{ api: YawbleApi; team: string; params: { teamId: number; repo?: string }; preview: MergePreview }>();
 const view = computed(() => mergePreviewView(props.preview));
 
 const openPath = ref<string | null>(null);

@@ -18,7 +18,8 @@ import BoardView from '../../src/renderer/src/board/BoardView.vue';
 import SkillsDialog from '../../src/renderer/src/components/SkillsDialog.vue';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { Skill, YawbleApi } from '../../src/shared/api';
+import type { Skill } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // ---- the page's styles: styles.css, then each SFC's style blocks under its scope id
 const modules = import.meta.glob<{ default: { __scopeId?: string } }>('../../src/renderer/src/**/*.vue', { eager: true });
@@ -91,6 +92,7 @@ const answers: Record<string, (p: any) => unknown> = {
   'tasks.list': () => ({ tasks: [], repos: [] }),
   'link.status': () => ({ state: 'off', viewers: [] }),
   'ops.doctor': () => ({ checks: [] }),
+  'ops.doctorLast': () => ({ checks: [], checkedAt: '2026-12-04T10:00:00Z' }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'companion.list': () => ({ devices: [] }),
@@ -285,7 +287,7 @@ describe('the 16 px / 44 px phone rule beats the scoped field sizes of other scr
   const cases: [string, string, 'input' | 'select' | 'textarea', string, string?][] = [
     ['BacklogView.vue', 'head', 'select', '13px'], // the team filter
     ['BacklogView.vue', 'head', 'input', '13px', 'search'], // the search
-    ['BacklogView.vue', 'dispatch', 'input', '13px'],
+    ['BacklogDispatch.vue', 'dispatch', 'input', '13px'],
     ['BacklogView.vue', 'phone-sort', 'select', '13px'], // Sort by
     ['BacklogView.vue', 'itemform', 'textarea', '12.5px'],
     ['TeamView.vue', 'remember', 'input', '13px'],

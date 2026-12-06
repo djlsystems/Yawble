@@ -8,7 +8,8 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
-import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import WorkChart from '../../src/renderer/src/charts/WorkChart.vue';
@@ -165,9 +166,9 @@ describe('the chart for every reader', () => {
     expect(new Set(swatches).size).toBe(3);
   });
 
-  it('each legend button says whether its line is shown, hides and shows it; the right axis goes with both hour lines', async () => {
+  it('each legend button says whether its line is shown, hides and shows it; the right axis goes with all three hour lines', async () => {
     const w = chart();
-    for (const id of ['deliverables', 'agent', 'script']) {
+    for (const id of ['deliverables', 'agent', 'busy', 'script']) {
       const b = w.get(`[data-test=work-chart-legend-${id}]`);
       expect(b.element.tagName).toBe('BUTTON');
       expect(b.attributes('aria-pressed')).toBe('true');
@@ -193,7 +194,7 @@ describe('the chart for every reader', () => {
     const rows = w.findAll('[data-test=work-chart-table-row]');
     expect(rows).toHaveLength(series.length);
     rows.forEach((r) => expect(r.get('th').attributes('scope')).toBe('row'));
-    expect(rows[2].findAll('td').map((c) => c.text())).toEqual(['4', '1', '3', '0', '4 h', '1 h']);
+    expect(rows[2].findAll('td').map((c) => c.text())).toEqual(['4', '1', '3', '0', '4 h', '—', '—', '—', '1 h']); // an older core: no busy hours or agent counts, not 0
     expect(w.findAll('thead th').every((c) => c.attributes('scope') === 'col')).toBe(true);
     await toggle.trigger('click');
     expect(w.find('[data-test=work-chart-table]').exists()).toBe(false);

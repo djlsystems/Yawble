@@ -12,10 +12,44 @@ namespace Yawble.Core.Launch;
 // transcripts. Nothing here holds a credential value: the gateway reads them per request.
 
 /// <summary>Starts one <see cref="RunGateway"/> per run, with the run's vhosts and CONNECT allowlist.</summary>
-public sealed class GatewayRunFactory(GatewayHost host) : IRunGatewayFactory
+/// <remarks>
+/// Read the web: <paramref name="readWeb"/> is the teams' setting (teams.read_web, 0081), read at each run start. When
+/// the run's team has it on and the host has the CA (<see cref="GatewayHost.ReadWebCa"/>), the gateway reads https
+/// for it and the run is given the CA's public certificate (<see cref="IRunGateway.ReadWeb"/>); a CA that cannot be
+/// read or made leaves the run as if it were off. <paramref name="systemRoots"/>: the roots put in the run's bundle.
+/// </remarks>
+public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWeb = null,
+    Func<IEnumerable<System.Security.Cryptography.X509Certificates.X509Certificate2>>? systemRoots = null, Action<string>? log = null) : IRunGatewayFactory
 {
+    private (ReadWebTeamSetting? Setting, ReadWebTrust? Trust) ReadWebFor(string team)
+    {
+        if (readWeb is null || host.ReadWebCa is not { } ca) return (null, null);
+        ReadWebTeamSetting setting;
+        try
+        {
+            setting = readWeb.For(team);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException e)
+        {
+            log?.Invoke($"read the web: the setting of team '{team}' could not be read ({e.Message}); off for this run");
+            return (null, null);
+        }
+        if (!setting.On) return (null, null);
+        try
+        {
+            return (setting, new ReadWebTrust(ca.CertificatePem(), ca.BundlePem((systemRoots ?? ReadWebCa.SystemRoots)())));
+        }
+        catch (Exception e) when (e is CredentialStoreException or IOException or UnauthorizedAccessException
+                                      or System.Security.Cryptography.CryptographicException)
+        {
+            log?.Invoke($"read the web: this computer's CA could not be read or made ({e.Message}); off for this run of team '{team}'");
+            return (null, null);
+        }
+    }
+
     public Task<IRunGateway> StartAsync(RunIdentity run, RunActivity activity, CancellationToken ct)
     {
+        var (readWebSetting, readWebTrust) = ReadWebFor(run.Team);
         var cli = run.Cli.Id();
         var grokMode = run.Credential == CredentialMode.GrokApiKey ? GrokMode.ApiKey : GrokMode.Session;
         var copilotFromHost = run.Credential == CredentialMode.CopilotGatewaySignIn;
@@ -34,18 +68,24 @@ public sealed class GatewayRunFactory(GatewayHost host) : IRunGatewayFactory
             ModelActivity = activity.Saw,
             // The compiled request's proxy URL carries the token exactly where the gateway asks for it on CONNECT.
             ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
+            ReadWeb = readWebSetting,
+            NeverConnect = AgentPresets.NeverConnectHosts(run.Credential),
         };
         IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
         var since = host.Log.Now;
         var gateway = host.Start(spec, new TouchingBusEndpoint(bus, activity));
-        return Task.FromResult<IRunGateway>(new GatewayAdapter(gateway, host.Log, spec, since));
+        return Task.FromResult<IRunGateway>(new GatewayAdapter(gateway, host.Log, spec, since, readWebTrust));
     }
 
-    private sealed class GatewayAdapter(RunGateway gateway, GatewayLog log, RunGatewaySpec spec, DateTimeOffset since) : IRunGateway
+    private sealed class GatewayAdapter(RunGateway gateway, GatewayLog log, RunGatewaySpec spec, DateTimeOffset since, ReadWebTrust? readWeb) : IRunGateway
     {
+        public ReadWebTrust? ReadWeb => readWeb;
+
         public int Port => gateway.Port;
 
         public string RunToken => gateway.Token.Value;
+
+        public string? ModelUsed => gateway.GrokModelUsed;
 
         /// <summary>
         /// The gateway was bound with the run's vhosts and allowlist before the compiler ran (it needs the port and
@@ -146,6 +186,8 @@ public sealed class ServiceCredentialModes(CredentialService credentials, GrokHo
             if (value is null) return null;
             return mode == ClaudeMode.Subscription ? CredentialMode.ClaudeSubscription : CredentialMode.ClaudeApiKey;
         }
+        // Grok 2.x runs only with the person's own xAI/Grok sign-in held by the gateway.
+        if (cli == AgentCli.GrokUnified) return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokUnifiedGatewaySignIn : null;
         if (credentials.GrokMode == GrokMode.ApiKey)
             return credentials.Get(CredentialSlot.XaiApiKey) is null ? null : CredentialMode.GrokApiKey;
         // Login mode: a Grok login in the host Grok home (expired is fine: the gateway asks the keeper to refresh it).

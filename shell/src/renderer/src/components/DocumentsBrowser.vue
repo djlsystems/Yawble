@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { BacklogItem, DocEntry, DocFile, DocList, YawbleApi, TeamSummary } from '../../../shared/api';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import type { BacklogItem, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { confirmDialog } from '../confirm';
@@ -11,6 +12,7 @@ import { renderMarkdown } from '../markdown';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
+import Modal from './Modal.vue';
 import { useBusy } from '../busy';
 import { useNarrow } from '../narrowScreen';
 
@@ -30,7 +32,11 @@ const error = ref<string | null>(null);
 const busy = ref(false);
 const editing = ref(false);
 const draft = ref('');
-const naming = ref<{ kind: 'folder' | 'file' | 'rename'; entry?: DocEntry; text: string } | null>(null);
+/** The inline rename of an entry: its new name. */
+const naming = ref<{ entry: DocEntry; text: string } | null>(null);
+/** The New file or New folder dialog: the name typed, and why the last try failed. */
+const creating = ref<{ kind: 'folder' | 'file'; text: string; error: string | null } | null>(null);
+const createBox = ref<HTMLInputElement | null>(null);
 const confirmDelete = ref<string | null>(null);
 const picker = ref<HTMLInputElement | null>(null);
 // The person's actions (save, create, rename, delete, upload): one at a time, the clicked button shows the spinner.
@@ -121,18 +127,37 @@ const confirmName = () => work.run('docs', doConfirmName, 'name');
 async function doConfirmName() {
   const n = naming.value;
   if (!n || !n.text.trim()) return;
-  if (n.kind === 'folder') {
-    if (await call('docs.mkdir', { path: folder.value, name: n.text.trim() })) await load();
-  } else if (n.kind === 'file') {
-    const name = /\.[a-z0-9]+$/i.test(n.text.trim()) ? n.text.trim() : `${n.text.trim()}.md`;
-    const path = folder.value ? `${folder.value}/${name}` : name;
-    const r = await call<DocFile>('docs.write', { path, text: name.endsWith('.md') ? `# ${name.replace(/\.md$/, '')}\n\n` : '' });
-    if (r) { await load(); open.value = r; startEdit(); }
-  } else if (n.entry) {
-    const r = await call<{ path: string }>('docs.rename', { path: n.entry.path, name: n.text.trim() });
-    if (r) { if (open.value?.path === n.entry.path) open.value = null; await load(); }
-  }
+  const r = await call<{ path: string }>('docs.rename', { path: n.entry.path, name: n.text.trim() });
+  if (r) { if (open.value?.path === n.entry.path) open.value = null; await load(); }
   naming.value = null;
+}
+
+function startCreate(kind: 'folder' | 'file') {
+  addOpen.value = false;
+  naming.value = null;
+  creating.value = { kind, text: '', error: null };
+  void nextTick(() => createBox.value?.focus());
+}
+/** Cancel, Escape or the close button: nothing is made. A create still running keeps it open. */
+function closeCreate() { if (!doing('create')) creating.value = null; }
+const confirmCreate = () => work.run('docs', doCreate, 'create');
+/** Makes the new folder or file; a failure stays in the dialog (not on the page) and the dialog stays open. */
+async function doCreate() {
+  const c = creating.value;
+  const text = c?.text.trim();
+  if (!c || !text) return;
+  c.error = null;
+  let made: DocFile | null = null;
+  if (c.kind === 'folder') await call('docs.mkdir', { path: folder.value, name: text });
+  else {
+    const name = /\.[a-z0-9]+$/i.test(text) ? text : `${text}.md`;
+    const path = folder.value ? `${folder.value}/${name}` : name;
+    made = await call<DocFile>('docs.write', { path, text: name.endsWith('.md') ? `# ${name.replace(/\.md$/, '')}\n\n` : '' });
+  }
+  if (error.value) { c.error = error.value; error.value = null; return; }
+  creating.value = null;
+  await load();
+  if (made) { open.value = made; startEdit(); }
 }
 
 const remove = (path: string) => work.run('docs', async () => {
@@ -221,27 +246,38 @@ onMounted(() => void load(''));
         <button class="hbtn" data-test="docs-add" title="New file, folder or upload" aria-label="New file, folder or upload" aria-haspopup="menu" :aria-expanded="addOpen"
           :disabled="busy || acting" :aria-busy="doing('upload')" @click="addOpen = !addOpen"><BusyLabel :busy="doing('upload')"><Icon name="plus" :size="18" /></BusyLabel></button>
         <span v-if="addOpen" class="menu" role="menu" data-test="docs-add-menu">
-          <button role="menuitem" data-test="docs-new-file" @click="addOpen = false; naming = { kind: 'file', text: '' }">New file</button>
-          <button role="menuitem" data-test="docs-new-folder" @click="addOpen = false; naming = { kind: 'folder', text: '' }">New folder</button>
+          <button role="menuitem" data-test="docs-new-file" @click="startCreate('file')">New file</button>
+          <button role="menuitem" data-test="docs-new-folder" @click="startCreate('folder')">New folder</button>
           <button role="menuitem" data-test="docs-upload" @click="addOpen = false; picker?.click()">Upload</button>
           <button v-if="canReveal" role="menuitem" data-test="docs-reveal" @click="addOpen = false; api.openDocuments!(team.id)">Open folder</button>
         </span>
         <input ref="picker" type="file" multiple hidden data-test="docs-upload-input" @change="upload(($event.target as HTMLInputElement).files)" />
       </span>
       <template v-else>
-      <button data-test="docs-new-file" :disabled="busy || acting" @click="naming = { kind: 'file', text: '' }">New file</button>
-      <button data-test="docs-new-folder" :disabled="busy || acting" @click="naming = { kind: 'folder', text: '' }">New folder</button>
+      <button data-test="docs-new-file" :disabled="busy || acting" @click="startCreate('file')">New file</button>
+      <button data-test="docs-new-folder" :disabled="busy || acting" @click="startCreate('folder')">New folder</button>
       <button data-test="docs-upload" :disabled="busy || acting" :aria-busy="doing('upload')" @click="picker?.click()"><BusyLabel :busy="doing('upload')" text="Uploading…">Upload</BusyLabel></button>
       <input ref="picker" type="file" multiple hidden data-test="docs-upload-input" @change="upload(($event.target as HTMLInputElement).files)" />
       <button v-if="canReveal" data-test="docs-reveal" title="Open the folder on this computer" @click="api.openDocuments!(team.id)">Open folder</button>
       </template>
     </div>
     <div v-if="naming" class="naming">
-      <input v-model="naming.text" class="grow" autofocus data-test="docs-name"
-        :placeholder="naming.kind === 'folder' ? 'Folder name' : naming.kind === 'file' ? 'File name (notes.md)' : 'New name'" @keydown.enter="confirmName" />
-      <button class="primary" data-test="docs-name-ok" :disabled="acting" @click="confirmName"><BusyLabel :busy="doing('name')" :text="naming.kind === 'rename' ? 'Renaming…' : 'Creating…'">{{ naming.kind === 'rename' ? 'Rename' : 'Create' }}</BusyLabel></button>
+      <input v-model="naming.text" class="grow" autofocus data-test="docs-rename-name" placeholder="New name" :aria-label="`A new name for ${naming.entry.name}`" @keydown.enter="confirmName" />
+      <button class="primary" data-test="docs-rename-ok" :disabled="acting" @click="confirmName"><BusyLabel :busy="doing('name')" text="Renaming…">Rename</BusyLabel></button>
       <button :disabled="acting" @click="naming = null">Cancel</button>
     </div>
+    <Modal v-if="creating" :title="creating.kind === 'file' ? 'New file' : 'New folder'" @close="closeCreate">
+      <form class="create" data-test="docs-new" @submit.prevent="confirmCreate">
+        <label>Name
+          <input ref="createBox" v-model="creating.text" data-test="docs-name"
+            :placeholder="creating.kind === 'folder' ? 'Folder name' : 'File name (notes.md)'" /></label>
+        <p v-if="creating.error" class="error" data-test="docs-new-error">{{ creating.error }}</p>
+        <div class="foot">
+          <button type="button" data-test="docs-new-cancel" :disabled="doing('create')" @click="closeCreate">Cancel</button>
+          <button class="primary" type="submit" data-test="docs-name-ok" :disabled="acting || !creating.text.trim()"><BusyLabel :busy="doing('create')" text="Creating…">Create</BusyLabel></button>
+        </div>
+      </form>
+    </Modal>
     <p v-if="error" class="error" data-test="docs-error">{{ error }}</p>
     <p v-if="note" class="muted small" data-test="docs-note">{{ note }}</p>
     <p v-if="moved" class="muted small" data-test="docs-moved">Moved to the backlog as
@@ -254,7 +290,7 @@ onMounted(() => void load(''));
           <span class="muted small size">{{ size(e.size) }}</span>
           <span class="muted small modified" :title="whenFull(e.modified)" data-test="doc-modified">{{ when(e.modified) }}</span>
           <span class="acts">
-            <button class="mini" title="Rename" @click="naming = { kind: 'rename', entry: e, text: e.name }">✎</button>
+            <button class="mini" title="Rename" @click="naming = { entry: e, text: e.name }">✎</button>
             <template v-if="confirmDelete === e.path">
               <button class="mini danger" data-test="doc-delete-yes" :disabled="acting" @click="remove(e.path)"><BusyLabel :busy="doing('delete')" text="Deleting…">Delete</BusyLabel></button>
               <button class="mini" :disabled="acting" @click="confirmDelete = null">Keep</button>
@@ -313,6 +349,11 @@ onMounted(() => void load(''));
 .grow { flex: 1; }
 .naming { display: flex; gap: 6px; margin-bottom: 8px; }
 .naming input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.create { display: flex; flex-direction: column; gap: 8px; }
+.create label { display: flex; flex-direction: column; gap: 4px; }
+.create input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.create .error { margin: 0; }
+.create .foot { display: flex; justify-content: flex-end; gap: 6px; }
 .split { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 12px; min-height: 380px; }
 .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; max-height: 60vh; }
 .files li { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--line-soft); }
@@ -362,7 +403,8 @@ onMounted(() => void load(''));
   .files, .viewer { max-height: none; }
   .viewer { border: 0; padding: 0; }
   .browser:not(.fill) .viewer { min-height: 60vh; }
-  .bar button, .naming button, .naming input, .vh button { min-height: 44px; box-sizing: border-box; }
+  .bar button, .naming button, .naming input, .create button, .create input, .vh button { min-height: 44px; box-sizing: border-box; }
+  .create input { font-size: 16px; }
   /* One row: the breadcrumb (the folder you are in cut with …) and the + menu; it scrolls away with the page. */
   .bar { flex-wrap: nowrap; height: 44px; gap: 4px; }
   .crumbs { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; overflow: hidden; }

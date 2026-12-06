@@ -7,9 +7,10 @@ import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import GlobalPolicyDialog from '../../src/renderer/src/components/GlobalPolicyDialog.vue';
 import ListEditor from '../../src/renderer/src/components/ListEditor.vue';
 import { fromSeconds, toSeconds } from '../../src/renderer/src/timeUnits';
-import type { GlobalPolicyDoc, YawbleApi } from '../../src/shared/api';
+import type { GlobalPolicyDoc } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
-// Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a sticky Save bar.
+// Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a Save bar at the end, shown only with unsaved changes.
 // A scripted fake API answers every call: no core, no CLI, no network.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];
@@ -211,9 +212,9 @@ describe('Settings > Guardrails', () => {
     const ids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
     expect(ids).toEqual(['global-section-limits', 'global-section-network', 'global-section-files', 'global-section-desktop',
       'global-section-sandbox', 'global-guardrail', 'global-savebar']);
-    // The caps that are not enforced (memory, CPU, processes) are not shown at all.
+    // The caps (memory, CPU, processes, disk) are not shown in the global editor.
     expect(w.text()).not.toContain('Not enforced yet');
-    for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
+    for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
     expect(w.get('[data-test=global-section-limits]').text()).toContain('most sandboxes at once across all teams: member runs, Manager runs and interactive sessions');
     expect(w.get('[data-test=global-section-network]').text()).toContain('beyond the model API and the team bus');
     expect(w.get('[data-test=global-section-files]').text()).toContain("a team's settings can grant folders inside these");
@@ -241,8 +242,35 @@ describe('Settings > Guardrails', () => {
     expect(w.emitted('changed')).toHaveLength(1);
   });
 
+  it('the save bar shows only while there are unsaved changes, and sits after the last card, never over a field', async () => {
+    const { w } = await mountPolicy(policy());
+    const bar = w.get('[data-test=global-savebar]');
+    // v-show: hidden is display none on the bar itself.
+    const shown = () => (bar.element as HTMLElement).style.display !== 'none';
+    expect(shown()).toBe(false);
+    await w.get('[data-test=global-maxConcurrentAgents]').setValue('3');
+    expect(shown()).toBe(true);
+    expect(w.get('[data-test=global-dirty]').text()).toBe('Unsaved changes');
+    // Back to the saved value: the bar goes again.
+    await w.get('[data-test=global-maxConcurrentAgents]').setValue('4');
+    expect(shown()).toBe(false);
+    // Text typed in an Add field is a change too.
+    await w.get('[data-test=global-denied] [data-test=list-input]').setValue('~/secret');
+    expect(shown()).toBe(true);
+    await w.get('[data-test=save-global]').trigger('click');
+    await flushPromises();
+    expect(shown()).toBe(false);
+    expect(w.get('[data-test=global-saved]').text()).toBe('Saved');
+    // The bar is the form's last part in its own place: no sticky or fixed position, so it covers nothing.
+    const kids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
+    expect(kids.indexOf('global-savebar')).toBe(kids.indexOf('global-guardrail') + 1);
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/GlobalPolicyDialog.vue'), 'utf8');
+    const rule = /\.savebar\s*\{([^}]*)\}/.exec(css)![1];
+    expect(rule).not.toMatch(/position\s*:\s*(sticky|fixed|absolute)/);
+  });
+
   it('sends every field in one payload, with the stored caps sent back exactly as loaded', async () => {
-    const { w, calls } = await mountPolicy(policy());
+    const { w, calls } = await mountPolicy(policy({ diskMb: 10240 }));
     await w.get('[data-test=global-maxConcurrentAgents]').setValue('6');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -250,7 +278,7 @@ describe('Settings > Guardrails', () => {
       policy: {
         filesystem: { grantableRoots: ['~/src'], readonly: ['/opt/tools'], readwrite: [], denied: ['~/.ssh'] },
         network: { allowHosts: ['api.github.com'] },
-        compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: 2048, cpuPercent: 50, maxProcesses: 64 },
+        compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: 2048, cpuPercent: 50, maxProcesses: 64, diskMb: 10240 },
         ui: { clipboard: 'read' },
         app: { maxConcurrentAgents: 6, backend: 'sandbox', heavyWorkAtOnce: 1 },
       },
@@ -308,10 +336,11 @@ describe('Settings > Guardrails', () => {
     await w.get('[data-test=global-add-registries]').trigger('click');
     await w.get('[data-test=global-add-registries]').trigger('click');
     const shown = w.findAll('[data-test=global-allowHosts] [data-test=list-value]').map((v) => v.text());
-    expect(shown).toEqual(['api.github.com', 'api.nuget.org', 'globalcdn.nuget.org', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
+    // shown in alphabetical order; saved in the order added
+    expect(shown).toEqual(['api.github.com', 'api.nuget.org', 'files.pythonhosted.org', 'globalcdn.nuget.org', 'pypi.org', 'registry.npmjs.org']);
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
-    expect(savePayload(calls).policy.network.allowHosts).toEqual(shown);
+    expect(savePayload(calls).policy.network.allowHosts).toEqual(['api.github.com', 'api.nuget.org', 'globalcdn.nuget.org', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
   });
 
   it('a refused save shows its error in the footer and stays unsaved', async () => {

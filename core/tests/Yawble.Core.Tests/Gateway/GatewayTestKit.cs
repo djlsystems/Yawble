@@ -76,6 +76,9 @@ internal sealed class FakeUpstream : IAsyncDisposable
     /// <summary>When set, every request is answered 401 (a revoked credential upstream).</summary>
     public volatile bool RefuseAll;
 
+    /// <summary>The model a model call's last event reports with its usage; null: the event names none.</summary>
+    public volatile string? ReportedModel = "fake-model";
+
     private FakeUpstream(WebApplication app) => _app = app;
 
     public Uri BaseUri { get; private set; } = null!;
@@ -154,12 +157,68 @@ internal sealed class FakeUpstream : IAsyncDisposable
                 return;
             }
             // The usage figures a model API reports at the end, which the gateway's usage meter reads.
-            await http.Response.WriteAsync("event: message_stop\ndata: {\"n\":2,\"model\":\"fake-model\",\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"cache_read_input_tokens\":3}}\n\n");
+            var model = ReportedModel is { } m ? $"\"model\":\"{m}\"," : "";
+            await http.Response.WriteAsync("event: message_stop\ndata: {\"n\":2," + model + "\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"cache_read_input_tokens\":3}}\n\n");
             return;
         }
         http.Response.ContentType = "application/json";
+        if (req.Method == "GET" && path == "/models")
+        {
+            // Copilot's model list: a chat model, one its picker hides, and an embeddings model.
+            await http.Response.WriteAsync(CopilotModels);
+            return;
+        }
+        http.Response.ContentType = "application/json";
+        if (req.Method == "GET" && path == "/v1/models")
+        {
+            if (V1ModelsAbort)
+            {
+                http.Abort(); // the upstream drops the connection: the gateway cannot reach the list
+                return;
+            }
+            // The model list (xAI's shape) with the fields every other answer carries; grok.yawble.internal filters it.
+            var list = V1ModelsJson ?? $$"""{"ok":true,"path":"{{path}}","accepted":"{{accepted}}","object":"list","data":{{MixedModels}}}""";
+            var bytes = Encoding.UTF8.GetBytes(list);
+            if (V1ModelsZstdWhenAccepted && headers.GetValueOrDefault("Accept-Encoding") is { } ae && ae.Contains("zstd", StringComparison.OrdinalIgnoreCase))
+            {
+                // A zstd body (only its frame magic and the bytes after it matter here: nothing in the gateway reads zstd).
+                bytes = [0x28, 0xB5, 0x2F, 0xFD, .. bytes];
+                http.Response.Headers.ContentEncoding = "zstd";
+            }
+            else if (V1ModelsGzip)
+            {
+                var gz = new MemoryStream();
+                using (var z = new System.IO.Compression.GZipStream(gz, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) z.Write(bytes);
+                bytes = gz.ToArray();
+                http.Response.Headers.ContentEncoding = "gzip";
+            }
+            http.Response.ContentLength = bytes.Length;
+            await http.Response.Body.WriteAsync(bytes);
+            return;
+        }
         await http.Response.WriteAsync($"{{\"ok\":true,\"path\":\"{path}\",\"accepted\":\"{accepted}\"}}");
     }
+
+    /// <summary>GET /v1/models answers this when set (raw, any text), else a list of <see cref="MixedModels"/>.</summary>
+    public volatile string? V1ModelsJson;
+
+    /// <summary>When set, GET /v1/models is sent gzip-compressed (Content-Encoding: gzip).</summary>
+    public volatile bool V1ModelsGzip;
+
+    /// <summary>When set, GET /v1/models is sent zstd-encoded whenever the request's Accept-Encoding offers zstd.</summary>
+    public volatile bool V1ModelsZstdWhenAccepted;
+
+    /// <summary>When set, GET /v1/models drops the connection without an answer.</summary>
+    public volatile bool V1ModelsAbort;
+
+    /// <summary>A Grok 2.x account's mix: Grok models among other vendors' (ids only matter).</summary>
+    public const string MixedModels =
+        """[{"id":"claude-sonnet-5-5","object":"model"},{"id":"grok-4.7","object":"model","owned_by":"xai"},{"id":"gpt-5.6","object":"model"},""" +
+        """{"id":"grok-4.7-build-fast","object":"model","owned_by":"xai"},{"id":"composer-2.5","object":"model"},{"id":"GROK-4.6","object":"model"},""" +
+        """{"id":"xgrok-4.7","object":"model"},{"id":"grok4.7","object":"model"},{"id":"grok-4.5","object":"model","owned_by":"xai"}]""";
+
+    /// <summary>What GET /models answers (Copilot's list).</summary>
+    public const string CopilotModels = """{"data":[{"id":"gpt-5.6-sol","model_picker_enabled":true,"capabilities":{"type":"chat"}},{"id":"gpt-4o-mini-hidden","model_picker_enabled":false,"capabilities":{"type":"chat"}},{"id":"text-embedding-3","capabilities":{"type":"embeddings"}},{"id":"claude-sonnet-5-5","model_picker_enabled":true,"capabilities":{"type":"chat"}}]}""";
 
     public void ResetStream() => _release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 

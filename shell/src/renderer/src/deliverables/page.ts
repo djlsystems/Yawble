@@ -1,5 +1,9 @@
 import { shallowRef } from 'vue';
-import { DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow, type DeliverableRowStatus, type YawbleApi } from '../../../shared/api';
+import {
+  DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow,
+  type DeliverableRowStatus, type DeliverablesListParams,
+} from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
 import { waitSays } from '../waiting';
@@ -231,7 +235,7 @@ export interface ItemsOf { items: Map<number, DeliverableItem>; backlog: boolean
  * The items of a team's deliverables (or every team's), by deliverable id, from one deliverables.list; null when the core has no
  * deliverables.list (an older core): the screens then show no item.
  */
-export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: { teamId?: number; q?: string; state?: string; limit?: number } = {}): Promise<ItemsOf | null> {
+export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<DeliverablesListParams, 'teamId' | 'q' | 'state' | 'limit'> = {}): Promise<ItemsOf | null> {
   try {
     const a = await api.call(DELIVERABLES_LIST, { ...o, limit: o.limit ?? 200 });
     const items = new Map<number, DeliverableItem>();
@@ -244,7 +248,11 @@ export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: { teamId
 /** A goal filter: a goal's id (or "none": the deliverables with no goal) and its name for the chip. */
 export interface GoalFilter { id: number | 'none'; name: string }
 export interface DeliverablesRequest { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null; seq: number }
-export interface BacklogRequest { label: string; archived: boolean; seq: number }
+/**
+ * A request to show the Backlog: at an item (label, and archived for its tab), or filtered to one team (teamId; null:
+ * all teams). A request with no teamId leaves the team filter as it is.
+ */
+export interface BacklogRequest { label?: string; archived?: boolean; teamId?: number | null; seq: number }
 let seq = 0;
 export const deliverablesRequest = shallowRef<DeliverablesRequest | null>(null);
 export const backlogRequest = shallowRef<BacklogRequest | null>(null);
@@ -252,3 +260,5 @@ export const backlogRequest = shallowRef<BacklogRequest | null>(null);
 export function openDeliverablesPage(o: { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null } = {}): void { deliverablesRequest.value = { ...o, seq: ++seq }; }
 /** Opens the Backlog with this item selected (an archived one in the archive view). */
 export function openBacklogItem(label: string, archived = false): void { backlogRequest.value = { label, archived, seq: ++seq }; }
+/** Opens the Backlog filtered to a team's items (no team, or null: all teams). */
+export function openBacklogPage(o: { teamId?: number | null } = {}): void { backlogRequest.value = { teamId: o.teamId ?? null, seq: ++seq }; }

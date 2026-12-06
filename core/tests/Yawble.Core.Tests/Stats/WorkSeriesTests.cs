@@ -315,6 +315,8 @@ public class WorkSeriesTests
 
     private static List<long> Ms(JsonObject series, string key) => [.. series["buckets"]!.AsArray().Select(b => b![key]!.GetValue<long>())];
 
+    private static List<int> Counts(JsonObject series, string key) => [.. series["buckets"]!.AsArray().Select(b => b![key]!.GetValue<int>())];
+
     private static long Min(double minutes) => (long)(minutes * 60_000);
 
     /// <summary>Two teams: Alpha (Ada, and the script Tidy) and Beta (Bob), deliverables over two days, runs and script runs.</summary>
@@ -361,6 +363,35 @@ public class WorkSeriesTests
         Assert.Equal([(0, 0, 0), (1, 1, 0), (1, 0, 2), (0, 0, 0)], States(series));
         Assert.Equal([0, Min(30), Min(30 + 60 + 20), 0], Ms(series, "agentMs"));
         Assert.Equal([0, Min(10), Min(30), 0], Ms(series, "scriptMs"));
+        // Busy is the union of the same runs: Bob's 20 minutes fall inside Ada's running hour. The script's member is no agent.
+        Assert.Equal([0, Min(30), Min(30 + 60), 0], Ms(series, "busyMs"));
+        Assert.Equal([0, 1, 2, 0], Counts(series, "agents"));
+        Assert.Equal([0, 1, 2, 0], Counts(series, "peakAgents"));
+        Assert.All(series["buckets"]!.AsArray(), b => Assert.Equal(
+            ["start", "deliverables", "agentMs", "scriptMs", "busyMs", "agents", "peakAgents"], b!.AsObject().Select(kv => kv.Key)));
+    }
+
+    [Fact]
+    public async Task OneMemberInTwoDeliverablesAtOnce_IsOneAgent_TwoAtPeak_AndTheFilterKeepsOnlyItsRuns()
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada:Cy");
+        var a = rig.Tell("Alpha", "Ada", "Fix the login bug");
+        var b = rig.Tell("Alpha", "Ada", "Write the notes");
+        rig.Run("Alpha", "Ada", a, U("2026-11-18T10:00:00Z"), U("2026-11-18T11:00:00Z"));
+        rig.Run("Alpha", "Ada", b, U("2026-11-18T10:30:00Z"), U("2026-11-18T11:30:00Z"));
+        rig.Run("Alpha", "Cy", b, U("2026-11-18T11:30:00Z"), U("2026-11-18T12:00:00Z")); // back to back with Ada's
+        rig.Clock.Now = U("2026-11-19T00:00:00Z");
+
+        var all = await rig.Series(new { bucket = "day", from = "2026-11-18", to = "2026-11-18", tz = "UTC" });
+        Assert.Equal([Min(60 + 60 + 30)], Ms(all, "agentMs"));
+        Assert.Equal([Min(120)], Ms(all, "busyMs"));
+        Assert.Equal([2], Counts(all, "agents"));
+        Assert.Equal([2], Counts(all, "peakAgents"));
+
+        var login = await rig.Series(new { filter = new { q = "login" }, bucket = "day", from = "2026-11-18", to = "2026-11-18", tz = "UTC" });
+        Assert.Equal([Min(60)], Ms(login, "busyMs"));
+        Assert.Equal([1], Counts(login, "agents"));
+        Assert.Equal([1], Counts(login, "peakAgents"));
     }
 
     [Fact]
@@ -452,6 +483,39 @@ public class WorkSeriesTests
         var local = await rig.Series(new { from = "2026-11-18", to = "2026-11-18" });
         Assert.Equal(TimeZoneInfo.Local.Id, local["tz"]!.GetValue<string>());
         Assert.Equal(WorkSeries.Wire(WorkSeries.LocalMidnight(new DateOnly(2026, 11, 18), TimeZoneInfo.Local)), StartsOf(local)[0]);
+    }
+
+    /// <summary>
+    /// The fixed-offset zones Etc/GMT+N and Etc/GMT-N (sign inverted, POSIX) are taken on every system: Etc/GMT+5 is
+    /// UTC-05:00, so its days start at 05:00Z; Etc/GMT-14 is UTC+14:00, so they start at 10:00Z the day before.
+    /// </summary>
+    [Theory]
+    [InlineData("Etc/GMT+5", "2026-11-17T05:00:00Z", "2026-11-18T05:00:00Z", "2026-11-19T05:00:00Z")]
+    [InlineData("Etc/GMT-14", "2026-11-16T10:00:00Z", "2026-11-17T10:00:00Z", "2026-11-18T10:00:00Z")]
+    [InlineData("Etc/GMT0", "2026-11-17T00:00:00Z", "2026-11-18T00:00:00Z", "2026-11-19T00:00:00Z")]
+    public async Task AnEtcGmtZone_GivesDaysAtItsFixedOffset(string tz, string d1, string d2, string end)
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var series = await rig.Series(new { bucket = "day", from = "2026-11-17", to = "2026-11-18", tz });
+        Assert.Equal(tz, series["tz"]!.GetValue<string>());
+        Assert.Equal([d1, d2], StartsOf(series));
+        Assert.Equal(end, series["end"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("Etc/GMT+13")]
+    [InlineData("Etc/GMT-15")]
+    [InlineData("Etc/GMT+05")]
+    [InlineData("Etc/GMT+5:30")]
+    [InlineData("etc/gmt+5")]
+    [InlineData("Etc/GMT++5")]
+    [InlineData("Etc/GMT+")]
+    [InlineData("Etc/GMT+5 ")]
+    public async Task AnEtcGmtZoneOutsideTheIanaOnes_IsBadParams(string tz)
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada");
+        var e = await Assert.ThrowsAsync<RpcException>(() => rig.Series(new { bucket = "day", from = "2026-11-17", to = "2026-11-18", tz }));
+        Assert.Equal("bad_params", e.Code);
     }
 
     [Fact]

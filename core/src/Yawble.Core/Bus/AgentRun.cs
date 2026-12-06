@@ -30,7 +30,14 @@ public sealed record RunResult(bool Succeeded, string? Reason = null, string? Fa
 /// held, pending); null when none waits.</param>
 /// <param name="WaitsFor">With waits-for-run, the member whose run must end first.</param>
 public sealed record MemberStatus(string Name, string Role, string State, int? QueuePosition, int QueuedInstructions, string? StatusLine, string? HeavyLease = null,
-    long? DecisionId = null, string? WaitState = null, string? WaitsFor = null);
+    long? DecisionId = null, string? WaitState = null, string? WaitsFor = null)
+{
+    /// <summary>The state of a member that does not run while a host task run it asked for is running or queued (in place of idle).</summary>
+    public const string WaitingOnHostRunState = "waiting-on-host-run";
+
+    /// <summary>"waiting on host run 59 (test-ref, 6m)" while a run it asked for is going and it does not run; null otherwise.</summary>
+    public string? WaitingOnHostRun { get; init; }
+}
 
 /// <summary>One run's view of the bus: its batch, and the tools its agent may call.</summary>
 public sealed class RunContext
@@ -67,6 +74,22 @@ public sealed class RunContext
     /// <summary>What the run reported, carried in its agent.completed / agent.failed notice to the Manager.</summary>
     internal bool HandedBack { get; set; }
     internal List<BlockedItem> Blocked { get; } = [];
+
+    private volatile bool _busToolsServed;
+    private volatile bool _busToolsReached;
+
+    /// <summary>
+    /// Whether the run's agent reached the bus's MCP tools: null when no MCP bus server was put behind the run (a fake
+    /// gateway, a runner that calls the bus directly), false when one was and the agent never listed or called a tool,
+    /// true once it did either.
+    /// </summary>
+    public bool? ReachedBusTools => _busToolsServed ? _busToolsReached : null;
+
+    /// <summary>An MCP bus server now serves this run's tools (its gateway's bus.yawble.internal/mcp).</summary>
+    internal void BusToolsServed() => _busToolsServed = true;
+
+    /// <summary>The agent listed the bus's tools or called one.</summary>
+    internal void BusToolsReached() => _busToolsReached = true;
 
     /// <summary>Set when this run declared its deliverable complete: the deliverable's title and the declared text (the pull request's).</summary>
     internal (string Title, string Delivered)? Declared { get; set; }
@@ -159,6 +182,13 @@ public sealed class RunContext
     /// <summary>team_retros_write: the Manager writes the whole new text of its own team's team_retros.</summary>
     public Task<string> TeamRetrosWriteAsync(string text, CancellationToken ct = default) => _engine.TeamRetrosWriteAsync(this, text, ct);
 
+    /// <summary>The version of each lesson topic (lessons-&lt;topic&gt;) this run last read or wrote: a write is refused once the topic changed since.</summary>
+    internal Dictionary<string, int> LessonTopicsSeen { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>team_lessons_topic_write: the Manager writes (or, with an empty text, removes) one of its team's lesson topics.</summary>
+    public Task<string> TeamLessonsTopicWriteAsync(string topic, string? about, string text, CancellationToken ct = default) =>
+        _engine.TeamLessonsTopicWriteAsync(this, topic, about, text, ct);
+
     /// <summary>The member's standing instructions (its job on the team), set by the person or by the Manager's hire.</summary>
     public string Instructions { get; internal set; } = "";
 
@@ -167,6 +197,9 @@ public sealed class RunContext
 
     /// <summary>The member's questions to the person in this deliverable that are not answered yet (seq, question).</summary>
     public IReadOnlyList<(long Seq, string Question)> OpenQuestions { get; internal set; } = [];
+
+    /// <summary>The team's bottleneck line (Teams.Bottleneck) when this Manager's run was admitted; null for a member or when there is none.</summary>
+    public string? Bottleneck { get; internal set; }
 }
 
 /// <summary>A run's idle watchdog as the bus sees it: held while the run waits for the heavy-work lease.</summary>

@@ -28,7 +28,7 @@ public static class RemoteAccess
         // Backups: the list and their settings; making and restoring one under "Backups and restore" (GroupOf).
         "ops.backupNow", "ops.restore", "ops.restoreStatus", "ops.keepDaily", "ops.setKeepDaily",
         // Health, and its fixes under "Installs and updates" (one installs git).
-        "ops.doctor", "ops.doctorFix",
+        "ops.doctor", "ops.doctorLast", "ops.doctorFix",
         // The Concierge's requests for approval, as the bell lists them; answering them under "Concierge actions" (GroupOf).
         "companion.list", "companion.actionStatus", "companion.decideAction",
         // Folder asks: exactly as the network asks, listed by any viewer and answered by a full one.
@@ -48,6 +48,8 @@ public static class RemoteAccess
         "org.",
         // A file sent in pieces, for the calls that take one (docs.upload, a message's images): a full viewer only.
         Uploads.UploadRpc.Prefix,
+        // A browser enrolling its device key, and asking where it stands: any viewer, any access (approval is the window's).
+        DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
     ];
 
     /// <summary>A viewer who may change things: an Owner or a workgroup Member (the site's "full").</summary>
@@ -88,8 +90,13 @@ public static class RemoteAccess
         reads:
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
-            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.steps", "monitor.codeEvents",
-            "teams.list", "teams.agents", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            // app.teamsView: the Teams page's view (tiles or details) as kept (keeping one, app.setTeamsView, is a change).
+            "app.overview", "app.version", "app.teamTiles", "app.teamsView", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
+            // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
+            "monitor.readWeb", "teams.readWebSites",
+            // Needs you's release setup checklists (Check again and the checkout update are changes).
+            "teams.releaseChecklists",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
@@ -126,6 +133,8 @@ public static class RemoteAccess
             "agents.detect", "agents.testSessions", "agents.commandLine", "agents.defaultModels", "agents.models", "agents.resolveModel",
             "agents.runRecords", "agents.versionStatus",
             "runs.list",
+            // Each going run's processes and memory now (ending a run, runs.stop, is a change).
+            "runs.processes",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",
@@ -135,9 +144,11 @@ public static class RemoteAccess
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
             "tasks.list", "tasks.asks", "tasks.runs",
+            // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
+            "tasks.run",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
-            // Health as Settings shows it (ShapeResult leaves out what stays on the computer).
-            "ops.doctor",
+            // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
+            "ops.doctor", "ops.doctorLast",
             // The Concierge's requests for approval, and how one ended (companion.list shows a cloud viewer only those).
             "companion.list", "companion.actionStatus",
             "network.asks", "network.certCheckHosts",
@@ -154,19 +165,29 @@ public static class RemoteAccess
             "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
             // Scripts: the list, a script's files and versions, runs and their output (changing, saving and running are changes).
             .. Ui.ScriptsRpc.Reads,
+            // Enrolling a device key only asks: the key does nothing until the person approves it in the window, so a
+            // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
+            DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
-        // teams.localhost ("Allow localhost (macOS)") is read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost"],
+        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
             "app.setTeamTiles",
+            // Keeping the Teams page's view (tiles or details) on this computer, likewise.
+            "app.setTeamsView",
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // The release setup checklist: Check again asks for the check task as any program is asked for (the person's
+            // approval, its rules over the Cloud Link); the script-changed line's action is a fast-forward of the checkout.
+            "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",
+            // A Read the web passthrough host (a plain tunnel for a client that pins its certificates): added and removed by a full viewer only.
+            "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough",
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
@@ -199,6 +220,10 @@ public static class RemoteAccess
             "integrations.websiteSignInDone",
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",
+            // Stopping a running host run (its process tree is killed) or taking a queued one out: the person's level only.
+            "tasks.stop",
+            // An entry's Always allow switch, what it covers included: a full viewer only (a Visitor is not shown the switch).
+            "tasks.alwaysAllow",
             "network.answer",
             "tools.notNow", "tools.checkAgain", "tools.install",
             "folder.answer",
@@ -242,7 +267,7 @@ public static class RemoteAccess
     /// commit and its file list and says codeShown = false (its diffs, git.commitDiff, are refused above).
     /// </summary>
     /// <remarks>deliverables.list and deliverables.get say whether this viewer may read the backlog (<c>backlog</c>; the shell
-    /// links item labels only then), and deliverables.get drops the item's spec when it may not. ops.doctor leaves out the
+    /// links item labels only then), and deliverables.get drops the item's spec when it may not. ops.doctor and ops.doctorLast leave out the
     /// Cloud Link's own check, and the Connections check unless "Credentials, connections and sign-ins" is allowed.</remarks>
     public static void ShapeResult(string method, JsonNode? result, bool showCode, string access = Full, CloudAllows? allows = null)
     {
@@ -253,7 +278,7 @@ public static class RemoteAccess
             page["backlog"] = backlog;
             if (!backlog && method == "deliverables.get") page["spec"] = null;
         }
-        if (method == "ops.doctor" && result is JsonObject health && health["checks"] is JsonArray checks)
+        if (method is "ops.doctor" or "ops.doctorLast" && result is JsonObject health && health["checks"] is JsonArray checks)
         {
             var connections = access == Full && allows?.Credentials == true;
             foreach (var c in checks.OfType<JsonObject>().ToList())
@@ -317,7 +342,7 @@ public static class RemoteAccess
     public static CloudGroup? GroupOf(string method, JsonObject? parameters, Func<string, bool>? isRemoteMcp = null, Func<string, bool>? isIntegration = null)
     {
         if (method == "companion.decideAction") return CloudGroup.ConciergeActions;
-        // Work statistics: off until the person at this computer turns them on for cloud viewers.
+        // Work statistics: on unless the person at this computer turns them off for cloud viewers.
         if (method.StartsWith("stats.", StringComparison.Ordinal)) return CloudGroup.WorkStats;
         // Model credentials are typed into the app's credential store.
         if (method.StartsWith("credentials.", StringComparison.Ordinal) && method != "credentials.status" && method != "credentials.setMode")

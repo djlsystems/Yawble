@@ -8,7 +8,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
-import type { HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, YawbleApi } from '../../src/shared/api';
+import type { HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 const conversation = '3f2a9c0d6b1e4f7a8c5d2e1b0a9f8e7d';
 const concierge = `_concierge/${conversation}`;

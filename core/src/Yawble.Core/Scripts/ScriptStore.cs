@@ -29,6 +29,9 @@ public sealed record ScriptRunRow(long Id, long UseId, string StartedBy, JsonNod
     JsonNode? Result, string? Commit, bool Test, bool Working, int Restarts, string StartedAt, string? EndedAt, string Log, bool Debug = false,
     long ScriptId = 0, long TeamId = 0, string Team = "");
 
+/// <summary>One line a run reported (<c>report()</c>), kept for the team's use: what the script did, shown on its member's pane.</summary>
+public sealed record ScriptReport(long Id, long UseId, long RunId, string Text, bool Test, string At);
+
 /// <summary>A breakpoint: a line (counted from 1) of a file of a script (its path inside the script's folder, forward slashes).</summary>
 public sealed record ScriptBreakpoint(string Path, int Line);
 
@@ -263,6 +266,43 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
         Execute("UPDATE script_uses SET failure_decision_seq = $s WHERE id = $i;", ("$s", (object?)seq ?? DBNull.Value), ("$i", useId));
 
     // ------------------------------------------------------------------ saved values (a use's: each team has its own)
+
+    // ------------------------------------------------------------------ reports
+
+    /// <summary>A report's text is cut to this many characters.</summary>
+    public const int ReportLimit = 500;
+
+    /// <summary>Each team's use keeps its newest reports, this many.</summary>
+    public const int ReportsKept = 50;
+
+    /// <summary>
+    /// Keeps one line a run reported (<c>report()</c>) for the team's use: line breaks become spaces, the ends are
+    /// trimmed, it is cut to <see cref="ReportLimit"/> characters, and only the use's newest <see cref="ReportsKept"/>
+    /// stay. Throws <see cref="ArgumentException"/> for blank text.
+    /// </summary>
+    public ScriptReport AddReport(long useId, long runId, string? text, bool test)
+    {
+        var line = string.Join(' ', (text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Trim();
+        if (line.Length == 0) throw new ArgumentException("report needs a line of text");
+        if (line.Length > ReportLimit) line = line[..ReportLimit];
+        var at = Now();
+        var id = Scalar<long>("INSERT INTO script_reports (use_id, run_id, text, test, at) VALUES ($u, $r, $x, $t, $at) RETURNING id;",
+            ("$u", useId), ("$r", runId), ("$x", line), ("$t", test ? 1 : 0), ("$at", at));
+        Execute("DELETE FROM script_reports WHERE use_id = $u AND id NOT IN (SELECT id FROM script_reports WHERE use_id = $u ORDER BY id DESC LIMIT $n);",
+            ("$u", useId), ("$n", ReportsKept));
+        return new ScriptReport(id, useId, runId, line, test, at);
+    }
+
+    /// <summary>A team's use's newest reports, newest first.</summary>
+    public IReadOnlyList<ScriptReport> Reports(long useId, int limit)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.Command("SELECT id, use_id, run_id, text, test, at FROM script_reports WHERE use_id = $u ORDER BY id DESC LIMIT $n;", ("$u", useId), ("$n", limit));
+        using var r = cmd.ExecuteReader();
+        var all = new List<ScriptReport>();
+        while (r.Read()) all.Add(new ScriptReport(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4) != 0, r.GetString(5)));
+        return all;
+    }
 
     public IReadOnlyDictionary<string, JsonNode?> SavedAll(long useId, bool test)
     {

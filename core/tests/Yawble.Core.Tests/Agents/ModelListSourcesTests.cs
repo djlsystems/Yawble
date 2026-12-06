@@ -104,23 +104,46 @@ public sealed class ModelListSourcesTests : IDisposable
     // ------------------------------------------------------------------ the union and its order
 
     [Fact]
-    public async Task The_list_is_the_cli_listing_then_settings_then_runs_then_built_in_each_model_once()
+    public async Task With_the_clis_own_listing_the_list_is_only_what_the_cli_lists_each_model_once()
     {
         var catalog = new ModelCatalog(
-            new FakeListing(_ => ["grok-4.7-build", "grok-4.6-build"]),
+            new FakeListing(_ => ["grok-4.7", "grok-4.6", "grok-4.7"]),
             new FakeSettings("grok-4.8-preview"),
-            new FakeUsed("grok-4.6-build", "grok-4.5-build"));
+            new FakeUsed("grok-4.6", "grok-4.5-build"));
         var listing = await catalog.ListAsync(AgentCli.Grok, false, Ct);
 
-        Assert.Equal(["grok-4.7-build", "grok-4.6-build", "grok-4.8-preview", "grok-4.5-build"], listing.Models.Take(4));
-        Assert.Equal(listing.Models.Count, listing.Models.Distinct().Count());
+        // The CLI listed its models: a name only the settings, the runs or the built-in list name is one it does not offer.
+        Assert.Equal(["grok-4.7", "grok-4.6"], listing.Models);
+        Assert.True(listing.Listed);
         Assert.Equal("cli", listing.Source);
-        Assert.Equal(("cli", "the CLI"), (listing.Items[0].From, listing.Items[0].FromLabel));
-        Assert.Equal(("cli", "the CLI"), (listing.Items[1].From, listing.Items[1].FromLabel)); // also in runs and built-in: shown once, as the CLI's
-        Assert.Equal(("settings", "your Grok settings"), (listing.Items[2].From, listing.Items[2].FromLabel));
-        Assert.Equal(("runs", "your runs"), (listing.Items[3].From, listing.Items[3].FromLabel));
-        Assert.All(listing.Items.Skip(4), i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
+        Assert.All(listing.Items, i => Assert.Equal(("cli", "the CLI"), (i.From, i.FromLabel)));
         Assert.Equal(listing.Models, listing.Items.Select(i => i.Model));
+    }
+
+    [Fact]
+    public async Task Without_the_clis_own_listing_the_runs_models_follow_the_settings_then_the_built_in_list()
+    {
+        var listing = await new ModelCatalog(null, new FakeSettings("grok-4.8-preview"), new FakeUsed("grok-4.6", "grok-4.5-build"))
+            .ListAsync(AgentCli.Grok, false, Ct);
+        Assert.False(listing.Listed);
+        Assert.Equal(["grok-4.8-preview", "grok-4.6", "grok-4.5-build"], listing.Models.Take(3));
+        Assert.Equal(listing.Models.Count, listing.Models.Distinct().Count());
+        Assert.Equal(("runs", "your runs"), (listing.Items[1].From, listing.Items[1].FromLabel)); // also built in: shown once, as the runs'
+        Assert.All(listing.Items.Skip(3), i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
+    }
+
+    [Fact]
+    public async Task A_retired_name_is_never_listed_whatever_names_it()
+    {
+        var catalog = new ModelCatalog(
+            new FakeListing(_ => ["grok-4-fast", "grok-4.7"]), new FakeSettings("grok-4-fast"), new FakeUsed("grok-4-fast"));
+        var listing = await catalog.ListAsync(AgentCli.Grok, false, Ct);
+        Assert.DoesNotContain("grok-4-fast", listing.Models);
+        Assert.Equal("grok-4.7", listing.Models[0]);
+        // A listing of only retired names is no listing.
+        var onlyRetired = await new ModelCatalog(new FakeListing(_ => ["grok-4-fast"]), used: new FakeUsed("grok-4.5-build")).ListAsync(AgentCli.Grok, false, Ct);
+        Assert.False(onlyRetired.Listed);
+        Assert.Contains("grok-4.5-build", onlyRetired.Models);
     }
 
     [Fact]
@@ -144,8 +167,12 @@ public sealed class ModelListSourcesTests : IDisposable
         var catalog = new ModelCatalog();
         Assert.Contains("gpt-6.1-terra", (await catalog.ListAsync(AgentCli.Codex, false, Ct)).Models);
         Assert.Contains("gpt-6.1-sol", (await catalog.ListAsync(AgentCli.Codex, false, Ct)).Models);
-        Assert.Contains("grok-4.6-build", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
-        Assert.Contains("grok-4.7-build", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        Assert.Contains("grok-4.7", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        Assert.Contains("grok-4.7-build-fast", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        Assert.Contains("gemini-3.8-flash-medium", (await catalog.ListAsync(AgentCli.Antigravity, false, Ct)).Models);
+        // grok-4-fast is gone: retired, never listed.
+        Assert.DoesNotContain("grok-4-fast", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        Assert.Equal(["grok-4-fast"], ModelCatalog.Retired(AgentCli.Grok));
         Assert.Contains("mai-code-2-flash", (await catalog.ListAsync(AgentCli.Copilot, false, Ct)).Models);
     }
 
@@ -212,6 +239,37 @@ public sealed class ModelListSourcesTests : IDisposable
     }
 
     [Fact]
+    public async Task Antigravity_lists_what_agy_models_prints_run_with_a_timeout_and_its_updater_off()
+    {
+        var printed = "Fetching available models...\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
+        var runner = new FakeRunner(_ => new CliProbeResult(0, printed, "", false));
+        var listing = new CliModelListing(_home, _ => null, runner, cli => cli == AgentCli.Antigravity ? @"C:\fake\agy.exe" : null);
+        Assert.Equal(["gemini-4-carbon-medium", "gemini-3.8-flash-medium", "claude-opus-5-5-high"], await listing.ListAsync(AgentCli.Antigravity, Ct));
+        var command = Assert.Single(runner.Commands);
+        Assert.Equal((@"C:\fake\agy.exe", "models"), (command.FileName, Assert.Single(command.Arguments)));
+        Assert.Equal(CliModelListing.DefaultTimeout, command.Timeout);
+        Assert.Equal("1", command.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"]);
+
+        // Signed out, timed out or failed: no listing (the built-in list stands).
+        foreach (var result in new[] { new CliProbeResult(1, "", "You are not logged into Antigravity.", false), new CliProbeResult(0, "", "", true) })
+            Assert.Null(await new CliModelListing(_home, _ => null, new FakeRunner(_ => result), _ => @"C:\fake\agy.exe").ListAsync(AgentCli.Antigravity, Ct));
+    }
+
+    [Fact]
+    public async Task Copilot_lists_what_its_last_run_fetched_first_then_its_help_choices()
+    {
+        var runner = new FakeRunner(_ => new CliProbeResult(0, CopilotHelp, "", false));
+        var listing = new CliModelListing(_home, _ => null, runner, _ => "copilot.exe",
+            seen: cli => cli == AgentCli.Copilot ? ["gpt-5.6-sol", "claude-sonnet-5-5"] : null);
+        Assert.Equal(["gpt-5.6-sol", "claude-sonnet-5-5", "mai-code-2-flash", "gpt-6.1-terra"], await listing.ListAsync(AgentCli.Copilot, Ct));
+
+        // A Copilot whose help names no models (1.0.100 and later): the fetched list alone.
+        var bare = new CliModelListing(_home, _ => null, new FakeRunner(_ => new CliProbeResult(0, "  --model <model>  Set the AI model", "", false)), _ => "copilot.exe",
+            seen: _ => ["gpt-5.6-sol"]);
+        Assert.Equal(["gpt-5.6-sol"], await bare.ListAsync(AgentCli.Copilot, Ct));
+    }
+
+    [Fact]
     public async Task Codex_lists_its_models_cache_by_its_own_priority_and_runs_nothing()
     {
         Put(Path.Combine(".codex", "models_cache.json"), """
@@ -246,8 +304,8 @@ public sealed class ModelListSourcesTests : IDisposable
         var listing = new CliModelListing(_home, _ => null, runner, _ => @"C:\fake\grok.exe", () => printed);
         Assert.Equal(["grok-4.7-build", "grok-4.6-build", "grok-code-2"], await listing.ListAsync(AgentCli.Grok, Ct));
         Assert.Empty(runner.Commands);
-        // Antigravity and Claude Code have no listing.
-        Assert.Null(await listing.ListAsync(AgentCli.Antigravity, Ct));
+        // Claude Code has no listing; Antigravity with no agy found runs nothing.
+        Assert.Null(await new CliModelListing(_home, _ => null, runner, _ => null).ListAsync(AgentCli.Antigravity, Ct));
         Assert.Null(await listing.ListAsync(AgentCli.Claude, Ct));
     }
 

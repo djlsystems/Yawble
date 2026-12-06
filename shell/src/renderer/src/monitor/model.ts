@@ -1,4 +1,5 @@
-import type { DeliverableSummary } from '../../../shared/api';
+import type { DeliverableSummary, ReadWebGroup } from '../../../shared/coreTypes';
+import { readWebGroupText } from '../readWeb';
 import type { MemberState } from '../faces/faces';
 import { changesFile, fileName, stepCaption, stepDoing, type StepKind, type StepRow } from './steps';
 import { latestDeliverables, openDeliverables, deliverableEnds } from './deliverables';
@@ -422,6 +423,39 @@ export class MonitorModel {
     else if (ev.kind === 'push') this.effects.push({ kind: 'push', team: ev.team, at: now });
     else this.effects.push({ kind: 'merge', team: ev.team, big: ev.kind === 'landed', at: now });
     if (this.effects.length > 260) this.effects.splice(0, this.effects.length - 260);
+  }
+
+  /**
+   * Applies one run's Read the web requests to one host (monitor.readWeb): ONE activity line per run and host, never a
+   * line per request. A group seen again replaces its line (its counts grew) and, when it has read since, rises to the
+   * top; the same group unchanged leaves the list as it is. Whether anything changed.
+   */
+  private readWebSeen = new Map<string, string>();
+
+  applyReadWeb(g: ReadWebGroup): boolean {
+    const key = `w${g.key}`;
+    const text = readWebGroupText(g);
+    const at = g.lastAt;
+    // A group already shown as it is now stays where it is, also once older lines have pushed it off the list.
+    const seen = `${text}\n${at}`;
+    if (this.readWebSeen.get(key) === seen) return false;
+    if (this.readWebSeen.size > 5000) this.readWebSeen.clear();
+    this.readWebSeen.set(key, seen);
+    const i = this.activity.findIndex((r) => r.key === key);
+    if (i >= 0) {
+      const old = this.activity[i]!;
+      if (old.text === text && old.at === at) return false;
+      const row = { ...old, text, at };
+      if (at !== old.at) { this.activity.splice(i, 1); this.activity.unshift(row); }
+      else this.activity[i] = row;
+      return true;
+    }
+    this.activity.unshift({
+      key, seq: 0, tone: g.refused > 0 && g.requests === 0 ? 'blocked' : 'progress', team: g.team, member: g.member,
+      verb: 'read the web', who: spaced(g.member), text, at,
+    });
+    if (this.activity.length > this.keep) for (const gone of this.activity.splice(this.keep)) this.gathered.delete(gone.key);
+    return true;
   }
 
   /** The files gathered on each file line of the activity list, by its key. */

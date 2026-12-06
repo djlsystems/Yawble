@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
-import type { Decision, YawbleApi } from '../../src/shared/api';
+import type { Decision } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A decision with a summary and two options renders summary, the two option buttons,
 // Discuss with the Concierge and a collapsed Details, with no Approve / Always approve. Fakes only.

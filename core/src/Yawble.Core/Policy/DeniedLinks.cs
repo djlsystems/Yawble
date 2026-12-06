@@ -63,7 +63,10 @@ public sealed class DeniedPathRefusedException(IReadOnlyList<string> reasons)
 /// <item>a loop (more than <see cref="MaxLinks"/> links) or a link that cannot be read: left out, as no form of it exists to deny;</item>
 /// <item>a path whose place (a dangling link's would-be target, a valid link's real target, a non-normal path's
 /// resolved form) is /, the home, the app root or a grant: the run is refused (<see cref="DeniedPathRefusedException"/>),
-/// never dropped and never denied as that place.</item>
+/// never dropped and never denied as that place;</item>
+/// <item>a dangling link then a ".." of the path as written, whose text (".." collapsed by text) is /, the home, the app
+/// root or a parent of one, or a grant or a parent or child of one: the run is refused, naming the denial as written,
+/// where the link would lead and that place (card 1037).</item>
 /// </list>
 /// Names are resolved one at a time like realpath(3), never collapsed by text: ".." goes to the parent of the real folder
 /// reached (at / it stays /). Every emitted path is absolute and normal (<see cref="IsNormal"/>).
@@ -101,6 +104,14 @@ public static class DeniedLinks
         foreach (var given in denied)
         {
             var walked = Walk(given, lstat);
+            // A dangling link then "..": the OS stops at the missing name, and the path reads by text as another place. When
+            // that textual place is /, the home, the app root (or a parent of one) or a grant (or a parent or child of one),
+            // the run is refused: which of the two the person meant cannot be told, and either way one is left open.
+            if (walked.Dangling is { } dd && TextualHit(dd.Textual, forbidden, paths) is { Path: not null, What: not null } th)
+            {
+                refusals.Add(DanglingDotDotReason(given, dd.Textual, dd.WouldLead, th.Path, th.What));
+                continue;
+            }
             var (emitted, why) = (walked.Emitted, walked.Why);
             var place = walked.Place;
             var hit = place is not null && (why is not null || walked.ThroughLink)
@@ -122,6 +133,36 @@ public static class DeniedLinks
 
     private static string Bare(string p) => p.Length > 1 ? p.TrimEnd('/') : p;
 
+    // The textual place against the never places: /, the home and the app root when it is one of them or a parent of one
+    // (every path is a child of / and most of the home); a grant also when it is a child of one.
+    private static (string? Path, string? What) TextualHit(string textual, IEnumerable<(string Path, string What)> forbidden, PolicyPaths paths)
+    {
+        var t = Bare(textual);
+        foreach (var (path, what) in forbidden)
+        {
+            var p = Bare(path);
+            var grant = what.Contains("grant", StringComparison.Ordinal);
+            if (paths.IsWithin(p, t) || (grant && paths.IsWithin(t, p))) return (p, what);
+        }
+        return (null, null);
+    }
+
+    /// <summary>The refusal of a denial through a dangling link then "..": the denial as written, where the link would
+    /// lead and the place its text reads as.</summary>
+    public static string DanglingDotDotReason(string given, string textual, string wouldLead, string place, string what) =>
+        $"denied path {given} goes through a dangling link and then '..': it would lead to {wouldLead}, but by its text it is {Bare(textual)}, " +
+        $"which is or holds or lies in {place} ({what}); the place meant cannot be told, so the run is not started; mend or remove the link, " +
+        $"or write the denial without '..'";
+
+    /// <summary>
+    /// A path whose walk passes a dangling link and then a ".." of the path as written: its textual form (".." collapsed by
+    /// text, at / staying /) and where the link would lead (the real folder reached, then the rest collapsed by text, as
+    /// <see cref="HostPathCanonicalizer"/> sends it). Null for any other path (a ".." after a real folder, a valid link or
+    /// a plain missing name is not this one).
+    /// </summary>
+    public static (string Textual, string WouldLead)? DanglingThenDotDot(string path, Func<string, PathEntry> lstat) =>
+        Walk(path, lstat).Dangling;
+
     /// <summary>
     /// One path: (the path itself, null) when it is kept; (the would-be target, why) when it is rewritten; (null, why)
     /// when it is left out. Only an absolute Unix path is walked; anything else is kept.
@@ -135,9 +176,11 @@ public static class DeniedLinks
     /// <summary>
     /// One walk: what <see cref="Check"/> returns, plus the place the path names on the disk (a real path, or a dangling
     /// link's would-be target; null for a loop, an unreadable link or a missing name followed by "..") and whether a
-    /// link was followed on the way.
+    /// link was followed on the way. <paramref name="Dangling"/> is set when the walk passed a dangling link and then a
+    /// ".." of the path as written (<see cref="DanglingThenDotDot"/>).
     /// </summary>
-    private readonly record struct Walked(string? Emitted, string? Why, string? Place, bool ThroughLink);
+    private readonly record struct Walked(string? Emitted, string? Why, string? Place, bool ThroughLink,
+        (string Textual, string WouldLead)? Dangling = null);
 
     private static Walked Walk(string path, Func<string, PathEntry> lstat)
     {
@@ -183,7 +226,15 @@ public static class DeniedLinks
                     // stops at the missing name (ENOENT), so no place exists to deny and the path is left out.
                     var tail = new List<string> { name };
                     tail.AddRange(pending.Select(p => p.Name).Where(n => n != "."));
-                    if (tail.Contains("..")) return new(null, $"a missing folder followed by .. ({next} is missing)", null, links > 0);
+                    if (tail.Contains(".."))
+                    {
+                        // A dangling link (the missing name came from a link's target) and then a ".." of the path as
+                        // written: where it would lead, and what its text reads as.
+                        var dangling = fromLink && pending.Any(p => p.Name == ".." && !p.FromLink)
+                            ? (Lexical(path), Lexical(Join(current, tail)))
+                            : ((string, string)?)null;
+                        return new(null, $"a missing folder followed by .. ({next} is missing)", null, links > 0, dangling);
+                    }
                     var wouldBe = Join(current, tail) + slash;
                     // A plain missing path (the missing name not reached through a link): 1.1.0 allows it, kept as given.
                     if (!fromLink) return IsNormal(path) ? new(path, null, wouldBe, links > 0) : new(wouldBe, "a path not in normal form", wouldBe, links > 0);
@@ -231,6 +282,18 @@ public static class DeniedLinks
     private static string[] Split(string path) => path.Split('/', StringSplitOptions.RemoveEmptyEntries);
 
     private static string Join(string folder, IEnumerable<string> names) => "/" + string.Join('/', Split(folder).Concat(names));
+
+    // "." dropped and ".." collapsed by text (at / it stays /): the path as it reads, not where the disk puts it.
+    private static string Lexical(string path)
+    {
+        var stack = new List<string>();
+        foreach (var n in Split(path))
+        {
+            if (n == "..") { if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); }
+            else if (n != ".") stack.Add(n);
+        }
+        return "/" + string.Join('/', stack);
+    }
 
     // ".." of the real folder reached so far; at / it stays / (as the OS does).
     private static string Parent(string folder)

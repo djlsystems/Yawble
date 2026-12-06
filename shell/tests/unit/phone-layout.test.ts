@@ -17,7 +17,8 @@ import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser
 import MonitorView from '../../src/renderer/src/monitor/MonitorView.vue';
 import CodeBrowser from '../../../code-browser/src/CodeBrowser.vue';
 import { NarrowQuery, SwipeMin, useNarrow, useSwipe } from '../../src/renderer/src/narrowScreen';
-import type { AgentCard, BacklogItem, BoardCard, LogSourceInfo, YawbleApi } from '../../src/shared/api';
+import type { AgentCard, BacklogItem, BoardCard, LogSourceInfo } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // ---------------------------------------------------------------- the matchMedia fake
 

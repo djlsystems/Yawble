@@ -53,10 +53,19 @@ public sealed record RunSpec
 
     /// <summary>macOS: this run's own short temp folder (<see cref="RunTempFolder"/>); null elsewhere.</summary>
     public string? RunTemp => Layout.Os == TargetOs.MacOS && Layout.UserTempDir is { } t ? RunTempFolder.PathFor(t, RunId) : null;
+
+    /// <summary>The team has Read the web on: the CA and bundle the run trusts (<see cref="ReadWebTrust"/>); null = off, none of it.</summary>
+    public ReadWebTrust? ReadWeb { get; init; }
 }
 
-/// <summary>The compute limits that do not go into the request.</summary>
-public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb, int? CpuPercent, int? MaxProcesses);
+/// <summary>
+/// Read the web trust for one run, public certificates only (the CA's private key never enters a run): the CA's
+/// certificate, and a bundle of the system's roots with it for the clients that replace the system roots with a file.
+/// </summary>
+public sealed record ReadWebTrust(string CaPem, string BundlePem);
+
+/// <summary>The compute limits that do not go into the request. DiskMb: the disk quota the core measures (<see cref="Launch.DiskQuota"/>).</summary>
+public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb, int? CpuPercent, int? MaxProcesses, int? DiskMb = null);
 
 /// <summary>The compiler's output: the exact sandbox 1.0.0 request, plus what the core and the gateway enforce.</summary>
 public sealed record CompiledRun(
@@ -85,6 +94,7 @@ public sealed record CompiledRun(
             ["memoryMb"] = Compute.MemoryMb,
             ["cpuPercent"] = Compute.CpuPercent,
             ["maxProcesses"] = Compute.MaxProcesses,
+            ["diskMb"] = Compute.DiskMb,
         },
         ["gateway"] = new JsonObject
         {
@@ -137,10 +147,55 @@ public static partial class SandboxRequestCompiler
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunSpec run,
         Func<string, string>? canonicalize = null, long? machineMemoryMb = null)
     {
-        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, machineMemoryMb);
+        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, machineMemoryMb, deniedLstat: run.DeniedLstat);
         if (merged.Violations.Count > 0) throw new PolicyException(merged.Violations);
         return Compile(merged.Policy, run, canonicalize);
     }
+
+    /// <summary>Read the web: the CA's public certificate, in the member's home (written as a seed each run it is on).</summary>
+    public static string ReadWebCaFile(RunLayout l) => AgentPresets.Join(l, l.Workspace, ".yawble", "read-web-ca.pem");
+
+    /// <summary>Read the web: the system's roots and the CA in one PEM file, beside <see cref="ReadWebCaFile"/>.</summary>
+    public static string ReadWebBundleFile(RunLayout l) => AgentPresets.Join(l, l.Workspace, ".yawble", "read-web-bundle.pem");
+
+    /// <summary>
+    /// Where each client of a Read the web run finds the CA. Only a run whose team has Read the web on gets these (the
+    /// trust is per run: nothing is added to any store of this computer, so no other team's run and none of the person's
+    /// own programs trust the CA).
+    /// <list type="bullet">
+    /// <item>SSL_CERT_FILE = the bundle: OpenSSL (Linux .NET, Python's ssl, Ruby, git with OpenSSL, curl with OpenSSL).</item>
+    /// <item>REQUESTS_CA_BUNDLE = the bundle: Python requests / pip (certifi otherwise).</item>
+    /// <item>CURL_CA_BUNDLE = the bundle: curl, including Windows' own curl.exe, whose schannel backend takes a CA file.</item>
+    /// <item>NODE_EXTRA_CA_CERTS = the CA alone: Node.js and npm add it to their own roots.</item>
+    /// <item>GIT_CONFIG_COUNT/KEY/VALUE: http.sslCAInfo = the bundle, and http.schannelUseSSLCAInfo = true so Git for
+    /// Windows' schannel backend uses that file too (the OpenSSL backend reads it anyway).</item>
+    /// </list>
+    /// Windows schannel's own trust (the certificate store) is NOT given: the only store a run could use is the user's
+    /// (CurrentUser\Root), which every program of this Windows user, every other team's runs included, would then
+    /// trust. So .NET on Windows (dotnet restore), PowerShell and other WinHTTP/schannel programs that read the store do
+    /// not trust the CA, and their TLS to a Read the web host fails rather than reading it; curl.exe and git above do.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ReadWebEnvironment(RunLayout l, ReadWebTrust? trust)
+    {
+        if (trust is null) return new Dictionary<string, string>();
+        var bundle = ReadWebBundleFile(l);
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["SSL_CERT_FILE"] = bundle,
+            ["REQUESTS_CA_BUNDLE"] = bundle,
+            ["CURL_CA_BUNDLE"] = bundle,
+            ["NODE_EXTRA_CA_CERTS"] = ReadWebCaFile(l),
+            ["GIT_CONFIG_COUNT"] = "2",
+            ["GIT_CONFIG_KEY_0"] = "http.sslCAInfo",
+            ["GIT_CONFIG_VALUE_0"] = bundle,
+            ["GIT_CONFIG_KEY_1"] = "http.schannelUseSSLCAInfo",
+            ["GIT_CONFIG_VALUE_1"] = "true",
+        };
+    }
+
+    /// <summary>The two PEM files a Read the web run reads its trust from; none when it is off.</summary>
+    public static IReadOnlyList<SeedFile> ReadWebSeeds(RunLayout l, ReadWebTrust? trust) =>
+        trust is null ? [] : [new SeedFile(ReadWebCaFile(l), trust.CaPem), new SeedFile(ReadWebBundleFile(l), trust.BundlePem)];
 
     public static CompiledRun Compile(EffectivePolicy policy, RunSpec run, Func<string, string>? canonicalize = null)
     {
@@ -181,11 +236,12 @@ public static partial class SandboxRequestCompiler
             ]);
 
         var env = BaseEnvironment(run, runTemp);
-        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken)) env[k] = v;
+        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken, run.Model)) env[k] = v;
         // HOME is the canonical workspace, like cwd and the grants: an app data root reached through a symlink
         // (macOS temp folders, /var -> /private/var) must not give the sandbox a HOME outside its own grants.
         env["HOME"] = R(l.Workspace);
         if (os == TargetOs.Windows) env["USERPROFILE"] = env["HOME"];
+        foreach (var (k, v) in ReadWebEnvironment(l, run.ReadWeb)) env[k] = v;
         foreach (var (k, v) in run.TeamEnv ?? new Dictionary<string, string>())
         {
             if (!env.ContainsKey(k) && !Teams.TeamEnv.Reserved(k)) env[k] = v;
@@ -260,10 +316,11 @@ public static partial class SandboxRequestCompiler
 
         var compiled = new CompiledRun(
             request,
-            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.MemoryMb, policy.Compute.CpuPercent, policy.Compute.MaxProcesses),
+            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.MemoryMb, policy.Compute.CpuPercent, policy.Compute.MaxProcesses,
+                policy.Compute.DiskMb),
             new GatewayPlan(run.GatewayPort, [.. policy.AllowHosts, .. AgentPresets.PassthroughHosts(run.Credential)],
                 AgentPresets.Vhosts(run.Credential)),
-            AgentPresets.Seeds(l, run.Credential),
+            [.. AgentPresets.Seeds(l, run.Credential, run.Model), .. ReadWebSeeds(l, run.ReadWeb)],
             policy)
         { Argv = argv, DeniedChanges = deniedChanges };
 

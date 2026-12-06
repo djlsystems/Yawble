@@ -26,7 +26,7 @@ const saved: Record<string, unknown> = {};
 const OVERRIDES: Record<string, (p?: any, a?: any) => unknown> = {
   'triggers.list': () => triggers,
   'triggers.delete': (p) => { triggers = triggers.filter((t) => t.id !== p?.id); return { ok: true }; },
-  'members.remove': (p) => { removed.add(p?.memberId); return { ok: true }; },
+  'members.remove': (p) => { removed.add(p?.memberId); return { removed: p?.memberId }; },
 };
 
 test.beforeAll(async () => {

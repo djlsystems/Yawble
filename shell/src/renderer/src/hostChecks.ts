@@ -1,5 +1,6 @@
 import { ref, watch, type Ref } from 'vue';
-import type { HostProblem, YawbleApi } from '../../shared/api';
+import type { HostProblem } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 
 /**
  * Allowed-host entries as the core's floor rule judges them (policy.checkHosts: FloorRules.HostProblem). An entry is an

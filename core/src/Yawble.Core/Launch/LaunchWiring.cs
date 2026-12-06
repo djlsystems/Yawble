@@ -71,6 +71,9 @@ public sealed class LaunchWiring : IAsyncDisposable
     /// <summary>What the gateway keeper's last <c>grok models</c> printed, for the model pickers (it is never run for them).</summary>
     public string? GrokModelsOutput() => _keeper?.ModelsOutput;
 
+    /// <summary>The model list <paramref name="cli"/>'s last run fetched through the gateway (Copilot), or null.</summary>
+    public IReadOnlyList<string>? ModelsSeen(Policy.AgentCli cli) => _gatewayHost?.ModelLists.For(cli);
+
     /// <summary>The person's own CLI settings (read only), whose model a member with none and no agent default is launched with.</summary>
     public Agents.ICliModelSettings? ModelSettings { get; private init; }
 
@@ -116,10 +119,18 @@ public sealed class LaunchWiring : IAsyncDisposable
         var claudeHost = ClaudeHostSession.ForThisHost(env, () => Agents.HostCli.Path(clis, "claude"), log);
         var gatewayHost = new GatewayHost(new GatewayCredentials(credentials, personsGrok, keeper, claudeHost: claudeHost,
             codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log)), new GatewayLog(connectionString),
-            new RunTokenRegistry());
+            new RunTokenRegistry())
+        {
+            // Read the web's CA: made on first use, its key in the credential store (ReadWebCa).
+            ReadWebCa = new ReadWebCa(credentials.Store),
+            // The model lists runs were answered (Copilot has no listing command), ids only.
+            ModelLists = new ModelListsSeen(Path.Combine(data, "model-lists.json")),
+        };
+        // Every run of this launcher is a member's: on Windows each starts on a hidden desktop of its own (HiddenDesktops).
         ISandboxBackend backend = OperatingSystem.IsWindows()
-            ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"))
-            : new NativeSandboxBackend();
+            ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"),
+                HiddenDesktops.ForThisComputer(log), RunOwner.Member)
+            : new NativeSandboxBackend(RunLimits.ForThisHost);
         // macOS: the per-user temp folder each run's own short folder goes in; what a crash or restart left there is
         // removed now (no run of this core is live yet). Another app instance of the same user shares that folder: the
         // owner marker beside each run folder (this core's data folder, pid and start time) keeps a live core's folders.
@@ -144,7 +155,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
             // Each CLI's own sign-in on this host; the app's credential store is not a source for runs.
-            new HostSignInModes(), new GatewayRunFactory(gatewayHost), backend,
+            new HostSignInModes(), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
             new RunRecordStore(connectionString), registry,
             transcripts: new StoreTranscripts(new TranscriptStore(data, connectionString)), agentDefaults: agentDefaults,
             log: log, cliSettings: modelSettings);

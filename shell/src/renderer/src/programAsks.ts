@@ -2,7 +2,7 @@
 // programs agents may run (TasksPanel). The core says who asks (ask.asker: concierge, manager, member, script or
 // companion) and what would run (ask.detail); an ask from a core that does not say who asks is read from its requester key.
 import { requesterName } from './requester';
-import type { IntegrationAsk, TaskAskSecret } from '../../shared/api';
+import type { IntegrationAsk, TaskAskSecret, TaskParam } from '../../shared/coreTypes';
 
 /** Who asks, by kind: the core's word, else read from the requester key ("_concierge/...", "_companion/...", "Team/Member"). */
 export function askerKind(a: Pick<IntegrationAsk, 'member' | 'asker'>): string {
@@ -62,6 +62,72 @@ export function entryAskerWords(key: string | null | undefined): string {
   if (!key) return 'an agent';
   if (key.startsWith('_concierge')) return 'the Concierge';
   return requesterName(key, { memberOnly: true });
+}
+
+/** "a", "a or b", "a, b or c". */
+export function orList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+}
+
+/** A parameter's list from the core: only well-formed entries (a name and a known kind); none for an older core. */
+export function paramsOf(list: TaskParam[] | null | undefined): TaskParam[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter((p) => !!p && typeof p.name === 'string' && p.name.length > 0 && ['commit', 'int', 'choice'].includes(p.kind));
+}
+
+/** What a parameter takes, in words: "a commit of the repository", "a whole number from 1 to 8", "debug or release". */
+export function paramKindWords(p: TaskParam): string {
+  if (p.kind === 'commit') return 'a commit of the repository';
+  if (p.kind === 'int') return p.min != null && p.max != null ? `a whole number from ${p.min} to ${p.max}` : 'a whole number';
+  return p.choices?.length ? `one of ${orList(p.choices)}` : 'one of a fixed list';
+}
+
+/** A value as the person reads it: a full commit sha is cut to 7 characters and "…"; anything else as it is. */
+export function paramValueShort(p: Pick<TaskParam, 'kind'> | null, value: string): string {
+  return p?.kind === 'commit' && /^[0-9a-f]{12,}$/i.test(value) ? `${value.slice(0, 7)}…` : value;
+}
+
+/**
+ * The plain line shown before the answers of a request to run a program with parameters: what Always allow lets the
+ * team do with it. Null for a program without parameters.
+ * "Always allow lets the team run this on any commit it makes, as you."
+ * "Always allow lets the team run this with any jobs in 1 to 8, as you."
+ */
+export function alwaysAllowParamsLine(params: TaskParam[]): string | null {
+  if (!params.length) return null;
+  const parts: string[] = [];
+  if (params.some((p) => p.kind === 'commit')) parts.push('on any commit it makes');
+  for (const p of params) {
+    if (p.kind === 'int') parts.push(p.min != null && p.max != null ? `with any ${p.name} in ${p.min} to ${p.max}` : `with any whole number as ${p.name}`);
+    else if (p.kind === 'choice') parts.push(`with any ${p.name} in ${p.choices?.length ? orList(p.choices) : 'its list'}`);
+  }
+  return `Always allow lets the team run this ${parts.join(' and ')}, as you.`;
+}
+
+/** One argument of a request as shown: its text, and the parameter whose value it is (null: a fixed argument). */
+export interface MarkedArg { text: string; param: TaskParam | null }
+
+/**
+ * The request's arguments with each parameter's argument marked. paramArgs gives, for each parameter, the index of its
+ * filled-in argument: a list in the order of params, or by name. An index outside args marks nothing.
+ */
+export function markedArgs(args: string[], params: TaskParam[], paramArgs: number[] | Record<string, number> | null | undefined): MarkedArg[] {
+  const out: MarkedArg[] = args.map((text) => ({ text, param: null }));
+  if (!paramArgs || typeof paramArgs !== 'object' || !params.length) return out;
+  const mark = (p: TaskParam | undefined, i: unknown) => {
+    if (p && typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < out.length) out[i].param = p;
+  };
+  if (Array.isArray(paramArgs)) paramArgs.forEach((i, n) => mark(params[n], i));
+  else for (const p of params) mark(p, Object.prototype.hasOwnProperty.call(paramArgs, p.name) ? paramArgs[p.name] : undefined);
+  return out;
+}
+
+/** A run's values in words, in the order of params (then any other): "commit <first 7 of its sha>…, jobs 4"; '' without values. */
+export function runValuesText(values: Record<string, string> | null | undefined, params: TaskParam[]): string {
+  if (!values || typeof values !== 'object') return '';
+  const names = [...params.map((p) => p.name).filter((n) => n in values), ...Object.keys(values).filter((n) => !params.some((p) => p.name === n))];
+  return names.map((n) => `${n} ${paramValueShort(params.find((p) => p.name === n) ?? null, String(values[n]))}`).join(', ');
 }
 
 /** How long ago, in words: "just now", "5 min ago", "3 h ago", "2 d ago"; empty for no time or one in the future. */

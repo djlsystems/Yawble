@@ -449,6 +449,91 @@ public class HostTaskEnvBindingTests
         Assert.DoesNotContain(Token, ask.Text);
     }
 
+    // ------------------------------------------------------------------ one Connection, several variables (a release script's keys)
+
+    private const string MacConn = "Release keys (Mac)";
+    private static readonly string[] MacFields = ["key", "keyId", "issuer", "githubToken"];
+
+    private static Dictionary<string, string> MacValues(string token = Token) => new()
+    {
+        ["key"] = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgFakeNotaryKey\n-----END PRIVATE KEY-----",
+        ["keyId"] = "KEYID01234567",
+        ["issuer"] = "issuer-0123-4567-89ab-cdef",
+        ["githubToken"] = token,
+    };
+
+    private static long SaveMacConnection(TaskFixture f, long? id = null, string token = Token) =>
+        f.Conns!.Save(id, MacConn, MacFields.Select(n => new ConnectionField(n, n, true, null)).ToArray(), MacValues(token)).Id;
+
+    private static EnvBinding[] MacBindings(long id) =>
+    [
+        Bind(id, "APPLE_NOTARY_KEY", "key"), Bind(id, "APPLE_NOTARY_KEY_ID", "keyId"), Bind(id, "APPLE_NOTARY_ISSUER", "issuer"), Bind(id, "GH_TOKEN", "githubToken"),
+    ];
+
+    [Fact]
+    public async Task OneConnectionGivesFourVariables_AReplacedValueAsksNothing_AMovedPlaceAsksAgain()
+    {
+        using var f = new TaskFixture(withConnections: true);
+        var id = SaveMacConnection(f);
+        var other = AddConnection(f, "Another token", "another-token-value-987654321");
+        f.Write(f.ScriptPath, "print key=${#APPLE_NOTARY_KEY}\nprint id=${#APPLE_NOTARY_KEY_ID}\nprint issuer=${#APPLE_NOTARY_ISSUER}\nprint gh=${#GH_TOKEN}\nprint value=[${GH_TOKEN}]");
+        f.Commit("print the keys");
+        var def = f.Def("mac-release") with { EnvFromConnections = MacBindings(id) };
+        var saved = await f.SaveAsync(def);
+        Assert.All(saved.Def.EnvFromConnections, b => Assert.Equal(MacConn, b.ConnectionName));
+
+        // The ask shows the four places; Always allow; the run gets all four values, masked in the wake.
+        var ask = await f.Request("mac-release");
+        Assert.Equal(RequestKind.Asked, ask.Kind);
+        var shown = JsonNode.Parse(f.Svc.Store.Ask(ask.AskId!.Value)!.DetailJson!)!["env_from_connections"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Equal(4, shown.Count);
+        Assert.Contains($"GH_TOKEN ← Connection '{MacConn}' (githubToken)", shown);
+        Assert.Contains($"APPLE_NOTARY_KEY ← Connection '{MacConn}' (key)", shown);
+        var run = await f.Finish(await f.Svc.ApproveAsync(ask.AskId.Value, always: true, Ct));
+        Assert.Equal(0, run.ExitCode);
+        var wake = f.Wakes[^1].Text;
+        var v = MacValues();
+        Assert.Contains($"key={v["key"].Length}", wake);
+        Assert.Contains($"id={v["keyId"].Length}", wake);
+        Assert.Contains($"issuer={v["issuer"].Length}", wake);
+        Assert.Contains($"gh={Token.Length}", wake);
+        Assert.DoesNotContain(Token, wake);
+
+        // Replacing a value inside the Connection: no ask, the new value is used.
+        const string renewed = "renewed-release-token-abcdefghij";
+        SaveMacConnection(f, id, renewed);
+        var again = await f.Request("mac-release");
+        Assert.Equal(RequestKind.Started, again.Kind);
+        await f.Finish(again);
+        Assert.Contains($"gh={renewed.Length}", f.Wakes[^1].Text);
+        Assert.False(TaskPinning.SecretPlaceChanged(def, def with { EnvFromConnections = MacBindings(id) }));
+
+        // A place moved (the field, the variable's name, the Connection): asks again, even when the old "Always allow" is
+        // put back; the same places saved again are covered by it.
+        var approved = f.Svc.Store.Approval(saved.Id)!;
+        void PutBack(long taskId) => f.Svc.Store.SetApproval(taskId, approved.DefinitionHash, approved.FilesHash, approved.DefinitionJson, approved.FilesJson, approved.CommitSha, null);
+        var b = MacBindings(id);
+        foreach (var (what, moved) in new (string, EnvBinding[])[]
+        {
+            ("field", [b[0], b[1], b[2], b[3] with { Field = "keyId" }]),
+            ("variable", [b[0], b[1], b[2], b[3] with { Name = "GITHUB_TOKEN" }]),
+            ("connection", [b[0], b[1], b[2], Bind(other, "GH_TOKEN", "token")]),
+        })
+        {
+            var changed = def with { EnvFromConnections = moved };
+            Assert.True(TaskPinning.SecretPlaceChanged(def, changed), what);
+            var t = await f.SaveAsync(changed);
+            PutBack(t.Id);
+            Assert.True(await f.Svc.ApprovalStateAsync(t, Ct) == "always-but-changed", what);
+        }
+        Assert.Equal(RequestKind.Asked, (await f.Request("mac-release")).Kind); // the last one (another Connection), for real
+        var same = await f.SaveAsync(def);
+        PutBack(same.Id);
+        Assert.Equal("always", await f.Svc.ApprovalStateAsync(same, Ct));
+        Assert.DoesNotContain(renewed, Dump(f));
+        Assert.DoesNotContain(Token, Dump(f));
+    }
+
     /// <summary>A reason cut to the store's cap ends in the one ellipsis character, not in mis-decoded bytes of it.</summary>
     [Fact]
     public void ClipEndsInAnEllipsisAndKeepsTheCap()

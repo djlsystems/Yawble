@@ -13,13 +13,17 @@ public static class FloorRules
     [
         "api.anthropic.com", "platform.claude.com", "claude.ai", "claude.com",
         "api.x.ai", "cli-chat-proxy.grok.com", "code.grok.com", "auth.x.ai", "accounts.x.ai", "grok.com",
+        "cursor.sh", "cursorapi.com",
     ];
 
     /// <summary>
     /// The vendors' registrable domains. Any host equal to or under one of these is refused, so a sibling
-    /// sign-in or API host (console.anthropic.com, a regional api.x.ai) cannot slip past the exact list.
+    /// sign-in or API host (console.anthropic.com, a regional api.x.ai, api2.cursor.sh) cannot slip past the exact list.
+    /// Cursor's API and sign-in domains are here because Grok's sign-in can be a Cursor session; its website
+    /// (cursor.com) is not.
     /// </summary>
-    public static IReadOnlyList<string> VendorDomains { get; } = ["anthropic.com", "claude.ai", "claude.com", "x.ai", "grok.com"];
+    public static IReadOnlyList<string> VendorDomains { get; } =
+        ["anthropic.com", "claude.ai", "claude.com", "x.ai", "grok.com", "cursor.sh", "cursorapi.com"];
 
     /// <summary>
     /// The registrable domains of the Codex and Copilot presets' own vendor hosts (AgentPresets.PassthroughHosts): a
@@ -33,11 +37,19 @@ public static class FloorRules
     /// <summary>A loosened timeout may not exceed this (24 h).</summary>
     public const int TimeoutCeilingSec = 24 * 60 * 60;
 
-    /// <summary>The hard caps (not enforced): memory up to 75% of the machine, CPU up to the whole machine.</summary>
+    /// <summary>
+    /// The ceilings no policy can raise a hard cap past: memory up to 75% of the machine, CPU up to the whole machine,
+    /// 4096 processes, 1 TB of disk. What enforces each cap is in docs/run-limits.md: the core ends a run at its disk quota
+    /// on every OS; the memory, CPU and process caps are set by the OS around the sandbox (a memory or process cap ends
+    /// the run, a CPU cap slows it), each where that OS offers it.
+    /// </summary>
     public const int MemoryCeilingPercentOfMachine = 75;
 
     public const int CpuPercentCeiling = 100;
     public const int MaxProcessesCeiling = 4096;
+
+    /// <summary>The highest disk quota (compute.diskMb) any policy can give: 1 TB, in MB.</summary>
+    public const int DiskMbCeiling = 1024 * 1024;
     public const int MaxConcurrentAgentsCeiling = 64;
 
     /// <summary>
@@ -58,6 +70,10 @@ public static class FloorRules
         if (h.StartsWith("*.", StringComparison.Ordinal)) return PatternProblem(h, h[2..]);
         if (h.Contains('*'))
             return $"'{host}': the only wildcard is one leading '*.' over a registrable domain (*.example.com); otherwise list each host";
+        if (IPAddress.TryParse(h.Trim('[', ']'), out _)) return ExactProblem(h);
+        // An exact host is plain ASCII: a non-ASCII name (cursºr.com, a soft hyphen) can be mapped by IDN onto another host.
+        if (!h.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))
+            return $"'{h}' must be plain ASCII letters, digits, hyphens and dots";
         return ExactProblem(h);
     }
 
@@ -98,6 +114,10 @@ public static class FloorRules
     }
     public static bool IsVendorHost(string host) => VendorDomains.Any(d => IsUnder(host.Trim().ToLowerInvariant(), d));
 
-    private static bool IsUnder(string host, string domain) =>
-        host == domain || host.EndsWith("." + domain, StringComparison.Ordinal);
+    // A trailing dot (a fully qualified "cursor.sh.") is dropped, so it names the same host as without it.
+    private static bool IsUnder(string host, string domain)
+    {
+        host = host.TrimEnd('.');
+        return host == domain || host.EndsWith("." + domain, StringComparison.Ordinal);
+    }
 }

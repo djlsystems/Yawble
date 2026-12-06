@@ -1,5 +1,5 @@
 import { onBeforeUnmount, readonly, ref, shallowRef, type Ref } from 'vue';
-import type { ItemTime, TimeCategory, TimeEndedHow, TimelineBand, TimelineMarkerKind } from '../../../shared/api';
+import type { ItemTime, TimeCategory, TimeEndedHow, TimelineBand, TimelineMarkerKind } from '../../../shared/coreTypes';
 
 // A card's or deliverable's overall time, said in words. The core computes every time (BoardCard.time, a deliverable
 // item's time, timeline.get); the screens only format them. The one thing the screens add is the tick of an OPEN item:
@@ -12,6 +12,7 @@ export const TimeCategories: { id: TimeCategory; label: string; hint: string }[]
   { id: 'waiting-on-you', label: 'Waiting on you', hint: 'A question or a hand-back waited on a person.' },
   { id: 'stalled', label: 'Stalled', hint: 'A run was on, but showed no sign of work (no tool call, progress or model request) for 10 minutes or more.' },
   { id: 'waiting-for-slot', label: 'Waiting for a slot', hint: 'Queued for a run slot or the heavy-work lease.' },
+  { id: 'waiting-on-host-run', label: 'Waiting on a host run', hint: 'A program a member asked to run on this computer was running or queued.' },
   { id: 'waiting-on-teammate', label: 'Waiting on a teammate', hint: 'Waiting for another card or member.' },
   { id: 'blocked', label: 'Blocked', hint: 'Blocked, with nobody able to go on.' },
   { id: 'scheduled', label: 'Scheduled', hint: 'Waiting for a wake-up or a trigger.' },

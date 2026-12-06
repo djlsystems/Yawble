@@ -64,7 +64,10 @@ public sealed partial class BusEngine
             var team = rows.FirstOrDefault()?.Team ?? "";
             var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
             var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, _store.Clock.GetUtcNow(), manager);
+            var now = _store.Clock.GetUtcNow();
+            var time = TimeSplitOf(correlation, thread, now);
+            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
+                time?.MostWaitedOn, DeliverableCards(correlation, thread)) { HostRunWait = time?.HostRunWait };
         }, ct);
         if (bus is null) return null;
 
@@ -90,6 +93,24 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
+    /// The deliverable's time split on the board: who it waited on most and the host run it waited on longest (null without a
+    /// board, or when the time cannot be read: the digest still answers). Under the gate.
+    /// </summary>
+    private Board.TimeSummary? TimeSplitOf(long correlation, IReadOnlyList<Message> thread, DateTimeOffset now)
+    {
+        if (Board is not { } board || thread.Count == 0) return null;
+        try
+        {
+            return board.Timeline.OfDeliverable(correlation, thread, BusFacts.LiveActivity(now, _store, [.. LiveRuns], r => _lease.ActivityOf(r, now)), now)?.Time;
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            Log($"deliverable {correlation}: the digest could not read its time: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// After a deliverable_complete is accepted: one retro item for the team's Manager, when the deliverable was eventful, it still
     /// stands completed, and none was ever queued for it. Never fails the declaration: a problem is logged.
     /// </summary>
@@ -100,7 +121,7 @@ public sealed partial class BusEngine
         try
         {
             var root = await WithGate(() => _store.Find(correlation), ct);
-            if (root is not null && BusStore.RetroOf(root) is not null) return; // a retro's own deliverable
+            if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null)) return; // a retro's or a lessons review's own deliverable
             var input = await DigestInputAsync(declarer.TeamId, correlation, ct);
             if (input is null) return;
             var counts = DeliverableDigest.Build(input).Counts;

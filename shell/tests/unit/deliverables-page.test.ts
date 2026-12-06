@@ -2,7 +2,10 @@
 import { asLoose } from './loose-call';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ItemTime, DeliverableCounts, DeliverableDetail, DeliverableRow, DeliverablesListAnswer, TeamSummary, YawbleApi } from '../../src/shared/api';
+import type {
+  ItemTime, DeliverableCounts, DeliverableDetail, DeliverableRow, DeliverablesListAnswer, TeamSummary,
+} from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import {
   backlogRequest, DefaultFilters, formatHash, highlight, inChip, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows, statusTip,

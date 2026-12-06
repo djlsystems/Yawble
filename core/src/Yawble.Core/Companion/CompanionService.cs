@@ -237,8 +237,16 @@ public sealed partial class CompanionService(
             case "request_cancel":
             {
                 var id = CompanionTools.Text(args, "id") ?? throw new ArgumentException("'id' is required");
-                var s = Cancel(client, id) ?? throw new ArgumentException(NoSuchRequest(id));
-                return new CompanionResult(Describe(s), false);
+                if (Cancel(client, id) is { } s) return new CompanionResult(Describe(s), false);
+                // A program run this client asked for that waits its turn (its run number): taken out of the queue.
+                if (QueuedRunNumber(id) is { } runId && HostTasks is { } hostTasks)
+                {
+                    if (!hostTasks.CancelQueued(runId, Tasks.HostTaskService.CancelledByAgent, ConciergeHostTasks.CompanionPrefix + name))
+                        throw new ArgumentException($"run {runId} is not a run of a program this client asked for that still waits its turn (a run that started is left to finish)");
+                    audit.Record(Actor.ExternalClient(name), "companion.request_cancel", SafeParams(args), $"queued run {runId} cancelled by the client");
+                    return new CompanionResult($"cancelled: run {runId} was taken out of the queue and will not run ({Tasks.HostTaskService.CancelledByAgent}).", false);
+                }
+                throw new ArgumentException(NoSuchRequest(id));
             }
             case "backups_list":
             {
@@ -387,6 +395,17 @@ public sealed partial class CompanionService(
         audit.Record(Actor.ExternalClient(r.Client), "companion." + r.Tool, SafeParams(r.Args), $"cancelled by the client (request {id})");
         Changed();
         return s;
+    }
+
+    /// <summary>The host tasks, where request_cancel takes a queued run of this client's out of the queue (null: none on this computer).</summary>
+    public Tasks.HostTaskService? HostTasks { get; set; }
+
+    /// <summary>A host task run's number as request_cancel takes it: "42" or "run 42". Null: not one.</summary>
+    internal static long? QueuedRunNumber(string id)
+    {
+        var text = id.Trim();
+        if (text.StartsWith("run", StringComparison.OrdinalIgnoreCase)) text = text[3..].Trim();
+        return long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
     }
 
     /// <summary>What a client is told for a request id it does not have (requests are in memory: a restart ends them).</summary>

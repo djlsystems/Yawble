@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ConciergeSettings from '../../src/renderer/src/components/ConciergeSettings.vue';
 import { confirmState } from '../../src/renderer/src/confirm';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Concierge > Notes against a FAKE core: how full the notes are, the limit (saved at once with
 // concierge.setDefaults { notesLimit }), and the kept versions with View and Restore (asked first). An older core

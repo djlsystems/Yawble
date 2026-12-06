@@ -148,7 +148,12 @@ native library.
   and a member hired later has both lists from its first run. A denial still wins over a team folder.
 - **Floor rules** nobody can loosen: no model-vendor API or sign-in host, no `*.yawble.internal`, no IP literals, no
   wildcard other than one domain allow (below), no grant that equals, contains or lies inside an implicit denial or the
-  app folder.
+  app folder. Cursor's API and sign-in domains (`cursor.sh`, `cursorapi.com`) are in `FloorRules.VendorDomains`
+  and `Vhosts.NeverConnect`, so no run reaches them; its website (`cursor.com`) is an ordinary host. An exact host is plain ASCII letters, digits, `-` and `.`. The
+  gateway takes a host as sent only in those characters (or a bracketed IPv6 literal) and a port only as 1 to 5 ASCII
+  digits in 1..65535 (`RunGateway.ParsePort`), for CONNECT and plain HTTP alike; anything else is refused before any
+  lookup or dial. A host the floor refuses in a stored list (the global list, a member's override or loosen block) is
+  dropped at launch with a note in the effective policy (`PolicyMerger`); writing one is refused.
 - **Implicit grants and denials.** Read/write: the member's `repo/`, `home/` and `tmp/`. Read-only: the detected CLI's
   install folders, the app's `bin/` and `roles/`. Denied: `data/`, the database, credentials, `grok-home/`, every
   other member and team, the CLI's own config and credential folders, and on macOS `~/.ssh` and `~/Library/Keychains`.
@@ -289,18 +294,40 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
 - **Where a sign-in is.** The launcher picks one credential mode per run (`SandboxLauncher.ModeFor`):
   - **Held by the gateway, nothing inside:** Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal
     sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
-    `auth.json` whose tokens are the run token; Grok: a command that prints it). The gateway reads the person's
+    `auth.json` whose tokens are the run token, or in a terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's
     sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
+  - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
+    (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
+    `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
+    `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`, plus one such entry for
+    the run's own model when it is not one of those (`AgentPresets.Seeds`). The gateway puts the
+    person's xAI/Grok session (the one `GrokHome` reads, renewed by `GrokKeeper`) on each request. It is never a Cursor
+    sign-in: on one, grok 2.x sends model turns to `api2.cursor.sh` whatever `GROK_CLI_CHAT_PROXY_BASE_URL` says.
+    `GROK_CLOUD_AGENTS=0`, `GROK_CURSOR_RELAY_LOGIN=0`, `GROK_SIGN_IN_CHOOSER=0` and `GROK_DISABLE_EXPERIMENTS=1` keep
+    its Cursor-only and remote paths off, and `YAWBLE_GROK_AUTH_JSON=1` makes yawble-grok-auth print
+    `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
+    exits and leaves no daemon behind. `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
+    `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For both Grok agents
+    `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
+    only entries whose every id, model and name is a `grok-*` id, and a request whose `model` is not one is refused
+    (403) before it goes upstream.
   - **Codex's terminal UI** reads the same `config.toml` as `codex exec`: `chatgpt_base_url` and a model provider with
     `requires_openai_auth = true` and `supports_websockets = false`, both on the gateway's plain-HTTP
-    `codex.yawble.internal`. Codex's configuration reference documents both keys with no scheme requirement, and its
-    source has no HTTPS check on them (its own TUI tests point `chatgpt_base_url` at a plain-HTTP mock server). Calls
-    the TUI makes beyond the gateway's path allowlist (usage, workspace messages) are refused and logged; the TUI shows
-    them as unavailable. A copy left in a member's `home/.codex/auth.json` by an earlier session is overwritten by the
-    placeholder at the next launch.
+    `codex.yawble.internal`. Its `auth.json` is not the ChatGPT-shaped placeholder of a headless run but the run token
+    as an API key (`{"auth_mode":"apikey","OPENAI_API_KEY":"<run token>"}`, `CodexHostSession.TerminalPlaceholderAuthJson`):
+    from 0.163.0 the TUI reads the account of a ChatGPT sign-in before it opens (`wham/accounts/check`, then the
+    workspace's backend, which for an account with no constraint is `chatgpt_base_url` and must be https) and exits
+    when that fails, while `codex exec` goes on without it. With an API key the TUI skips that read; it sends the key as
+    its Bearer token, which the gateway checks and replaces with the person's token, as for the placeholder's access
+    token. Calls the TUI makes beyond the gateway's path allowlist (usage, workspace messages) are refused and logged;
+    the TUI shows them as unavailable. A copy left in a member's `home/.codex/auth.json` by an earlier session is
+    overwritten by the placeholder at the next launch, and the post-run check accepts either placeholder shape with
+    this run's token only.
   - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
     reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
-    where the CLI reads it. It holds the real tokens, the agent can read it, and it is not removed after the run. The
+    where the CLI reads it. It holds the real tokens and the agent can read it. `AntigravitySignInFile` removes it when
+    the run ends, and before any run of that member on another CLI. The
     only check is on the entry read: a run whose entry is empty or not JSON text (not starting with `{`) is refused
     (`SandboxLauncher`). Nothing is copied back: `agy` refreshes the access token in that file itself and Google's
     refresh tokens do not rotate, so the credential store is never written from a run. On
@@ -327,6 +354,26 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   `model.yawble.internal` forward to the vendor's API: each forward checks the token and a path allowlist, swaps in the
   real credential, passes headers through and streams the response. `CONNECT host:443` is allowed only for the run's
   allowed hosts and never for vendor API or sign-in hosts or private addresses. Denials go to the gateway log.
+- **Read the web.** For a team with it on (`teams.read_web`, 0081, off by default; set with `teams.readWeb`), a
+  `CONNECT` to an https host off the run's allowlist is read by the gateway (`RunGateway.ReadWeb.cs`) instead of
+  refused. The name is resolved once and every address checked (`ReadWebAddressProblem`: loopback, private,
+  link-local, CGNAT, ULA, multicast, reserved and their mapped or translated forms are refused); only those addresses
+  are dialed. The gateway answers TLS with a site certificate signed by the per-computer Read the web CA (`ReadWebCa`,
+  key and certificate in the credential store, never in a run) and forwards only `GET` and `HEAD` with no body, no
+  method-override header, a URL of at most 2048 bytes and the tunnel's own Host, over TLS validated against the
+  system's roots, with no redirect followed, 20 MB per response and 200 MB per run. Anything else is a 403 with one
+  network ask per host and run. Each request is a `read-web` or `read-web-denied` row in `gateway_events` with the
+  masked URL, status and bytes (`gateway_events.bytes`). A GET carries data out in its address, so turning it on for a
+  team whose runs hold a repository of the person's, environment variables or a Connection needs an explicit
+  confirmation (`confirm: true`, else `confirm_needed`; `BusStore.TeamReadWebRisks`). A passthrough host
+  (`teams.read_web_passthrough`, added only by the person, read as a network ask's host) is a plain tunnel. Only that
+  team's runs trust the CA, through PEM files in the member's home and `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and git's `http.sslCAInfo` (`SandboxRequestCompiler.ReadWebEnvironment`).
+  No certificate store is written: the only Windows store a run could use, `CurrentUser\Root`, would make every
+  program of the user and every other team's runs trust it. So .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA and cannot read these sites. Setting it and changing a passthrough host are audited full-access
+  changes (a Cloud Link Visitor only reads them). The Monitor reads the requests grouped per run and host
+  (`monitor.readWeb`), one activity line each.
 - **Allow matching.** An allowHosts entry is an exact host name or a domain allow, `*.<domain>`. An exact entry matches
   that name only (case-insensitive, compared as sent, so a trailing dot is another name). `*.digicert.com` matches every
   subdomain at any depth (`crl3.digicert.com`, `a.b.digicert.com`) and never the apex `digicert.com`, which is listed

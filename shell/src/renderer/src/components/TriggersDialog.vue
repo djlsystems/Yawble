@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { AgentCard, YawbleApi, TeamSummary, Trigger, WakeManager, WatchFireOn } from '../../../shared/api';
-import { WATCH_FIRE_ON_LABELS, fireOnOf } from '../../../shared/api';
+import type { AgentCard, TeamSummary, Trigger, WakeManager, WatchFireOn } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { WATCH_FIRE_ON_LABELS } from '../../../shared/uiText';
+import { fireOnOf } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import WatchesSection from './WatchesSection.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
+import { vAutofocus } from '../autofocus';
 
 // Triggers: tell a member an instruction on a schedule (every N, cron, once), each fire a
 // new deliverable. Fires missed while the app was closed are recorded, not caught up. "Only when idle" skips a fire
-// while the member is busy.
+// while the member is busy. New trigger and Edit open the trigger in a dialog over the list; Save keeps it and closes
+// that dialog, a refused save keeps it open with the core's message.
 const props = defineProps<{ api?: YawbleApi; team: TeamSummary; agents: AgentCard[]; /** Open straight on this trigger's form. */ editId?: number | null }>();
 const emit = defineEmits<{ close: [] }>();
 const api = resolveApi(props.api);
@@ -91,9 +95,11 @@ function startNew() {
     name: '', kind: 'every', every: 1, unit: 3600, cron: '0 9 * * 1-5', timezone: localZone, fireAt: '', instruction: '', onlyWhenIdle: true, enabled: true, wakeManager: 'onHandbackOrFailure', fireOn: 'added' });
   editing.value = true;
   note.value = null;
+  error.value = null;
 }
 
 function edit(t: Trigger) {
+  editingName.value = t.name;
   const s = t.schedule;
   const sec = s.intervalSec ?? 3600;
   const unit = sec % 86400 === 0 ? 86400 : sec % 3600 === 0 ? 3600 : sec % 60 === 0 ? 60 : 1;
@@ -106,9 +112,20 @@ function edit(t: Trigger) {
     pollSec: s.kind === 'folder' ? (s.intervalSec ?? 30) : 30 });
   editing.value = true;
   note.value = null;
+  error.value = null;
 }
 
+/** The trigger the Edit dialog was opened for, by its saved name (the title keeps it while the name field is typed in). */
+const editingName = ref('');
+const canSave = computed(() => !!form.name.trim() && (isScript.value || !!form.instruction.trim()) && !work.is('save'));
+/** Cancel, Escape or the dialog's close: the trigger dialog closes and nothing is saved (held while a save is out). */
+function cancel() {
+  if (work.is('save')) return;
+  editing.value = false;
+  error.value = null;
+}
 const save = () => work.run('save', doSave);
+const submit = () => { if (canSave.value) void save(); };
 async function doSave() {
   error.value = null;
   try {
@@ -138,7 +155,7 @@ const runNow = (t: Trigger) => work.run(`trigger-${t.id}`, () => doRunNow(t), 'r
 async function doRunNow(t: Trigger) {
   try {
     const f = await api.call('triggers.runNow', { id: t.id });
-    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome} (${f.reason ?? ''}).`;
+    note.value = f.outcome === 'fired' ? `${t.name}: told ${nameOf(t.memberId)} now.` : `${t.name}: ${f.outcome}${f.reason ? ` (${f.reason})` : ''}.`;
     await load();
   } catch (e) {
     error.value = errorText(e);
@@ -170,11 +187,11 @@ onMounted(async () => {
     <p class="muted small">A trigger tells one agent an instruction on a schedule; each fire starts a new deliverable. Every fire of an
       agent is a paid model run: prefer the longest schedule that does the job. Fires that pass while the app is closed are
       recorded as missed, not caught up.</p>
-    <p v-if="error" class="error" data-test="triggers-error">{{ error }}</p>
+    <p v-if="error && !editing" class="error" data-test="triggers-error">{{ error }}</p>
     <p v-if="note" class="muted small" data-test="triggers-note">{{ note }}</p>
 
-    <LoadingNote v-if="!editing && !loaded && !error" text="Loading triggers…" />
-    <table v-else-if="!editing && loaded" class="list" data-test="triggers-table">
+    <LoadingNote v-if="!loaded && !error" text="Loading triggers…" />
+    <table v-else-if="loaded" class="list" data-test="triggers-table">
       <tr><th>Name</th><th>Agent</th><th>Schedule</th><th>Next</th><th>Last</th><th></th></tr>
       <tr v-for="t in triggers" :key="t.id" :data-test="`trigger-${t.name}`">
         <td><strong>{{ t.name }}</strong><span v-if="!t.enabled" class="chip">off</span></td>
@@ -193,10 +210,11 @@ onMounted(async () => {
       </tr>
       <tr v-if="triggers.length === 0"><td colspan="6" class="muted">No triggers yet.</td></tr>
     </table>
-    <button v-if="!editing" class="primary" data-test="trigger-new" @click="startNew">+ New trigger</button>
+    <button class="primary" data-test="trigger-new" @click="startNew">+ New trigger</button>
 
-    <div v-else class="form">
-      <label>Name <input v-model="form.name" placeholder="weekday status report" data-test="trigger-name" /></label>
+    <Modal v-if="editing" :title="form.id === null ? `New trigger · ${team.name}` : `Edit trigger ${editingName}`" wide @close="cancel">
+    <form class="form" data-test="trigger-form" @submit.prevent="submit">
+      <label>Name <input v-model="form.name" v-autofocus placeholder="weekday status report" data-test="trigger-name" /></label>
       <label>Member
         <select v-model="form.memberId" data-test="trigger-member">
           <option v-for="a in agents" :key="a.member.id" :value="a.member.id">{{ a.member.name }} ({{ a.kind === 'script' ? 'script' : a.member.role }})</option>
@@ -270,12 +288,14 @@ onMounted(async () => {
       </template>
       <label class="check"><input v-model="form.onlyWhenIdle" type="checkbox" data-test="trigger-idle" /> Only when {{ isScript ? 'it' : 'the agent' }} is idle (skip a fire while it is busy)</label>
       <label class="check"><input v-model="form.enabled" type="checkbox" data-test="trigger-enabled" /> Enabled</label>
+      <p v-if="error" class="error" data-test="trigger-form-error">{{ error }}</p>
       <div class="row end">
-        <button data-test="trigger-cancel" :disabled="work.is('save')" @click="editing = false">Cancel</button>
-        <button class="primary" data-test="trigger-save" :disabled="!form.name.trim() || (!isScript && !form.instruction.trim()) || work.is('save')" :aria-busy="work.is('save')" @click="save"><BusyLabel :busy="work.is('save')" text="Saving…">Save</BusyLabel></button>
+        <button type="button" data-test="trigger-cancel" :disabled="work.is('save')" @click="cancel">Cancel</button>
+        <button type="button" class="primary" data-test="trigger-save" :disabled="!canSave" :aria-busy="work.is('save')" @click="submit"><BusyLabel :busy="work.is('save')" text="Saving…">Save</BusyLabel></button>
       </div>
-    </div>
-    <WatchesSection v-if="!editing" :api="api" :team="team" />
+    </form>
+    </Modal>
+    <WatchesSection :api="api" :team="team" />
   </Modal>
 </template>
 

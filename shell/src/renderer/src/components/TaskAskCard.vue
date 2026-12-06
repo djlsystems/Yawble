@@ -5,8 +5,8 @@ import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
 import { usePhone } from '../phone';
-import { programAskTitle, secretWords, timeLimitWords } from '../programAsks';
-import type { IntegrationAsk } from '../../../shared/api';
+import { alwaysAllowParamsLine, markedArgs, paramKindWords, paramsOf, paramValueShort, programAskTitle, secretWords, timeLimitWords } from '../programAsks';
+import type { IntegrationAsk, TaskParam } from '../../../shared/coreTypes';
 
 /**
  * A request to run a program on this computer: who asks and why, then exactly what runs (the program's full path, each
@@ -36,6 +36,12 @@ const title = computed(() => programAskTitle(props.ask, props.team));
 const d = computed(() => props.ask.detail ?? null);
 /** The files whose contents "Always allow" remembers, besides the command itself. */
 const pinned = computed(() => d.value?.pinned ?? []);
+/** The program's parameters (from the detail, else beside it) and the arguments with each parameter's filled-in value marked. */
+const params = computed(() => paramsOf(d.value?.params ?? props.ask.params));
+const args = computed(() => markedArgs(d.value?.args ?? [], params.value, d.value?.paramArgs ?? props.ask.paramArgs));
+/** What Always allow lets the team do with a program that takes parameters; null without parameters. */
+const paramsLine = computed(() => (d.value ? alwaysAllowParamsLine(params.value) : null));
+const argLabel = (p: TaskParam, value: string) => `The ${p.name} parameter, ${paramKindWords(p)}: ${value}`;
 const secrets = computed(() => {
   if (d.value?.secrets?.length) return d.value.secrets.map(secretWords);
   return d.value?.env_from_connections ?? [];
@@ -53,7 +59,11 @@ const secrets = computed(() => {
         <dt>Arguments</dt>
         <dd class="mono" data-test="task-ask-args">
           <span v-if="!d.args.length" class="muted plain">none</span>
-          <span v-for="(a, i) in d.args" :key="i" class="arg" data-test="task-ask-arg">{{ a }}</span>
+          <template v-for="(a, i) in args" :key="i">
+            <span v-if="a.param" class="arg param" data-test="task-ask-arg" :data-param="a.param.name"
+              :title="argLabel(a.param, a.text)" :aria-label="argLabel(a.param, a.text)"><span class="chip plain" data-test="task-ask-param">{{ a.param.name }}: {{ paramValueShort(a.param, a.text) }}</span></span>
+            <span v-else class="arg" data-test="task-ask-arg">{{ a.text }}</span>
+          </template>
         </dd>
         <dt>Runs in</dt>
         <dd class="mono" data-test="task-ask-folder">{{ d.workdir }}</dd>
@@ -97,6 +107,7 @@ const secrets = computed(() => {
       </div>
     </template>
     <p class="small caution" data-test="task-ask-warning">It runs outside the sandbox, as you. Allow it only if you know what this command does.</p>
+    <p v-if="paramsLine" class="small" data-test="task-ask-params-line">{{ paramsLine }}</p>
     <OnlyOnComputer v-if="agentDefined" :api="view" group="hostPrograms" />
     <div class="row buttons" data-test="task-ask-buttons">
       <input v-model="note" class="grow" placeholder="A note if you don't allow it (optional)" />
@@ -105,7 +116,9 @@ const secrets = computed(() => {
       <button :disabled="busy" v-change data-test="task-ask-decline" @click="emit('decline', note)"><BusyLabel :busy="pending === 'decline'" text="Sending…">Don't allow</BusyLabel></button>
     </div>
     <p v-if="d" class="small muted" data-test="task-ask-remembers">
-      <template v-if="pinned.length">Always allow remembers this exact command and the contents of <span class="mono">{{ pinned.join(', ') }}</span>. If either changes, you are asked again.</template>
+      <template v-if="params.length && pinned.length">Always allow remembers this command, what each parameter may take, and the contents of <span class="mono">{{ pinned.join(', ') }}</span>. If any of them changes, you are asked again.</template>
+      <template v-else-if="params.length">Always allow remembers this command and what each parameter may take. If either changes, you are asked again.</template>
+      <template v-else-if="pinned.length">Always allow remembers this exact command and the contents of <span class="mono">{{ pinned.join(', ') }}</span>. If either changes, you are asked again.</template>
       <template v-else>Always allow remembers this exact command. If it changes, you are asked again.</template>
     </p>
   </div>
@@ -125,6 +138,7 @@ const secrets = computed(() => {
 .what dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
 .what dd.mono { background: var(--surface-sunken); padding: 3px 6px; border-radius: 4px; }
 .arg, .script, .secret { display: block; white-space: pre-wrap; }
+.chip { display: inline-block; border: 1px solid var(--accent, var(--line)); border-radius: 10px; padding: 0 7px; font-weight: 600; }
 .changed { border-left: 3px solid var(--warn); padding-left: 8px; margin: 6px 0; }
 .task-ask.phone { width: 100%; overflow-wrap: anywhere; }
 .phone .what { grid-template-columns: 1fr; }

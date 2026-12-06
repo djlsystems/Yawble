@@ -182,7 +182,7 @@ public class BusLimitsTests
         Assert.Contains("needs_decision's options is", BusLimits.TooLong("needs_decision", options, integration: false)!.Message);
 
         foreach (var write in new[] { "tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "hire", "wake_me", "request_host", "request_tool",
-                     "request_folder", "team_retros_write", "script_run", "script_propose" })
+                     "request_folder", "team_retros_write", "team_lessons_topic_write", "script_run", "script_propose" })
             Assert.True(BusLimits.IsWrite(write, [], integration: false), write);
         foreach (var read in new[] { "status", "hiring", "skills_get", "skills_list", "deliverable_show", "deliverable_digest", "repo", "scripts_list", "script_result", "lease", "board", "backlog" })
             Assert.False(BusLimits.IsWrite(read, [], integration: false), read);

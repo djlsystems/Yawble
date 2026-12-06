@@ -5,7 +5,8 @@ import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser
 import ConfirmDialog from '../../src/renderer/src/components/ConfirmDialog.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { backlogRequest } from '../../src/renderer/src/deliverables/page';
-import type { BacklogItem, DocFile, YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { BacklogItem, DocFile, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // The Documents preview's "Move to Backlog" button: shown for a text document the editor opens (not while editing),
 // disabled for a Visitor; the app's own confirm; docs.moveToBacklog with the team and the path; then the preview

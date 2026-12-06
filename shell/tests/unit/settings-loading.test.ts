@@ -18,7 +18,8 @@ import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue
 import BackupsSection from '../../src/renderer/src/components/BackupsSection.vue';
 import SystemPanel from '../../src/renderer/src/components/SystemPanel.vue';
 import LoadingNote from '../../src/renderer/src/components/LoadingNote.vue';
-import type { DetectedCli, YawbleApi } from '../../src/shared/api';
+import type { DetectedCli } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings tabs and the Agents dialogs that fetch on open show one loading state (LoadingNote) until their first
 // answer arrives. A fake API whose every call stays pending until the test answers it: no core, no CLI, no network.
@@ -141,12 +142,12 @@ describe('settings tabs: a loading state until the first answer', () => {
     expect(w.find('[data-test=skills-error]').exists()).toBe(true);
   });
 
-  it('Health: shown until ops.doctor answers', async () => {
+  it('Health: shown until ops.doctorLast answers with the kept checks', async () => {
     const f = pendingApi();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
     expect(notes(w)).toEqual(['Loading health checks…']);
-    await f.answer('ops.doctor', { checks: [{ id: 'db', title: 'Database', status: 'ok', detail: 'fine', fix: null, fixes: [] }] });
+    await f.answer('ops.doctorLast', { checks: [{ id: 'db', title: 'Database', status: 'ok', detail: 'fine', fix: null, fixes: [] }], checkedAt: new Date().toISOString() });
     expect(notes(w)).toEqual([]);
     expect(w.findAll('[data-test=health-check]')).toHaveLength(1);
   });

@@ -2,7 +2,7 @@
 // core/tests/Yawble.Core.Tests/Bus/DeliverableExpiryTests.cs reads them over the wire (same key list). Test-only.
 import { describe, expect, it } from 'vitest';
 import { createFakeCore } from '../e2e/phone/fake-core';
-import { DELIVERABLE_EXTEND, TEAM_DELIVERABLE_EXPIRY } from '../../src/shared/api';
+import { DELIVERABLE_EXTEND, TEAM_DELIVERABLE_EXPIRY } from '../../src/shared/coreTypes';
 
 /** bus.deliverables item keys from the core (DeliverableItemKeys in DeliverableExpiryTests.cs). */
 const ItemKeys = ['id', 'title', 'owner', 'state', 'undeclared', 'busy', 'ending', 'startedAt', 'lastAt', 'messages',

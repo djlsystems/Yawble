@@ -276,7 +276,7 @@ public class RolesAndHireListTests
         Assert.Contains("bad_name", results["name"].Text);
 
         var members = (await rig.Members("Alpha")).Where(m => m.Role == "member").ToList();
-        Assert.Equal(3, members.Count); // no count per role: two developers
+        Assert.Equal(3, members.Count); // a row without a setting does not limit: two developers
         var devs = members.Where(m => m.HireRole == "Developer").ToList();
         Assert.Equal(2, devs.Count);
         Assert.All(devs, d => Assert.Equal(("codex", "gpt-5", "Writes the code and its unit tests on its own branch."), (d.Cli, d.Model, d.Instructions)));
@@ -372,6 +372,441 @@ public class RolesAndHireListTests
         Assert.Equal("no_such_role", (await rig.Refused("roles.save", new { name = "Sculptor", job = "x", agent = "claude", originalName = "Painter" })).Code);
     }
 
+    // ---------------------------------------------------------------- a count or a ratio per row (0083)
+
+    [Fact]
+    public async Task ACountAndARatio_RoundTrip_ARowWithoutKeepsItsShape_AndARenameFollowsTheRatio()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var saved = (await rig.Call("teams.setHireList", new
+        {
+            team,
+            rows = new object[]
+            {
+                new { role = "Developer", agent = "codex", model = (string?)null, count = 2 },
+                new { role = "Tester", agent = "claude", model = (string?)null, ratioOf = " developer ", ratioEvery = 3 },
+                new { role = "Reviewer", agent = "claude", model = (string?)null, count = (int?)null, ratioOf = (string?)null, ratioEvery = (int?)null },
+            },
+        }))!.AsArray();
+        Assert.Equal(saved.ToJsonString(), (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+        Assert.Equal(2, saved[0]!["count"]!.GetValue<int>());
+        Assert.Equal(["agent", "count", "job", "model", "role"], saved[0]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(("Developer", 3), (saved[1]!["ratioOf"]!.GetValue<string>(), saved[1]!["ratioEvery"]!.GetValue<int>())); // the list's spelling
+        Assert.Equal(["agent", "job", "model", "ratioEvery", "ratioOf", "role"], saved[1]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["agent", "job", "model", "role"], saved[2]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal)); // unset: as before
+
+        using (var store = rig.Db.OpenStore())
+            Assert.Equal([new HireListRow("Developer", "codex", null, 2), new HireListRow("Tester", "claude", null, null, "Developer", 3), new HireListRow("Reviewer", "claude", null)],
+                store.HireList(team));
+
+        // A rename of the counted role follows into the ratio, on the team's list and the default list.
+        await rig.Call("teams.setDefaults", new { hireList = new object[] { new { role = "Developer", agent = "claude", count = 4 }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 2 } } });
+        await rig.Call("roles.save", new { name = "Coder", job = "Writes the code.", agent = "claude", originalName = "Developer" });
+        var list = (await rig.Call("teams.hireList", new { team }))!.AsArray();
+        Assert.Equal(("Coder", "Coder"), (list[0]!["role"]!.GetValue<string>(), list[1]!["ratioOf"]!.GetValue<string>()));
+        var defaults = (await rig.Call("teams.defaults"))!["hireList"]!.AsArray();
+        Assert.Equal(("Coder", 4, "Coder", 2), (defaults[0]!["role"]!.GetValue<string>(), defaults[0]!["count"]!.GetValue<int>(),
+            defaults[1]!["ratioOf"]!.GetValue<string>(), defaults[1]!["ratioEvery"]!.GetValue<int>()));
+
+        // A new team from the defaults keeps the settings.
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        using (var store = rig.Db.OpenStore())
+            Assert.Equal([new HireListRow("Coder", "claude", null, 4), new HireListRow("Tester", "claude", null, null, "Coder", 2)], store.HireList(beta));
+    }
+
+    [Theory]
+    [InlineData("{\"count\":null}")]
+    [InlineData("{\"ratioEvery\":null}")]
+    [InlineData("{\"ratioOf\":null}")]
+    [InlineData("{\"count\":null,\"ratioOf\":null,\"ratioEvery\":null}")]
+    public async Task Card1030_NullsAreUnsetAndInvalidTypesAreRefused(string fields)
+    {
+        string hiring = "";
+        await using var rig = await ManagerRunAsync(async (r, team) =>
+        {
+            var row = JsonNode.Parse(fields)!.AsObject();
+            row["role"] = "Tester";
+            row["agent"] = "claude";
+            await r.Call("teams.setHireList", new { team, rows = new[] { row } });
+            var saved = Assert.Single((await r.Call("teams.hireList", new { team }))!.AsArray())!.AsObject();
+            foreach (var key in new[] { "count", "ratioOf", "ratioEvery" }) Assert.False(saved.ContainsKey(key));
+
+            foreach (var field in new[] { "count", "ratioEvery" })
+            foreach (var json in new[] { "1.5", "\"2\"", "true", "{}", "[]" })
+            {
+                var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", [field] = JsonNode.Parse(json) };
+                Assert.Equal("bad_params", (await r.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code);
+            }
+            Assert.Equal("bad_hire_list", (await r.Refused("teams.setHireList", new
+            {
+                team, rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = (int?)null } },
+            })).Code);
+        }, async run => hiring = (await Tool(run, "hiring", new { })).Text);
+        Assert.False(Assert.Single(JsonNode.Parse(hiring)!["hireList"]!.AsArray())!.AsObject().ContainsKey("setting"));
+    }
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("true")]
+    public async Task Card1030_NonStringRatioRoleIsRefused(string json)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude" } } });
+        var invalid = new JsonObject { ["role"] = "Tester", ["agent"] = "claude", ["ratioOf"] = JsonNode.Parse(json) };
+        Assert.Contains((await rig.Refused("teams.setHireList", new { team, rows = new[] { invalid } })).Code, new[] { "bad_params", "bad_hire_list" });
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(20, 10)]
+    public async Task Card1030_InclusiveBalanceBoundsRoundTrip(int count, int every)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "claude", count }, new { role = "Tester", agent = "claude", ratioOf = "DEVELOPER", ratioEvery = every } } });
+        var rows = (await rig.Call("teams.hireList", new { team }))!.AsArray();
+        Assert.Equal(count, rows[0]!["count"]!.GetValue<int>());
+        Assert.Equal(every, rows[1]!["ratioEvery"]!.GetValue<int>());
+        Assert.Equal("Developer", rows[1]!["ratioOf"]!.GetValue<string>());
+    }
+
+    public static TheoryData<string, object, string> BadBalances => new()
+    {
+        { "both", new { role = "Tester", agent = "claude", count = 1, ratioOf = "Developer", ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
+        { "count and ratioEvery", new { role = "Tester", agent = "claude", count = 1, ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
+        { "count 0", new { role = "Tester", agent = "claude", count = 0 }, "the Tester row's count must be from 1 to 20: 0 is not" },
+        { "count -1", new { role = "Tester", agent = "claude", count = -1 }, "the Tester row's count must be from 1 to 20: -1 is not" },
+        { "count 21", new { role = "Tester", agent = "claude", count = 21 }, "the Tester row's count must be from 1 to 20: 21 is not" },
+        { "count huge", new { role = "Tester", agent = "claude", count = 10_000_000_000L }, "the Tester row's count must be from 1 to 20: 2147483647 is not" },
+        { "every 0", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 0 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 0 is not" },
+        { "every 11", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 11 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 11 is not" },
+        { "ratioOf missing", new { role = "Tester", agent = "claude", ratioEvery = 2 }, "the Tester row's ratio needs the role it counts (ratioOf)" },
+        { "ratioEvery missing", new { role = "Tester", agent = "claude", ratioOf = "Developer" }, "the Tester row's ratio needs how many Developer members each one is for (ratioEvery)" },
+        { "itself", new { role = "Tester", agent = "claude", ratioOf = "tester", ratioEvery = 2 }, "the Tester row's ratio must count another role, not Tester itself" },
+        { "not on the list", new { role = "Tester", agent = "claude", ratioOf = "Writer", ratioEvery = 2 }, "the Tester row's ratio counts Writer, which is not on this hire list (Developer, Tester)" },
+        { "not a role", new { role = "Tester", agent = "claude", ratioOf = "Juggler", ratioEvery = 2 }, "the Tester row's ratio counts Juggler, which is not on this hire list (Developer, Tester)" },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadBalances))]
+    public async Task ABadCountOrRatio_IsRefused_WithItsReason_AndTheListIsLeftAsItWas(string why, object row, string message)
+    {
+        Assert.NotEmpty(why); // the case's name, shown in the test's name
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var before =new object[] { new { role = "Developer", agent = "codex", count = 3 } };
+        await rig.Call("teams.setHireList", new { team, rows = before });
+        var was = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+
+        var refused = await rig.Refused("teams.setHireList", new { team, rows = new[] { new { role = "Developer", agent = "codex" }, row } });
+        Assert.Equal(("bad_hire_list", message), (refused.Code, refused.Message));
+        Assert.Equal(was, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+        // The defaults and New team check the same way.
+        Assert.Equal("bad_hire_list", (await rig.Refused("teams.setDefaults", new { hireList = new[] { new { role = "Developer", agent = "codex" }, row } })).Code);
+        Assert.Equal("bad_hire_list", (await rig.Refused("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = new[] { new { role = "Developer", agent = "codex" }, row } })).Code);
+    }
+
+    [Fact]
+    public async Task ANonNumberCountOrRatioEvery_IsBadParams()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        Assert.Equal("bad_params", (await rig.Refused("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude", count = "2" } } })).Code);
+        Assert.Equal("bad_params", (await rig.Refused("teams.setHireList", new { team, rows = new object[] { new { role = "Tester", agent = "claude", count = 1.5 } } })).Code);
+        Assert.Equal("bad_params", (await rig.Refused("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = true } } })).Code);
+        Assert.Empty((await rig.Call("teams.hireList", new { team }))!.AsArray());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("\t")]
+    [InlineData("\r\n")]
+    [InlineData("\u00a0")]
+    [InlineData("\u3000")]
+    [InlineData("\u2028")]
+    [InlineData("\u200b")]
+    public async Task Card1030_BlankRatioRoles_AreRefusedWithoutChangingState(string ratioOf)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var list = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaults = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teams = (await rig.Call("teams.list"))!.ToJsonString();
+        foreach (var rows in new[] {
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf } },
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } } })
+        {
+            foreach (var call in new (string Method, object Args)[] {
+                ("teams.setHireList", new { team, rows }),
+                ("teams.setDefaults", new { hireList = rows }),
+                ("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }) })
+            {
+                var refused = await rig.Refused(call.Method, call.Args);
+                if (ratioOf == "\u200b")
+                {
+                    Assert.Equal("bad_hire_list", refused.Code);
+                    Assert.Equal(rows.Length == 2 && rows[1].GetType().GetProperty("ratioEvery") is not null
+                        ? "the Tester row's ratio counts \u200b, which is not on this hire list (Developer, Tester)"
+                        : "the Tester row's ratio needs how many \u200b members each one is for (ratioEvery)", refused.Message);
+                }
+                else
+                    Assert.Equal(("bad_params", "the Tester hire list row's ratioOf must name a role"), (refused.Code, refused.Message));
+                Assert.Equal(list, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+                Assert.Equal(defaults, (await rig.Call("teams.defaults"))!.ToJsonString());
+                Assert.Equal(teams, (await rig.Call("teams.list"))!.ToJsonString());
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Card1030_RatioRoleUsesListSpelling_AndNumberErrorsNameTheRow()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "developer", ratioEvery = 2 } };
+        await rig.Call("teams.setHireList", new { team, rows });
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team }))![1]!["ratioOf"]!.GetValue<string>());
+        await rig.Call("teams.setDefaults", new { hireList = rows });
+        Assert.Equal("Developer", (await rig.Call("teams.defaults"))!["hireList"]![1]!["ratioOf"]!.GetValue<string>());
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }))!["teamId"]!.GetValue<long>();
+        Assert.Equal("Developer", (await rig.Call("teams.hireList", new { team = beta }))![1]!["ratioOf"]!.GetValue<string>());
+        foreach (var key in new[] { "count", "ratioEvery" })
+        {
+            var row = new Dictionary<string, object> { ["role"] = "Tester", ["agent"] = "claude", [key] = true };
+            var refused = await rig.Refused("teams.setHireList", new { team, rows = new[] { row } });
+            Assert.Equal(("bad_params", $"the Tester hire list row's {key} must be a whole number"), (refused.Code, refused.Message));
+        }
+    }
+
+    public static TheoryData<string, object> NonTextRatioOfs => new()
+    {
+        { "number", 5 },
+        { "true", true },
+        { "false", false },
+        { "object", new { } },
+        { "array", Array.Empty<object>() },
+    };
+
+    // Card 1049: ratioOf that is not text was read as unset and the row saved with no setting.
+    [Theory]
+    [MemberData(nameof(NonTextRatioOfs))]
+    public async Task ANonTextRatioOf_IsBadParams_OnEveryPath_AndNothingIsSaved(string why, object ratioOf)
+    {
+        Assert.NotEmpty(why);
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "codex", count = 3 } } });
+        var was = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaultsWere = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teamsWere = (await rig.Call("teams.list"))!.ToJsonString();
+        object[] Rows(object of) => [new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = of }];
+
+        // Alone and with ratioEvery: refused before the bus, so it can never become "no setting".
+        foreach (var rows in new[] { Rows(ratioOf), new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } } })
+        {
+            var refused = await rig.Refused("teams.setHireList", new { team, rows });
+            Assert.Equal(("bad_params", "the Tester hire list row's ratioOf must be text (a role's name)"), (refused.Code, refused.Message));
+            Assert.Equal("bad_params", (await rig.Refused("teams.setDefaults", new { hireList = rows })).Code);
+            Assert.Equal("bad_params", (await rig.Refused("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows })).Code);
+        }
+        Assert.Equal(was, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+        Assert.Equal(defaultsWere, (await rig.Call("teams.defaults"))!.ToJsonString());
+        Assert.Equal(teamsWere, (await rig.Call("teams.list"))!.ToJsonString());
+    }
+
+    public static TheoryData<string, string> BlankRatioOfs => new()
+    {
+        { "empty", "" },
+        { "two spaces", "  " },
+        { "tab", "\t" },
+        { "space", " " },
+        { "NBSP", " " },
+        { "ideographic space", "　" },
+        { "CR LF", "\r\n" },
+    };
+
+    // Card 1058: a blank ratioOf string was saved as unset (the bus trims it to null).
+    [Theory]
+    [MemberData(nameof(BlankRatioOfs))]
+    public async Task ABlankRatioOf_IsBadParams_OnEveryPath_AndNothingIsSaved(string why, string ratioOf)
+    {
+        Assert.NotEmpty(why);
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        await rig.Call("teams.setHireList", new { team, rows = new object[] { new { role = "Developer", agent = "codex", count = 3 } } });
+        var was = (await rig.Call("teams.hireList", new { team }))!.ToJsonString();
+        var defaultsWere = (await rig.Call("teams.defaults"))!.ToJsonString();
+        var teamsWere = (await rig.Call("teams.list"))!.ToJsonString();
+
+        // Alone and with ratioEvery 2.
+        foreach (var rows in new[]
+        {
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf } },
+            new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } },
+        })
+        {
+            var expected = ("bad_params", "the Tester hire list row's ratioOf must name a role");
+            var refused = await rig.Refused("teams.setHireList", new { team, rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+            refused = await rig.Refused("teams.setDefaults", new { hireList = rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+            refused = await rig.Refused("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows });
+            Assert.Equal(expected, (refused.Code, refused.Message));
+        }
+        Assert.Equal(was, (await rig.Call("teams.hireList", new { team }))!.ToJsonString());
+        Assert.Equal(defaultsWere, (await rig.Call("teams.defaults"))!.ToJsonString());
+        Assert.Equal(teamsWere, (await rig.Call("teams.list"))!.ToJsonString());
+    }
+
+    // Card 1058: a ratioOf with spaces around a role, or in another case, still saves in the list's spelling.
+    [Theory]
+    [InlineData(" Developer ")]
+    [InlineData("developer")]
+    public async Task APaddedOrOtherCaseRatioOf_SavesInTheListsSpelling_OnEveryPath(string ratioOf)
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var rows = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf, ratioEvery = 2 } };
+        HireListRow[] ratio = [new("Developer", "claude", null), new("Tester", "claude", null, null, "Developer", 2)];
+
+        await rig.Call("teams.setHireList", new { team, rows });
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = rows }))!["teamId"]!.GetValue<long>();
+        using (var store = rig.Db.OpenStore())
+        {
+            Assert.Equal(ratio, store.HireList(team));
+            Assert.Equal(ratio, store.HireList(beta));
+        }
+        await rig.Call("teams.setDefaults", new { hireList = rows });
+        var tester = (await rig.Call("teams.defaults"))!["hireList"]![1]!;
+        Assert.Equal(("Developer", 2), (tester["ratioOf"]!.GetValue<string>(), tester["ratioEvery"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task ANullRatioOf_IsStillUnset_AndAValidRatioStillSaves_OnEveryPath()
+    {
+        await using var rig = await Rig.StartAsync();
+        var team = (await rig.Call("teams.create", new { noRepo = true, name = "Alpha", managerCli = "claude", members = Array.Empty<object>(), hireList = Array.Empty<object>() }))!["teamId"]!.GetValue<long>();
+        var withNull = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = (string?)null } };
+        var withRatio = new object[] { new { role = "Developer", agent = "claude" }, new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 2 } };
+        HireListRow[] plain = [new("Developer", "claude", null), new("Tester", "claude", null)];
+        HireListRow[] ratio = [new("Developer", "claude", null), new("Tester", "claude", null, null, "Developer", 2)];
+
+        await rig.Call("teams.setHireList", new { team, rows = withNull });
+        using (var store = rig.Db.OpenStore()) Assert.Equal(plain, store.HireList(team));
+        await rig.Call("teams.setHireList", new { team, rows = withRatio });
+        using (var store = rig.Db.OpenStore()) Assert.Equal(ratio, store.HireList(team));
+
+        var beta = (await rig.Call("teams.create", new { noRepo = true, name = "Beta", managerCli = "claude", members = Array.Empty<object>(), hireList = withNull }))!["teamId"]!.GetValue<long>();
+        var gamma = (await rig.Call("teams.create", new { noRepo = true, name = "Gamma", managerCli = "claude", members = Array.Empty<object>(), hireList = withRatio }))!["teamId"]!.GetValue<long>();
+        using (var store = rig.Db.OpenStore())
+        {
+            Assert.Equal(plain, store.HireList(beta));
+            Assert.Equal(ratio, store.HireList(gamma));
+        }
+
+        await rig.Call("teams.setDefaults", new { hireList = withNull });
+        var unset = (await rig.Call("teams.defaults"))!["hireList"]![1]!.AsObject();
+        Assert.Equal("Tester", unset["role"]!.GetValue<string>());
+        Assert.DoesNotContain(unset, p => p.Key is "count" or "ratioOf" or "ratioEvery");
+        await rig.Call("teams.setDefaults", new { hireList = withRatio });
+        var tester = (await rig.Call("teams.defaults"))!["hireList"]![1]!;
+        Assert.Equal(("Developer", 2), (tester["ratioOf"]!.GetValue<string>(), tester["ratioEvery"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task TheHiringTool_ShowsEachRowsSetting_AndNothingForARowWithout()
+    {
+        string hiring = "";
+        await using var rig = await ManagerRunAsync(
+            async (r, teamId) => await r.Call("teams.setHireList", new
+            {
+                team = teamId,
+                rows = new object[]
+                {
+                    new { role = "Developer", agent = "codex", model = "gpt-5", count = 2 },
+                    new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 3 },
+                    new { role = "Reviewer", agent = "claude" },
+                },
+            }),
+            async run => hiring = (await Tool(run, "hiring", new { })).Text);
+
+        var rows = JsonNode.Parse(hiring)!["hireList"]!.AsArray();
+        Assert.Equal("count: 2", rows[0]!["setting"]!.GetValue<string>());
+        Assert.Equal("1 per 3 Developer", rows[1]!["setting"]!.GetValue<string>());
+        Assert.False(rows[2]!.AsObject().ContainsKey("setting"));
+        Assert.Contains("\"agent\":\"codex\",\"model\":\"gpt-5\",\"ready\":true", hiring); // the row's shape is as before
+        Assert.Contains("\"1 per N <Role>\" is one for every N busy members of that role", JsonNode.Parse(hiring)!["rule"]!.GetValue<string>());
+
+        // A list with no settings shows no setting and no extra rule text.
+        var plain = "";
+        await using var rig2 = await ManagerRunAsync(
+            async (r, teamId) => await r.Call("teams.setHireList", new { team = teamId, rows = new object[] { new { role = "Developer", agent = "codex" } } }),
+            async run => plain = (await Tool(run, "hiring", new { })).Text);
+        Assert.DoesNotContain("setting", plain);
+    }
+
+    [Fact]
+    public void ADatabaseAt0082_GainsTheColumns_AndItsRowsReadWithNoSetting()
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-db-").FullName;
+        var cs = $"Data Source={Path.Combine(dir, "old.db")};Pooling=False";
+        try
+        {
+            using (var c = new Microsoft.Data.Sqlite.SqliteConnection(cs))
+            {
+                c.Open();
+                Sql(c, "PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;");
+                foreach (var name in Yawble.Core.Storage.SchemaMigrator.Available.Where(n => string.CompareOrdinal(n, "0083") < 0))
+                {
+                    using var stream = typeof(Yawble.Core.Storage.SchemaMigrator).Assembly.GetManifestResourceStream("Yawble.Core.Migrations." + name + ".sql")!;
+                    var sql = new StreamReader(stream).ReadToEnd();
+                    // the migrator's way: a table rebuild runs with foreign keys off
+                    var keysOff = sql.StartsWith(Yawble.Core.Storage.SchemaMigrator.ForeignKeysOffMarker, StringComparison.Ordinal);
+                    if (keysOff) Sql(c, "PRAGMA foreign_keys=OFF;");
+                    Sql(c, sql + $"\nINSERT INTO schema_migrations (name, applied_at) VALUES ('{name}', '2026-12-01T00:00:00Z');");
+                    if (keysOff) Sql(c, "PRAGMA foreign_keys=ON;");
+                }
+            }
+            long team;
+            using (var store = new BusStore(cs)) team = store.CreateTeam("Alpha");
+            using (var c = new Microsoft.Data.Sqlite.SqliteConnection(cs))
+            {
+                c.Open();
+                Sql(c, $"INSERT INTO team_hire_list (team_id, role, agent, model, position) VALUES ({team}, 'Developer', 'codex', 'gpt-5', 0), ({team}, 'Tester', 'claude', NULL, 1);");
+            }
+            Assert.Contains("0083_hire_list_balance", Yawble.Core.Storage.SchemaMigrator.Migrate(cs));
+            using (var store = new BusStore(cs))
+                Assert.Equal([new HireListRow("Developer", "codex", "gpt-5"), new HireListRow("Tester", "claude", null)], store.HireList(team));
+            using (var c = new Microsoft.Data.Sqlite.SqliteConnection(cs))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT group_concat(name || ':' || type || ':' || \"notnull\", ',') FROM pragma_table_info('team_hire_list') WHERE name IN ('hire_count', 'ratio_of', 'ratio_every');";
+                Assert.Equal("hire_count:INTEGER:0,ratio_of:TEXT:0,ratio_every:INTEGER:0", cmd.ExecuteScalar());
+                // The ranges hold in the table too.
+                cmd.CommandText = "UPDATE team_hire_list SET hire_count = 21 WHERE role = 'Developer';";
+                Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => cmd.ExecuteNonQuery());
+                cmd.CommandText = "UPDATE team_hire_list SET ratio_every = 0 WHERE role = 'Tester';";
+                Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => cmd.ExecuteNonQuery());
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            TestFiles.DeleteTree(dir);
+        }
+
+        static void Sql(Microsoft.Data.Sqlite.SqliteConnection c, string sql)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     // ---------------------------------------------------------------- the Manager's guidance
 
     [Fact]
@@ -391,5 +826,42 @@ public class RolesAndHireListTests
         Assert.Contains("hire list", hiring);
         Assert.Contains("`role`", hiring);
         Assert.DoesNotContain("Most tasks need one developer and one tester", hiring);
+    }
+
+    [Fact]
+    public void TheHiringAndManagerSkills_CountTestersForVerifyCards_AndRebalanceATesterQueue()
+    {
+        static string Flat(string s) => System.Text.RegularExpressions.Regex.Replace(s, @"\s+", " ");
+        var hiring = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "hiring").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count the verify cards too: each build card makes a verify card, plus a re-verify after every FAIL.",
+                     "Hire one tester for every 2-3 developers busy at once, and at least one tester whenever any verify card is planned.",
+                     "Never have more developers busy than the testers can verify",
+                     "The same rule holds for a reviewer, or any role on the hire list that checks and closes other members' cards.",
+                     "When the hire list sets a count or a ratio for a role, follow it instead",
+                     "\"count: 2\"", "\"1 per 3 Developer\"",
+                 })
+        {
+            Assert.Contains(needle, hiring);
+        }
+
+        var manager = Flat(SkillCatalog.BuiltIns.Single(s => s.Name == "manager").Body);
+        foreach (var needle in new[]
+                 {
+                     "Count testers for the verify cards: each build card makes one, plus a re-verify after a FAIL.",
+                     "One tester for every 2-3 developers busy at once, at least one whenever a verify card is planned",
+                     "On each wake and when planning, look at the queues: if a tester (or whichever role closes cards) has 2 or more cards queued while developers are idle",
+                     "a deliverable's waiting on a teammate passes about a third of its time",
+                     "hire another tester (within the hire list and the run slots)",
+                     "give an idle developer work that overlaps no one's files and needs no verify",
+                     "Never have a developer verify its own card.",
+                     "`status`, the Team page and your wake digest show a bottleneck line",
+                     "\"TesterWren has 4 cards queued; 5 developers idle: hire a tester?\"",
+                     "the deliverable's time split names who was waited on most",
+                 })
+        {
+            Assert.Contains(needle, manager);
+        }
     }
 }

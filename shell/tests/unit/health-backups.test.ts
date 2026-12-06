@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import BackupsSection from '../../src/renderer/src/components/BackupsSection.vue';
 import HealthPanel from '../../src/renderer/src/components/HealthPanel.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the test.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
@@ -26,12 +26,23 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 
 const check = (id: string, status: string, fixes: any[] = []) => ({ id, title: `Check ${id}`, status, detail: `detail ${id}`, fix: fixes[0] ?? null, fixes });
 
+/** Health opened with no kept result, then Run checks clicked once. */
+async function opened(api: YawbleApi) {
+  const call = api.call;
+  api.call = (async (method: string, params?: Record<string, unknown>) =>
+    method === 'ops.doctorLast' ? { checks: null, checkedAt: null } : call(method as any, params as any)) as YawbleApi['call'];
+  const w = mount(HealthPanel, { props: { api } });
+  await flushPromises();
+  await w.get('[data-test=health-run]').trigger('click');
+  await flushPromises();
+  return w;
+}
+
 describe('HealthPanel', () => {
   it('ShowsEachCheckWithItsStatus_AndRunAgainAsksTheDoctorAgain', async () => {
     let n = 0;
     const { api, calls } = fakeApi({ 'ops.doctor': () => ({ checks: n++ === 0 ? [check('db', 'ok'), check('disk', 'fail')] : [check('db', 'ok')] }) });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     const rows = w.findAll('[data-test=health-check]');
     expect(rows.map(r => r.attributes('data-status'))).toEqual(['ok', 'fail']);
     expect(rows[1].text()).toContain('detail disk');
@@ -44,8 +55,7 @@ describe('HealthPanel', () => {
 
   it('ShowsTheErrorWhenTheDoctorFails', async () => {
     const { api } = fakeApi({ 'ops.doctor': () => { throw new Error('core is down'); } });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     expect(w.find('[data-test=health-error]').text()).toContain('core is down');
     expect(w.find('[data-test=health-check]').exists()).toBe(false);
   });
@@ -53,8 +63,7 @@ describe('HealthPanel', () => {
   it('AFixThatOnlyOpensAScreenEmitsOpen_AndRunsNothing', async () => {
     const open = { id: 'open-connections', label: 'Open Connections', kind: 'open', confirm: false };
     const { api, calls } = fakeApi({ 'ops.doctor': () => ({ checks: [check('connections', 'warn', [open])] }) });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     expect(w.emitted('open')?.[0]).toEqual([open]);
     expect(calls.map(c => c.method)).toEqual(['ops.doctor']);
@@ -66,8 +75,7 @@ describe('HealthPanel', () => {
       'ops.doctor': () => ({ checks: [check('logs', 'warn', [run])] }),
       'ops.doctorFix': () => ({ done: true, needsConfirm: false, message: 'Logs rotated.' }),
     });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     await flushPromises();
     expect(calls.find(c => c.method === 'ops.doctorFix')?.params).toEqual({ fix: 'rotate-logs', confirm: undefined });
@@ -83,8 +91,7 @@ describe('HealthPanel', () => {
         ? { done: true, needsConfirm: false, message: 'removed 2 unused credential(s)' }
         : { done: false, needsConfirm: true, message: 'Remove 2 saved credential(s)?', targets: ['conn:old/token', 'conn:gone/key'] },
     });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     await flushPromises();
     // Asking only previews (no confirm): the doctor says what it would remove, and the panel shows exactly those keys.
@@ -119,8 +126,7 @@ describe('HealthPanel', () => {
         return { done: true, needsConfirm: false, message: 'removed 2 unused credential(s)' };
       },
     });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     await flushPromises();
     await w.find('[data-test=health-confirm-yes]').trigger('click');
@@ -143,8 +149,7 @@ describe('HealthPanel', () => {
       'ops.doctor': () => ({ checks: [check('creds', 'warn', [remove])] }),
       'ops.doctorFix': () => ({ done: true, needsConfirm: false, message: 'no unused credentials', targets: [] }),
     });
-    const w = mount(HealthPanel, { props: { api } });
-    await flushPromises();
+    const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=health-confirm]').exists()).toBe(false);

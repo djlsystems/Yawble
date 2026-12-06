@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { readOnly } from '../remoteAccess';
 import { scriptsSettingsApi, type ScriptsAppSettings } from '../scripts/scripts';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { scriptsTips } from '../settingsTips';
 
 // Settings > Scripts: what applies to every script. "Scripts may tell other teams" (on by default): off, a tell that
 // names another team is refused. "Script runs at once" (4 by default, 1 to 16): a run over the number waits its turn.
@@ -70,7 +72,7 @@ async function setRunLimit(e: Event) {
     <label v-if="settings" class="check">
       <input type="checkbox" :checked="settings.tellOtherTeams" :disabled="readOnly || saving" data-test="scripts-tell-other-teams" @change="setTellOtherTeams" />
       <span>
-        <b>Scripts may tell other teams</b>
+        <b>Scripts may tell other teams <InfoTip :text="scriptsTips.tellOtherTeams" label="Scripts may tell other teams" test="tip-scripts-tell-other-teams" /></b>
         <span class="muted">A script's tell gives work to an agent member of its own team, or of another team when the script names one.
           On: a tell to another team is sent. Off: a tell to another team is refused, and the script gets that reason.</span>
       </span>
@@ -79,7 +81,7 @@ async function setRunLimit(e: Event) {
       <input type="number" :min="RUN_LIMIT_MIN" :max="RUN_LIMIT_MAX" step="1" :value="settings.runLimit" :disabled="readOnly || saving"
              data-test="scripts-run-limit" @change="setRunLimit" />
       <span>
-        <b>Script runs at once</b>
+        <b>Script runs at once <InfoTip :text="scriptsTips.runLimit" label="Script runs at once" test="tip-scripts-run-limit" /></b>
         <span class="muted">How many script runs go at the same time, from {{ RUN_LIMIT_MIN }} to {{ RUN_LIMIT_MAX }}, apart from the agents' run limit.
           A run over the number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs going finish.</span>
       </span>

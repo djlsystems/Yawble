@@ -13,7 +13,8 @@ import ConciergeView from '../../src/renderer/src/components/ConciergeView.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import HealthPanel from '../../src/renderer/src/components/HealthPanel.vue';
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
-import type { BacklogItem, YawbleApi, TeamSummary } from '../../src/shared/api';
+import type { BacklogItem, TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 beforeEach(screensLoaded);
 
@@ -341,12 +342,12 @@ describe('a Save button in a dialog (Triggers)', () => {
     expect(w.get('[data-test=triggers-note]').text()).toContain('Saved nightly');
   });
 
-  it('a failed save restores the button and shows the error', async () => {
+  it('a failed save restores the button and shows the error in the trigger dialog, which stays open', async () => {
     const { f, w } = await editing();
     await w.get('[data-test=trigger-save]').trigger('click');
     await f.fail('triggers.save', 'cron is not valid');
     expect(busyOf(w, '[data-test=trigger-save]')).toEqual({ disabled: false, spinner: false, text: 'Save' });
-    expect(w.get('[data-test=triggers-error]').text()).toContain('cron is not valid');
+    expect(w.get('[data-test=trigger-form-error]').text()).toContain('cron is not valid');
   });
 });
 
@@ -413,25 +414,26 @@ describe('Integrations dialog: load', () => {
 describe('Health: actions', () => {
   const checks = [{ id: 'orphans', title: 'Leftover sandboxes', status: 'warn', detail: '2 left', fix: null, fixes: [{ id: 'clean', label: 'Clean up', kind: 'run', confirm: false }] }];
 
-  it('Run again shows "Checking…" while ops.doctor runs and restores after', async () => {
+  it('Run checks shows "Checking…" while ops.doctor runs and restores after; opening reads the kept result only', async () => {
     const f = fakeCore();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
     expect(notes(w)).toEqual(['Loading health checks…']);
-    await f.answer('ops.doctor', { checks });
+    expect(f.count('ops.doctor')).toBe(0);
+    await f.answer('ops.doctorLast', { checks, checkedAt: new Date().toISOString() });
     expect(notes(w)).toEqual([]);
     await w.get('[data-test=health-run]').trigger('click');
     expect(busyOf(w, '[data-test=health-run]')).toEqual({ disabled: true, spinner: true, text: 'Checking…' });
     expect(notes(w)).toEqual([]); // the checks stay while they are read again
     await f.answer('ops.doctor', { checks });
-    expect(busyOf(w, '[data-test=health-run]')).toEqual({ disabled: false, spinner: false, text: 'Run again' });
+    expect(busyOf(w, '[data-test=health-run]')).toEqual({ disabled: false, spinner: false, text: 'Run checks' });
   });
 
   it('a fix is held with "Fixing…" while ops.doctorFix runs; a failure restores it and shows the error', async () => {
     const f = fakeCore();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
-    await f.answer('ops.doctor', { checks });
+    await f.answer('ops.doctorLast', { checks, checkedAt: new Date().toISOString() });
     await w.get('[data-test=health-fix]').trigger('click');
     expect(busyOf(w, '[data-test=health-fix]')).toEqual({ disabled: true, spinner: true, text: 'Fixing…' });
     await w.get('[data-test=health-fix]').trigger('click');
@@ -522,21 +524,21 @@ describe('review fixes: per-subject results', () => {
     expect(w.emitted('changed')).toHaveLength(1);
   });
 
-  it('Health: a Fix finished while Run again runs still reloads the checks after it', async () => {
+  it('Health: a Fix finished while Run checks runs still reloads the checks after it', async () => {
     const checks = [{ id: 'orphans', title: 'Leftover sandboxes', status: 'warn', detail: '2 left', fix: null, fixes: [{ id: 'clean', label: 'Clean up', kind: 'run', confirm: false }] }];
     const f = fakeCore();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
-    await f.answer('ops.doctor', { checks });
-    await w.get('[data-test=health-run]').trigger('click'); // ops.doctor #2 in flight
+    await f.answer('ops.doctorLast', { checks, checkedAt: new Date().toISOString() });
+    await w.get('[data-test=health-run]').trigger('click'); // ops.doctor #1 in flight
     await w.get('[data-test=health-fix]').trigger('click');
-    await f.answer('ops.doctorFix', { done: true, needsConfirm: false, message: 'Cleaned.' }); // asks for a reload while #2 runs
-    expect(f.count('ops.doctor')).toBe(2);
+    await f.answer('ops.doctorFix', { done: true, needsConfirm: false, message: 'Cleaned.' }); // asks for a reload while #1 runs
+    expect(f.count('ops.doctor')).toBe(1);
     await f.answer('ops.doctor', { checks });
-    expect(f.count('ops.doctor')).toBe(3); // the queued reload
+    expect(f.count('ops.doctor')).toBe(2); // the queued reload
     await f.answer('ops.doctor', { checks: [] });
     expect(w.findAll('[data-test=health-check]')).toHaveLength(0);
-    expect(w.get('[data-test=health-run]').text()).toBe('Run again');
+    expect(w.get('[data-test=health-run]').text()).toBe('Run checks');
   });
 
   it('Health: Cancel stays usable while Yes runs; the answer then shows as a message', async () => {
@@ -544,7 +546,7 @@ describe('review fixes: per-subject results', () => {
     const f = fakeCore();
     const w = keep(mount(HealthPanel, { props: { api: f.api } }));
     await flushPromises();
-    await f.answer('ops.doctor', { checks });
+    await f.answer('ops.doctorLast', { checks, checkedAt: new Date().toISOString() });
     await w.get('[data-test=health-fix]').trigger('click');
     await f.answer('ops.doctorFix', { done: false, needsConfirm: true, message: 'Remove 1 key?', targets: ['old'] });
     await w.get('[data-test=health-confirm-yes]').trigger('click');

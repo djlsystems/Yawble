@@ -31,6 +31,11 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.teamTiles", async (p, ct) => TeamTiles(await bus.TeamTilesAsync(ct)));
         routes.Change("app.setTeamTiles", async (p, ct) =>
             TeamTiles(await bus.SetTeamTilesAsync(p.Flag("reset") ? null : new TeamTileSize(p.Int("w"), p.Int("h")), ct)));
+        // The Teams page's view, kept on this computer for the same reason: { view: 'tiles' | 'details' }, tiles when
+        // none is kept. { view } keeps one (exactly 'tiles' or 'details'; anything else is refused) and answers it.
+        routes.Read("app.teamsView", async (p, ct) => new JsonObject { ["view"] = await bus.TeamsViewAsync(ct) });
+        routes.Change("app.setTeamsView", async (p, ct) =>
+            new JsonObject { ["view"] = await bus.SetTeamsViewAsync(p.OneOf("view", BusStore.TeamsViews), ct) });
     }
 
     private static JsonObject TeamTiles(TeamTileSize? s) =>
@@ -58,11 +63,17 @@ internal sealed class OverviewRoutes(BusEngine bus)
         needsYou += toolAsks;
         var folderAsks = bus.FolderAsks?.PendingCount() ?? 0; // folders agents asked to read or write (folder.asks)
         needsYou += folderAsks;
+        var releaseChecks = bus.ReleaseChecklist?.OpenCount() ?? 0; // release setup checklists not all ok (teams.releaseChecklists)
+        needsYou += releaseChecks;
         // Connections a service refused (needs reconnect): only the count here; names and reasons come from
         // integrations.connectionAttention, which the Cloud Link refuses like every integrations.connection* method.
         var reconnect = bus.Integrations?.ConnectionsNeedingReconnect().Count ?? 0;
         needsYou += reconnect;
-        needsYou += bus.Repos?.SyncNotes().Count ?? 0; // a team branch that could not be brought up to its base
+        // A team whose sync needs the person: its branch could not be brought up to its base, a fetch-back failed, or a
+        // member's conflict was escalated. One item per team, in the bell too.
+        var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct) : [];
+        needsYou += syncNotes.Count;
+        foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -78,6 +89,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["networkAsks"] = networkAsks,
             ["toolAsks"] = toolAsks,
             ["folderAsks"] = folderAsks,
+            ["releaseChecks"] = releaseChecks,
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
             // The window's bell lists them and marks their teams.
             ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
@@ -92,11 +104,49 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
+            // The host tasks running (oldest first) and then queued (in queue order): { task, team, teamId, runId, startedAt,
+            // script, state, values, requestedBy, member, deliverable, waitsFor }. Restart, update and Quit would cut them
+            // off, so the window names them first. [] with no host tasks on this computer; null (the key still sent) when
+            // they could not be read.
+            ["hostTasks"] = HostTasksRunning(),
         };
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;
     }
+
+    /// <summary>
+    /// The host task runs running now, oldest first; empty with no host tasks on this computer. Null when the database
+    /// cannot be read: not knowing is not "none running", so a screen waiting for the tasks to end does not go ahead.
+    /// </summary>
+    private JsonArray? HostTasksRunning()
+    {
+        IReadOnlyList<Tasks.RunningTaskRun> running;
+        try { running = bus.Integrations?.HostTasks?.Service.Store.ActiveRuns() ?? []; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return null; }
+        return new JsonArray([.. running.Select(r => (JsonNode)new JsonObject
+        {
+            ["task"] = r.Task,
+            ["team"] = r.Team,
+            ["teamId"] = r.Team is null ? null : r.TeamId,
+            ["runId"] = r.RunId,
+            ["startedAt"] = Utc(r.StartedAt),
+            ["script"] = r.Script,
+            // running | queued; a queued run's startedAt is when it was queued and waitsFor the run ahead of it.
+            ["state"] = r.State,
+            ["values"] = Tasks.HostTaskRpc.ValuesNode(r.Values),
+            ["requestedBy"] = r.RequestedBy,
+            ["member"] = r.Member,
+            ["deliverable"] = r.Deliverable,
+            ["waitsFor"] = r.WaitsFor,
+        })]);
+    }
+
+    /// <summary>A stored time as ISO 8601 in UTC ("…Z"); as stored when it does not read as a time.</summary>
+    private static string Utc(string at) =>
+        DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)
+            ? when.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+            : at;
 
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
 
@@ -118,6 +168,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
             foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
             foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team);
+            foreach (var c in bus.ReleaseChecklist?.Entries() ?? []) Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team);
         }
         catch (Microsoft.Data.Sqlite.SqliteException) { /* the counts stand; the notification just names nothing */ }
     }

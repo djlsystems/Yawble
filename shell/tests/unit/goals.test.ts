@@ -2,7 +2,8 @@
 import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Goal, GoalsListAnswer, GoalTotals, YawbleApi } from '../../src/shared/api';
+import type { Goal, GoalsListAnswer, GoalTotals } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import GoalsView from '../../src/renderer/src/goals/GoalsView.vue';
 import GoalPicker from '../../src/renderer/src/goals/GoalPicker.vue';

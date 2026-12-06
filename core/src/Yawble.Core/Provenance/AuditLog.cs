@@ -50,6 +50,10 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         ["teams.deliverableExpiry"] = "days",
         // { teamId } reads "Allow localhost (macOS)", { teamId, on } sets it.
         ["teams.localhost"] = "on",
+        // { teamId } reads "Read the web", { teamId, on, confirm? } sets it.
+        ["teams.readWeb"] = "on",
+        // { teamId, name } shows what an entry's Always allow would cover, { teamId, name, on, key? } turns it on or off.
+        ["tasks.alwaysAllow"] = "on",
     };
 
     /// <summary>A call that only reads: not audited. A get-or-set call reads when it carries no value to set.</summary>
@@ -63,10 +67,22 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     /// </summary>
     private static readonly HashSet<string> ReadMethods = new(StringComparer.Ordinal)
     {
+        // Settings > Health's last run as kept (running the checks, ops.doctor, is a read too).
+        "ops.doctorLast",
         // The Monitor's wall and its code map, each polled about once a second.
         "monitor.snapshot", "monitor.codeEvents",
+        // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).
+        "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
+        // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).
+        "app.teamsView",
+        // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
+        "teams.releaseChecklists",
+        // The Team page's bottleneck banner, polled beside teams.agents.
+        "teams.bottleneck",
+        // Each going run's processes and memory, polled (stopping a run, runs.stop, is audited).
+        "runs.processes",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
@@ -74,6 +90,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // Integrations read-outs: recent calls and task runs, a pasted MCP config parsed, the configs found on this
         // computer, and a server's tools listed (a check that saves nothing).
         "integrations.calls", "integrations.taskRuns", "integrations.mcpParse", "integrations.mcpImportScan", "integrations.mcpCheck",
+        // A host run's live view, polled while it is open (stopping a run, tasks.stop, is audited).
+        "tasks.run",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
         "integrations.emailPolicy",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
@@ -111,10 +129,15 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "backlog.attachment",
         // A script's chat with its code concierge (a message to it, a stop, an undo and its agent are recorded).
         "scripts.codeChat",
+        // A script's Explain words as they are kept (asking for them to be written again, scripts.explainRefresh, is recorded).
+        "scripts.explain",
         // A script's breakpoints as the person clicks them, where a Debug run is paused, and what the person does in a
         // paused run (a step, an expression, a value opened): the Debug run's start and its stop are recorded.
         // The built-in certificate-check hosts (a fixed list, Settings > Network).
         "network.certCheckHosts",
+        // The Cloud Link's enrolled devices and the requests waiting, as Settings shows them (approving, denying,
+        // removing and the access and mode settings are recorded).
+        "link.devices",
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 

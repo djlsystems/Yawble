@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DeliverableItem } from '../../../shared/api';
+import type { DeliverableItem } from '../../../shared/coreTypes';
 import { highlight, openBacklogItem } from './page';
 
 /**

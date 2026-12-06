@@ -41,7 +41,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   saved with the list.
 - **Roles** (Settings > Teams > Roles) is the role catalog. A role has a name (one word, which is also the name word a
   member of it gets), a short job description (the member's standing instructions), a suggested agent and a suggested
-  model. It starts with Developer, Tester, Reviewer, Researcher, Architect and Writer. You add, edit and remove roles;
+  model. It starts with Developer, Tester, Reviewer, Researcher, Architect and Writer. You add, edit and remove roles:
+  **+ Add a role** and a role's **Edit** open the role in a dialog (**Add a role**, or **Edit role** and its name), whose
+  Save keeps it and closes the dialog, and a refused save keeps the dialog open with the reason;
   renaming one renames it in every hire list and on every member hired as it. Removing a role that a team's hire list
   (or the default hire list) uses is refused, and the message names those teams.
 - A team's **hire list** (Team settings > Hiring, and "Who the Manager may hire" on New team) says who its Manager may
@@ -53,8 +55,16 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - The Manager's `hiring` tool lists the rows (role, description, agent, model) and whether each agent can run on this
     computer now.
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
-  - There is no count per role: the Manager hires as many members of a role as it has independent cards for, within
-    the computer's run slots.
+  - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
+    - **Count** (1 to 20): hire this many of the role.
+    - **Ratio**: one of this role for every N (1 to 10) busy members of another role on the same list, for example one
+      Tester per 3 Developers.
+    - Count and ratio are exclusive, a ratio needs both its role and its number, and its role must be another row of the
+      list; anything else is refused when the list is saved, with the reason.
+    - The `hiring` tool shows the setting on the row as "count: 2" or "1 per 3 Developer", and nothing when unset.
+  - A row with no setting has no count: the Manager hires as many members of the role as it has independent cards
+    for, within the computer's run slots, and counts testers for the verify cards those make (one tester for every 2-3
+    developers busy at once, at least one whenever a verify card is planned; the same for a reviewer).
   - The member's tile shows its role, and the agent change log records the role with the hire.
 - On **New team**, each member row has a role picker beside its agent and model. Choosing a role fills in the role's
   agent and model, and both stay editable; a row with a role and no name is named for the role, and the member gets the
@@ -98,7 +108,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - A row of tabs, **Report | Activity | Terminal**, with the run's details beside them (how its last run ended, its
     queue position, policy problems).
   - One view, the chosen tab's. **Report**: what the member last said, formatted. **Activity**: the Monitor's lines
-    for that member (what it was told, its progress, runs and changed files, newest first). **Terminal**: its runs.
+    for that member (what it was told, its progress, runs and changed files, newest first); a line opens in a dialog
+    with its whole text, where **‹ Newer** and **Older ›** (or the left and right arrow keys) step through the member's
+    lines. **Terminal**: its runs.
   - The terminal in a pane is never interactive: it is just the screen, always formatted, with no bar of its own and
     no input; an interactive session shows there read-only. **Open interactive CLI** opens the agent's own terminal
     window, where the session starts and takes input. The remote view has no Open interactive CLI.
@@ -109,8 +121,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     The gaps right of and below the tiles are width and height handles (drag, or the arrow keys on a focused handle;
     double-click for the default) that resize every tile at once. The size is the team page's own, kept by this
     computer or browser (each remote viewer keeps theirs). The pane fills its tile and its view scrolls inside it.
-  - The last tile is **New member**: its **+** opens a small form in the tile: **Job and first name**, the **CLI**, and
-    **Add** (or **Cancel**, or Escape). Add is offered once a name is typed; a refused add keeps the form and shows why.
+  - The last tile is **New member**: its **+** opens the **New member** dialog: **Job and first name**, the **CLI**, and
+    **Add** (or **Cancel**, Escape or the dialog's close). Add is offered once a name is typed; a refused add keeps the
+    dialog open and shows why in it.
     The remote view has the same grid; a read-only (Visitor) viewer cannot add.
   - On a phone the tiles are one per row, full width, each as tall as its content, with no handles, New member last;
     a pane is stacked the same way, the view at its own height. The Terminal tab opens the terminal full
@@ -119,6 +132,15 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - Members ask you through the team page. **Approve** answers once; **Always approve for this team…** remembers it.
 - One global run limit (default 4) covers every team. Runs and interactive sessions wait in one first-come,
   first-served queue.
+- **Bottleneck line.** When the members who close cards (job word Tester or Reviewer) fall behind, one line says so:
+  "TesterWren has 4 cards queued; 5 developers idle: hire a tester?" ("1 developer idle" for one; "hire a reviewer?"
+  when the member is a Reviewer).
+  - It shows when a tester or reviewer has 2 or more instructions queued, at least one developer is idle, and no other
+    tester or reviewer is idle (two testers sharing the queue with one idle: no line). A team with no tester or reviewer
+    never gets it. It names the one with the most queued (a tie: by name).
+  - It is in the Manager's `status` (beside the run-slot line), as a banner on the team page, and in the Manager's
+    wake, only when present. The Manager then hires another tester (within the hire list and the run slots) or gives
+    an idle developer work that needs no verify; a developer never verifies its own card.
 - After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 3 times per
   deliverable.
 - When a run ends with its deliverable still open and nothing else working on it, the Manager gets one reminder.
@@ -156,6 +178,17 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
+  - **Lesson topics.** A lesson only some work needs (one tool, one part of the repository, releases) goes to a topic
+    instead of being dropped: a team skill named `lessons-<topic>` (1 to 30 lower-case letters, digits and hyphens,
+    such as `lessons-git`), written with the Manager-only tool **team_lessons_topic_write** (the whole new text, and a
+    one-line "about" for a new topic). A topic is not in the prompt: every run of the team sees it in its list of
+    skills ("Team lessons: <about>. Load it when your work touches this.") and loads it when its work touches it. A
+    team keeps at most 8 topics of at most 6,000 characters each; an empty text removes a topic. Writes are refused
+    when the topic changed since that run read it, and every write is a version, as for team_retros.
+  - **Lessons review.** At most once a week, after the Manager writes lessons, it gets a review item: check every
+    lesson (team_retros and its topics) against the repository as it is now, drop what is no longer true, merge, and
+    move lessons to topics, changing nothing but the lessons. A team that keeps no lessons is never asked. The review
+    is its own deliverable with the lowest priority, and its completion gets no retrospective.
   - Live at once, no approval: every run of that team, the Manager's and the members', gets the text in its prompt under
     "Lessons from this team's earlier work". No other team's runs get it; the Concierge reads it when it looks, and keeps its own (below).
   - **Settings > Skills**: team_retros is an ordinary team skill there: read it, edit it (your edit is kept by the next
@@ -188,9 +221,33 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 ## Agent CLIs
 
-- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Codex (OpenAI)**, **GitHub Copilot**,
-  **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and an agent can be
-  changed later (Member settings, or the Concierge when asked).
+- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Grok (unified)**, **Codex (OpenAI)**,
+  **GitHub Copilot**, **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and
+  an agent can be changed later (Member settings, or the Concierge when asked).
+- **The two Grok agents.** xAI's `grok` command is one of two CLIs, and each has its own agent:
+  - **Grok (xAI)** (its card in Settings > Agents is **Grok Build (xAI)**) runs the Grok CLI 1.0.x
+    (`grok 1.0.100 (…) [stable]`). **Grok (unified)** runs the unified Grok CLI 2.x
+    (`grok 2.0.9 (…, public 1.0.100) [unified]`), which xAI installs as `agent-host` and also as `~/.grok/bin/grok`.
+  - Both agents run the same program (`~\.grok\bin\grok.exe` on Windows), so only the agent that matches the installed
+    CLI can run. The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI
+    is installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
+    says which agent to choose.
+  - Both use Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
+    of the model list and refuses a request for one.
+  - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: you sign in with `grok login` in your own
+    terminal, the gateway adds the session to each model request, and the app has your own grok renew it before it
+    expires. The runs never see it.
+  - A Cursor sign-in is not used. On a Cursor sign-in grok 2.x sends its model turns to Cursor whatever Yawble points
+    it at, so a Grok (unified) run is never a Cursor login: it gets the same sign-in command and gateway addresses as a
+    Grok run, and each Grok model's own address is the gateway too. Cursor's hosts are never reachable from a run.
+  - Grok (unified) runs have cloud agents, the Cursor relay sign-in, the sign-in chooser and experiments turned off, and
+    are offered `grok-4.7` (the default), `grok-4.6` and `grok-4.5`; a custom Grok model name you type gets its own
+    gateway address too. A run with no model of its own records `grok-4.7` as its model. A custom Grok (unified) agent
+    cannot add flags that change permissions, folders, sessions, the prompt or the model (`--yolo`,
+    `--permission-mode`, `--allow`, `--deny`, `--sandbox`, `--tools`, `--disallowed-tools`, `--leader`, `--no-leader`,
+    `--add-dir`, `--cwd`, `-w`/`--worktree`, `--fork-session`, `--prompt-json`, `--prompt-file` and the ones the Grok
+    agent locks), nor name grok's own commands (`cloud`, `worker`, `agent`, `login`, `logout`, `update`, `team`,
+    `automations`, `persist`, `env`); each refusal says why. A run exits when it is done and leaves no grok process behind.
 - Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
   every launch and runs it by absolute path.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
@@ -201,12 +258,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - A member's **Credential** setting picks the sign-in its runs use:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
   - Grok: the app's switch, your Grok login, or an xAI API key.
-  - The other CLIs: their own sign-in on this computer.
+  - The other CLIs (Grok (unified) among them): their own sign-in on this computer.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
 - Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
   for each run kind:
-  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+  - **sign-in held by Yawble**: Claude Code, both Grok agents, GitHub Copilot, and Codex (headless runs and terminal sessions). The
     run has only its run token; the gateway adds your sign-in to each model request.
   - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
     which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
@@ -222,7 +279,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   Settings > Agents shows Claude Code as signed in when that item exists.
 - **Settings > Agents** lists detected CLIs (**Detect again**), each with whether you are signed in to it on this
   computer (or how to sign in), and custom agents. A custom agent copies a built-in
-  with its own name, default model and command-line arguments.
+  with its own name, default model and command-line arguments. The list is sorted A to Z by each agent's name, whatever
+  its letter case.
 - **Models.** The model pickers list, in this order and each model once, with where each one comes from:
   - **the CLI**: the CLI's own list, where it gives one without a prompt or a sign-in. Grok: what the app's last
     `grok models` printed (the run that keeps your Grok sign-in fresh; it is never run just for the list) and the
@@ -240,6 +298,17 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   ("Your Codex settings (gpt-6.1-sol)"), passed on the command line, since a member's own CLI folder has no such
   setting. With none there either, the CLI picks its own default. The agent change log notes when the model in effect
   comes from your settings.
+- A model the agent no longer offers (a retired name such as `grok-4-fast`, in any letter case, or, where the CLI
+  gives its own list, a name that list no longer holds) shows as "<name> (no longer offered)" in Member settings and
+  Settings > Agents and cannot be picked again. A run whose member or agent names one uses the next model in the order
+  above, normally the agent's default, and says so ("The model grok-4-fast is no longer offered by Grok; this run uses
+  the agent's default (grok-4.7)."). **Refresh list** judges the stored name again.
+- Claude Code and Antigravity runs stream their steps (`--output-format stream-json`): the text as it is written and
+  each tool step once it is done, so the Monitor and the member's terminal follow the run as it goes.
+- A team run whose agent never listed or called Yawble's tools fails, on every CLI, whatever the agent said: it could
+  not report, hand back or ask. The run's reason says the agent did not load Yawble's tools (its MCP server was not
+  started or was blocked). A GitHub Copilot run first checks its held sign-in with GitHub; an expired sign-in fails
+  the run before it starts.
 - **Terminal** opens an agent's own interface in the window. **Test** runs it with a diagnostic prompt that checks
   its version, folders and access.
 
@@ -250,6 +319,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   to model requests outside the sandbox. The sandbox holds no model credential, except in an Antigravity run, which
   gets a copy of your sign-in to that CLI.
 - The run gets a random run token. It works only for that run and stops when the run ends.
+- A prompt too long for a command line (past about 30,500 characters quoted) is written to `.yawble/prompt.md` in the
+  member's home, and the agent is told to read that whole file first and follow it as its prompt. The member's next
+  long prompt replaces the file. A prompt that cannot be written there fails the run, saying why.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
   is logged.
 - **Network requests**: when a run is refused a host name that is not on its allowlist, the person is asked in
@@ -407,7 +479,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
-  Network (allowed hosts, package restore for .NET, npm and Python) and Desktop.
+  Network (allowed hosts, package restore for .NET, npm and Python) and Desktop. Its **Save global policy** bar
+  shows at the end of the page, after the last card, only while there are unsaved changes (or a save's error), so it
+  never covers a field.
 - A member's **Override** can only tighten the global policy. Widening one agent goes through **Loosen…**: you
   preview the exact list and confirm it.
 - A team's **network allow list** holds the hosts allowed for the whole team, each with who added it and when. Each
@@ -489,6 +563,13 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the card shows its last report again.
 - Floor rules nobody can loosen:
   - model vendors' API and sign-in hosts are never allowed hosts;
+  - Cursor's API and sign-in hosts (`cursor.sh`, `cursorapi.com` and every host under them) are never reachable from
+    a run, with or without a run token, whatever any list says. Cursor's website (`cursor.com`) is an ordinary host;
+  - a host name is plain ASCII letters, digits, `-` and `.`, and a port is 1 to 5 ASCII digits from 1 to 65535. The
+    gateway refuses a request whose host or port is anything else before it looks the name up;
+  - a stored host list (global, a member's override or loosen block) that holds a host the floor refuses still
+    launches: that host is skipped, with a note in the run's effective policy. Saving a list with such a host is
+    refused;
   - no IP addresses or wildcards;
   - no grant may reach the app's data folder;
   - timeouts at most 24 hours.
@@ -505,6 +586,63 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - A member refused 3 times in one run for its rate gets one line in Logs > Audit (`bus.rateLimit`).
   - Agents write the team's documents as files, so a write there is not refused. A documents folder over 10,000
     files, 2 GB, or with a file over 25 MB gets one line in Logs > Audit (`bus.documentsLimit`).
+
+### Read the web
+
+**Read the web** is a per-team setting on the team's **Network** tab, off by default. With it on, the team's runs read
+public https sites that are not on their allowlist, without a network request for each one.
+
+- **What it allows.** A run's https connection to a host off its allowlist is read by the run's gateway instead of
+  refused. Inside it:
+  - only `GET` and `HEAD` pass, exactly as written, with no body and no method-override header (`X-HTTP-Method-Override`,
+    `X-HTTP-Method`, `X-Method-Override`);
+  - an address may be at most 2048 bytes, and the `Host` must be the host the connection was opened for;
+  - a response may be at most 20 MB, and a run may read at most 200 MB in all;
+  - the gateway follows no redirect itself: the agent's next request is a new connection, checked again;
+  - a site whose certificate this computer's trusted roots do not accept is refused.
+  Any other method, or a request that breaks one of these rules, is refused (403), and the person gets one network
+  request per host and run in **Needs you**, as for any refused host.
+- **Private addresses.** The gateway looks the name up once and checks every address: loopback, private, link-local
+  (169.254.169.254), CGNAT, ULA, multicast, reserved, and the IPv4-mapped and translated forms of those are refused.
+  It connects only to the addresses it checked.
+- **What it logs.** Each request is a row in the gateway log (Logs > Network, kind `read-web`, or `read-web-denied`
+  for a refused one): the run, the member, the method, the full address with secret-looking query values masked, the
+  status and the bytes passed back.
+- **A GET can carry data out in its address.** Its path and query reach the site, and any site can be read. When the
+  team works in a repository of yours (its main one is not the app's own empty one, or it has an added one), has
+  environment variables, or a Connection reaches its work (through an API, MCP server, mailbox or host task offered to
+  the team), turning it on shows a warning that names them. The person must tick "I understand a GET can carry this
+  team's data out in its address" before **Turn on** works. The core refuses an unconfirmed turn-on for such a team
+  too (`confirm_needed`). A team with none of these turns it on after the same list of what it allows. Turning it off
+  takes effect at once, with no confirmation.
+- **Sites this team read.** The **Network** tab lists each host the team's runs read through it, with the number of
+  requests and the bytes.
+- **Passthrough hosts.** A client that pins its certificates cannot read through the app's certificate. A host the
+  person lists under **Passthrough hosts** is a plain tunnel for that team instead: not read, not held to GET and HEAD,
+  and not logged per request. **+ Add a passthrough host** opens the **Add a passthrough host** dialog for the host
+  name; a host the core refuses keeps the dialog open with the reason. A host is added only by the person, never by an agent. It is read like a network
+  request's host: case and a trailing dot are normalised, and a URL is read as its host. A port, a path or a trailing
+  slash without a scheme, an IP address, an empty text, more than one host, or a private, vendor or app host is
+  refused, and nothing changes.
+- **The certificate.** The gateway answers these connections with a certificate for the host, signed by this
+  computer's Read the web CA. The CA is made on first use and kept in the credential store. Its key never enters a
+  run. Only the runs of a team with Read the web on trust it, through files and variables the app gives each run:
+  `.yawble/read-web-ca.pem` and `.yawble/read-web-bundle.pem` (the system's roots and the CA) in the member's home,
+  `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` (the bundle), `NODE_EXTRA_CA_CERTS` (the CA), and
+  git's `http.sslCAInfo` (with `http.schannelUseSSLCAInfo` on Windows). So curl, git, Node.js and npm, and
+  Python and other OpenSSL programs (also .NET on Linux) read these sites. No certificate store of this computer is
+  changed. Programs that use only the system's certificate store, .NET and PowerShell on Windows, and .NET on macOS,
+  are not given the CA, so they cannot read these sites (their connection fails; it is not read).
+- **Who may change it.** Turning it on or off, and adding or removing a passthrough host, are in the audit log with
+  who did it and from where (the window or a Cloud Link viewer). They are full-access changes: a Cloud Link Visitor
+  sees the setting and the lists and cannot change them, and the core refuses a Visitor's change.
+- **The Monitor.** The Monitor's activity list shows each run's requests to one host as one line ("docs.example.com:
+  12 reads, 1.5 MB", with how many were refused). The line's counts grow while the run reads; it is never one line
+  per request.
+- The RPCs: `teams.readWeb` (`{ teamId }` reads; `{ teamId, on, confirm? }` sets; `on` and `confirm` must be true
+  or false), `teams.addReadWebPassthrough` and `teams.removeReadWebPassthrough` (`{ teamId, host }`),
+  `teams.readWebSites` (`{ teamId }`) and `monitor.readWeb` (`{ sinceMinutes?, limit? }`, grouped per run and host,
+  at most four hours back).
 
 ## Concierge
 
@@ -611,6 +749,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     not in Done (and the Manager's own runs), in the order Agent working, Waiting on you, Stalled, Waiting for a slot,
     Waiting on a teammate, Blocked, Scheduled, Not started, Idle, Was done. Its categories add up to its wall-clock
     time.
+  - A deliverable's time split, and the Manager's digest of it, also name who was waited on most: the member whose run
+    or hand-back the Waiting on a teammate time waited on longest, with that time, for example "Most waited on:
+    TesterWren (2 h 10 m)". The line is absent when nothing waited on a teammate.
   - A card's or a deliverable's timeline (timeline.get) gives one row of category bands per card, the deliverable's summary
     row, and markers for planned, started, reopen, hand-back, question asked and answered, a run ended by the idle
     watchdog, and expired. A Visitor can read it.
@@ -644,6 +785,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
+  - **+ Add item** opens the **New backlog item** dialog: a title, the spec in Markdown and its attachments (attach,
+    drop or paste them on the dialog). **Upload document** opens the same dialog filled from a Markdown or text file
+    (its first `#` heading is the title). Cancel, Escape or the close button closes it without adding; if the add
+    fails, the dialog stays open with the error. What you typed is kept while you visit other pages.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
@@ -664,13 +809,24 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
   - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
-    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Three lines: **Deliverables**
-    per period (left axis; the tooltip splits them into completed, open and closed), **Agent work hours** and **Script
-    run time** (a shared right axis, in hours). The lines differ by dash and marker as well as colour; each legend item
-    hides or shows its line; **Show as table** lists the values; the arrow keys step through the periods. A range
+    `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Four lines: **Deliverables**
+    per period (left axis; the tooltip splits them into completed, open and closed), and on a shared right axis in
+    hours **Agent hours (all agents added up)**, **Busy hours** and **Script run time**. The chart has three measures of
+    agent work:
+    - **Agent hours** add up every agent's run time: two agents working the same hour count 2 hours.
+    - **Busy hours** are clock time with at least one agent running: those two agents count 1 hour.
+    - **Agent counts**: the tooltip says how many agents ran in the period, the most at once and the average while
+      busy (agent hours over busy hours), for example "Agents: 8, up to 7 at once, 2.6 on average while busy", or "no
+      agent ran".
+
+    A core older than busy hours gives neither the busy hours nor the counts: the Busy line has no points, the tooltip
+    has no agent line and the table shows "—", never 0. The lines differ by dash and marker as well as colour; each
+    legend item hides or shows its line; **Show as table** lists the values (Agent hours, Busy hours, Agents and Peak
+    among them); the arrow keys step through the periods. A range
     (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
     days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
-    the page). Periods are in this computer's time zone. A core without the method shows no chart. The same chart is
+    the page). Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
+    table show local dates, never an ISO or UTC time. A core without the method shows no chart. The same chart is
     the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
     Idle (its tooltip counts down to its expiry), Stopped, Completed, Closed, Expired; a deliverable someone is working
@@ -708,20 +864,29 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Each bucket starts at local midnight in that zone (a week on Monday, a quarter on 1 January, April, July or
     October) and is given as a UTC instant, so computers asked with the same zone return the same starts and the cloud
     adds them up per start. A DST day is 23 or 25 hours. Periods with nothing in them are there, as zeros.
-  - Per bucket: **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or ended
-    in; in the bucket it ended in by how it ended (closed also counts expired), before that as open. **agentMs**: its
-    agents' runs (a run across a boundary is split, one still running counts up to now; a script's member and
-    interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split and up to now; a run a
-    tell started counts with the deliverable it ran in (when the filter keeps it), any other with its team (when the
-    filter's team, or all teams, includes it).
+  - Each bucket is `{ start, deliverables, agentMs, scriptMs, busyMs, agents, peakAgents }`. **start**: the UTC
+    instant above. **deliverables** `{ open, completed, closed }`: each deliverable in every bucket it was open in or
+    ended in; in the bucket it ended in by how it ended (closed also counts expired), before that as open.
+    **agentMs**: its agents' runs added up (a run across a boundary is split, one still running counts up to now; a
+    script's member and interactive sessions are not agent time). **scriptMs**: script runs but Test runs, also split
+    and up to now; a run a tell started counts with the deliverable it ran in (when the filter keeps it), any other
+    with its team (when the filter's team, or all teams, includes it). The last three come from the same agent runs as
+    agentMs, each clipped to the local bucket: **busyMs** is the clock time at least one of them was going (their
+    union: two runs over the same hour count 1 hour), at most the bucket's real length (23 or 25 hours on a DST day)
+    and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
+    moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
-  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (off until you turn it on). It is a read
+  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
     group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
     viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
   - You can browse, read, edit, upload (up to 25 MB), rename and delete there.
+  - **New file** and **New folder** open a dialog ("New file" / "New folder") with one name field, which has the
+    focus, and Cancel and Create. Cancel, Escape or the close button make nothing; a name that cannot be made keeps
+    the dialog open with the reason in it. A new file with no extension gets `.md` and opens for editing. **Rename**
+    stays a box above the list, filled with the entry's name.
   - An open file has one menu button (☰) in its preview: **Edit**, **View source** (HTML), **Open with default
     program** and **Move to Backlog**.
   - An **HTML** document is shown formatted. It runs no script and loads nothing from the network, so a page that
@@ -1038,7 +1203,18 @@ branch, the time limit, and any secret by its Connection's name. You answer **Al
 team** or **Don't allow**. Always allow remembers the exact command and the contents of the files it names, and asks
 again, saying what changed, when either changes. A script in a team repository runs only from its base branch with a
 clean checkout; a file that differs from its commit only in its line endings (as git writes text files on Windows)
-does not count as changed. When the Concierge asked, the result is posted in that chat and the Concierge then says
+does not count as changed. One program runs at a time per entry and per checkout: one you allow (or run with **Run
+now**, or that is always allowed) while another uses the same checkout waits its turn, saying "Allowed: waits for run
+36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
+meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
+for it; if the app restarts first, a waiting run does not run and whoever asked is told. A program can take checked
+parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's
+name) is filled in for each run with a value that must pass its check before anything is asked or run. A commit must
+be a commit of that repository (a sha, the team's branch, a member's branch or a tag) and is passed as its full sha; a
+number must be within its range; a choice must be one of its listed texts. There is no free text. Always allow covers
+every value that passes; changing the command, a parameter or a file it runs asks you again. The request shows the
+command with its values filled in, and each run records the values it ran with. When the Concierge asked, the
+result is posted in that chat and the Concierge then says
 what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
 after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
@@ -1050,7 +1226,17 @@ Typing yes in the chat still works. When a program fails and its output does not
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
 holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
-**Revoke** and **Advanced** on each entry and **Add a program yourself**. A program can take a secret from a
+**Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
+a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; while
+Save runs, the dialog stays open, and if Save fails, it shows the error. **Browse…** next to **Program** picks the
+program with the computer's file picker (in a remote view you type its path). **Repository** offers **No repository**,
+the default for a program that is not a script of a repository (such as `az`, `npm test` or a program's full path);
+a script such as `scripts/deploy.ps1` gets the team's first repository until you choose. With No repository,
+**Folder** is one of the team's folders, typed or picked with **Browse…**, or empty for the team's documents folder.
+The fields have plain labels (**Name**, **Folder inside it**, **Arguments**, **Time limit (seconds)**, **Secret from
+a Connection**, **Check afterwards (optional)**, **Ask me again if these files change (optional)**), and each has an
+(i) that opens a short explanation with an example; a second click, Escape or a click elsewhere closes it, and Escape
+closes only the explanation, not the dialog. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
 
@@ -1058,6 +1244,9 @@ Connection (such as `GH_TOKEN` for a release script); the value is hidden in the
 
 - **⏰ Triggers** on a team's page sends an instruction to a chosen agent as a new piece of work when the trigger
   fires.
+- In the Triggers dialog, **+ New trigger** and a trigger's **Edit** open the trigger in a dialog over the list (**New
+  trigger**, or **Edit trigger** and its name); Save keeps it and closes that dialog, a refused save keeps it open with
+  the reason. **+ New watch** under **Watches** opens the **New watch** dialog the same way.
 - Kinds:
   - **Every**: an interval of at least 10 seconds.
   - **Cron**: 5 or 6 fields, with a timezone.
@@ -1106,8 +1295,12 @@ when none is found, or with the version it found when that is older. Where the a
     chat. There is one of each, whichever teams use it. Every team that uses a script runs the same saved version:
     the last one saved.
   - **A team's use of it** is the team's own: the script's member on that team, the setting values, the timeout
-    and the most tells per run, the triggers, the saved values, the script's data folder and the list of runs. Two
-    teams' runs of one script never see each other's values, folders or runs.
+    and the most tells per run, the triggers, the saved values, the script's data folder, the list of runs and the
+    reports. Two teams' runs of one script never see each other's values, folders or runs.
+  - **The script's member pane** on the team's page shows how the last run went and, under it, the newest five lines
+    the runs reported (`report()`), newest first, each with its time; a Test run's line says so. A run that reports
+    nothing leaves those lines as they are, so a script that checks every few minutes shows what it last did, not
+    each check. The team keeps its newest 50 reports. A Cloud Link viewer sees the same pane.
   - **A run is always one team's.** It runs in that team's sandbox with that team's folders, network list,
     integrations and environment. Two teams can run the same script at the same time.
   - **Unassigned** is a script no team uses yet. You can edit, check and save it. It cannot run until it is enabled
@@ -1126,12 +1319,15 @@ when none is found, or with the version it found when that is older. Where the a
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
   run went.
-  - **New script** asks for the team, a name and what to start from: **Describe it**, a blank script, or a starter
+  - **New script** and **Import…** each open a dialog. Cancel, Escape or the close button closes it without making
+    anything; if making the script fails, the dialog stays open with the error.
+  - **New script** asks for a name, what it does, the team and what to start from: **Describe it**, a blank script, or a starter
     (watch a folder, poll a page, ask an agent about each new item, a daily report). The team list has
     **Unassigned**: with a team the script is made and enabled on it in one step; with Unassigned no team uses it
     yet. A starter declares the settings it reads; set them in the script's Settings. With **Describe it** you type
     what the script should do: the script opens in the designer and its Concierge writes it from your description.
-  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned. It
+  - **Import…** makes a new script from an exported script file, enabled on the team you pick or Unassigned; picking
+    the file imports it. It
     arrives as working files, not saved: nothing runs it until you read it and press Save, and Save checks it like
     any other script.
 - **A script's tile** on a team's page shows that team's last run of it, names the other teams that use it, and
@@ -1158,8 +1354,11 @@ when none is found, or with the version it found when that is older. Where the a
   - **Files** are a tree with folders. The buttons above it make a new file or a new folder and upload text files
     (up to 1 MB each, at most 500 files); each row has Rename and Delete. A run and the code concierge are given every
     file and folder, however many folders the script has; a script's folder that holds more than 20,000 files and
-    folders together is not listed, run or copied, and the error says so. A new file's path starts in the folder of the open file,
-    and an upload goes there. Renaming to a path in another folder moves the file.
+    folders together is not listed, run or copied, and the error says so. **New file** and **New folder** open a dialog
+    ("New file" / "New folder") with one path field, which has the focus, and Cancel and Add file / Add folder; Cancel,
+    Escape or the close button make nothing, and a path that cannot be made (one already there, say) keeps the dialog
+    open with the reason in it. A new file's path starts in the folder of the open file, and an upload goes there.
+    Rename edits the row's path in place; renaming to a path in another folder moves the file.
   - **The editor** colours JavaScript and JSON, numbers the lines and finds text with Ctrl+F (Cmd+F on a Mac). What
     you type is written to the script's working files as you go. **Tab** indents the line or the selected lines and
     **Shift+Tab** outdents them; to leave the editor with the keyboard, press **Esc** and then Tab.
@@ -1305,6 +1504,7 @@ when none is found, or with the version it found when that is older. Where the a
   | `saved.get(name, fallback)`, `await saved.set(name, value)` | Values kept between that team's runs; a set is stored at once |
   | `log(...)` | A line in the run's output |
   | `await output(value)` | The run's result |
+  | `await report(text)` | One line on what the run did, shown with its time on the script's member pane of the team; a run that reports nothing leaves the pane as it is |
   | `await tell(member, text, { wait, reply, attach, timeoutSec })` | Tells an agent of the team; with `wait` or `reply` it returns the agent's closing summary |
   | `await tell({ team }, text)` | Tells another team's Manager, where Settings allows telling other teams |
   | `await integration(name).call(operation, args)` | Calls an operation of one of the team's web APIs, under the team's rule for it, or of a mailbox turned on for the team |
@@ -1453,6 +1653,17 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - A line at the top of the window then offers **Restart to update**: the app quits, the installer runs silently over
   the installed app (your data stays), and the app starts again. While agents are working it asks first. **Later**
   hides the line until a newer version.
+- While a task runs on this computer itself (a team's host task, such as a release build), **Restart to update** names
+  it and its team, and the script that started it ("release-mac (Deploy) is running on this computer; restarting now
+  stops it."), and offers **Wait, then restart**, **Restart now** and **Cancel**. **Wait, then restart** shows
+  "Restarts when release-mac ends" with **Cancel waiting**; the app restarts to update by itself once no host task
+  runs. The app itself holds the wait, not the window: closing the window keeps it (the app stays open until then).
+  If the update then fails, the line at the top shows why, and a notification says so.
+- **Quit** (the tray's Quit, the menu's Quit, Cmd+Q on macOS, or closing the window when Yawble does not keep
+  running in the background) asks first while agents or scripts work or a host task runs, and names them. With a host
+  task it offers **Wait, then quit**, **Quit now** and **Keep running**: **Wait, then quit** quits by itself once no
+  host task runs, and a notification says it is waiting. Quit from the tray again to quit now or keep it running.
+  An older core that does not list host tasks gets the question as before.
 - With automatic checks off, a newer release is offered with **Download** instead.
 - A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own
@@ -1501,8 +1712,14 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - Old log entries are deleted daily, by each log's retention (see [Logs](#logs)).
   The disk space they took is given back at a later start of the app, when more than a fifth of a database file over
   50 MB is free. A backup is made first when none is recent.
-- **Settings > Health** runs the doctor. Its checks are Database, Disk space, Sandbox, Git, Agent CLIs, Cloud Link,
-  Connections, Teams and Logs.
+- **Settings > Health** shows the doctor's checks: Database, Disk space, Sandbox, Git, Agent CLIs, Cloud Link,
+  Connections, Teams and Logs. Opening it runs nothing: it shows the last result and when it was checked ("Checked
+  14:02, 3 hours ago", local time). **Run checks** runs them again. The last result is any finished run's, the app's own
+  ones at start-up and every 15 minutes included. The core keeps it in memory only, so a restart forgets it until the
+  next run.
+- Each warning says what is wrong and where to fix it. Teams: "N open deliverables nobody is working", with a link
+  that opens that team's deliverables. Logs: how much space the logs take over the limit, with a link to the Logs
+  page's **Retention**.
 - Fixes it offers: open a Connection to reconnect it, remove unused credentials, sync a team that is behind, archive
   a team that is quiet, install or update Git (Windows). Fixes that change something ask first.
 - A banner at start-up says when this computer is not ready to run agents, and how to fix it.

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { teamState, teamStateLabel } from '../teamState';
+import { hostBusy, hostCountChips, hostCounts } from '../hostRuns';
 import wordmark from '../assets/yawble-logo-light.png';
 import wordmarkDark from '../assets/yawble-logo-dark.png';
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, ref } from 'vue';
-import { runningWords, type ConversationSummary, type RunSlots, type TeamSummary } from '../../../shared/api';
+import { runningWords } from '../../../shared/uiText';
+import type { ConversationSummary, RunSlots, TeamSummary } from '../../../shared/coreTypes';
 import Icon from './Icon.vue';
 import AlertMark from './AlertMark.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -51,6 +53,8 @@ const props = defineProps<{
 /** Any team with work running now: the Teams and Deliverables badges turn green and pulse until every team is idle. */
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
 const anyRunning = computed(() => runningTeams.value > 0);
+/** A team row's dot: its state, and its host runs when any go ("Running · 1 host run"). */
+const dotTitle = (t: TeamSummary) => [teamStateLabel[teamState(t)], ...hostCountChips(t).map((c) => c.text)].join(' · ');
 const emit = defineEmits<{
   newChat: []; openConversation: [id: string]; openTeam: [id: number]; go: [view: View]; logs: [];
   teamDocuments: []; teamDeliverables: [];
@@ -134,12 +138,14 @@ function finishRename(id: string) {
       <h3>Teams</h3>
       <LoadingNote v-if="loading?.teams" class="side-note" text="Loading teams…" />
       <button v-for="t in teams" :key="t.id" class="item small" :class="{ on: view === 'teams' && teamId === t.id }" data-test="team-item" @click="emit('openTeam', t.id)">
-        <span class="dot" :class="{ busy: t.running > 0 }" :data-state="teamState(t)" :title="teamStateLabel[teamState(t)]" />
+        <!-- Busy while an agent runs or only a host run goes (or waits) for it. -->
+        <span class="dot" :class="{ busy: t.running > 0 || hostBusy(t) }" :data-state="teamState(t)" :title="dotTitle(t)" data-test="team-dot" />
         <span class="label">{{ t.name }}</span>
         <AlertMark :count="teamAlerts?.[t.id] ?? 0" :size="12" />
-        <span v-if="t.running || t.queued" class="team-pills" data-test="team-counts">
+        <span v-if="t.running || t.queued || hostBusy(t)" class="team-pills" data-test="team-counts">
           <span v-if="t.running" class="tpill running" data-test="team-running" :title="`${t.running} running`">{{ t.running }}</span>
           <span v-if="t.queued" class="tpill queued" data-test="team-queued" :title="`${t.queued} queued`">{{ t.queued }}</span>
+          <span v-if="hostBusy(t)" class="tpill host" data-test="team-host" :title="hostCountChips(t).map((c) => c.text).join(', ')">{{ hostCounts(t).running + hostCounts(t).queued }}</span>
         </span>
       </button>
       <button class="item small muted" v-change data-test="new-team" @click="emit('newTeam')"><Icon name="plus" :size="15" />New team</button>
@@ -230,6 +236,8 @@ h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 14px 10px 4
 .tpill { font-size: 11px; line-height: 16px; min-width: 18px; text-align: center; border-radius: 9px; padding: 0 6px; }
 .tpill.running { background: color-mix(in srgb, var(--state-running) 18%, transparent); color: var(--state-running); }
 .tpill.queued { border: 1px dashed var(--state-waiting); color: var(--state-waiting); line-height: 14px; }
+/* Its host runs (running and queued): outlined in the running colour, apart from the agents' pills. */
+.tpill.host { border: 1px solid var(--state-running); color: var(--state-running); line-height: 14px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-off); flex: none; }
 .dot.busy { background: var(--state-running); box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-running) 15%, transparent); animation: dot-pulse 1.6s ease-in-out infinite; }
 .dot[data-state=waiting] { background: var(--state-decision); }

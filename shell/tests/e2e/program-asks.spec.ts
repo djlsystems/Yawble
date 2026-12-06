@@ -153,14 +153,17 @@ test('Settings > Integrations: Programs agents may run lists the waiting request
   await expect(entry.locator('[data-test=task-last]')).toHaveText('Has not run yet.');
   await expect(entry.locator('[data-test=task-revoke]')).toHaveText('Revoke');
   await entry.locator('[data-test=task-advanced]').click();
-  await expect(entry.locator('[data-test=task-form] h4')).toHaveText('Advanced');
-  await expect(entry.locator('[data-test=task-name]')).toHaveValue('deploy');
-  if (shots) await panel.screenshot({ path: path.join(shots, 'settings-allowed.png') });
-  await entry.locator('[data-test=task-cancel-edit]').click();
+  const options = page.locator('[role=dialog]');
+  await expect(options.locator('h2')).toHaveText('Advanced options of deploy');
+  await expect(options.locator('[data-test=task-name]')).toHaveValue('deploy');
+  if (shots) await page.screenshot({ path: path.join(shots, 'settings-allowed.png') });
+  await options.locator('[data-test=task-cancel-edit]').click();
+  await expect(page.locator('[role=dialog]')).toHaveCount(0);
 
   await panel.locator('[data-test=task-add]').click();
-  const form = panel.locator('[data-test=task-form]');
-  await expect(form.locator('h4')).toHaveText('Add a program yourself');
+  const dialog = page.locator('[role=dialog]');
+  await expect(dialog.locator('h2')).toHaveText('Add a program yourself');
+  const form = dialog.locator('[data-test=task-form]');
   await expect(form.locator('[data-test=task-program]')).toHaveValue('');
   expect(await noSideScroll(page), 'the page never scrolls sideways').toBe(true);
   expect(errors).toEqual([]);

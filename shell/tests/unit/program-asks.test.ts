@@ -7,7 +7,8 @@ import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import { programAskTitle, secretWords, timeLimitWords } from '../../src/renderer/src/programAsks';
 import { alertKindSays } from '../../src/renderer/src/teamAlerts';
 import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
-import type { IntegrationAsk, TaskAskDetail, TeamAlert, YawbleApi } from '../../src/shared/api';
+import type { IntegrationAsk, TaskAskDetail, TeamAlert } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // A request to run a program on this computer: its card says who asks and why, shows exactly what runs, warns in one
 // line and offers Allow once, Always allow for this team and Don't allow. The Board's Needs You lane lists the waiting
@@ -187,5 +188,29 @@ describe("the Board's Needs You lane", () => {
     expect(c.get('[data-test=program-ask-error]').text()).toContain('on the computer itself');
     expect(c.find('[data-test=task-ask]').exists()).toBe(true); // it still waits
     c.unmount();
+  });
+
+  it('an answer allowed that waits for another run to finish says so in the core\'s words, not as an error, and leaves the lane', async () => {
+    const text = 'Allowed: waits for run 36 (test-ref-credits) to finish';
+    for (const which of ['once', 'always'] as const) {
+      const asks = [ask()];
+      const api = {
+        call: async (method: string) => {
+          if (method === 'tasks.asks') return [...asks];
+          asks.splice(0, asks.length);
+          return { kind: 'queued', text, askId: 7, runId: 40, precondition: null };
+        },
+        onEvent: () => () => {},
+      } as unknown as YawbleApi;
+      const w = mount(ProgramAsks, { props: { api, pollMs: 100000 } });
+      await flushPromises();
+      await w.get(`[data-test=task-ask-${which}]`).trigger('click');
+      await flushPromises();
+      expect(w.get('[data-test=program-ask-notice]').text()).toBe(text);
+      expect(w.find('[data-test=program-ask-error]').exists()).toBe(false);
+      expect(w.find('[data-test=task-ask]').exists()).toBe(false);
+      expect(w.emitted('count')!.at(-1)).toEqual([0]);
+      w.unmount();
+    }
   });
 });

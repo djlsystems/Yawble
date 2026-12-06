@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { AgentCard } from '../../../shared/api';
+import type { AgentCard } from '../../../shared/coreTypes';
 import sheetUrl from '../assets/avatars.jpg';
 
 /**

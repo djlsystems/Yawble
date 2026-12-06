@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { createPoll, type Poll } from '../usePoll';
-import { AGENT_TEST_CHANGED } from '../../../shared/api';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli, YawbleApi } from '../../../shared/api';
+import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
@@ -10,6 +11,8 @@ import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import AgentTile from './AgentTile.vue';
+import InfoTip from './InfoTip.vue';
+import { agentsTips } from '../settingsTips';
 import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
@@ -58,6 +61,7 @@ const builtInRow = (cliId: string): AgentProfileRow =>
   profiles.value.find((p) => !p.custom && p.name === cliId)
   ?? { id: 0, name: cliId, baseCli: cliId, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
 
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const tiles = computed<Tile[]>(() => {
   const ids = (clis.value ?? []).map((c) => c.cliId);
   for (const p of profiles.value) if (!p.custom && !ids.includes(p.name)) ids.push(p.name);
@@ -71,7 +75,8 @@ const tiles = computed<Tile[]>(() => {
     for (const c of customs.filter((x) => x.baseCli === id))
       list.push({ key: `custom:${c.id}`, dataTest: `agent-custom-${c.name}`, title: c.name, cliId: id, custom: true, detected, profile: c });
   }
-  return list;
+  // A to Z by the name shown, whatever its letter case; the same name twice keeps a fixed order (its key).
+  return list.sort((a, b) => byName.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 });
 
 /** Detects the CLIs again. quiet: in the background (after Install, or back in the window), without the busy label. */
@@ -190,9 +195,7 @@ async function session(t: Tile, diagnostic: boolean) {
   if (testing.value?.cliId === cliId) await stop();
   else if (sessions.value.some((s) => s.cli === cliId)) await stopper(cliId)();
   try {
-    const params: Record<string, unknown> = { cli: cliId, diagnostic };
-    if (t.custom) params.agent = t.profile.name;
-    const started = await api.call('agents.test', params);
+    const started = await api.call('agents.test', { cli: cliId, diagnostic, ...(t.custom ? { agent: t.profile.name } : {}) });
     testing.value = { cliId, channel: started.channel, runId: started.runId };
     // Shown in the window's terminal pane, like every other terminal; its Stop (and ✕) ends this session.
     showChannelTerminal(started.channel, paneTitle(diagnostic, t.title), stopper(cliId, started.runId));
@@ -327,7 +330,15 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
     </p>
     <div class="row bar">
       <button data-test="agents-redetect" :disabled="detecting" :aria-busy="detecting" @click="detect()"><BusyLabel :busy="detecting" text="Detecting…">Detect again</BusyLabel></button>
+      <InfoTip :text="agentsTips.detect" label="Detect again" test="tip-agents-detect" />
     </div>
+    <p class="muted small legend" data-test="agents-legend">
+      On each agent: <span>Terminal <InfoTip :text="agentsTips.terminal" label="Terminal" test="tip-agents-terminal" /></span>
+      · <span>Test <InfoTip :text="agentsTips.test" label="Test" test="tip-agents-test" /></span>
+      · <span>Command line <InfoTip :text="agentsTips.commandLine" label="Command line" test="tip-agents-command-line" /></span>
+      · <span>Model <InfoTip :text="agentsTips.model" label="Model" test="tip-agents-model" /></span>
+      · <span>Duplicate <InfoTip :text="agentsTips.duplicate" label="Duplicate" test="tip-agents-duplicate" /></span>
+    </p>
     <p v-if="error" class="error" data-test="agents-error">{{ error }}</p>
     <p v-if="notice" class="ok small" data-test="agents-notice">{{ notice }}</p>
     <p v-if="testing" class="muted small" data-test="agents-test-note">
@@ -380,7 +391,9 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
 </template>
 
 <style scoped>
-.bar { gap: 12px; margin-bottom: 8px; }
+.bar { gap: 12px; margin-bottom: 8px; align-items: center; }
+.legend { margin: 0 0 8px; }
+.legend > span { white-space: nowrap; }
 .tiles { display: flex; flex-direction: column; gap: 6px; }
 .small { font-size: 12px; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; }

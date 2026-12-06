@@ -144,6 +144,9 @@ internal static class GoldenCases
         ["windows-claude-signin"] = (TargetOs.Windows, CredentialMode.ClaudeHostSignIn, RunKind.Headless, false, null),
         ["windows-grok-signin"] = (TargetOs.Windows, CredentialMode.GrokHostSignIn, RunKind.Headless, false, null),
         ["macos-grok-signin"] = (TargetOs.MacOS, CredentialMode.GrokHostSignIn, RunKind.Headless, false, null),
+        // Grok CLI 2.x (the unified CLI), its gateway-held xAI/Grok sign-in: the 1.0.x cases above stay as they are.
+        ["windows-grok-unified"] = (TargetOs.Windows, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, false, null),
+        ["linux-grok-unified"] = (TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, false, null),
         // The team's "Allow localhost (macOS)" on: the same run as macos-claude with the host's loopback open.
         ["macos-claude-localhost"] = (TargetOs.MacOS, CredentialMode.ClaudeSubscription, RunKind.Headless, false, null),
     };

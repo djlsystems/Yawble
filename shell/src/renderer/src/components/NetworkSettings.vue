@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import type { CoreResult } from '../../../shared/methods';
 import { errorText, resolveApi } from '../api';
 import LoadingNote from './LoadingNote.vue';
+import InfoTip from './InfoTip.vue';
+import { networkTips } from '../settingsTips';
 
 /**
  * Settings > Network: the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http without an
@@ -46,7 +48,7 @@ const pathLimit = (h: Host) => (h.pathPrefix ? `only ${h.pathPrefix}` : '');
 
 <template>
   <section class="network-settings" data-test="settings-network">
-    <h3>Certificate checks</h3>
+    <h3>Certificate checks <InfoTip :text="networkTips.certChecks" label="Certificate checks" test="tip-network-cert-checks" /></h3>
     <p class="muted">
       Before trusting an https site, a program may ask the certificate's issuer whether it was revoked (OCSP or a CRL).
       Every run's gateway lets these hosts through without asking you. The list is built into the app and cannot be changed here.
@@ -57,6 +59,7 @@ const pathLimit = (h: Host) => (h.pathPrefix ? `only ${h.pathPrefix}` : '');
       <p class="small" data-test="cert-check-how">
         Plain http on port {{ list.port }} only, {{ list.methods.join(' or ') }} requests. A CONNECT (https), another port or
         another method to these hosts is handled like any other host.
+        <InfoTip :text="networkTips.hosts" label="the certificate-check hosts" test="tip-network-hosts" />
       </p>
       <p v-if="!list.hosts.length" class="muted" data-test="cert-check-none">No certificate-check hosts are built in.</p>
       <ul v-else class="hosts" data-test="cert-check-hosts">

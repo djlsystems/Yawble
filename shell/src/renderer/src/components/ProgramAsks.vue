@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, usePoll } from '../usePoll';
-import type { IntegrationAsk, YawbleApi } from '../../../shared/api';
+import type { IntegrationAsk } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import TaskAskCard from './TaskAskCard.vue';
 import { requesterName } from '../requester';
 
@@ -22,6 +23,8 @@ watch(() => shown.value.length, (n) => emit('count', n), { immediate: true });
 /** The ask an answer is being sent for, and which answer. */
 const sending = ref<{ id: number; what: 'once' | 'always' | 'decline' } | null>(null);
 const error = ref<string | null>(null);
+/** The core's words for an answer allowed that waits for another run to finish ("Allowed: waits for run 36 (...) to finish"). */
+const notice = ref<string | null>(null);
 
 async function load() {
   try {
@@ -34,10 +37,16 @@ async function load() {
 async function answer(a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '') {
   if (sending.value) return;
   sending.value = { id: a.id, what };
-  error.value = null;
+  error.value = null; notice.value = null;
   try {
     if (what === 'decline') await props.api.call('integrations.decline', { id: a.id, note: note || undefined });
-    else await props.api.call('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
+    else {
+      const r = await props.api.call('integrations.approve', what === 'once' ? { id: a.id, remember: what } : { id: a.id, remember: what, scope: 'team' });
+      // Nothing ran (it cannot run now): the core says why in its answer, not as an error.
+      if (r.kind === 'refused') throw new Error(r.text);
+      // Allowed, and it waits for another run to finish: not a failure, said in the core's words.
+      if (r.kind === 'queued') notice.value = r.text;
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -56,14 +65,16 @@ defineExpose({ load });
 </script>
 
 <template>
-  <section v-if="shown.length || error" class="program-asks" data-test="program-asks">
+  <section v-if="shown.length || error || notice" class="program-asks" data-test="program-asks">
     <TaskAskCard v-for="a in shown" :key="a.id" :ask="a" :api="api" :team="a.team" :busy="sending?.id === a.id" :pending="sending?.id === a.id ? sending.what : null"
       @once="answer(a, 'once')" @always="answer(a, 'always')" @decline="(n: string) => answer(a, 'decline', n)" />
     <p v-if="error" class="error small" data-test="program-ask-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="ok small" data-test="program-ask-notice" role="status">{{ notice }}</p>
   </section>
 </template>
 
 <style scoped>
 .program-asks { display: flex; flex-direction: column; gap: 8px; }
 .small { font-size: 12px; margin: 0; }
+.ok { color: var(--ok); }
 </style>

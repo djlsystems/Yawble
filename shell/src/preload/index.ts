@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { CoreEvent, YawbleApi } from '../shared/api';
+import type { CoreEvent, YawbleApi } from '../shared/ipc';
 
 // Channel names are repeated here, not imported: a sandboxed preload can require only 'electron'.
 const api: YawbleApi = {
@@ -14,6 +14,7 @@ const api: YawbleApi = {
   },
   openTerminal: (memberId) => ipcRenderer.invoke('window:openTerminal', memberId),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  pickFile: () => ipcRenderer.invoke('dialog:pickFile'),
   folderExists: (p) => ipcRenderer.invoke('dialog:folderExists', p),
   platform: process.platform,
   dimTitleBar: (dim) => ipcRenderer.send('window:dimTitleBar', dim),
@@ -25,5 +26,8 @@ const api: YawbleApi = {
   windowCommand: (command) => ipcRenderer.send('window:command', command),
   installUpdate: () => ipcRenderer.invoke('app:installUpdate'),
   updateInfo: () => ipcRenderer.invoke('app:updateInfo'),
+  waitToInstallUpdate: () => ipcRenderer.invoke('app:waitToInstallUpdate'),
+  cancelUpdateWait: () => ipcRenderer.invoke('app:cancelUpdateWait'),
+  updateWait: () => ipcRenderer.invoke('app:updateWait'),
 };
 contextBridge.exposeInMainWorld('yawble', api);

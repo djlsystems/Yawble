@@ -171,10 +171,9 @@ public class WorkSeriesVerifyTests
     }
 
     /// <summary>
-    /// Pinned as a finding: the fixed-offset zones Etc/GMT+N and Etc/GMT-N are IANA ids the site lets through (its shape
-    /// check, and its own comment names Etc/GMT+5), but the core's IANA->Windows table has only Etc/GMT and Etc/UTC, so a
-    /// core on Windows (no ICU) refuses them with bad_params and a viewer whose browser says one sees every computer left
-    /// out. When the table gains them this test fails: turn it into a NotNull.
+    /// The fixed-offset zones Etc/GMT+N and Etc/GMT-N are IANA ids the site lets through (its shape check, and its own
+    /// comment names Etc/GMT+5); the core's IANA->Windows table has only Etc/GMT and Etc/UTC, and a core on Windows (no
+    /// ICU) makes them with their fixed offset instead (card 1024, IanaZonesEtcTests). Still none in the table.
     /// </summary>
     [Theory]
     [InlineData("Etc/GMT+5")]
@@ -472,12 +471,16 @@ public class WorkSeriesVerifyTests
     }
 
     [Fact]
-    public void SavedLinkSettings_WithoutTheKey_AreOff()
+    public void SavedLinkSettings_WithoutTheKey_AreOn_AndASavedOffStaysOff()
     {
         var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var old = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowLogs":true}""", web)!;
-        Assert.False(old.AllowWorkStats);
-        Assert.False(old.Allows.Has(CloudGroup.WorkStats));
+        Assert.True(old.AllowWorkStats);
+        Assert.True(old.Allows.Has(CloudGroup.WorkStats));
+        var off = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowWorkStats":false}""", web)!;
+        Assert.False(off.Allows.Has(CloudGroup.WorkStats));
+        var saved = JsonSerializer.Deserialize<LinkSettings>(JsonSerializer.Serialize(off, web), web)!;
+        Assert.False(saved.Allows.Has(CloudGroup.WorkStats));
     }
 
     [Theory]

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import type { TeamSummary, YawbleApi } from '../../src/shared/api';
+import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import { ENV_HIDDEN, ENV_HIDDEN_HINT, ENV_UNREADABLE, ENV_UNREADABLE_HINT, envEntries, envRows } from '../../src/renderer/src/teamEnv';
 

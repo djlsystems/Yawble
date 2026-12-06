@@ -2,7 +2,7 @@
 // A script's saved versions, newest first: when each was saved, who saved it and from where, and what changed.
 // Restore puts the working files back as a version; nothing is saved by it.
 import { onMounted, ref } from 'vue';
-import type { YawbleApi } from '../../../shared/api';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { confirmDialog } from '../confirm';
 import { useBusy } from '../busy';

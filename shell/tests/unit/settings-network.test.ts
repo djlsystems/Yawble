@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import NetworkSettings from '../../src/renderer/src/components/NetworkSettings.vue';
-import type { YawbleApi } from '../../src/shared/api';
+import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Network: the built-in certificate-check hosts (network.certCheckHosts), read-only. The reply is
 // the core's shape (Gateway/CertCheckHosts.cs ToJson): { port: 80, methods: ["GET","POST"], hosts: [{ pattern,
@@ -49,8 +49,8 @@ describe('Settings > Network: the certificate-check hosts', () => {
     const how = w.get('[data-test=cert-check-how]').text();
     expect(how).toContain('Plain http on port 80 only');
     expect(how).toContain('GET or POST');
-    // Nothing to change: no field, no button.
-    expect(w.findAll('input, textarea, select, button')).toHaveLength(0);
+    // Nothing to change: no field, no button (an (i) only explains).
+    expect(w.findAll('input, textarea, select, button:not(.infotip-btn)')).toHaveLength(0);
     w.unmount();
   });
 

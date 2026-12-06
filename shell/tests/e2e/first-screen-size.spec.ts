@@ -20,9 +20,15 @@ test.setTimeout(60_000);
 
 test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
 
-/** The first screen's scripts, all together: about 362 KB (136 KB gzipped) when this was set. */
-const SCRIPT_BUDGET = 385_000;
-const SCRIPT_GZIP_BUDGET = 146_000;
+/**
+ * The first screen's scripts, all together: about 399 KB (150 KB gzipped) when this was set, up from 362 KB (136 KB).
+ * The growth is needed on the first screen: the device key and call signing run before the first call (about 10 KB
+ * of the viewer's start), and the bars and the sidebar shown at once grew with the app (the update banner, keyboard
+ * shortcuts, navigation, the cloud's allowances). The Enrol banner and the window's device approval dialog are
+ * fetched only when shown.
+ */
+const SCRIPT_BUDGET = 415_000;
+const SCRIPT_GZIP_BUDGET = 156_000;
 
 /** Opens the remote view and returns its page with the built files it has asked for so far (paths under the build). */
 async function openRemote(browser: Browser, fail?: (rel: string) => boolean) {

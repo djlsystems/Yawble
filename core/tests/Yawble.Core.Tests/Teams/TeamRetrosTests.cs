@@ -283,4 +283,124 @@ public class TeamRetrosTests
         Assert.Equal(3, TeamRetros.CountLessons("## Git\n- one\n- two\n\n## Build\n* three\nnot a lesson"));
         Assert.Equal(0, TeamRetros.CountLessons(null));
     }
+
+    // ------------------------------------------------------------------ lesson topics and the weekly review
+
+    private int ReviewItems(Kit kit, long team)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(kit.Db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM messages WHERE json_valid(payload) AND json_extract(payload, '$.lessonsReview') = $t;";
+        cmd.Parameters.AddWithValue("$t", team);
+        return (int)(long)cmd.ExecuteScalar()!;
+    }
+
+    private static void Backdate(Kit kit, long team, TimeSpan by)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(kit.Db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE skill_versions SET written_at = $at WHERE team_id = $t;";
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.Subtract(by).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        cmd.Parameters.AddWithValue("$t", team);
+        cmd.ExecuteNonQuery();
+    }
+
+    [Fact]
+    public async Task TheManagerKeepsLessonTopics_OfferedToEveryRunByTheirAboutLine_NotInThePrompt()
+    {
+        await using var kit = new Kit();
+        await kit.StartAsync();
+        var alpha = kit.Team("Alpha");
+        (string Text, bool Error) noAbout = default, made = default, member = default, unread = default, read = default, removed = default;
+        await kit.RunAsync("Alpha", "Manager", async run =>
+        {
+            noAbout = await Call(run, "team_lessons_topic_write", new { topic = "git", text = "- Fetch the bundle before merging (2026-12-01, deliverable 9)" });
+            made = await Call(run, "team_lessons_topic_write", new { topic = "Git", about = "git, branches and merging", text = "- Fetch the bundle before merging (2026-12-01, deliverable 9)" });
+        });
+        Assert.True(noAbout.Error);
+        Assert.Contains("about", noAbout.Text);
+        Assert.False(made.Error, made.Text);
+        Assert.Contains("lessons-git version 1 saved", made.Text);
+        var topic = Assert.Single(kit.Skills.LessonTopics(alpha));
+        Assert.Equal(("lessons-git", "Team lessons: git, branches and merging. Load it when your work touches this."), (topic.Name, topic.Description));
+        Assert.Equal(["any"], topic.Roles);
+        Assert.Single(kit.Skills.Versions(alpha, "lessons-git"));
+
+        await kit.RunAsync("Alpha", "Ada", async run =>
+        {
+            member = await Call(run, "team_lessons_topic_write", new { topic = "git", text = "- a member's lesson" });
+            Assert.Contains("Fetch the bundle", run.Skill("lessons-git").Body);
+        });
+        Assert.True(member.Error);
+        Assert.Contains("only the Manager", member.Text);
+        var prompt = kit.Prompts["Alpha/Ada"];
+        Assert.Contains("lessons-git (Team lessons: git, branches and merging.", prompt); // listed with the other skills
+        Assert.DoesNotContain("Fetch the bundle", prompt); // its text is not in the prompt
+
+        // A later run writes only after reading it (the person may have edited it); an empty text removes it.
+        await kit.RunAsync("Alpha", "Manager", async run =>
+        {
+            unread = await Call(run, "team_lessons_topic_write", new { topic = "git", text = "- replaced unread" });
+            _ = run.Skill("lessons-git");
+            read = await Call(run, "team_lessons_topic_write", new { topic = "git", text = "- Fetch the bundle before merging (2026-12-01, deliverable 9)\n- Merge the team branch first (2026-12-02, deliverable 11)" });
+            removed = await Call(run, "team_lessons_topic_write", new { topic = "git", text = "" });
+        });
+        Assert.True(unread.Error);
+        Assert.Contains("not read it in this run", unread.Text);
+        Assert.False(read.Error, read.Text);
+        Assert.False(removed.Error, removed.Text);
+        Assert.Empty(kit.Skills.LessonTopics(alpha));
+        Assert.Equal(2, kit.Skills.Versions(alpha, "lessons-git").Count); // its versions stay, for a restore
+        Assert.Equal("lessons-git", kit.Skills.Restore(kit.Skills.Versions(alpha, "lessons-git")[0].Id).Name);
+        Assert.StartsWith("Team lessons: git.", Assert.Single(kit.Skills.LessonTopics(alpha)).Description);
+    }
+
+    [Fact]
+    public void ALessonTopic_IsRefusedPastItsSize_PastEightTopics_AndWithABadName()
+    {
+        using var db = new TempDb();
+        using (var store = db.OpenStore()) store.CreateTeam("Alpha");
+        long alpha;
+        using (var store = db.OpenStore()) alpha = store.Teams().Single().Id;
+        var skills = new SkillCatalog(db.ConnectionString);
+        var tooLong = Assert.Throws<TeamRetrosRefusal>(() => skills.WriteLessonTopic(alpha, "big", "big", "- " + new string('x', TeamLessonTopics.MaxChars - 1), "Manager", null, null));
+        Assert.Equal("too_long", tooLong.Code);
+        Assert.Equal("bad_topic", Assert.Throws<TeamRetrosRefusal>(() => skills.WriteLessonTopic(alpha, "Not ok!", "x", "- x", "Manager", null, null)).Code);
+        for (var i = 1; i <= TeamLessonTopics.MaxTopics; i++) skills.WriteLessonTopic(alpha, $"t{i}", $"topic {i}", "- x", "Manager", null, null);
+        Assert.Equal("too_many_topics", Assert.Throws<TeamRetrosRefusal>(() => skills.WriteLessonTopic(alpha, "one-more", "x", "- x", "Manager", null, null)).Code);
+        Assert.Equal("lessons-t1", TeamLessonTopics.NameOf("lessons-t1"));
+    }
+
+    [Fact]
+    public async Task ALessonsReview_IsQueuedAfterAWrite_WhenTheLessonsAreAWeekOld_AndNotAgainWithinTheWeek()
+    {
+        await using var kit = new Kit();
+        await kit.StartAsync();
+        var alpha = kit.Team("Alpha");
+        kit.Skills.Save(TeamRetros.Name, TeamRetros.Description, ["any"], Lessons, alpha);
+
+        // Lessons a day old: no review.
+        Backdate(kit, alpha, TimeSpan.FromDays(1));
+        await kit.RunAsync("Alpha", "Manager", async run => { _ = run.Skill(TeamRetros.Name); Assert.False((await Call(run, "team_retros_write", new { text = Lessons + "\n- one more" })).Error); });
+        Assert.Equal(0, ReviewItems(kit, alpha));
+
+        // The first lessons eight days old: a review, once.
+        Backdate(kit, alpha, TimeSpan.FromDays(8));
+        await kit.RunAsync("Alpha", "Manager", async run => { _ = run.Skill(TeamRetros.Name); Assert.False((await Call(run, "team_retros_write", new { text = Lessons + "\n- two more" })).Error); });
+        Assert.Equal(1, ReviewItems(kit, alpha));
+        await kit.RunAsync("Alpha", "Manager", async run => { _ = run.Skill(TeamRetros.Name); Assert.False((await Call(run, "team_retros_write", new { text = Lessons + "\n- three more" })).Error); });
+        Assert.Equal(1, ReviewItems(kit, alpha));
+        Assert.Equal(0, ReviewItems(kit, kit.Team("Beta")));
+    }
+
+    [Fact]
+    public void AReviewItem_IsKnownByItsMarker()
+    {
+        var payload = BatchText.InstructionPayload(BusEngine.LessonsReviewText, new JsonObject { [BusEngine.LessonsReviewMarker] = 7 });
+        Assert.Equal(7, BusStore.LessonsReviewOf(MessageTypes.InstructionPrefix + "alpha.manager", payload));
+        Assert.Null(BusStore.LessonsReviewOf(MessageTypes.Progress, payload));
+        Assert.Null(BusStore.RetroOf(MessageTypes.InstructionPrefix + "alpha.manager", payload));
+    }
 }

@@ -6,7 +6,7 @@ namespace Yawble.Core.Launch;
 /// <summary>One sandbox that is running now: what the card's Stop and the terminal window act on.</summary>
 public sealed class LiveRun(
     string runKey, long? busRunId, string team, string member, RunKind kind,
-    ISandboxProcess process, RunSupervisor supervisor, RunOutputBuffer output)
+    ISandboxProcess process, RunSupervisor supervisor, RunOutputBuffer output, RunTree? tree = null)
 {
     public string RunKey => runKey;
     public long? BusRunId => busRunId;
@@ -15,6 +15,12 @@ public sealed class LiveRun(
     public RunKind Kind => kind;
     public int SandboxPid => process.Id;
     public RunOutputBuffer Output => output;
+
+    /// <summary>The sandbox's handle: the run's processes are listed through it where it can (<see cref="IRunProcessSource"/>).</summary>
+    internal ISandboxProcess Process => process;
+
+    /// <summary>macOS: the run's processes as the core follows them (<see cref="RunTree"/>); null elsewhere.</summary>
+    internal RunTree? Tree => tree;
 
     public void Stop() => supervisor.RequestStop();
 
@@ -87,6 +93,10 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
         var outcome = await launcher.RunAsync(new LaunchRequest(run.Member.Team, run.Member.Name, RunKind.Headless, Teams.TeamPrompt.For(run), run), ct);
         // The core is stopping: leave the run open; the next start reports it interrupted.
         if (outcome.End == RunEnd.Interrupted) throw new OperationCanceledException(outcome.Reason, ct);
+        // An agent that ended without ever listing or calling the bus's tools could not report, hand back or ask: its CLI
+        // did not start the MCP server or blocked it. Whatever it said, that run failed. Any other ending keeps its own reason.
+        if (outcome.End == RunEnd.Completed && run.ReachedBusTools == false)
+            return new RunResult(false, NoBusToolsReason(run.Member.Name), FailureClasses.Failed, outcome.Details());
         if (outcome.End == RunEnd.Completed) return new RunResult(true, null, null, outcome.Details());
         if (outcome.RateLimitedUntil is not null)
             return new RunResult(false, $"the model's usage limit was reached; it said to come back at {outcome.RateLimitedUntil:yyyy-MM-dd HH:mm} UTC",
@@ -102,4 +112,8 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
         };
         return new RunResult(false, outcome.Reason, failureClass, outcome.Details());
     }
+
+    /// <summary>The failed run's reason when its agent never reached the bus's tools.</summary>
+    public static string NoBusToolsReason(string member) =>
+        $"{member}'s agent did not load Yawble's tools (its MCP server was not started or was blocked), so it could not report or hand back; the run did nothing for the team";
 }

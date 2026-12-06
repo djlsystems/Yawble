@@ -1,8 +1,8 @@
 import { computed, ref } from 'vue';
-import type { YawbleApi } from '../../shared/api';
+import type { YawbleApi } from '../../shared/ipc';
 
 /**
- * The size of every team tile in the Teams list: one width and height for all tiles (and the "New team" tile), dragged
+ * The size of every team tile in the Teams list: one width and height for all tiles, dragged
  * by the grip on any of them. Same pattern as agentOutputHeight.ts: a reactive shared value, a preview while dragging,
  * saved on release (a blocked storage just means the default next time).
  *

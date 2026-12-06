@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { ConciergeDefaults, ConciergeNotesVersion, YawbleApi } from '../../../shared/api';
-import { CONCIERGE_NOTES_RESTORE, CONCIERGE_NOTES_VERSION, CONCIERGE_NOTES_VERSIONS } from '../../../shared/api';
+import type { ConciergeDefaults, ConciergeNotesVersion } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { CONCIERGE_NOTES_RESTORE, CONCIERGE_NOTES_VERSION, CONCIERGE_NOTES_VERSIONS } from '../../../shared/coreTypes';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';
+import InfoTip from './InfoTip.vue';
+import { conciergeTips } from '../settingsTips';
 
 // Settings > Concierge > Notes: how full the Concierge's notes are, their limit (the whole notes go into every turn's
 // prompt, so a bigger limit lets it keep track of more across the teams), and every kept write, each to read and
@@ -67,7 +70,7 @@ async function restore(v: ConciergeNotesVersion) {
     <h3>Notes</h3>
     <p class="small"><span data-test="concierge-notes-size">{{ sizeLine }}</span></p>
     <label class="field">
-      <span><b>Notes limit</b> <span class="muted">The Concierge keeps its notes (where work stands, your preferences) across conversations and teams; every turn reads them whole. Near the limit it compacts them.</span></span>
+      <span><b>Notes limit</b> <InfoTip :text="conciergeTips.notesLimit" label="Notes limit" test="tip-concierge-notes-limit" /> <span class="muted">The Concierge keeps its notes (where work stands, your preferences) across conversations and teams; every turn reads them whole. Near the limit it compacts them.</span></span>
       <select :value="defaults.notesLimit" data-test="concierge-notes-limit" :disabled="readOnly || saving" @change="setLimit">
         <option v-for="l in defaults.notesLimits ?? []" :key="l" :value="l">{{ n(l) }} characters</option>
       </select>

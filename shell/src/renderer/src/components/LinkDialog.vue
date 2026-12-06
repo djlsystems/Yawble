@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { CloudAllows, CloudGroup, LinkStatus, YawbleApi } from '../../../shared/api';
+import type { CloudAllows, CloudGroup, LinkStatus } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
+import LinkDevicesSection from './LinkDevicesSection.vue';
+import InfoTip from './InfoTip.vue';
+import { linkTips } from '../settingsTips';
 import { CLOUD_GROUP_LABEL, CLOUD_GROUPS } from '../cloudAllows';
 
 /** The Cloud Link's methods: each answers the link's state. */
@@ -221,7 +225,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
         <!-- Not attached: the site's address (yawble.ai unless the person changes it), then Pair. -->
         <template v-if="!attached">
           <label class="field">
-            <span>Cloud site address</span>
+            <span>Cloud site address <InfoTip :text="linkTips.url" label="Cloud site address" test="tip-link-url" /></span>
             <input v-model="url" data-test="link-url" :placeholder="status.defaultUrl ?? 'https://cloud.yawble.ai/'" spellcheck="false" />
           </label>
           <div class="row">
@@ -235,7 +239,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
             <dt>Site</dt><dd data-test="link-site"><a :href="status.url ?? undefined" target="_blank" rel="noopener" title="Open in your browser">{{ status.url }}</a></dd>
             <dt>Shown there as</dt><dd data-test="link-name">{{ status.instanceName }}</dd>
             <dt>Organization</dt><dd data-test="link-org">{{ status.org || '—' }}</dd>
-            <dt>Group</dt><dd data-test="link-workgroup">{{ status.workgroup || '—' }}</dd>
+            <dt>Group <InfoTip :text="linkTips.group" label="Group" test="tip-link-group" /></dt><dd data-test="link-workgroup">{{ status.workgroup || '—' }}</dd>
             <dt>Viewing now</dt>
             <dd data-test="link-viewers">{{ status.viewers.length ? status.viewers.join(', ') : 'nobody' }}</dd>
           </dl>
@@ -244,9 +248,9 @@ const phase = computed((): { key: string; text: string; detail: string } => {
           <label class="check">
             <input type="checkbox" data-test="link-show-code" :checked="status.showCode !== false" :disabled="busy"
               @change="run('link.setShowCode', { show: ($event.target as HTMLInputElement).checked })" />
-            <span>Show members' code to cloud viewers <span class="muted small">(the read-only Code browser of each member's working copy; files that may hold secrets are never shown)</span></span>
+            <span>Show members' code to cloud viewers <InfoTip :text="linkTips.showCode" label="Show members' code to cloud viewers" test="tip-link-show-code" /> <span class="muted small">(the read-only Code browser of each member's working copy; files that may hold secrets are never shown)</span></span>
           </label>
-          <h4 class="allow-head">What people may do here from the browser</h4>
+          <h4 class="allow-head">What people may do here from the browser <InfoTip :text="linkTips.allows" label="What people may do here from the browser" test="tip-link-allows" /></h4>
           <p class="muted small" data-test="link-allow-who">
             Everything you allow below is allowed for everyone with full access in this computer's workgroup (its Owners and
             Members), not only you. Visitors only look, whatever is allowed. Without these, people with full access can still
@@ -269,6 +273,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
             computer's folder picker; restarting the app to install an update.
           </p>
           <p class="muted small">What people change from the browser is recorded in the Cloud Link audit log in the app's data folder.</p>
+          <LinkDevicesSection :api="api" />
           <div class="row">
             <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
           </div>

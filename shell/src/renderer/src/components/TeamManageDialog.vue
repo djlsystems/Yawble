@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, YawbleApi, TeamQuiet, TeamSummary } from '../../../shared/api';
-import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/api';
-import { TEAM_LOCALHOST, TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/api';
-import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/api';
-import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../../shared/api';
+import type { AgentCard, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
+import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
+import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/uiText';
+import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/coreTypes';
+import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW } from '../../../shared/coreTypes';
+import { useTeamIntegrations, useTeamRepos } from '../teamManage';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
+import { hireRowOf } from '../hireRows';
 import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
@@ -16,6 +20,7 @@ import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
+import TeamReadWeb from './TeamReadWeb.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -85,6 +90,11 @@ function act(method: CoreMethod, params: Record<string, unknown> = {}, done?: (r
   }, method);
 }
 
+// The Repositories and Integrations tabs' state (teamManage.ts), on the dialog's one action runner and error line.
+const manage = { api, teamId: () => props.team.id, work, error, ready, act };
+const { repos, hasProvider, saveProvider, savePullRequests, newRepo, repoNote, loadRepos, addRepo, removeRepo, makingMain, askMakeMain, makeMain } = useTeamRepos(manage);
+const { offeredInts, editingInt, loadIntegrations, intClosed } = useTeamIntegrations(manage);
+
 // ---- Who the Manager may hire (teams.hireList, teams.setHireList): rows of a role, its agent and model, from the
 // role catalog (roles.list). An empty list lets the Manager hire any agent. An older core: a note.
 const agentOptions = useAgentOptions(api);
@@ -94,14 +104,14 @@ const hireRows = reactive<HireRow[]>([]);
 const hireMissing = ref(false);
 const hireSaved = ref(false);
 function applyHire(list: TeamHireRow[]) {
-  hireRows.splice(0, hireRows.length, ...list.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })));
+  hireRows.splice(0, hireRows.length, ...list.map(hireRowOf));
 }
 async function loadHiring() {
   try { applyHire(await api.call('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
   catch { hireMissing.value = true; } finally { ready.hiring = true; }
   try { roles.value = await api.call('roles.list'); } catch { roles.value = []; }
 }
-const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map((r) => ({ role: r.role, agent: r.agent, model: r.model ?? null })) }, () => {
+const saveHiring = () => act('teams.setHireList', { team: props.team.id, rows: hireRows.map(hireRowOf) }, () => {
   hireSaved.value = true;
   void loadHiring();
 });
@@ -162,58 +172,6 @@ const lessonsText = computed(() => {
 });
 function showLessons() { openSkill(props.team.id, TEAM_RETROS); emit('close'); }
 
-// ---- repositories: the main one (every member's working directory) and the others, writable or read-only
-interface ExtraRepo extends RepoProviderInfo { name: string; path: string; writable: boolean; baseBranch: string; source: string | null }
-const repos = ref<{ main: ({ path: string; baseBranch: string; managed: boolean; origin: string | null; name: string | null } & RepoProviderInfo) | null; extras: ExtraRepo[] } | null>(null);
-// The provider fields show only when the core sends providerDetected (an older core does not).
-const hasProvider = (r: RepoProviderInfo | null | undefined) => !!r && r.providerDetected !== undefined;
-const saveProvider = (name: string | null, v: { provider: GitProvider | null; linkPattern: string | null }) =>
-  act(TEAMS_SET_REPO, { ...(name ? { name } : {}), provider: v.provider, linkPattern: v.linkPattern }, () => {
-    repoNote.value = `Saved the provider settings of ${name ?? repos.value?.main?.name ?? 'the main repository'}.`;
-    void loadRepos();
-  });
-// Saved at once; teams.repos is read again either way, so the select shows what the core holds.
-const savePullRequests = async (name: string | null, pullRequests: RepoPullRequests) => {
-  await act(TEAMS_SET_REPO_PULL_REQUESTS, { ...(name ? { name } : {}), pullRequests }, () => {
-    const which = name ?? repos.value?.main?.name ?? 'the main repository';
-    repoNote.value = pullRequests === 'never' ? `${which}: the app no longer opens pull requests.` : `${which}: the app opens a pull request after a finished deliverable.`;
-  });
-  await loadRepos();
-};
-const newRepo = ref({ where: '', name: '', readOnly: false });
-const repoNote = ref<string | null>(null);
-async function loadRepos() { try { repos.value = await api.call('teams.repos', { teamId: props.team.id }); } catch (e) { error.value = errorText(e); } finally { ready.repos = true; } }
-const isAddress = (s: string) => /^(https?|ssh|file):|^[\w.-]+@[\w.-]+:/i.test(s.trim());
-const addRepo = () => {
-  const where = newRepo.value.where.trim();
-  repoNote.value = null;
-  return act('teams.addRepo', {
-    [isAddress(where) ? 'url' : 'path']: where,
-    name: newRepo.value.name.trim() || undefined,
-    writable: !newRepo.value.readOnly,
-  }, (r: ExtraRepo) => {
-    repoNote.value = `Added ${r.name}. Members get it from their next run.`;
-    newRepo.value = { where: '', name: '', readOnly: false };
-    void loadRepos();
-  });
-};
-const removeRepo = (name: string) => act('teams.removeRepo', { name }, () => { repoNote.value = `Removed ${name}; its folder on this computer is kept.`; void loadRepos(); });
-// Make main: an added writable repository becomes the main one. Asked first, with what it changes (teams.makeMainPreview).
-const makingMain = ref<{ name: string; lines: string[] } | null>(null);
-const askMakeMain = (name: string) => work.run('act', async () => {
-  error.value = null;
-  repoNote.value = null;
-  try { makingMain.value = { name, lines: (await api.call(TEAMS_MAKE_MAIN_PREVIEW, { teamId: props.team.id, name })).lines }; }
-  catch (e) { makingMain.value = null; error.value = errorText(e); }
-}, TEAMS_MAKE_MAIN_PREVIEW);
-const makeMain = (name: string) => act(TEAMS_MAKE_MAIN, { name }, (r: MakeMainResult) => {
-  makingMain.value = null;
-  repoNote.value = `${r.main} is the main repository now. ` + (r.oldRemoved
-    ? 'The empty repository the app made is removed.'
-    : `The old main repository is the added repository ${r.oldName}.`) + ' Members work in it from their next run.';
-  void loadRepos();
-});
-
 // ---- standing approvals ("Always approve for this team" on a question)
 interface Approval { id: number; text: string; createdAt: string; createdBy: string | null }
 const approvals = ref<Approval[]>([]);
@@ -230,35 +188,6 @@ async function loadEnv() {
   } catch (e) { error.value = errorText(e); } finally { ready.env = true; }
 }
 const saveEnv = () => act('teams.setEnv', { entries: envEntries(rows.value) }, () => { envSaved.value = true; void loadEnv(); });
-
-// ---- integrations offered to this team (CLIs and MCP servers), each opening the shared dialog scoped to the team
-interface OfferedInt { kind: 'cli' | 'mcp' | 'api'; website?: boolean; name: string; label: string; counts: string | null }
-const offeredInts = ref<OfferedInt[]>([]);
-const editingInt = ref<OfferedInt | null>(null);
-const intCounts = (c?: IntegrationInfo['counts'] | null) => {
-  if (!c) return null;
-  const n = c.allowed + c.ask + c.off + c.undecided;
-  return n === 0 ? 'no actions listed yet' : `${n} actions: ${c.allowed} allowed, ${c.ask} ask first`;
-};
-async function loadIntegrations() {
-  const mine = (x: { all: boolean; teams: number[] }) => x.all || x.teams.includes(props.team.id);
-  try {
-    const [l, m] = await Promise.all([
-      api.call('integrations.list'),
-      api.call('integrations.mcpList'),
-    ]);
-    offeredInts.value = [
-      ...l.integrations.filter((i) => i.configured && mine(i)).map((i) => ({ kind: 'cli' as const, name: i.name, label: i.label || i.name, counts: intCounts(i.counts) })),
-      ...m.filter(mine).map((s) => ({ kind: 'mcp' as const, name: s.name, label: s.name, counts: intCounts(s.counts) })),
-    ];
-  } catch (e) { error.value = errorText(e); ready.ints = true; return; }
-  ready.ints = true;
-  try {
-    const a = await api.call('integrations.apiList');
-    offeredInts.value = [...offeredInts.value, ...a.filter(mine).map((x) => ({ kind: 'api' as const, website: x.kind === 'website', name: x.name, label: x.name, counts: intCounts(x.counts) }))];
-  } catch { /* APIs are extra here: the CLIs and MCP servers above still show */ }
-}
-function intClosed() { editingInt.value = null; void loadIntegrations(); }
 
 // ---- reset
 const memberNames = ref<string[]>([]);
@@ -476,6 +405,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
       <div class="block"><TeamNetworkAllows :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
+      <div class="block"><TeamReadWeb :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
       <div v-if="!ready.localhost || localhost" class="block" data-test="team-localhost">
         <h4>Localhost</h4>
         <LoadingNote v-if="!ready.localhost" text="Loading…" />
