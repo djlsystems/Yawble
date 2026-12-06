@@ -208,7 +208,8 @@ public class CoreServicesTests
         Assert.Equal(
             [
                 "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "IntegrationService", "CloudLink",
-                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "ChangeEvents",
+                // The run process keeper goes after the launcher and the bus: at quit it ends what their runs left.
+                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "RunProcessKeeper", "ChangeEvents",
             ],
             composed.Core.DisposalOrder);
 

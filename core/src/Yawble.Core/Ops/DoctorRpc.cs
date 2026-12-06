@@ -34,7 +34,17 @@ public sealed class DoctorRpc(DoctorService doctor)
 
     private static JsonObject Result(DoctorResult? r) => new()
     {
-        ["checks"] = r is null ? null : new JsonArray(r.Checks.Select(c => (JsonNode?)new JsonObject
+        ["checks"] = r is null ? null : new JsonArray(r.Checks.Select(c => (JsonNode?)Check(c)).ToArray()),
+        ["checkedAt"] = r?.CheckedAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>
+    /// One check. The leftover-run-processes check also carries its processes, one object per line of its detail:
+    /// { name, pid, memoryMb, runningForSec, team, member } (empty when there are none).
+    /// </summary>
+    private static JsonObject Check(DoctorCheck c)
+    {
+        var o = new JsonObject
         {
             ["id"] = c.Id,
             ["title"] = c.Title,
@@ -42,9 +52,19 @@ public sealed class DoctorRpc(DoctorService doctor)
             ["detail"] = c.Detail,
             ["fix"] = Fix(c.Fix),
             ["fixes"] = new JsonArray((c.Fixes ?? []).Select(Fix).ToArray()),
-        }).ToArray()),
-        ["checkedAt"] = r?.CheckedAt.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
-    };
+        };
+        if (c.Processes is { } processes)
+            o["processes"] = new JsonArray([.. processes.Select(p => (JsonNode?)new JsonObject
+            {
+                ["name"] = p.Name,
+                ["pid"] = p.Pid,
+                ["memoryMb"] = p.MemoryMb,
+                ["runningForSec"] = p.RunningForSec,
+                ["team"] = p.Team,
+                ["member"] = p.Member,
+            })]);
+        return o;
+    }
 
     private static JsonNode? Fix(DoctorFix? f) => f is null ? null : new JsonObject
     {

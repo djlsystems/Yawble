@@ -1140,7 +1140,8 @@ public sealed class SandboxLauncher(
                 {
                     activity.Touch();
                     // The run's memory, process and CPU limits, where the backend enforces them (RunLimits).
-                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(compiled.Compute) : backend;
+                    // A memory or CPU limit the policy leaves unset gets the default (RunLimits.WithDefaults).
+                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(RunLimits.WithDefaults(compiled.Compute, RunLimits.MachineMemoryMb())) : backend;
                     process = kind == RunKind.Headless
                         ? spawner.Spawn(requestJson)
                         : spawner.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
@@ -1181,11 +1182,12 @@ public sealed class SandboxLauncher(
                         : null;
                     // The run's temp folder goes only once its processes are gone (a live build holds sockets in it), and
                     // before the run is reported done.
+                    var tree = TreeFor(process.Id);
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
-                        answer is null ? null : () => answer.At, TreeFor(process.Id),
+                        answer is null ? null : () => answer.At, tree,
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },
                         Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk);
-                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output);
+                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output, tree);
                     registry.Add(live);
                     SupervisedExit exit;
                     try
@@ -1196,6 +1198,8 @@ public sealed class SandboxLauncher(
                     {
                         registry.Remove(live);
                     }
+                    // A run stopped on a hard limit says so at the end of its own output too, not only on its card.
+                    if (exit.Limit is { } hit) output.Write(System.Text.Encoding.UTF8.GetBytes($"\r\n[yawble] {hit.Reason}\r\n"));
 
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();

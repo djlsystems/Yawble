@@ -302,6 +302,7 @@ public sealed class ConciergeReadTools(
         var slots = await bus.RunSlotsAsync(ct);
         sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
+        sb.AppendLine(await RunProcessesLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
         var decisionLines = new List<string>();
@@ -366,6 +367,30 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// system_status's line on what the going runs use now (runs.processes): per run its processes and committed memory,
+    /// "none" when no run is going, and said, not skipped, when it cannot be read.
+    /// </summary>
+    private async Task<string> RunProcessesLineAsync(CancellationToken ct)
+    {
+        JsonObject? r;
+        try { r = await ui("runs.processes", null, ct) as JsonObject; }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Runs' processes and memory: not available from here ({e.Message}); check not run.";
+        }
+        if (r?["runs"] is not JsonArray runs) return "Runs' processes and memory: not available from here (check not run).";
+        if (runs.Count == 0) return "Runs' processes and memory: no run is going.";
+        var parts = runs.OfType<JsonObject>().Select(o =>
+        {
+            var runId = o["runId"] is JsonValue v && v.TryGetValue<long>(out var id) ? $" (run {id.ToString(CultureInfo.InvariantCulture)})" : "";
+            var count = o["processes"]?.GetValue<int>() ?? 0;
+            var mb = o["memoryMb"]?.GetValue<double>() ?? 0;
+            return $"{S(o, "team")}/{S(o, "member")}{runId}: {count} process{(count == 1 ? "" : "es")}, {mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
+        });
+        return $"Runs' processes and memory now: {string.Join("; ", parts)}.";
     }
 
     // ------------------------------------------------------------------------------------------------ integrations
