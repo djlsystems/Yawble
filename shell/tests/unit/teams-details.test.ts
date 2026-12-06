@@ -369,6 +369,61 @@ describe('Teams page: the Details table', () => {
     w.unmount();
   });
 
+  it('each row shows its team\'s state like a tile: is-<state> and data-state from teamState(); archived rows are plain', async () => {
+    const teams = [
+      mk(1, 'run', { running: 1 }),
+      mk(2, 'wait', { waiting: 1 }),
+      mk(3, 'pause', { paused: true }),
+      mk(4, 'queue', { queued: 2 }),
+      mk(5, 'idle'),
+      mk(6, 'host', { hostRunning: 1 }),
+    ];
+    const w = mountList(teams, [mk(7, 'old', { archived: true, running: 1 })]);
+    const rows = w.get('[data-test=teams-details]').findAll('[data-test=teams-row]');
+    const want = ['running', 'waiting', 'paused', 'queued', 'idle', 'running'];
+    rows.forEach((r, i) => {
+      expect(r.classes()).toContain(`is-${want[i]}`);
+      expect(r.attributes('data-state')).toBe(want[i]);
+      expect(r.classes().filter((c) => c.startsWith('is-'))).toHaveLength(1);
+    });
+    await w.get('[data-test=show-archived]').trigger('click');
+    const old = w.get('[data-test=teams-details-archived]').get('[data-test=teams-row]');
+    expect(old.classes().filter((c) => c.startsWith('is-'))).toEqual([]);
+    expect(old.attributes('data-state')).toBeUndefined();
+    // A picked row keeps its state class beside .picked.
+    await rows[0].get('[data-test=teams-pick]').trigger('click');
+    expect(w.get('[data-test=teams-details]').findAll('[data-test=teams-row]')[0].classes()).toEqual(expect.arrayContaining(['picked', 'is-running']));
+    w.unmount();
+  });
+
+  it('the state edge: theme colours per state, queued dashed, running moves and stands still under reduced motion, .picked still shown', () => {
+    const css = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsTable.vue'), 'utf8').split('<style scoped>')[1]!;
+    /** The declarations of the first rule written exactly `<sel> { ... }`. */
+    const rule = (sel: string) => {
+      const at = css.indexOf(sel);
+      return at < 0 ? '' : css.slice(at + sel.length, css.indexOf('}', at));
+    };
+    expect(rule('.list tr.is-waiting {')).toContain('var(--state-decision)');
+    expect(rule('.list tr.is-queued {')).toContain('var(--state-waiting)');
+    expect(rule('.list tr.is-paused {')).toContain('var(--state-blocked)');
+    expect(rule('.list tr.is-running {')).toContain('var(--state-running)');
+    expect(css).toMatch(/tr\.is-waiting td\.pk, \.list tr\.is-queued td\.pk, \.list tr\.is-paused td\.pk \{ border-left-color: var\(--team-state\); \}/);
+    expect(rule('.list tr.is-queued td.pk {')).toContain('border-left-style: dashed');
+    expect(css).not.toMatch(/tr\.is-idle/); // idle stays plain
+    expect(css).not.toMatch(/tr\.archived/); // archived too
+    // Running: a moving edge, solid when motion is reduced.
+    const running = rule('.list tr.is-running td.pk::before {');
+    expect(running).toMatch(/animation: teams-row-running [^;]*infinite/);
+    expect(css).toMatch(/@keyframes teams-row-running/);
+    const reduced = css.split('@media (prefers-reduced-motion: reduce)')[1] ?? '';
+    expect(reduced).toMatch(/\.list tr\.is-running td\.pk::before \{ animation: none; background: var\(--team-state\); \}/);
+    // The selection's background stays on the cells; the edge is a border / pseudo-element, never a background on them.
+    expect(css).toMatch(/\.list tr\.picked td \{ background:/);
+    expect(css).not.toMatch(/tr\.is-[a-z]+ td \{[^}]*background/);
+    // Theme colours only.
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+  });
+
   it('on a phone: the switch shows, the table scrolls in its own wrapper, its tap targets are 44 px', async () => {
     const real = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
@@ -410,30 +465,85 @@ describe('Teams page: the toolbar', () => {
   const bar = (w: W) => w.getComponent(TeamsToolbar);
   const acting = (calls: Call[], method: string) => calls.filter((c) => c.method === method).map((c) => c.params.teamId);
 
-  it('is shown in both views; in Tiles it gets no selection, so only New team applies; one New team button in Details', async () => {
-    const { w } = mountWithCalls(three());
-    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
-    expect(bar(w).props('selected')).toEqual([]);
-    expect(bar(w).props('archivedView')).toBe(false);
-    expect(w.get('[data-test=teams-tb-new-team]').attributes('disabled')).toBeUndefined();
-    expect(w.get('[data-test=teams-tb-pause]').attributes('disabled')).toBeDefined();
-
-    await w.get('[data-test=teams-view-details]').trigger('click');
-    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
-    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
-    expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
+  it('Tiles: no toolbar; New team is a button in the page head, beside the view switch, that opens the new-team flow', async () => {
+    const { w, calls } = mountWithCalls(three());
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
+    expect(w.find('[data-test=teams-tb-new-team]').exists()).toBe(false);
+    const head = w.get('.teams-head');
+    const btn = head.get('[data-test=teams-new-team]');
+    expect(btn.text()).toBe('New team');
+    expect(btn.attributes('title')).toBe('New team');
+    expect(btn.attributes('aria-label')).toBe('New team');
+    expect(btn.find('svg').exists()).toBe(true);
+    expect(btn.element.parentElement).toBe(head.get('[data-test=teams-view-switch]').element.parentElement);
+    await btn.trigger('click');
+    expect(w.emitted('new-team')).toEqual([[]]);
+    expect(calls.map((c) => c.method)).not.toContain('teams.create');
     w.unmount();
   });
 
-  it('New team and Settings do what the page does for them', async () => {
-    setTeamsViewMode('details');
-    const teams = three();
-    const { w } = mountWithCalls(teams);
+  it('Details: the toolbar with one New team (the same flow) and no Settings button; no head New team', async () => {
+    const { w } = mountWithCalls(three());
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
+    expect(w.find('[data-test=teams-new-team]').exists()).toBe(false);
+    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false);
+    expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(bar(w).props('archivedView')).toBe(false);
+    await w.findAll('[data-test=teams-pick]')[0].trigger('click');
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false); // one team ticked: still none
     await w.get('[data-test=teams-tb-new-team]').trigger('click');
     expect(w.emitted('new-team')).toEqual([[]]);
-    await w.findAll('[data-test=teams-pick]')[2].trigger('click');
-    await w.get('[data-test=teams-tb-settings]').trigger('click');
+    w.unmount();
+  });
+
+  it('a row\'s Settings opens that team\'s settings and does not tick the row; archived rows have none', async () => {
+    setTeamsViewMode('details');
+    const teams = three();
+    const { w } = mountWithCalls(teams, [mk(7, 'old-one', { archived: true })]);
+    const rows = () => w.get('[data-test=teams-details]').findAll('[data-test=teams-row]');
+    expect(w.get('[data-test=teams-details]').findAll('[data-test=team-row-settings]')).toHaveLength(3);
+    const s = rows()[2].get('[data-test=team-row-settings]');
+    expect(s.attributes('title')).toBe('Settings of Charlie');
+    expect(s.attributes('aria-label')).toBe('Settings of Charlie');
+    expect(s.find('svg').exists()).toBe(true);
+    await s.trigger('click');
     expect(w.emitted('settings')).toEqual([[teams[2]]]);
+    expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(w.emitted('open')).toBeUndefined();
+    // With a row ticked, another row's Settings leaves the selection as it was.
+    await rows()[0].get('[data-test=teams-pick]').trigger('click');
+    await rows()[1].get('[data-test=team-row-settings]').trigger('click');
+    expect(w.emitted('settings')).toEqual([[teams[2]], [teams[1]]]);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1]);
+
+    await w.get('[data-test=show-archived]').trigger('click');
+    expect(w.get('[data-test=teams-details-archived]').find('[data-test=team-row-settings]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('switching Details -> Tiles clears the selection', async () => {
+    setTeamsViewMode('details');
+    const { w } = mountWithCalls(three(), [mk(7, 'old-one', { archived: true })]);
+    await w.findAll('[data-test=teams-pick]')[0].trigger('click');
+    await w.findAll('[data-test=teams-pick]')[2].trigger('click');
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1, 3]);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(bar(w).props('selected')).toEqual([]);
+    expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
+    // An archived selection too: Details comes back on the active teams.
+    await w.get('[data-test=show-archived]').trigger('click');
+    await w.get('[data-test=teams-details-archived]').get('[data-test=teams-pick]').trigger('click');
+    expect(bar(w).props('archivedView')).toBe(true);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    await w.get('[data-test=teams-view-details]').trigger('click');
+    expect(bar(w).props('archivedView')).toBe(false);
+    expect(bar(w).props('selected')).toEqual([]);
     w.unmount();
   });
 

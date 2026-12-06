@@ -11,7 +11,8 @@ import { usePhone } from '../phone';
 /**
  * The Teams page's Details view: one row per team, with a checkbox, its name (opens the team), its state, its size,
  * what runs, its repository and its last activity, and Backlog and Deliverables buttons (each opens that page filtered to
- * the team; neither list is drawn here). The page keeps the selection; the table draws
+ * the team; neither list is drawn here), then, on a team that is not archived, its Settings. A row that is not archived
+ * shows the team's state like a tile does: a coloured left edge (moving while running). The page keeps the selection; the table draws
  * it and says what changed. A click on a box ticks or unticks that row; a shift-click sets every row from the last
  * clicked one to this one the same way. The sort is the table's own (the order given until a header is clicked).
  */
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   open: [teamId: number];
   backlog: [teamId: number];
   deliverables: [teamId: number];
+  settings: [team: TeamSummary];
 }>();
 
 type SortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
@@ -101,11 +103,12 @@ function pick(id: number, e: MouseEvent) {
           <th>Paused</th>
           <th>Repository</th>
           <th :aria-sort="ariaSort('last')"><button type="button" class="sort" data-test="teams-sort-last" @click="sortBy('last')">Last activity{{ arrow('last') }}</button></th>
-          <th><span class="sr-only">Backlog and deliverables</span></th>
+          <th><span class="sr-only">Backlog, deliverables and settings</span></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="t in rows" :key="t.id" :class="{ picked: picked.has(t.id) }" :data-team="t.id" data-test="teams-row">
+        <tr v-for="t in rows" :key="t.id" :class="[{ picked: picked.has(t.id) }, t.archived ? 'archived' : `is-${teamState(t)}`]"
+          :data-state="t.archived ? undefined : teamState(t)" :data-team="t.id" data-test="teams-row">
           <td class="pk"><label class="pkhit"><input type="checkbox" :checked="picked.has(t.id)" :aria-label="`Select ${t.name}`"
             data-test="teams-pick" @click="pick(t.id, $event)" /></label></td>
           <td class="nm">
@@ -126,6 +129,8 @@ function pick(id: number, e: MouseEvent) {
               @click="emit('backlog', t.id)"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
             <button type="button" class="row-btn" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`" data-test="team-row-deliverables"
               @click="emit('deliverables', t.id)"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
+            <button v-if="!t.archived" type="button" class="row-btn icon" :title="`Settings of ${t.name}`" :aria-label="`Settings of ${t.name}`" data-test="team-row-settings"
+              @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /></button>
           </td>
         </tr>
       </tbody>
@@ -160,6 +165,26 @@ th.num .sort { text-align: right; }
 .row-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; box-sizing: border-box; font-size: 12px; line-height: 1;
   white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .row-btn:hover { background: var(--hover); }
+.row-btn.icon { justify-content: center; padding: 0 6px; }
+/* A team's state, as on its tile: a 3 px edge left of the row (on its first cell), in the state's colour. Idle and
+   archived rows keep a transparent edge, so every row's columns line up. The selection's background is on the cells,
+   so a picked row shows both. */
+.list th.pk, .list td.pk { border-left: 3px solid transparent; }
+.list tr.is-waiting { --team-state: var(--state-decision); }
+.list tr.is-queued { --team-state: var(--state-waiting); }
+.list tr.is-paused { --team-state: var(--state-blocked); }
+.list tr.is-waiting td.pk, .list tr.is-queued td.pk, .list tr.is-paused td.pk { border-left-color: var(--team-state); }
+.list tr.is-queued td.pk { border-left-style: dashed; }
+/* Running: the edge is dashes in the running colour that move down, like the tile's moving outline; a solid edge when
+   motion is reduced. */
+.list tr.is-running { --team-state: var(--state-running); }
+.list tr.is-running td.pk { position: relative; }
+.list tr.is-running td.pk::before { content: ''; position: absolute; left: -3px; top: 0; bottom: 0; width: 3px; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, var(--team-state) 0 4px, transparent 4px 7px); animation: teams-row-running .7s linear infinite; }
+@keyframes teams-row-running { from { background-position: 0 0; } to { background-position: 0 7px; } }
+@media (prefers-reduced-motion: reduce) {
+  .list tr.is-running td.pk::before { animation: none; background: var(--team-state); }
+}
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* A phone (usePhone's class, and the same width as @media): the same table, scrolled sideways in its wrapper; every tap target is 44 px. */
 .phone .pkhit { width: 44px; height: 44px; }

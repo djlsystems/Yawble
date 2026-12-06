@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
-import { availableWidth, reloadTileSize, resetTileSize, setTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
+import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
+import { backlogRequest, deliverablesRequest, type BacklogRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
+import { TILE_MIN_W, availableWidth, reloadTileSize, resetTileSize, setTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
@@ -25,7 +29,7 @@ const up = () => window.dispatchEvent(new PointerEvent('pointerup', { pointerId:
 describe('Teams list tiles: one shared size', () => {
   beforeEach(() => { localStorage.clear(); resetTileSize(); document.body.innerHTML = ''; });
 
-  it('gives every team tile the shared size; New team is the toolbar\'s, not a tile', async () => {
+  it('gives every team tile the shared size; New team is the page head\'s button, not a tile or a toolbar', async () => {
     const w = mountList([mk(1, 'a'), mk(2, 'b')]);
     await flushPromises();
     const grid = w.get('[data-test=team-grid]');
@@ -34,7 +38,8 @@ describe('Teams list tiles: one shared size', () => {
     expect(tiles(w)).toHaveLength(2); // the two teams, in the one grid
     for (const t of tiles(w)) expect(grid.element.contains(t.element)).toBe(true);
     expect(grid.find('[data-test=team-card-new-tile]').exists()).toBe(false);
-    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
+    expect(w.findAll('[data-test=teams-new-team]')).toHaveLength(1);
+    expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
     w.unmount();
   });
 
@@ -248,6 +253,89 @@ describe('Teams list tiles: the button row', () => {
     }
     expect(card.get('[data-test=card-delete]').classes()).toContain('danger-text');
     w.unmount();
+  });
+
+  it('Backlog then Deliverables come first, before Settings, named for the team like the Details row buttons', async () => {
+    const w = mountList([mk(1, 'a'), mk(2, 'b', { paused: true })]);
+    await flushPromises();
+    for (const [i, card] of w.findAll('[data-test=team-card]').entries()) {
+      const name = ['a', 'b'][i];
+      const order = card.get('[data-test=card-actions]').findAll('button').map((b) => b.attributes('data-test'));
+      expect(order.slice(0, 3)).toEqual(['card-backlog', 'card-deliverables', 'card-settings']);
+      const bl = card.get('[data-test=card-backlog]');
+      const dl = card.get('[data-test=card-deliverables]');
+      for (const b of [bl, dl]) {
+        expect(b.classes()).toContain('tile-btn');
+        expect(b.find('svg').exists()).toBe(true);
+      }
+      expect(bl.get('.lbl').text()).toBe('Backlog');
+      expect(bl.attributes('title')).toBe(`The Backlog of ${name}`);
+      expect(bl.attributes('aria-label')).toBe(`Backlog of ${name}`);
+      expect(dl.get('.lbl').text()).toBe('Deliverables');
+      expect(dl.attributes('title')).toBe(`The deliverables of ${name}`);
+      expect(dl.attributes('aria-label')).toBe(`Deliverables of ${name}`);
+    }
+    w.unmount();
+  });
+
+  it('the same icons as the Details row buttons', async () => {
+    const w = mountList([mk(1, 'a')]);
+    const t = mount(TeamsTable, { props: { teams: [mk(1, 'a')], selected: [] } });
+    for (const [tile, row] of [['card-backlog', 'team-row-backlog'], ['card-deliverables', 'team-row-deliverables']]) {
+      // The drawing inside the svg (the root carries each parent's scoped-style attribute, so it differs).
+      const inner = w.get(`[data-test=${tile}] svg`).element.innerHTML;
+      expect(inner).not.toBe('');
+      expect(inner).toBe(t.get(`[data-test=${row}] svg`).element.innerHTML);
+    }
+    w.unmount(); t.unmount();
+  });
+
+  it('a tile\'s Backlog and Deliverables open those pages for that team, without opening the team', async () => {
+    backlogRequest.value = null;
+    deliverablesRequest.value = null;
+    const bReq = (): BacklogRequest | null => backlogRequest.value;
+    const dReq = (): DeliverablesRequest | null => deliverablesRequest.value;
+    const w = mountList([mk(1, 'a'), mk(2, 'b'), mk(3, 'c')]);
+    const cards = w.findAll('[data-test=team-card]');
+    await cards[1].get('[data-test=card-backlog]').trigger('click');
+    expect(bReq()).toMatchObject({ teamId: 2 });
+    expect(dReq()).toBeNull();
+    await cards[2].get('[data-test=card-deliverables]').trigger('click');
+    expect(dReq()).toMatchObject({ teamId: 3 });
+    expect(dReq()?.deliverable).toBeUndefined();
+    expect(bReq()).toMatchObject({ teamId: 2 });
+    await cards[0].get('[data-test=card-backlog]').trigger('click');
+    expect(bReq()).toMatchObject({ teamId: 1 });
+    expect(w.emitted('open')).toBeUndefined();
+    expect(w.emitted('settings')).toBeUndefined();
+    w.unmount();
+  });
+
+  it('archived tiles have no Backlog or Deliverables buttons', async () => {
+    const w = mountList([], [mk(3, 'old', { archived: true })]);
+    await w.get('[data-test=show-archived]').trigger('click');
+    const t = w.get('[data-test=archived-team-card]');
+    expect(t.find('[data-test=card-backlog]').exists()).toBe(false);
+    expect(t.find('[data-test=card-deliverables]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('icons-only, the six buttons fit the smallest tile on a desktop and a 375 px phone', () => {
+    const css = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
+    const px = (re: RegExp) => Number(css.match(re)?.[1]);
+    const gap = px(/\.card-actions \{[^}]*gap: (\d+)px/);
+    const pad = px(/\.team-card \{ position: relative;[^}]*padding: \d+px (\d+)px/);
+    const icon = px(/\.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/);
+    const phoneIcon = px(/\.phone \.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/);
+    expect([gap, pad, icon, phoneIcon].every((n) => n > 0)).toBe(true);
+    const w = mountList([mk(1, 'a')]);
+    const n = w.get('[data-test=card-actions]').findAll('button').length;
+    w.unmount();
+    expect(n).toBe(6); // backlog, deliverables, settings, pause, archive, delete
+    const need = (each: number) => n * each + (n - 1) * gap;
+    expect(need(icon)).toBeLessThanOrEqual(TILE_MIN_W - 2 * pad);
+    // A 375 px phone: the card is about 325 px wide there (measured by the teams-buttons e2e), less its own padding.
+    expect(need(phoneIcon)).toBeLessThanOrEqual(325 - 2 * pad);
   });
 
   it('shows Resume instead of Pause for a paused team', async () => {
