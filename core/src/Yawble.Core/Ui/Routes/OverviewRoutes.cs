@@ -31,6 +31,11 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.teamTiles", async (p, ct) => TeamTiles(await bus.TeamTilesAsync(ct)));
         routes.Change("app.setTeamTiles", async (p, ct) =>
             TeamTiles(await bus.SetTeamTilesAsync(p.Flag("reset") ? null : new TeamTileSize(p.Int("w"), p.Int("h")), ct)));
+        // The Teams page's view, kept on this computer for the same reason: { view: 'tiles' | 'details' }, tiles when
+        // none is kept. { view } keeps one (exactly 'tiles' or 'details'; anything else is refused) and answers it.
+        routes.Read("app.teamsView", async (p, ct) => new JsonObject { ["view"] = await bus.TeamsViewAsync(ct) });
+        routes.Change("app.setTeamsView", async (p, ct) =>
+            new JsonObject { ["view"] = await bus.SetTeamsViewAsync(p.OneOf("view", BusStore.TeamsViews), ct) });
     }
 
     private static JsonObject TeamTiles(TeamTileSize? s) =>
