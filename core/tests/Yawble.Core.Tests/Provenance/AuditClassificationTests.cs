@@ -30,6 +30,7 @@ public class AuditClassificationTests
         "backlog.attach",
         "app.setTeamTiles",
         "app.setTeamsView",
+        "app.setTeamsSort",
         "backlog.detach",
         "backlog.delete",
         "backlog.dispatch",
