@@ -13,9 +13,9 @@ import Icon from './Icon.vue';
 // in a disabled one's tooltip, is toolbarState() (teamsToolbar.ts). An action calls its method once per team, in
 // order; one team failing does not stop the rest, and each failure is listed as "<team>: <error>". The list is
 // refreshed once at the end, then `done` lets the page clear its selection. In the archived view the buttons that never
-// apply to an archived team (Pause, Resume, Archive) are not shown.
+// apply to an archived team (Pause, Resume, Archive) are not shown. A team's Settings is its row's own button.
 const props = defineProps<{ selected: TeamSummary[]; api: YawbleApi; refresh: () => Promise<void> | void; archivedView?: boolean }>();
-const emit = defineEmits<{ 'new-team': []; settings: [team: TeamSummary]; done: [] }>();
+const emit = defineEmits<{ 'new-team': []; done: [] }>();
 
 const busy = useBusy();
 const anyBusy = computed(() => busy.any());
@@ -29,7 +29,6 @@ const phone = usePhone();
 
 interface Button { action: ToolbarAction; label: string; busyLabel: string; icon: string; danger?: boolean }
 const BUTTONS: Button[] = [
-  { action: 'settings', label: 'Settings', busyLabel: 'Settings', icon: 'settings' },
   { action: 'pause', label: 'Pause', busyLabel: 'Pausing…', icon: 'pause' },
   { action: 'resume', label: 'Resume', busyLabel: 'Resuming…', icon: 'play' },
   { action: 'archive', label: 'Archive', busyLabel: 'Archiving…', icon: 'archive' },
@@ -50,7 +49,6 @@ watch(() => props.selected.map((t) => t.id).join(), () => { confirming.value = n
 
 function click(b: Button) {
   if (anyBusy.value || !state.value[b.action].enabled) return;
-  if (b.action === 'settings') { emit('settings', props.selected[0]); return; }
   if (b.action === 'delete') { confirming.value = [...props.selected]; return; }
   void act(b.action, [...props.selected]);
 }
