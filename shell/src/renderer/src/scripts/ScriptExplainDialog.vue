@@ -286,7 +286,7 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
 </script>
 
 <template>
-  <div class="backdrop" data-test="explain-dialog-backdrop">
+  <div class="backdrop" :class="{ sheet: phone }" data-test="explain-dialog-backdrop">
     <section class="explain" :class="{ phone }" role="dialog" aria-modal="true" :aria-label="`What ${script.name} does`" data-test="explain-dialog">
       <header class="top">
         <div class="heading">
@@ -412,20 +412,27 @@ const legend = FLOW_KINDS.map((k) => ({ kind: k, ...KIND_INFO[k], d: shapePath(k
 </template>
 
 <style scoped>
-.backdrop { position: fixed; inset: 0; z-index: 10; background: var(--backdrop); display: flex; padding: 16px; box-sizing: border-box; }
-.explain { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border-radius: 10px; box-shadow: 0 10px 40px var(--shadow); overflow: hidden; }
+/* As the shared dialogs (Modal.vue): the backdrop starts the dialog below the app bar (--dialog-top), so the title bar,
+   its menu and the window's own controls stay clear of the header's buttons; the dialog is as tall as the window allows. */
+.backdrop { position: fixed; inset: 0; z-index: 10; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: var(--dialog-top) 16px 0; box-sizing: border-box; }
+.explain { flex: 1 1 auto; min-width: 0; height: calc(100vh - var(--dialog-top) - 24px); height: calc(100dvh - var(--dialog-top) - 24px); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border-radius: 10px; box-shadow: 0 10px 40px var(--shadow); overflow: hidden; }
+/* The header: the title, then its buttons; on a narrow window the buttons go onto the next line(s), never off the edge. */
 .top { flex: none; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .heading { flex: 1 1 320px; min-width: 0; }
-h2 { margin: 0; font-size: 17px; }
+h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .description { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
-.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.walks { display: flex; flex-wrap: wrap; gap: 4px; }
-.chip { border-radius: 14px; padding: 3px 10px; font-size: 12px; background: var(--chip); border: 1px solid var(--line); }
+.controls { flex: 0 1 auto; min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.walks { min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { max-width: 100%; overflow-wrap: anywhere; text-align: left; border-radius: 14px; padding: 3px 10px; font-size: 12px; background: var(--chip); border: 1px solid var(--line); }
 .chip.on { background: var(--selected); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
 .main { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
-.chart { min-width: 0; min-height: 0; overflow: auto; padding: 8px;
-  background-color: var(--bg); background-image: radial-gradient(var(--line-strong) 1px, transparent 1.2px); background-size: 18px 18px; }
+/* The chart pane: a note (unsaved typing, words off the chart) on top at its own height, the chart below in the space
+   left, so the pane itself never scrolls and the chart's zoom control stays in view. The chart draws its own dotted
+   canvas, which moves with it; the pane has none of its own. */
+.chart { min-width: 0; min-height: 0; overflow: auto; padding: 8px; display: flex; flex-direction: column; background-color: var(--bg); }
+.chart > .note { flex: none; }
+.chart > :not(.note):not(.error):not(.parse-error):not(.muted) { flex: 1 1 auto; min-height: 0; }
 .parse-error { margin: 16px; padding: 10px 12px; border-radius: 8px; background: var(--bad-bg); color: var(--bad-ink); border: 1px solid var(--bad-line-soft); display: flex; flex-direction: column; gap: 4px; }
 
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
@@ -476,13 +483,17 @@ h2 { margin: 0; font-size: 17px; }
 .error { color: var(--bad); }
 button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/* A phone or a narrow window: the chart above, the explanation below; every control a 44 px target. */
-.explain.phone { border-radius: 0; }
+/* A phone or a narrow window: a full-screen sheet as Modal.vue's (clear of a notch and the home bar), the chart above,
+   the explanation below; every control a 44 px target. */
+.backdrop.sheet { padding: 0; align-items: stretch; }
+.explain.phone { height: 100dvh; max-height: none; border-radius: 0; box-shadow: none; }
+.explain.phone .top { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 6px calc(14px + env(safe-area-inset-left, 0px)); }
 .explain.phone .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 1fr) minmax(0, 1fr); }
-.explain.phone .pane { border-left: 0; border-top: 1px solid var(--line); }
+.explain.phone .pane { border-left: 0; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.explain.phone .controls button, .explain.phone .tabs button, .explain.phone .link { min-height: 44px; min-width: 44px; }
 @media (max-width: 759.98px) {
-  .backdrop { padding: 0; }
-  .explain { border-radius: 0; }
+  .backdrop { padding: 0; align-items: stretch; }
+  .explain { height: 100dvh; max-height: none; border-radius: 0; box-shadow: none; }
   .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 1fr) minmax(0, 1fr); }
   .pane { border-left: 0; border-top: 1px solid var(--line); }
   .controls button, .tabs button, .link { min-height: 44px; min-width: 44px; }
