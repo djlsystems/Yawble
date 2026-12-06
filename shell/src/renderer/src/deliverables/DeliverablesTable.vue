@@ -65,8 +65,8 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
     <tbody>
       <tr v-for="w in rows" :key="w.id" :class="[statusLook(w).status, { sel: selected === w.id, cur: cursor === w.id, fresh: fresh.has(w.id), working: w.working, picked: picked.has(w.id) }]"
         :aria-selected="selected === w.id" :data-wf="w.id" :data-status="w.status" data-test="deliverables-row" @click="emit('select', w)">
-        <td v-if="!readOnly" class="pk" @click.stop><input type="checkbox" :checked="picked.has(w.id)" :aria-label="`Select deliverable #${w.id}`"
-          data-test="deliverables-pick" @click="emit('pick', w, $event)" /></td>
+        <td v-if="!readOnly" class="pk" @click.stop><label class="pkhit"><input type="checkbox" :checked="picked.has(w.id)" :aria-label="`Select deliverable #${w.id}`"
+          data-test="deliverables-pick" @click="emit('pick', w, $event)" /></label></td>
         <td class="st" :title="statusTip(w)">
           <span class="st-in"><DeliverableStatusIcon :deliverable="w" /><span class="st-word" data-test="deliverables-status">{{ statusLook(w).label }}</span></span>
         </td>
@@ -185,6 +185,8 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
   .list tr.sel { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
   .list td.pk { width: 44px; height: 44px; display: grid !important; place-items: center; order: 0; }
   .list td.pk input { width: 20px; height: 20px; }
+  /* The whole 44 px cell ticks the row, not only the 20 px box. */
+  .list td.pk .pkhit { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; }
   .list td.st { flex: 1; }
   .list td.ttl { order: 5; flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
   .list td.itm, .list td.tm, .list td.when { order: 6; }

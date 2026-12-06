@@ -5,6 +5,7 @@ import type {
   DeliverableCounts, DeliverableRow, DeliverablesListAnswer, Goal, ItemTime, TeamSummary,
 } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
+import DeliverablesTable from '../../src/renderer/src/deliverables/DeliverablesTable.vue';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { StorageKey } from '../../src/renderer/src/deliverables/page';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
@@ -92,6 +93,29 @@ describe('ticking deliverables', () => {
     await w.get('[data-test=deliverables-team-filter]').setValue('2');
     await flushPromises();
     expect(w.get('[data-test=deliverables-picked-count]').text()).toBe('1 selected');
+  });
+
+  it('the row box sits in a label that fills its cell: a click on the label ticks that row exactly once', async () => {
+    const w = await page(fake());
+    const table = w.getComponent(DeliverablesTable);
+    const rows = w.findAll('[data-test=deliverables-row]');
+    const hit = rows[1].get('td.pk > label.pkhit');
+    const box = hit.get('input[type=checkbox][data-test=deliverables-pick]');
+    const id = Number(rows[1].attributes('data-wf'));
+    expect(box.attributes('aria-label')).toBe(`Select deliverable #${id}`);
+    await hit.trigger('click');
+    const picks = table.emitted('pick') as [DeliverableRow, MouseEvent][];
+    expect(picks).toHaveLength(1);
+    expect(picks[0][0].id).toBe(id);
+    expect(picks[0][1]).toBeInstanceOf(MouseEvent);
+    expect(w.get('[data-test=deliverables-picked-count]').text()).toBe('1 selected');
+    expect(w.findAll('tr.picked').map((r) => Number(r.attributes('data-wf')))).toEqual([id]);
+    // The tick does not open the row's pane.
+    expect(table.emitted('select')).toBeUndefined();
+    // A second click on the label unticks it, again once.
+    await hit.trigger('click');
+    expect(table.emitted('pick')).toHaveLength(2);
+    expect(w.find('[data-test=deliverables-actions]').exists()).toBe(false);
   });
 
   it('a Visitor has no checkboxes', async () => {
