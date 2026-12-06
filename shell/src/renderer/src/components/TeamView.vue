@@ -31,6 +31,8 @@ import { decisionLayout, questionMarkdown, type DecisionButton } from '../questi
 import { useImageAttachments } from '../imageAttachments';
 import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
+import HostRunChips from './HostRunChips.vue';
+import { hostCountChips, hostRunsNow, teamHostRuns } from '../hostRuns';
 
 // A team's agent list: the Tell Manager box, open needs_decision questions, the cards, and Add agent.
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
@@ -49,6 +51,10 @@ const phone = useNarrow();
 const moreOpen = ref(false);
 const TellShort = 'Tell the Manager…';
 const PhoneActivityRows = 5;
+
+/** The header's host-run counts (TeamSummary hostRunning / hostQueued) and the team's runs from the overview. */
+const hostChips = computed(() => hostCountChips(props.team));
+const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
 const decisions = ref<Decision[]>([]);
@@ -316,6 +322,8 @@ defineExpose({ refresh, openDocuments });
         <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
+        <!-- Its host runs (programs run on this computer for it), beside the agents: "1 host run", "1 queued". -->
+        <span v-for="c in hostChips" :key="c.kind" class="kpi host" :class="{ live: c.kind === 'running' }" :data-test="`kpi-host-${c.kind}`"><span class="sep"> · </span>{{ c.text }}</span>
       </div>
       <!-- A phone: the title and the actions are one row, the actions behind ⋯. Documents and Deliverables are in the
            ⋯ menu first and in the drawer, under the team's name (App.vue, Sidebar.vue). Every item
@@ -354,6 +362,8 @@ defineExpose({ refresh, openDocuments });
     <CodeDialog v-if="codeTarget" :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
+    <!-- The team's host runs, each a chip that opens its live view (a phone too: the header's count chips are hidden there). -->
+    <div v-if="teamRuns.length" class="host-line" data-test="team-host-runs"><span class="muted small">Host runs:</span> <HostRunChips :runs="teamRuns" /></div>
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
     <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
 
@@ -476,6 +486,7 @@ h2 { font-size: 16px; margin: 0; }
 .kpi b { color: var(--ink); font-weight: 600; margin-right: 3px; }
 .kpi.live { background: var(--ok-bg); color: var(--ok); }
 .kpi.live b { color: var(--ok); }
+.host-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* In the text, not on screen: the title reads "Team X · 3 agents · 1 running · 0 queued". */
 .sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

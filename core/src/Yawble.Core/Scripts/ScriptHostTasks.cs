@@ -159,7 +159,7 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
             throw new ScriptRefusal(r.MissingEnv is { Length: > 0 } missing
                 ? $"the host task {r.TaskName} did not run: a variable it takes from a Connection cannot be read ({missing}). The person fixes the Connection in Settings > Integrations > Connections, or the task."
                 : $"the host task {r.TaskName} did not run: its checkout moved to another commit or was no longer clean between the decision and the start");
-        if (r.State == "interrupted") throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) was cut off when the app closed");
+        if (r.State == "interrupted") throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) was {HostTaskRunText.Interrupted}");
         if (r.ExitCode is null && !r.TimedOut && r.KilledBy is null)
             throw new ScriptRefusal($"the host task {r.TaskName} (run {r.Id}) could not start; the log 'Programs run on this computer' has the run");
         var def = r.TaskId is { } id ? tasks.Store.TaskById(id)?.Def : null;

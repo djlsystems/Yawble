@@ -381,7 +381,12 @@ public class HostTaskQueueTests
         Assert.Empty(svc.Store.QueuedRuns());
 
         await svc.WakeLeftQueuedAsync();
-        var told = Assert.Single(wakes); // the person's own run has nobody to wake
+        // The interrupted run's asker is told it did not finish; the person's own run has nobody to wake.
+        Assert.Equal(2, wakes.Count);
+        var cut = Assert.Single(wakes, w => w.Run?.Id == running);
+        Assert.Equal("interrupted", cut.Run!.State);
+        Assert.Contains("interrupted (the app or computer stopped)", cut.Text);
+        var told = Assert.Single(wakes, w => w.Run?.Id != running);
         Assert.Equal(Ada, told.Member);
         Assert.Equal(5, told.Deliverable);
         Assert.Equal(9, told.CausationSeq);
@@ -389,7 +394,7 @@ public class HostTaskQueueTests
         Assert.Equal("not-run", told.Run.State);
         Assert.Contains("the app restarted before it could start", told.Text);
         await svc.WakeLeftQueuedAsync();
-        Assert.Single(wakes); // told once
+        Assert.Equal(2, wakes.Count); // each told once
 
         // Nothing was resumed: a run now starts at once.
         var now = await svc.RunNowAsync(f.TeamId, "build", Ct);

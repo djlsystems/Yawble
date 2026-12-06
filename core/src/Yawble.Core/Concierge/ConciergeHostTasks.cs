@@ -222,18 +222,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 
     // ------------------------------------------------------------------ plumbing
 
-    private static string RunOutcome(TaskRunRow r) => r.State switch
-    {
-        "running" => "running",
-        "queued" => r.WaitsForRunId is { } ahead ? $"queued: {HostTaskService.WaitsText(ahead, r.WaitsForTaskName ?? "another task")}" : "queued",
-        "not-run" => $"did not run ({r.NotRunReason ?? "it left the queue"})",
-        "refused" => r.NotRunReason is { } why ? $"refused (nothing ran): {why}" : "refused (nothing ran)",
-        "interrupted" => "cut off when the app closed",
-        _ when r.TimedOut => "timed out (process tree stopped)",
-        _ when r.KilledBy == "person" => "stopped by the person",
-        _ when r.ExitCode is { } x => $"exit {x}",
-        _ => "could not start",
-    };
+    private static string RunOutcome(TaskRunRow r) => HostTaskRunText.Outcome(r);
 
     private static TimeSpan? Duration(TaskRunRow r) =>
         r.EndedAt is { } e && DateTimeOffset.TryParse(e, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end)

@@ -42,6 +42,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
                 "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]))),
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
+                "tasks.stop" => await StopAsync(Long(p, "runId")),
+                "tasks.run" => tasks.View(Long(p, "runId")),
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),
@@ -59,6 +61,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         action();
         return new JsonObject { ["ok"] = true };
+    }
+
+    private async Task<JsonNode> StopAsync(long runId)
+    {
+        var (stopped, text) = await tasks.StopAsync(runId);
+        return new JsonObject { ["stopped"] = stopped, ["text"] = text };
     }
 
     private async Task<JsonNode?> DeclineAsync(long id, string? note, CancellationToken ct)

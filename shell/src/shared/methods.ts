@@ -23,6 +23,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
+import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
 import type { TeamTilesAnswer } from './coreTypes';
@@ -413,8 +414,10 @@ export const CORE_METHODS = {
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
   'tasks.runNow': m<{ teamId: number; name: string }, TaskRunNowAnswer>(),
+  'tasks.run': m<{ runId: number }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),
+  'tasks.stop': m<{ runId: number }, TaskStopAnswer>(),
 
   'teams.addApproval': m<{ teamId: number; text: string }, TeamApproval>(),
   'teams.addRepo': m<{ teamId: number; name?: string; path?: string; url?: string; writable?: boolean }, TeamRepoAdded>(),
