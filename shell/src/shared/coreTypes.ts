@@ -1679,8 +1679,11 @@ export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLi
 
 /** deliverables.list's state filter (trimmed, any case): a chip or one status. */
 export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'closed' | DeliverableRowStatus;
-/** deliverables.list params, every key optional; goal is a goal's id or "none". */
-export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean };
+/**
+ * deliverables.list params, every key optional; goal is a goal's id or "none". tz: an IANA zone whose local day
+ * counts.completedToday counts (as stats.workSeries' tz); absent, the core's own zone. An older core ignores it.
+ */
+export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean; tz?: string };
 
 // ---- docs ----
 

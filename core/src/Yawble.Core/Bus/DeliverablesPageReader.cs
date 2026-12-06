@@ -111,10 +111,13 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// The page from one read of the database (<paramref name="store"/>) and the engine's state in <paramref name="view"/>.
     /// It touches nothing else of the engine, so it runs without the gate.
     /// </summary>
-    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.</remarks>
-    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true)
+    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.
+    /// <paramref name="zone"/>: counts["completedToday"] is the completed ones whose end falls in today's local day there
+    /// (as stats.workSeries' Day bucket counts them); null: this computer's zone.</remarks>
+    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true,
+        TimeZoneInfo? zone = null)
     {
-        var read = Match(store, view, teamId, q, state, only, include, retros);
+        var read = Match(store, view, teamId, q, state, only, include, retros, zone);
         var (now, byTeam, pending, threads, wakes, counts, matching, retroOf) =
             (read.Now, read.ByTeam, read.Pending, read.Threads, read.Wakes, read.Counts, read.Matching, read.RetroOf);
         var shown = matching.Where((c, i) => i < limit || !c.Head.Ended).ToList();
@@ -153,7 +156,9 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         Dictionary<long, long> RetroOf);
 
     /// <summary>Steps 1 to 5 of the page: which deliverables, their filters, statuses and the chips' counts.</summary>
-    private Matched Match(BusStore store, EngineView view, long? teamId, string? q, string? state, long? only, Func<long, bool>? include, bool retros)
+    /// <remarks><paramref name="zone"/>: the zone whose local day counts["completedToday"] counts (null: this computer's).</remarks>
+    private Matched Match(BusStore store, EngineView view, long? teamId, string? q, string? state, long? only, Func<long, bool>? include, bool retros,
+        TimeZoneInfo? zone = null)
     {
         var now = store.Clock.GetUtcNow();
         var teams = store.Teams();
@@ -231,7 +236,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         }
 
         // 5. The chips' counts (before the state filter and the limit), then the state filter and the limit.
-        var today = now.UtcDateTime.Date;
+        var today = Stats.WorkSeries.DayOf(now, zone ?? TimeZoneInfo.Local);
         var counts = new Dictionary<string, int>
         {
             ["all"] = candidates.Count,
@@ -239,7 +244,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             ["needsYou"] = candidates.Count(c => c.Status == DeliverableStatuses.NeedsYou),
             ["done"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed),
             ["closed"] = candidates.Count(c => c.Status is DeliverableStatuses.Closed or DeliverableStatuses.Expired),
-            ["completedToday"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed && c.Head.EndAt?.UtcDateTime.Date == today),
+            ["completedToday"] = candidates.Count(c => Stats.WorkSeries.CompletedIn(c.Head, c.Status, today)),
             ["retros"] = retroCount,
         };
         foreach (var s in new[] { DeliverableStatuses.Running, DeliverableStatuses.Waiting, DeliverableStatuses.Idle, DeliverableStatuses.Stopped, DeliverableStatuses.Completed, DeliverableStatuses.Expired })
