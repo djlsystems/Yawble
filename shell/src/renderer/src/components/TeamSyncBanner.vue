@@ -81,6 +81,9 @@ const mergingText = computed(() => {
   const n = merging.value.length;
   return `Merging: ${n} member${n === 1 ? ' is' : 's are'} bringing ${n === 1 ? 'their branch' : 'their branches'} up to the team branch`;
 });
+// The core could not read git: the note and members above are what it stored last, so they may be out of date. An
+// older core sends no error (read as none); a failed call (an older core's git_failed) shows no banner, as before.
+const gitError = computed(() => state.value?.error?.trim() || null);
 const sinceText = (at: string) => { const a = agoWords(at); return a ? `since ${a}` : ''; };
 
 usePoll(load, props.pollMs ?? 60000);
@@ -89,7 +92,7 @@ defineExpose({ load });
 </script>
 
 <template>
-  <div v-if="state && (state.note || merging.length || state.behind || done || error)" class="sync" data-test="team-sync">
+  <div v-if="state && (state.note || merging.length || gitError || state.behind || done || error)" class="sync" data-test="team-sync">
     <div v-if="state.note" class="note" data-test="team-sync-note" role="alert">
       <div class="head">
         <strong>Needs you: the branches could not be brought up automatically.</strong>
@@ -117,6 +120,8 @@ defineExpose({ load });
         </li>
       </ul>
     </div>
+    <p v-if="gitError" class="git-error small" data-test="team-sync-git-error" role="status">
+      Git could not be read, so this list may be out of date: {{ gitError }}</p>
     <p v-if="state.behind" class="behind small" data-test="team-behind">
       <button v-if="state.behind.from && state.behind.to" type="button" class="count" data-test="team-behind-count"
         :aria-expanded="!!range" title="Show these commits" @click="toggleRange">{{ state.behind.text }}</button>
@@ -154,6 +159,8 @@ defineExpose({ load });
 .merging .caret { display: inline-block; width: 1em; }
 .merging .who { margin: 2px 0 0 18px; padding: 0; }
 .merging .who > li { margin-top: 2px; }
+/* Git unreadable: what is shown may be stale. A warning edge, theme colours only. */
+.git-error { margin: 4px 0; padding-left: 8px; border-left: 3px solid var(--warn); color: var(--ink); overflow-wrap: anywhere; }
 .behind { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 /* The count is a link, as in the Git dialog. */
 .count { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
