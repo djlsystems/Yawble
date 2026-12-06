@@ -96,7 +96,7 @@ export function statusLine(s: TrayStatus | null): string {
   return parts.join(' · ');
 }
 
-/** The newest thing waiting for the person (app.overview newest): a question, a tool-call approval, a program to run, a host, a tool or a folder request. */
+/** The newest thing waiting for the person (app.overview newest): a question, a tool-call approval, a program to run, a host, a tool, a folder request or a team sync conflict. */
 export interface NeedsYouNewest { kind: string; title: string; team?: string | null; at?: string }
 
 const NewestKind: Record<string, string> = {
@@ -106,6 +106,7 @@ const NewestKind: Record<string, string> = {
   host: 'a host to allow',
   tool: 'a tool to install',
   folder: 'a folder request',
+  sync: 'a team sync conflict',
 };
 
 /**

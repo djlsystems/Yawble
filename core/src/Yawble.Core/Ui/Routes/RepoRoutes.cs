@@ -88,9 +88,8 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
             try { behind = await repos.BehindBaseAsync(teamId, team.Name, DateTimeOffset.UtcNow, ct); }
             catch (Exception e) when (e is Teams.GitException or IOException or InvalidOperationException) { }
         }
-        Teams.TeamSyncState state;
-        try { state = await repos.SyncStateAsync(teamId, ct); }
-        catch (Teams.GitException e) { throw new RpcException("git_failed", e.Message); }
+        // A git read that fails still answers what is stored, with git's message in error.
+        var state = await repos.SyncStateAsync(teamId, ct);
         return new JsonObject
         {
             // note: only what the person must act on (the team branch's conflict, a fetch-back that failed, an escalated
@@ -106,6 +105,8 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
             ["staleAfterMinutes"] = (int)Teams.TeamRepos.StaleAfter.TotalMinutes,
             ["baseBranch"] = repos.RepoOf(teamId)?.BaseBranch,
             ["behind"] = behind is { Behind: > 0 } b ? new JsonObject { ["teamBranch"] = b.TeamBranch, ["count"] = b.Behind, ["text"] = b.Text, ["from"] = b.Range?.From, ["to"] = b.Range?.To } : null,
+            // error: why git could not be read for this answer (note and members are then what is stored), null when it could.
+            ["error"] = state.Error,
         };
     }
 

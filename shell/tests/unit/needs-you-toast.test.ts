@@ -15,6 +15,8 @@ describe('the needs-you notification', () => {
     expect(needsYouToast(2, { kind: 'host', title: 'pypi.org', team: 'web' })).toBe('2 things waiting for you. Newest: a host to allow from web: pypi.org');
     expect(needsYouToast(2, { kind: 'tool', title: 'nodejs-lts', team: 'web' })).toBe('2 things waiting for you. Newest: a tool to install from web: nodejs-lts');
     expect(needsYouToast(2, { kind: 'folder', title: 'C:\\data', team: 'web' })).toBe('2 things waiting for you. Newest: a folder request from web: C:\\data');
+    expect(needsYouToast(1, { kind: 'sync', title: 'team/web could not be brought up to main', team: 'web' }))
+      .toBe('1 thing waiting for you. Newest: a team sync conflict from web: team/web could not be brought up to main');
   });
 
   it('leaves the team out when there is none, and cuts a long title', () => {
