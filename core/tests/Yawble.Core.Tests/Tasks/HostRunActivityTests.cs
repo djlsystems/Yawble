@@ -232,7 +232,7 @@ public class HostRunActivityTests
             "print src/Billing.cs(12,5): error CS1002: ; expected",
             "print   Failed Yawble.Core.Tests.SiteBillingPageTests.Totals [12 ms]",
             "print all fine here: 0 failed",
-            $"wait-for 60 {flag}"));
+            $"wait-for {flag} 60"));
         f.Commit("a long run that shows failures");
         await f.SaveAsync(f.Def("test-ref"));
         var rpc = new HostTaskRpc(f.Svc, _ => ["main"]);
@@ -299,7 +299,7 @@ public class HostRunActivityTests
             Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.stop", new JsonObject(), Ct))).Code);
             view = (await rpc.DispatchAsync("tasks.run", new JsonObject { ["runId"] = runId }, Ct))!.AsObject();
         }
-        Assert.Single(f.Wakes.Where(w => w.Run?.Id == runId)); // still once
+        Assert.Single(f.Wakes, w => w.Run?.Id == runId); // still once
         Assert.Equal("stopped", view["state"]!.GetValue<string>());
         Assert.Equal("stopped by the person", view["text"]!.GetValue<string>());
         Assert.Equal("person", view["killedBy"]!.GetValue<string>());
@@ -312,7 +312,7 @@ public class HostRunActivityTests
     {
         using var f = new TaskFixture();
         var flag = Path.Combine(f.Db.Dir, "go.flag");
-        f.Write(f.ScriptPath, $"wait-for 60 {flag}");
+        f.Write(f.ScriptPath, $"wait-for {flag} 60");
         f.Commit("waits");
         await f.SaveAsync(f.Def("long"));
         var first = await f.Svc.RunNowAsync(f.TeamId, "long", Ct);
