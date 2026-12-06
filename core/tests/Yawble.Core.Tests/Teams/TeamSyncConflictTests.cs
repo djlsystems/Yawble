@@ -23,10 +23,36 @@ public class TeamSyncConflictTests
 
     private static readonly DateTimeOffset Start = new(2026, 12, 6, 9, 0, 0, TimeSpan.Zero);
 
-    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    private class Clock(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>A clock whose timers never run by themselves: each is kept with its wait, and a test fires it.</summary>
+    private sealed class TimerClock(DateTimeOffset now) : Clock(now)
+    {
+        public List<ManualTimer> Timers { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var t = new ManualTimer(callback, state, dueTime);
+            lock (Timers) Timers.Add(t);
+            return t;
+        }
+
+        /// <summary>The timer armed last that is not disposed.</summary>
+        public ManualTimer Armed() { lock (Timers) return Timers.Last(t => !t.Disposed); }
+    }
+
+    private sealed class ManualTimer(TimerCallback callback, object? state, TimeSpan due) : ITimer
+    {
+        public TimeSpan Due { get; private set; } = due;
+        public bool Disposed { get; private set; }
+        public void Fire() => callback(state);
+        public bool Change(TimeSpan dueTime, TimeSpan period) { Due = dueTime; return true; }
+        public void Dispose() => Disposed = true;
+        public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
     }
 
     private static Func<long, CancellationToken, Task<IReadOnlySet<string>>> Busy(params string[] names) =>
@@ -68,9 +94,9 @@ public class TeamSyncConflictTests
     }
 
     /// <summary>Ada with a parked conflict on members/alpha/ada, first seen at <see cref="Start"/> (a read of teams.syncToBase notes it).</summary>
-    private static async Task<(TeamsFixture F, MemberRef Ada, MemberRef Ben, string Repo, Clock Clock)> AdaInConflictAsync()
+    private static async Task<(TeamsFixture F, MemberRef Ada, MemberRef Ben, string Repo, Clock Clock)> AdaInConflictAsync(Clock? clock = null)
     {
-        var clock = new Clock(Start);
+        clock ??= new Clock(Start);
         var f = new TeamsFixture(clock);
         var (_, ada, ben) = f.Team();
         var repo = (await f.Repos.EnsureTeamRepoAsync(ada.TeamId, "Alpha", Ct)).Path;
@@ -228,10 +254,11 @@ public class TeamSyncConflictTests
         var (f, ada, _, _, clock) = await AdaInConflictAsync();
         using var _f = f;
         f.Repos.BusyMembers = Busy("Ada");
-        Assert.Equal(Start + TeamRepos.StaleAfter, f.Repos.NextStaleAt()); // the timer's time
+        Assert.Equal(Start + TeamRepos.IdleGrace, f.Repos.NextEscalationAt()); // the timer's first time: the idle grace
         await f.Repos.CheckEscalationsAsync(Ct);
 
         clock.Now = Start + TimeSpan.FromMinutes(119);
+        Assert.Equal(Start + TeamRepos.StaleAfter, f.Repos.NextEscalationAt()); // then the stale limit
         Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
         Assert.False(Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members).Escalated);
         Assert.False(await f.Repos.CheckEscalationsAsync(Ct));
@@ -249,14 +276,15 @@ public class TeamSyncConflictTests
         Assert.True(m.Escalated);
         Assert.Equal("stale", m.Reason);
         Assert.Equal(m.Line + " Unresolved for over 2 hours.", state.Note);
-        Assert.Null(f.Repos.NextStaleAt()); // nothing left to wait for
+        Assert.Null(f.Repos.NextEscalationAt()); // nothing left to wait for
     }
 
     [Fact]
     public async Task AConflictWhoseMemberIsIdle_IsEscalatedIdle_OneWithWorkWaitingIsNot()
     {
-        var (f, ada, _, _, _) = await AdaInConflictAsync();
+        var (f, ada, _, _, clock) = await AdaInConflictAsync();
         using var _f = f;
+        clock.Now = Start + TeamRepos.IdleGrace;
 
         f.Repos.BusyMembers = Busy("ADA"); // a queued run or instruction: still being handled (any letter case)
         Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
@@ -311,10 +339,11 @@ public class TeamSyncConflictTests
     [Fact]
     public async Task TurningTheSettingOff_ClearsTheMemberConflicts_AndAnArchivedTeamCountsNothing()
     {
-        var (f, ada, _, _, _) = await AdaInConflictAsync();
+        var (f, ada, _, _, clock) = await AdaInConflictAsync();
         using var _f = f;
         f.Repos.BusyMembers = Busy();
-        Assert.Single(await f.Repos.SyncNotesAsync(Ct)); // idle: escalated
+        clock.Now = Start + TeamRepos.IdleGrace;
+        Assert.Single(await f.Repos.SyncNotesAsync(Ct)); // idle past the grace: escalated
 
         using (var c = Yawble.Core.Storage.Db.Open(f.Db.ConnectionString))
             c.Exec("UPDATE teams SET archived_at = $a WHERE id = $t;", ("$a", Start.ToString("O", System.Globalization.CultureInfo.InvariantCulture)), ("$t", ada.TeamId));
@@ -346,16 +375,10 @@ public class TeamSyncConflictTests
     [Fact]
     public async Task TheOverviewAndTheOrgSummary_CountAMemberConflictOnlyOnceEscalated_AndSyncToBaseAnswersTheShape()
     {
-        var (f, ada, _, _, _) = await AdaInConflictAsync();
+        var (f, ada, _, _, clock) = await AdaInConflictAsync();
         using var _f = f;
-        await using var engine = new BusEngine(f.Db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false, Repos = f.Repos });
-        var terminals = new TerminalHub(new AppEvents());
-        var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
-        var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
-        var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
-        var ui = new UiRpc(engine, new PolicyStore(f.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
-            new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, engine), terminals, 16_384);
-        var rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+        await using var engine = Engine(f);
+        var rpc = Rpc(f, engine);
         async Task<JsonObject> Org() =>
             OrgSummary.Build(await new AppOrgSummarySource(engine, null, null, null, null, null, () => null, Start).ReadAsync(Ct), DateTimeOffset.UtcNow)["needsYou"]!.AsObject();
 
@@ -379,9 +402,14 @@ public class TeamSyncConflictTests
         Assert.Null(entry["reason"]);
         Assert.Contains("does not merge cleanly", entry["line"]!.GetValue<string>());
         Assert.True(sync["on"]!.GetValue<bool>());
+        Assert.True(sync.ContainsKey("error"));
+        Assert.Null(sync["error"]); // git was read
 
-        // As the app reads it: Ada has no run going or queued and nothing waiting, so it is the person's now.
+        // As the app reads it: Ada has no run going or queued and nothing waiting, so once the grace has passed it is the person's.
         f.Repos.BusyMembers = async (teamId, ct) => TeamRepos.BusyMemberNames(await engine.AgentCardsForScreenAsync(teamId, ct));
+        clock.Now = Start + TeamRepos.IdleGrace - TimeSpan.FromMinutes(1);
+        Assert.Equal(0, (await rpc.DispatchAsync("app.overview", null, Ct))!["needsYou"]!.GetValue<int>());
+        clock.Now = Start + TeamRepos.IdleGrace;
         overview = await rpc.DispatchAsync("app.overview", null, Ct);
         Assert.Equal(1, overview!["needsYou"]!.GetValue<int>());
         var alert = Assert.Single(overview["alerts"]!.AsArray())!;
@@ -395,5 +423,137 @@ public class TeamSyncConflictTests
         entry = Assert.Single(sync["members"]!.AsArray())!.AsObject();
         Assert.True(entry["escalated"]!.GetValue<bool>());
         Assert.Equal("idle", entry["reason"]!.GetValue<string>());
+    }
+
+    private static BusEngine Engine(TeamsFixture f) =>
+        new(f.Db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false, Repos = f.Repos });
+
+    /// <summary>The RPCs exactly as UiRpc answers them (the RpcDispatcher a window calls).</summary>
+    private static RpcDispatcher Rpc(TeamsFixture f, BusEngine engine)
+    {
+        var terminals = new TerminalHub(new AppEvents());
+        var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+        var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+        var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+        var ui = new UiRpc(engine, new PolicyStore(f.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+            new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, engine), terminals, 16_384);
+        return new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+    }
+
+    [Fact]
+    public async Task AGitReadThatFails_StillAnswersTheStoredNoteAndMembers_WithGitsMessageInError()
+    {
+        var (f, ada, _, repo, _) = await AdaInConflictAsync();
+        using var _f = f;
+        f.Repos.BusyMembers = Busy("Ada");
+        const string stored = "team/alpha is 1 commit behind main and could not be synced automatically (conflicts in: shared.txt).";
+        using (var c = Db.Open(f.Db.ConnectionString))
+            c.Exec("UPDATE teams SET sync_note = $n, sync_note_at = $a WHERE id = $t;",
+                ("$n", stored), ("$a", Start.ToString("O", System.Globalization.CultureInfo.InvariantCulture)), ("$t", ada.TeamId));
+        await using var engine = Engine(f);
+        var rpc = Rpc(f, engine);
+
+        // The team repository is no git repository now: its .git points nowhere.
+        var dotGit = Path.Combine(repo, ".git");
+        var away = Path.Combine(repo, ".git-away");
+        Directory.Move(dotGit, away);
+        File.WriteAllText(dotGit, "gitdir: " + Path.Combine(repo, "no-such-dir") + "\n");
+        try
+        {
+            var state = await f.Repos.SyncStateAsync(ada.TeamId, Ct);
+            Assert.Equal(stored, state.Note);
+            var m = Assert.Single(state.Members); // what is kept is not dropped
+            Assert.Equal("Ada", m.Member);
+            Assert.Equal(Start, m.Since);
+            Assert.NotNull(state.Error);
+            Assert.Contains("failed", state.Error);
+
+            var sync = (await rpc.DispatchAsync("teams.syncToBase", new JsonObject { ["teamId"] = ada.TeamId }, Ct))!.AsObject();
+            Assert.Equal(stored, sync["note"]!.GetValue<string>());
+            Assert.Equal("Ada", Assert.Single(sync["members"]!.AsArray())!["member"]!.GetValue<string>());
+            Assert.Equal(state.Error, sync["error"]!.GetValue<string>());
+            Assert.True(sync["on"]!.GetValue<bool>());
+            Assert.Equal(120, sync["staleAfterMinutes"]!.GetValue<int>());
+
+        }
+        finally
+        {
+            File.Delete(dotGit);
+            Directory.Move(away, dotGit);
+        }
+
+        var again = await f.Repos.SyncStateAsync(ada.TeamId, Ct);
+        Assert.Null(again.Error);
+        Assert.Equal(stored, again.Note);
+        Assert.Equal(Start, Assert.Single(again.Members).Since);
+    }
+
+    [Fact]
+    public async Task SettingOnWhileGitFails_StillApplies_AndAnswers()
+    {
+        var (f, ada, _, repo, _) = await AdaInConflictAsync();
+        using var _f = f;
+        await using var engine = Engine(f);
+        var rpc = Rpc(f, engine);
+        f.Repos.SetSyncsToBase(ada.TeamId, false); // nothing kept, nothing read
+        var dotGit = Path.Combine(repo, ".git");
+        var away = Path.Combine(repo, ".git-away");
+        Directory.Move(dotGit, away);
+        File.WriteAllText(dotGit, "gitdir: " + Path.Combine(repo, "no-such-dir") + "\n");
+        try
+        {
+            var sync = (await rpc.DispatchAsync("teams.syncToBase", new JsonObject { ["teamId"] = ada.TeamId, ["on"] = true }, Ct))!.AsObject();
+            Assert.True(sync["on"]!.GetValue<bool>());
+            Assert.True(f.Repos.SyncsToBase(ada.TeamId));
+            Assert.Empty(sync["members"]!.AsArray());
+            Assert.Null(sync["note"]);
+            Assert.Contains("failed", sync["error"]!.GetValue<string>());
+        }
+        finally
+        {
+            File.Delete(dotGit);
+            Directory.Move(away, dotGit);
+        }
+    }
+
+    [Fact]
+    public async Task AnIdleMembersConflict_IsNotEscalatedAt9Minutes_IsAt10_AndTheTimerFiresAtTheGrace()
+    {
+        var clock = new TimerClock(Start);
+        var (f, ada, _, _, _) = await AdaInConflictAsync(clock);
+        using var _f = f;
+        f.Repos.BusyMembers = Busy(); // Ada's run ended with nothing queued: the fetch-back found the conflict
+        var fired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Armed when the conflict was first kept: a second past the grace.
+        Assert.Equal(Start + TeamRepos.IdleGrace, f.Repos.NextEscalationAt());
+        var timer = clock.Armed();
+        Assert.Equal(TeamRepos.IdleGrace + TimeSpan.FromSeconds(1), timer.Due);
+
+        clock.Now = Start + TimeSpan.FromMinutes(9);
+        Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
+        var m = Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.False(m.Escalated);
+        Assert.Null(m.Reason);
+        await f.Repos.CheckEscalationsAsync(Ct);
+        Assert.False(await f.Repos.CheckEscalationsAsync(Ct));
+        Assert.Same(timer, clock.Armed()); // still waiting for the grace
+
+        // At exactly the grace it counts.
+        clock.Now = Start + TeamRepos.IdleGrace;
+        m = Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.True(m.Escalated);
+        Assert.Equal(TeamRepos.ReasonIdle, m.Reason);
+
+        // The timer fires: the idle escalation arrives without another read.
+        clock.Now = Start + TeamRepos.IdleGrace + TimeSpan.FromSeconds(1);
+        f.Repos.SyncNotesChanged = () => fired.TrySetResult();
+        timer.Fire();
+        await fired.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var counted = Assert.Single(await f.Repos.SyncNotesAsync(Ct));
+        Assert.EndsWith("Ada has no run going or queued, so the team has stopped handling it.", counted.Note);
+        Assert.Equal(Start + TeamRepos.IdleGrace, counted.At);
+        Assert.Equal(Start + TeamRepos.StaleAfter, f.Repos.NextEscalationAt()); // next: the stale limit
+        Assert.Equal(TeamRepos.StaleAfter - TeamRepos.IdleGrace, clock.Armed().Due);
     }
 }
