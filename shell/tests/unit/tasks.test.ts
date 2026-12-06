@@ -366,6 +366,41 @@ describe('a run allowed that waits for another run to finish', () => {
     await flushPromises();
     expect(w.find('[data-test=task-pwsh-deploy] [data-test=task-last]').text()).toBe('Waiting to start.');
   });
+
+  // The core's own words for a run refused at its turn or at its start.
+  const moved = 'the checkout moved to another commit between the decision and the start';
+  const refusedRun = (id: number, notRunReason: string | null) =>
+    queuedRun(id, { state: 'refused', endedAt: '2026-11-09T21:05:00Z', waitsForRunId: null, waitsForTaskName: null, requestedBy: null, notRunReason });
+
+  it('Recent runs: a refused run says why it did not start when the core says; without a reason it says only that', async () => {
+    const markup = '<b>the task was deleted while the run waited</b>';
+    const { api } = fakeApi({
+      'tasks.list': () => ({ tasks: [], repos: ['main'] }),
+      'tasks.runs': () => [refusedRun(50, moved), refusedRun(51, null), refusedRun(52, ''), refusedRun(53, '   '), refusedRun(54, markup)],
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    const state = (id: number) => w.find(`[data-test=task-run-${id}] [data-test=run-state]`);
+    expect(state(50).text()).toBe(`did not start: ${moved}`);
+    expect(state(51).text()).toBe('did not start');
+    expect(state(52).text()).toBe('did not start');
+    expect(state(53).text()).toBe('did not start');
+    // The reason is text: markup in it is shown, never rendered.
+    expect(state(54).text()).toBe(`did not start: ${markup}`);
+    expect(state(54).find('b').exists()).toBe(false);
+  });
+
+  it('an entry whose last run was refused says why in the same words', async () => {
+    const { api } = fakeApi({
+      'tasks.list': () => ({ tasks: [{ ...requested, lastRun: refusedRun(50, moved) }, { ...requested, id: 4, def: { ...requested.def, name: 'az-webapp' }, lastRun: refusedRun(51, null) }], repos: ['main'] }),
+      'tasks.runs': () => [],
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    const last = (name: string) => w.find(`[data-test=task-${name}] [data-test=task-last]`).text();
+    expect(last('pwsh-deploy')).toMatch(new RegExp(`^Last run .*: did not start: ${moved}\\.$`));
+    expect(last('az-webapp')).toMatch(/^Last run .*: did not start\.$/);
+  });
 });
 
 describe('task ask card', () => {
