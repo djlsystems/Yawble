@@ -10,8 +10,12 @@ namespace Yawble.Core.Launch;
 /// wxc-exec on a ConPTY the core owns (<see cref="SpawnWithPty(string, PtySize, ComputeLimits?)"/>). Every run's wxc-exec is
 /// in a kill-on-close job the core owns, and the run's memory, process-count and CPU limits are on that job
 /// (<see cref="WithLimits"/>, <see cref="WindowsRunLimits"/>; docs/run-limits-windows.md).
+/// A member's run (<paramref name="owner"/>) starts on a hidden desktop of its own from <paramref name="desktops"/>
+/// (<see cref="HiddenDesktops"/>), so no window it or anything it starts opens reaches the person's desktop; with no
+/// <paramref name="desktops"/>, or for a host run, the process keeps the core's desktop.
 /// </summary>
-public sealed class WxcExecBackend(string executable, string requestDir) : ISandboxBackend, IRunLimitedBackend
+public sealed class WxcExecBackend(string executable, string requestDir, HiddenDesktops? desktops = null, RunOwner owner = RunOwner.Member)
+    : ISandboxBackend, IRunLimitedBackend
 {
     public string Name => "wxc-exec";
 
@@ -53,16 +57,18 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
     {
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
-        var file = WriteRequest(requestJson);
+        var desktop = DesktopForRun();
+        var file = WriteRequest(requestJson, desktop);
         var limits = new WindowsRunLimitsSetter(compute);
         try
         {
-            var process = JobPipeProcess.Start(CommandLineFor(file), limits.Set);
-            return new LimitedSandboxProcess(new WxcExecProcess(process, file), limits.Applied!);
+            var process = JobPipeProcess.Start(CommandLineFor(file), limits.Set, desktop?.Name);
+            return OnDesktop(new LimitedSandboxProcess(new WxcExecProcess(process, file), limits.Applied!), desktop);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
             limits.Applied?.Dispose();
+            desktop?.Dispose();
             try { File.Delete(file); } catch (IOException) { }
             throw new SandboxStartException(12, "wxc-exec.exe did not start: " + e.Message);
         }
@@ -77,29 +83,45 @@ public sealed class WxcExecBackend(string executable, string requestDir) : ISand
     {
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
-        var file = WriteRequest(requestJson);
+        var desktop = DesktopForRun();
+        var file = WriteRequest(requestJson, desktop);
         var limits = new WindowsRunLimitsSetter(compute);
         try
         {
-            var pty = ConPtyProcess.Start(CommandLineFor(file), size, configureJob: limits.Set);
-            return new LimitedSandboxProcess(new WxcExecPtyProcess(pty, file), limits.Applied!);
+            var pty = ConPtyProcess.Start(CommandLineFor(file), size, configureJob: limits.Set, desktop: desktop?.Name);
+            return OnDesktop(new LimitedSandboxProcess(new WxcExecPtyProcess(pty, file), limits.Applied!), desktop);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
             limits.Applied?.Dispose();
+            desktop?.Dispose();
             try { File.Delete(file); } catch (IOException) { }
             throw new SandboxStartException(12, "wxc-exec.exe did not start on a ConPTY: " + e.Message);
         }
     }
 
-    private string WriteRequest(string requestJson)
+    /// <summary>The hidden desktop this backend's run starts on: one for a member's run, none for a host run or without desktops.</summary>
+    internal RunDesktop? DesktopForRun() => desktops?.For(owner);
+
+    private static ISandboxProcess OnDesktop(ISandboxProcess process, RunDesktop? desktop) =>
+        desktop is null ? process : new DesktopSandboxProcess(process, desktop);
+
+    private string WriteRequest(string requestJson, RunDesktop? desktop)
     {
-        requestJson = WithoutMissingDenied(requestJson);
-        Directory.CreateDirectory(requestDir);
-        var file = Path.Combine(requestDir, $"request-{Guid.NewGuid():N}.json");
-        // The request carries the run token: the file lives in the core's data folder, which no sandbox is granted.
-        File.WriteAllText(file, requestJson);
-        return file;
+        try
+        {
+            requestJson = WithoutMissingDenied(requestJson);
+            Directory.CreateDirectory(requestDir);
+            var file = Path.Combine(requestDir, $"request-{Guid.NewGuid():N}.json");
+            // The request carries the run token: the file lives in the core's data folder, which no sandbox is granted.
+            File.WriteAllText(file, requestJson);
+            return file;
+        }
+        catch
+        {
+            desktop?.Dispose();
+            throw;
+        }
     }
 
     private string CommandLineFor(string requestFile) => CommandLine.Join(TargetOs.Windows, [executable, .. WxcExec.Arguments(requestFile)]);

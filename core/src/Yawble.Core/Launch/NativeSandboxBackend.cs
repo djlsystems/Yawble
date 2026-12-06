@@ -153,9 +153,29 @@ public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBac
 
     private delegate (int Status, IntPtr Handle, SandboxStreamingAbi.ErrorDetail Error) SpawnCall(string requestJson, IntPtr handle);
 
+    /// <summary>The display variables a member's run never gets: with neither, nothing it starts can open a window on the person's screen.</summary>
+    public static IReadOnlyList<string> DisplayVariables { get; } = ["DISPLAY", "WAYLAND_DISPLAY"];
+
+    /// <summary>
+    /// The request without DISPLAY and WAYLAND_DISPLAY in process.env (the compiler never sets them; a team's variables
+    /// could). A virtual display the run starts itself (xvfb-run inside its command) still works. The request is the same
+    /// text when neither is there.
+    /// </summary>
+    public static string WithoutDisplay(string requestJson)
+    {
+        if (System.Text.Json.Nodes.JsonNode.Parse(requestJson) is not System.Text.Json.Nodes.JsonObject request
+            || request["process"]?["env"] is not System.Text.Json.Nodes.JsonArray env) return requestJson;
+        var display = env.Where(n => n?.GetValue<string>() is { } e
+            && DisplayVariables.Any(v => e.StartsWith(v + "=", StringComparison.Ordinal))).ToList();
+        if (display.Count == 0) return requestJson;
+        foreach (var n in display) env.Remove(n);
+        return request.ToJsonString();
+    }
+
     private ISandboxProcess Start(string requestJson, bool pty, SpawnCall spawn)
     {
         Preflight(requestJson);
+        requestJson = WithoutDisplay(requestJson);
         var session = limits is not null && _compute is not null ? limits.Begin(_compute) : RunLimitSession.None;
         try
         {
