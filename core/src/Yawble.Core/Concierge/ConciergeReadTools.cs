@@ -349,8 +349,13 @@ public sealed class ConciergeReadTools(
         sb.AppendLine(folderLines.Count == 0 ? "Folder requests (folders agents asked to read or write): none."
             : $"Folder requests waiting for the person ({folderLines.Count}; they are answered in Needs you, in the window or over the Cloud Link, not from here):");
         foreach (var l in folderLines) sb.AppendLine(l);
-        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count} item(s) ({needsYou} decision(s), {asks} approval(s), " +
-                      $"{hostLines.Count} network request(s), {toolLines.Count} tool request(s), {folderLines.Count} folder request(s)).");
+        // A team whose branch sync needs the person (as Needs you counts it): a member conflict its team is still handling is not one.
+        var syncNotes = bus.Repos is { } syncRepos ? await syncRepos.SyncNotesAsync(ct) : [];
+        sb.AppendLine(syncNotes.Count == 0 ? "Branch syncs waiting for the person: none."
+            : $"Branch syncs waiting for the person ({syncNotes.Count}):");
+        foreach (var s in syncNotes) sb.AppendLine($"- {s.Team}: {Clip(s.Note.Replace('\n', ' '), 300)}");
+        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count} item(s) ({needsYou} decision(s), {asks} approval(s), " +
+                      $"{hostLines.Count} network request(s), {toolLines.Count} tool request(s), {folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s)).");
         if (remote)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");

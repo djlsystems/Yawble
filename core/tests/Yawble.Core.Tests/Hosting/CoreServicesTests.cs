@@ -162,7 +162,7 @@ public class CoreServicesTests
         foreach (var member in new[]
         {
             "ScriptRunner.Repos", "IntegrationService.HostTasks", "HostTaskService.ShimDir", "HostTaskService.RepoNamesOf", "HostTaskService.TeamFoldersOf",
-            "HostTaskService.CloudMayDefine", "HostTaskStore.AsksChanged", "TeamRepos.SyncNotesChanged", "ConciergeService.Actions", "ConciergeActions.HostTasks",
+            "HostTaskService.CloudMayDefine", "HostTaskStore.AsksChanged", "TeamRepos.SyncNotesChanged", "TeamRepos.BusyMembers", "ConciergeService.Actions", "ConciergeActions.HostTasks",
             "ConciergeActions.Approvals", "LaunchWiring.HostRefusals",
         })
         {

@@ -39,6 +39,7 @@ import { installCommitResolve } from './commitResolve';
 import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
+import HostRunsIndicator from './components/HostRunsIndicator.vue';
 import { alertCounts, alertsOf } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
@@ -446,6 +447,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <ThemeToggle v-if="!embed" />
         <!-- The bell sits between the theme switch and the gear, only while something waits for the person. -->
         <AlertBell :alerts="alerts" :sound="api.remote ? null : alertSoundOn" @open="openAlert" @sound="setAlertSound" />
+        <!-- Every team's host runs, right after the bell, only while one runs or waits; a row opens its live view. -->
+        <HostRunsIndicator />
         <!-- Settings is this gear at the top right, just right of the theme switch (desktop window, remote view, phone). -->
         <button class="ghost gear" :class="{ on: view === 'settings' }" type="button" data-testid="settings-gear" data-test="settings-gear" title="Settings" aria-label="Settings"
           :aria-current="view === 'settings' ? 'page' : undefined" @click="go('settings')"><Icon name="settings" :size="18" /></button>
@@ -523,7 +526,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .app { display: grid; grid-template-columns: 268px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; height: 100dvh; background: var(--surface); }
 .app.collapsed { grid-template-columns: 56px minmax(0, 1fr); }
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.bar { display: flex; align-items: center; gap: 6px; padding: 10px 16px; min-height: 52px; }
+.bar { display: flex; align-items: center; gap: 6px; padding: 10px 16px; min-height: var(--bar-h); }
 .title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grow { flex: 1; }
 .ghost { border: 0; background: transparent; }
@@ -546,7 +549,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .gear.on { background: var(--selected); color: var(--ink); }
 .gear :deep(svg) { display: block; flex: none; }
 /* Own title bar: drag by the top bar and the sidebar's top row; keep clear of the window controls. */
-.own-bar .bar { -webkit-app-region: drag; height: 52px; box-sizing: border-box;
+.own-bar .bar { -webkit-app-region: drag; height: var(--bar-h); box-sizing: border-box;
   padding-right: calc(10px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
 .own-bar .bar button, .own-bar .bar input, .own-bar .bar select { -webkit-app-region: no-drag; }
 .own-bar :deep(.brand) { -webkit-app-region: drag; }
@@ -566,7 +569,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .app.phone { grid-template-columns: minmax(0, 1fr); height: 100dvh; }
 /* Embedded in the cloud page: no sidebar column, the screens take the full width. */
 .app.embed { grid-template-columns: minmax(0, 1fr); }
-.phone .bar { gap: 2px; min-height: 52px;
+.phone .bar { gap: 2px; min-height: var(--bar-h);
   padding: calc(4px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 4px calc(4px + env(safe-area-inset-left, 0px)); }
 .own-bar.phone .bar { height: auto; }
 .menu-btn { width: 44px; height: 44px; flex: none; color: var(--ink); }
