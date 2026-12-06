@@ -69,7 +69,11 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // integrations.connectionAttention, which the Cloud Link refuses like every integrations.connection* method.
         var reconnect = bus.Integrations?.ConnectionsNeedingReconnect().Count ?? 0;
         needsYou += reconnect;
-        needsYou += bus.Repos?.SyncNotes().Count ?? 0; // a team branch that could not be brought up to its base
+        // A team whose sync needs the person: its branch could not be brought up to its base, a fetch-back failed, or a
+        // member's conflict was escalated. One item per team, in the bell too.
+        var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct) : [];
+        needsYou += syncNotes.Count;
+        foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;

@@ -38,8 +38,11 @@ public sealed class AppOrgSummarySource(
         // How each open deliverable stands, as the Deliverables page says it (every open one is on the page, whatever the limit).
         var statuses = (await bus.DeliverablesPageAsync(null, null, "open", 1, include: null, retros: false, ct).ConfigureAwait(false))
             .Rows.ToDictionary(r => r.Summary.Id, r => (r.Status, r.WaitingFor));
+        // A team whose sync needs the person (as app.overview counts it): a member conflict the team is handling is not one.
+        var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct).ConfigureAwait(false) : [];
         foreach (var t in await bus.TeamsForScreenAsync(ct).ConfigureAwait(false))
         {
+            asks.AddRange(syncNotes.Where(s => s.TeamId == t.Id).Select(s => new OrgAsk("sync", t.Name, s.Note.Split('\n', 2)[0])));
             var cards = await bus.AgentCardsForScreenAsync(t.Id, ct).ConfigureAwait(false);
             teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Where(c => !scriptMembers.Contains(c.Member.Id)).Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,
                 // A run the person stopped is reported as stopped, never as failed.

@@ -895,14 +895,22 @@ public sealed class CoreServices : IAsyncDisposable
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
-        Bus.ScreensChanged = Changes.Teams;
+        Bus.ScreensChanged = Bus.Repos is { } movedRepos
+            ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle
+            : Changes.Teams;
         Integrations.AsksChanged = Changes.Overview;
         if (Integrations.HostTasks is { } taskAsks)
         {
             taskAsks.Service.Store.AsksChanged = Changes.Overview;
             taskAsks.Service.Store.RunsChanged = Changes.Overview; // app.overview's host tasks running now
         }
-        if (Bus.Repos is { } notedRepos) notedRepos.SyncNotesChanged = Changes.Overview;
+        if (Bus.Repos is { } notedRepos)
+        {
+            notedRepos.SyncNotesChanged = Changes.Overview;
+            // Who is working: a member conflict whose member has no run going or queued and no instruction waiting is the person's.
+            var bus = Bus;
+            notedRepos.BusyMembers = async (teamId, ct) => Yawble.Core.Teams.TeamRepos.BusyMemberNames(await bus.AgentCardsForScreenAsync(teamId, ct));
+        }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
     }
 
@@ -977,6 +985,7 @@ public sealed class CoreServices : IAsyncDisposable
             .RequiredWhen(repositories, "HostTaskStore.AsksChanged", hostTasks?.Store.AsksChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
             .RequiredWhen(repositories, "HostTaskStore.RunsChanged", hostTasks?.Store.RunsChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
             .RequiredWhen(repositories, "TeamRepos.SyncNotesChanged", Bus.Repos?.SyncNotesChanged, nameof(SubscribeScreenRefreshes), NoRepositories)
+            .RequiredWhen(repositories, "TeamRepos.BusyMembers", Bus.Repos?.BusyMembers, nameof(SubscribeScreenRefreshes), NoRepositories)
             .Required(_profilesForChangeLog)
             .Required("BusEngine.AgentChanges", Bus.AgentChanges, nameof(MakeAgentProfiles))
             .Required("BusEngine.Audit", Bus.Audit, nameof(MakeAgentProfiles))
