@@ -22,6 +22,7 @@ public sealed class ConPtyProcess : IDisposable
     private readonly SafeFileHandle _job;
     private readonly FileStream _input;
     private readonly FileStream _output;
+    private readonly int? _consoleHostPid;
     private int _disposed;
 
     public int Id { get; }
@@ -40,6 +41,7 @@ public sealed class ConPtyProcess : IDisposable
         _job = job;
         _input = input;
         _output = output;
+        _consoleHostPid = ConsoleHostPid(pseudoConsole);
     }
 
     /// <summary>
@@ -153,11 +155,49 @@ public sealed class ConPtyProcess : IDisposable
         _input.Dispose();
         // ClosePseudoConsole can wait for its output to drain on some builds: never on the caller's thread for long.
         var pc = _pseudoConsole;
-        var closed = Task.Run(() => ClosePseudoConsole(pc));
-        closed.Wait(TimeSpan.FromSeconds(2));
+        CloseWithin(() => ClosePseudoConsole(pc), CloseWait, Id, _consoleHostPid, Log);
         _output.Dispose();
         _job.Dispose();
         _process.Dispose();
+    }
+
+    /// <summary>How long Dispose waits for ClosePseudoConsole before it logs and goes on.</summary>
+    internal static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>Where the core's log lines go (its stderr).</summary>
+    internal static Action<string> Log { get; set; } = line => Console.Error.WriteLine(line);
+
+    /// <summary>
+    /// Runs <paramref name="close"/> off the caller's thread and waits up to <paramref name="wait"/>. When it has not
+    /// returned by then, writes one log line naming the run's process and the console host (when known), so a console
+    /// host left running is noticed; nothing is killed. True when it returned in time.
+    /// </summary>
+    internal static bool CloseWithin(Action close, TimeSpan wait, int runPid, int? hostPid, Action<string> log)
+    {
+        var closed = Task.Run(close);
+        try
+        {
+            if (closed.Wait(wait)) return true;
+        }
+        catch (AggregateException) { return true; }
+        var secs = wait.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        log($"conpty: closing the pseudo console of run process {runPid} has not returned after {secs} s; "
+            + (hostPid is { } p ? $"its console host (pid {p}) may still be running" : "its console host's pid is not known"));
+        return false;
+    }
+
+    /// <summary>
+    /// The pid of the pseudo console's host process, or null. An HPCON points at the PseudoConsole struct
+    /// { hSignal, hPtyReference, hConPtyProcess } (Windows Terminal's conpty.h, which kernel32 ships); the third handle is
+    /// the console host. Read once right after creation, while the struct is certainly alive.
+    /// </summary>
+    private static int? ConsoleHostPid(IntPtr pc)
+    {
+        if (pc == IntPtr.Zero) return null;
+        var host = Marshal.ReadIntPtr(pc, 2 * IntPtr.Size);
+        if (host == IntPtr.Zero) return null;
+        var pid = GetProcessId(host);
+        return pid == 0 ? null : unchecked((int)pid);
     }
 
     private bool JobIsEmpty()
@@ -297,6 +337,9 @@ public sealed class ConPtyProcess : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetProcessId(IntPtr process);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint code);
