@@ -122,11 +122,11 @@ watch([() => props.teams, () => props.archived], () => {
     <!-- The toolbar for the selected teams (and New team) goes here, above both views; the tables' backlog event (a row's Backlog button) is to open the Backlog filtered to that team. -->
     <template v-if="teamsViewMode === 'details'">
       <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
-        @update:selected="select(false, $event)" @open="emit('open', $event)" />
+        @update:selected="select(false, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" />
       <template v-if="archived.length">
         <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
         <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
-          @update:selected="select(true, $event)" @open="emit('open', $event)" />
+          @update:selected="select(true, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" />
       </template>
     </template>
     <template v-else>
