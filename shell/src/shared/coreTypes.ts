@@ -1238,6 +1238,18 @@ export interface TeamSyncState {
   /** from / to: the pair behind count (from = the team tip, to = the base it is behind), passed unchanged to
    * git.commitRange. The core sends both whenever behind is non-null (contract.md); optional only for an older core. */
   behind: { teamBranch: string; count: number; text: string; from?: string | null; to?: string | null } | null;
+  /** Every unresolved member-branch conflict, escalated or not (an escalated one is also a line of note, which then
+   * holds only what the person must act on). Absent from an older core, whose note holds every conflict. */
+  members?: TeamSyncMember[];
+  /** Minutes after which a member conflict nobody resolves is escalated to note (the core's default 120). */
+  staleAfterMinutes?: number;
+}
+/** One member branch that could not be brought up to the team branch. since: ISO-8601 UTC, first seen; repo: the extra
+ * repository's name, null for the main one; reason: why it was escalated (null while the team is handling it);
+ * line: the full note line. */
+export interface TeamSyncMember {
+  member: string; branch: string; repo: string | null; files: string[]; since: string; escalated: boolean;
+  reason: 'stale' | 'idle' | null; line: string;
 }
 /** git.sync, "Sync now" (core Teams/TeamRepos.Sync.cs BranchSyncResult). */
 export interface BranchSyncResult {

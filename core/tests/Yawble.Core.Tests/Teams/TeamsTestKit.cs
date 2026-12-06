@@ -91,14 +91,14 @@ internal sealed class TeamsFixture : IDisposable
     public TeamRepos Repos { get; }
     public List<string> Log { get; } = [];
 
-    public TeamsFixture()
+    public TeamsFixture(TimeProvider? clock = null)
     {
         AppRoot = Path.Combine(Db.Dir, "app");
         Directory.CreateDirectory(AppRoot);
         // The person's own git config never applies to a test's temp repositories (no hooks, no credential helper).
         var emptyGlobal = Path.Combine(Db.Dir, "empty.gitconfig");
         File.WriteAllText(emptyGlobal, "");
-        Repos = new TeamRepos(AppRoot, Db.ConnectionString, log: line => { lock (Log) Log.Add(line); })
+        Repos = new TeamRepos(AppRoot, Db.ConnectionString, clock, log: line => { lock (Log) Log.Add(line); })
         {
             Pusher = new PersonGitPush(globalConfig: emptyGlobal),
         };

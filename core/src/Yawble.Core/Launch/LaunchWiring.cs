@@ -126,8 +126,10 @@ public sealed class LaunchWiring : IAsyncDisposable
             // The model lists runs were answered (Copilot has no listing command), ids only.
             ModelLists = new ModelListsSeen(Path.Combine(data, "model-lists.json")),
         };
+        // Every run of this launcher is a member's: on Windows each starts on a hidden desktop of its own (HiddenDesktops).
         ISandboxBackend backend = OperatingSystem.IsWindows()
-            ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"))
+            ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"),
+                HiddenDesktops.ForThisComputer(log), RunOwner.Member)
             : new NativeSandboxBackend(RunLimits.ForThisHost);
         // macOS: the per-user temp folder each run's own short folder goes in; what a crash or restart left there is
         // removed now (no run of this core is live yet). Another app instance of the same user shares that folder: the
