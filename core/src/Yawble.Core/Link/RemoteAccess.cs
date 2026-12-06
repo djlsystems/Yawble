@@ -133,6 +133,8 @@ public static class RemoteAccess
             "agents.detect", "agents.testSessions", "agents.commandLine", "agents.defaultModels", "agents.models", "agents.resolveModel",
             "agents.runRecords", "agents.versionStatus",
             "runs.list",
+            // Each going run's processes and memory now (ending a run, runs.stop, is a change).
+            "runs.processes",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",

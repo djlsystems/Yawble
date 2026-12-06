@@ -59,7 +59,11 @@ public sealed class UiRpc
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
         new ReleaseRoutes(bus).Register(_routes);
+        new RunRoutes(bus, () => RunProcesses).Register(_routes);
     }
+
+    /// <summary>The going runs' processes and memory (runs.processes); null: not followed in this core.</summary>
+    public Launch.RunProcessKeeper? RunProcesses { get; set; }
 
     /// <summary>Every route of the screens' areas (the "scripts." methods are <see cref="ScriptsRpc"/>'s).</summary>
     internal IReadOnlyCollection<Route> Routes => _routes.All;
@@ -88,8 +92,8 @@ public sealed class UiRpc
     /// <inheritdoc cref="DocRoutes.DeleteDocument"/>
     internal Action<string, string>? DeleteDocument { get => _docs.DeleteDocument; set => _docs.DeleteDocument = value; }
 
-    /// <summary>The methods here, by prefix, and deliverableExtend under its contract name (also bus.deliverableExtend).</summary>
-    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "deliverableExtend";
+    /// <summary>The methods here, by prefix, deliverableExtend under its contract name (also bus.deliverableExtend), and runs.processes.</summary>
+    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "deliverableExtend" or RunRoutes.Processes;
 
     /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
     public ScriptsRpc? Scripts { get; set; }

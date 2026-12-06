@@ -69,9 +69,48 @@ public sealed class WindowsComputeLimits : IComputeLimits
         return null;
     }
 
+    /// <summary>
+    /// The job's processes (JobObjectBasicProcessIdList; a nested job's are the outer job's too): the run's marker reads
+    /// them. Null when the job is closed or cannot be read.
+    /// </summary>
+    public IReadOnlyList<int>? ProcessIds()
+    {
+        if (_job.IsClosed || _job.IsInvalid) return null;
+        var capacity = 64;
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            var header = 2 * sizeof(uint);
+            var size = header + capacity * IntPtr.Size;
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.WriteInt32(buffer, 0, capacity);
+                Marshal.WriteInt32(buffer, sizeof(uint), 0);
+                if (QueryInformationJobObject(_job, JobObjectBasicProcessIdList, buffer, size, IntPtr.Zero))
+                {
+                    var count = Marshal.ReadInt32(buffer, sizeof(uint));
+                    var pids = new List<int>(count);
+                    for (var i = 0; i < count; i++) pids.Add((int)Marshal.ReadIntPtr(buffer, header + i * IntPtr.Size).ToInt64());
+                    return pids;
+                }
+                if (Marshal.GetLastPInvokeError() != ErrorMoreData) return null;
+                var assigned = Marshal.ReadInt32(buffer, 0);
+                capacity = Math.Max(capacity * 2, assigned + 16);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        return null;
+    }
+
     public void Dispose() => _port.Dispose();
 
     // ---- Win32
+
+    private const int JobObjectBasicProcessIdList = 3;
+    private const int ErrorMoreData = 234;
 
     private const int JobObjectExtendedLimitInformation = 9;
     private const int JobObjectAssociateCompletionPortInformation = 7;
@@ -135,4 +174,7 @@ public sealed class WindowsComputeLimits : IComputeLimits
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(SafeHandle job, int cls, ref CpuRateControl info, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeHandle job, int cls, IntPtr info, int size, IntPtr returned);
 }

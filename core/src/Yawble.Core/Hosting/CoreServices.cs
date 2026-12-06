@@ -92,6 +92,8 @@ public sealed class CoreServices : IAsyncDisposable
     public Yawble.Core.Integrations.ShellWebsiteHost WebsiteHost { get; private set; } = null!;
     public Yawble.Core.Ui.TerminalHub Terminals { get; private set; } = null!;
     public Yawble.Core.Launch.RunRegistry Runs { get; private set; } = null!;
+    /// <summary>Every member run's processes, marked while it goes and ended with it (and at start-up, by the sweep, at quit).</summary>
+    public Yawble.Core.Launch.RunProcessKeeper RunProcesses { get; private set; } = null!;
     public Yawble.Core.Teams.GitService Git { get; private set; } = null!;
     public Yawble.Core.Launch.LaunchWiring Launch { get; private set; } = null!;
     public Yawble.Core.Credentials.CredentialService Credentials { get; private set; } = null!;
@@ -196,6 +198,12 @@ public sealed class CoreServices : IAsyncDisposable
     {
         new Yawble.Core.Launch.RunRecordStore(_database).MarkOpenInterrupted();
         Runs = new Yawble.Core.Launch.RunRegistry();
+        // Nothing a member run starts outlives it: what an earlier session's runs left running is ended now, before any run
+        // starts; each run's processes are marked while it goes, ended with it, swept every 10 minutes and at quit.
+        RunProcesses = Own(new Yawble.Core.Launch.RunProcessKeeper(Runs, Path.Combine(_dataDir, Yawble.Core.Launch.RunProcessKeeper.FileName),
+            Yawble.Core.Launch.SystemRunProcessOs.Instance, log: line => _log($"run processes: {line}")));
+        RunProcesses.CleanUpEarlierSession();
+        RunProcesses.Start();
         // git, found where it is installed even when this process's PATH predates the install (its folder goes first on PATH).
         Git = new Yawble.Core.Teams.GitService(new Yawble.Core.Teams.SystemGitHost());
         _host.EnsureGitOnPath();
@@ -338,6 +346,8 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Monitor.StepFeed(_database),
             // The Monitor's code events: commits, merges and pushes the host recorded in the team repositories.
             new Yawble.Core.Monitor.CodeEvents(_database));
+        // runs.processes: each going run's processes and memory.
+        Window.RunProcesses = RunProcesses;
         // A Save refuses an integration no web API and no mailbox of that name exists for.
         Func<string, string, bool> scriptIntegrationExists = (_, name) => ScriptChecks.IntegrationExists(_database, name);
         Window.Scripts = new Yawble.Core.Ui.ScriptsRpc(Bus, ScriptStore, ScriptFolders, ScriptRunner, Events, ScriptProposals, ScriptTools, scriptIntegrationExists)
@@ -596,7 +606,7 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses);
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();
