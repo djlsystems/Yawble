@@ -484,16 +484,17 @@ h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* A phone or a narrow window: a full-screen sheet as Modal.vue's (clear of a notch and the home bar), the chart above,
-   the explanation below; every control a 44 px target. */
-.backdrop.sheet { padding: 0; align-items: stretch; }
-.explain.phone { height: 100dvh; max-height: none; border-radius: 0; box-shadow: none; }
+   the explanation below; every control a 44 px target. Under the app's own bar the sheet starts below the drag strip
+   (--own-bar-top, 0 elsewhere). */
+.backdrop.sheet { padding: var(--own-bar-top) 0 0; align-items: stretch; }
+.explain.phone { height: calc(100dvh - var(--own-bar-top)); max-height: none; border-radius: 0; box-shadow: none; }
 .explain.phone .top { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 6px calc(14px + env(safe-area-inset-left, 0px)); }
 .explain.phone .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 1fr) minmax(0, 1fr); }
 .explain.phone .pane { border-left: 0; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .explain.phone .controls button, .explain.phone .tabs button, .explain.phone .link { min-height: 44px; min-width: 44px; }
 @media (max-width: 759.98px) {
-  .backdrop { padding: 0; align-items: stretch; }
-  .explain { height: 100dvh; max-height: none; border-radius: 0; box-shadow: none; }
+  .backdrop { padding: var(--own-bar-top) 0 0; align-items: stretch; }
+  .explain { height: calc(100dvh - var(--own-bar-top)); max-height: none; border-radius: 0; box-shadow: none; }
   .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 1fr) minmax(0, 1fr); }
   .pane { border-left: 0; border-top: 1px solid var(--line); }
   .controls button, .tabs button, .link { min-height: 44px; min-width: 44px; }

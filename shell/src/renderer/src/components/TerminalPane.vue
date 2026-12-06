@@ -173,7 +173,7 @@ async function close() {
 /* A phone: the whole screen over the page (no side pane crushing the team column), one 44 px header row, the
    terminal filling the rest and never past the bottom (dvh: what the browser really shows). */
 @media (max-width: 759.98px) {
-  .pane.phone { position: fixed; inset: 0; z-index: 9; width: auto; min-width: 0; max-width: none; height: 100dvh; border-left: 0; overflow: hidden; }
+  .pane.phone { position: fixed; inset: 0; top: var(--own-bar-top); z-index: 9; width: auto; min-width: 0; max-width: none; height: calc(100dvh - var(--own-bar-top)); border-left: 0; overflow: hidden; }
   .pane.phone .head { position: relative; flex: none; height: 44px; box-sizing: content-box; gap: 2px;
     padding: env(safe-area-inset-top, 0px) calc(2px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px)); }
   .pane.phone .title { min-width: 0; font-size: 14px; }

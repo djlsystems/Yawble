@@ -46,9 +46,10 @@ h2 { margin: 0; font-size: 16px; }
 .inline-panel.fill { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 /* A narrow window: normal flow, the Settings page scrolls. */
 @media (max-width: 720px) { .inline-panel.fill { display: block; } }
-/* The phone sheet: the whole screen (dvh: what the browser really shows), clear of a notch and the home bar. */
-.backdrop.sheet { padding: 0; align-items: stretch; }
-.modal.sheet, .modal.sheet.wide, .modal.sheet.full { width: 100%; height: 100dvh; max-height: none; border-radius: 0; box-shadow: none; }
+/* The phone sheet: the whole screen (dvh: what the browser really shows), clear of a notch and the home bar; under the
+   app's own bar it starts below the drag strip (--own-bar-top, 0 elsewhere), the backdrop still covering the strip. */
+.backdrop.sheet { padding: var(--own-bar-top) 0 0; align-items: stretch; }
+.modal.sheet, .modal.sheet.wide, .modal.sheet.full { width: 100%; height: calc(100dvh - var(--own-bar-top)); max-height: none; border-radius: 0; box-shadow: none; }
 .modal.sheet { overflow: hidden; }
 .modal.sheet header { position: relative; z-index: 1; padding: calc(4px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 4px calc(14px + env(safe-area-inset-left, 0px)); }
 .modal.sheet h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
