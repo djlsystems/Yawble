@@ -54,13 +54,17 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     public const int DeliverableMessages = 30;
 
     /// <summary>
-    /// deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?, retros?}: {deliverables, counts, truncated, backlog, now}.
+    /// deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?, retros?, tz?}: {deliverables, counts, truncated, backlog, now}.
     /// Without retros: true the Managers' retrospectives are left out of the rows and the counts; counts.retros says how many there are.
+    /// tz: an IANA zone (missing, this computer's), read as stats.workSeries reads it (<see cref="StatsRoutes.ZoneOf"/>; a bad one
+    /// is a bad_params error): counts.completedToday is the completed deliverables whose end (its span's end, else its end
+    /// message) falls in today's local day there, the same number stats.workSeries' Day bucket for today counts as completed.
     /// </summary>
     private async Task<JsonNode> DeliverablesListAsync(RpcArgs p, CancellationToken ct)
     {
+        var (zone, _) = StatsRoutes.ZoneOf(p);
         var f = await FilterAsync(bus, p, ct);
-        var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct);
+        var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct, zone);
         var (assigned, goals) = (f.Assigned, f.Goals);
         return new JsonObject
         {
