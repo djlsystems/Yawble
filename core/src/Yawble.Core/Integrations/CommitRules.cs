@@ -59,6 +59,17 @@ public static partial class CommitRules
         return false;
     }
 
+    /// <summary>
+    /// Whether a line reads part of what it sends from a file or stdin, which the words do not show: a body (--input, any letter
+    /// case), a field value starting with '@' (gh reads -F/--field key=@path from that file, @- from stdin; any word holding "=@",
+    /// separate or attached to the flag), or a word that itself starts with '@'. Such a line is never a shape and never matches one.
+    /// </summary>
+    public static bool ReadsFile(IReadOnlyList<string> args) =>
+        Words(args).Any(w => w.StartsWith('@') || w.Contains("=@", StringComparison.Ordinal) || w.StartsWith("--input", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The check Shape and Match both make on a whole line: a passthrough that does not force and reads nothing from a file.</summary>
+    private static bool Shapeable(List<string> words) => IsPassthroughLine(words) && !Forces(words) && !ReadsFile(words);
+
     /// <summary>A host as compared here: lower case, GitHub's own names (api., www., ssh.) as github.com.</summary>
     private static string NormalHost(string host)
     {
@@ -142,15 +153,15 @@ public static partial class CommitRules
     }
 
     /// <summary>
-    /// The shape of a line, or null. Only for a passthrough line that does not force, reads no body from a file (--input), names one
+    /// The shape of a line, or null. Only for a passthrough line that does not force, reads nothing from a file (<see cref="ReadsFile"/>), names one
     /// owner/repo, and has exactly one value that is a hex sha of 7 to 40 characters: a whole word, or the value of key=value. Whether
     /// the owner/repo is one of the team's repositories and whether a floor refuses the line is the caller's check.
     /// </summary>
     public static ShapeOf? Shape(IReadOnlyList<string> args)
     {
         var words = Words(args);
-        if (words.Count is 0 or > MaxWords || !IsPassthroughLine(words) || Forces(words)) return null;
-        if (words.Any(w => w.Contains('<') || w.Contains('>') || w.Contains('*') || w.StartsWith("--input", StringComparison.OrdinalIgnoreCase))) return null;
+        if (words.Count is 0 or > MaxWords || !Shapeable(words)) return null;
+        if (words.Any(w => w.Contains('<') || w.Contains('>') || w.Contains('*'))) return null;
         (int Index, string Prefix, string Value)? hit = null;
         for (var i = 0; i < words.Count; i++)
         {
@@ -173,7 +184,7 @@ public static partial class CommitRules
     /// <summary>
     /// Whether a shape matches a call: the same number of words, every word but the commit word identical (ordinal), the commit word
     /// its text around the token with a non-empty value in its place that does not start with '@' (gh reads -F x=@path from a file)
-    /// and holds no '&lt;' or '&gt;', the line a passthrough that does not force and names one repository. Returns the value (not yet
+    /// and holds no '&lt;' or '&gt;', the line a passthrough that does not force, reads nothing from a file and names one repository. Returns the value (not yet
     /// checked to be a commit) and the repository, or null.
     /// </summary>
     public static CommitMatch? Match(string pattern, IReadOnlyList<string> args)
@@ -198,7 +209,7 @@ public static partial class CommitRules
         if (word.Length <= prefix.Length + suffix.Length || !word.StartsWith(prefix, StringComparison.Ordinal) || !word.EndsWith(suffix, StringComparison.Ordinal)) return null;
         var value = word[prefix.Length..^suffix.Length];
         if (value.StartsWith('@') || value.Contains('<') || value.Contains('>')) return null;
-        if (!IsPassthroughLine(words) || Forces(words) || Repo(words) is not { } repo) return null;
+        if (!Shapeable(words) || Repo(words) is not { } repo) return null;
         return new CommitMatch(value, repo);
     }
 }
