@@ -90,7 +90,36 @@ public class CommitShapeTests
     [InlineData("api --hostname evil.example https://github.com/repos/o/r/git/refs/heads/master -f sha=abc1234")] // two hosts
     [InlineData("api repos/o/r/git/refs/heads/master -f sha=abc1234 --hostname")] // no host after --hostname
     [InlineData("api repos/o/r/git/refs/heads/master -f sha=abc1234 --hostnamex")]
+    [InlineData("api graphql -F query=@q.graphql -f oid=abc1234 -f r=/repos/o/r")] // a query read from a file
+    [InlineData("api graphql -F query=@- -f oid=abc1234 -f r=/repos/o/r")] // from stdin
+    [InlineData("api graphql -Fquery=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api graphql --field query=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api graphql --field=query=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api graphql --FIELD=query=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api graphql --raw-field query=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api graphql -fquery=@q.graphql -f oid=abc1234 -f r=/repos/o/r")]
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 @body.json")] // a word starting with '@'
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 --INPUT=body.json")]
     public void Shape_IsNull(string line) => Assert.Null(CommitRules.Shape(line.Split(' ')));
+
+    [Fact]
+    public void Shape_AndMatch_NeverForALineThatReadsAFile()
+    {
+        const string plain = "api graphql -f query=q -f oid=abc1234 -f r=/repos/o/r";
+        var s = CommitRules.Shape(plain.Split(' '));
+        Assert.NotNull(s);
+        Assert.Equal("api graphql -f query=q -f oid=<commit> -f r=/repos/o/r", s.Shape);
+        Assert.NotNull(CommitRules.Match(s.Shape, "api graphql -f query=q -f oid=def5678 -f r=/repos/o/r".Split(' ')));
+        // the plain shape does not match the same line with a field read from a file
+        Assert.Null(CommitRules.Match(s.Shape, "api graphql -f query=q -f oid=def5678 -f r=/repos/o/r -F query=@q.graphql".Split(' ')));
+        // nor does a shape that itself holds such a field (saved by hand or before this check) match its own line
+        const string fromFile = "api graphql -F query=@q.graphql -f oid=<commit> -f r=/repos/o/r";
+        Assert.Null(CommitRules.Match(fromFile, "api graphql -F query=@q.graphql -f oid=def5678 -f r=/repos/o/r".Split(' ')));
+        Assert.Null(CommitRules.Match("api graphql -Fquery=@- -f oid=<commit> -f r=/repos/o/r", "api graphql -Fquery=@- -f oid=def5678 -f r=/repos/o/r".Split(' ')));
+        Assert.Null(CommitRules.Match("api graphql @q -f oid=<commit> -f r=/repos/o/r", "api graphql @q -f oid=def5678 -f r=/repos/o/r".Split(' ')));
+        Assert.True(CommitRules.ReadsFile(["api", "--field", "query=@q.graphql"]));
+        Assert.False(CommitRules.ReadsFile(["api", "https://api.github.com/repos/o/r", "-f", "a=b@c"]));
+    }
 
     [Fact]
     public void Shape_ForceFalse_IsNotForcing()
