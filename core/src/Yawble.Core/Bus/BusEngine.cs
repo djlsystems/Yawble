@@ -737,11 +737,17 @@ public sealed partial class BusEngine : IAsyncDisposable
         var admitted = RunScheduler.Admit(SlotsInUse, limit, eligible, memory, out var memoryWait);
         // The one run that starts when none goes, although memory said wait, is counted as a start too.
         if (memory is not null && admitted.Count > 0) gate.Started();
-        // While a budget is set one run starts per memory measure: the gate now says what the rest wait for.
-        if (memory is null && admitted.Count > 1 && gate.Check() is { } held)
+        // Each further start is counted by the gate too (a just-started run at an estimate until measured): the burst
+        // stops where the budget is reached, and the gate says what the rest wait for.
+        if (memory is null)
         {
-            admitted = [admitted[0]];
-            memoryWait = held;
+            for (var i = 1; i < admitted.Count; i++)
+            {
+                if (gate.TryStart() is not { } held) continue;
+                admitted = [.. admitted.Take(i)];
+                memoryWait = held;
+                break;
+            }
         }
         if (memoryWait is not null && _memoryWait is null) Log($"queued runs wait: {memoryWait.Text}");
         _memoryWait = memoryWait;
