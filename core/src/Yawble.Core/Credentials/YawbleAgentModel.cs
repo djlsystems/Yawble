@@ -49,7 +49,7 @@ public sealed class OwnKeyModelSource(CredentialService credentials) : IAgentMod
         var key = credentials.Get(CredentialSlot.YawbleAgentApiKey);
         if (url is null || key is null) return AgentModelResolution.Refused(YawbleAgentModel.NotConfigured);
         if (AgentModelEndpoint.Parse(url, out var baseUrl) is { } why)
-            return AgentModelResolution.Refused($"the Yawble Agent endpoint in Settings cannot be used ({why}): enter it again in Settings → Model credentials");
+            return AgentModelResolution.Refused($"the Yawble Agent endpoint in Settings cannot be used ({why}): enter it again in Settings → Agents → Yawble Agent");
         return new(new AgentModelUpstream(baseUrl!, Header, key, "api-key (own key)"), null);
     }
 }
@@ -75,7 +75,7 @@ public sealed class YawbleAgentModel
     public const string YawbleCloud = "yawbleCloud";
 
     public const string NotConfigured =
-        "Yawble Agent has no model endpoint: add your endpoint's base URL and key in Settings → Model credentials (Yawble Agent)";
+        "Yawble Agent has no model endpoint: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
 
     public const string CloudNotAvailable = "Yawble Cloud model proxy not available yet";
 
