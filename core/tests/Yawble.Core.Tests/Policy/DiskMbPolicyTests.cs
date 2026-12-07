@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Yawble.Core.Tests.Policy;
 
-/// <summary>compute.diskMb: read and written in the global document and both patches, merged like memoryMb, held to the floor's ceiling.</summary>
+/// <summary>compute.diskMb: read and written in the global document and both patches, merged with the tighten and loosen rules, held to the floor's ceiling.</summary>
 public class DiskMbPolicyTests
 {
     private static RunLayout Linux => PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Claude);

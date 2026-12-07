@@ -58,7 +58,11 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
     {
         var scripts = view.Runs.Count == 0 ? 0 : view.Runs.Count(r => store.ScriptMemberIds().Contains(r.Member.Id));
         // An interactive session holds a slot as a run does.
-        return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), store.Queue().Count, scripts);
+        var queued = store.Queue().Count;
+        return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), queued, scripts)
+        {
+            MemoryWait = queued > 0 ? view.MemoryWait : null,
+        };
     }
 
     /// <summary>
@@ -99,6 +103,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
             {
                 // A run of its own going on this computer while the member does not run: it waits on it, it is not idle.
                 WaitingOnHostRun = running ? null : HostRunWait.Of(hostRuns, qualified),
+                MemoryWait = !running && position is not null ? view.MemoryWait : null,
             };
         }).ToArray();
     }

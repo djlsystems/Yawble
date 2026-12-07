@@ -1,4 +1,5 @@
 import type { DeliverableSummary } from '../../../shared/coreTypes';
+import { queuedWaitText } from '../waiting';
 
 /**
  * THE DELIVERABLES ON THE WALL: each team's last few pieces of work (bus.deliverables), coloured and marked by how they
@@ -58,6 +59,13 @@ export const WaitingForSays: Record<string, string> = {
   slot: 'waiting for a run slot', lease: 'waiting for the heavy-work lease', wake: 'waiting for a wake-up',
   'waits-for-run': "waiting for another member's run to end", held: 'team paused', pending: 'has work waiting',
 };
+
+/** What a pending deliverable waits for: a slot wait the core says is for memory reads "waiting for memory (X GB of Y GB in use)". */
+export function waitingForSays(w: Pick<DeliverableSummary, 'waitingFor' | 'memoryWait'>): string {
+  const key = w.waitingFor ?? 'pending';
+  if (key === 'slot') return queuedWaitText(w.memoryWait, WaitingForSays.slot);
+  return WaitingForSays[key] ?? WaitingForSays.pending;
+}
 
 export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>): DeliverableLook {
   return byStatus[deliverableStatus(w)];

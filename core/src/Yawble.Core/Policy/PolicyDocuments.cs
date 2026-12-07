@@ -33,18 +33,30 @@ public sealed record FilesystemPolicy(
 public sealed record NetworkPolicy(IReadOnlyList<string> AllowHosts);
 
 /// <summary>
-/// A run's compute limits (docs/run-limits.md). The core ends a run at either timeout and at the disk quota
-/// (<see cref="DiskMb"/>: the member's folders, measured while the run runs and once when it ends). The memory, CPU and
-/// process caps go to the OS around the sandbox where it offers them (docs/run-limits-windows.md,
-/// docs/run-limits-linux-macos.md). Every cap is merged with the same tighten/loosen rules; null is no cap.
+/// A run's compute limits, the same on every OS. The core ends a run at either timeout and at the disk quota
+/// (<see cref="DiskMb"/>: the member's folders, measured while the run runs and once when it ends; null is no quota).
+/// A run has no memory, CPU or process cap of its own: runs start below normal priority, and the app-wide memory budget
+/// (<see cref="AppPolicy.RunMemoryMb"/>) decides when a run may start.
 /// </summary>
-public sealed record ComputePolicy(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb = null, int? CpuPercent = null, int? MaxProcesses = null,
-    int? DiskMb = null);
+public sealed record ComputePolicy(int IdleTimeoutSec, int WallTimeoutSec, int? DiskMb = null);
 
 public sealed record UiPolicy(string Clipboard);
 
-/// <summary>app.*: the global run limit, the backend, and how many runs may hold the heavy-work lease at once (1-8, default 1).</summary>
-public sealed record AppPolicy(int MaxConcurrentAgents, string Backend, int HeavyWorkAtOnce = 1);
+/// <summary>
+/// app.*: the global run limit, the backend, how many runs may hold the heavy-work lease at once (1-8, default 1), and
+/// the memory for agent runs (<see cref="RunMemoryMb"/>, MB; null is the default, <see cref="RunMemoryBudget.DefaultMb"/>).
+/// </summary>
+public sealed record AppPolicy(int MaxConcurrentAgents, string Backend, int HeavyWorkAtOnce = 1, int? RunMemoryMb = null);
+
+/// <summary>Keys a policy document may carry that are read without error and never kept (gone after the next save).</summary>
+internal static class IgnoredKeys
+{
+    /// <summary>The per-run memory, CPU and process caps, retired from compute.*.</summary>
+    public static readonly string[] Compute = ["memoryMb", "cpuPercent", "maxProcesses"];
+
+    /// <summary>What policy.getGlobal adds to app.* (computed, never stored): ignored when a window sends it back.</summary>
+    public static readonly string[] App = ["runMemoryDefaultMb", "machineMemoryMb"];
+}
 
 /// <summary>policy_global: one row.</summary>
 public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Network, ComputePolicy Compute, UiPolicy Ui, AppPolicy App)
@@ -55,9 +67,7 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         new FilesystemPolicy(["~/src"], [], [],
             ["~/.ssh", "~/.aws", "~/.config/gh", "~/Desktop", "~/Documents", "~/Downloads", "~/Music", "~/OneDrive", "~/Pictures", "~/Videos"]),
         new NetworkPolicy([]),
-        // A machine with no saved global policy caps each run at 90% CPU. Parse never fills this in: a saved
-        // policy without compute.cpuPercent keeps the field unset (the spawn default, RunLimits.DefaultCpuPercent, applies).
-        new ComputePolicy(IdleTimeoutSec: 1800, WallTimeoutSec: 7200, CpuPercent: 90),
+        new ComputePolicy(IdleTimeoutSec: 1800, WallTimeoutSec: 7200),
         new UiPolicy("none"),
         new AppPolicy(MaxConcurrentAgents: 4, Backend: "default"));
 
@@ -74,9 +84,9 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         var app = r.Obj(root, "app");
         r.Only(fs, "filesystem.", "grantableRoots", "readonly", "readwrite", "denied");
         r.Only(net, "network.", "allowHosts");
-        r.Only(compute, "compute.", "idleTimeoutSec", "wallTimeoutSec", "memoryMb", "cpuPercent", "maxProcesses", "diskMb");
+        r.Only(compute, "compute.", ["idleTimeoutSec", "wallTimeoutSec", "diskMb", .. IgnoredKeys.Compute]);
         r.Only(ui, "ui.", "clipboard");
-        r.Only(app, "app.", "maxConcurrentAgents", "backend", "heavyWorkAtOnce");
+        r.Only(app, "app.", ["maxConcurrentAgents", "backend", "heavyWorkAtOnce", "runMemoryMb", .. IgnoredKeys.App]);
         var d = Default;
         var policy = new GlobalPolicy(
             new FilesystemPolicy(
@@ -88,13 +98,10 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
             new ComputePolicy(
                 r.Int(compute, "compute.idleTimeoutSec") ?? d.Compute.IdleTimeoutSec,
                 r.Int(compute, "compute.wallTimeoutSec") ?? d.Compute.WallTimeoutSec,
-                r.Int(compute, "compute.memoryMb"),
-                r.Int(compute, "compute.cpuPercent"),
-                r.Int(compute, "compute.maxProcesses"),
                 r.Int(compute, "compute.diskMb")),
             new UiPolicy(r.String(ui, "ui.clipboard") ?? d.Ui.Clipboard),
             new AppPolicy(r.Int(app, "app.maxConcurrentAgents") ?? d.App.MaxConcurrentAgents, r.String(app, "app.backend") ?? d.App.Backend,
-                r.Int(app, "app.heavyWorkAtOnce") ?? d.App.HeavyWorkAtOnce));
+                r.Int(app, "app.heavyWorkAtOnce") ?? d.App.HeavyWorkAtOnce, r.Int(app, "app.runMemoryMb")));
         if (r.Errors.Count > 0) throw new PolicyException(r.Errors);
         return policy;
     }
@@ -106,10 +113,9 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
             ["idleTimeoutSec"] = Compute.IdleTimeoutSec,
             ["wallTimeoutSec"] = Compute.WallTimeoutSec,
         };
-        if (Compute.MemoryMb is { } m) compute["memoryMb"] = m;
-        if (Compute.CpuPercent is { } c) compute["cpuPercent"] = c;
-        if (Compute.MaxProcesses is { } p) compute["maxProcesses"] = p;
         if (Compute.DiskMb is { } dm) compute["diskMb"] = dm;
+        var app = new JsonObject { ["maxConcurrentAgents"] = App.MaxConcurrentAgents, ["backend"] = App.Backend, ["heavyWorkAtOnce"] = App.HeavyWorkAtOnce };
+        if (App.RunMemoryMb is { } rm) app["runMemoryMb"] = rm;
         return new JsonObject
         {
             ["filesystem"] = new JsonObject
@@ -122,7 +128,7 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
             ["network"] = new JsonObject { ["allowHosts"] = DocReader.Array(Network.AllowHosts) },
             ["compute"] = compute,
             ["ui"] = new JsonObject { ["clipboard"] = Ui.Clipboard },
-            ["app"] = new JsonObject { ["maxConcurrentAgents"] = App.MaxConcurrentAgents, ["backend"] = App.Backend, ["heavyWorkAtOnce"] = App.HeavyWorkAtOnce },
+            ["app"] = app,
         };
     }
 }
@@ -140,8 +146,7 @@ public sealed record FilesystemPatch(IReadOnlyList<string>? Readonly = null, IRe
 
 public sealed record NetworkPatch(IReadOnlyList<string>? AllowHosts = null);
 
-public sealed record ComputePatch(int? IdleTimeoutSec = null, int? WallTimeoutSec = null, int? MemoryMb = null, int? CpuPercent = null, int? MaxProcesses = null,
-    int? DiskMb = null);
+public sealed record ComputePatch(int? IdleTimeoutSec = null, int? WallTimeoutSec = null, int? DiskMb = null);
 
 public sealed record UiPatch(string? Clipboard = null);
 
@@ -177,7 +182,7 @@ public sealed record PolicyPatch(FilesystemPatch? Filesystem = null, NetworkPatc
         var net = r.Obj(root, "network");
         r.Only(net, "network.", "allowHosts");
         var compute = r.Obj(root, "compute");
-        r.Only(compute, "compute.", "idleTimeoutSec", "wallTimeoutSec", "memoryMb", "cpuPercent", "maxProcesses", "diskMb");
+        r.Only(compute, "compute.", ["idleTimeoutSec", "wallTimeoutSec", "diskMb", .. IgnoredKeys.Compute]);
         var ui = kind == PatchKind.Override ? r.Obj(root, "ui") : null;
         r.Only(ui, "ui.", "clipboard");
 
@@ -190,9 +195,6 @@ public sealed record PolicyPatch(FilesystemPatch? Filesystem = null, NetworkPatc
             compute is null ? null : new ComputePatch(
                 r.Int(compute, "compute.idleTimeoutSec"),
                 r.Int(compute, "compute.wallTimeoutSec"),
-                r.Int(compute, "compute.memoryMb"),
-                r.Int(compute, "compute.cpuPercent"),
-                r.Int(compute, "compute.maxProcesses"),
                 r.Int(compute, "compute.diskMb")),
             ui is null ? null : new UiPatch(r.String(ui, "ui.clipboard")));
         if (r.Errors.Count > 0) throw new PolicyException(r.Errors);
@@ -216,9 +218,6 @@ public sealed record PolicyPatch(FilesystemPatch? Filesystem = null, NetworkPatc
             var o = new JsonObject();
             if (c.IdleTimeoutSec is { } i) o["idleTimeoutSec"] = i;
             if (c.WallTimeoutSec is { } w) o["wallTimeoutSec"] = w;
-            if (c.MemoryMb is { } m) o["memoryMb"] = m;
-            if (c.CpuPercent is { } cp) o["cpuPercent"] = cp;
-            if (c.MaxProcesses is { } mp) o["maxProcesses"] = mp;
             if (c.DiskMb is { } dm) o["diskMb"] = dm;
             if (o.Count > 0) root["compute"] = o;
         }

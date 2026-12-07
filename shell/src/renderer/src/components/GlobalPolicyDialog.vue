@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import type { GlobalPolicyDoc } from '../../../shared/coreTypes';
+import type { GlobalPolicyDoc, PolicyGlobalInput } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { CLIPBOARD } from '../policyFields';
 import { fromSeconds, toSeconds, UNIT_SECONDS, type TimeUnit } from '../timeUnits';
+import {
+  fieldToMb, memoryToField, MemoryUnits, runMemoryPlaceholder, runMemoryProblem, switchUnit, type MemoryUnit,
+} from '../runMemory';
 import { addEntries, hasEntries } from '../listEntries';
 import { useHostProblems } from '../hostChecks';
 import GuardrailPanel from './GuardrailPanel.vue';
@@ -17,8 +20,8 @@ import { guardrailsTips } from '../settingsTips';
 
 // The global policy editor, including the one global run limit (app.maxConcurrentAgents).
 // One column of section cards (Limits, Network, Files and folders, Desktop, Sandbox, Guardrail check) and a footer
-// that stays in view with Save. Every field is saved with policy.saveGlobal. The memory, CPU and process caps and the
-// disk quota are not edited here: the values already stored are sent back exactly as loaded.
+// that stays in view with Save. Every field is saved with policy.saveGlobal. The disk quota is not edited here: a value
+// already stored is sent back exactly as loaded. Memory for agent runs shows only for a core that answers its default.
 const props = defineProps<{ api?: YawbleApi; pollMs?: number; inline?: boolean }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
 const api = resolveApi(props.api);
@@ -29,7 +32,7 @@ const saved = ref(false);
 const saving = ref(false);
 const doc = ref<GlobalPolicyDoc | null>(null);
 const f = reactive({
-  maxConcurrentAgents: '', heavyWorkAtOnce: '1',
+  maxConcurrentAgents: '', heavyWorkAtOnce: '1', runMemory: '', runMemoryUnit: 'GB' as MemoryUnit,
   allowHosts: [] as string[], grantableRoots: [] as string[], readonly: [] as string[], readwrite: [] as string[], denied: [] as string[],
   wallTimeout: '', wallUnit: 'minutes' as TimeUnit, idleTimeout: '', idleUnit: 'minutes' as TimeUnit,
   clipboard: 'none',
@@ -47,9 +50,22 @@ const duration = (t: string, unit: TimeUnit) => {
 };
 /** The form as last loaded or saved: Save is offered only when something differs from it. */
 const pristine = ref('');
+/** Memory for agent runs as the amount it stands for (MB), so a unit switch that keeps it is no change. */
+const memoryAmount = () => {
+  const mb = fieldToMb(f.runMemory, f.runMemoryUnit);
+  return mb === null || !Number.isNaN(mb) ? mb : `${f.runMemory}|${f.runMemoryUnit}`;
+};
 const snapshot = () => JSON.stringify({
   ...f, wallTimeout: duration(f.wallTimeout, f.wallUnit), wallUnit: null, idleTimeout: duration(f.idleTimeout, f.idleUnit), idleUnit: null,
+  runMemory: memoryAmount(), runMemoryUnit: null,
 });
+/** The core keeps Memory for agent runs: it answers the default (an older core does not, and refuses the key on save). */
+const hasRunMemory = computed(() => typeof doc.value?.app.runMemoryDefaultMb === 'number');
+const runMemoryHint = computed(() => runMemoryPlaceholder(doc.value?.app.runMemoryDefaultMb));
+function changeMemoryUnit(unit: MemoryUnit) {
+  f.runMemory = switchUnit(f.runMemory, f.runMemoryUnit, unit);
+  f.runMemoryUnit = unit;
+}
 const dirty = computed(() => doc.value !== null && (snapshot() !== pristine.value || LIST_KEYS.some((k) => hasEntries(pending[k]))));
 watch(dirty, (d) => { if (d) saved.value = false; });
 /** The save bar shows only with something to save, while a save runs, or with a save's error. */
@@ -90,8 +106,10 @@ function fill(d: GlobalPolicyDoc) {
   const idle = fromSeconds(d.compute.idleTimeoutSec);
   secondsUnit.wall = wall.unit === 'seconds';
   secondsUnit.idle = idle.unit === 'seconds';
+  const mem = memoryToField(d.app.runMemoryMb);
   Object.assign(f, {
     maxConcurrentAgents: String(d.app.maxConcurrentAgents), heavyWorkAtOnce: String(d.app.heavyWorkAtOnce ?? 1),
+    runMemory: mem.value, runMemoryUnit: mem.unit,
     allowHosts: [...d.network.allowHosts], grantableRoots: [...d.filesystem.grantableRoots],
     readonly: [...d.filesystem.readonly], readwrite: [...d.filesystem.readwrite], denied: [...d.filesystem.denied],
     wallTimeout: String(wall.value), wallUnit: wall.unit, idleTimeout: String(idle.value), idleUnit: idle.unit,
@@ -105,8 +123,8 @@ onMounted(async () => {
   try { fill(await api.call('policy.getGlobal')); } catch (e) { loadError.value = errorText(e); }
 });
 
-// The caps (memory, CPU, processes, disk): not shown or edited here; a stored value goes back unchanged.
-const CAPS = ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb'] as const;
+// The disk quota: not shown or edited here; a stored value goes back unchanged.
+const CAPS = ['diskMb'] as const;
 
 async function save() {
   error.value = null;
@@ -117,7 +135,7 @@ async function save() {
     pending[k] = '';
   }
   try {
-    const compute: Record<string, number> = {
+    const compute: NonNullable<PolicyGlobalInput['compute']> = {
       wallTimeoutSec: seconds(f.wallTimeout, f.wallUnit, 'Wall-clock timeout'),
       idleTimeoutSec: seconds(f.idleTimeout, f.idleUnit, 'Idle timeout'),
     };
@@ -125,15 +143,22 @@ async function save() {
       const v = doc.value?.compute[k];
       if (v != null) compute[k] = v;
     }
-    const policy = {
+    const app: NonNullable<PolicyGlobalInput['app']> = {
+      maxConcurrentAgents: num(f.maxConcurrentAgents, 'Global run limit')!, backend: doc.value?.app.backend ?? 'default',
+      heavyWorkAtOnce: num(f.heavyWorkAtOnce, 'Heavy work at once')!,
+    };
+    if (hasRunMemory.value) {
+      const mb = fieldToMb(f.runMemory, f.runMemoryUnit);
+      const problem = runMemoryProblem(mb, doc.value?.app.machineMemoryMb);
+      if (problem) throw new Error(problem);
+      app.runMemoryMb = mb;
+    }
+    const policy: PolicyGlobalInput = {
       filesystem: { grantableRoots: [...f.grantableRoots], readonly: [...f.readonly], readwrite: [...f.readwrite], denied: [...f.denied] },
       network: { allowHosts: [...f.allowHosts] },
       compute,
       ui: { clipboard: f.clipboard },
-      app: {
-        maxConcurrentAgents: num(f.maxConcurrentAgents, 'Global run limit')!, backend: doc.value?.app.backend ?? 'default',
-        heavyWorkAtOnce: num(f.heavyWorkAtOnce, 'Heavy work at once')!,
-      },
+      app,
     };
     fill(await api.call('policy.saveGlobal', { policy }));
     saved.value = true;
@@ -165,6 +190,17 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
           <label class="plabel" for="gp-heavy"><span class="ptitle">Heavy work at once <InfoTip :text="guardrailsTips.heavyWork" label="Heavy work at once" test="tip-guardrails-heavy-work" /></span>
             <span class="hint">how many agents may run a full test suite, a full build or an image build at the same time (1-8); the others wait their turn</span></label>
           <div class="pctl"><input id="gp-heavy" v-model="f.heavyWorkAtOnce" class="num" inputmode="numeric" data-test="global-heavyWorkAtOnce" /></div>
+        </div>
+        <div v-if="hasRunMemory" class="prow" data-test="global-runMemory-row">
+          <label class="plabel" for="gp-run-memory"><span class="ptitle">Memory for agent runs <InfoTip :text="guardrailsTips.runMemory" label="Memory for agent runs" test="tip-guardrails-run-memory" /></span>
+            <span class="hint">a run waits to start while agent runs use this much memory; a running run is never stopped</span></label>
+          <div class="pctl">
+            <input id="gp-run-memory" v-model="f.runMemory" class="mem" inputmode="decimal" :placeholder="runMemoryHint" data-test="global-runMemoryMb" />
+            <select :value="f.runMemoryUnit" aria-label="Memory for agent runs unit" data-test="global-runMemoryMb-unit"
+              @change="changeMemoryUnit(($event.target as HTMLSelectElement).value as MemoryUnit)">
+              <option v-for="u in MemoryUnits" :key="u" :value="u">{{ u }}</option>
+            </select>
+          </div>
         </div>
         <div class="prow">
           <label class="plabel" for="gp-wall"><span class="ptitle">Wall-clock timeout <InfoTip :text="guardrailsTips.wallTimeout" label="Wall-clock timeout" test="tip-guardrails-wall-timeout" /></span>
@@ -290,6 +326,8 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 .pctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; font-size: 13px; }
 .pctl.col { flex-direction: column; align-items: stretch; }
 .num { width: 90px; }
+/* Wide enough for its placeholder ("default: 9.6 GB (60% of this computer)"). */
+.mem { width: 260px; max-width: 100%; }
 .presets { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 /* In the page's flow after the last card: it never floats over a field. */
 .savebar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
