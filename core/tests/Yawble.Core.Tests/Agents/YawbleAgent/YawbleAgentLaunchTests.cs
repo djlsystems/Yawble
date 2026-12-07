@@ -12,12 +12,13 @@ namespace Yawble.Core.Tests.Agents.YawbleAgent;
 /// The contract the rest of the app builds on (id, display name, its place in the list) and how a Yawble Agent member is
 /// launched: headless (-p, stream-json, --yolo, the bus by --mcp-config, its own session id, the model) and in the
 /// terminal (a positional prompt), its run environment (YAWBLE_AGENT_HOME in the app's folder of the workspace, its update
-/// check off), the seeded MCP file, a gateway with the bus alone, and the locked flags and commands a custom agent cannot
+/// check off, its model calls to the gateway's model host with the run token as its key), the seeded MCP file, a gateway
+/// with the bus and that model host, and the locked flags and commands a custom agent cannot
 /// use. Compiled into a real sandbox request on Windows, Linux and macOS.
 /// </summary>
 public class YawbleAgentLaunchTests
 {
-    private const CredentialMode Mode = CredentialMode.YawbleAgentSignIn;
+    private const CredentialMode Mode = CredentialMode.YawbleAgentGatewayModel;
 
     [Fact]
     public void TheContract_IdDisplayNameAndPlace()
@@ -35,19 +36,21 @@ public class YawbleAgentLaunchTests
     }
 
     [Fact]
-    public void ItsCredentialMode_IsItsOwn_AndHoldsNoSignIn()
+    public void ItsCredentialMode_IsItsOwn_HoldsNoSignIn_AndItsModelGoesThroughTheGateway()
     {
         Assert.Equal(Mode, AgentPresets.HostSignInMode(AgentCli.YawbleAgent));
         Assert.Equal(AgentCli.YawbleAgent, AgentPresets.CliOf(Mode));
         Assert.False(AgentPresets.IsHostSignIn(Mode));
         Assert.False(AgentPresets.IsGatewayHeld(Mode));
         Assert.False(AgentPresets.NeedsHostSignIn(Mode));
+        Assert.Equal(AgentPresets.SignInHeld, AgentPresets.SignInMode(Mode));
         Assert.Empty(AgentPresets.PassthroughHosts(Mode));
         Assert.Empty(AgentPresets.NeverConnectHosts(Mode));
-        // The gateway serves the bus alone: no model host (and never Claude's, which unknown CLIs get).
-        var vhost = Assert.Single(AgentPresets.Vhosts(Mode));
-        Assert.Equal((AgentPresets.BusHost, "bus"), (vhost.Host, vhost.Kind));
-        Assert.Empty(RunGatewaySpec.VhostsFor("yawble-agent", default));
+        // The gateway serves the bus and its own model host (never Claude's, which unknown CLIs get), POST /chat/completions only.
+        var vhosts = AgentPresets.Vhosts(Mode);
+        Assert.Equal([(AgentPresets.BusHost, "bus"), ("yawble-agent.yawble.internal", "model")], vhosts.Select(v => (v.Host, v.Kind)));
+        Assert.Equal(["POST /chat/completions"], vhosts[1].AllowedPaths);
+        Assert.Equal(["yawble-agent.yawble.internal"], RunGatewaySpec.VhostsFor("yawble-agent", default));
     }
 
     [Theory]
@@ -85,7 +88,7 @@ public class YawbleAgentLaunchTests
     [InlineData(TargetOs.Windows)]
     [InlineData(TargetOs.Linux)]
     [InlineData(TargetOs.MacOS)]
-    public void TheRunEnvironment_IsItsOwnHome_AndNoUpdateCheck_AndNothingElse(TargetOs os)
+    public void TheRunEnvironment_IsItsOwnHome_NoUpdateCheck_AndTheGatewaysModelHostWithThePlaceholder(TargetOs os)
     {
         var l = PolicyFixtures.Layout(os, AgentCli.YawbleAgent);
         var env = AgentPresets.Environment(l, Mode, "run-token-xyz");
@@ -94,9 +97,20 @@ public class YawbleAgentLaunchTests
         {
             ["YAWBLE_AGENT_HOME"] = l.Workspace + sep + ".yawble" + sep + "agent",
             ["YAWBLE_AGENT_NO_UPDATE"] = "1",
+            ["YAWBLE_AGENT_BASE_URL"] = "http://yawble-agent.yawble.internal",
+            ["YAWBLE_AGENT_API_KEY"] = "run-token-xyz",
+            // No model named: its own default deployment (it does not start without one).
+            ["YAWBLE_AGENT_MODEL"] = "gpt-5.4-mini",
         }, env);
-        Assert.DoesNotContain(env.Values, v => v.Contains("run-token-xyz", StringComparison.Ordinal));
-        Assert.Equal(["YAWBLE_AGENT_HOME", "YAWBLE_AGENT_NO_UPDATE"], AgentPresets.Describe(l, Mode, RunKind.Headless, null).EnvNames);
+        Assert.Equal("team-coder", AgentPresets.Environment(l, Mode, "t", "  team-coder ")["YAWBLE_AGENT_MODEL"]);
+        // The run token only in the key variable.
+        Assert.Equal(["YAWBLE_AGENT_API_KEY"], env.Where(e => e.Value.Contains("run-token-xyz", StringComparison.Ordinal)).Select(e => e.Key));
+        Assert.Contains("YAWBLE_AGENT_API_KEY", AgentPresets.CredentialVariables);
+        Assert.Equal(["YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_HOME", "YAWBLE_AGENT_MODEL", "YAWBLE_AGENT_NO_UPDATE"],
+            AgentPresets.Describe(l, Mode, RunKind.Headless, null).EnvNames);
+        // Never a seed in its home: no config.json with a key, no Yawble Cloud sign-in.
+        Assert.DoesNotContain(AgentPresets.Seeds(l, Mode), s => s.Path.StartsWith(AgentPresets.YawbleAgentHome(l), StringComparison.Ordinal));
+        Assert.Equal(AgentPresets.YawbleAgentHome(l) + sep + "cloud-token.json", AgentPresets.YawbleAgentCloudTokenFile(l));
     }
 
     [Fact]
@@ -229,10 +243,19 @@ public class YawbleAgentLaunchTests
     [InlineData("YAWBLE_AGENT_NO_UPDATE", null)]
     [InlineData("YAWBLE_AGENT_NO_UPDATE", "0")]
     [InlineData("YAWBLE_AGENT_NO_UPDATE", "true")]
-    public void ARequestWithoutItsOwnHomeOrWithTheUpdateCheckOn_IsRefused(string key, string? value)
+    [InlineData("YAWBLE_AGENT_BASE_URL", null)]
+    [InlineData("YAWBLE_AGENT_BASE_URL", "https://foundry-fake.services.ai.azure.com/openai/v1")]
+    [InlineData("YAWBLE_AGENT_BASE_URL", "http://YAWBLE-AGENT.yawble.internal.evil")]
+    [InlineData("YAWBLE_AGENT_API_KEY", null)]
+    [InlineData("YAWBLE_AGENT_API_KEY", "FAKE-real-looking-key-0000")]
+    [InlineData("YAWBLE_AGENT_MODEL", null)]
+    [InlineData("YAWBLE_AGENT_CLOUD_SITE", "https://cloud.yawble.ai")]
+    [InlineData("YAWBLE_AGENT_BRAVE_API_KEY", "FAKE-brave-0000")]
+    public void ARequestWithoutItsOwnHomeOrWithTheUpdateCheckOn_OrItsModelOffTheGateway_IsRefused(string key, string? value)
     {
         var run = PolicyFixtures.Run(TargetOs.Linux, Mode);
         var c = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run);
+        Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));
         var request = (JsonObject)c.Request.DeepClone();
         var env = ((JsonArray)request["process"]!["env"]!).Select(n => n!.GetValue<string>()).Where(e => !e.StartsWith(key + "=", StringComparison.Ordinal)).ToList();
         if (value is not null) env.Add(key == "YAWBLE_AGENT_HOME" ? $"{key}=/home/alice/.yawble-agent" : $"{key}={value}");
