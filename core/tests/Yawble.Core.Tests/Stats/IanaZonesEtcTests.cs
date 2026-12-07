@@ -80,4 +80,23 @@ public class IanaZonesEtcTests
         Assert.Null(IanaZones.FromTable(id));
         Assert.Null(IanaZones.Find(id));
     }
+
+    // A case-insensitive file system (APFS on macOS, NTFS) opens the zone file for any case, and the system then names
+    // the zone as asked; so the spelling is checked against the canonical ids before the system is asked at all.
+    [Theory]
+    [InlineData("Etc/GMT+5", true)]
+    [InlineData("Europe/London", true)]
+    [InlineData("UTC", true)]
+    [InlineData("etc/gmt+5", false)]
+    [InlineData("Etc/gmt+5", false)]
+    [InlineData("ETC/GMT+5", false)]
+    [InlineData("europe/london", false)]
+    [InlineData("Europe/LONDON", false)]
+    [InlineData("utc", false)]
+    [InlineData("Etc/Utc", false)]
+    public void OnlyACanonicalSpelling_IsEverAskedOfTheSystem(string id, bool canonical)
+    {
+        Assert.Equal(canonical, IanaZones.IsCanonical(id));
+        if (!canonical) Assert.Null(IanaZones.Find(id));
+    }
 }
