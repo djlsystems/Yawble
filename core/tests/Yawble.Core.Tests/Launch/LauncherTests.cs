@@ -517,9 +517,17 @@ public class LauncherTests
 
     // ------------------------------------------------------------------ a Windows host refusal, in plain words
 
+    /// <summary>
+    /// A launch host told it is Windows takes the kit's real paths as Windows paths, so a Linux or macOS home
+    /// ("/home/...", "/Volumes/...") is refused before any run: these cases run on a Windows host only.
+    /// </summary>
+    private static void SkipOffWindows() =>
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "a Windows launch host needs this host's paths to be Windows paths");
+
     /// <summary>A Windows host whose build is read by the fake (null: it could not be read), and an executor that writes <paramref name="stderr"/> and exits.</summary>
     private static async Task<LaunchKit> WindowsKit(string stderr, int exitCode, Func<WindowsBuild?>? build = null)
     {
+        SkipOffWindows();
         var kit = await LaunchKit.StartAsync(hostWith: (_, host) =>
             host with { Os = TargetOs.Windows, WindowsBuildNow = build ?? (() => new WindowsBuild(26200, 9278)) });
         kit.Backend.ExecutorReportsOnStderr = true;
@@ -627,6 +635,7 @@ public class LauncherTests
     public async Task WithoutTheBuildCheck_AHostRefusalKeepsTodaysReason()
     {
         // A host wired without WindowsBuildNow (off Windows, LaunchWiring sets none): no build check, so no explanation.
+        SkipOffWindows();
         await using var bare = await LaunchKit.StartAsync(hostWith: (_, host) => host with { Os = TargetOs.Windows, WindowsBuildNow = null });
         bare.Backend.ExecutorReportsOnStderr = true;
         bare.Backend.Stdout = PsecRefusal + "\n";

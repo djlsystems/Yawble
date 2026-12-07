@@ -30,8 +30,14 @@ public class SandboxRefusalVerifyTests
     private static string Line(string code, string message, string extra = "") =>
         "{\"error\":{\"code\":\"" + code + "\",\"message\":\"" + message + "\"" + extra + "}}";
 
+    /// <remarks>
+    /// The launch kit's paths are this host's: a launch host told it is Windows refuses a Linux or macOS home
+    /// ("/home/...", "/Volumes/...") before any run, so the Windows cases run on a Windows host only.
+    /// </remarks>
     private static async Task<LaunchKit> Kit(TargetOs os, string stderr, int exitCode, Func<WindowsBuild?>? build)
     {
+        Assert.SkipWhen(os == TargetOs.Windows && !OperatingSystem.IsWindows(),
+            "a Windows launch host needs this host's paths to be Windows paths");
         var kit = await LaunchKit.StartAsync(hostWith: (_, host) => host with { Os = os, WindowsBuildNow = build });
         kit.Backend.ExecutorReportsOnStderr = true;
         kit.Backend.Stdout = stderr;
