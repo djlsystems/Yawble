@@ -19,17 +19,23 @@ public static class IanaZones
 
     /// <summary>
     /// The zone of an IANA id; null when it is not one (empty, too long, a Windows id, unknown). Only names of the IANA form
-    /// (Area/Location, or UTC, GMT and Etc/...) are taken, so every computer is asked the same thing.
+    /// (Area/Location, or UTC, GMT and Etc/...) are taken, so every computer is asked the same thing. The id must be spelled
+    /// exactly as a canonical id (a key of the table, or an exact Etc/GMT+N / Etc/GMT-N / Etc/GMT0) before the system is
+    /// asked: a case-insensitive file system (APFS, NTFS) opens Etc/GMT+5's file for "etc/gmt+5" and the system then names
+    /// the zone as asked, so the system's answer alone cannot refuse a wrong case.
     /// </summary>
     public static TimeZoneInfo? Find(string? id)
     {
         if (string.IsNullOrWhiteSpace(id) || id.Length > 64 || id != id.Trim()) return null;
         if (!id.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '-' or '+')) return null;
         if (!id.Contains('/') && id is not ("UTC" or "GMT")) return null;
-        // Exactly as spelled (a system that matches ids ignoring case would take "europe/london" where another refuses it).
+        if (!IsCanonical(id)) return null;
         if (TryFind(id) is { } zone && string.Equals(zone.Id, id, StringComparison.Ordinal)) return zone;
         return FromTable(id);
     }
+
+    /// <summary>Whether the id is spelled exactly (ordinal, case included) as a canonical id: the table's, or an Etc/GMT one.</summary>
+    internal static bool IsCanonical(string id) => Map.Value.ContainsKey(id) || EtcGmt(id) is not null;
 
     /// <summary>
     /// The zone of an IANA id without the system knowing IANA ids (what a core on Windows uses): through the table, else an

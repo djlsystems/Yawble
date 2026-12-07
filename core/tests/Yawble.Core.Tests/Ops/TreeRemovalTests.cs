@@ -164,6 +164,136 @@ public sealed class TreeRemovalTests : IDisposable
         Assert.Contains(left, l => l.Contains("is a link", StringComparison.Ordinal));
     }
 
+    // ---------------------------------------------------------------- outside Windows: links by lstat, read-only folders
+
+    /// <summary>
+    /// Outside Windows a link is unlinked; a plain folder counted as a link (an empty folder put in its place, a stand-in)
+    /// is refused by unlink, so it goes with the non-recursive rmdir. lstat gives a symbolic link ReparsePoint, with
+    /// Directory too when it points at a folder: it is still unlinked, never rmdir'd or entered.
+    /// </summary>
+    [Theory]
+    [InlineData(FileAttributes.Directory, true)]
+    [InlineData(FileAttributes.Directory | FileAttributes.ReadOnly | FileAttributes.Hidden, true)]
+    [InlineData(FileAttributes.Directory | FileAttributes.ReparsePoint, false)]
+    [InlineData(FileAttributes.ReparsePoint, false)]
+    [InlineData(FileAttributes.Normal, false)]
+    [InlineData(FileAttributes.ReadOnly, false)]
+    public void OffWindows_ALinkIsUnlinked_APlainFolderCountedAsOneGoesWithRmdir(FileAttributes attributes, bool asFolder) =>
+        Assert.Equal(asFolder, TreeRemoval.PosixDeletesAsFolder(attributes));
+
+    /// <summary>The owner's rwx are added to a folder lacking any of them, every other bit kept; a folder with them is left alone.</summary>
+    [Theory]
+    [InlineData("555", "755")]
+    [InlineData("000", "700")]
+    [InlineData("1555", "1755")]
+    [InlineData("2575", "2775")]
+    [InlineData("300", "700")]
+    [InlineData("600", "700")]
+    [InlineData("700", null)]
+    [InlineData("755", null)]
+    [InlineData("1777", null)]
+    public void OffWindows_AFolderWithoutTheOwnersReadWriteSearch_IsGivenThem(string mode, string? opened)
+    {
+        static UnixFileMode Octal(string s) => (UnixFileMode)Convert.ToInt32(s, 8);
+        Assert.Equal(opened is null ? null : Octal(opened), TreeRemoval.OpenedFolderMode(Octal(mode)));
+    }
+
+    /// <summary>
+    /// A fake POSIX: unlink refuses a name in a folder without the owner's write bit, as the kernel does. Read-only folders
+    /// (one nested in another, and the root itself) are opened before their entries go, so every file goes; a link's
+    /// folder is never opened (nor listed) and what is behind it stays; no file's mode or attribute is changed.
+    /// </summary>
+    [Fact]
+    public void OffWindows_ReadOnlyFolders_AreOpenedFirst_TheirEntriesGo_ALinksFolderIsNeverOpened()
+    {
+        var t = Tree();
+        var ro = Path.Combine(t, "a", "ro-dir");
+        var inner = Path.Combine(ro, "deeper-ro");
+        Directory.CreateDirectory(inner);
+        File.WriteAllText(Path.Combine(ro, "inner.txt"), "i");
+        File.WriteAllText(Path.Combine(inner, "deep.txt"), "d");
+        var link = Path.Combine(t, "vendor");
+        var keep = Behind(link);
+        PathLinks.SeenAsLink.Value = p => p.Equals(link, StringComparison.OrdinalIgnoreCase);
+        Watch();
+        var locked = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { t, ro, inner, link };
+        var opened = new List<(string Path, UnixFileMode Mode)>();
+        var refused = new List<string>();
+        var setAttributes = new List<string>();
+        const UnixFileMode readOnlyFolder = (UnixFileMode)0b101_101_101; // 0555
+        TreeRemoval.Files.Value = new TreeRemoval.FileOps
+        {
+            Windows = false,
+            DeleteFile = p =>
+            {
+                if (locked.Contains(Path.GetDirectoryName(p)!))
+                {
+                    refused.Add(p);
+                    throw new UnauthorizedAccessException($"Access to the path '{p}' is denied.");
+                }
+                File.SetAttributes(p, FileAttributes.Normal); // unlink ignores the file's own mode (test machinery)
+                File.Delete(p);
+            },
+            SetAttributes = (p, _) => setAttributes.Add(p),
+            DisposeIgnoringReadOnly = p => throw new InvalidOperationException("the Windows handle delete outside Windows: " + p),
+            GetFolderMode = p => locked.Contains(p) ? readOnlyFolder : (UnixFileMode)0b111_101_101,
+            SetFolderMode = (p, m) => { opened.Add((p, m)); locked.Remove(p); },
+        };
+        try
+        {
+            var left = new List<string>();
+            TreeRemoval.Remove(t, left);
+
+            Assert.Empty(refused);
+            Assert.Empty(setAttributes);
+            Assert.False(File.Exists(Path.Combine(ro, "inner.txt")), "a file in a read-only folder was left");
+            Assert.False(File.Exists(Path.Combine(inner, "deep.txt")), "a file in a nested read-only folder was left");
+            Assert.False(Directory.Exists(ro));
+            Assert.Equal(new[] { t, ro, inner }.Order(StringComparer.OrdinalIgnoreCase), opened.Select(o => o.Path).Order(StringComparer.OrdinalIgnoreCase));
+            Assert.All(opened, o => Assert.Equal((UnixFileMode)0b111_101_101, o.Mode)); // 0755: only the owner's write added
+            Assert.DoesNotContain(opened, o => o.Path.StartsWith(link, StringComparison.OrdinalIgnoreCase));
+            AssertNotEntered(link);
+            AssertBehindIntact(keep);
+            Assert.Contains(left, l => l.Contains("vendor", StringComparison.Ordinal));
+        }
+        finally { TreeRemoval.Files.Value = null; }
+    }
+
+    /// <summary>A folder whose mode cannot be changed (another owner): its files are reported as left, the walk goes on, nothing throws.</summary>
+    [Fact]
+    public void OffWindows_AFolderThatCannotBeOpened_ItsFilesAreReported_TheRestGoes()
+    {
+        var t = Tree();
+        var ro = Path.Combine(t, "theirs");
+        Directory.CreateDirectory(ro);
+        File.WriteAllText(Path.Combine(ro, "f.txt"), "f");
+        TreeRemoval.Files.Value = new TreeRemoval.FileOps
+        {
+            Windows = false,
+            DeleteFile = p =>
+            {
+                if (Path.GetDirectoryName(p)!.Equals(ro, StringComparison.OrdinalIgnoreCase)) throw new UnauthorizedAccessException($"Access to the path '{p}' is denied.");
+                File.SetAttributes(p, FileAttributes.Normal);
+                File.Delete(p);
+            },
+            SetAttributes = (_, _) => Assert.Fail("a file's mode was changed"),
+            DisposeIgnoringReadOnly = p => throw new InvalidOperationException(p),
+            GetFolderMode = p => p.Equals(ro, StringComparison.OrdinalIgnoreCase) ? (UnixFileMode)0b101_101_101 : (UnixFileMode)0b111_101_101,
+            SetFolderMode = (p, _) => throw new UnauthorizedAccessException($"Access to the path '{p}' is denied."),
+        };
+        try
+        {
+            var left = new List<string>();
+            TreeRemoval.Remove(t, left);
+
+            Assert.Contains(left, l => l.Contains(Path.Combine(ro, "f.txt"), StringComparison.OrdinalIgnoreCase));
+            Assert.False(Directory.Exists(Path.Combine(t, ".git")));
+            Assert.False(File.Exists(Path.Combine(t, "hidden.txt")));
+            Assert.True(Directory.Exists(t));
+        }
+        finally { TreeRemoval.Files.Value = null; }
+    }
+
     [Fact]
     public void AMissingFolder_IsNothingToDo()
     {

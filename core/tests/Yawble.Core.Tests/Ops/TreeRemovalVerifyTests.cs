@@ -205,12 +205,16 @@ public sealed class TreeRemovalVerifyTests : IDisposable
         Watch();
         var given = Spell(root, spelling);
         var left = new List<string>();
+        // Outside Windows a backslash is a character of a name, not a separator: "linkroot\", "linkroot\\" and
+        // "linkroot\." name another entry, which does not exist, so there is nothing to remove and nothing to report.
+        var anotherName = !OperatingSystem.IsWindows() && BackslashSpelling(spelling);
 
         switch (how)
         {
             case "remove": TreeRemoval.Remove(given, left); break;
             case "empty": TreeRemoval.Empty(given, left); break;
             default:
+                if (anotherName) { TreeRemoval.Delete(given); break; }
                 var e = Assert.Throws<IOException>(() => TreeRemoval.Delete(given));
                 Assert.Contains("is a link", e.Message, StringComparison.Ordinal);
                 break;
@@ -218,9 +222,12 @@ public sealed class TreeRemovalVerifyTests : IDisposable
 
         AssertOutsideIntact(root);
         lock (_listed) Assert.Empty(_listed);
-        if (how != "delete") Assert.Contains(left, l => l.Contains("is a link", StringComparison.Ordinal));
+        if (anotherName) Assert.Empty(left);
+        else if (how != "delete") Assert.Contains(left, l => l.Contains("is a link", StringComparison.Ordinal));
         Assert.True(Directory.Exists(root));
     }
+
+    private static bool BackslashSpelling(string spelling) => spelling is "trailing backslash" or "doubled backslash" or "trailing dot";
 
     [Theory]
     [InlineData("remove")]
@@ -403,8 +410,11 @@ public sealed class TreeRemovalVerifyTests : IDisposable
         Watch();
         var left = new List<string>();
         var given = link + suffix;
+        // Outside Windows "rootlink\" is another (missing) name, not the link with a separator: Delete has nothing to do.
+        var anotherName = !OperatingSystem.IsWindows() && suffix == "\\";
 
-        if (how == "delete") Assert.Throws<IOException>(() => TreeRemoval.Delete(given));
+        if (how == "delete" && anotherName) TreeRemoval.Delete(given);
+        else if (how == "delete") Assert.Throws<IOException>(() => TreeRemoval.Delete(given));
         else if (how == "empty") TreeRemoval.Empty(given, left);
         else TreeRemoval.Remove(given, left);
 
