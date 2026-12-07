@@ -22,7 +22,7 @@ public class WindowsPSModulePathRequiredVerifyTests
     [
         CredentialMode.GrokLogin, CredentialMode.GrokApiKey, CredentialMode.GrokHostSignIn, CredentialMode.GrokGatewaySignIn,
         CredentialMode.CodexHostSignIn, CredentialMode.CodexGatewaySignIn, CredentialMode.CopilotHostSignIn, CredentialMode.CopilotGatewaySignIn, CredentialMode.AntigravityHostSignIn,
-        CredentialMode.GrokUnifiedGatewaySignIn,
+        CredentialMode.GrokUnifiedGatewaySignIn, CredentialMode.YawbleAgentSignIn,
     ];
 
     private static string Pinned => AgentPresets.WindowsPowerShellModulePath;

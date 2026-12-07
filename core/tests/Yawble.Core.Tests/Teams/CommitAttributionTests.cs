@@ -28,6 +28,8 @@ public class CommitAttributionTests
     [InlineData("Co-Authored-By: xAI <a@b.c>")]
     [InlineData("Co-Authored-By: Gemini <gemini@google.com>")]
     [InlineData("Co-Authored-By: Antigravity <a@b.c>")]
+    [InlineData("Co-Authored-By: Yawble Agent <agent@yawble.ai>")]
+    [InlineData("Co-Authored-By: yawble-agent <noreply@yawble.ai>")]
     [InlineData("  Co-Authored-By:Claude Sonnet 5.5")]
     // Tools named like people: caught on their bot account, vendor domain or "AI"/"bot"/"Code" after the name.
     [InlineData("Co-Authored-By: devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>")]

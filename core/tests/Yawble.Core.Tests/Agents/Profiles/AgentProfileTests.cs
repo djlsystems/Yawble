@@ -40,6 +40,8 @@ public class AgentProfileTests
     [InlineData(AgentCli.Grok, "--always-approve")]
     [InlineData(AgentCli.Codex, "--dangerously-bypass-approvals-and-sandbox")]
     [InlineData(AgentCli.Antigravity, "--settings")]
+    [InlineData(AgentCli.YawbleAgent, "--mcp-config")]
+    [InlineData(AgentCli.YawbleAgent, "--yolo")]
     [InlineData(AgentCli.Claude, "--model")]
     public void LockedArgumentsAreRefusedWithTheirReason_InEveryList(AgentCli cli, string arg)
     {
@@ -183,7 +185,7 @@ public class AgentProfileTests
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "mine"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "Claude"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "  "));
-        Assert.Equal(7, store.Choices().Count); // six built-ins and one custom agent
+        Assert.Equal(8, store.Choices().Count); // seven built-ins and one custom agent
     }
 
     [Fact]
@@ -243,6 +245,6 @@ public class AgentProfileTests
         await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = "claude", ["model"] = "opus" }, Ct);
         var history = (await rpc.DispatchAsync("agentProfiles.history", new() { ["agent"] = "claude" }, Ct))!.AsArray();
         Assert.Equal("opus", (string?)history[0]!["effectiveModel"]);
-        Assert.Equal(7, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
+        Assert.Equal(8, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
     }
 }
