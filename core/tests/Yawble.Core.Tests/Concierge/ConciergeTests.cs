@@ -58,6 +58,56 @@ public class ConciergeTests
         Assert.Equal("API Error: 401", o.Error);
     }
 
+    private const string EarlierText = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Earlier text\"}]}}\n";
+
+    [Theory]
+    [InlineData(AgentCli.Claude)]
+    [InlineData(AgentCli.YawbleAgent)]
+    public void AnEmptySuccessResult_IsAnEmptyAnswer_NotTheEarlierText(AgentCli cli)
+    {
+        var o = new ConciergeOutput(cli);
+        Feed(o, EarlierText + "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\"}\n");
+        Assert.True(o.HasFinal);
+        Assert.Equal("", o.Text);
+        Assert.Null(o.Error);
+    }
+
+    [Theory]
+    [InlineData(AgentCli.Claude)]
+    [InlineData(AgentCli.YawbleAgent)]
+    public void ANonemptySuccessResult_IsTheAnswer(AgentCli cli)
+    {
+        var o = new ConciergeOutput(cli);
+        Feed(o, EarlierText + "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\" done \"}\n");
+        Assert.Equal("done", o.Text);
+        Assert.Null(o.Error);
+    }
+
+    [Theory]
+    [InlineData(AgentCli.Claude)]
+    [InlineData(AgentCli.YawbleAgent)]
+    public void ANonemptyErrorResult_IsTheError(AgentCli cli)
+    {
+        var o = new ConciergeOutput(cli);
+        Feed(o, EarlierText + "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":\"API Error: 401\"}\n");
+        Assert.Equal("API Error: 401", o.Error);
+        Assert.Equal("API Error: 401", o.Text);
+    }
+
+    [Theory]
+    [InlineData(AgentCli.Claude, "")]
+    [InlineData(AgentCli.Claude, "  ")]
+    [InlineData(AgentCli.YawbleAgent, "")]
+    [InlineData(AgentCli.YawbleAgent, " \n ")]
+    public void AnEmptyErrorResult_ReportsTheSubtype(AgentCli cli, string result)
+    {
+        var o = new ConciergeOutput(cli);
+        Feed(o, EarlierText + "{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true,\"result\":" + JsonValue.Create(result).ToJsonString() + "}\n");
+        Assert.True(o.HasFinal);
+        Assert.Equal("error_max_turns", o.Error);
+        Assert.Equal("", o.Text);
+    }
+
     [Fact]
     public void GroksSummaryTextIsTheAnswer_AndPlainTextClisGiveTheirOutputWithoutEscapes()
     {

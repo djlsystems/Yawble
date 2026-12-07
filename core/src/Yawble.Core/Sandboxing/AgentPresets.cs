@@ -703,6 +703,8 @@ public static class AgentPresets
         {
             var name = a.Split('=', 2)[0];
             if (locked.TryGetValue(name, out var why)) return (name, why);
+            // yawble-agent reads its long flags in any letter case, so --MODEL is refused like --model.
+            if (cli == AgentCli.YawbleAgent && locked.TryGetValue(name.ToLowerInvariant(), out why)) return (name, why);
             if (name.StartsWith("--dangerously-", StringComparison.Ordinal)) return (name, SandboxWhy);
             if (!forRemoval && cli == AgentCli.Codex && name == "--config")
                 return CodexConfig("--config", a.Length > name.Length ? a[(name.Length + 1)..] : next);

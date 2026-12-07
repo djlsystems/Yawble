@@ -176,6 +176,45 @@ public class YawbleAgentLaunchTests
     }
 
     [Theory]
+    [InlineData("--MODEL", "--model")]
+    [InlineData("--Model", "--model")]
+    [InlineData("--Yolo", "--yolo")]
+    [InlineData("--MCP-Config", "--mcp-config")]
+    [InlineData("--Output-Format", "--output-format")]
+    [InlineData("--Print", "--print")]
+    [InlineData("--Session-Id", "--session-id")]
+    [InlineData("--RESUME", "--resume")]
+    public void ALockedLongFlag_InAnotherLetterCase_IsRefusedLikeItsLowercase(string flag, string lower)
+    {
+        var why = AgentPresets.LockedFlags(AgentCli.YawbleAgent)[lower];
+        foreach (var c in new[]
+                 {
+                     new ArgvCustomization([flag + "=override"], [], []),
+                     new ArgvCustomization([flag, "override"], [], []),
+                     new ArgvCustomization([], ["--max-turns=5", " " + flag + "=x "], []),
+                     new ArgvCustomization([], [flag, "x"], []),
+                 })
+        {
+            var problem = Assert.Single(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, c));
+            Assert.Contains(flag, problem, StringComparison.Ordinal);
+            Assert.Contains(why, problem, StringComparison.Ordinal);
+        }
+        Assert.Contains(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, new ArgvCustomization([], [], [flag])),
+            p => p.Contains("cannot be removed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LetterCaseFolding_IsYawbleAgentsLongFlagsOnly()
+    {
+        // A short flag keeps its case: -P is not -p.
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, new ArgvCustomization(["-P", "x"], [], [])));
+        Assert.NotEmpty(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, new ArgvCustomization(["-p", "x"], [], [])));
+        // Another CLI's matching is unchanged: Claude's --MODEL is not its locked --model.
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Claude, new ArgvCustomization(["--MODEL=override"], [], [])));
+        Assert.NotEmpty(AgentPresets.ValidateCustomization(AgentCli.Claude, new ArgvCustomization(["--model=override"], [], [])));
+    }
+
+    [Theory]
     [InlineData(TargetOs.Windows)]
     [InlineData(TargetOs.Linux)]
     [InlineData(TargetOs.MacOS)]
