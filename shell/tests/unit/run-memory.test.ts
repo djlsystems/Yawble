@@ -69,10 +69,20 @@ async function save(w: VueWrapper) {
 }
 
 describe('the value as typed, in MB', () => {
-  it('GB in words: whole, or one decimal', () => {
+  it('GB in words: whole, or one decimal rounded down like the core', () => {
     expect(gbText(16384)).toBe('16');
-    expect(gbText(DEFAULT)).toBe('9.6');
+    expect(gbText(1024)).toBe('1');
     expect(gbText(1536)).toBe('1.5');
+    expect(gbText(16200)).toBe('15.8');
+    // 15.85 GB: nearest would say 15.9, more than the machine has; the core says 15.8.
+    expect(gbText(16232)).toBe('15.8');
+    expect(gbText(DEFAULT)).toBe('9.5');
+    // Just under a whole GB stays under it, and a whole GB never reads "N.0".
+    expect(gbText(16383)).toBe('15.9');
+    expect(gbText(2048)).not.toContain('.');
+  });
+  it("names a machine's memory rounded down, so the GB it says is never refused", () => {
+    expect(runMemoryProblem(16233, 16232)).toBe("Memory for agent runs can't be more than this computer's memory (15.8 GB).");
   });
   it('a stored value shows in GB when that reads exactly, else in MB; none shows empty', () => {
     expect(memoryToField(8192)).toEqual({ value: '8', unit: 'GB' });
@@ -104,7 +114,7 @@ describe('the value as typed, in MB', () => {
     expect(runMemoryProblem(999_999, null)).toBeNull();
   });
   it('the placeholder names the default from the core', () => {
-    expect(runMemoryPlaceholder(DEFAULT)).toBe('default: 9.6 GB (60% of this computer)');
+    expect(runMemoryPlaceholder(DEFAULT)).toBe('default: 9.5 GB (60% of this computer)');
     expect(runMemoryPlaceholder(null)).toBe('default: 60% of this computer');
   });
 });
@@ -115,7 +125,7 @@ describe('Settings > Guardrails > Limits: Memory for agent runs', () => {
     const rows = w.get('[data-test=global-section-limits]').findAll('.prow input').map((i) => i.attributes('data-test'));
     expect(rows).toEqual(['global-maxConcurrentAgents', 'global-heavyWorkAtOnce', 'global-runMemoryMb', 'global-wallTimeoutSec', 'global-idleTimeoutSec']);
     expect(input(w).value).toBe('');
-    expect(input(w).placeholder).toBe('default: 9.6 GB (60% of this computer)');
+    expect(input(w).placeholder).toBe('default: 9.5 GB (60% of this computer)');
     expect(unit(w)).toBe('GB');
     expect(w.find('[data-test=tip-guardrails-run-memory]').exists()).toBe(true);
   });
@@ -154,7 +164,7 @@ describe('Settings > Guardrails > Limits: Memory for agent runs', () => {
     await w.get('[data-test=global-runMemoryMb]').setValue('');
     await save(w);
     expect(saves(calls)[0].params.policy.app).toHaveProperty('runMemoryMb', null);
-    expect(input(w).placeholder).toBe('default: 9.6 GB (60% of this computer)');
+    expect(input(w).placeholder).toBe('default: 9.5 GB (60% of this computer)');
   });
 
   it('refuses under 1 GB in the dialog, without a call', async () => {

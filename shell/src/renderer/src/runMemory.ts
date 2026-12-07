@@ -7,10 +7,13 @@ const MbPerGb = 1024;
 /** The least the core takes (1 GB). */
 export const RunMemoryMinMb = MbPerGb;
 
-/** MB as GB in words: a whole number when it is one, else one decimal (16384 -> "16", 9830 -> "9.6"). */
+/**
+ * MB as GB in words, rounded DOWN to at most one decimal like the core's own text, so a maximum it names is never more
+ * than the real one (16384 -> "16", 16232 -> "15.8", 9830 -> "9.5"; never "16.0").
+ */
 export function gbText(mb: number): string {
-  const gb = mb / MbPerGb;
-  return Number.isInteger(gb) ? String(gb) : gb.toFixed(1);
+  // The same arithmetic as the core (mb / 1024.0 * 10, floored), so both sides land on the same tenth.
+  return String(Math.floor((mb / MbPerGb) * 10) / 10);
 }
 
 /** A stored value as the field shows it: GB when that reads exactly (to one decimal), else MB; null shows empty in GB. */
@@ -50,7 +53,7 @@ export function runMemoryProblem(mb: number | null, machineMb: number | null | u
   return null;
 }
 
-/** The empty field's words: "default: 9.6 GB (60% of this computer)". */
+/** The empty field's words: "default: 9.5 GB (60% of this computer)". */
 export function runMemoryPlaceholder(defaultMb: number | null | undefined): string {
   return defaultMb != null && Number.isFinite(defaultMb) ? `default: ${gbText(defaultMb)} GB (60% of this computer)` : 'default: 60% of this computer';
 }
