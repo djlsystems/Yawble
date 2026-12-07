@@ -191,7 +191,7 @@ type Scope = 'team' | 'all';
 const askScope = ref<Record<number, Scope>>({});
 const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
 // A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
-const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
+const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'always-commit' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
   const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
   if (r.kind === 'refused') throw new Error(r.text);
 }, remember)();
@@ -397,14 +397,16 @@ defineExpose({ refresh, openDocuments });
         <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
         <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>
         <button v-if="a.canAlways !== false" v-change data-test="ask-always" title="Approve, and let this run without asking from now on" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always')" text="Approving…">Always allow</BusyLabel></button>
+        <button v-if="a.commitShape" v-change data-test="ask-always-commit" title="Approve, and from now on run this exact line with any commit of the team's repository without asking (never a forced update)" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always-commit', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always-commit')" text="Approving…">Always allow, any commit</BusyLabel></button>
         <button v-change data-test="ask-keep-asking" title="Approve this one and keep asking each time" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'ask', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'ask')" text="Approving…">Keep asking</BusyLabel></button>
         <button v-change data-test="ask-decline" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a)"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'decline')" text="Declining…">Decline</BusyLabel></button>
         <button v-change data-test="ask-never" title="Decline, and never allow this" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a, 'never', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'never')" text="Declining…">Never</BusyLabel></button>
-        <select :value="scopeOf(a)" data-test="ask-scope" title="Applies to Always allow, Keep asking and Never" @change="askScope[a.id] = ($event.target as HTMLSelectElement).value as Scope">
+        <select :value="scopeOf(a)" data-test="ask-scope" :title="a.commitShape ? 'Applies to Always allow, Always allow, any commit, Keep asking and Never' : 'Applies to Always allow, Keep asking and Never'" @change="askScope[a.id] = ($event.target as HTMLSelectElement).value as Scope">
           <option value="team">this team</option>
           <option value="all">every team</option>
         </select>
       </div>
+      <p v-if="a.commitShape" class="muted small" data-test="ask-commit-shape">Any commit remembers as <code>{{ a.commitShape }}</code></p>
     </div>
     <!-- Header, the plain ask (summary), the answer buttons (+ Discuss), the free-text answer, then a collapsed
          Details (the findings; for an old question everything but the paragraph that asks). -->
