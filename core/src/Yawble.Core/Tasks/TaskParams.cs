@@ -193,24 +193,45 @@ public static partial class TaskParams
     {
         var bad = (null as string, $"{Shown(v)} for {p.Name} is not a commit: give a sha of 7 to 40 hex characters, or a branch or tag of the team"
             + (team is null ? "" : $" ({TeamRepos.TeamBranchFor(team)}, {TeamRepos.MemberBranchPrefix(team)}<name> or a tag)") + ".");
-        if (v.Length is 0 or > 200 || v.StartsWith('-') || v.Contains("..", StringComparison.Ordinal) || v.Contains("@{", StringComparison.Ordinal)
-            || v.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is ':' or '^' or '~' or '?' or '*' or '[' or '\\')
-            || v.StartsWith('/') || v.EndsWith('/') || v.EndsWith(".lock", StringComparison.Ordinal) || v == "@")
-            return bad;
-        string reference;
-        if (HexSha().IsMatch(v)) reference = v;
-        else if (team is not null && (v == TeamRepos.TeamBranchFor(team)
-                 || (v.StartsWith(TeamRepos.MemberBranchPrefix(team), StringComparison.Ordinal) && v.Length > TeamRepos.MemberBranchPrefix(team).Length)))
-            reference = v;
-        else reference = "refs/tags/" + v; // anything else is the name of a tag, and only a tag
+        if (CommitReference(v, team) is not { } reference) return bad;
         if (git is null) return (null, $"{Shown(v)} for {p.Name} cannot be checked: the task runs in no repository.");
-        var r = await git.TryAsync(ct, "rev-parse", "--verify", "--end-of-options", reference + "^{commit}");
-        var sha = r.Stdout.Trim();
-        if (r.ExitCode != 0 || !FullSha().IsMatch(sha))
+        if (await ResolveAsync(git, reference, ct) is not { } sha)
             return (null, HexSha().IsMatch(v) || reference != v
                 ? $"{Shown(v)} for {p.Name} is not a commit of the repository {repo}: no such commit, branch or tag there (a commit of another repository does not count)."
                 : $"{Shown(v)} for {p.Name} is not a branch of the repository {repo}.");
         return (sha, null);
+    }
+
+    /// <summary>Whether a value is a hex sha of 7 to 40 characters (any letter case).</summary>
+    public static bool IsHexSha(string v) => HexSha().IsMatch(v);
+
+    /// <summary>
+    /// The git reference a commit value names, or null when it cannot be one: a hex sha of 7 to 40 characters as it is, the
+    /// team's branch team/&lt;team&gt; or a member branch members/&lt;team&gt;/&lt;name&gt; as it is, anything else only as a tag
+    /// (refs/tags/...). Never starting with '-', and no "..", ':', whitespace, control characters or other revision syntax.
+    /// </summary>
+    public static string? CommitReference(string v, string? team)
+    {
+        if (v.Length is 0 or > 200 || v.StartsWith('-') || v.Contains("..", StringComparison.Ordinal) || v.Contains("@{", StringComparison.Ordinal)
+            || v.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is ':' or '^' or '~' or '?' or '*' or '[' or '\\')
+            || v.StartsWith('/') || v.EndsWith('/') || v.EndsWith(".lock", StringComparison.Ordinal) || v == "@")
+            return null;
+        if (HexSha().IsMatch(v)) return v;
+        if (team is not null && (v == TeamRepos.TeamBranchFor(team)
+                 || (v.StartsWith(TeamRepos.MemberBranchPrefix(team), StringComparison.Ordinal) && v.Length > TeamRepos.MemberBranchPrefix(team).Length)))
+            return v;
+        return "refs/tags/" + v; // anything else is the name of a tag, and only a tag
+    }
+
+    /// <summary>The full sha a commit value resolves to in this repository (<see cref="CommitReference"/>), or null: not a commit of it.</summary>
+    public static async Task<string?> ResolveCommitAsync(RepoGit git, string v, string? team, CancellationToken ct) =>
+        CommitReference(v, team) is { } reference ? await ResolveAsync(git, reference, ct) : null;
+
+    private static async Task<string?> ResolveAsync(RepoGit git, string reference, CancellationToken ct)
+    {
+        var r = await git.TryAsync(ct, "rev-parse", "--verify", "--end-of-options", reference + "^{commit}");
+        var sha = r.Stdout.Trim();
+        return r.ExitCode == 0 && FullSha().IsMatch(sha) ? sha : null;
     }
 
     /// <summary>A value as a refusal repeats it: quoted, cut, its control characters shown as '?'.</summary>
