@@ -402,7 +402,7 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task WhileAMemoryBudgetIsSet_OneScriptRunStartsPerMeasure()
+    public async Task WhileAMemoryBudgetIsSet_ABurstFarBelowItStartsAtOnce_AndOneNearItStopsAtTheEstimates()
     {
         _limit = 4;
         var scripts = new[] { await Script("a"), await Script("b"), await Script("c") };
@@ -417,26 +417,37 @@ public sealed class ScriptRunnerTests : IDisposable
             finally { Interlocked.Decrement(ref going); }
             return FakeLauncher.Done(RunEnd.Completed);
         };
-        // A fake 10 GB budget; each going run uses 1 GB: memory never runs short, only the measure holds starts.
-        var gate = new Yawble.Core.Scheduling.RunMemoryGate(new Yawble.Core.Tests.Scheduling.FakeRunMemoryBudget(10_240),
-            () => new Yawble.Core.Scheduling.RunMemoryUse(Volatile.Read(ref going), Volatile.Read(ref going) * 1024.0));
+        // A fake 10 GB budget; each going run uses 1 GB: all three start at once, no measure needed.
+        var budget = new Yawble.Core.Tests.Scheduling.FakeRunMemoryBudget(10_240);
+        var measuredMb = -1.0; // below zero: each going run's 1 GB
+        var gate = new Yawble.Core.Scheduling.RunMemoryGate(budget,
+            () => new Yawble.Core.Scheduling.RunMemoryUse(Volatile.Read(ref going), measuredMb < 0 ? Volatile.Read(ref going) * 1024.0 : measuredMb));
         var runner = Runner();
         runner.MemoryGate = gate.TryStart;
         var runs = scripts.Select(s => runner.Start(s.Id, "person", null).RunId!.Value).ToList();
-        await Wait.UntilAsync(() => Volatile.Read(ref going) == 1, "one to go");
-        await Wait.UntilAsync(() => runs.Count(r => _store.Run(r)!.Log.StartsWith("waiting for memory", StringComparison.Ordinal)) == 2, "two to wait");
-        await Task.Delay(100, Ct);
-        Assert.Single(launched);
+        await Wait.UntilAsync(() => launched.Count == 3, "all three at once");
+        Assert.DoesNotContain(runs, r => _store.Run(r)!.Log.StartsWith("waiting for memory", StringComparison.Ordinal));
+        foreach (var g in gates.Values) g.SetResult();
+        await runner.WhenIdleAsync();
+        Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
 
-        // What the run-process keeper's tick does: the gate counts the new run, the runner tries again.
+        // Near the budget: 1 GB, nothing measured yet. The first starts (none goes), the second is counted at the 512 MB
+        // estimate, and the two estimates reach the budget: the third waits for memory until the next measure.
         gate.Measured();
-        runner.LimitChanged();
-        await Wait.UntilAsync(() => launched.Count == 2, "a second after a measure");
+        budget.Mb = 1024;
+        measuredMb = 0;
+        launched.Clear();
+        gates = scripts.ToDictionary(s => s.Member, _ => new TaskCompletionSource());
+        runs = [.. scripts.Select(s => runner.Start(s.Id, "person", null).RunId!.Value)];
+        await Wait.UntilAsync(() => launched.Count == 2, "two to go");
+        await Wait.UntilAsync(() => runs.Count(r => _store.Run(r)!.Log.StartsWith("waiting for memory", StringComparison.Ordinal)) == 1, "one to wait");
         await Task.Delay(100, Ct);
         Assert.Equal(2, launched.Count);
+
+        // What the run-process keeper's tick does: the gate counts the new runs at their measured size, the runner tries again.
         gate.Measured();
         runner.LimitChanged();
-        await Wait.UntilAsync(() => launched.Count == 3, "the third after the next measure");
+        await Wait.UntilAsync(() => launched.Count == 3, "the third after the measure");
         foreach (var g in gates.Values) g.SetResult();
         await runner.WhenIdleAsync();
         Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
