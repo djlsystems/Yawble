@@ -15,7 +15,7 @@ import Icon from './Icon.vue';
 // refreshed once at the end, then `done` lets the page clear its selection. In the archived view the buttons that never
 // apply to an archived team (Pause, Resume, Archive) are not shown. A team's Settings is its row's own button.
 const props = defineProps<{ selected: TeamSummary[]; api: YawbleApi; refresh: () => Promise<void> | void; archivedView?: boolean }>();
-const emit = defineEmits<{ 'new-team': []; done: [] }>();
+const emit = defineEmits<{ done: [] }>();
 
 const busy = useBusy();
 const anyBusy = computed(() => busy.any());
@@ -75,7 +75,6 @@ function act(action: ToolbarMethodAction, teams: TeamSummary[]) {
 <template>
   <div class="teams-toolbar" :class="{ phone }" data-test="teams-toolbar">
     <div class="tb-row" role="toolbar" aria-label="Team actions">
-      <button class="tb-btn" data-test="teams-tb-new-team" title="New team" aria-label="New team" @click="emit('new-team')"><Icon name="plus" :size="16" /></button>
       <template v-if="!confirming">
         <button v-for="b in shown" :key="b.action" class="tb-btn" :class="{ 'danger-text': b.danger }" :data-test="`teams-tb-${b.action}`"
           :title="title(b)" :aria-label="title(b)" :disabled="anyBusy || !state[b.action].enabled" @click="click(b)">
