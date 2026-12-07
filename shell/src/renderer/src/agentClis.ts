@@ -6,6 +6,7 @@ export const agentClis = [
   { id: 'codex', label: 'Codex (OpenAI)' },
   { id: 'copilot', label: 'GitHub Copilot' },
   { id: 'antigravity', label: 'Antigravity (Google)' },
+  { id: 'yawble-agent', label: 'Yawble Agent' },
 ] as const;
 
 export type AgentCliId = (typeof agentClis)[number]['id'];
@@ -46,6 +47,39 @@ export function signInModeLabel(mode: string | null | undefined, cliId: string):
   return cliId === 'antigravity'
     ? 'sign-in copied into the run (its Google account sign-in talks to Google over TLS, which the gateway cannot hold)'
     : 'sign-in copied into the run';
+}
+
+/** One way to install a CLI on one operating system: what it is for, the command to paste, and what it does. */
+export interface InstallStep { os: string; command: string; note: string }
+
+/**
+ * How the person installs and updates a CLI the app neither installs nor updates (Yawble Agent: its runs start with
+ * --no-update-check and YAWBLE_AGENT_NO_UPDATE=1). From yawble-agent's own install scripts (scripts/install.ps1,
+ * scripts/install.sh) and its `update` command.
+ */
+export interface CliGuide { install: Record<'win32' | 'linux' | 'darwin', InstallStep>; signIn: string; update: string }
+
+export const cliGuides: Readonly<Record<string, CliGuide>> = {
+  'yawble-agent': {
+    install: {
+      win32: { os: 'Windows', command: 'irm https://cloud.yawble.ai/agent/install.ps1 | iex',
+        note: 'Run it in PowerShell. For 64-bit Intel or AMD Windows. It installs to %LOCALAPPDATA%\\Programs\\yawble-agent and adds that folder to your PATH.' },
+      linux: { os: 'Linux', command: 'curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh',
+        note: 'Run it in a terminal. For 64-bit Intel or AMD Linux. It installs to ~/.local/bin; add that folder to your PATH if the script says it is missing.' },
+      darwin: { os: 'macOS', command: 'curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh',
+        note: 'Run it in Terminal. For Macs with Apple silicon. It installs to ~/.local/bin; add that folder to your PATH if the script says it is missing.' },
+    },
+    signIn: 'yawble-agent login',
+    update: "Yawble does not update Yawble Agent. To update it, run 'yawble-agent update' in your own terminal, or run its install command again.",
+  },
+};
+
+/** The install steps to show: this computer's operating system only, or all three when it is not known (a cloud viewer). */
+export function installSteps(cliId: string, platform: string | null | undefined): InstallStep[] {
+  const g = cliGuides[cliId];
+  if (!g) return [];
+  if (platform === 'win32' || platform === 'linux' || platform === 'darwin') return [g.install[platform]];
+  return [g.install.win32, g.install.linux, g.install.darwin];
 }
 
 /** The CLI's name without its maker ("Codex", "Claude Code"), as the core's DisplayName says it in "Your Codex settings". */

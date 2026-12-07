@@ -52,7 +52,7 @@ const starting = ref<{ key: string; kind: 'terminal' | 'test' } | null>(null);
 const updating = ref<string | null>(null);
 const stoppingTest = ref(false);
 
-const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)' };
+const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)', 'yawble-agent': 'Yawble Agent' };
 const titleOf = (cliId: string) => names[cliId] ?? cliLabel(cliId);
 
 interface Tile { key: string; dataTest: string; title: string; cliId: string; custom: boolean; detected: DetectedCli | null; profile: AgentProfileRow }
@@ -350,7 +350,7 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
     <LoadingNote v-if="!clis && detecting" text="Loading agents (looking for the agent CLIs on this computer)…" />
     <div class="tiles" data-test="agent-tiles">
       <AgentTile v-for="t in tiles" :key="t.key" :data-test="t.dataTest" :title="t.title" :cli-id="t.cliId" :custom="t.custom"
-        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel" :sign-in-mode="signInModes[t.cliId] ?? null"
+        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel" :sign-in-mode="signInModes[t.cliId] ?? null" :platform="api.remote ? null : api.platform"
         :remote="!!api.remote" :may-terminal="mayTerminal" :may-install="mayInstall" :may-change="mayChange" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
