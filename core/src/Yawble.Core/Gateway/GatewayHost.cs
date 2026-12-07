@@ -36,6 +36,9 @@ public interface IGatewayCredentials
 
     /// <summary>After an upstream 401: has the host's codex renew its sign-in.</summary>
     Task<bool> RenewCodexHostAsync() => Task.FromResult(false);
+
+    /// <summary>Yawble Agent's model upstream (its base URL and credential), read now; a refusal names why there is none.</summary>
+    AgentModelResolution YawbleAgentModel() => AgentModelResolution.Refused(Credentials.YawbleAgentModel.NotConfigured);
 }
 
 /// <summary>
@@ -43,8 +46,13 @@ public interface IGatewayCredentials
 /// session (read directly, so the gateway works even before a keeper is running), refreshed by the Grok keeper.
 /// </summary>
 public sealed class GatewayCredentials(CredentialService credentials, GrokHome grokHome, GrokKeeper? keeper, TimeProvider? clock = null,
-    ClaudeHostSession? claudeHost = null, Func<string?>? copilotToken = null, CodexHostSession? codexHost = null) : IGatewayCredentials
+    ClaudeHostSession? claudeHost = null, Func<string?>? copilotToken = null, CodexHostSession? codexHost = null,
+    Credentials.YawbleAgentModel? yawbleAgent = null) : IGatewayCredentials
 {
+    private readonly Credentials.YawbleAgentModel _yawbleAgent = yawbleAgent ?? new Credentials.YawbleAgentModel(credentials);
+
+    public AgentModelResolution YawbleAgentModel() => _yawbleAgent.Resolve();
+
     public Task<ClaudeHostToken?> ClaudeHostTokenAsync(CancellationToken ct) =>
         claudeHost?.CurrentAsync(ct) ?? Task.FromResult<ClaudeHostToken?>(null);
 
@@ -248,8 +256,9 @@ public sealed record RunGatewaySpec(
     {
         "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
         // Codex, Copilot, Antigravity: their own hosts by CONNECT (AgentPresets.PassthroughHosts); no model vhost.
-        // Yawble Agent: no model host of its own yet, and never Claude's.
-        "codex" or "copilot" or "antigravity" or "yawble-agent" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        "codex" or "copilot" or "antigravity" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        // Yawble Agent: its own model host (the configured upstream), never Claude's.
+        "yawble-agent" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Vhosts.YawbleAgent },
         _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Vhosts.Model },
     };
 }

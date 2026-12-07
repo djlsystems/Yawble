@@ -89,6 +89,12 @@ public interface ICredentialModes
 {
     /// <summary>Null when the person has not set one up: the run fails at once with a reason the card shows.</summary>
     CredentialMode? ModeFor(AgentCli cli);
+
+    /// <summary>
+    /// Why a run of this CLI cannot start on this computer now (its model credential is missing or cannot be used), or null.
+    /// Asked before every run that may call the model (not the guardrail check's probe).
+    /// </summary>
+    string? NotReady(AgentCli cli) => null;
 }
 
 /// <summary>

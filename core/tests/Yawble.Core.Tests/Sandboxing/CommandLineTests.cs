@@ -14,7 +14,7 @@ public class CommandLineTests
         {
             (AgentCli.Claude, CredentialMode.ClaudeGatewaySignIn), (AgentCli.Grok, CredentialMode.GrokGatewaySignIn),
             (AgentCli.Codex, CredentialMode.CodexGatewaySignIn), (AgentCli.Copilot, CredentialMode.CopilotGatewaySignIn),
-            (AgentCli.Antigravity, CredentialMode.AntigravityHostSignIn), (AgentCli.YawbleAgent, CredentialMode.YawbleAgentSignIn),
+            (AgentCli.Antigravity, CredentialMode.AntigravityHostSignIn), (AgentCli.YawbleAgent, CredentialMode.YawbleAgentGatewayModel),
         })
             foreach (var kind in new[] { RunKind.Headless, RunKind.Interactive })
                 yield return [cli, mode, kind];
