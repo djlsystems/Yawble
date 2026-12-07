@@ -1139,12 +1139,9 @@ public sealed class SandboxLauncher(
                 try
                 {
                     activity.Touch();
-                    // The run's memory, process and CPU limits, where the backend enforces them (RunLimits).
-                    // A memory or CPU limit the policy leaves unset gets the default (RunLimits.WithDefaults).
-                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(RunLimits.WithDefaults(compiled.Compute, RunLimits.MachineMemoryMb())) : backend;
                     process = kind == RunKind.Headless
-                        ? spawner.Spawn(requestJson)
-                        : spawner.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
+                        ? backend.Spawn(requestJson)
+                        : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
                 }
                 catch (SandboxStartException ex)
                 {

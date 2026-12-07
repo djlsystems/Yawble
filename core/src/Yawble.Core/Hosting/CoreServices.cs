@@ -339,7 +339,7 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper),
             interactive,
             Terminals,
-            GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024),
+            Yawble.Core.Policy.RunMemoryBudget.MachineMemoryMb(),
             Runs.Stop,
             Skills,
             // The Monitor's step feed: what the members do, read from their runs' transcripts.

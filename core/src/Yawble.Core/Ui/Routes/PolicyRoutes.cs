@@ -15,7 +15,7 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
-        routes.Read("policy.getGlobal", (p, ct) => policies.GetGlobal().ToJson());
+        routes.Read("policy.getGlobal", (p, ct) => GlobalJson(policies.GetGlobal()));
         routes.Change("policy.saveGlobal", async (p, ct) => await SaveGlobalAsync(p, ct));
         routes.Read("policy.getMember", async (p, ct) => await MemberPolicyAsync(p.Long("memberId"), ct));
         routes.Change("policy.saveOverride", async (p, ct) => await SaveOverrideAsync(p, ct));
@@ -39,10 +39,30 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
     {
         var doc = p.Obj("policy");
         var policy = GlobalPolicy.Parse(doc.ToJsonString());
-        policies.SaveGlobal(policy, layouts.Sample(await bus.AllMemberRowsAsync(ct)), machineMemoryMb);
+        if (RunMemoryBudget.Problem(policy.App.RunMemoryMb, MachineMb) is { } problem) throw new RpcException("bad_params", problem);
+        policies.SaveGlobal(policy, layouts.Sample(await bus.AllMemberRowsAsync(ct)));
         // A raised app.maxConcurrentAgents admits the next queued entries now, not at the next admission.
         bus.Reschedule();
-        return policies.GetGlobal().ToJson();
+        return GlobalJson(policies.GetGlobal());
+    }
+
+    private long? _machineMb;
+
+    /// <summary>This computer's memory in MB: the size the core was given, else read once (0: not known).</summary>
+    private long MachineMb => _machineMb ??= machineMemoryMb is > 0 ? machineMemoryMb.Value : RunMemoryBudget.MachineMemoryMb();
+
+    /// <summary>
+    /// The global policy as the window reads it: the stored document, and in app.* the computed
+    /// <c>runMemoryDefaultMb</c> (the default memory for agent runs, 60% of this computer) and <c>machineMemoryMb</c>
+    /// (0 when not known). Both are ignored when the window sends the document back.
+    /// </summary>
+    private JsonObject GlobalJson(GlobalPolicy global)
+    {
+        var json = global.ToJson();
+        var app = json["app"]!.AsObject();
+        app["runMemoryDefaultMb"] = RunMemoryBudget.DefaultMb(MachineMb);
+        app["machineMemoryMb"] = MachineMb;
+        return json;
     }
 
     private async Task<JsonNode?> MemberPolicyAsync(long memberId, CancellationToken ct)
@@ -51,12 +71,12 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
         var everyone = await bus.AllMemberRowsAsync(ct);
         var layout = layouts.For(member, everyone);
         var stored = policies.GetMember(memberId);
-        var merged = policies.Effective(memberId, layout, machineMemoryMb);
+        var merged = policies.Effective(memberId, layout);
         var e = merged.Policy;
         return new JsonObject
         {
             ["memberId"] = memberId,
-            ["global"] = policies.GetGlobal().ToJson(),
+            ["global"] = GlobalJson(policies.GetGlobal()),
             ["override"] = stored.Override.ToJson(),
             ["loosen"] = stored.Loosen.ToJson(),
             ["loosenSummary"] = S(stored.LoosenSummary),
@@ -90,7 +110,7 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
             // The one-line network summary ("model + bus + 2 hosts").
             ["net"] = PolicyBanner.Net(e),
             ["backend"] = PolicyBanner.Backend(layouts.Os),
-            ["machineMemoryMb"] = machineMemoryMb,
+            ["machineMemoryMb"] = MachineMb,
         };
     }
 
