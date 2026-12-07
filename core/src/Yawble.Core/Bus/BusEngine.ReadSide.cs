@@ -28,7 +28,7 @@ public sealed partial class BusEngine : IBusScreenSource
     private EngineView BuildView()
     {
         var heavy = Math.Max(1, _lease.HeavyAtOnceRead); // the lease's own cached reading; 0 before its first
-        if (_active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _lease.Holders.Count == 0 && _lease.Queue.Count == 0)
+        if (_active.Count == 0 && _sessions.Count == 0 && _sessionWaiters.Count == 0 && _lease.Holders.Count == 0 && _lease.Queue.Count == 0 && _memoryWait is null)
             return _view is { Idle: true } same && same.HeavyAtOnce == heavy ? same : EngineView.Empty with { HeavyAtOnce = heavy };
         var waits = new Dictionary<long, LeaseWait[]>();
         if (_active.Count > 0)
@@ -41,7 +41,8 @@ public sealed partial class BusEngine : IBusScreenSource
             [.. _lease.Holders],
             [.. _lease.Queue],
             waits,
-            heavy);
+            heavy,
+            _memoryWait);
     }
 
     /// <summary>
@@ -84,10 +85,11 @@ public sealed partial class BusEngine : IBusScreenSource
         return changed;
     }
 
-    /// <summary>Two views show the same runs, sessions and lease (a run's lease waits change only with the lease's holders or queue).</summary>
+    /// <summary>Two views show the same runs, sessions and lease (a run's lease waits change only with the lease's holders or queue),
+    /// and the same memory wait as its text shows it (to a tenth of a GB).</summary>
     private static bool SameForScreens(EngineView a, EngineView b) =>
         ReferenceEquals(a, b)
-        || (a.HeavyAtOnce == b.HeavyAtOnce
+        || (a.HeavyAtOnce == b.HeavyAtOnce && a.MemoryWait?.Text == b.MemoryWait?.Text
             && a.Runs.Count == b.Runs.Count && a.Runs.Zip(b.Runs).All(p => p.First.RunId == p.Second.RunId)
             && a.Sessions.SetEquals(b.Sessions) && a.SessionWaiters.SetEquals(b.SessionWaiters)
             && a.LeaseHolders.SequenceEqual(b.LeaseHolders) && a.LeaseQueue.SequenceEqual(b.LeaseQueue)

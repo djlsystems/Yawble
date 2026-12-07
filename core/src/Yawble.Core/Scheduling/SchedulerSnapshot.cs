@@ -13,20 +13,28 @@ public sealed record SchedulerSnapshot(
     IReadOnlyList<QueuedEntry> Queue,
     IReadOnlyList<TeamLoad> Teams)
 {
+    /// <summary>The queue waits for memory, not for a slot: the live runs' memory has reached the budget. Null: waiting for a slot as usual.</summary>
+    public MemoryWait? MemoryWait { get; init; }
+
     /// <summary>
     /// The card text for a queued entry: a run shows "Queued · position N of M"; an interactive
-    /// session's window shows "waiting for a run slot (position N)".
+    /// session's window shows "waiting for a run slot (position N)". Over the memory budget the run adds
+    /// " · waiting for memory (X GB of Y GB in use)" and the session says "waiting for memory (...) (position N)".
     /// </summary>
-    public static string QueuedLabel(string kind, int position, int of) => kind == "interactive"
-        ? $"waiting for a run slot (position {position})"
-        : $"Queued · position {position} of {of}";
+    public static string QueuedLabel(string kind, int position, int of, MemoryWait? memory = null) => kind == "interactive"
+        ? $"{memory?.Text ?? "waiting for a run slot"} (position {position})"
+        : $"Queued · position {position} of {of}{(memory is null ? "" : " · " + memory.Text)}";
 }
 
 /// <summary>A live sandbox: a run (RunId) or an interactive session (SessionId), and how long it waited for its slot.</summary>
 public sealed record SlotHolder(string Team, string Member, string Kind, long? RunId, long? SessionId, string QueuedAt, string StartedAt, long WaitedMs);
 
 /// <summary>One queue entry. Position is 1-based in admission order across all teams; WaitingMs is the wait so far.</summary>
-public sealed record QueuedEntry(int Position, int Of, string Team, string Member, string Kind, string EnqueuedAt, long WaitingMs, string Label);
+public sealed record QueuedEntry(int Position, int Of, string Team, string Member, string Kind, string EnqueuedAt, long WaitingMs, string Label)
+{
+    /// <summary>The entry waits for memory, not for a slot; null: waiting for a slot as usual.</summary>
+    public MemoryWait? MemoryWait { get; init; }
+}
 
 /// <summary>
 /// A team in the team list: sandboxes running and entries queued now, and from its history (runs and sessions)
