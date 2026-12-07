@@ -74,7 +74,7 @@ describe("a member's Loosen… block takes a domain allow", () => {
       global: { filesystem: { grantableRoots: [], readonly: [], readwrite: [], denied: [] }, network: { allowHosts: [] },
         compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 4, backend: 'default' } },
       override: {}, loosen: {}, loosenSummary: [], loosenApprovedAt: null,
-      effective: { readonly: [], readwrite: [], denied: [], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200, memoryMb: null, cpuPercent: null, maxProcesses: null }, clipboard: 'none', loosened: [], notes: [] },
+      effective: { readonly: [], readwrite: [], denied: [], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, clipboard: 'none', loosened: [], notes: [] },
       implicit: { readwrite: [], readonly: [], denied: [] }, widening: [], violations: [], backend: 'bubblewrap', machineMemoryMb: 16000,
     });
     const member = { id: 3, teamId: 1, team: 'T', name: 'Ada', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' };

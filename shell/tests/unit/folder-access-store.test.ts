@@ -65,7 +65,7 @@ function realishCore(opts: { remote?: boolean; picked?: string | null; existing?
     for (const h of loosen.network?.allowHosts ?? []) if (!hosts.includes(h)) { hosts.push(h); loosened.push(`network.allowHosts + ${h}`); }
     const wall = override.compute?.wallTimeoutSec ?? global.compute.wallTimeoutSec;
     return { violations, effective: { readonly: ro, readwrite: rw, denied, allowHosts: hosts, loosened, notes: [],
-      compute: { wallTimeoutSec: wall, idleTimeoutSec: 1800, memoryMb: null, cpuPercent: null, maxProcesses: null }, clipboard: 'none' } };
+      compute: { wallTimeoutSec: wall, idleTimeoutSec: 1800 }, clipboard: 'none' } };
   };
   const view = (): MemberPolicyView => {
     const o = parsed(row.override_json), l = parsed(row.loosen_json);
