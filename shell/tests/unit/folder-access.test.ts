@@ -30,7 +30,7 @@ function fakeCore(opts: { existing?: string[]; remote?: boolean; picked?: string
     for (const h of loosen.network?.allowHosts ?? []) loosened.push(`network.allowHosts + ${h}`);
     const wall = override.compute?.wallTimeoutSec ?? global.compute.wallTimeoutSec;
     return { readonly: ro, readwrite: rw, denied, allowHosts: loosen.network?.allowHosts ?? [], loosened,
-      compute: { wallTimeoutSec: wall, idleTimeoutSec: 1800, memoryMb: null, cpuPercent: null, maxProcesses: null }, clipboard: 'none', notes: [] };
+      compute: { wallTimeoutSec: wall, idleTimeoutSec: 1800 }, clipboard: 'none', notes: [] };
   };
   const view = (): MemberPolicyView => {
     const e = merge(state.override, state.loosen);

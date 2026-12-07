@@ -32,7 +32,9 @@ async function save() {
   error.value = null;
   saving.value = true;
   try {
-    const policy = { ...doc.value, app: { ...doc.value.app, maxConcurrentAgents: n } };
+    // The core's computed figures (the memory default, this computer's memory) are answers only, never sent back.
+    const { runMemoryDefaultMb: _d, machineMemoryMb: _m, ...app } = doc.value.app;
+    const policy = { ...doc.value, app: { ...app, maxConcurrentAgents: n } };
     const back = await props.api.call('policy.saveGlobal', { policy });
     emit('changed', back?.app?.maxConcurrentAgents ?? n);
     emit('close');
