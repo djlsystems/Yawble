@@ -79,6 +79,7 @@ public sealed class AgentTestSessions(
             "codex" => AgentCli.Codex,
             "copilot" => AgentCli.Copilot,
             "antigravity" => AgentCli.Antigravity,
+            "yawble-agent" => AgentCli.YawbleAgent,
             _ => throw new RpcException("bad_params", $"no supported CLI '{cliId}'"),
         };
         Profiles.ResolvedAgent? custom = null;
