@@ -484,19 +484,20 @@ describe('Teams page: the toolbar', () => {
     w.unmount();
   });
 
-  it('Details: the toolbar with one New team (the same flow) and no Settings button; no head New team', async () => {
+  it('Details: the same head New team (the same flow), and a toolbar with no New team and no Settings button', async () => {
     const { w } = mountWithCalls(three());
     await w.get('[data-test=teams-view-details]').trigger('click');
     expect(w.find('[data-test=teams-toolbar]').exists()).toBe(true);
-    expect(w.find('[data-test=teams-new-team]').exists()).toBe(false);
-    expect(w.findAll('[data-test=teams-tb-new-team]')).toHaveLength(1);
+    const head = w.get('.teams-head');
+    expect(head.findAll('[data-test=teams-new-team]')).toHaveLength(1);
+    expect(w.find('[data-test=teams-tb-new-team]').exists()).toBe(false);
     expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false);
     expect(w.find('[data-test=team-card-new]').exists()).toBe(false);
     expect(bar(w).props('selected')).toEqual([]);
     expect(bar(w).props('archivedView')).toBe(false);
     await w.findAll('[data-test=teams-pick]')[0].trigger('click');
     expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false); // one team ticked: still none
-    await w.get('[data-test=teams-tb-new-team]').trigger('click');
+    await head.get('[data-test=teams-new-team]').trigger('click');
     expect(w.emitted('new-team')).toEqual([[]]);
     w.unmount();
   });
