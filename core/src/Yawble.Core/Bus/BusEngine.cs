@@ -15,6 +15,12 @@ public sealed class BusOptions
     /// <summary>app.heavyWorkAtOnce: how many runs may hold the heavy-work lease at once (1-8), read at every lease call.</summary>
     public Func<int> HeavyWorkAtOnce { get; init; } = () => 1;
 
+    /// <summary>
+    /// The memory budget's start gate, asked at an admission that has a free slot. While a budget is set it lets one run
+    /// start per memory measure. The default never holds a run back.
+    /// </summary>
+    public Scheduling.RunMemoryGate MemoryGate { get; init; } = Scheduling.RunMemoryGate.Open;
+
     /// <summary>The causation depth limit. 0 turns it off.</summary>
     public int DepthLimit { get; init; } = 200;
 
@@ -571,7 +577,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
                 _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
-                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now) };
+                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now), MemoryWait = state == "queued" ? _memoryWait : null };
         }).ToArray();
     }
 
@@ -724,7 +730,22 @@ public sealed partial class BusEngine : IAsyncDisposable
         var limit = _options.MaxConcurrentAgents();
         // Every sandbox holds a slot: member runs, Manager runs and interactive sessions.
         // A member whose folders a reset is clearing keeps its place in the queue until they are cleared.
-        foreach (var entry in RunScheduler.Admit(SlotsInUse, limit, [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))]))
+        IReadOnlyList<BusStore.QueueRow> eligible = [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))];
+        // The memory budget is read only when a slot is free for a queued entry. A null answer counts a start.
+        var gate = _options.MemoryGate;
+        var memory = eligible.Count > 0 && SlotsInUse < Math.Max(1, limit) ? gate.TryStart() : null;
+        var admitted = RunScheduler.Admit(SlotsInUse, limit, eligible, memory, out var memoryWait);
+        // The one run that starts when none goes, although memory said wait, is counted as a start too.
+        if (memory is not null && admitted.Count > 0) gate.Started();
+        // While a budget is set one run starts per memory measure: the gate now says what the rest wait for.
+        if (memory is null && admitted.Count > 1 && gate.Check() is { } held)
+        {
+            admitted = [admitted[0]];
+            memoryWait = held;
+        }
+        if (memoryWait is not null && _memoryWait is null) Log($"queued runs wait: {memoryWait.Text}");
+        _memoryWait = memoryWait;
+        foreach (var entry in admitted)
         {
             if (entry.Kind == QueueKinds.Interactive) AdmitSession(entry);
             else Admit(entry);
