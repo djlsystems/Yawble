@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Launch;
@@ -224,8 +224,7 @@ public sealed class ScriptRunEndVerifyTests : IDisposable
     }
 
     [Theory]
-    [InlineData(SandboxLimitKind.Memory, 512, true)]
-    [InlineData(SandboxLimitKind.Processes, 64, false)]
+    [InlineData(SandboxLimitKind.Disk, 512, false)]
     [InlineData(SandboxLimitKind.Disk, 1024, true)]
     public async Task AHardLimit_IsTheReason_WithOrWithoutAReturn(SandboxLimitKind kind, long limit, bool returned)
     {

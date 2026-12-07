@@ -46,11 +46,11 @@ public sealed class ConPtyProcess : IDisposable
 
     /// <summary>
     /// Starts <paramref name="commandLine"/> (an exact Windows command line) on a new pseudo console.
-    /// <paramref name="configureJob"/> sets the job's limits while the process is in the job and still suspended.
+    /// <paramref name="configureJob"/> is given the job and the process's id while the process is in the job and still suspended.
     /// <paramref name="desktop"/> ("station\desktop", <see cref="RunDesktop.Name"/>) is the desktop it and everything it
     /// starts open their windows on; null keeps the core's own.
     /// </summary>
-    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle>? configureJob = null,
+    public static ConPtyProcess Start(string commandLine, PtySize size, string? workingDirectory = null, Action<SafeFileHandle, int>? configureJob = null,
         string? desktop = null)
     {
         if (!CreatePipe(out var ptyInRead, out var inputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -85,7 +85,7 @@ public sealed class ConPtyProcess : IDisposable
             {
                 job = CreateJob();
                 if (!AssignProcessToJobObject(job, process)) throw new Win32Exception();
-                configureJob?.Invoke(job);
+                configureJob?.Invoke(job, (int)pi.dwProcessId);
                 if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
             }
             catch

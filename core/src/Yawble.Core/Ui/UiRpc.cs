@@ -38,7 +38,7 @@ public sealed class UiRpc
         Monitor.CodeEvents? codeEvents = null)
     {
         _overview = new OverviewRoutes(bus);
-        _teams = new TeamRoutes(bus, policies, layouts, machineMemoryMb);
+        _teams = new TeamRoutes(bus, policies, layouts);
         _docs = new DocRoutes(bus);
         _conversation = new ConversationRoutes(bus, (method, p, ct) => DispatchAsync(method, p, ct));
 
@@ -55,7 +55,7 @@ public sealed class UiRpc
         new GoalRoutes(bus).Register(_routes);
         new PolicyRoutes(bus, policies, layouts, machineMemoryMb).Register(_routes);
         new CredentialRoutes(credentials).Register(_routes);
-        new TerminalRoutes(bus, policies, layouts, machineMemoryMb, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
+        new TerminalRoutes(bus, policies, layouts, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
         new ReleaseRoutes(bus).Register(_routes);
