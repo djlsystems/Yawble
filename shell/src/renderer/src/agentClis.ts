@@ -57,7 +57,7 @@ export interface InstallStep { os: string; command: string; note: string }
  * --no-update-check and YAWBLE_AGENT_NO_UPDATE=1). From yawble-agent's own install scripts (scripts/install.ps1,
  * scripts/install.sh) and its `update` command.
  */
-export interface CliGuide { install: Record<'win32' | 'linux' | 'darwin', InstallStep>; signIn: string; update: string }
+export interface CliGuide { install: Record<'win32' | 'linux' | 'darwin', InstallStep>; update: string }
 
 export const cliGuides: Readonly<Record<string, CliGuide>> = {
   'yawble-agent': {
@@ -69,7 +69,6 @@ export const cliGuides: Readonly<Record<string, CliGuide>> = {
       darwin: { os: 'macOS', command: 'curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh',
         note: 'Run it in Terminal. For Macs with Apple silicon. It installs to ~/.local/bin; add that folder to your PATH if the script says it is missing.' },
     },
-    signIn: 'yawble-agent login',
     update: "Yawble does not update Yawble Agent. To update it, run 'yawble-agent update' in your own terminal, or run its install command again.",
   },
 };
