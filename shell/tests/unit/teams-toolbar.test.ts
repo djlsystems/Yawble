@@ -30,7 +30,7 @@ function mountBar(selected: TeamSummary[], opts: { fail?: Record<number, string>
   return { w, calls, refresh };
 }
 const btn = (w: Pick<VueWrapper, 'get'>, action: string) => w.get(`[data-test=teams-tb-${action}]`);
-const ACTING = ['settings', 'pause', 'resume', 'archive', 'unarchive', 'delete'];
+const ACTING = ['pause', 'resume', 'archive', 'unarchive', 'delete'];
 
 describe('toolbarState: which buttons apply to the selection', () => {
   it('nothing selected: every acting button is disabled with "Select a team first"', () => {
@@ -38,9 +38,8 @@ describe('toolbarState: which buttons apply to the selection', () => {
     for (const a of ACTING) expect(s[a as keyof typeof s]).toEqual({ enabled: false, reason: NOTHING_SELECTED });
   });
 
-  it('one running team: settings, pause, archive and delete apply; resume and unarchive say why not', () => {
+  it('one running team: pause, archive and delete apply; resume and unarchive say why not', () => {
     const s = toolbarState([mk(1, 'A')]);
-    expect(s.settings.enabled).toBe(true);
     expect(s.pause.enabled).toBe(true);
     expect(s.archive.enabled).toBe(true);
     expect(s.delete.enabled).toBe(true);
@@ -48,9 +47,10 @@ describe('toolbarState: which buttons apply to the selection', () => {
     expect(s.unarchive).toEqual({ enabled: false, reason: REASONS.unarchive });
   });
 
-  it('several unpaused teams: settings needs exactly one, pause applies', () => {
+  it('several unpaused teams: pause and archive apply; Settings is not a toolbar action (each row has its own)', () => {
     const s = toolbarState([mk(1, 'A'), mk(2, 'B')]);
-    expect(s.settings).toEqual({ enabled: false, reason: REASONS.settings });
+    expect(Object.keys(s).sort()).toEqual([...ACTING].sort());
+    expect(Object.values(REASONS)).not.toContain('Settings needs exactly one team');
     expect(s.pause.enabled).toBe(true);
     expect(s.archive.enabled).toBe(true);
   });
@@ -103,7 +103,6 @@ describe('TeamsToolbar', () => {
 
   it('shows the reason tooltips for a mixed selection, and what an enabled button will do', () => {
     const { w } = mountBar([mk(1, 'A'), mk(2, 'B', { paused: true })]);
-    expect(btn(w, 'settings').attributes('title')).toBe(REASONS.settings);
     expect(btn(w, 'pause').attributes('title')).toBe(REASONS.pause);
     expect(btn(w, 'resume').attributes('title')).toBe(REASONS.resume);
     expect(btn(w, 'unarchive').attributes('title')).toBe(REASONS.unarchive);
@@ -116,14 +115,16 @@ describe('TeamsToolbar', () => {
     expect(btn(w, 'pause').attributes('title')).toBe('Pause Alpha');
   });
 
-  it('New team and Settings emit', async () => {
-    const team = mk(1, 'A');
-    const { w, calls } = mountBar([team]);
+  it('New team emits; there is no Settings button, with one team selected or several', async () => {
+    const { w, calls } = mountBar([mk(1, 'A')]);
     await btn(w, 'new-team').trigger('click');
-    await btn(w, 'settings').trigger('click');
     expect(w.emitted('new-team')).toHaveLength(1);
-    expect(w.emitted('settings')).toEqual([[team]]);
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false);
+    expect(w.findAll('[role=toolbar] button').map((b) => b.attributes('data-test'))).toEqual(['new-team', ...ACTING].map((a) => `teams-tb-${a}`));
+    expect(w.emitted('settings')).toBeUndefined();
     expect(calls).toEqual([]);
+    const several = mountBar([mk(1, 'A'), mk(2, 'B')]).w;
+    expect(several.find('[data-test=teams-tb-settings]').exists()).toBe(false);
   });
 
   it('an action on several teams calls the method once per team, refreshes once, then emits done', async () => {
@@ -221,7 +222,8 @@ describe('TeamsToolbar', () => {
   it('the archived view shows only the buttons that can apply to archived teams', () => {
     const { w } = mountBar([mk(1, 'A', { archived: true })], { archivedView: true });
     for (const a of ['pause', 'resume', 'archive']) expect(w.find(`[data-test=teams-tb-${a}]`).exists()).toBe(false);
-    for (const a of ['new-team', 'settings', 'unarchive', 'delete']) expect(w.find(`[data-test=teams-tb-${a}]`).exists()).toBe(true);
+    expect(w.find('[data-test=teams-tb-settings]').exists()).toBe(false);
+    for (const a of ['new-team', 'unarchive', 'delete']) expect(w.find(`[data-test=teams-tb-${a}]`).exists()).toBe(true);
     expect(btn(w, 'unarchive').attributes('disabled')).toBeUndefined();
   });
 });

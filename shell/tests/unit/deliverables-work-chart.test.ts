@@ -49,7 +49,8 @@ async function page(f = fake()) {
 }
 const lastOf = (f: Fake, method: string) => [...f.calls].reverse().find((c) => c.method === method)?.params;
 const countOf = (f: Fake, method: string) => f.calls.filter((c) => c.method === method).length;
-const withoutLimit = (p: Record<string, unknown>) => { const { limit: _limit, ...rest } = p; return rest; };
+/** The list's filter: its params without the row cap and the zone (the chart takes tz beside its filter, not in it). */
+const withoutLimit = (p: Record<string, unknown>) => { const { limit: _limit, tz: _tz, ...rest } = p; return rest; };
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -110,6 +111,37 @@ describe('the work chart on the Deliverables page', () => {
     await chart.find('[data-test=work-chart-svg]').trigger('keydown', { key: 'ArrowRight' });
     expect(chart.find('[data-test=work-chart-tooltip]').exists()).toBe(true);
     expect(chart.find('[data-test=work-chart-tooltip-agents]').exists()).toBe(false);
+  });
+
+  it('deliverables.list is asked in the same zone as stats.workSeries, so "completed today" counts the chart\'s today', async () => {
+    const f = fake();
+    const w = await page(f);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(zone).toBeTruthy();
+    expect(lastOf(f, 'deliverables.list').tz).toBe(zone);
+    expect(lastOf(f, 'deliverables.list').tz).toBe(lastOf(f, 'stats.workSeries').tz);
+    expect(lastOf(f, 'stats.workSeries').filter.tz).toBeUndefined(); // beside the chart's filter, not in it
+    // After a filter change, and on the poll, both still carry it.
+    await w.find('[data-test=deliverables-chip-all]').trigger('click');
+    await flushPromises();
+    expect(lastOf(f, 'deliverables.list')).toMatchObject({ state: 'all', tz: zone });
+    expect(lastOf(f, 'stats.workSeries').tz).toBe(zone);
+    await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
+    expect(lastOf(f, 'deliverables.list').tz).toBe(zone);
+  });
+
+  it('a zone the browser does not know: neither call sends tz (the core uses its own zone for both)', async () => {
+    const real = Intl.DateTimeFormat;
+    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: unknown[]) => {
+      const d = new (real as any)(...a);
+      const options = d.resolvedOptions.bind(d);
+      d.resolvedOptions = () => ({ ...options(), timeZone: undefined });
+      return d;
+    }) as any);
+    const f = fake();
+    await page(f);
+    expect('tz' in lastOf(f, 'deliverables.list')).toBe(false);
+    expect('tz' in lastOf(f, 'stats.workSeries')).toBe(false);
   });
 
   it('a filter change asks again with the same filter as the list, without a reload', async () => {
