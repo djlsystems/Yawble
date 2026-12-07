@@ -312,7 +312,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         {
             if (credential.Upstream is not { } baseUrl || !string.Equals(baseUrl.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
             {
-                const string notHttps = "the Yawble Agent endpoint must be https://: enter it again in Settings → Model credentials";
+                const string notHttps = "the Yawble Agent endpoint must be https://: enter it again in Settings → Agents → Yawble Agent";
                 Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, 401, notHttps);
                 await HttpWire.RespondJsonAsync(s, 401, "Unauthorized", Error(notHttps), keepAlive, ct);
                 return keepAlive;
@@ -583,7 +583,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         string reason;
         if (IsAgentModel(vhost))
         {
-            reason = "the Yawble Agent endpoint refused your key (expired, revoked or for another endpoint): enter it again in Settings → Model credentials";
+            reason = "the Yawble Agent endpoint refused your key (expired, revoked or for another endpoint): enter it again in Settings → Agents → Yawble Agent";
         }
         else if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
