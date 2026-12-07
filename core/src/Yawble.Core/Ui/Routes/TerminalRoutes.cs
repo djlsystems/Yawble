@@ -53,6 +53,8 @@ internal sealed class TerminalRoutes(
             ["state"] = card.State,
             ["queuePosition"] = card.QueuePosition,
             ["queueLength"] = card.QueueLength,
+            // Queued only: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
+            ["memoryWait"] = S(card.MemoryWait),
             ["runId"] = card.RunId,
             ["interactive"] = card.Interactive,
             ["lastRunState"] = card.LastRunState,

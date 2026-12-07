@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 // A team whose member has an open needs_decision says "Waiting on you" (the member card's words), not Idle.
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
 import { WaitingLabel } from '../../src/renderer/src/reportFormat';
 import { teamState, teamStateLabel } from '../../src/renderer/src/teamState';
+import { reloadTeamsViewMode } from '../../src/renderer/src/teamsViewMode';
+import { reloadTeamsSort } from '../../src/renderer/src/teamsSort';
 import type { YawbleApi } from '../../src/shared/ipc';
+import { screensLoaded } from './screens-loaded';
 
 const t = (o: { running?: number; queued?: number; paused?: boolean; waiting?: number }) =>
   ({ running: 0, queued: 0, paused: false, ...o });
@@ -59,6 +62,16 @@ describe('the app: team list, page header and sidebar dot', () => {
     onEvent: () => () => {},
     openTerminal: async () => {},
   } as unknown as YawbleApi);
+
+  // The Teams list and the team page are fetched when first shown (lazy.ts): load them first, so the checks below do
+  // not depend on another test file having loaded them already. The tiles are the default view in the given order:
+  // start with no view or sort kept in this window.
+  beforeEach(async () => {
+    localStorage.clear();
+    reloadTeamsViewMode();
+    reloadTeamsSort();
+    await screensLoaded();
+  });
 
   it('a team with an open decision reads Waiting on you everywhere', async () => {
     const w = mount(App, { props: { api: api(), pollMs: 60_000 } });
