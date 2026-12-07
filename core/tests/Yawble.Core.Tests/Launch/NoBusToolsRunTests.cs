@@ -117,7 +117,7 @@ public class NoBusToolsRunTests : IDisposable
     {
         var kit = await LaunchKit.StartAsync(credentials: new EachCliModes());
         kit.Gateways.ServeBus = true;
-        foreach (var cli in new[] { AgentCli.Codex, AgentCli.Antigravity, AgentCli.Copilot })
+        foreach (var cli in new[] { AgentCli.Codex, AgentCli.Antigravity, AgentCli.Copilot, AgentCli.YawbleAgent })
         {
             // Installed and signed in (the gateway is a fake: it reads no sign-in).
             ((Agents.FakeCliDetector)kit.Clis).Replace(Agents.TestClis.StandIn(kit.Root, kit.Host.Home, cli.Id()) with
@@ -153,6 +153,7 @@ public class NoBusToolsRunTests : IDisposable
     [InlineData(AgentCli.Codex)]
     [InlineData(AgentCli.Antigravity)]
     [InlineData(AgentCli.Copilot)]
+    [InlineData(AgentCli.YawbleAgent)]
     public async Task ARunWhoseAgentNeverReachedTheBusTools_Fails_WithAReasonThatSaysSo_AndTheManagerIsToldIt(AgentCli cli)
     {
         await using var kit = await KitAsync();
@@ -208,6 +209,7 @@ public class NoBusToolsRunTests : IDisposable
     [InlineData(AgentCli.Codex)]
     [InlineData(AgentCli.Antigravity)]
     [InlineData(AgentCli.Copilot)]
+    [InlineData(AgentCli.YawbleAgent)]
     public async Task ARunWhoseAgentListedTheTools_ButDidNotHandBack_EndsAsBefore(AgentCli cli)
     {
         await using var kit = await KitAsync();

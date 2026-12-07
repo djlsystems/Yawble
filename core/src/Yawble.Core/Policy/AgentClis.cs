@@ -9,9 +9,10 @@ public static class AgentClis
     public const string Codex = "codex";
     public const string Copilot = "copilot";
     public const string Antigravity = "antigravity";
+    public const string YawbleAgent = "yawble-agent";
 
     /// <summary>Every preset, in the order the UI lists them.</summary>
-    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity];
+    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity, YawbleAgent];
 
     public static string Id(this AgentCli cli) => cli switch
     {
@@ -21,6 +22,7 @@ public static class AgentClis
         AgentCli.Codex => Codex,
         AgentCli.Copilot => Copilot,
         AgentCli.Antigravity => Antigravity,
+        AgentCli.YawbleAgent => YawbleAgent,
         _ => throw new ArgumentOutOfRangeException(nameof(cli)),
     };
 
@@ -33,6 +35,7 @@ public static class AgentClis
         Codex => AgentCli.Codex,
         Copilot => AgentCli.Copilot,
         Antigravity => AgentCli.Antigravity,
+        YawbleAgent => AgentCli.YawbleAgent,
         _ => throw new ArgumentException($"'{id}' is not an agent CLI preset ({string.Join(", ", Ids)})"),
     };
 
@@ -45,6 +48,7 @@ public static class AgentClis
         AgentCli.Codex => "Codex",
         AgentCli.Copilot => "GitHub Copilot",
         AgentCli.Antigravity => "Antigravity",
+        AgentCli.YawbleAgent => "Yawble Agent",
         _ => cli.ToString(),
     };
 

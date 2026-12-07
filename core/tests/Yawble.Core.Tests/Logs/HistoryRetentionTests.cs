@@ -305,21 +305,43 @@ public sealed class HistoryRetentionTests : IDisposable
         Directory.CreateDirectory(gone);
         Directory.CreateDirectory(linked);
         File.WriteAllText(Path.Combine(linked, "kept.txt"), "kept");
+        // Linux and macOS delete a file another handle holds open, so there the folder is made unremovable through its
+        // mode (no write: its files cannot be unlinked), which root ignores.
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess, "root removes a folder whatever its mode");
         var logged = new List<string>();
         Yawble.Core.Ops.PathLinks.SeenAsLink.Value = p => string.Equals(p, linked, StringComparison.OrdinalIgnoreCase);
         try
         {
-            using (File.Open(Path.Combine(gone, "open.txt"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            using (Unremovable(gone))
                 Assert.Equal(0, Yawble.Core.Board.BacklogFiles.Sweep(_db.Dir, new HashSet<long>(), 5, logged.Add));
             Assert.True(File.Exists(Path.Combine(linked, "kept.txt")));
             Assert.Contains(logged, l => l.Contains(Yawble.Core.Board.BoardStore.Label(1)));
 
-            // Once nothing holds it open, the next sweep removes it; the link still stays.
+            // Once nothing keeps it, the next sweep removes it; the link still stays.
             Assert.Equal(1, Yawble.Core.Board.BacklogFiles.Sweep(_db.Dir, new HashSet<long>(), 5));
             Assert.False(Directory.Exists(gone));
             Assert.True(File.Exists(Path.Combine(linked, "kept.txt")));
         }
         finally { Yawble.Core.Ops.PathLinks.SeenAsLink.Value = null; }
+    }
+
+    /// <summary>
+    /// Keeps a folder from being removed until disposed: on Windows a file in it held open with no sharing, elsewhere the
+    /// folder's write permission taken away (and given back on dispose).
+    /// </summary>
+    private static IDisposable Unremovable(string folder)
+    {
+        var file = Path.Combine(folder, "open.txt");
+        if (OperatingSystem.IsWindows()) return File.Open(file, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        File.WriteAllText(file, "x");
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return new Restore(() => { if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(folder, mode); });
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
     }
 
     private long StateLine(long card, double daysAgo, string category, double? untilDaysAgo = null, string kind = "state")

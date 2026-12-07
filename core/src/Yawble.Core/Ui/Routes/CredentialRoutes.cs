@@ -13,6 +13,7 @@ internal sealed class CredentialRoutes(IModelCredentials credentials)
         routes.Change("credentials.setClaudeSetupToken", (p, ct) => Then(() => credentials.SetClaudeSetupToken(p.Str("token"))));
         routes.Change("credentials.setAnthropicApiKey", (p, ct) => Then(() => credentials.SetAnthropicApiKey(p.Str("key"))));
         routes.Change("credentials.setXaiApiKey", (p, ct) => Then(() => credentials.SetXaiApiKey(p.Str("key"))));
+        routes.Change("credentials.setYawbleAgentKey", (p, ct) => Then(() => credentials.SetYawbleAgentKey(p.Str("baseUrl"), p.Str("key"))));
         routes.Change("credentials.remove", (p, ct) => Then(() => credentials.Remove(p.Str("which"))));
         routes.Change("credentials.setMode", (p, ct) => Then(() => credentials.SetMode(p.Str("cli"), p.Str("mode"))));
     }

@@ -230,6 +230,7 @@ public sealed class ModelCatalog(
         AgentCli.GrokUnified => GrokUnifiedModels,
         AgentCli.Copilot => CopilotModels,
         AgentCli.Antigravity => AntigravityModels,
+        AgentCli.YawbleAgent => YawbleAgentModels,
         _ => [],
     };
 
@@ -275,6 +276,8 @@ public sealed class ModelCatalog(
     public static IReadOnlyList<string> GrokUnifiedModels => Sandboxing.AgentPresets.GrokUnifiedModels;
     public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
+    /// <summary>Yawble Agent's own default deployment (what it runs with when nothing names one).</summary>
+    public static IReadOnlyList<string> YawbleAgentModels { get; } = ["gpt-5.4-mini"];
     public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
 }
 
@@ -313,6 +316,7 @@ public static class UpdateCommands
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex@latest"],
         AgentCli.Copilot => [executable, "update"],
         AgentCli.Antigravity => [executable, "update"],
+        AgentCli.YawbleAgent => [executable, "update"],
         _ => null,
     };
 }
@@ -340,6 +344,7 @@ public static class InstallCommands
         AgentCli.Grok => PowerShell("irm https://x.ai/cli/install.ps1 | iex; Write-Host 'Next: run grok login here to sign in.'"),
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex"],
         AgentCli.Copilot => ["winget", "install", "--id", "GitHub.Copilot", "--exact", "--source", "winget"],
+        AgentCli.YawbleAgent => PowerShell("irm https://cloud.yawble.ai/agent/install.ps1 | iex; Write-Host 'Next: run yawble-agent here once to set it up.'"),
         _ => null,
     };
 
