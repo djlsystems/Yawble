@@ -30,7 +30,7 @@ function policyFake() {
   const global = {
     filesystem: { grantableRoots: ['C:\\src'], readonly: ['C:\\tools'], readwrite: ['C:\\scratch'], denied: ['C:\\Users\\pat\\.ssh'] },
     network: { allowHosts: ['api.github.com'] },
-    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: null, cpuPercent: null, maxProcesses: null },
+    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800 },
     ui: { clipboard: 'read' }, app: { maxConcurrentAgents: 4, backend: 'sandbox', heavyWorkAtOnce: 1 },
   };
   const implicit = { readwrite: ['C:\\clone'], readonly: [], denied: [] };

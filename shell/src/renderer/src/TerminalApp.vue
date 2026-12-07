@@ -7,7 +7,7 @@ import BusyLabel from './components/BusyLabel.vue';
 import { isStoppedRun, type TerminalBanner, type TerminalSessionInfo } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
-import { waitSays } from './waiting';
+import { queuedWaitText, waitSays } from './waiting';
 import TerminalScreen from './components/TerminalScreen.vue';
 
 // An agent's terminal window: one slim bar (what the terminal shows, Open interactive CLI, Stop) over the screen. It
@@ -51,7 +51,7 @@ const stateLine = computed(() => {
   if (!b) return '';
   if (s && !s.ended && s.kind === 'interactive') return joinFields(['Interactive', s.command, 'session'].filter(Boolean).join(' '), 'input on');
   if (b.state === 'running') return joinFields(`Run ${b.runId ?? ''}`, s?.command, 'input off during headless run');
-  if (b.state === 'queued') return `Queued · position ${b.queuePosition} of ${b.queueLength} · waiting for a global run slot`;
+  if (b.state === 'queued') return `Queued · position ${b.queuePosition} of ${b.queueLength} · ${queuedWaitText(b.memoryWait, 'waiting for a global run slot')}`;
   // Work held for another member's run, a paused team or anything else waits, with no place in the run queue.
   if (b.state === 'waits-for-run' || b.state === 'held' || b.state === 'pending') {
     const says = waitSays(b.state);
