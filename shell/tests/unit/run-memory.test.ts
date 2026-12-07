@@ -216,12 +216,15 @@ describe('Settings > Guardrails > Limits: Memory for agent runs', () => {
 });
 
 const MEM: MemoryWait = { inUseMb: 6553, budgetMb: DEFAULT };
-const MEM_TEXT = 'waiting for memory (6.4 GB of 9.6 GB in use)';
+const MEM_TEXT = 'waiting for memory (6.3 GB of 9.5 GB in use)';
 
 describe('the memory wait in words', () => {
-  it('one formatter: GB with one decimal', () => {
+  it('one formatter: GB rounded down to one decimal, as the core and the Settings row write them', () => {
     expect(memoryWaitText(MEM)).toBe(MEM_TEXT);
-    expect(memoryWaitText({ inUseMb: 8192, budgetMb: 8192 })).toBe('waiting for memory (8.0 GB of 8.0 GB in use)');
+    expect(memoryWaitText({ inUseMb: 8192, budgetMb: 8192 })).toBe('waiting for memory (8 GB of 8 GB in use)');
+    expect(memoryWaitText({ inUseMb: 16232, budgetMb: 16384 })).toBe('waiting for memory (15.8 GB of 16 GB in use)');
+    expect(memoryWaitText({ inUseMb: 9830, budgetMb: 16232 })).toBe('waiting for memory (9.5 GB of 15.8 GB in use)');
+    expect(memoryWaitText({ inUseMb: 0, budgetMb: 16384 })).toBe('waiting for memory (0 GB of 16 GB in use)');
   });
   it('absent, null or not two numbers: a run slot, as today', () => {
     expect(memoryWaitOf(undefined)).toBeNull();
@@ -246,8 +249,8 @@ describe('the memory wait in words', () => {
   it("the Deliverables page's Status tip: the row's or a queued worker's memory wait", () => {
     type Tipped = Parameters<typeof statusTip>[0];
     const row = (over: Partial<Pick<DeliverableRow, 'members' | 'memoryWait'>>): Tipped => ({ status: 'waiting', state: 'open', waitingFor: 'slot', expiresAt: null, working: false, members: [], ...over });
-    expect(statusTip(row({ memoryWait: MEM }))).toBe('Waiting for memory (6.4 GB of 9.6 GB in use)');
-    expect(statusTip(row({ members: [{ id: 1, name: 'Eve', state: 'queued', memoryWait: MEM }] }))).toBe('Waiting for memory (6.4 GB of 9.6 GB in use)');
+    expect(statusTip(row({ memoryWait: MEM }))).toBe('Waiting for memory (6.3 GB of 9.5 GB in use)');
+    expect(statusTip(row({ members: [{ id: 1, name: 'Eve', state: 'queued', memoryWait: MEM }] }))).toBe('Waiting for memory (6.3 GB of 9.5 GB in use)');
     expect(statusTip(row({ members: [{ id: 1, name: 'Eve', state: 'queued' }] }))).toBe('Waiting for a run slot');
   });
 });

@@ -1,9 +1,13 @@
+using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Ipc;
 using Yawble.Core.Launch;
+using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Scheduling;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Launch;
+using Yawble.Core.Ui;
 using Xunit;
 
 namespace Yawble.Core.Tests.Scheduling;
@@ -55,15 +59,18 @@ public class RunMemoryGateTests : IDisposable
     }
 
     [Fact]
-    public void TheWaitText_SaysGbToOneDecimal()
+    public void TheWaitText_SaysGbAsRunMemoryBudgetGb_RoundedDown()
     {
-        Assert.Equal("waiting for memory (12.5 GB of 9.6 GB in use)", new MemoryWait(12800, 9830).Text);
-        Assert.Equal("waiting for memory (1.0 GB of 1.0 GB in use)", new MemoryWait(1024, 1024).Text);
-        Assert.Equal("waiting for memory (0.0 GB of 16.0 GB in use)", new MemoryWait(0, 16384).Text);
-        Assert.Equal("2 run(s) queued, waiting for memory (1.0 GB of 1.0 GB in use).", new RunSlots(1, 4, 2) { MemoryWait = new(1024, 1024) }.QueuedText);
+        Assert.Equal("waiting for memory (12.5 GB of 9.5 GB in use)", new MemoryWait(12800, 9830).Text);
+        Assert.Equal("waiting for memory (1 GB of 1 GB in use)", new MemoryWait(1024, 1024).Text);
+        Assert.Equal("waiting for memory (0 GB of 16 GB in use)", new MemoryWait(0, 16384).Text);
+        // Rounded down like RunMemoryBudget.Gb (the Settings row): 16232 MB is 15.85 GB, never "15.9" or "16.0".
+        Assert.Equal("waiting for memory (15.8 GB of 16 GB in use)", new MemoryWait(16232, 16384).Text);
+        Assert.Equal("waiting for memory (9.5 GB of 15.8 GB in use)", new MemoryWait(9830, 16232).Text);
+        Assert.Equal("2 run(s) queued, waiting for memory (1 GB of 1 GB in use).", new RunSlots(1, 4, 2) { MemoryWait = new(1024, 1024) }.QueuedText);
         Assert.Equal("2 run(s) queued for a slot.", new RunSlots(1, 4, 2).QueuedText);
-        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1.0 GB of 1.0 GB in use)", SchedulerSnapshot.QueuedLabel("run", 1, 2, new(1024, 1024)));
-        Assert.Equal("waiting for memory (1.0 GB of 1.0 GB in use) (position 3)", SchedulerSnapshot.QueuedLabel("interactive", 3, 4, new(1024, 1024)));
+        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1 GB of 1 GB in use)", SchedulerSnapshot.QueuedLabel("run", 1, 2, new(1024, 1024)));
+        Assert.Equal("waiting for memory (1 GB of 1 GB in use) (position 3)", SchedulerSnapshot.QueuedLabel("interactive", 3, 4, new(1024, 1024)));
         Assert.Equal("Queued · position 1 of 2", SchedulerSnapshot.QueuedLabel("run", 1, 2));
         Assert.Equal("waiting for a run slot (position 3)", SchedulerSnapshot.QueuedLabel("interactive", 3, 4));
     }
@@ -148,7 +155,7 @@ public class RunMemoryGateTests : IDisposable
         store.SaveGlobal(global with { App = global.App with { RunMemoryMb = 4096 } });
         Assert.Equal(4096, budget.BudgetMb());
         Assert.Equal(new MemoryWait(5000, 4096), gate.Check());
-        Assert.Equal("waiting for memory (4.9 GB of 4.0 GB in use)", gate.Check()!.Text);
+        Assert.Equal("waiting for memory (4.8 GB of 4 GB in use)", gate.Check()!.Text);
 
         // Cleared: back to the default.
         store.SaveGlobal(global with { App = global.App with { RunMemoryMb = null } });
@@ -299,6 +306,36 @@ public class RunMemoryGateTests : IDisposable
         public List<string> AdmittedMembers() =>
             [.. Runner.AdmittedNames().Where(n => !n.EndsWith("/Manager", StringComparison.Ordinal))];
 
+        private RpcDispatcher? _rpc;
+
+        /// <summary>An RPC as the window calls it (UiRpc over this bus's engine).</summary>
+        public async Task<JsonNode?> Call(string method, object args)
+        {
+            if (_rpc is null)
+            {
+                var terminals = new TerminalHub(new AppEvents());
+                var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+                var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+                var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+                var ui = new UiRpc(Engine, new PolicyStore(Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+                    new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, Engine), terminals, 16_384);
+                _rpc = new RpcDispatcher(new SandboxPlatformInfo(), () => [], ui: ui);
+            }
+            return await _rpc.DispatchAsync(method, System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+        }
+
+        /// <summary>The terminal banner, the bus.deliverables item and the deliverables.list row (with its member) of <paramref name="member"/>'s tell.</summary>
+        public async Task<(JsonObject Banner, JsonObject Item, JsonObject Row, JsonObject Worker)> WireOf(string member, long deliverable)
+        {
+            var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
+            var memberId = (await Engine.AgentCardsAsync(teamId, Ct)).Single(c => c.Member.Name == member).Member.Id;
+            var banner = (await Call("terminal.banner", new { memberId }))!.AsObject();
+            var item = (await Call("bus.deliverables", new { teamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var row = (await Call("deliverables.list", new { teamId }))!["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var worker = row["members"]!.AsArray().Single(m => m!["name"]!.GetValue<string>() == member)!.AsObject();
+            return (banner, item, row, worker);
+        }
+
         public async ValueTask DisposeAsync()
         {
             await _stopMeasuring.CancelAsync();
@@ -323,11 +360,11 @@ public class RunMemoryGateTests : IDisposable
     {
         await using var bus = new MemoryBus(limit: 4, budgetMb: 1024, mbPerRun: 1024);
         var engine = await bus.StartAsync("a1", "a2", "a3", "a4");
-        await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        var a1Tell = await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
         await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
 
         // a1 uses 1.0 GB of a 1.0 GB budget: a2 and a3 wait for memory with three slots free.
-        await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        var a2Tell = await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
         await engine.PersonTellAsync("Alpha", "a3", "job", ct: Ct);
         var expected = new MemoryWait(1024, 1024);
         await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a3").MemoryWait is not null, "a3 waits for memory");
@@ -348,13 +385,25 @@ public class RunMemoryGateTests : IDisposable
         // The run slots (system status, the overview, the MCP status line).
         var slots = await engine.RunSlotsAsync(Ct);
         Assert.Equal((1, 2, expected), (slots.Running, slots.Queued, slots.MemoryWait));
-        Assert.Equal("2 run(s) queued, waiting for memory (1.0 GB of 1.0 GB in use).", slots.QueuedText);
+        Assert.Equal("2 run(s) queued, waiting for memory (1 GB of 1 GB in use).", slots.QueuedText);
         Assert.Equal(expected, (await engine.RunSlotsForScreenAsync(Ct)).MemoryWait);
         // The run queue (scheduler.getState).
         var snapshot = await engine.SchedulerSnapshotAsync(Ct);
         Assert.Equal(expected, snapshot.MemoryWait);
         Assert.All(snapshot.Queue, q => Assert.Equal(expected, q.MemoryWait));
-        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1.0 GB of 1.0 GB in use)", snapshot.Queue[0].Label);
+        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1 GB of 1 GB in use)", snapshot.Queue[0].Label);
+        // On the wire: the terminal banner, the deliverable's bus.deliverables item, its deliverables.list row and its queued member.
+        var wire = """{"inUseMb":1024,"budgetMb":1024,"text":"waiting for memory (1 GB of 1 GB in use)"}""";
+        var (banner, item, row, worker) = await bus.WireOf("a2", a2Tell.Seq);
+        Assert.Equal(("queued", wire), (banner["state"]!.GetValue<string>(), banner["memoryWait"]!.ToJsonString()));
+        Assert.Equal(("slot", wire), (item["waitingFor"]!.GetValue<string>(), item["memoryWait"]!.ToJsonString()));
+        Assert.Equal(("slot", wire), (row["waitingFor"]!.GetValue<string>(), row["memoryWait"]!.ToJsonString()));
+        Assert.Equal(("queued", wire), (worker["state"]!.GetValue<string>(), worker["memoryWait"]!.ToJsonString()));
+        var running = await bus.WireOf("a1", a1Tell.Seq);
+        Assert.Equal(("running", null), (running.Banner["state"]!.GetValue<string>(), running.Banner["memoryWait"]));
+        Assert.Equal(("running", null), (running.Worker["state"]!.GetValue<string>(), running.Worker["memoryWait"]));
+        Assert.Null(running.Row["memoryWait"]);
+        Assert.Null(running.Item["memoryWait"]);
 
         // Over budget, a1 keeps running: the budget only gates starts.
         bus.Budget.Mb = 512;
@@ -389,10 +438,16 @@ public class RunMemoryGateTests : IDisposable
         var engine = await bus.StartAsync("a1", "a2");
         await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
         await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
-        await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        var a2Tell = await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
         await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").State == "queued", "a2 queued");
         await Task.Delay(300, Ct);
         Assert.Null((await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").MemoryWait);
+        // On the wire: queued for a slot, so no memoryWait on the banner, the item, the row or its member (the key is there, null).
+        var (banner, item, row, worker) = await bus.WireOf("a2", a2Tell.Seq);
+        Assert.Equal(("queued", true, null), (banner["state"]!.GetValue<string>(), banner.ContainsKey("memoryWait"), banner["memoryWait"]));
+        Assert.Equal(("slot", true, null), (item["waitingFor"]!.GetValue<string>(), item.ContainsKey("memoryWait"), item["memoryWait"]));
+        Assert.Equal(("slot", true, null), (row["waitingFor"]!.GetValue<string>(), row.ContainsKey("memoryWait"), row["memoryWait"]));
+        Assert.Equal(("queued", true, null), (worker["state"]!.GetValue<string>(), worker.ContainsKey("memoryWait"), worker["memoryWait"]));
         var slots = await engine.RunSlotsAsync(Ct);
         Assert.Null(slots.MemoryWait);
         Assert.Equal("1 run(s) queued for a slot.", slots.QueuedText);
@@ -418,7 +473,7 @@ public class RunMemoryGateTests : IDisposable
         await Wait.UntilAsync(async () => await ticket.MemoryWaitAsync() is not null, "the session waits for memory");
         Assert.Equal(2, await ticket.PositionAsync());
         var snapshot = await engine.SchedulerSnapshotAsync(Ct);
-        Assert.Equal("waiting for memory (12.0 GB of 1.0 GB in use) (position 2)", snapshot.Queue[1].Label);
+        Assert.Equal("waiting for memory (12 GB of 1 GB in use) (position 2)", snapshot.Queue[1].Label);
         await ticket.WithdrawAsync();
         Assert.Null(await ticket.MemoryWaitAsync());
     }

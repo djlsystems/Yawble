@@ -383,7 +383,7 @@ public sealed class ScriptRunnerTests : IDisposable
         runs.AddRange(scripts.Skip(1).Select(s => runner.Start(s.Id, "person", null).RunId!.Value));
         await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for memory")), "b and c to wait for memory");
         Assert.Equal(["a"], launched);
-        Assert.StartsWith("waiting for memory (1.0 GB of 1.0 GB in use)\n", _store.Run(runs[1])!.Log);
+        Assert.StartsWith("waiting for memory (1 GB of 1 GB in use)\n", _store.Run(runs[1])!.Log);
 
         // a ends: its memory is gone, b starts; c waits behind b's memory.
         gates["a"].SetResult();

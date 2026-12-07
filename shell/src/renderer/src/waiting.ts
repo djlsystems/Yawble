@@ -1,5 +1,6 @@
 import type { MemoryWait, WorkerWaitState } from '../../shared/coreTypes';
 import { displayName } from './faces/faces';
+import { gbText } from './runMemory';
 export { cardState } from './faces/faces';
 
 // What a member's not-started work waits for, in the same words on every screen (the Deliverables page's Who column
@@ -9,9 +10,6 @@ export { cardState } from './faces/faces';
 export const WorkerWaitStates: readonly WorkerWaitState[] = ['queued', 'waits-for-run', 'held', 'pending'];
 export const isWaitState = (s: unknown): s is WorkerWaitState => WorkerWaitStates.includes(s as WorkerWaitState);
 
-/** MB as GB with one decimal: 6553 -> "6.4". */
-const gb = (mb: number) => (mb / 1024).toFixed(1);
-
 /** A memory wait the core sent, or null when it sent none (or an older core, or not two numbers): then a run slot is waited for. */
 export function memoryWaitOf(w: MemoryWait | null | undefined): MemoryWait | null {
   if (!w || typeof w !== 'object') return null;
@@ -19,9 +17,9 @@ export function memoryWaitOf(w: MemoryWait | null | undefined): MemoryWait | nul
   return Number.isFinite(inUseMb) && Number.isFinite(budgetMb) ? { inUseMb, budgetMb } : null;
 }
 
-/** "waiting for memory (6.4 GB of 9.6 GB in use)": the core's words for a queued run held by Memory for agent runs. */
+/** "waiting for memory (6.3 GB of 9.5 GB in use)": the core's words for a queued run held by Memory for agent runs, GB rounded down like the Settings row. */
 export function memoryWaitText(w: MemoryWait): string {
-  return `waiting for memory (${gb(w.inUseMb)} GB of ${gb(w.budgetMb)} GB in use)`;
+  return `waiting for memory (${gbText(w.inUseMb)} GB of ${gbText(w.budgetMb)} GB in use)`;
 }
 
 /** What a queued run waits for: "waiting for memory (…)" when the core says memory, else `slotText`. */
