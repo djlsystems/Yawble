@@ -6,7 +6,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import LoadingNote from './LoadingNote.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import { hasTime } from '../timeline/time';
-import { entryTime, latestDeliverables, TileDeliverablesShown, DeliverableIconPath, deliverableLook, deliverableStatus, WaitingForSays } from '../monitor/deliverables';
+import { entryTime, latestDeliverables, TileDeliverablesShown, DeliverableIconPath, deliverableLook, deliverableStatus, waitingForSays } from '../monitor/deliverables';
 import ItemLink from '../deliverables/ItemLink.vue';
 import { openDeliverablesPage, deliverableItems, type ItemsOf } from '../deliverables/page';
 
@@ -39,7 +39,7 @@ async function loadItems() {
   if (got) items.value = got;
 }
 const tip = (w: DeliverableSummary) => {
-  const waits = deliverableStatus(w) === 'pending' ? WaitingForSays[w.waitingFor ?? 'pending'] ?? WaitingForSays.pending : null;
+  const waits = deliverableStatus(w) === 'pending' ? waitingForSays(w) : null;
   return `${deliverableLook(w).label}${waits ? ` (${waits})` : ''} · #${w.id} ${w.title}${w.busy.length ? ` · ${w.busy.join(', ')}` : w.ending ? ` · ${w.ending}` : ''}`;
 };
 

@@ -16,10 +16,10 @@ public sealed class BusOptions
     public Func<int> HeavyWorkAtOnce { get; init; } = () => 1;
 
     /// <summary>
-    /// The memory budget's start gate (Scheduling.RunMemoryGate.Check), read at an admission that has a free slot: null
-    /// when memory allows a start. The default never holds a run back.
+    /// The memory budget's start gate, asked at an admission that has a free slot. While a budget is set it lets one run
+    /// start per memory measure. The default never holds a run back.
     /// </summary>
-    public Func<MemoryWait?> MemoryGate { get; init; } = () => null;
+    public Scheduling.RunMemoryGate MemoryGate { get; init; } = Scheduling.RunMemoryGate.Open;
 
     /// <summary>The causation depth limit. 0 turns it off.</summary>
     public int DepthLimit { get; init; } = 200;
@@ -731,9 +731,18 @@ public sealed partial class BusEngine : IAsyncDisposable
         // Every sandbox holds a slot: member runs, Manager runs and interactive sessions.
         // A member whose folders a reset is clearing keeps its place in the queue until they are cleared.
         IReadOnlyList<BusStore.QueueRow> eligible = [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))];
-        // The memory budget is read only when a slot is free for a queued entry.
-        var memory = eligible.Count > 0 && SlotsInUse < Math.Max(1, limit) ? _options.MemoryGate() : null;
+        // The memory budget is read only when a slot is free for a queued entry. A null answer counts a start.
+        var gate = _options.MemoryGate;
+        var memory = eligible.Count > 0 && SlotsInUse < Math.Max(1, limit) ? gate.TryStart() : null;
         var admitted = RunScheduler.Admit(SlotsInUse, limit, eligible, memory, out var memoryWait);
+        // The one run that starts when none goes, although memory said wait, is counted as a start too.
+        if (memory is not null && admitted.Count > 0) gate.Started();
+        // While a budget is set one run starts per memory measure: the gate now says what the rest wait for.
+        if (memory is null && admitted.Count > 1 && gate.Check() is { } held)
+        {
+            admitted = [admitted[0]];
+            memoryWait = held;
+        }
         if (memoryWait is not null && _memoryWait is null) Log($"queued runs wait: {memoryWait.Text}");
         _memoryWait = memoryWait;
         foreach (var entry in admitted)

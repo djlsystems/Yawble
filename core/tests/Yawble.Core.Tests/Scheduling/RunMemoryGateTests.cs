@@ -84,10 +84,142 @@ public class RunMemoryGateTests : IDisposable
         Assert.Null(wait); // no slot is free: waiting for a slot as today
     }
 
+    [Fact]
+    public void WhileABudgetIsSet_OneRunStartsPerMeasure_AndWithNoBudgetTheGateNeverHolds()
+    {
+        var budget = new FakeRunMemoryBudget(8192);
+        var use = new RunMemoryUse(1, 1000);
+        var gate = new RunMemoryGate(budget, () => use);
+
+        Assert.Null(gate.Check()); // only reports: counts nothing
+        Assert.Null(gate.TryStart()); // a start, counted
+        Assert.Equal(new MemoryWait(1000, 8192), gate.Check()); // the next waits for the next measure
+        Assert.Equal(new MemoryWait(1000, 8192), gate.TryStart());
+
+        gate.Measured(); // the new run is counted now
+        use = new RunMemoryUse(2, 3000);
+        Assert.Null(gate.TryStart());
+        Assert.NotNull(gate.TryStart());
+
+        // Over the budget the answer is the budget's wait, measured or not.
+        gate.Measured();
+        use = new RunMemoryUse(3, 9000);
+        Assert.Equal(new MemoryWait(9000, 8192), gate.TryStart());
+        Assert.Equal(new MemoryWait(9000, 8192), gate.TryStart());
+
+        // The one run that starts when none goes, although memory said wait, is counted as a start too.
+        gate.Measured();
+        use = RunMemoryUse.None;
+        gate.Started();
+        Assert.Equal(new MemoryWait(0, 8192), gate.Check());
+        gate.Measured();
+        Assert.Null(gate.Check());
+
+        // No budget (no setting and the machine's memory unknown): starts are never held.
+        budget.Mb = long.MaxValue;
+        use = new RunMemoryUse(2, 3000);
+        Assert.Null(gate.TryStart());
+        Assert.Null(gate.TryStart());
+        gate.Started();
+        Assert.Null(gate.Check());
+        Assert.Null(RunMemoryGate.Open.TryStart());
+        Assert.Null(RunMemoryGate.Open.TryStart());
+    }
+
+    // ------------------------------------------------------------------ the setting
+
+    [Fact]
+    public void TheSavedSetting_DrivesTheGate_WithoutARestart_AndClearedItIsSixtyPercentOfTheMachine()
+    {
+        var cs = $"Data Source={Path.Combine(_dir, "p.db")};Pooling=False";
+        Yawble.Core.Storage.SchemaMigrator.Migrate(cs);
+        var store = new Yawble.Core.Policy.PolicyStore(cs);
+        var global = Yawble.Core.Tests.Policy.PolicyFixtures.Global;
+        long machine = 16384; // a fake 16 GB computer
+        var budget = new PolicyRunMemoryBudget(() => store.GetGlobal().App, () => machine);
+        var use = new RunMemoryUse(1, 5000);
+        var gate = new RunMemoryGate(budget, () => use);
+
+        // No setting: 60% of the machine.
+        Assert.Equal(9830, budget.BudgetMb());
+        Assert.Null(gate.Check());
+
+        // A saved app.runMemoryMb applies at the next check.
+        store.SaveGlobal(global with { App = global.App with { RunMemoryMb = 4096 } });
+        Assert.Equal(4096, budget.BudgetMb());
+        Assert.Equal(new MemoryWait(5000, 4096), gate.Check());
+        Assert.Equal("waiting for memory (4.9 GB of 4.0 GB in use)", gate.Check()!.Text);
+
+        // Cleared: back to the default.
+        store.SaveGlobal(global with { App = global.App with { RunMemoryMb = null } });
+        Assert.Equal(9830, budget.BudgetMb());
+        Assert.Null(gate.Check());
+        machine = 32768;
+        Assert.Equal(19660, budget.BudgetMb()); // the machine's memory is read at every check too
+
+        // No setting and the machine's memory unknown: no gate.
+        machine = 0;
+        Assert.Equal(long.MaxValue, budget.BudgetMb());
+        use = new RunMemoryUse(3, 1e9);
+        Assert.Null(gate.Check());
+
+        // An unreadable policy counts as no setting.
+        var logged = new List<string>();
+        var broken = new PolicyRunMemoryBudget(() => throw new InvalidOperationException("locked"), () => 16384, logged.Add);
+        Assert.Equal(9830, broken.BudgetMb());
+        Assert.Equal(9830, broken.BudgetMb());
+        Assert.Single(logged);
+
+        // The core's own: the saved policy over this computer's memory, as the helper computes it.
+        store.SaveGlobal(global with { App = global.App with { RunMemoryMb = 2048 } });
+        Assert.Equal(2048, PolicyRunMemoryBudget.From(cs).BudgetMb());
+        store.SaveGlobal(global with { App = global.App with { RunMemoryMb = null } });
+        Assert.Equal(Yawble.Core.Policy.RunMemoryBudget.EffectiveMb(store.GetGlobal().App, Yawble.Core.Policy.RunMemoryBudget.MachineMemoryMb()),
+            PolicyRunMemoryBudget.From(cs).BudgetMb());
+    }
+
     // ------------------------------------------------------------------ the bus
 
-    /// <summary>A bus whose runs each use <paramref name="mbPerRun"/> MB while they go, under a fake budget.</summary>
-    private sealed class MemoryBus(int limit, long budgetMb, double mbPerRun, int otherRuns = 0) : IAsyncDisposable
+    [Fact]
+    public async Task WhileABudgetIsSet_TheBusAdmitsOneRunPerMeasure()
+    {
+        await using var bus = new MemoryBus(limit: 4, budgetMb: 10_000, mbPerRun: 1000, autoMeasure: false);
+        var engine = await bus.StartAsync("a1", "a2", "a3");
+        foreach (var m in new[] { "a1", "a2", "a3" }) await engine.PersonTellAsync("Alpha", m, "job", ct: Ct);
+
+        // One starts; the rest wait for it to be measured, with slots and budget to spare.
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 1, "one admitted");
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "it runs");
+        await Wait.UntilAsync(async () => (await engine.RunSlotsAsync(Ct)).MemoryWait == new MemoryWait(1000, 10_000), "the rest wait for the measure");
+        await Task.Delay(300, Ct); // the bus's own polls admit nothing more
+        Assert.Single(bus.AdmittedMembers());
+
+        bus.Measure();
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 2, "a second after a measure");
+        await Task.Delay(300, Ct);
+        Assert.Equal(2, bus.AdmittedMembers().Count);
+
+        bus.Measure();
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 3, "the third after the next measure");
+        await Wait.UntilAsync(async () => (await engine.RunSlotsAsync(Ct)).MemoryWait is null, "no memory wait left");
+    }
+
+    [Fact]
+    public async Task WithNoBudget_TheBusAdmitsBySlotsAtOnce_NoMeasureNeeded()
+    {
+        await using var bus = new MemoryBus(limit: 4, budgetMb: long.MaxValue, mbPerRun: 1000, autoMeasure: false);
+        var engine = await bus.StartAsync("a1", "a2", "a3");
+        foreach (var m in new[] { "a1", "a2", "a3" }) await engine.PersonTellAsync("Alpha", m, "job", ct: Ct);
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 3, "all three admitted");
+        Assert.Null((await engine.RunSlotsAsync(Ct)).MemoryWait);
+    }
+
+    /// <summary>
+    /// A bus whose runs each use <paramref name="mbPerRun"/> MB while they go, under a fake budget. With
+    /// <paramref name="autoMeasure"/> the runs' memory is measured every 50 ms (the run-process keeper's tick, sped up);
+    /// without it only <see cref="Measure"/> measures.
+    /// </summary>
+    private sealed class MemoryBus(int limit, long budgetMb, double mbPerRun, int otherRuns = 0, bool autoMeasure = true) : IAsyncDisposable
     {
         public readonly TempDb Db = new();
         public readonly FakeRunMemoryBudget Budget = new(budgetMb);
@@ -97,6 +229,15 @@ public class RunMemoryGateTests : IDisposable
         public int OtherRuns = otherRuns; // sandboxed runs outside the bus (a script's), each using mbPerRun
         public ScriptedRunner Runner = null!;
         public BusEngine Engine = null!;
+        public RunMemoryGate Gate = null!;
+        private readonly CancellationTokenSource _stopMeasuring = new();
+
+        /// <summary>What the keeper's tick does: the gate counts the runs started since, then admission runs again.</summary>
+        public void Measure()
+        {
+            Gate.Measured();
+            Engine.MemoryMeasured();
+        }
 
         public TaskCompletionSource GateOf(string who)
         {
@@ -130,16 +271,28 @@ public class RunMemoryGateTests : IDisposable
                     finally { Interlocked.Decrement(ref Going); }
                 },
             };
-            var gate = new RunMemoryGate(Budget, Use);
+            Gate = new RunMemoryGate(Budget, Use);
             Engine = new BusEngine(Db.OpenStore(), Runner, new BusOptions
             {
                 MaxConcurrentAgents = () => limit,
-                MemoryGate = gate.Check,
+                MemoryGate = Gate,
                 SafetyPoll = TimeSpan.FromMilliseconds(100),
             });
             await Engine.CreateTeamAsync("Alpha", ct: Ct);
             foreach (var m in members) await Engine.AddMemberAsync("Alpha", m, ct: Ct);
             await Engine.StartAsync(Ct);
+            if (autoMeasure)
+            {
+                _ = Task.Run(async () =>
+                {
+                    while (!_stopMeasuring.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(50, _stopMeasuring.Token); }
+                        catch (OperationCanceledException) { return; }
+                        Measure();
+                    }
+                });
+            }
             return Engine;
         }
 
@@ -148,6 +301,7 @@ public class RunMemoryGateTests : IDisposable
 
         public async ValueTask DisposeAsync()
         {
+            await _stopMeasuring.CancelAsync();
             lock (Gates) foreach (var g in Gates.Values) g.TrySetResult();
             await Engine.DisposeAsync();
             Db.Dispose();
@@ -208,18 +362,20 @@ public class RunMemoryGateTests : IDisposable
         Assert.Equal(1, Volatile.Read(ref bus.Going));
         lock (bus.Cancelled) Assert.Empty(bus.Cancelled);
 
-        // a1 ends: its memory is gone and no run goes, so the queued runs start (slots are free).
+        // a1 ends: its memory is gone and no run goes, so the next queued run starts. Only one: a3 waits until a2 is
+        // measured, and a2's 1.0 GB then fills the budget.
         bus.Budget.Mb = 1024;
         bus.GateOf("Alpha/a1").SetResult();
-        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 3, "a2 and a3 admitted");
-        Assert.Equal(["Alpha/a1", "Alpha/a2", "Alpha/a3"], bus.AdmittedMembers());
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 2, "a2 admitted");
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a2 running");
+        await Task.Delay(300, Ct);
+        Assert.Equal(["Alpha/a1", "Alpha/a2"], bus.AdmittedMembers());
+        Assert.Equal(new MemoryWait(1024, 1024), (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a3").MemoryWait);
 
-        // a2 and a3 use 2.0 GB: a4 (and the Manager a1's end woke, gated like any run) wait for memory; the budget is
-        // raised and the next refresh admits them, no run ending.
-        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 2, "a2 and a3 running");
+        // a3 and a4 (and the Manager a1's end woke, gated like any run) wait for memory; the budget is raised and the
+        // next measures admit them, one per measure, no run ending.
         await engine.PersonTellAsync("Alpha", "a4", "job", ct: Ct);
         await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a4").MemoryWait is not null, "a4 waits for memory");
-        Assert.Equal(new MemoryWait(2048, 1024), (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a4").MemoryWait);
         bus.Budget.Mb = 4096;
         await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 4, "a4 admitted");
         await Wait.UntilAsync(async () => (await engine.RunSlotsAsync(Ct)).MemoryWait is null, "no memory wait left");

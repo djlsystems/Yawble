@@ -78,7 +78,7 @@ describe('guardrail check: wiring', () => {
       'policy.getMember': () => ({
         memberId: 2, override: {}, loosen: {}, loosenSummary: [], loosenApprovedAt: null, widening: [], violations: [], backend: 'bubblewrap', machineMemoryMb: null,
         global: { filesystem: { grantableRoots: [], readonly: [], readwrite: [], denied: [] }, network: { allowHosts: [] }, compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 3, backend: 'default' } },
-        effective: { readonly: [], readwrite: [], denied: [], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200, memoryMb: null, cpuPercent: null, maxProcesses: null }, clipboard: 'none', loosened: [], notes: [] },
+        effective: { readonly: [], readwrite: [], denied: [], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, clipboard: 'none', loosened: [], notes: [] },
         implicit: { readwrite: [], readonly: [], denied: [] },
       }),
       'credentials.status': () => ({

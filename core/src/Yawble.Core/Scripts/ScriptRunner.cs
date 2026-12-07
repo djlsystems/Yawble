@@ -145,8 +145,9 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     public IScriptDecisions? Decisions { get; set; }
 
     /// <summary>
-    /// The memory budget's start gate (Scheduling.RunMemoryGate.Check): a run with a free script slot still waits while it
-    /// answers a wait. Read at each start and each end of a run, and on <see cref="LimitChanged"/>. Null: never waits for memory.
+    /// The memory budget's start gate (Scheduling.RunMemoryGate.TryStart): a run with a free script slot still waits while it
+    /// answers a wait; a null answer counts the start. Asked only when a run would start: at a start, at the end of a run
+    /// and on <see cref="LimitChanged"/>. Null: never waits for memory.
     /// </summary>
     public Func<Scheduling.MemoryWait?>? MemoryGate { get; set; }
 

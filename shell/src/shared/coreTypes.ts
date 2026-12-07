@@ -122,7 +122,8 @@ export type GuardrailState =
   | { state: 'none'; error: string | null }
   // phase 'queued': waiting for another check or a global run slot (position in the run queue, or null);
   // phase 'running': the probe's sandbox is up.
-  | { state: 'running'; phase: 'queued' | 'running'; position: number | null }
+  // memoryWait: queued for memory rather than a run slot (absent from an older core).
+  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null }
   | { state: 'failed'; error: string }
   | { state: 'done'; report: GuardrailReport };
 
@@ -390,6 +391,8 @@ export interface DeliverableSummary {
    */
   status?: DeliverableRowStatus | null;
   waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
+  /** waitingFor slot: the queued run waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -484,11 +487,18 @@ export interface DeliverableItem { label: string; title: string; archived: boole
  * that sent it ends (waitsFor: the sender's name); held: the team is paused or archived; pending: anything else.
  */
 export type WorkerWaitState = 'queued' | 'waits-for-run' | 'held' | 'pending';
+/**
+ * A queued run that waits for memory, not a run slot: the live agent runs use inUseMb of the budgetMb "Memory for agent
+ * runs". Null or absent (or an older core): it waits for a run slot.
+ */
+export interface MemoryWait { inUseMb: number; budgetMb: number }
 /** Who works a deliverable now: its run is active, waits for the heavy-work lease, or a delivery waits (WorkerWaitState). */
 export interface DeliverableMember {
   id: number; name: string; state: 'running' | 'lease' | WorkerWaitState;
   /** waits-for-run: the member whose run must end first. */
   waitsFor?: string | null;
+  /** queued: it waits for memory rather than a run slot. */
+  memoryWait?: MemoryWait | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
 export interface DeliverableRow extends DeliverableSummary {
@@ -1331,6 +1341,8 @@ export interface AgentCard {
   waitState?: WorkerWaitState | null;
   /** waits-for-run: the member whose run must end first. */
   waitsFor?: string | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
   /**
    * A host run this member asked for that is running or queued while the member does not run (state stays as it is).
    * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
@@ -1397,13 +1409,20 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
 }
 
-export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null; diskMb?: number | null }
+export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {
   filesystem: { grantableRoots: string[]; readonly: string[]; readwrite: string[]; denied: string[] };
   network: { allowHosts: string[] };
   compute: Partial<ComputeValues> & { idleTimeoutSec: number; wallTimeoutSec: number };
   ui: { clipboard: string };
-  app: { maxConcurrentAgents: number; backend: string; heavyWorkAtOnce?: number };
+  app: {
+    maxConcurrentAgents: number; backend: string; heavyWorkAtOnce?: number;
+    /** Memory for agent runs (MB): a start gate on the total memory of live agent runs; null = the default. Older cores: absent. */
+    runMemoryMb?: number | null;
+    /** Read-only, computed by the core: the default budget (60% of this computer's memory) and this computer's memory. */
+    runMemoryDefaultMb?: number | null;
+    machineMemoryMb?: number | null;
+  };
 }
 export type PolicyPatchDoc = {
   filesystem?: { readonly?: string[]; readwrite?: string[]; denied?: string[] };
@@ -1444,6 +1463,8 @@ export interface TerminalBanner {
   memberId: number; channel: string; title: string; details: string[]; loosened: string[];
   /** As AgentCard.state: running, idle, or the WorkerWaitState of work not started. */
   state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
   /** The member holds or waits for an INTERACTIVE session (never a headless run). */
   interactive?: boolean;
   lastRunState: string | null; lastRunReason: string | null;
@@ -1855,6 +1876,8 @@ export interface MonitorMemberCard {
   /** The member's newest unanswered needs_decision (its message seq), null when none. */
   decisionId: number | null;
   waitState: WorkerWaitState | null; waitsFor: string | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
   runDeliverables: number[];
   attention: MonitorAttention | null;
@@ -1939,9 +1962,10 @@ export interface OpsRestoreAnswer { staged: BackupItem; restarting: true }
 export interface PolicyGlobalInput {
   filesystem?: { grantableRoots?: string[] | null; readonly?: string[] | null; readwrite?: string[] | null; denied?: string[] | null } | null;
   network?: { allowHosts?: string[] | null } | null;
-  compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; memoryMb?: number | null; cpuPercent?: number | null; maxProcesses?: number | null } | null;
+  compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; diskMb?: number | null } | null;
   ui?: { clipboard?: string | null } | null;
-  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null } | null;
+  /** runMemoryMb: null clears it to the default. Sent only to a core whose policy.getGlobal answers runMemoryDefaultMb. */
+  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null } | null;
 }
 
 // ---- skills ----

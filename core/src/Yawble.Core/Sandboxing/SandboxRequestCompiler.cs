@@ -65,7 +65,7 @@ public sealed record RunSpec
 public sealed record ReadWebTrust(string CaPem, string BundlePem);
 
 /// <summary>The compute limits that do not go into the request. DiskMb: the disk quota the core measures (<see cref="Launch.DiskQuota"/>).</summary>
-public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? MemoryMb, int? CpuPercent, int? MaxProcesses, int? DiskMb = null);
+public sealed record ComputeLimits(int IdleTimeoutSec, int WallTimeoutSec, int? DiskMb = null);
 
 /// <summary>The compiler's output: the exact sandbox 1.0.0 request, plus what the core and the gateway enforce.</summary>
 public sealed record CompiledRun(
@@ -91,9 +91,6 @@ public sealed record CompiledRun(
         {
             ["idleTimeoutSec"] = Compute.IdleTimeoutSec,
             ["wallTimeoutSec"] = Compute.WallTimeoutSec,
-            ["memoryMb"] = Compute.MemoryMb,
-            ["cpuPercent"] = Compute.CpuPercent,
-            ["maxProcesses"] = Compute.MaxProcesses,
             ["diskMb"] = Compute.DiskMb,
         },
         ["gateway"] = new JsonObject
@@ -145,9 +142,9 @@ public static partial class SandboxRequestCompiler
 
     public static CompiledRun Compile(
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunSpec run,
-        Func<string, string>? canonicalize = null, long? machineMemoryMb = null)
+        Func<string, string>? canonicalize = null)
     {
-        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, machineMemoryMb, deniedLstat: run.DeniedLstat);
+        var merged = PolicyMerger.Merge(global, overridePatch, loosen, run.Layout, canonicalize, deniedLstat: run.DeniedLstat);
         if (merged.Violations.Count > 0) throw new PolicyException(merged.Violations);
         return Compile(merged.Policy, run, canonicalize);
     }
@@ -316,8 +313,7 @@ public static partial class SandboxRequestCompiler
 
         var compiled = new CompiledRun(
             request,
-            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.MemoryMb, policy.Compute.CpuPercent, policy.Compute.MaxProcesses,
-                policy.Compute.DiskMb),
+            new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.DiskMb),
             new GatewayPlan(run.GatewayPort, [.. policy.AllowHosts, .. AgentPresets.PassthroughHosts(run.Credential)],
                 AgentPresets.Vhosts(run.Credential)),
             [.. AgentPresets.Seeds(l, run.Credential, run.Model), .. ReadWebSeeds(l, run.ReadWeb)],

@@ -246,6 +246,9 @@ public sealed partial class BusEngine
         Signal();
     }
 
+    /// <summary>The going runs' memory was measured again: admission runs again, so a run waiting for memory may start.</summary>
+    public void MemoryMeasured() => Signal();
+
     // ------------------------------------------------------------------ what the UI shows
 
     /// <summary>

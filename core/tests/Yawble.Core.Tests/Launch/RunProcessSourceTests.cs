@@ -12,30 +12,28 @@ namespace Yawble.Core.Tests.Launch;
 /// </summary>
 public sealed class RunProcessSourceTests
 {
-    private sealed class CgroupHost(string? procs) : IRunLimitHost
+    private sealed class CgroupHost(string? procs) : IRunScopeHost
     {
         public List<string> Read { get; } = [];
         public bool OnPath(string name) => true;
-        public RunLimitCommandResult Run(IReadOnlyList<string> argv) => new(0, "", "");
-        public IRunLimitHolder StartHolder(IReadOnlyList<string> argv) => throw new NotSupportedException();
+        public RunScopeCommandResult Run(IReadOnlyList<string> argv) => new(0, "", "");
+        public IRunScopeHolder StartHolder(IReadOnlyList<string> argv) => throw new NotSupportedException();
         public string? ReadFile(string path) { Read.Add(path); return procs; }
         public IReadOnlyList<int> Descendants(int pid) => throw new InvalidOperationException("the scope's cgroup is read, not the tree");
         public bool Exists(int pid) => false;
-        public int UserProcessCount() => 0;
-        public long? ProcessLimitHard() => null;
     }
 
-    private sealed class NoHolder : IRunLimitHolder
+    private sealed class NoHolder : IRunScopeHolder
     {
         public string? ReadLine(TimeSpan timeout) => null;
         public string Error() => "";
         public void Dispose() { }
     }
 
-    private sealed class OtherSession : RunLimitSession;
+    private sealed class OtherSession : RunScopeSession;
 
-    private static ScopeSession Scope(IRunLimitHost host, string? cgroup) =>
-        new(host, new ComputeLimits(60, 120, 512, null, null), "yawble-run-1-1.scope", cgroup, new NoHolder());
+    private static ScopeSession Scope(IRunScopeHost host, string? cgroup) =>
+        new(host, "yawble-run-1-1.scope", cgroup, new NoHolder());
 
     [Fact]
     public void TheNativeSandboxProcess_IsARunProcessSource()
@@ -54,7 +52,7 @@ public sealed class RunProcessSourceTests
     [Fact]
     public void WithoutAScope_OrAnUnreadableCgroup_ThereIsNoList()
     {
-        Assert.Null(NativeSandboxProcess.ProcessIdsOf(RunLimitSession.None));
+        Assert.Null(NativeSandboxProcess.ProcessIdsOf(RunScopeSession.None));
         Assert.Null(NativeSandboxProcess.ProcessIdsOf(new OtherSession()));
         Assert.Null(NativeSandboxProcess.ProcessIdsOf(Scope(new CgroupHost(null), "/u")));
         Assert.Null(NativeSandboxProcess.ProcessIdsOf(Scope(new CgroupHost("1\n"), null)));

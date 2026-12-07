@@ -37,7 +37,7 @@ public static class PolicyMerger
 
     public static MergeResult Merge(
         GlobalPolicy global, PolicyPatch? overridePatch, PolicyPatch? loosen, RunLayout layout,
-        Func<string, string>? canonicalize = null, long? machineMemoryMb = null, IReadOnlyList<string>? teamHosts = null,
+        Func<string, string>? canonicalize = null, IReadOnlyList<string>? teamHosts = null,
         IReadOnlyList<TeamFolderGrant>? teamFolders = null, Func<string, PathEntry>? deniedLstat = null, bool atLaunch = false)
     {
         overridePatch ??= PolicyPatch.Empty;
@@ -52,7 +52,7 @@ public static class PolicyMerger
         // never a violation: each list is checked when it is written, and a later floor change (a vendor host joining the
         // floor) must not stop every run from launching. Writes still refuse one: SaveGlobal through CheckGlobal, and the
         // override and loosen writes through this merge's violations (atLaunch false).
-        violations.AddRange(CheckGlobal(global, machineMemoryMb, hosts: false));
+        violations.AddRange(CheckGlobal(global, hosts: false));
         foreach (var h in global.Network.AllowHosts)
             if (FloorRules.HostProblem(h) is { } problem) notes.Add($"network.allowHosts: the global host is dropped: {problem}");
 
@@ -88,20 +88,13 @@ public static class PolicyMerger
         hosts = hosts.Where(h => FloorRules.HostProblem(h) is null).Distinct(StringComparer.Ordinal).ToList();
 
         // ---- compute: min(global, override); loosen may raise up to the ceiling.
-        var memCeiling = KnownMachineMemory(machineMemoryMb) is { } mm ? (int)Math.Min(int.MaxValue, MemoryCeilingMb(mm)) : (int?)null;
         var oc = overridePatch.Compute ?? new ComputePatch();
         var lc = loosen.Compute ?? new ComputePatch();
         int idle = Tighten("idleTimeoutSec", global.Compute.IdleTimeoutSec, oc.IdleTimeoutSec, widening, violations, FloorRules.TimeoutCeilingSec);
         int wall = Tighten("wallTimeoutSec", global.Compute.WallTimeoutSec, oc.WallTimeoutSec, widening, violations, FloorRules.TimeoutCeilingSec);
         idle = Raise("idleTimeoutSec", idle, lc.IdleTimeoutSec, FloorRules.TimeoutCeilingSec, loosened, violations);
         wall = Raise("wallTimeoutSec", wall, lc.WallTimeoutSec, FloorRules.TimeoutCeilingSec, loosened, violations);
-        int? mem = TightenCap("memoryMb", global.Compute.MemoryMb, oc.MemoryMb, widening, violations);
-        int? cpu = TightenCap("cpuPercent", global.Compute.CpuPercent, oc.CpuPercent, widening, violations);
-        int? procs = TightenCap("maxProcesses", global.Compute.MaxProcesses, oc.MaxProcesses, widening, violations);
         int? disk = TightenCap("diskMb", global.Compute.DiskMb, oc.DiskMb, widening, violations);
-        mem = RaiseCap("memoryMb", mem, lc.MemoryMb, memCeiling, loosened, violations);
-        cpu = RaiseCap("cpuPercent", cpu, lc.CpuPercent, FloorRules.CpuPercentCeiling, loosened, violations);
-        procs = RaiseCap("maxProcesses", procs, lc.MaxProcesses, FloorRules.MaxProcessesCeiling, loosened, violations);
         disk = RaiseCap("diskMb", disk, lc.DiskMb, FloorRules.DiskMbCeiling, loosened, violations);
 
         // ---- ui.clipboard: most restrictive.
@@ -221,31 +214,16 @@ public static class PolicyMerger
 
         var effective = new EffectivePolicy(
             Distinct(paths, ro), Distinct(paths, rw), Distinct(paths, denied), hosts,
-            new ComputePolicy(idle, wall, mem, cpu, procs, disk), clipboard, global.App.MaxConcurrentAgents,
+            new ComputePolicy(idle, wall, disk), clipboard, global.App.MaxConcurrentAgents,
             loosened, notes);
         return new MergeResult(effective, violations.Distinct().ToList(), widening);
     }
 
     /// <summary>
-    /// The memory ceiling on a machine of <paramref name="machineMemoryMb"/> MB: exactly floor(m * 75 / 100), with no
-    /// overflow for any long (split as m / 100 * pct + m % 100 * pct / 100, each part within long). A machine size of 0
-    /// or below gives 0 and never throws; the callers treat such a size as unknown (no ceiling).
+    /// Validation of the global document on its own (not layout-dependent). app.runMemoryMb below 1 GB is refused here;
+    /// its upper bound (the machine's memory) is checked where the policy is saved (<see cref="RunMemoryBudget.Problem"/>).
     /// </summary>
-    public static long MemoryCeilingMb(long machineMemoryMb)
-    {
-        if (machineMemoryMb <= 0) return 0;
-        const long pct = FloorRules.MemoryCeilingPercentOfMachine;
-        return machineMemoryMb / 100 * pct + machineMemoryMb % 100 * pct / 100;
-    }
-
-    /// <summary>The machine's memory when it is known and usable: null for unknown, 0 or negative.</summary>
-    private static long? KnownMachineMemory(long? machineMemoryMb) => machineMemoryMb is > 0 ? machineMemoryMb : null;
-
-    /// <summary>
-    /// Validation of the global document on its own (not layout-dependent). With the machine's memory known, a global
-    /// memoryMb above the ceiling (75% of it) is refused; unknown (null), only its sign is checked.
-    /// </summary>
-    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, long? machineMemoryMb = null, bool hosts = true)
+    public static IReadOnlyList<string> CheckGlobal(GlobalPolicy g, bool hosts = true)
     {
         var errors = new List<string>();
         if (hosts)
@@ -255,17 +233,13 @@ public static class PolicyMerger
             errors.Add($"global compute.idleTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
         if (g.Compute.WallTimeoutSec is < 60 or > FloorRules.TimeoutCeilingSec)
             errors.Add($"global compute.wallTimeoutSec must be 60..{FloorRules.TimeoutCeilingSec}");
-        if (g.Compute.MemoryMb is <= 0) errors.Add("global compute.memoryMb must be positive");
-        else if (g.Compute.MemoryMb is { } gm && KnownMachineMemory(machineMemoryMb) is { } mm && gm > MemoryCeilingMb(mm))
-            errors.Add($"global compute.memoryMb: {gm} is above the hard ceiling {MemoryCeilingMb(mm)} ({FloorRules.MemoryCeilingPercentOfMachine}% of the machine's {mm} MB)");
-        if (g.Compute.CpuPercent is <= 0 or > FloorRules.CpuPercentCeiling) errors.Add("global compute.cpuPercent must be 1..100");
-        if (g.Compute.MaxProcesses is <= 0 or > FloorRules.MaxProcessesCeiling) errors.Add($"global compute.maxProcesses must be 1..{FloorRules.MaxProcessesCeiling}");
         if (g.Compute.DiskMb is <= 0 or > FloorRules.DiskMbCeiling) errors.Add($"global compute.diskMb must be 1..{FloorRules.DiskMbCeiling}");
         if (g.Ui.Clipboard != "none") errors.Add("global ui.clipboard: only 'none' is offered (GUI and clipboard stay disabled)");
         if (g.App.MaxConcurrentAgents is < 1 or > FloorRules.MaxConcurrentAgentsCeiling)
             errors.Add($"global app.maxConcurrentAgents must be 1..{FloorRules.MaxConcurrentAgentsCeiling}");
         if (g.App.HeavyWorkAtOnce is < 1 or > Bus.HeavyLease.MaxHeavyAtOnce)
             errors.Add($"global app.heavyWorkAtOnce must be 1..{Bus.HeavyLease.MaxHeavyAtOnce}");
+        if (g.App.RunMemoryMb is < RunMemoryBudget.MinMb) errors.Add("global app.runMemoryMb: " + RunMemoryBudget.TooSmall);
         if (g.App.Backend != "default") errors.Add("global app.backend: only 'default' is supported (the OS's default sandbox backend)");
         return errors;
     }

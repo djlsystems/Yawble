@@ -207,8 +207,11 @@ public sealed class CoreServices : IAsyncDisposable
             Yawble.Core.Launch.SystemRunProcessOs.Instance, log: line => _log($"run processes: {line}")));
         RunProcesses.CleanUpEarlierSession();
         RunProcesses.Start();
-        // The memory budget for agent runs: a queued run starts only while the going runs' measured memory is below it.
-        RunMemory = new Yawble.Core.Scheduling.RunMemoryGate(Yawble.Core.Scheduling.UnlimitedRunMemoryBudget.Instance, RunProcesses.MeasuredMemory);
+        // The memory budget for agent runs (app.runMemoryMb, else 60% of this computer's memory, read at every check): a
+        // queued run starts only while the going runs' measured memory is below it, one run per measure while a budget is set.
+        RunMemory = new Yawble.Core.Scheduling.RunMemoryGate(
+            Yawble.Core.Scheduling.PolicyRunMemoryBudget.From(_database, line => _log($"bus: {line}")), RunProcesses.MeasuredMemory);
+        RunProcesses.Measured += RunMemory.Measured;
         // git, found where it is installed even when this process's PATH predates the install (its folder goes first on PATH).
         Git = new Yawble.Core.Teams.GitService(new Yawble.Core.Teams.SystemGitHost());
         _host.EnsureGitOnPath();
@@ -256,7 +259,9 @@ public sealed class CoreServices : IAsyncDisposable
             // A script's member's runs go to the script runner, agents' to the launcher.
             wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => _scriptRunnerForBus.OrNull),
             envVault: TeamEnv,
-            memoryGate: RunMemory.Check));
+            memoryGate: RunMemory));
+        // The runs' memory measured again (after the gate has counted it): a run waiting for memory may start.
+        RunProcesses.Measured += Bus.MemoryMeasured;
 #if YAWBLE_TEST_RUNNERS
         BindBusToFakePtyRunner();
 #endif
@@ -283,7 +288,7 @@ public sealed class CoreServices : IAsyncDisposable
         {
             Decisions = new BusScriptDecisions(Bus),
             // Script runs wait for the memory budget as the bus's runs do.
-            MemoryGate = RunMemory.Check,
+            MemoryGate = RunMemory.TryStart,
             // A script's member has a clone of its team's repositories, like an agent member.
             Repos = Bus.Repos is { } scriptRepos ? new TeamScriptRepos(scriptRepos) : null,
             Calls = new ScriptCalls(new BusScriptTells(Bus), ScriptStore,
@@ -349,7 +354,7 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper),
             interactive,
             Terminals,
-            GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024),
+            Yawble.Core.Policy.RunMemoryBudget.MachineMemoryMb(),
             Runs.Stop,
             Skills,
             // The Monitor's step feed: what the members do, read from their runs' transcripts.

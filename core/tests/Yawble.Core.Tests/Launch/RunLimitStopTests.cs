@@ -50,9 +50,6 @@ public class RunLimitStopTests
 
     public static TheoryData<SandboxLimitKind, long, string> Reasons => new()
     {
-        { SandboxLimitKind.Memory, 512, "stopped: memory limit (512 MB)" },
-        { SandboxLimitKind.Cpu, 50, "stopped: CPU limit (50%)" },
-        { SandboxLimitKind.Processes, 64, "stopped: process limit (64)" },
         { SandboxLimitKind.Disk, 2048, "stopped: disk quota (2048 MB)" },
     };
 
