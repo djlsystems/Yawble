@@ -166,10 +166,17 @@ public sealed class NoBusEndpoint : IBusEndpoint
 /// Host sign-in: every CLI uses its own sign-in on this computer. The app's own credential
 /// store (pasted setup-token / API keys) and its private Grok home with the keeper are not a source for a run;
 /// whether the person is signed in is decided per launch from the detected CLI (presence of its sign-in files).
+/// Yawble Agent is the exception: it has no sign-in of its own a run may use, so its model source (the endpoint and key in the
+/// app's credential store, <paramref name="yawbleAgent"/>) must resolve before a run starts.
 /// </summary>
-public sealed class HostSignInModes : ICredentialModes
+public sealed class HostSignInModes(YawbleAgentModel? yawbleAgent = null) : ICredentialModes
 {
     public CredentialMode? ModeFor(AgentCli cli) => AgentPresets.HostSignInMode(cli);
+
+    public string? NotReady(AgentCli cli) =>
+        cli == AgentCli.YawbleAgent && yawbleAgent is not null && yawbleAgent.Resolve() is { Upstream: null } refused
+            ? $"{AgentCli.YawbleAgent.DisplayName()} cannot run: {refused.Problem}"
+            : null;
 }
 
 /// <summary>
