@@ -46,6 +46,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var row = page.GetValueOrDefault(w.Id);
             o["status"] = w.State != "open" ? w.State : row?.Status;
             o["waitingFor"] = row?.WaitingFor;
+            o["memoryWait"] = S(row?.MemoryWait);
         }
         return items;
     }
@@ -166,10 +167,16 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         node["teamId"] = r.TeamId;
         node["status"] = r.Status;
         node["waitingFor"] = r.WaitingFor;
+        // With waitingFor slot: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
+        node["memoryWait"] = S(r.MemoryWait);
         node["working"] = r.Working;
         node["item"] = r.Item is { } i ? new JsonObject { ["label"] = i.Label, ["title"] = i.Title, ["archived"] = i.Archived } : null;
-        // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run.
-        node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor })]);
+        // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run;
+        // memoryWait (queued only) says the queue waits for memory.
+        node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject
+        {
+            ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
+        })]);
         return node;
     }
 

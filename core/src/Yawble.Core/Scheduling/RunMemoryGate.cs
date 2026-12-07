@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Yawble.Core.Scheduling;
 
 /// <summary>The memory budget for agent runs, in MB, read at every admission.</summary>
@@ -41,10 +39,8 @@ public readonly record struct RunMemoryUse(int Runs, double InUseMb)
 /// </summary>
 public sealed record MemoryWait(long InUseMb, long BudgetMb)
 {
-    /// <summary>"waiting for memory (X GB of Y GB in use)", GB to one decimal.</summary>
-    public string Text => $"waiting for memory ({Gb(InUseMb)} GB of {Gb(BudgetMb)} GB in use)";
-
-    public static string Gb(long mb) => (mb / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
+    /// <summary>"waiting for memory (X GB of Y GB in use)", GB as the Settings row writes them (one decimal at most, rounded down).</summary>
+    public string Text => $"waiting for memory ({Policy.RunMemoryBudget.Gb(InUseMb)} GB of {Policy.RunMemoryBudget.Gb(BudgetMb)} GB in use)";
 }
 
 /// <summary>

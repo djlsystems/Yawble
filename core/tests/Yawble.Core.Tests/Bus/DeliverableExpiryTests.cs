@@ -446,11 +446,11 @@ public class DeliverableExpiryTests
 
     // ---------------------------------------------------------------- over the wire: the JSON the shell reads, through UiRpc
 
-    /// <summary>The keys of a bus.deliverables item: the shell's DeliverableSummary plus expiryWarning (the contract), the board's time, retroOf, and the Deliverables page's status and waitingFor.</summary>
+    /// <summary>The keys of a bus.deliverables item: the shell's DeliverableSummary plus expiryWarning (the contract), the board's time, retroOf, and the Deliverables page's status, waitingFor and memoryWait.</summary>
     public static readonly string[] DeliverableItemKeys =
     [
         "id", "title", "owner", "state", "undeclared", "busy", "ending", "startedAt", "lastAt", "messages",
-        "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time", "retroOf", "status", "waitingFor",
+        "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time", "retroOf", "status", "waitingFor", "memoryWait",
     ];
 
     /// <summary>Team Alpha with Ada on a started engine with a manual clock, called through the RPC dispatcher.</summary>
@@ -544,12 +544,12 @@ public class DeliverableExpiryTests
 
         rig.Clock.Now = last.AddDays(2);
         var extended = (await rig.Call("bus.deliverableExtend", new { teamId = rig.TeamId, deliverable = root.Seq }))!.AsObject();
-        Assert.Equal(DeliverableItemKeys.Except(["status", "waitingFor"]).Order(), extended.Select(kv => kv.Key).Order()); // the list item (without the page status), not {}
+        Assert.Equal(DeliverableItemKeys.Except(["status", "waitingFor", "memoryWait"]).Order(), extended.Select(kv => kv.Key).Order()); // the list item (without the page status), not {}
         Assert.Equal(root.Seq, extended["id"]!.GetValue<long>());
         Assert.Equal("open", extended["state"]!.GetValue<string>());
         Assert.Equal(rig.Clock.Now.AddDays(3), At(extended["expiresAt"])); // the clock reset to now
         var listed = (await rig.Item(root.Seq)).DeepClone().AsObject();
-        listed.Remove("status"); listed.Remove("waitingFor"); // the list item adds the Deliverables page's status
+        listed.Remove("status"); listed.Remove("waitingFor"); listed.Remove("memoryWait"); // the list item adds the Deliverables page's status
         Assert.Equal(extended.ToJsonString(), listed.ToJsonString()); // same as the list reads next
 
         Assert.Equal(0, await rig.Engine.SweepExpiryAsync(last.AddDays(3).AddMinutes(1), Ct)); // past the deadline it had before the extend: still open
