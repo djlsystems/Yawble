@@ -12,6 +12,7 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
     : IModelCredentials
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly YawbleAgentModel _yawbleAgent = new(service);
 
     public CredentialStatus Status()
     {
@@ -31,7 +32,24 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
             new ClaudeCredentials(service.ClaudeMode == ClaudeMode.ApiKey ? "apiKey" : "subscription",
                 subscription, Present(CredentialSlot.AnthropicApiKey)),
             new GrokCredentials(service.GrokMode == GrokMode.ApiKey ? "apiKey" : "login",
-                GrokLogin(now), Present(CredentialSlot.XaiApiKey)));
+                GrokLogin(now), Present(CredentialSlot.XaiApiKey)))
+        {
+            YawbleAgent = YawbleAgentStatus(_yawbleAgent),
+        };
+    }
+
+    /// <summary>Yawble Agent's model source as the screens show it: the endpoint's host and whether a key is stored, never the key.</summary>
+    public static YawbleAgentCredentials YawbleAgentStatus(YawbleAgentModel model)
+    {
+        var (configured, host, keyPresent) = model.OwnKeyStatus();
+        return new YawbleAgentCredentials(model.Mode, configured, host, new SecretStatus(keyPresent), CloudAvailable: false);
+    }
+
+    public void SetYawbleAgentKey(string baseUrl, string key)
+    {
+        if (AgentModelEndpoint.Parse(baseUrl, out _) is { } why) throw new BusRefusal("bad_endpoint", $"that endpoint cannot be used: {why}");
+        CheckShape(key, "the endpoint's API key");
+        _yawbleAgent.SetOwnKey(baseUrl, key.Trim());
     }
 
     private SecretStatus Present(CredentialSlot slot) => new(service.Get(slot) is not null);
@@ -59,6 +77,7 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
             case "claudeSubscription": service.Clear(CredentialSlot.ClaudeSetupToken); break;
             case "anthropicApiKey": service.Clear(CredentialSlot.AnthropicApiKey); break;
             case "xaiApiKey": service.Clear(CredentialSlot.XaiApiKey); break;
+            case "yawbleAgentKey": _yawbleAgent.RemoveOwnKey(); break;
             case "grokLogin":
                 // Signing out removes the session xAI's grok wrote into the app-private home; nothing else is there.
                 // Never the person's own Grok home: that sign-in is theirs, outside the app.
@@ -90,6 +109,12 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
                 Require(CredentialSlot.XaiApiKey, "add an xAI API key before switching to it");
                 service.GrokMode = GrokMode.ApiKey;
                 break;
+            case ("yawble-agent", YawbleAgentModel.OwnKey):
+                // The one source that runs today: nothing to switch, only that it is there.
+                if (!_yawbleAgent.OwnKeyStatus().Configured) throw new BusRefusal("not_connected", "add your endpoint and key before switching to it");
+                break;
+            case ("yawble-agent", YawbleAgentModel.YawbleCloud):
+                throw new BusRefusal("not_available", YawbleAgentModel.CloudNotAvailable);
             default:
                 throw new BusRefusal("bad_mode", $"'{mode}' is not a credential mode of {cli}");
         }

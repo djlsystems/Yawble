@@ -197,10 +197,15 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ["configured"] = row is not null,
                 ["counts"] = row is null ? null : CountsJson(() => Discover.GetChecklist(name, null)),
                 ["preset"] = new JsonArray(entry.Preset.Select(x => (JsonNode?)new JsonObject { ["pattern"] = x.Pattern, ["decision"] = x.Decision }).ToArray()),
-                ["rules"] = row is null ? new JsonArray() : new JsonArray(Rules(row.Id).Select(r => (JsonNode?)new JsonObject
+                ["rules"] = row is null ? new JsonArray() : new JsonArray(Rules(row.Id).Select(r =>
                 {
-                    ["id"] = r.Rule.Id, ["teamId"] = r.TeamId, ["team"] = teams.FirstOrDefault(t => t.Id == r.TeamId)?.Name,
-                    ["pattern"] = r.Rule.Pattern, ["decision"] = r.Rule.Decision,
+                    var o = new JsonObject
+                    {
+                        ["id"] = r.Rule.Id, ["teamId"] = r.TeamId, ["team"] = teams.FirstOrDefault(t => t.Id == r.TeamId)?.Name,
+                        ["pattern"] = r.Rule.Pattern, ["decision"] = r.Rule.Decision,
+                    };
+                    if (CommitRules.IsCommitPattern(r.Rule.Pattern)) o["commit"] = true; // "Always allow, any commit"
+                    return (JsonNode?)o;
                 }).ToArray()),
             });
         }
@@ -566,6 +571,11 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var (decision, rule) = CliRules.Decide(decideOn ?? list, entry, Rules(row.Id, run.Member.TeamId), Rules(row.Id, null));
         // The floors are checked on the real arguments too: no row (a built-in's included) loosens them.
         if (decideOn is not null && CliRules.Decide(list, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" } floor) (decision, rule) = floor;
+        // "Always allow, any commit": a call that would ask runs when an allow rule's shape matches it and its commit word is a
+        // commit of the team's repository the line names; a floor or a deny rule still wins
+        string? commit = null;
+        if (decision == Decisions.Ask && decideOn is null && await CommitAllowAsync(run, row, list, ct) is { } byCommit)
+            (decision, rule, commit) = (Decisions.Allow, byCommit.Rule, byCommit.Sha);
         var line = $"{row.Name} {CliRules.Join(list)}{(repo is null ? "" : $" (in {repo})")}";
         switch (decision)
         {
@@ -586,7 +596,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 return $"asked: `{line}` waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
             default:
                 var output = await RunAsync(row, list, run.Member.TeamId, ct, repo);
-                Log(row.Name, run, list, Decisions.Allow, rule, output);
+                Log(row.Name, run, list, Decisions.Allow, rule, output, commit);
                 return Show(output);
         }
     }
@@ -603,7 +613,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         RememberChoice.Once => RememberChoice.Once,
         RememberChoice.Always => RememberChoice.Always,
         RememberChoice.Ask => RememberChoice.Ask,
-        var r => throw new RpcException("bad_params", $"'{r}' is not something an approval remembers (once, always or ask)"),
+        RememberChoice.AlwaysCommit => RememberChoice.AlwaysCommit,
+        var r => throw new RpcException("bad_params", $"'{r}' is not something an approval remembers (once, always, always-commit or ask)"),
     };
 
     private static string? DeclineRemember(JsonObject? p) => OptStr(p, "remember") switch
@@ -634,13 +645,18 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     {
         var ask = Asks(null, pendingOnly: true).FirstOrDefault(a => a.Id == id) ?? throw new ArgumentException($"request {id} is not waiting");
         var who = Provenance.Actor.Current ?? Provenance.Actor.Window;
+        // "Always allow, any commit" only for an ask that offers a shape; refused before anything, so the request stays waiting
+        var commitShape = remember == RememberChoice.AlwaysCommit
+            ? CommitShapeOf(ask) ?? throw new ArgumentException($"request {id} cannot be allowed for any commit: only a passthrough line (api, rest, graphql) of one of the team's repositories " +
+                                                               "whose only changing part is one commit sha, that does not force, can")
+            : null;
         if (ask.Integration.StartsWith("task:", StringComparison.Ordinal))
         {
             // Host tasks keep their own "always" (scope does not apply)
             var started = await (HostTasks ?? throw new ArgumentException("host tasks are not running")).Service.ApproveAsync(id, remember == RememberChoice.Always, ct);
             return Tasks.HostTaskRpc.Result(started);
         }
-        var decision = remember switch { RememberChoice.Always => Decisions.Allow, RememberChoice.Ask => Decisions.Ask, _ => null };
+        var decision = remember switch { RememberChoice.Always or RememberChoice.AlwaysCommit => Decisions.Allow, RememberChoice.Ask => Decisions.Ask, _ => null };
         long? scope = all ? null : ask.TeamId;
         if (ask.Integration.StartsWith("mcp:", StringComparison.Ordinal))
         {
@@ -716,11 +732,14 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var row = Rows().FirstOrDefault(r => string.Equals(r.Name, ask.Integration, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"{ask.Integration} is no longer enabled");
         // Remembered first, so a refusal (a row that reveals a sign-in) leaves the request waiting. No row (a flag first): the exact line.
-        var path = decision is null ? null : Discover.Remember(row.Name, scope, ask.Args, ask.Action, decision);
+        // "Always allow, any commit": the shape as an allow rule at the scope.
+        var path = commitShape is not null ? Discover.RememberCommit(row.Name, scope, commitShape)
+            : decision is null ? null : Discover.Remember(row.Name, scope, ask.Args, ask.Action, decision);
         Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$id", id));
         AsksChanged?.Invoke();
-        var note = decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
+        var note = commitShape is not null ? $" and allowed `{commitShape}` with any commit of the team's repository for {(all ? "every team" : "your team")} from now on"
+            : decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
         // The decision is recorded; the call itself runs in the background (an image build takes minutes), so the person's
         // click returns at once. The agent is told the result in its deliverable when it ends.
         _ = RunApprovedAsync(row, ask, note, who);
@@ -841,7 +860,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
             : a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) ? $"{a.Integration[EmailIntegrationPrefix.Length..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
             : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
-        ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a),
+        ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a), ["commitShape"] = CommitShapeOf(a),
     }).ToArray());
 
     /// <summary>The row the card says it remembers as: a CLI ask's stored action only while it still holds (an older ask's group or short guess is the exact line).</summary>
@@ -891,17 +910,18 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         return sb.ToString().TrimEnd();
     }
 
-    private void Log(string integration, RunContext run, IReadOnlyList<string> args, string decision, CliRule? rule, CliOutput? output) =>
+    /// <param name="commit">The full sha a rule with a commit word resolved the call's commit to (logged as commit_sha), or null.</param>
+    private void Log(string integration, RunContext run, IReadOnlyList<string> args, string decision, CliRule? rule, CliOutput? output, string? commit = null) =>
         Insert(integration, run.Member.Team, run.Member.Qualified, run.Correlation, args, decision, rule is null ? null : $"{rule.Layer}: {rule.Pattern}",
-            output, Provenance.Actor.Current);
+            output, Provenance.Actor.Current, commit: commit);
 
     private void LogFor(AskRow ask, string decision, CliOutput? output, Provenance.Actor who) =>
         Insert(ask.Integration, ask.Member[..ask.Member.IndexOf('/')], ask.Member, ask.Deliverable, ask.Args, decision, null, output, who);
 
     private void Insert(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
-        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null)
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within = null, SqliteTransaction? tx = null, string? commit = null)
     {
-        InsertCall(integration, team, member, deliverable, args, decision, rule, output, who, within, tx);
+        InsertCall(integration, team, member, deliverable, args, decision, rule, output, who, within, tx, commit);
         // Every call that waits for the person is recorded as "asked" here, whatever kind of integration asked.
         if (decision == "asked") AsksChanged?.Invoke();
     }
@@ -913,12 +933,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     public Action? AsksChanged { get; set; }
 
     private void InsertCall(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
-        CliOutput? output, Provenance.Actor? who, SqliteConnection? within, SqliteTransaction? tx) =>
+        CliOutput? output, Provenance.Actor? who, SqliteConnection? within, SqliteTransaction? tx, string? commit = null) =>
         Exec(within, tx,
             """
-            INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
-            VALUES ($at, $i, $team, $m, $w, $a, $d, $r, $x, $ms, $b, $via, $u);
+            INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name, commit_sha)
+            VALUES ($at, $i, $team, $m, $w, $a, $d, $r, $x, $ms, $b, $via, $u, $commit);
             """,
+            ("$commit", commit),
             // every call's arguments keep their names and only the values that are not message content (CallArgsRedaction)
             ("$at", Now()), ("$i", integration), ("$team", team), ("$m", member), ("$w", deliverable),
             ("$a", CliRunner.Redact(JsonSerializer.Serialize(CallArgsRedaction.ForLog(integration, args)))),
@@ -928,7 +949,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private JsonNode Calls(int limit)
     {
         using var c = Open();
-        using var cmd = c.Command("SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms FROM integration_calls ORDER BY id DESC LIMIT $n;",
+        using var cmd = c.Command("SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms, commit_sha FROM integration_calls ORDER BY id DESC LIMIT $n;",
             ("$n", Math.Clamp(limit, 1, 500)));
         using var r = cmd.ExecuteReader();
         var list = new JsonArray();
@@ -939,7 +960,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ["at"] = r.GetString(0), ["integration"] = r.GetString(1), ["team"] = r.StringOrNull(2),
                 ["member"] = r.StringOrNull(3), ["args"] = r.GetString(4), ["decision"] = r.GetString(5),
                 ["rule"] = r.StringOrNull(6), ["exitCode"] = r.LongOrNull(7),
-                ["durationMs"] = r.LongOrNull(8),
+                ["durationMs"] = r.LongOrNull(8), ["commit"] = r.StringOrNull(9),
             });
         }
         return list;

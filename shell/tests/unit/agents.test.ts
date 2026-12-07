@@ -368,6 +368,82 @@ describe('agents screen: after Install', () => {
   });
 });
 
+describe('agents screen: Yawble Agent', () => {
+  const builtIn = (name: string) => ({ id: 0, name, baseCli: name, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] });
+  const yawbleMissing: DetectedCli = { ...grokMissing, cliId: 'yawble-agent', configFolders: [], installHelp: 'core install help' };
+  const yawbleFound = (status: string, detail: string): DetectedCli => ({
+    ...claude, cliId: 'yawble-agent', executablePath: 'C:/y/yawble-agent.exe', launcherPath: 'C:/y/yawble-agent.exe', version: '2026.12.01.1', installKind: 'other', signIn: { status, detail },
+  });
+  const withPlatform = (api: YawbleApi, platform: string): YawbleApi => Object.assign(api, { platform });
+
+  it('is listed last as "Yawble Agent", with this computer\'s install command and no Install or Update button', async () => {
+    const { api } = fakeApi({ 'agentProfiles.list': () => [builtIn('claude'), builtIn('antigravity'), builtIn('yawble-agent')], 'agents.detect': () => [claude, yawbleMissing], 'agents.commandLine': () => null, 'agents.versionStatus': () => null });
+    const w = mount(AgentsDialog, { props: { api: withPlatform(api, 'linux') } });
+    await flushPromises();
+    const tiles = w.findAll('[data-test=agent-tiles] > article');
+    expect(tiles[tiles.length - 1].find('h3').text()).toBe('Yawble Agent');
+    const t = w.get('[data-test=agent-cli-yawble-agent]');
+    expect(t.find('[data-test=tile-install-btn]').exists()).toBe(false);
+    expect(t.findAll('[data-test=cli-install-step]').map((s) => s.attributes('data-os'))).toEqual(['Linux']);
+    expect(t.get('[data-test=cli-install-step] code').text()).toBe('curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh');
+    expect(t.get('[data-test=cli-guide-signin]').text()).toContain('yawble-agent login');
+  });
+
+  it('a cloud viewer sees all three systems\' install commands (it cannot know the computer\'s)', async () => {
+    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleMissing] }, true);
+    const w = mount(AgentsDialog, { props: { api: withPlatform(api, 'win32') } });
+    await flushPromises();
+    expect(w.findAll('[data-test=agent-cli-yawble-agent] [data-test=cli-install-step]').map((s) => s.attributes('data-os'))).toEqual(['Windows', 'Linux', 'macOS']);
+  });
+
+  it('shows its sign-in status from agents.detect; signed in: no sign-in hint, and how to update it instead of Update', async () => {
+    const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', 'Signed in to Yawble Cloud.')] });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+    const t = w.get('[data-test=agent-cli-yawble-agent]');
+    expect(t.get('[data-test=cli-found]').text()).toBe('Found');
+    expect(t.get('[data-test=cli-signin]').text()).toBe('Signed in to Yawble Cloud.');
+    expect(t.find('[data-test=cli-guide-signin]').exists()).toBe(false);
+    expect(t.find('[data-test=tile-update]').exists()).toBe(false);
+    expect(t.get('[data-test=cli-guide-update]').text()).toContain("run 'yawble-agent update' in your own terminal");
+    expect(t.find('[data-test=test-yawble-agent]').exists()).toBe(true);
+    expect(calls.some((c) => c.method === 'agents.checkForUpdates')).toBe(false);
+  });
+
+  it('not signed in: the core\'s line in warning style, then how to sign in to Yawble Cloud', async () => {
+    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('not-signed-in', "Run 'yawble-agent login' to sign in.")] });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+    const line = w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-signin]');
+    expect(line.classes()).toContain('warn');
+    expect(line.attributes('data-status')).toBe('not-signed-in');
+    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-guide-signin]').text()).toContain('Sign in to Yawble Cloud');
+  });
+});
+
+describe('Yawble Agent wherever an agent is picked', () => {
+  it('is the last built-in, labelled Yawble Agent, and its models come from agents.models', async () => {
+    const { agentClis, cliLabel, cliName } = await import('../../src/renderer/src/agentClis');
+    expect(agentClis[agentClis.length - 1]).toEqual({ id: 'yawble-agent', label: 'Yawble Agent' });
+    expect(cliLabel('yawble-agent')).toBe('Yawble Agent');
+    expect(cliName('yawble-agent')).toBe('Yawble Agent');
+    const { useAgentModels } = await import('../../src/renderer/src/agentModels');
+    const { api, calls } = fakeApi({ 'agents.models': () => ({ models: ['gpt-5.2', 'grok-4'], source: 'cli', items: [{ model: 'gpt-5.2', from: 'cli', fromLabel: 'from yawble-agent models' }, { model: 'grok-4', from: 'cli', fromLabel: '' }] }) });
+    const m = useAgentModels(api);
+    await m.loadModels('yawble-agent');
+    expect(calls).toEqual([{ method: 'agents.models', params: { cli: 'yawble-agent' } }]);
+    expect(m.modelsOf('yawble-agent')).toEqual([{ model: 'gpt-5.2', from: 'cli', hint: 'from yawble-agent models' }, { model: 'grok-4', from: 'cli', hint: '' }]);
+  });
+
+  it('the backlog pickers (bulk bar, dispatch) offer it last', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const f of ['src/renderer/src/board/BacklogBulkBar.vue', 'src/renderer/src/board/BacklogDispatch.vue']) {
+      const select = /<select v-model="[^"]*newTeam\.cli">(.*?)<\/select>/.exec(readFileSync(f, 'utf8'))![1];
+      expect(select.endsWith('<option value="yawble-agent">Yawble Agent</option>')).toBe(true);
+    }
+  });
+});
+
 describe("agents screen: where each agent's sign-in is", () => {
   const builtIn = (name: string) => ({ id: 0, name, baseCli: name, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] });
   const antigravity: DetectedCli = { ...claude, cliId: 'antigravity', executablePath: 'C:/agy/agy.exe', launcherPath: 'C:/agy/agy.exe' };

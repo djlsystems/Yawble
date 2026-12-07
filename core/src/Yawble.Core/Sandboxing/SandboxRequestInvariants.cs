@@ -501,8 +501,24 @@ public static class SandboxRequestInvariants
                 if (Has(k)) problems.Add($"{k} is set only in host sign-in mode");
         }
         var cli = AgentPresets.CliOf(mode);
-        if (cli is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity)
+        if (cli is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity or AgentCli.YawbleAgent)
         {
+            if (cli == AgentCli.YawbleAgent)
+            {
+                if (env.GetValueOrDefault(Agents.YawbleAgentDetector.HomeVariable) != AgentPresets.YawbleAgentHome(run.Layout))
+                    problems.Add($"{Agents.YawbleAgentDetector.HomeVariable} must be the member's own folder (<workspace>/.yawble/agent)");
+                if (env.GetValueOrDefault(Agents.YawbleAgentDetector.NoUpdateVariable) != "1")
+                    problems.Add($"{Agents.YawbleAgentDetector.NoUpdateVariable} must be 1");
+                // Its model calls go only to the gateway's model host, with the run token as the key.
+                if (env.GetValueOrDefault(AgentPresets.YawbleAgentBaseUrlVariable) != "http://" + AgentPresets.YawbleAgentModelHost)
+                    problems.Add($"{AgentPresets.YawbleAgentBaseUrlVariable} must be the gateway's model host (http://{AgentPresets.YawbleAgentModelHost})");
+                if (env.GetValueOrDefault(AgentPresets.YawbleAgentApiKeyVariable) != run.RunToken)
+                    problems.Add($"{AgentPresets.YawbleAgentApiKeyVariable} must be the run token placeholder");
+                if (string.IsNullOrWhiteSpace(env.GetValueOrDefault(AgentPresets.YawbleAgentModelVariable)))
+                    problems.Add($"{AgentPresets.YawbleAgentModelVariable} must name the run's model");
+                foreach (var k in AgentPresets.YawbleAgentNeverVariables)
+                    if (Has(k)) problems.Add($"env {k} is never set on a Yawble Agent run");
+            }
             foreach (var k in env.Keys.Where(k => k.StartsWith("CLAUDE_", StringComparison.Ordinal) || k.StartsWith("ANTHROPIC_", StringComparison.Ordinal)
                          || k.StartsWith("GROK_", StringComparison.Ordinal) || k == "XAI_API_KEY"))
                 problems.Add($"env {k} on a {cli.DisplayName()} run");

@@ -48,15 +48,21 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
         {
             try { if (Directory.Exists(l)) Directory.Delete(l); else if (File.Exists(l)) File.Delete(l); } catch (Exception) { }
         }
-        Normalise(_root);
-        try { Directory.Delete(@"\\?\" + _root, recursive: true); } catch (Exception) { }
+        try { Normalise(_root); } catch (Exception) { }
+        try { Directory.Delete(Long(_root), recursive: true); } catch (Exception) { }
     }
+
+    /// <summary>
+    /// The \\?\ form on Windows (long paths, names ending in a dot or a space); Linux and macOS have no such prefix, and
+    /// there it would make a relative path that names nothing.
+    /// </summary>
+    private static string Long(string path) => OperatingSystem.IsWindows() ? @"\\?\" + path : path;
 
     private static void Normalise(string dir)
     {
         if (!Directory.Exists(dir)) return;
         var opts = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 };
-        foreach (var e in Directory.EnumerateFileSystemEntries(@"\\?\" + dir, "*", opts))
+        foreach (var e in Directory.EnumerateFileSystemEntries(Long(dir), "*", opts))
             try { File.SetAttributes(e, File.GetAttributes(e) & ~FileAttributes.ReadOnly); } catch (Exception) { }
     }
 
@@ -85,6 +91,18 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
         Assert.True(File.GetAttributes(keep).HasFlag(FileAttributes.ReadOnly), "the read-only attribute of the file outside was changed: " + keep);
     }
 
+    /// <summary>
+    /// A file in a read-only folder: on Windows the folder's ReadOnly does not stop the delete, so the file goes. On Linux
+    /// and macOS a read-only folder (no write bit) refuses the unlink and the removal changes no mode there, so the file
+    /// may stay, but then it is reported. Either way the file is never left silently.
+    /// </summary>
+    private static void AssertGoneOnWindows_ReportedElsewhere(string file, List<string> left, string message)
+    {
+        if (OperatingSystem.IsWindows()) Assert.False(File.Exists(file), message);
+        else Assert.True(!File.Exists(file) || left.Any(l => l.Contains(Path.GetFileName(file), StringComparison.Ordinal)),
+            message + " without being reported: " + string.Join(" | ", left));
+    }
+
     private static List<string> Run(string how, string t)
     {
         var left = new List<string>();
@@ -99,13 +117,16 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
         return left;
     }
 
-    /// <summary>Runs <paramref name="action"/> with a time limit: a removal must never hang.</summary>
+    /// <summary>
+    /// Runs <paramref name="action"/> with a time limit: a removal must never hang. What the action throws (a failed
+    /// assertion, a skip) comes out as itself, never wrapped in an AggregateException.
+    /// </summary>
     private static T NoHang<T>(Func<T> action)
     {
         var flowing = TreeRemoval.Files.Value;
         var task = Task.Run(() => { TreeRemoval.Files.Value = flowing; return action(); });
-        Assert.True(task.Wait(TimeSpan.FromSeconds(30)), "the removal did not finish in 30 seconds");
-        return task.Result;
+        Assert.True(((IAsyncResult)task).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)), "the removal did not finish in 30 seconds");
+        return task.GetAwaiter().GetResult();
     }
 
     /// <summary>The real calls, recorded: an attribute change on a FILE is a failure of this card.</summary>
@@ -385,7 +406,7 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
 
         Assert.Empty(_setAttributes);
         Assert.False(File.Exists(Path.Combine(t, "root-ro.txt")), "a read-only file at the root was left");
-        Assert.False(File.Exists(Path.Combine(roDir, "inner.txt")), "a read-only file in a read-only folder was left");
+        AssertGoneOnWindows_ReportedElsewhere(Path.Combine(roDir, "inner.txt"), left, "a read-only file in a read-only folder was left");
         foreach (var dir in new[] { Path.Combine(roDir, "empty-ro"), roDir })
             Assert.True(!Directory.Exists(dir) || left.Any(l => l.Contains(dir, StringComparison.OrdinalIgnoreCase)),
                 "a read-only folder was left without being reported: " + dir);
@@ -404,7 +425,7 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
         var left = NoHang(() => Run("remove", t));
 
         Assert.Empty(_setAttributes);
-        Assert.False(File.Exists(Path.Combine(t, "f.txt")));
+        AssertGoneOnWindows_ReportedElsewhere(Path.Combine(t, "f.txt"), left, "a file in the read-only root was left");
         Assert.True(!Directory.Exists(t) || left.Any(l => l.Contains(t, StringComparison.OrdinalIgnoreCase)), "the read-only root was left without a report");
     }
 
@@ -591,6 +612,8 @@ public sealed class TreeRemovalHardLinkVerifyTests : IDisposable
     [InlineData("delete", "/")]
     public void Real_TheRootWithATrailingSeparator_ReadOnlyFilesGo(string how, string suffix)
     {
+        Assert.SkipWhen(suffix == "\\" && !OperatingSystem.IsWindows(),
+            "a backslash is a file-name character on Linux and macOS, not a separator");
         var t = Path.Combine(_root, "clone");
         ReadOnlyFile(Path.Combine(t, ".git", "objects", "ab", "cdef"), "object");
         ReadOnlyFile(Path.Combine(t, "top.txt"), "top");

@@ -65,7 +65,7 @@ async function dispatch() {
       <label>New team's name<input v-model="choice.newTeam.name" data-test="backlog-new-team" placeholder="e.g. Billing" /></label>
       <label>Its repository (address or folder, optional)<input v-model="choice.newTeam.repo" class="mono" placeholder="https://git.example.com/owner/repo.git" /></label>
       <label>Manager's agent
-        <select v-model="choice.newTeam.cli"><option value="">Default (Settings &gt; Teams)</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="grok">Grok</option><option value="grok-unified">Grok (unified)</option><option value="copilot">Copilot</option><option value="antigravity">Antigravity</option></select>
+        <select v-model="choice.newTeam.cli"><option value="">Default (Settings &gt; Teams)</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="grok">Grok</option><option value="grok-unified">Grok (unified)</option><option value="copilot">Copilot</option><option value="antigravity">Antigravity</option><option value="yawble-agent">Yawble Agent</option></select>
       </label>
     </template>
     <p v-if="confirmAgain" class="warn small" data-test="backlog-again-confirm">

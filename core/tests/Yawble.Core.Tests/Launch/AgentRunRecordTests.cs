@@ -137,7 +137,7 @@ public class AgentRunRecordTests
         {
             using (Actor.Use(actor))
             {
-                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "antigravity" })
+                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "antigravity", "yawble-agent" })
                 {
                     // What Settings > Agents and Member settings call when they open and after a save.
                     var models = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = cli }, Ct);

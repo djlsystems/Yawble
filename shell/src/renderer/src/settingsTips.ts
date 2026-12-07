@@ -29,6 +29,11 @@ export const agentsTips = {
   duplicate:
     'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
     'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
+  yawbleAgentSignIn:
+    "Sign in to Yawble Cloud by running 'yawble-agent login' in your own terminal: it shows a code and a link, and opens your browser. " +
+    "Yawble Agent's runs are then billed to your Yawble Cloud organization; 'yawble-agent balance' shows what is left. " +
+    'You can instead use your own Azure AI Foundry key: put it in apiKey in ~/.yawble-agent/config.json or in YAWBLE_AGENT_API_KEY. ' +
+    'For example, sign in on a new computer, then press Detect again and its tile says signed in.',
 };
 
 export const conciergeTips = {
@@ -143,7 +148,9 @@ export const guardrailsTips = {
 export const integrationsTips = {
   cli:
     'A CLI is a command-line tool installed on this computer, such as gh (GitHub) or az (Azure). It runs outside the sandbox with your own sign-in; ' +
-    'agents ask to run its commands and get only the output. For example, add gh and allow "gh pr list" so agents can see your pull requests.',
+    'agents ask to run its commands and get only the output. For example, add gh and allow "gh pr list" so agents can see your pull requests. ' +
+    'When an ask names a commit, "Always allow, any commit" allows that exact line with any commit of the team\'s repository; ' +
+    'its rule shows <commit> in place of the commit.',
   api:
     'An API is a web service agents call by its address, signing in with a Connection; Yawble reads its description and lists its actions. ' +
     "A website is a site an agent uses in a browser window here. For example, add https://api.example.com as an API, or your company's intranet as a website.",

@@ -10,8 +10,11 @@ namespace Yawble.Core.Agents;
 /// launcher keeps the plain detection, so a refusal never stops a run that could clear it once the person signs in again.
 /// The shell reads it in the fields it already has: signIn.status ("not-signed-in") and signIn.detail (starting with
 /// <see cref="SignInCatalog.GrokNotSignedIn"/>).
+/// Yawble Agent's sign-in is its model source's status (<see cref="SignInCatalog.YawbleAgent"/>), read here from
+/// <paramref name="yawbleAgent"/> at each detection: "signed-in" when its own endpoint and key are configured.
 /// </summary>
-public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? grok, Func<string, string?>? readFile = null) : ICliDetector
+public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? grok, Func<string, string?>? readFile = null,
+    YawbleAgentModel? yawbleAgent = null) : ICliDetector
 {
     private readonly Func<string, string?> _read = readFile ?? ReadFile;
 
@@ -23,6 +26,8 @@ public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? gr
 
     private DetectedCli Apply(DetectedCli cli)
     {
+        if (yawbleAgent is not null && string.Equals(cli.CliId, AgentClis.YawbleAgent, StringComparison.OrdinalIgnoreCase))
+            return cli with { SignIn = SignInCatalog.YawbleAgent(yawbleAgent) };
         if (grok is null || !(string.Equals(cli.CliId, AgentClis.Grok, StringComparison.OrdinalIgnoreCase) || string.Equals(cli.CliId, AgentClis.GrokUnified, StringComparison.OrdinalIgnoreCase))) return cli;
         if (cli.SignIn is not { Status: SignInStatus.SignedIn } signIn || signIn.Files.FirstOrDefault() is not { } file) return cli;
         var refusal = grok.Current(GrokHome.Parse(_read(file.Path)));

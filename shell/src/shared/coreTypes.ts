@@ -572,8 +572,10 @@ export interface IntegrationInfo {
   /** True when the person added or configured this CLI (it has an integration row); the catalog lists the rest. */
   configured?: boolean;
   preset: { pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
-  rules: { id: number; teamId: number | null; team: string | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  rules: (IntegrationRule & { team: string | null })[];
 }
+/** A saved rule of an integration. commit = true when its pattern holds the token `<commit>` (any commit of the team's repository). */
+export interface IntegrationRule { id: number; teamId: number | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean }
 /** What a row shows and what Save can send for it. never = a sign-in row, set by the app only. */
 export type RowState = 'allow' | 'ask' | 'off' | 'never';
 export type ChoiceState = 'allow' | 'ask' | 'off' | 'default' | 'undecided';
@@ -593,7 +595,7 @@ export interface DiscoverChecklistData {
   cli: string; teamId: number | null; version: string | null; discoveredAt: string | null; runs: number; partial: boolean; partialReason: string | null;
   error: string | null; new: number; changed: number; gone: number; choices: number; nodes: DiscoverNode[];
   kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: number[]; counts: { allowed: number; ask: number; off: number; undecided: number };
-  otherRules: { id: number; teamId: number | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  otherRules: IntegrationRule[];
 }
 /** The walk's state (integrations.discover / discoverStatus). */
 export interface DiscoverJobData {
@@ -615,7 +617,7 @@ export interface McpServerInfo {
   sources: string[];
   counts?: DiscoverChecklistData['counts'] | null;
   tools: { name: string; description: string }[];
-  rules: { id: number; teamId: number | null; team: string | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  rules: (IntegrationRule & { team: string | null })[];
 }
 /** One field of a Connection's sign-in. `shown` is the masked value for a secret (never the secret), the stored text otherwise; `set` says a value is stored. */
 export interface ConnectionField { key: string; label: string; secret: boolean; shown: string | null; set: boolean }
@@ -736,6 +738,8 @@ export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
+  /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
+  commitShape?: string | null;
   /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
   args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }
@@ -1324,7 +1328,7 @@ export interface DeletePreview {
 export interface MemberRow {
   id: number; teamId: number; team: string; name: string; role: 'manager' | 'member';
   /** The member's agent: a built-in CLI, or the name of a custom agent (Settings > Agents). */
-  cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | (string & {});
+  cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | 'yawble-agent' | (string & {});
   instructions: string; model: string; credential: string;
   /** The role from the team's hire list the member was hired as (Developer, Tester...); null or absent when none. */
   hireRole?: string | null;
@@ -1756,7 +1760,8 @@ export interface DiscoverOutcomeData {
   new: number | null; changed: number | null; gone: number | null; unchanged: number | null; dropped: string[] | null; modelClassified: number;
 }
 /** integrations.approve params: remember defaults to once (always: true is an older shell's "always"); scope defaults to team. */
-export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+/** always-commit: remember the ask's commitShape, so the same line with any commit of the team's repository runs without asking. */
+export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'always-commit' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
 /** integrations.decline params: remember 'never' saves the row off at the scope. */
 export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
 /**
