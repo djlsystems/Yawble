@@ -128,15 +128,31 @@ function fromUserPart(p: any): Entry[] {
   return [{ kind: 'result', title: p.is_error ? 'Error' : 'Result', body: shorten(content), error: !!p.is_error }];
 }
 
-/** "mcp__bus__tell" reads "bus: tell"; built-in tools keep their names. */
+/**
+ * Yawble Agent's built-in tools (its stream-json is Claude Code's shape, its tool names lower case): shown capitalised
+ * like Claude Code's ("Read", "Shell"). No other CLI's stream-json uses these exact names.
+ */
+const yawbleAgentTools: Readonly<Record<string, string>> = {
+  shell: 'Shell', read: 'Read', write: 'Write', edit: 'Edit', glob: 'Glob', grep: 'Grep', list: 'List', todo: 'Todo',
+  web_fetch: 'Web fetch', web_search: 'Web search',
+};
+
+/** "mcp__bus__tell" reads "bus: tell"; Yawble Agent's tools are capitalised; other built-in tools keep their names. */
 export function toolName(name: string): string {
   const m = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(name ?? '');
-  return m ? `${m[1]}: ${m[2]}` : name ?? 'tool';
+  if (m) return `${m[1]}: ${m[2]}`;
+  return (name && Object.prototype.hasOwnProperty.call(yawbleAgentTools, name) ? yawbleAgentTools[name] : name) ?? 'tool';
 }
 
 /** The one thing a person wants to see of a tool call: the command, the file, the pattern, the message. */
 export function toolSummary(name: string, input: any): string {
   if (!input || typeof input !== 'object') return '';
+  // Yawble Agent's todo: its task list, one line per item, the one in progress marked.
+  if (name === 'todo' && Array.isArray(input.items)) {
+    const lines = input.items.filter((i: any) => typeof i?.text === 'string')
+      .map((i: any) => `${i.status === 'done' ? '✓' : i.status === 'in_progress' ? '▶' : '·'} ${i.text}`);
+    return shorten(lines.join('\n'), 6, 600);
+  }
   const pick = input.command ?? input.file_path ?? input.path ?? input.pattern ?? input.url ?? input.query
     ?? input.instruction ?? input.text ?? input.question ?? input.status ?? input.delivered ?? input.reason
     ?? input.description ?? input.prompt ?? input.name;

@@ -85,6 +85,16 @@ public enum CredentialMode
     /// the gateway in the member's own config.toml.
     /// </summary>
     GrokUnifiedGatewaySignIn,
+
+    /// <summary>
+    /// Yawble Agent (yawble-agent) with its model held by the GATEWAY: the agent loop, its tools and MCP (the bus, by
+    /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_BASE_URL=http://yawble-agent.yawble.internal
+    /// with YAWBLE_AGENT_API_KEY=&lt;run token&gt;. The gateway forwards them to the one upstream the model source names (the
+    /// person's own endpoint and key today; the Yawble Cloud model proxy later) and puts the real credential on them there.
+    /// The run has its own data folder (YAWBLE_AGENT_HOME=&lt;workspace&gt;/.yawble/agent) with no sign-in in it, and no
+    /// passthrough host.
+    /// </summary>
+    YawbleAgentGatewayModel,
 }
 
 public enum RunKind
@@ -136,6 +146,28 @@ public static class AgentPresets
     public const string GrokApiKeyHost = "xai.yawble.internal";
     public const string CopilotHost = "copilot.yawble.internal";
     public const string CodexHost = "codex.yawble.internal";
+    public const string YawbleAgentModelHost = Gateway.Vhosts.YawbleAgent;
+
+    /// <summary>yawble-agent's base URL variable: the gateway's model host in every run (it posts &lt;base&gt;/chat/completions).</summary>
+    public const string YawbleAgentBaseUrlVariable = "YAWBLE_AGENT_BASE_URL";
+
+    /// <summary>yawble-agent's key variable: the run token (the placeholder the gateway swaps), never a real key.</summary>
+    public const string YawbleAgentApiKeyVariable = "YAWBLE_AGENT_API_KEY";
+
+    /// <summary>yawble-agent's model variable: the run's model, else its own default deployment (it will not start without one).</summary>
+    public const string YawbleAgentModelVariable = "YAWBLE_AGENT_MODEL";
+
+    /// <summary>
+    /// yawble-agent's variables a run never gets: its Brave key (a credential the app does not hold) and its Yawble Cloud site
+    /// (sign-in is never the run's).
+    /// </summary>
+    public static IReadOnlyList<string> YawbleAgentNeverVariables { get; } = ["YAWBLE_AGENT_BRAVE_API_KEY", "YAWBLE_AGENT_CLOUD_SITE"];
+
+    /// <summary>
+    /// The sign-in file yawble-agent keeps in its home: while it exists the CLI runs its loop in Yawble Cloud with MCP (the bus)
+    /// off. No run's YAWBLE_AGENT_HOME ever holds one (the launcher removes it before every run).
+    /// </summary>
+    public static string YawbleAgentCloudTokenFile(RunLayout l) => Join(l, YawbleAgentHome(l), "cloud-token.json");
 
     /// <summary>The member's Codex sign-in file: the placeholder in the gateway-held mode, the copy in the host sign-in mode.</summary>
     public static string CodexAuthFile(RunLayout l) => Join(l, CodexHome(l), "auth.json");
@@ -147,7 +179,7 @@ public static class AgentPresets
     public static IReadOnlyList<string> CredentialVariables { get; } =
     [
         "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
-        "CLAUDE_CODE_HOST_CREDS_FILE", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND",
+        "CLAUDE_CODE_HOST_CREDS_FILE", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND", YawbleAgentApiKeyVariable,
     ];
 
     public static AgentCli CliOf(CredentialMode mode) => mode switch
@@ -158,6 +190,7 @@ public static class AgentPresets
         CredentialMode.CodexHostSignIn or CredentialMode.CodexGatewaySignIn => AgentCli.Codex,
         CredentialMode.CopilotHostSignIn or CredentialMode.CopilotGatewaySignIn => AgentCli.Copilot,
         CredentialMode.AntigravityHostSignIn => AgentCli.Antigravity,
+        CredentialMode.YawbleAgentGatewayModel => AgentCli.YawbleAgent,
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
     };
 
@@ -201,6 +234,7 @@ public static class AgentPresets
         AgentCli.Codex => CredentialMode.CodexGatewaySignIn,
         AgentCli.Copilot => CredentialMode.CopilotGatewaySignIn,
         AgentCli.Antigravity => CredentialMode.AntigravityHostSignIn,
+        AgentCli.YawbleAgent => CredentialMode.YawbleAgentGatewayModel,
         _ => throw new ArgumentOutOfRangeException(nameof(cli)),
     };
 
@@ -250,6 +284,12 @@ public static class AgentPresets
 
     /// <summary>Where Antigravity reads its sign-in when the OS store is unavailable (written by the launcher, never seeded).</summary>
     public static string AntigravityTokenFile(RunLayout l) => Join(l, l.Workspace, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+
+    /// <summary>
+    /// Yawble Agent's data folder in a run (YAWBLE_AGENT_HOME): config, sessions, usage, its models cache and any sign-in
+    /// it keeps, inside the app's own folder of the member's workspace, never the person's ~/.yawble-agent.
+    /// </summary>
+    public static string YawbleAgentHome(RunLayout l) => Join(l, l.Workspace, ".yawble", "agent");
 
     public static string CopilotMcpConfigPath(RunLayout l) => Join(l, l.Workspace, ".yawble", "copilot-mcp.json");
 
@@ -411,6 +451,20 @@ public static class AgentPresets
             if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
             else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
         }
+        else if (cli == AgentCli.YawbleAgent)
+        {
+            // Every tool without asking in both kinds (the app's sandbox is the guardrail); headless without it refuses
+            // every edit, command and MCP tool. The bus from the seeded MCP file (stdio servers only). No update check.
+            g.Add(new(["--yolo"], true));
+            g.Add(new(["--no-update-check"], false));
+            g.Add(new(["--mcp-config", McpConfigPath(l)], true));
+            g.Add(new(["--session-id", sessionId], true));
+            if (!string.IsNullOrEmpty(model)) g.Add(new(["--model", model], true));
+            // Headless: one JSON object per line (system init, whole assistant messages, tool results, the final result).
+            if (kind == RunKind.Headless) g.Add(new(["--output-format", "stream-json"], true));
+            if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
+            else if (Optional()) g.Add(new([prompt!], true, Tail: true));
+        }
         else if (cli == AgentCli.Claude)
         {
             if (kind == RunKind.Headless)
@@ -486,6 +540,11 @@ public static class AgentPresets
             foreach (var a in custom.Before.Concat(custom.After))
                 if (a is not null && GrokUnifiedCommands.TryGetValue(a.Trim(), out var why))
                     problems.Add((a, $"'{a.Trim()}' would start grok's own '{a.Trim()}' command instead of the run: {why}"));
+        // yawble-agent reads a command name before its options too (an interactive run's prompt would be read as one).
+        if (cli == AgentCli.YawbleAgent)
+            foreach (var a in custom.Before.Concat(custom.After))
+                if (a is not null && YawbleAgentCommands.TryGetValue(a.Trim(), out var why))
+                    problems.Add((a, $"'{a.Trim()}' would start yawble-agent's own '{a.Trim()}' command instead of the run: {why}"));
         foreach (var r in custom.Removed)
         {
             if (string.IsNullOrWhiteSpace(r)) { problems.Add((r ?? "", "an argument to remove is empty")); continue; }
@@ -590,7 +649,30 @@ public static class AgentPresets
             new(ModelWhy, "-m", "--model"),
             new("each run starts its own session", "-r", "--resume", "-c", "--continue", "--session-id"),
         ],
+        AgentCli.YawbleAgent =>
+        [
+            new(SandboxWhy, "--yolo"),
+            new(ToolsWhy, "--mcp-config"),
+            new(ParseWhy, "--output-format"),
+            new(PromptWhy, "-p", "--print"),
+            new(SessionWhy, "--session-id", "--resume"),
+            new(ModelWhy, "--model"),
+        ],
         _ => [],
+    };
+
+    /// <summary>yawble-agent's commands a run's arguments may never name, each with the reason shown when one is refused.</summary>
+    public static IReadOnlyDictionary<string, string> YawbleAgentCommands { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["login"] = "sign-in is the app's, never the run's",
+        ["logout"] = "a run never changes a sign-in",
+        ["update"] = "updates are yours, in your own terminal (the CLI's folder is read-only in a run)",
+        ["config"] = "it changes the agent's own settings instead of running",
+        ["models"] = "it lists models instead of running",
+        ["usage"] = "it prints usage instead of running",
+        ["balance"] = "it shows the account's balance instead of running",
+        ["help"] = "it prints help instead of running",
+        ["completion"] = "it prints a shell completion script instead of running",
     };
 
     /// <summary>Grok 2.x's commands a run's arguments may never name, each with the reason shown when one is refused.</summary>
@@ -797,6 +879,16 @@ public static class AgentPresets
             case CredentialMode.AntigravityHostSignIn:
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1";
                 break;
+            case CredentialMode.YawbleAgentGatewayModel:
+                // Its whole data folder in the app's folder of the workspace, and its update check off everywhere.
+                env[Agents.YawbleAgentDetector.HomeVariable] = YawbleAgentHome(l);
+                env[Agents.YawbleAgentDetector.NoUpdateVariable] = "1";
+                // Its model calls through the gateway (plain http to the gateway's host; the gateway goes on over https),
+                // presenting the run token as its key. The CLI starts only with a model: the run's, else its own default.
+                env[YawbleAgentBaseUrlVariable] = "http://" + YawbleAgentModelHost;
+                env[YawbleAgentApiKeyVariable] = runToken;
+                env[YawbleAgentModelVariable] = string.IsNullOrWhiteSpace(model) ? Agents.ModelCatalog.YawbleAgentModels[0] : model.Trim();
+                break;
         }
         return env;
     }
@@ -821,6 +913,19 @@ public static class AgentPresets
     /// </summary>
     public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null)
     {
+        if (CliOf(mode) == AgentCli.YawbleAgent)
+        {
+            // Claude's MCP file format, stdio only: the bus. yawble-agent gives a server its own environment (less its API
+            // keys), so the bridge sees the run token and the proxy without naming them here.
+            var mcp = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    ["bus"] = new JsonObject { ["type"] = "stdio", ["command"] = BridgePath(l), ["args"] = new JsonArray() },
+                },
+            };
+            return [new SeedFile(McpConfigPath(l), mcp.ToJsonString(SandboxJson.Indented))];
+        }
         if (CliOf(mode) == AgentCli.Claude)
         {
             var mcp = new JsonObject
@@ -971,6 +1076,9 @@ public static class AgentPresets
     /// <summary>Set to 1 in a Grok 2.x run: yawble-grok-auth then prints its JSON form (token, expiry and issuer).</summary>
     public const string GrokAuthJsonVariable = "YAWBLE_GROK_AUTH_JSON";
 
+    /// <summary>What a compiled request names as Yawble Agent's upstream: the model source's base URL, chosen in Settings (never a key).</summary>
+    public const string YawbleAgentUpstreamDescription = "the model source's base URL (Settings → Model credentials)";
+
     public static IReadOnlyList<GatewayVhost> Vhosts(CredentialMode mode) => mode == CredentialMode.CodexGatewaySignIn
         ?
         [
@@ -984,6 +1092,14 @@ public static class AgentPresets
             new GatewayVhost(BusHost, "bus", null, null, ["/mcp"]),
             new GatewayVhost(CopilotHost, "model", "https://api.githubcopilot.com", "host-sign-in-held-by-gateway",
                 [.. Gateway.Vhosts.PathAllowlists[Gateway.Vhosts.Copilot].Select(p => $"{p.Method} {p.Path}")]),
+        ]
+        : mode == CredentialMode.YawbleAgentGatewayModel
+        ?
+        [
+            new GatewayVhost(BusHost, "bus", null, null, ["/mcp"]),
+            // The upstream is the model source's own base URL, read by the gateway per request (not fixed here).
+            new GatewayVhost(YawbleAgentModelHost, "model", YawbleAgentUpstreamDescription, "yawble-agent-model-source",
+                [.. Gateway.Vhosts.PathAllowlists[Gateway.Vhosts.YawbleAgent].Select(p => $"{p.Method} {p.Path}")]),
         ]
         : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity
         ? [new GatewayVhost(BusHost, "bus", null, null, ["/mcp"])]

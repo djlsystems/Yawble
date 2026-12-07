@@ -12,6 +12,9 @@ namespace Yawble.Core.Ops;
 /// <item>a plain file is deleted without changing its attributes or mode (a hard link shares them with a file outside the
 /// tree): on Windows a read-only one (git's objects) through a handle that ignores ReadOnly; a link's attributes are never
 /// changed either;</item>
+/// <item>outside Windows a plain folder of the tree without its owner's read, write and search bits is given them before
+/// its entries are listed (removing a name needs write on the folder holding it); a folder has no second name, so this
+/// changes nothing outside the tree;</item>
 /// <item>a link at the root asked for is neither entered nor removed: it is reported as left;</item>
 /// <item>on Windows every call of the walk is made with the \\?\ form of the path it listed, never normalised: a name
 /// ending in a dot or a space is removed by its own name, never its neighbour without the dot or the folder above.</item>
@@ -71,6 +74,8 @@ public static class TreeRemoval
     private static void RemoveInside(string dir, List<string> left)
     {
         Listing.Value?.Invoke(dir);
+        var ops = Files.Value ?? FileOps.Real;
+        if (!ops.Windows) OpenFolder(ops, dir);
         List<string> entries;
         try { entries = Directory.EnumerateFileSystemEntries(N(dir), "*", Entries).Select(Walked).ToList(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -149,7 +154,7 @@ public static class TreeRemoval
     /// Removes a plain file's name. Attributes and modes belong to the FILE, shared by every name it has: a hard link inside
     /// the tree is a plain file here, and clearing its ReadOnly (POSIX: adding u+w) would change the file outside too. So:
     /// <list type="bullet">
-    /// <item>outside Windows nothing is ever changed: unlink needs write on the folder, not the file;</item>
+    /// <item>outside Windows the file's mode is never changed: unlink needs write on the folder (see <see cref="OpenFolder"/>), not the file;</item>
     /// <item>a file that is not read-only: File.Delete;</item>
     /// <item>a read-only file on Windows: deleted through a handle with FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     /// its attribute never touched, whatever its link count (checking the count first is a race);</item>
@@ -201,6 +206,12 @@ public static class TreeRemoval
         /// <summary>A folder link's non-recursive delete (RemoveDirectory removes the link, never what is behind it).</summary>
         public Action<string> DeleteDirectory { get; init; } = p => Directory.Delete(N(p));
 
+        /// <summary>Outside Windows, a plain folder's mode (null on Windows, where a folder's ReadOnly never keeps its entries).</summary>
+        public Func<string, UnixFileMode?> GetFolderMode { get; init; } = RealFolderMode;
+
+        /// <summary>Outside Windows, sets a plain folder's mode (nothing on Windows).</summary>
+        public Action<string, UnixFileMode> SetFolderMode { get; init; } = RealSetFolderMode;
+
         /// <summary>The real calls, each made with the \\?\ form of the walked path (see <see cref="N"/>).</summary>
         public static readonly FileOps Real = new()
         {
@@ -241,7 +252,8 @@ public static class TreeRemoval
         }
         if (!OperatingSystem.IsWindows())
         {
-            ops.DeleteLink(path);
+            if (PosixDeletesAsFolder(attributes)) ops.DeleteDirectory(path);
+            else ops.DeleteLink(path);
             return;
         }
         if ((attributes & FileAttributes.ReadOnly) == 0)
@@ -257,5 +269,53 @@ public static class TreeRemoval
         }
         if (ops.DisposeIgnoringReadOnly(path).Deleted) return;
         left.Add($"{path}: is a read-only link, and this file system cannot delete it without clearing its read-only attribute: left as it is");
+    }
+
+    /// <summary>
+    /// Outside Windows, whether an entry counted as a link goes with the non-recursive folder delete (rmdir) rather than
+    /// unlink. Its attributes are read on the entry itself (lstat): a symbolic link carries ReparsePoint, whether it points at
+    /// a folder, a file or nothing, and is unlinked, never followed. A plain folder (no ReparsePoint; one put in the link's
+    /// place after it was looked at, or a folder a caller counts as a link) is refused by unlink, so it goes with rmdir,
+    /// which removes only an empty folder and follows nothing; one that holds entries stays and is reported.
+    /// </summary>
+    internal static bool PosixDeletesAsFolder(FileAttributes attributes) =>
+        (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+
+    /// <summary>The owner's read, write and search bits: what listing a folder and removing its entries need outside Windows.</summary>
+    private const UnixFileMode OwnerOpen = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    /// <summary>
+    /// The mode a plain folder of the walk is given outside Windows so its entries can be listed and removed: its own mode
+    /// with the owner's read, write and search bits added; null when it has them already (nothing is changed). A folder
+    /// made read-only (git, a tool, <c>File.SetAttributes(ReadOnly)</c>, which drops every write bit) otherwise keeps
+    /// every entry: unlink and rmdir need write and search on the folder that holds the name, never on the file.
+    /// </summary>
+    internal static UnixFileMode? OpenedFolderMode(UnixFileMode mode) => (mode & OwnerOpen) == OwnerOpen ? null : mode | OwnerOpen;
+
+    /// <summary>
+    /// Outside Windows, gives a plain folder of the walk (already checked not to be a link) the owner's read, write and
+    /// search bits when it lacks them. Only a folder's mode is changed: a folder has one name (no hard links), so nothing
+    /// outside the tree shares it; a file's mode is never changed. A refusal (another owner) is left to the listing and
+    /// the deletes, which report what stays.
+    /// </summary>
+    private static void OpenFolder(FileOps ops, string dir)
+    {
+        try
+        {
+            if (ops.GetFolderMode(dir) is { } mode && OpenedFolderMode(mode) is { } opened) ops.SetFolderMode(dir, opened);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static UnixFileMode? RealFolderMode(string path)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        return File.GetUnixFileMode(N(path));
+    }
+
+    private static void RealSetFolderMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.SetUnixFileMode(N(path), mode);
     }
 }
