@@ -248,7 +248,8 @@ public sealed record RunGatewaySpec(
     {
         "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
         // Codex, Copilot, Antigravity: their own hosts by CONNECT (AgentPresets.PassthroughHosts); no model vhost.
-        "codex" or "copilot" or "antigravity" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        // Yawble Agent: no model host of its own yet, and never Claude's.
+        "codex" or "copilot" or "antigravity" or "yawble-agent" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
         _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Vhosts.Model },
     };
 }

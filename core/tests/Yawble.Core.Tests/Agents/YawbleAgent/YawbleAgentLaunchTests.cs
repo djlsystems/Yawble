@@ -1,0 +1,211 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Agents;
+using Yawble.Core.Gateway;
+using Yawble.Core.Policy;
+using Yawble.Core.Sandboxing;
+using Yawble.Core.Tests.Policy;
+using Xunit;
+
+namespace Yawble.Core.Tests.Agents.YawbleAgent;
+
+/// <summary>
+/// The contract the rest of the app builds on (id, display name, its place in the list) and how a Yawble Agent member is
+/// launched: headless (-p, stream-json, --yolo, the bus by --mcp-config, its own session id, the model) and in the
+/// terminal (a positional prompt), its run environment (YAWBLE_AGENT_HOME in the app's folder of the workspace, its update
+/// check off), the seeded MCP file, a gateway with the bus alone, and the locked flags and commands a custom agent cannot
+/// use. Compiled into a real sandbox request on Windows, Linux and macOS.
+/// </summary>
+public class YawbleAgentLaunchTests
+{
+    private const CredentialMode Mode = CredentialMode.YawbleAgentSignIn;
+
+    [Fact]
+    public void TheContract_IdDisplayNameAndPlace()
+    {
+        Assert.Equal("yawble-agent", AgentClis.YawbleAgent);
+        Assert.Equal("yawble-agent", AgentCli.YawbleAgent.Id());
+        Assert.Equal("Yawble Agent", AgentCli.YawbleAgent.DisplayName());
+        Assert.Equal(["claude", "grok", "grok-unified", "codex", "copilot", "antigravity", "yawble-agent"], AgentClis.Ids);
+        foreach (var spelled in new[] { "yawble-agent", "YAWBLE-AGENT", "Yawble-Agent", "  yawble-agent ", "\tYawble-AGENT\n" })
+            Assert.Equal(AgentCli.YawbleAgent, AgentClis.Parse(spelled));
+        foreach (var wrong in new[] { "yawble", "yawble_agent", "yawbleagent", "yawble agent", "yawble-agent2" })
+            Assert.Throws<ArgumentException>(() => AgentClis.Parse(wrong));
+        Assert.False(AgentCli.YawbleAgent.IsGrok());
+        Assert.Equal(AgentCli.YawbleAgent, Yawble.Core.Agents.Profiles.AgentProfileStore.BuiltIn("Yawble-Agent"));
+    }
+
+    [Fact]
+    public void ItsCredentialMode_IsItsOwn_AndHoldsNoSignIn()
+    {
+        Assert.Equal(Mode, AgentPresets.HostSignInMode(AgentCli.YawbleAgent));
+        Assert.Equal(AgentCli.YawbleAgent, AgentPresets.CliOf(Mode));
+        Assert.False(AgentPresets.IsHostSignIn(Mode));
+        Assert.False(AgentPresets.IsGatewayHeld(Mode));
+        Assert.False(AgentPresets.NeedsHostSignIn(Mode));
+        Assert.Empty(AgentPresets.PassthroughHosts(Mode));
+        Assert.Empty(AgentPresets.NeverConnectHosts(Mode));
+        // The gateway serves the bus alone: no model host (and never Claude's, which unknown CLIs get).
+        var vhost = Assert.Single(AgentPresets.Vhosts(Mode));
+        Assert.Equal((AgentPresets.BusHost, "bus"), (vhost.Host, vhost.Kind));
+        Assert.Empty(RunGatewaySpec.VhostsFor("yawble-agent", default));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    [InlineData(TargetOs.MacOS)]
+    public void Headless_IsPrintStreamJsonYoloWithTheBus_ThePromptLast(TargetOs os)
+    {
+        var l = PolicyFixtures.Layout(os, AgentCli.YawbleAgent);
+        var argv = AgentPresets.Arguments(l, Mode, RunKind.Headless, "do the card", "s-1", "team-coder");
+        Assert.Equal(
+        [
+            l.CliPath, "--yolo", "--no-update-check", "--mcp-config", AgentPresets.McpConfigPath(l), "--session-id", "s-1",
+            "--model", "team-coder", "--output-format", "stream-json", "-p", "do the card",
+        ], argv);
+        Assert.DoesNotContain("--resume", argv);
+        // No model: no --model (the CLI's own default).
+        Assert.DoesNotContain("--model", AgentPresets.Arguments(l, Mode, RunKind.Headless, "p", "s-1", null));
+        Assert.Throws<ArgumentException>(() => AgentPresets.Arguments(l, Mode, RunKind.Headless, null, "s-1", null));
+    }
+
+    [Fact]
+    public void Interactive_IsItsTerminalUi_WithAPositionalPrompt_AndTheSameBusAndApprovals()
+    {
+        var l = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.YawbleAgent);
+        var argv = AgentPresets.Arguments(l, Mode, RunKind.Interactive, "start here", "s-1", null);
+        Assert.Equal([l.CliPath, "--yolo", "--no-update-check", "--mcp-config", AgentPresets.McpConfigPath(l), "--session-id", "s-1", "start here"], argv);
+        Assert.DoesNotContain("-p", argv);
+        Assert.DoesNotContain("--output-format", argv);
+        Assert.Equal(argv.Take(argv.Count - 1), AgentPresets.Arguments(l, Mode, RunKind.Interactive, null, "s-1", null));
+        Assert.Equal(argv.Take(argv.Count - 1), AgentPresets.Arguments(l, Mode, RunKind.Interactive, "  ", "s-1", null));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    [InlineData(TargetOs.MacOS)]
+    public void TheRunEnvironment_IsItsOwnHome_AndNoUpdateCheck_AndNothingElse(TargetOs os)
+    {
+        var l = PolicyFixtures.Layout(os, AgentCli.YawbleAgent);
+        var env = AgentPresets.Environment(l, Mode, "run-token-xyz");
+        var sep = os == TargetOs.Windows ? "\\" : "/";
+        Assert.Equal(new Dictionary<string, string>
+        {
+            ["YAWBLE_AGENT_HOME"] = l.Workspace + sep + ".yawble" + sep + "agent",
+            ["YAWBLE_AGENT_NO_UPDATE"] = "1",
+        }, env);
+        Assert.DoesNotContain(env.Values, v => v.Contains("run-token-xyz", StringComparison.Ordinal));
+        Assert.Equal(["YAWBLE_AGENT_HOME", "YAWBLE_AGENT_NO_UPDATE"], AgentPresets.Describe(l, Mode, RunKind.Headless, null).EnvNames);
+    }
+
+    [Fact]
+    public void TheSeed_IsTheBusMcpFile_InClaudesFormat_StdioOnly()
+    {
+        var l = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.YawbleAgent);
+        var seed = Assert.Single(AgentPresets.Seeds(l, Mode));
+        Assert.Equal(AgentPresets.McpConfigPath(l), seed.Path);
+        var bus = JsonNode.Parse(seed.Content)!["mcpServers"]!.AsObject();
+        Assert.Equal(["bus"], bus.Select(p => p.Key));
+        Assert.Equal("stdio", bus["bus"]!["type"]!.GetValue<string>());
+        Assert.Equal(AgentPresets.BridgePath(l), bus["bus"]!["command"]!.GetValue<string>());
+        Assert.Empty(bus["bus"]!["args"]!.AsArray());
+        Assert.Null(bus["bus"]!["env"]); // it passes its own environment (run token, proxy) to the server
+    }
+
+    [Fact]
+    public void TheShownCommandLine_HasPlaceholders_AndTheLockedGroupsSayWhy()
+    {
+        var l = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.YawbleAgent);
+        var shown = AgentPresets.Describe(l, Mode, RunKind.Headless, null);
+        Assert.Contains("<workspace>/.yawble/mcp.json", shown.Argv);
+        Assert.Contains("<session id>", shown.Argv);
+        Assert.Equal("<prompt>", shown.Argv[^1]);
+        var groups = AgentPresets.DescribeGroups(l, Mode, RunKind.Headless, null).Groups;
+        Assert.Equal("permissions are handled by the sandbox", groups.Single(g => g.Tokens[0] == "--yolo").Reason);
+        Assert.Equal("the agent's tools (the bus) come through it", groups.Single(g => g.Tokens[0] == "--mcp-config").Reason);
+        Assert.False(groups.Single(g => g.Tokens[0] == "--no-update-check").Locked);
+        Assert.True(groups.Single(g => g.Tokens[0] == "-p").Tail);
+    }
+
+    [Theory]
+    [InlineData("login")]
+    [InlineData("LOGOUT")]
+    [InlineData(" update ")]
+    [InlineData("config")]
+    [InlineData("models")]
+    [InlineData("usage")]
+    [InlineData("balance")]
+    [InlineData("help")]
+    [InlineData("completion")]
+    public void ACustomAgent_CannotNameOneOfItsCommands_InEitherList(string command)
+    {
+        foreach (var (before, after) in new[] { (new[] { command }, Array.Empty<string>()), ([], new[] { "--max-turns=5", command }) })
+        {
+            var problem = Assert.Single(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, new ArgvCustomization(before, after, [])));
+            Assert.Contains($"yawble-agent's own '{command.Trim()}' command", problem);
+        }
+        // Another CLI's custom agent may pass the same word (it is not that CLI's command).
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Claude, new ArgvCustomization([], ["--append-system-prompt", command], [])));
+    }
+
+    [Fact]
+    public void ACustomAgent_MayRemoveTheUpdateCheck_ButNotALockedFlag()
+    {
+        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.YawbleAgent);
+        var argv = AgentPresets.Arguments(l, Mode, RunKind.Headless, "p", "s", null, new ArgvCustomization(["--max-turns", "40"], [], ["--no-update-check"]));
+        Assert.DoesNotContain("--no-update-check", argv);
+        Assert.Equal(["--max-turns", "40"], argv.Skip(1).Take(2));
+        Assert.Equal("p", argv[^1]);
+        foreach (var locked in new[] { "--yolo", "--mcp-config", "--output-format", "--session-id", "-p" })
+            Assert.Contains(AgentPresets.ValidateCustomization(AgentCli.YawbleAgent, new ArgvCustomization([], [], [locked])), p => p.Contains("cannot be removed", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    [InlineData(TargetOs.MacOS)]
+    public void TheCompiledRequest_PassesTheInvariants_AndCarriesTheArgvAndEnv(TargetOs os)
+    {
+        foreach (var kind in new[] { RunKind.Headless, RunKind.Interactive })
+        {
+            var run = PolicyFixtures.Run(os, Mode, kind);
+            var c = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run);
+            Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));
+            Assert.Equal(AgentPresets.Arguments(run.Layout, Mode, kind, run.Prompt, run.SessionId, null), c.Argv);
+            var env = ((JsonArray)c.Request["process"]!["env"]!).Select(n => n!.GetValue<string>()).ToList();
+            Assert.Contains("YAWBLE_AGENT_NO_UPDATE=1", env);
+            Assert.Contains(env, e => e.StartsWith("YAWBLE_AGENT_HOME=", StringComparison.Ordinal));
+            Assert.DoesNotContain(env, e => e.StartsWith("CLAUDE_", StringComparison.Ordinal) || e.StartsWith("ANTHROPIC_", StringComparison.Ordinal)
+                || e.StartsWith("GROK_", StringComparison.Ordinal) || e.StartsWith("XAI_", StringComparison.Ordinal));
+            Assert.Equal(AgentPresets.Seeds(run.Layout, Mode), c.Seeds);
+            // The person's own ~/.yawble-agent (its config, key and sessions) is denied to the run.
+            Assert.Contains(run.Layout.CliInstall.ConfigDenied, d => d.EndsWith(".yawble-agent", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData("YAWBLE_AGENT_HOME", null)]
+    [InlineData("YAWBLE_AGENT_HOME", "elsewhere")]
+    [InlineData("YAWBLE_AGENT_NO_UPDATE", null)]
+    [InlineData("YAWBLE_AGENT_NO_UPDATE", "0")]
+    [InlineData("YAWBLE_AGENT_NO_UPDATE", "true")]
+    public void ARequestWithoutItsOwnHomeOrWithTheUpdateCheckOn_IsRefused(string key, string? value)
+    {
+        var run = PolicyFixtures.Run(TargetOs.Linux, Mode);
+        var c = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run);
+        var request = (JsonObject)c.Request.DeepClone();
+        var env = ((JsonArray)request["process"]!["env"]!).Select(n => n!.GetValue<string>()).Where(e => !e.StartsWith(key + "=", StringComparison.Ordinal)).ToList();
+        if (value is not null) env.Add(key == "YAWBLE_AGENT_HOME" ? $"{key}=/home/alice/.yawble-agent" : $"{key}={value}");
+        request["process"]!["env"] = new JsonArray(env.Select(e => (JsonNode?)e).ToArray());
+        Assert.Contains(SandboxRequestInvariants.CheckRequest(request, run), p => p.Contains(key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ACommitCoAuthoredByIt_IsAiAttribution_ButAPersonAtYawbleIsNot()
+    {
+        Assert.True(Yawble.Core.Teams.CommitAttribution.Has("fix\n\nCo-Authored-By: Yawble Agent <agent@yawble.ai>"));
+        Assert.True(Yawble.Core.Teams.CommitAttribution.Has("fix\n\nCo-Authored-By: yawble-agent <noreply@yawble.ai>"));
+        Assert.False(Yawble.Core.Teams.CommitAttribution.Has("fix\n\nCo-Authored-By: Dana Smith <dana@yawble.ai>"));
+    }
+}
