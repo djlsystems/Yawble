@@ -724,7 +724,7 @@ public sealed class ConciergeTools(
             ("no_repo", "boolean", "true for a team that does not work on code: the app makes an empty repository for it.", false),
             ("repo_path", "string", "Older form of repos: one repository folder on this computer.", false),
             ("repo_url", "string", "Older form of repos: one repository address to clone.", false),
-            ("manager_cli", "string", "The Manager's agent CLI: claude, grok, codex, copilot or antigravity (default: the person's default Manager's).", false)),
+            ("manager_cli", "string", "The Manager's agent CLI: claude, grok, codex, copilot, antigravity or yawble-agent (default: the person's default Manager's).", false)),
         Tool("team_repos", "A team's repositories: its main one and any others, writable or read-only references.",
             ("team", "string", "The team's name.", true)),
         Tool("team_repo_add", "Give a team another repository, when the person asks (a team works on one main repository and may have more). " +

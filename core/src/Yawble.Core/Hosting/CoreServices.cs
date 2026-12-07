@@ -384,7 +384,7 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>
     /// The Concierge: the person's chats with an agent that knows every team; a turn is one headless run of the chosen CLI.
     /// Default agent: the saved one (Settings > Concierge) when it still resolves, else the first CLI that is installed and
-    /// signed in here (Claude, Codex, Grok, Copilot, Antigravity).
+    /// signed in here (Claude, Codex, Grok, Copilot, Antigravity, Yawble Agent).
     /// </summary>
     private void MakeConcierge()
     {
@@ -405,7 +405,7 @@ public sealed class CoreServices : IAsyncDisposable
             async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity" })
+                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity", "yawble-agent" })
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },

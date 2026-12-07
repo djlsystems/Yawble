@@ -51,6 +51,7 @@ public interface IModelsUsed
 /// <item>GitHub Copilot: <c>$COPILOT_HOME</c> (else <c>~/.copilot</c>) <c>settings.json</c>, then <c>config.json</c>, <c>model</c>.</item>
 /// <item>Antigravity: <c>~/.gemini/antigravity-cli/settings.json</c>, <c>model</c> (a name, or an object with <c>name</c>).</item>
 /// <item>Claude Code: <c>$CLAUDE_CONFIG_DIR/settings.json</c> (else <c>~/.claude/settings.json</c>), <c>model</c>.</item>
+/// <item>Yawble Agent: <c>$YAWBLE_AGENT_HOME/config.json</c> (else <c>~/.yawble-agent/config.json</c>), <c>model</c>.</item>
 /// </list>
 /// A name that is not a plain model id (<see cref="AgentModels.IsValidModel"/>) is ignored.
 /// </summary>
@@ -72,6 +73,7 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
             ?? JsonModel(Path.Combine(Dir("COPILOT_HOME", ".copilot"), "config.json"), "model"),
         AgentCli.Antigravity => JsonModel(Path.Combine(home, ".gemini", "antigravity-cli", "settings.json"), "model"),
         AgentCli.Claude => JsonModel(Path.Combine(Dir("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), "model"),
+        AgentCli.YawbleAgent => JsonModel(Path.Combine(Dir(YawbleAgentDetector.HomeVariable, ".yawble-agent"), "config.json"), "model"),
         _ => null,
     };
 
@@ -163,6 +165,8 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
 /// <item>Antigravity: <c>agy models</c> (one <c>id&lt;TAB&gt;label</c> line per model; it asks Google with the person's sign-in,
 /// which agy reads from the OS credential store), run like Copilot's help: a throwaway home, stdin closed, a timeout, and
 /// its updater off.</item>
+/// <item>Yawble Agent: <c>yawble-agent models --json</c> (an array of its usable deployments, each <c>{"id", "model", ...}</c>: the
+/// id is the deployment name --model takes, the model the model behind it), run like Antigravity's with its update check off.</item>
 /// <item>Claude Code: none (no listing command and no models cache).</item>
 /// </list>
 /// Files are only read. A listing that fails, times out or prints nothing usable is null, and the other sources stand.
@@ -190,6 +194,7 @@ public sealed partial class CliModelListing(
             AgentCli.Codex => CodexCache(Path.Combine(Dir("CODEX_HOME", ".codex"), "models_cache.json")),
             AgentCli.Copilot => [.. (seen?.Invoke(cli) ?? []).Concat(await CopilotHelpAsync(ct) ?? []).Distinct(StringComparer.Ordinal)],
             AgentCli.Antigravity => await AgyModelsAsync(ct),
+            AgentCli.YawbleAgent => await YawbleAgentModelsAsync(ct),
             _ => null,
         };
         return list is { Count: > 0 } ? list : null;
@@ -264,6 +269,53 @@ public sealed partial class CliModelListing(
         }
         if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
         return ParseListing(r.Stdout);
+    }
+
+    private async Task<IReadOnlyList<string>?> YawbleAgentModelsAsync(CancellationToken ct)
+    {
+        if (executable(AgentCli.YawbleAgent) is not { Length: > 0 } exe) return null;
+        CliProbeResult r;
+        try
+        {
+            var env = new Dictionary<string, string> { [YawbleAgentDetector.NoUpdateVariable] = "1" };
+            r = await runner.RunAsync(new CliProbeCommand(exe, ["models", "--json"], env, timeout ?? DefaultTimeout), ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
+        if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
+        return YawbleAgentListing(r.Stdout);
+    }
+
+    /// <summary>
+    /// What <c>yawble-agent models --json</c> printed: each entry's <c>id</c> (the deployment, what --model takes), trimmed, never
+    /// its <c>model</c> (the model behind the deployment, which --model does not take). An entry with a <c>status</c> other than
+    /// "agentic" (the --all form) is passed over. Names are kept as printed, each once in any letter case. Output that is not
+    /// JSON is read as its table (<see cref="ParseListing"/>).
+    /// </summary>
+    public static IReadOnlyList<string> YawbleAgentListing(string printed)
+    {
+        var trimmed = printed.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        if (!trimmed.StartsWith('[') && !trimmed.StartsWith('{')) return ParseListing(printed);
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed, new JsonDocumentOptions { AllowTrailingCommas = true });
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("models", out var inner)) root = inner;
+            if (root.ValueKind != JsonValueKind.Array) return [];
+            var models = new List<string>();
+            foreach (var e in root.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String) continue;
+                if (e.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
+                    && !string.Equals(status.GetString()?.Trim(), "agentic", StringComparison.OrdinalIgnoreCase)) continue;
+                var name = id.GetString()!.Trim();
+                if (AgentModels.IsValidModel(name) && !models.Contains(name, StringComparer.OrdinalIgnoreCase)) models.Add(name);
+            }
+            return models;
+        }
+        catch (JsonException) { return []; }
     }
 
     /// <summary>The quoted choices of an option in commander-style help: <c>--model &lt;model&gt; ... (choices: "a", "b")</c>, wrapped or not.</summary>

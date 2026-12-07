@@ -11,7 +11,7 @@ You build your own team with two tools:
   - When the person set a hire list for your team, it lists its rows: `role`, `description` (the job a member of
     that role gets), `agent`, `model`, and whether the agent is `ready` on this computer now. The list is a hard limit:
     hire only those roles.
-  - Without a hire list, it lists every agent CLI (claude, grok, grok-unified, codex, copilot, antigravity, and the person's custom
+  - Without a hire list, it lists every agent CLI (claude, grok, grok-unified, codex, copilot, antigravity, yawble-agent, and the person's custom
     agents) with `ready` and a reason.
   - An agent is ready when the person has installed it on this computer and signed in to it in their own terminal.
     Hire only ready agents; never ask the person to paste a key or token into anything.
