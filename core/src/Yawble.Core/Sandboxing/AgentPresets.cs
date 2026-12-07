@@ -85,6 +85,13 @@ public enum CredentialMode
     /// the gateway in the member's own config.toml.
     /// </summary>
     GrokUnifiedGatewaySignIn,
+
+    /// <summary>
+    /// Yawble Agent (yawble-agent) with no credential from the app: the run has its own data folder
+    /// (YAWBLE_AGENT_HOME=&lt;workspace&gt;/.yawble/agent) and nothing of the person's sign-in or key, no model host and no
+    /// passthrough host. The bus is attached with --mcp-config.
+    /// </summary>
+    YawbleAgentSignIn,
 }
 
 public enum RunKind
@@ -158,6 +165,7 @@ public static class AgentPresets
         CredentialMode.CodexHostSignIn or CredentialMode.CodexGatewaySignIn => AgentCli.Codex,
         CredentialMode.CopilotHostSignIn or CredentialMode.CopilotGatewaySignIn => AgentCli.Copilot,
         CredentialMode.AntigravityHostSignIn => AgentCli.Antigravity,
+        CredentialMode.YawbleAgentSignIn => AgentCli.YawbleAgent,
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
     };
 
@@ -201,6 +209,7 @@ public static class AgentPresets
         AgentCli.Codex => CredentialMode.CodexGatewaySignIn,
         AgentCli.Copilot => CredentialMode.CopilotGatewaySignIn,
         AgentCli.Antigravity => CredentialMode.AntigravityHostSignIn,
+        AgentCli.YawbleAgent => CredentialMode.YawbleAgentSignIn,
         _ => throw new ArgumentOutOfRangeException(nameof(cli)),
     };
 
@@ -250,6 +259,12 @@ public static class AgentPresets
 
     /// <summary>Where Antigravity reads its sign-in when the OS store is unavailable (written by the launcher, never seeded).</summary>
     public static string AntigravityTokenFile(RunLayout l) => Join(l, l.Workspace, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+
+    /// <summary>
+    /// Yawble Agent's data folder in a run (YAWBLE_AGENT_HOME): config, sessions, usage, its models cache and any sign-in
+    /// it keeps, inside the app's own folder of the member's workspace, never the person's ~/.yawble-agent.
+    /// </summary>
+    public static string YawbleAgentHome(RunLayout l) => Join(l, l.Workspace, ".yawble", "agent");
 
     public static string CopilotMcpConfigPath(RunLayout l) => Join(l, l.Workspace, ".yawble", "copilot-mcp.json");
 
@@ -411,6 +426,20 @@ public static class AgentPresets
             if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
             else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
         }
+        else if (cli == AgentCli.YawbleAgent)
+        {
+            // Every tool without asking in both kinds (the app's sandbox is the guardrail); headless without it refuses
+            // every edit, command and MCP tool. The bus from the seeded MCP file (stdio servers only). No update check.
+            g.Add(new(["--yolo"], true));
+            g.Add(new(["--no-update-check"], false));
+            g.Add(new(["--mcp-config", McpConfigPath(l)], true));
+            g.Add(new(["--session-id", sessionId], true));
+            if (!string.IsNullOrEmpty(model)) g.Add(new(["--model", model], true));
+            // Headless: one JSON object per line (system init, whole assistant messages, tool results, the final result).
+            if (kind == RunKind.Headless) g.Add(new(["--output-format", "stream-json"], true));
+            if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
+            else if (Optional()) g.Add(new([prompt!], true, Tail: true));
+        }
         else if (cli == AgentCli.Claude)
         {
             if (kind == RunKind.Headless)
@@ -486,6 +515,11 @@ public static class AgentPresets
             foreach (var a in custom.Before.Concat(custom.After))
                 if (a is not null && GrokUnifiedCommands.TryGetValue(a.Trim(), out var why))
                     problems.Add((a, $"'{a.Trim()}' would start grok's own '{a.Trim()}' command instead of the run: {why}"));
+        // yawble-agent reads a command name before its options too (an interactive run's prompt would be read as one).
+        if (cli == AgentCli.YawbleAgent)
+            foreach (var a in custom.Before.Concat(custom.After))
+                if (a is not null && YawbleAgentCommands.TryGetValue(a.Trim(), out var why))
+                    problems.Add((a, $"'{a.Trim()}' would start yawble-agent's own '{a.Trim()}' command instead of the run: {why}"));
         foreach (var r in custom.Removed)
         {
             if (string.IsNullOrWhiteSpace(r)) { problems.Add((r ?? "", "an argument to remove is empty")); continue; }
@@ -590,7 +624,30 @@ public static class AgentPresets
             new(ModelWhy, "-m", "--model"),
             new("each run starts its own session", "-r", "--resume", "-c", "--continue", "--session-id"),
         ],
+        AgentCli.YawbleAgent =>
+        [
+            new(SandboxWhy, "--yolo"),
+            new(ToolsWhy, "--mcp-config"),
+            new(ParseWhy, "--output-format"),
+            new(PromptWhy, "-p", "--print"),
+            new(SessionWhy, "--session-id", "--resume"),
+            new(ModelWhy, "--model"),
+        ],
         _ => [],
+    };
+
+    /// <summary>yawble-agent's commands a run's arguments may never name, each with the reason shown when one is refused.</summary>
+    public static IReadOnlyDictionary<string, string> YawbleAgentCommands { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["login"] = "sign-in is the app's, never the run's",
+        ["logout"] = "a run never changes a sign-in",
+        ["update"] = "updates are yours, in your own terminal (the CLI's folder is read-only in a run)",
+        ["config"] = "it changes the agent's own settings instead of running",
+        ["models"] = "it lists models instead of running",
+        ["usage"] = "it prints usage instead of running",
+        ["balance"] = "it shows the account's balance instead of running",
+        ["help"] = "it prints help instead of running",
+        ["completion"] = "it prints a shell completion script instead of running",
     };
 
     /// <summary>Grok 2.x's commands a run's arguments may never name, each with the reason shown when one is refused.</summary>
@@ -621,6 +678,8 @@ public static class AgentPresets
         {
             var name = a.Split('=', 2)[0];
             if (locked.TryGetValue(name, out var why)) return (name, why);
+            // yawble-agent reads its long flags in any letter case, so --MODEL is refused like --model.
+            if (cli == AgentCli.YawbleAgent && locked.TryGetValue(name.ToLowerInvariant(), out why)) return (name, why);
             if (name.StartsWith("--dangerously-", StringComparison.Ordinal)) return (name, SandboxWhy);
             if (!forRemoval && cli == AgentCli.Codex && name == "--config")
                 return CodexConfig("--config", a.Length > name.Length ? a[(name.Length + 1)..] : next);
@@ -797,6 +856,11 @@ public static class AgentPresets
             case CredentialMode.AntigravityHostSignIn:
                 env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1";
                 break;
+            case CredentialMode.YawbleAgentSignIn:
+                // Its whole data folder in the app's folder of the workspace, and its update check off everywhere.
+                env[Agents.YawbleAgentDetector.HomeVariable] = YawbleAgentHome(l);
+                env[Agents.YawbleAgentDetector.NoUpdateVariable] = "1";
+                break;
         }
         return env;
     }
@@ -821,6 +885,19 @@ public static class AgentPresets
     /// </summary>
     public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null)
     {
+        if (CliOf(mode) == AgentCli.YawbleAgent)
+        {
+            // Claude's MCP file format, stdio only: the bus. yawble-agent gives a server its own environment (less its API
+            // keys), so the bridge sees the run token and the proxy without naming them here.
+            var mcp = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    ["bus"] = new JsonObject { ["type"] = "stdio", ["command"] = BridgePath(l), ["args"] = new JsonArray() },
+                },
+            };
+            return [new SeedFile(McpConfigPath(l), mcp.ToJsonString(SandboxJson.Indented))];
+        }
         if (CliOf(mode) == AgentCli.Claude)
         {
             var mcp = new JsonObject
@@ -985,7 +1062,7 @@ public static class AgentPresets
             new GatewayVhost(CopilotHost, "model", "https://api.githubcopilot.com", "host-sign-in-held-by-gateway",
                 [.. Gateway.Vhosts.PathAllowlists[Gateway.Vhosts.Copilot].Select(p => $"{p.Method} {p.Path}")]),
         ]
-        : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity
+        : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity or AgentCli.YawbleAgent
         ? [new GatewayVhost(BusHost, "bus", null, null, ["/mcp"])]
         :
     [
