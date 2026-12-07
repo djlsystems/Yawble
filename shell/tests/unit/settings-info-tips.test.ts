@@ -36,7 +36,7 @@ const answers: Record<string, unknown> = {
   'policy.getGlobal': {
     app: { maxConcurrentAgents: 4, backend: 'sandbox' }, network: { allowHosts: [] },
     filesystem: { grantableRoots: [], readonly: [], readwrite: [], denied: [] },
-    compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600, memoryMb: null, cpuPercent: null, maxProcesses: null }, ui: { clipboard: 'none' },
+    compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600 }, ui: { clipboard: 'none' },
   },
   'integrations.list': { integrations: [] },
   'integrations.apiList': [],

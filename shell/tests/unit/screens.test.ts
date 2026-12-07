@@ -94,7 +94,7 @@ describe('agent settings: policy', () => {
     global: { filesystem: { grantableRoots: ['~/src'], readonly: [], readwrite: [], denied: ['~/.ssh'] }, network: { allowHosts: [] },
       compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 4, backend: 'default' } },
     override: {}, loosen: {}, loosenSummary: [], loosenApprovedAt: null,
-    effective: { readonly: [], readwrite: [], denied: ['/home/pat/.ssh'], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200, memoryMb: null, cpuPercent: null, maxProcesses: null }, clipboard: 'none', loosened: [], notes: [] },
+    effective: { readonly: [], readwrite: [], denied: ['/home/pat/.ssh'], allowHosts: [], compute: { idleTimeoutSec: 1800, wallTimeoutSec: 7200 }, clipboard: 'none', loosened: [], notes: [] },
     implicit: { readwrite: ['/r'], readonly: ['/t'], denied: ['/d'] }, widening: [], violations: [], backend: 'bubblewrap', machineMemoryMb: 16000,
   });
 
