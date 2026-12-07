@@ -67,6 +67,7 @@ public class AuditClassificationTests
         "credentials.setClaudeSetupToken",
         "credentials.setMode",
         "credentials.setXaiApiKey",
+        "credentials.setYawbleAgentKey",
         "docs.delete",
         "docs.folder",
         "docs.mkdir",

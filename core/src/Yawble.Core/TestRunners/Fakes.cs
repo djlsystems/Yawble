@@ -20,6 +20,7 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
     private DateTimeOffset? _anthropicKeyAt;
     private DateTimeOffset? _xaiKeyAt;
     private DateTimeOffset? _grokLoginAt;
+    private string? _yawbleAgentHost;
 
     /// <summary>For the 30-day prompt: pretend the setup-token was issued this many days ago (tests only).</summary>
     public int SetupTokenAgeDays { get; init; }
@@ -45,8 +46,19 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                 new ClaudeCredentials(_claudeMode, Secret(_setupTokenAt, SetupTokenLifetime), Secret(_anthropicKeyAt)),
                 new GrokCredentials(_grokMode,
                     _grokLoginAt is { } g ? new GrokLoginStatus(true, g + TimeSpan.FromHours(6), g) : new GrokLoginStatus(false),
-                    Secret(_xaiKeyAt)));
+                    Secret(_xaiKeyAt)))
+            {
+                YawbleAgent = new YawbleAgentCredentials(Credentials.YawbleAgentModel.OwnKey, _yawbleAgentHost is not null, _yawbleAgentHost,
+                    new SecretStatus(_yawbleAgentHost is not null), CloudAvailable: false),
+            };
         }
+    }
+
+    public void SetYawbleAgentKey(string baseUrl, string key)
+    {
+        if (Credentials.AgentModelEndpoint.Parse(baseUrl, out var url) is { } why) throw new BusRefusal("bad_endpoint", $"that endpoint cannot be used: {why}");
+        Check(key, "the endpoint's API key");
+        lock (_lock) _yawbleAgentHost = url!.Host;
     }
 
     public void SetClaudeSetupToken(string token)
@@ -77,6 +89,7 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                 case "anthropicApiKey": _anthropicKeyAt = null; break;
                 case "xaiApiKey": _xaiKeyAt = null; break;
                 case "grokLogin": _grokLoginAt = null; break;
+                case "yawbleAgentKey": _yawbleAgentHost = null; break;
                 default: throw new BusRefusal("bad_credential", $"no credential named '{which}'");
             }
         }
@@ -104,6 +117,11 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                     if (_xaiKeyAt is null) throw new BusRefusal("not_connected", "add an xAI API key before switching to it");
                     _grokMode = mode;
                     break;
+                case ("yawble-agent", Credentials.YawbleAgentModel.OwnKey):
+                    if (_yawbleAgentHost is null) throw new BusRefusal("not_connected", "add your endpoint and key before switching to it");
+                    break;
+                case ("yawble-agent", Credentials.YawbleAgentModel.YawbleCloud):
+                    throw new BusRefusal("not_available", Credentials.YawbleAgentModel.CloudNotAvailable);
                 default:
                     throw new BusRefusal("bad_mode", $"'{mode}' is not a credential mode of {cli}");
             }
