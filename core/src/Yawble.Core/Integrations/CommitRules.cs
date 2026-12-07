@@ -17,11 +17,11 @@ public static partial class CommitRules
     /// <summary>The most words a line may have to be remembered as a shape.</summary>
     private const int MaxWords = 64;
 
-    /// <summary>A shape: the pattern, the index of its commit word, that word's text before the commit, the commit and the owner/repo the line names (lower case).</summary>
-    public sealed record ShapeOf(string Shape, int Index, string Prefix, string Commit, string OwnerRepo);
+    /// <summary>A shape: the pattern, the index of its commit word, that word's text before the commit, the commit and the repository the line names ("host/owner/repo", lower case).</summary>
+    public sealed record ShapeOf(string Shape, int Index, string Prefix, string Commit, string Repo);
 
-    /// <summary>What a call's line is when a shape matches it: the commit word's value and the owner/repo the line names (lower case).</summary>
-    public sealed record CommitMatch(string Value, string OwnerRepo);
+    /// <summary>What a call's line is when a shape matches it: the commit word's value and the repository the line names ("host/owner/repo", lower case).</summary>
+    public sealed record CommitMatch(string Value, string Repo);
 
     /// <summary>Whether a rule pattern is a shape (holds the commit word).</summary>
     public static bool IsCommitPattern(string? pattern) => pattern?.Contains(Token, StringComparison.Ordinal) == true;
@@ -35,36 +35,81 @@ public static partial class CommitRules
     [GeneratedRegex(@"(?:^|/)repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?=$|[/?#])", RegexOptions.CultureInvariant)]
     private static partial Regex ReposPath();
 
-    [GeneratedRegex(@"force\s*=(.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ForceField();
-
     /// <summary>Whether the line is a passthrough: its leading plain words name api, rest or graphql.</summary>
     private static bool IsPassthroughLine(IReadOnlyList<string> words) =>
         CliCatalog.IsPassthrough(string.Join(' ', words.TakeWhile(w => PlainWord().IsMatch(w))));
 
+    /// <summary>The only words holding "force" that do not force: the field force=false, separate or attached to -f / -F.</summary>
+    private static readonly string[] NotForcing = ["force=false", "-fforce=false", "-Fforce=false"];
+
     /// <summary>
-    /// Whether a line forces: --force (or any option starting so, --force-with-lease), a field force= with any value but false
-    /// (-f / -F / --field / --raw-field, separate or attached, any letter case), a "force" key in JSON text, or a '+' refspec
-    /// (a word or a value starting with '+'). Errs on the safe side: such a line is never a shape and never matches one.
+    /// Whether a line forces: any word holding "force" in any letter case (--force, --force-with-lease, force=true, force[]=true,
+    /// a "force" JSON key, a GraphQL force:true), except exactly the field force=false; or a '+' refspec (a word or a value
+    /// starting with '+'). Errs on the safe side: such a line is never a shape and never matches one.
     /// </summary>
     public static bool Forces(IReadOnlyList<string> args)
     {
         foreach (var w in Words(args))
         {
-            if (w.StartsWith("--force", StringComparison.OrdinalIgnoreCase) || w.StartsWith('+')) return true;
-            if (w.Contains("\"force\"", StringComparison.OrdinalIgnoreCase)) return true;
-            if (ForceField().Match(w) is { Success: true } m && !string.Equals(m.Groups[1].Value.Trim(), "false", StringComparison.Ordinal)) return true;
+            if (w.StartsWith('+')) return true;
+            if (w.Contains("force", StringComparison.OrdinalIgnoreCase) && !NotForcing.Contains(w, StringComparer.Ordinal)) return true;
             var eq = w.IndexOf('=');
             if (eq >= 0 && w[(eq + 1)..].TrimStart('=').StartsWith('+')) return true;
         }
         return false;
     }
 
+    /// <summary>A host as compared here: lower case, GitHub's own names (api., www., ssh.) as github.com.</summary>
+    private static string NormalHost(string host)
+    {
+        var h = host.Trim().TrimEnd('.').ToLowerInvariant();
+        return h is "api.github.com" or "www.github.com" or "ssh.github.com" ? "github.com" : h;
+    }
+
     /// <summary>
-    /// The one owner/repo a line names ("repos/&lt;owner&gt;/&lt;repo&gt;" in a path or URL), lower case; null when it names none,
-    /// two different ones, or a placeholder ({owner}).
+    /// The host a line sends to: the host of every full URL in it and of --hostname (separate or attached with '=', any letter case)
+    /// must be one and the same; github.com when it names none. Null when they differ or one cannot be read.
     /// </summary>
-    public static string? OwnerRepo(IReadOnlyList<string> args)
+    public static string? HostOfLine(IReadOnlyList<string> args)
+    {
+        var words = Words(args);
+        string? found = null;
+        bool Add(string host)
+        {
+            if (host.Length == 0) return false;
+            var h = NormalHost(host);
+            if (found is not null && found != h) return false;
+            found = h;
+            return true;
+        }
+        for (var i = 0; i < words.Count; i++)
+        {
+            var w = words[i];
+            if (w.StartsWith("--hostname", StringComparison.OrdinalIgnoreCase))
+            {
+                if (w.Length == "--hostname".Length)
+                {
+                    if (i + 1 >= words.Count || !Add(words[++i])) return null;
+                }
+                else if (w["--hostname".Length] != '=' || !Add(w[("--hostname".Length + 1)..])) return null;
+                continue;
+            }
+            for (var at = w.IndexOf("://", StringComparison.Ordinal); at >= 0; at = w.IndexOf("://", at + 3, StringComparison.Ordinal))
+            {
+                var start = at;
+                while (start > 0 && (char.IsAsciiLetterOrDigit(w[start - 1]) || w[start - 1] is '+' or '.' or '-')) start--;
+                if (start == at || !Uri.TryCreate(w[start..], UriKind.Absolute, out var uri) || uri.IsFile || uri.Host.Length == 0) return null;
+                if (!Add(uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}")) return null;
+            }
+        }
+        return found ?? "github.com";
+    }
+
+    /// <summary>
+    /// The one repository a line names: its host (<see cref="HostOfLine"/>) and "repos/&lt;owner&gt;/&lt;repo&gt;" in a path or URL,
+    /// as "host/owner/repo", lower case; null when it names none, two different ones, a placeholder ({owner}), or no one host.
+    /// </summary>
+    public static string? Repo(IReadOnlyList<string> args)
     {
         string? found = null;
         foreach (var w in Words(args))
@@ -76,24 +121,24 @@ public static partial class CommitRules
                 if (found is not null && found != name) return null;
                 found = name;
             }
-        return found;
+        return found is null || HostOfLine(args) is not { } host ? null : $"{host}/{found}";
     }
 
     /// <summary>
-    /// The owner/repo of a remote address (its last two path segments, ".git" dropped), lower case: https://github.com/o/r.git,
-    /// git@github.com:o/r.git, ssh://git@host/o/r. Null for a local path, a file:// address or nothing.
+    /// The repository of a remote address as "host/owner/repo" (its host, then its last two path segments, ".git" dropped), lower
+    /// case: https://github.com/o/r.git, git@github.com:o/r.git, ssh://git@host/o/r. Null for a local path, a file:// address or nothing.
     /// </summary>
-    public static string? OwnerRepoOfOrigin(string? origin)
+    public static string? RepoOfOrigin(string? origin)
     {
         var a = origin?.Trim();
-        if (string.IsNullOrEmpty(a) || Teams.RepoHost.HostOf(a) is null) return null;
+        if (string.IsNullOrEmpty(a) || Teams.RepoHost.HostOf(a) is not { } host) return null;
         string path;
         if (a.Contains("://", StringComparison.Ordinal)) path = Uri.TryCreate(a, UriKind.Absolute, out var uri) ? uri.AbsolutePath : "";
         else path = a[(a.IndexOf(':') + 1)..];
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return null;
         var repo = parts[^1].EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? parts[^1][..^4] : parts[^1];
-        return repo.Length == 0 ? null : $"{parts[^2]}/{repo}".ToLowerInvariant();
+        return repo.Length == 0 ? null : $"{NormalHost(host)}/{parts[^2]}/{repo}".ToLowerInvariant();
     }
 
     /// <summary>
@@ -117,18 +162,19 @@ public static partial class CommitRules
             if (hit is not null) return null; // a second sha: which one changes is not known
             hit = here;
         }
-        if (hit is not { } h || OwnerRepo(words) is not { } ownerRepo) return null;
+        if (hit is not { } h || Repo(words) is not { } repo) return null;
         var shaped = words.ToList();
         shaped[h.Index] = h.Prefix + Token;
         var shape = string.Join(' ', shaped);
         if (CliRules.Problem(shape, Decisions.Allow) is not null) return null;
-        return new ShapeOf(shape, h.Index, h.Prefix, h.Value, ownerRepo);
+        return new ShapeOf(shape, h.Index, h.Prefix, h.Value, repo);
     }
 
     /// <summary>
     /// Whether a shape matches a call: the same number of words, every word but the commit word identical (ordinal), the commit word
-    /// its text around the token with a non-empty value in its place, the line a passthrough that does not force and names one
-    /// owner/repo. Returns the value (not yet checked to be a commit) and the owner/repo, or null.
+    /// its text around the token with a non-empty value in its place that does not start with '@' (gh reads -F x=@path from a file)
+    /// and holds no '&lt;' or '&gt;', the line a passthrough that does not force and names one repository. Returns the value (not yet
+    /// checked to be a commit) and the repository, or null.
     /// </summary>
     public static CommitMatch? Match(string pattern, IReadOnlyList<string> args)
     {
@@ -151,7 +197,8 @@ public static partial class CommitRules
         var word = words[at];
         if (word.Length <= prefix.Length + suffix.Length || !word.StartsWith(prefix, StringComparison.Ordinal) || !word.EndsWith(suffix, StringComparison.Ordinal)) return null;
         var value = word[prefix.Length..^suffix.Length];
-        if (!IsPassthroughLine(words) || Forces(words) || OwnerRepo(words) is not { } ownerRepo) return null;
-        return new CommitMatch(value, ownerRepo);
+        if (value.StartsWith('@') || value.Contains('<') || value.Contains('>')) return null;
+        if (!IsPassthroughLine(words) || Forces(words) || Repo(words) is not { } repo) return null;
+        return new CommitMatch(value, repo);
     }
 }

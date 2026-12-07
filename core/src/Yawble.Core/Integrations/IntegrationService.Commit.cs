@@ -7,17 +7,17 @@ namespace Yawble.Core.Integrations;
 /// "Always allow, any commit" (<see cref="CommitRules"/>): the shape an ask offers, and the allow rules with a commit word that
 /// let a later call of the same line run with another commit of the team's repository. The commit word is checked as a host
 /// task's commit parameter is (<see cref="TaskParams.ResolveCommitAsync"/>), in the person's checkout of the team repository
-/// whose origin is the owner/repo the line names; any failure asks as before, never allows.
+/// whose origin is the repository (host and owner/repo) the line names; any failure asks as before, never allows.
 /// </summary>
 public sealed partial class IntegrationService
 {
-    /// <summary>The person's checkout of the team's repository (main or extra) whose origin is this owner/repo, or null.</summary>
-    private async Task<string?> TeamRepoPathOfAsync(long teamId, string ownerRepo, CancellationToken ct)
+    /// <summary>The person's checkout of the team's repository (main or extra) whose origin is this repository ("host/owner/repo"), or null.</summary>
+    private async Task<string?> TeamRepoPathOfAsync(long teamId, string repo, CancellationToken ct)
     {
         if (bus.Repos is not { } repos) return null;
         var paths = repos.ExtrasOf(teamId).Select(e => e.Path).Prepend(repos.RepoOf(teamId)?.Path);
         foreach (var path in paths)
-            if (path is not null && CommitRules.OwnerRepoOfOrigin(await repos.OriginOfAsync(path, ct)) == ownerRepo) return path;
+            if (path is not null && CommitRules.RepoOfOrigin(await repos.OriginOfAsync(path, ct)) == repo) return path;
         return null;
     }
 
@@ -36,7 +36,7 @@ public sealed partial class IntegrationService
         if (CliRules.Decide(a.Args, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" }) return null;
         try
         {
-            return TeamRepoPathOfAsync(a.TeamId, shape.OwnerRepo, CancellationToken.None).GetAwaiter().GetResult() is null ? null : shape.Shape;
+            return TeamRepoPathOfAsync(a.TeamId, shape.Repo, CancellationToken.None).GetAwaiter().GetResult() is null ? null : shape.Shape;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return null; }
     }
@@ -54,7 +54,7 @@ public sealed partial class IntegrationService
                 if (CommitRules.Match(rule.Pattern, list) is not { } m) continue;
                 try
                 {
-                    if (await TeamRepoPathOfAsync(run.Member.TeamId, m.OwnerRepo, ct) is not { } path) continue;
+                    if (await TeamRepoPathOfAsync(run.Member.TeamId, m.Repo, ct) is not { } path) continue;
                     if (await TaskParams.ResolveCommitAsync(new RepoGit(repos.Git, path), m.Value, run.Member.Team, ct) is { } sha) return (rule, sha);
                 }
                 catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }

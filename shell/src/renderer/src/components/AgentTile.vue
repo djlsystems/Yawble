@@ -5,7 +5,7 @@ import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
-import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
+import type { AgentTestSession, AgentVersionStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import { vChange } from '../remoteAccess';
 
 // One agent on Settings > Agents: a built-in CLI (as detected on this computer) or one of the person's own agents
@@ -38,8 +38,16 @@ const props = withDefaults(defineProps<{
   signInMode?: string | null;
   /** The computer's operating system (win32, linux, darwin) for a CLI's own install steps; none (a cloud viewer): all of them. */
   platform?: string | null;
-}>(), { mayTerminal: true, mayInstall: true, mayChange: true });
-const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [] }>();
+  /** Yawble Agent: where its model calls go (credentials.status yawbleAgent); null while loading or from an older core. */
+  modelKey?: YawbleAgentCredentials | null;
+  /** credentials.status is still being read: the endpoint line shows a faint "…". */
+  modelKeyLoading?: boolean;
+  /** The endpoint and key may be set or removed here (a cloud viewer: under "Credentials, connections and sign-ins"). Default: yes. */
+  mayCredentials?: boolean;
+  /** Remove was clicked and the core is removing the endpoint and key. */
+  removingKey?: boolean;
+}>(), { mayTerminal: true, mayInstall: true, mayChange: true, mayCredentials: true });
+const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: []; setKey: []; removeKey: [] }>();
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
@@ -51,10 +59,12 @@ const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
 const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
 const variant = computed(() => cliVariantLabel(props.detected?.variant));
-// A CLI the app neither installs nor updates (Yawble Agent): its own install command per system, how to sign in, how to update.
+// A CLI the app neither installs nor updates (Yawble Agent): its own install command per system, how to update, and the
+// model endpoint and key its runs use.
 const guide = computed(() => cliGuides[props.cliId] ?? null);
 const steps = computed(() => installSteps(props.cliId, props.platform));
-const signedIn = computed(() => props.detected?.signIn?.status === 'signed-in');
+const keyStatus = computed(() => props.modelKey ?? null);
+const keyOk = computed(() => props.mayCredentials);
 </script>
 
 <template>
@@ -108,9 +118,18 @@ const signedIn = computed(() => props.detected?.signIn?.status === 'signed-in');
         </ul>
       </div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
-      <div v-if="detected && guide && !custom && !signedIn" class="muted" data-test="cli-guide-signin">
-        Sign in to Yawble Cloud: run <code class="mono">{{ guide.signIn }}</code> in your own terminal.
-        <InfoTip :text="agentsTips.yawbleAgentSignIn" label="Sign in to Yawble Cloud" test="tip-agents-yawble-signin" />
+      <!-- Where Yawble Agent's model calls go (credentials.status): the endpoint's host only, never the key. -->
+      <div v-if="guide && !custom" class="key-row" data-test="yawble-model">
+        <span v-if="!keyStatus && modelKeyLoading" class="muted faint" data-test="yawble-model-status" data-state="loading">Model endpoint: …</span>
+        <span v-else-if="!keyStatus" class="muted" data-test="yawble-model-status" data-state="unknown">Model endpoint</span>
+        <span v-else-if="keyStatus.configured" class="muted" data-test="yawble-model-status" data-state="configured">
+          Model endpoint: <span class="mono" data-test="yawble-model-host">{{ keyStatus.endpointHost }}</span> · key saved
+        </span>
+        <span v-else class="warn" data-test="yawble-model-status" data-state="not-configured">Model endpoint: not configured</span>
+        <InfoTip :text="agentsTips.yawbleAgentModel" label="Model endpoint" test="tip-agents-yawble-model" />
+        <button class="small-btn" data-test="yawble-model-set" v-change :disabled="!keyOk || removingKey" @click="emit('setKey')">{{ keyStatus?.configured ? 'Change endpoint and key' : 'Set endpoint and key' }}</button>
+        <button v-if="keyStatus?.configured || keyStatus?.key.connected" class="small-btn danger" data-test="yawble-model-remove" v-change :disabled="!keyOk || removingKey" :aria-busy="removingKey"
+          @click="emit('removeKey')"><BusyLabel :busy="!!removingKey" text="Removing…">Remove</BusyLabel></button>
       </div>
       <div v-if="guide && !custom && found" class="muted" data-test="cli-guide-update">{{ guide.update }}</div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
@@ -141,6 +160,7 @@ h3 { margin: 0; font-size: 14px; }
 .body { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
 .problems { margin: 2px 0 0; padding-left: 18px; }
 .steps { margin: 2px 0 0; padding-left: 18px; }
+.key-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .small { font-size: 12px; }
 .faint { opacity: 0.6; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
