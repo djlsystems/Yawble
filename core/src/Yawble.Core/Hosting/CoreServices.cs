@@ -384,7 +384,7 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>
     /// The Concierge: the person's chats with an agent that knows every team; a turn is one headless run of the chosen CLI.
     /// Default agent: the saved one (Settings > Concierge) when it still resolves, else the first CLI that is installed and
-    /// signed in here (Claude, Codex, Grok, Copilot, Antigravity).
+    /// signed in here (Claude, Codex, Grok, Copilot, Antigravity, Yawble Agent).
     /// </summary>
     private void MakeConcierge()
     {
@@ -405,7 +405,7 @@ public sealed class CoreServices : IAsyncDisposable
             async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity" })
+                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity", "yawble-agent" })
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },
@@ -682,7 +682,8 @@ public sealed class CoreServices : IAsyncDisposable
         // every team's and member's folders.
         Uploads = new Yawble.Core.Uploads.UploadStore(Path.Combine(_dataDir, "uploads"));
         Dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => _host.AppliedMigrations, Runs, Guardrail, Window, _host.HostChecks,
-            scheduler: Bus.SchedulerSnapshotAsync, stopQueued: Bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(Clis, Launch.GrokSignIn), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
+            scheduler: Bus.SchedulerSnapshotAsync, stopQueued: Bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(Clis, Launch.GrokSignIn,
+                yawbleAgent: Launch.YawbleAgentModel ?? new Yawble.Core.Credentials.YawbleAgentModel(Credentials)), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
             audit: new Yawble.Core.Provenance.AuditLog(_database), integrations: Integrations,
             doctor: _doctorRpc, backups: _backupRpc, agentProfiles: _agentProfileRpc, agentInfo: _agentInfoRpc, companion: _companionRpc,
             code: new Yawble.Core.Code.CodeBrowserRpc(CodeBrowser), git: new Yawble.Core.Teams.GitRpc(Git), logs: new Yawble.Core.Logs.LogRpc(Logs, _logTail),

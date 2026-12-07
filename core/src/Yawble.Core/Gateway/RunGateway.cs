@@ -22,6 +22,8 @@ public sealed record BusReply(int Status, string? Json);
 ///   grok.yawble.internal         → cli-chat-proxy.grok.com, run token swapped for the host Grok home's session token;
 ///                               only Grok models are listed and allowed there (RunGateway.GrokOnly.cs);
 ///   xai.yawble.internal          → api.x.ai, run token swapped for the xAI API key;
+///   yawble-agent.yawble.internal → the ONE upstream Yawble Agent's model source names (the person's own endpoint), its
+///                               run token (api-key) swapped for that source's credential there and nowhere else;
 ///   CONNECT host:443          → only with the run token in Proxy-Authorization (407 otherwise; see RunGatewaySpec.ConnectNeedsToken),
 ///                               and only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
 /// Model requests are checked against a per-vhost path allowlist, forwarded over TLS with every non-hop header
@@ -249,7 +251,10 @@ public sealed partial class RunGateway : IAsyncDisposable
             return keepAlive;
         }
 
-        if (!_spec.ModelVhosts.Contains(vhost) || !_host.Options.Upstreams.TryGetValue(vhost, out var upstream))
+        // yawble-agent.yawble.internal: its upstream is the one its model source names, read below with the credential.
+        Uri? upstream = null;
+        var agentModel = IsAgentModel(vhost);
+        if (!_spec.ModelVhosts.Contains(vhost) || !agentModel && !_host.Options.Upstreams.TryGetValue(vhost, out upstream))
         {
             Write(GatewayEventKinds.HostDenied, true, vhost, head.Method, Redact(head.Target), 403, "host not served by this run's gateway");
             // Plain http is never forwarded; a host name off the allowlist is still reported (allowed, it is reachable over https).
@@ -300,11 +305,33 @@ public sealed partial class RunGateway : IAsyncDisposable
             return keepAlive;
         }
 
-        return await ForwardAsync(s, head, vhost, upstream, pathAndQuery, body, credential, keepAlive, ct);
+        // The agent model's upstream comes with its credential: the one base URL its source names, https only. The request
+        // path is put under that base URL's path; the host is never taken from the request.
+        Uri? target = null;
+        if (agentModel)
+        {
+            if (credential.Upstream is not { } baseUrl || !string.Equals(baseUrl.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+            {
+                const string notHttps = "the Yawble Agent endpoint must be https://: enter it again in Settings → Model credentials";
+                Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, 401, notHttps);
+                await HttpWire.RespondJsonAsync(s, 401, "Unauthorized", Error(notHttps), keepAlive, ct);
+                return keepAlive;
+            }
+            upstream = baseUrl;
+            target = credential.Target!(pathAndQuery);
+        }
+
+        return await ForwardAsync(s, head, vhost, upstream!, pathAndQuery, body, credential, keepAlive, ct, target);
     }
 
+    /// <summary>yawble-agent.yawble.internal: Yawble Agent's model calls, to the upstream its model source names.</summary>
+    private static bool IsAgentModel(string vhost) => vhost.Equals(Vhosts.YawbleAgent, StringComparison.OrdinalIgnoreCase);
+
     /// <param name="Extra">More headers the gateway sets (and does not take from the CLI), e.g. Codex's account.</param>
-    private sealed record Credential(string? Header, string? Value, string? Problem, string Kind, IReadOnlyDictionary<string, string>? Extra = null);
+    /// <param name="Upstream">The upstream base URL that comes with this credential (Yawble Agent's model source); null for the fixed vendor hosts.</param>
+    /// <param name="Target">Maps the request's path and query to the upstream URL (with <paramref name="Upstream"/>).</param>
+    private sealed record Credential(string? Header, string? Value, string? Problem, string Kind, IReadOnlyDictionary<string, string>? Extra = null,
+        Uri? Upstream = null, Func<string, Uri>? Target = null);
 
     /// <summary>Host sign-in: the CLI's own Authorization / x-api-key go upstream as the CLI sent them.</summary>
     private static readonly Credential PassThrough = new(null, null, null, "the CLI's own host sign-in, passed through");
@@ -312,6 +339,14 @@ public sealed partial class RunGateway : IAsyncDisposable
     private async Task<Credential> CredentialForAsync(string vhost)
     {
         var credentials = _host.Credentials;
+        if (IsAgentModel(vhost))
+        {
+            // The model source in use, read now: the person's own endpoint and key (the Yawble Cloud proxy refuses until it exists).
+            var resolved = credentials.YawbleAgentModel();
+            return resolved.Upstream is { } up
+                ? new(up.Header, up.Value, null, up.Kind, Upstream: up.BaseUrl, Target: up.Target)
+                : new(null, null, resolved.Problem ?? Credentials.YawbleAgentModel.NotConfigured, "none");
+        }
         if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
             // The person's own Claude sign-in on this computer, read now (and renewed through the host's claude when it
@@ -371,13 +406,13 @@ public sealed partial class RunGateway : IAsyncDisposable
 
     private static readonly HashSet<string> NotForwarded = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Host", "Authorization", "x-api-key", "Content-Length", "Expect",
+        "Host", "Authorization", "x-api-key", "api-key", "Content-Length", "Expect",
     };
 
     private async Task<bool> ForwardAsync(Stream s, WireRequest head, string vhost, Uri upstream, string pathAndQuery, byte[] body,
-        Credential credential, bool keepAlive, CancellationToken ct)
+        Credential credential, bool keepAlive, CancellationToken ct, Uri? target = null)
     {
-        using var request = new HttpRequestMessage(new HttpMethod(head.Method), new Uri(upstream, pathAndQuery));
+        using var request = new HttpRequestMessage(new HttpMethod(head.Method), target ?? new Uri(upstream, pathAndQuery));
         if (body.Length > 0 || head.Method is "POST" or "PUT" or "PATCH") request.Content = new ByteArrayContent(body);
         // The Grok model list is read and filtered here: it is asked for only in encodings the gateway can decode.
         var grokList = IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]);
@@ -546,7 +581,11 @@ public sealed partial class RunGateway : IAsyncDisposable
         // The session refused, read before a renewal below can replace it.
         var refused = IsGrok(vhost) ? _host.Credentials.StoredGrokSession() : null;
         string reason;
-        if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
+        if (IsAgentModel(vhost))
+        {
+            reason = "the Yawble Agent endpoint refused your key (expired, revoked or for another endpoint): enter it again in Settings → Model credentials";
+        }
+        else if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
             // The host token was refused although it had not expired: have the host's claude renew it for the next request.
             _ = _host.Credentials.RenewClaudeHostAsync();
@@ -1002,10 +1041,11 @@ public sealed partial class RunGateway : IAsyncDisposable
     }
 
     private static bool IsCredentialHeader(string name) =>
-        name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase);
+        name.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || name.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("api-key", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The run token as the CLI presents it: Authorization: Bearer, or x-api-key.</summary>
-    private static string? Presented(WireRequest head) => Unshaped(Bearer(head) ?? head.Header("x-api-key"));
+    /// <summary>The run token as the CLI presents it: Authorization: Bearer, x-api-key, or api-key (yawble-agent's header).</summary>
+    private static string? Presented(WireRequest head) => Unshaped(Bearer(head) ?? head.Header("x-api-key") ?? head.Header("api-key"));
 
     /// <summary>Copilot presents the run token GitHub-shaped (gho_&lt;run token&gt;); the token itself is what is checked.</summary>
     private static string? Unshaped(string? token) =>

@@ -190,6 +190,9 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
+  // Each answers with the status after the change; a key goes in once and never comes back.
+  'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
+  'credentials.remove': m<{ which: 'yawbleAgentKey' }, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),

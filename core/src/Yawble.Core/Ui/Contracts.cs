@@ -30,7 +30,20 @@ public sealed record GrokCredentials(string Mode, GrokLoginStatus Login, SecretS
 /// "fake" for the unit tests' stand-in, which the screen labels. <c>Storage</c>: "keychain" (Credential Manager, Keychain, Secret Service) or "file" (the
 /// owner-only 0600 fallback) with its one-time warning.
 /// </summary>
-public sealed record CredentialStatus(string Implementation, string Storage, string? StorageWarning, ClaudeCredentials Claude, GrokCredentials Grok);
+public sealed record CredentialStatus(string Implementation, string Storage, string? StorageWarning, ClaudeCredentials Claude, GrokCredentials Grok)
+{
+    /// <summary>Yawble Agent's model source (null from an implementation that has none).</summary>
+    public YawbleAgentCredentials? YawbleAgent { get; init; }
+}
+
+/// <summary>
+/// Yawble Agent: where its runs' model calls go. <c>Mode</c> is "ownKey" (the person's own endpoint and key; the only one that
+/// runs today) or, later, "yawbleCloud" (the Yawble Cloud model proxy). <c>Configured</c>: the own endpoint and key are both
+/// stored and usable. <c>EndpointHost</c>: the endpoint's host only (never its path, never the key). <c>Key</c>: presence only.
+/// <c>CloudAvailable</c>: whether "yawbleCloud" can be chosen (false until the proxy exists; choosing it is refused with
+/// "Yawble Cloud model proxy not available yet").
+/// </summary>
+public sealed record YawbleAgentCredentials(string Mode, bool Configured, string? EndpointHost, SecretStatus Key, bool CloudAvailable);
 
 /// <summary>The credential service as the screens use it (Credentials/ implements it).</summary>
 public interface IModelCredentials
@@ -44,10 +57,17 @@ public interface IModelCredentials
 
     void SetXaiApiKey(string key);
 
-    /// <summary>claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin.</summary>
+    /// <summary>
+    /// Yawble Agent's own endpoint and key: <paramref name="baseUrl"/> https (its OpenAI-compatible or Azure AI Foundry base
+    /// URL, e.g. https://&lt;resource&gt;.services.ai.azure.com/openai/v1), <paramref name="key"/> its API key. Both stored;
+    /// the key is never returned.
+    /// </summary>
+    void SetYawbleAgentKey(string baseUrl, string key);
+
+    /// <summary>claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleAgentKey.</summary>
     void Remove(string which);
 
-    /// <summary>Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey.</summary>
+    /// <summary>Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey; yawble-agent → ownKey (yawbleCloud is refused for now).</summary>
     void SetMode(string cli, string mode);
 
     /// <summary>The host pane running `grok login` against the host Grok home ended with this exit code.</summary>

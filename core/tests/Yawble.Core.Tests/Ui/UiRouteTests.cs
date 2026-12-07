@@ -41,6 +41,7 @@ public class UiRouteTests
         credentials.setClaudeSetupToken: change
         credentials.setMode: change
         credentials.setXaiApiKey: change
+        credentials.setYawbleAgentKey: change
         credentials.status: read
         deliverableExtend: change
         deliverables.get: read

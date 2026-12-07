@@ -144,3 +144,71 @@ public sealed class AntigravityDetector : AgentCliDetector
     public override string InstallHelp(TargetOs os) =>
         "Install Google's Antigravity CLI (agy) yourself from https://antigravity.google, then sign in once in your own terminal by running 'agy'.";
 }
+
+/// <summary>
+/// Yawble's own agent CLI (yawble-agent), a single static binary. Layouts, from its installers (install.ps1 / install.sh):
+/// Windows %LOCALAPPDATA%\Programs\yawble-agent\yawble-agent.exe, macOS/Linux ~/.local/bin/yawble-agent. Config, sessions
+/// and its own sign-in: ~/.yawble-agent ($YAWBLE_AGENT_HOME), blocked. "--version" prints "yawble-agent &lt;version&gt;"
+/// (yyyy.mm.dd.N, or a "+dev.&lt;sha&gt;" build); its update check is off for the probe (YAWBLE_AGENT_NO_UPDATE=1).
+/// </summary>
+public sealed partial class YawbleAgentDetector : AgentCliDetector
+{
+    public override string CliId => AgentClis.YawbleAgent;
+
+    protected override string Command => "yawble-agent";
+
+    /// <summary>The variable that turns yawble-agent's update check off everywhere.</summary>
+    public const string NoUpdateVariable = "YAWBLE_AGENT_NO_UPDATE";
+
+    /// <summary>The variable that moves yawble-agent's data folder (default ~/.yawble-agent).</summary>
+    public const string HomeVariable = "YAWBLE_AGENT_HOME";
+
+    protected override IReadOnlyDictionary<string, string> VersionEnvironment { get; } = new Dictionary<string, string>
+    {
+        [NoUpdateVariable] = "1",
+    };
+
+    protected override IEnumerable<string?> KnownLaunchers(DetectionHost h)
+    {
+        if (h.Os == TargetOs.Windows)
+        {
+            yield return h.FromVar("LOCALAPPDATA", "Programs", "yawble-agent", "yawble-agent.exe");
+            yield break;
+        }
+        yield return h.Combine(h.Home, ".local", "bin", "yawble-agent");
+        yield return "/usr/local/bin/yawble-agent";
+    }
+
+    public override IReadOnlyList<string> ConfigFolders(DetectionHost h)
+    {
+        var list = new List<string> { h.Combine(h.Home, ".yawble-agent") };
+        if (h.FromVar(HomeVariable) is { } custom && !list.Any(c => h.Paths.Same(c, custom))) list.Add(custom);
+        return list;
+    }
+
+    protected override InstallLayout? NativeLayout(DetectionHost h, ResolvedProgram p) =>
+        h.Parent(p.Executable) is { } dir ? new InstallLayout("native", [dir]) : null;
+
+    /// <summary>
+    /// The line of a --version output that is yawble-agent's own version line, trimmed: "yawble-agent", then the version
+    /// and nothing after it. A leading byte order mark is dropped; blank lines, WARNING:/[INFO] lines and notices
+    /// ("yawble-agent 2026.12.09.1 is available", "Update available: ...") are skipped. Null when there is none.
+    /// </summary>
+    public static string? VersionLine(string? output) =>
+        (output ?? "").Split('\n').Select(l => l.Trim().TrimStart('\uFEFF').Trim()).FirstOrDefault(l => OwnVersion().IsMatch(l));
+
+    protected override string VersionSource(string stdout) => VersionLine(stdout) ?? "";
+
+    protected override string? CheckVersionOutput(string stdout) =>
+        VersionLine(stdout) is null ? "Its --version output does not look like Yawble Agent ('yawble-agent <version>')." : null;
+
+    public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
+        ? "Install Yawble Agent yourself from https://cloud.yawble.ai/agent (in PowerShell: irm https://cloud.yawble.ai/agent/install.ps1 | iex), "
+          + "then open a new terminal and run 'yawble-agent' once to set it up. Then reopen this dialog."
+        : "Install Yawble Agent yourself from https://cloud.yawble.ai/agent (curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh), "
+          + "then open a new terminal and run 'yawble-agent' once to set it up. Then reopen this dialog.";
+
+    /// <summary>"yawble-agent", then an optional v and an x.y.z[.n] version with any suffix, and nothing after it.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^yawble-agent\s+v?[0-9]+\.[0-9]+\.[0-9]+\S*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex OwnVersion();
+}
