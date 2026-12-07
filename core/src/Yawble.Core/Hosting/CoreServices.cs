@@ -682,7 +682,8 @@ public sealed class CoreServices : IAsyncDisposable
         // every team's and member's folders.
         Uploads = new Yawble.Core.Uploads.UploadStore(Path.Combine(_dataDir, "uploads"));
         Dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => _host.AppliedMigrations, Runs, Guardrail, Window, _host.HostChecks,
-            scheduler: Bus.SchedulerSnapshotAsync, stopQueued: Bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(Clis, Launch.GrokSignIn), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
+            scheduler: Bus.SchedulerSnapshotAsync, stopQueued: Bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(Clis, Launch.GrokSignIn,
+                yawbleAgent: Launch.YawbleAgentModel ?? new Yawble.Core.Credentials.YawbleAgentModel(Credentials)), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
             audit: new Yawble.Core.Provenance.AuditLog(_database), integrations: Integrations,
             doctor: _doctorRpc, backups: _backupRpc, agentProfiles: _agentProfileRpc, agentInfo: _agentInfoRpc, companion: _companionRpc,
             code: new Yawble.Core.Code.CodeBrowserRpc(CodeBrowser), git: new Yawble.Core.Teams.GitRpc(Git), logs: new Yawble.Core.Logs.LogRpc(Logs, _logTail),

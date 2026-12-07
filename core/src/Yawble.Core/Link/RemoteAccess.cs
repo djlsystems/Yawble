@@ -199,7 +199,7 @@ public static class RemoteAccess
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
-            "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.remove", "credentials.setMode",
+            "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",
             "hostTerminal.start",
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
             "skills.save", "skills.delete", "skills.restore",

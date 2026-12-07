@@ -874,6 +874,8 @@ public sealed class SandboxLauncher(
         var configuredMode = credentials.ModeFor(member.Cli);
         if (configuredMode is null && probe is null && request.Subject is null)
             return Fail($"no model credential is set up for {cliName}: add one in Settings → Model credentials");
+        // A model credential the app holds for this CLI that is missing or cannot be used: refused here, before anything starts.
+        if (probe is null && credentials.NotReady(member.Cli) is { } notReady) return Fail(notReady);
         var mode = ModeFor(member.Cli, kind, configuredMode);
 
         // The member's CLI as installed on this computer at launch (no pinned version, no toolchain).
@@ -1110,6 +1112,10 @@ public sealed class SandboxLauncher(
                     // goes before this run starts; a run that would find it is not started.
                     if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
                         throw new InvalidOperationException(left + ", so this run is not started");
+                    // Yawble Agent: a Yawble Cloud sign-in in its home would move its loop to the cloud and turn the bus off.
+                    // None is ever seeded; one an earlier run left (the agent itself signed in) goes before this run starts.
+                    if (layout.Cli == AgentCli.YawbleAgent && YawbleAgentCloudToken.Remove(layout) is { } cloudToken)
+                        throw new InvalidOperationException(cloudToken + ", so this run is not started");
                     var submitted = compiled.Request;
                     if (probe is not null)
                     {

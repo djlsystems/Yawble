@@ -116,7 +116,8 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
     private readonly HashSet<(long, string)> _forwardWritten = [];
 
     /// <summary>A model vhost: one of the gateway's virtual hosts that forward to a model API (not the bus).</summary>
-    public static bool IsModelVhost(string? vhost) => vhost is not null && Vhosts.ProductionUpstreams.ContainsKey(vhost);
+    public static bool IsModelVhost(string? vhost) => vhost is not null
+        && (Vhosts.ProductionUpstreams.ContainsKey(vhost) || vhost.Equals(Vhosts.YawbleAgent, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Refusals a CLI makes on its own, every run, that say nothing (its telemetry and suggestion calls): the Codex
