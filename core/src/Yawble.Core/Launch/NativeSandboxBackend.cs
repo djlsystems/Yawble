@@ -107,17 +107,21 @@ internal static partial class SandboxStreamingAbi
 /// Linux, the sandbox's kill SIGKILLs bwrap, and bwrap runs with --unshare-pid and --die-with-parent
 /// (microsoft/mxc bubblewrap/common/bwrap_command.rs:427-437 at v1.0.1), so the kernel ends the whole PID namespace:
 /// the kill reaches processes that left the process group, which a process-group kill does not.
-/// A run's compute limits (<see cref="RunLimits"/>) are set up before the spawn and put on what the sandbox started
-/// right after it; a run whose limits cannot be applied is not started.
+/// Each run starts below normal priority (<see cref="IRunPriority"/>, once, on the sandbox's first process right after
+/// the spawn), and on Linux with a systemd user manager its processes are put in a scope of their own
+/// (<see cref="RunScopes"/>); a run whose processes cannot be put in their scope is not started.
 /// </summary>
-public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBackend, IRunLimitedBackend
+public sealed class NativeSandboxBackend(RunScopes? scopes = null, IRunPriority? priority = null) : ISandboxBackend
 {
-    private ComputeLimits? _compute;
-
     public string Name => "yawble-ffi";
 
-    /// <summary>This backend for one run, under that run's limits (none when the backend has no <see cref="RunLimits"/>).</summary>
-    public ISandboxBackend WithLimits(ComputeLimits compute) => limits is null ? this : new NativeSandboxBackend(limits) { _compute = compute };
+    /// <summary>
+    /// The spawn itself: the native sandbox library (the default), or the tests' fake, which starts nothing. Given the
+    /// request, whether it is on a PTY, the PTY's size and the run's scope session (which the process then owns).
+    /// </summary>
+    internal Func<string, bool, PtySize, RunScopeSession, ISandboxProcess> Spawner { get; init; } = NativeSpawn;
+
+    private IRunPriority Priority => priority ?? RunPriority.ForThisHost;
 
     /// <summary>MXC_STATUS_* is never negative: this marks the core's own refusal before the sandbox was called.</summary>
     public const int PreflightStatus = -2;
@@ -137,21 +141,25 @@ public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBac
         if (missing.Count > 0) throw new SandboxStartException(PreflightStatus, MissingGrantsReason + string.Join(", ", missing));
     }
 
-    public ISandboxProcess Spawn(string requestJson) => Start(requestJson, pty: false, (json, h) =>
-    {
-        var error = default(SandboxStreamingAbi.ErrorDetail);
-        var status = SandboxStreamingAbi.SpawnJson(SandboxStreamingAbi.Utf8Z(json), 0, out h, ref error);
-        return (status, h, error);
-    });
+    public ISandboxProcess Spawn(string requestJson) => Start(requestJson, pty: false, PtySize.Default);
 
-    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => Start(requestJson, pty: true, (json, h) =>
-    {
-        var error = default(SandboxStreamingAbi.ErrorDetail);
-        var status = SandboxStreamingAbi.SpawnPtyJson(SandboxStreamingAbi.Utf8Z(json), 0, size.Rows, size.Cols, out h, ref error);
-        return (status, h, error);
-    });
+    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => Start(requestJson, pty: true, size);
 
-    private delegate (int Status, IntPtr Handle, SandboxStreamingAbi.ErrorDetail Error) SpawnCall(string requestJson, IntPtr handle);
+    private static ISandboxProcess NativeSpawn(string requestJson, bool pty, PtySize size, RunScopeSession session)
+    {
+        var (status, handle, error) = SpawnThread.Run(() =>
+        {
+            var error = default(SandboxStreamingAbi.ErrorDetail);
+            IntPtr h;
+            var status = pty
+                ? SandboxStreamingAbi.SpawnPtyJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, size.Rows, size.Cols, out h, ref error)
+                : SandboxStreamingAbi.SpawnJson(SandboxStreamingAbi.Utf8Z(requestJson), 0, out h, ref error);
+            return (status, h, error);
+        });
+        if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
+        SandboxStreamingAbi.ErrorDetailFree(ref error);
+        return new NativeSandboxProcess(handle, pty, session);
+    }
 
     /// <summary>The display variables a member's run never gets: with neither, nothing it starts can open a window on the person's screen.</summary>
     public static IReadOnlyList<string> DisplayVariables { get; } = ["DISPLAY", "WAYLAND_DISPLAY"];
@@ -172,21 +180,19 @@ public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBac
         return request.ToJsonString();
     }
 
-    private ISandboxProcess Start(string requestJson, bool pty, SpawnCall spawn)
+    private ISandboxProcess Start(string requestJson, bool pty, PtySize size)
     {
         Preflight(requestJson);
         requestJson = WithoutDisplay(requestJson);
-        var session = limits is not null && _compute is not null ? limits.Begin(_compute) : RunLimitSession.None;
+        var session = scopes?.Begin() ?? RunScopeSession.None;
         try
         {
-            var submitted = session.ApplyToRequest(requestJson);
-            var (status, handle, error) = SpawnThread.Run(() => spawn(submitted, IntPtr.Zero));
-            if (status != 0 || handle == IntPtr.Zero) throw SandboxStreamingAbi.Refused(status, ref error);
-            SandboxStreamingAbi.ErrorDetailFree(ref error);
-            var process = new NativeSandboxProcess(handle, pty, session);
+            var process = Spawner(requestJson, pty, size, session);
             try
             {
                 session.Attach(process.Id);
+                // Once per spawn, on the run's first process: what it starts from now on inherits it.
+                Priority.Lower(process.Id);
             }
             catch
             {
@@ -194,7 +200,7 @@ public sealed class NativeSandboxBackend(RunLimits? limits = null) : ISandboxBac
                 throw;
             }
             // The headless CLI gets an empty, closed stdin: claude -p and grok -p must never wait on it.
-            if (!pty) process.CloseInput();
+            if (!pty && process is NativeSandboxProcess native) native.CloseInput();
             return process;
         }
         catch
@@ -248,12 +254,12 @@ internal sealed class NativeSandboxProcess : ISandboxProcess, IRunProcessSource
     private readonly object _lock = new();
     private IntPtr _handle;
     private NativeWriteStream? _input;
-    private readonly RunLimitSession _limits;
+    private readonly RunScopeSession _scope;
 
-    public NativeSandboxProcess(IntPtr handle, bool pty, RunLimitSession? limits = null)
+    public NativeSandboxProcess(IntPtr handle, bool pty, RunScopeSession? scope = null)
     {
         _handle = handle;
-        _limits = limits ?? RunLimitSession.None;
+        _scope = scope ?? RunScopeSession.None;
         Id = (int)SandboxStreamingAbi.SandboxId(handle);
         // A PTY hands out its writer and a reader over the master; the reader must be taken first
         // (PtySandbox in streaming.rs keeps them as one "individual" access mode).
@@ -275,11 +281,11 @@ internal sealed class NativeSandboxProcess : ISandboxProcess, IRunProcessSource
 
     /// <summary>
     /// The run's processes from its Linux scope (cgroup.procs), so the run marker lists every process in the scope rather
-    /// than walking bwrap's descendants; null without a scope (macOS, no limits) or when the cgroup cannot be read.
+    /// than walking bwrap's descendants; null without a scope (macOS, Linux without systemd) or when the cgroup cannot be read.
     /// </summary>
-    public IReadOnlyList<int>? RunProcessIds() => ProcessIdsOf(_limits);
+    public IReadOnlyList<int>? RunProcessIds() => ProcessIdsOf(_scope);
 
-    internal static IReadOnlyList<int>? ProcessIdsOf(RunLimitSession limits) => (limits as ScopeSession)?.ProcessIds();
+    internal static IReadOnlyList<int>? ProcessIdsOf(RunScopeSession scope) => (scope as ScopeSession)?.ProcessIds();
 
     internal void CloseInput()
     {
@@ -294,8 +300,7 @@ internal sealed class NativeSandboxProcess : ISandboxProcess, IRunProcessSource
             if (_handle == IntPtr.Zero) throw new ObjectDisposedException(nameof(NativeSandboxProcess));
             var status = SandboxStreamingAbi.TryWait(_handle, out var exit, out var running, out var timedOut);
             if (status != 0) throw new IOException($"mxc_sandbox_try_wait failed (status {status})");
-            // The run's end, with the limit that stopped it when one did (read while the run's scope is still held).
-            return running != 0 ? null : _limits.Finish(new SandboxExit(exit, timedOut != 0));
+            return running != 0 ? null : new SandboxExit(exit, timedOut != 0);
         }
     }
 
@@ -334,7 +339,7 @@ internal sealed class NativeSandboxProcess : ISandboxProcess, IRunProcessSource
         }
         _input?.Dispose();
         // After the tree is gone: the run's scope (and its holder) goes too.
-        _limits.Dispose();
+        _scope.Dispose();
     }
 }
 

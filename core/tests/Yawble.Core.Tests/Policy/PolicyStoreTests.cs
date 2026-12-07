@@ -46,59 +46,101 @@ public sealed class PolicyStoreTests : IDisposable
         Assert.Throws<PolicyException>(() => store.SaveGlobal(PolicyFixtures.Global with { App = new AppPolicy(0, "default") }));
     }
 
-    private static GlobalPolicy WithMemory(int mb) =>
-        PolicyFixtures.Global with { Compute = PolicyFixtures.Global.Compute with { MemoryMb = mb } };
-
-    [Theory]
-    [InlineData(12289)]
-    [InlineData(32768)]
-    [InlineData(int.MaxValue)]
-    public void RefusedMemorySaveLeavesNoStoredRow(int mb)
+    private void Sql(string sql, params (string Name, object Value)[] args)
     {
-        var store = new PolicyStore(cs);
-        Assert.Throws<PolicyException>(() => store.SaveGlobal(WithMemory(mb), machineMemoryMb: 16384));
         using var c = new SqliteConnection(cs);
         c.Open();
-        using var command = c.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM policy_global;";
-        Assert.Equal(0L, command.ExecuteScalar());
-        store.SaveGlobal(WithMemory(12288), machineMemoryMb: 16384);
-        Assert.Equal(12288, store.GetGlobal().Compute.MemoryMb);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value);
+        cmd.ExecuteNonQuery();
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void SavingAGlobalMemoryAboveTheMachineCeilingIsRefused(bool withSample)
+    private string? Scalar(string sql)
     {
-        var store = new PolicyStore(cs);
-        var sample = withSample ? Linux : null;
-        var e = Assert.Throws<PolicyException>(() => store.SaveGlobal(WithMemory(12289), sample, machineMemoryMb: 16384));
-        Assert.Contains(e.Errors, x => x.Contains("global compute.memoryMb: 12289 is above the hard ceiling 12288"));
-        Assert.NotEqual(12289, store.GetGlobal().Compute.MemoryMb);
+        using var c = new SqliteConnection(cs);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar() as string;
+    }
 
-        // The allowed value at the ceiling saves.
-        store.SaveGlobal(WithMemory(12288), sample, machineMemoryMb: 16384);
-        Assert.Equal(12288, store.GetGlobal().Compute.MemoryMb);
+    private const string OldCompute = """{"idleTimeoutSec":900,"wallTimeoutSec":3600,"memoryMb":4096,"cpuPercent":90,"maxProcesses":64,"diskMb":2048}""";
+
+    [Fact]
+    public void AnOldGlobalPolicyWithTheRetiredCaps_Loads_AndTheyAreGoneAfterTheNextSave()
+    {
+        Sql("INSERT INTO policy_global (id, policy_json, updated_at) VALUES (1, $j, '2026-01-01T00:00:00Z');",
+            ("$j", """{"compute":""" + OldCompute + ""","app":{"maxConcurrentAgents":3,"backend":"default","heavyWorkAtOnce":2}}"""));
+        var store = new PolicyStore(cs);
+        var loaded = store.GetGlobal();
+        Assert.Equal(new ComputePolicy(900, 3600, 2048), loaded.Compute);
+        Assert.Equal(new AppPolicy(3, "default", 2), loaded.App);
+
+        store.SaveGlobal(loaded, Linux);
+        var saved = Scalar("SELECT policy_json FROM policy_global WHERE id = 1;")!;
+        foreach (var key in new[] { "memoryMb", "cpuPercent", "maxProcesses" }) Assert.DoesNotContain(key, saved);
+        Assert.Contains("\"diskMb\":2048", saved);
+        Assert.Equal(loaded.ToJson().ToJsonString(), store.GetGlobal().ToJson().ToJsonString());
     }
 
     [Fact]
-    public void SavingAGlobalMemoryWithTheMachineUnknownIsUnchanged()
+    public void AnOldMemberOverrideAndLoosenWithTheRetiredCaps_Load_AndTheyAreGoneAfterTheNextSave()
     {
+        Sql("INSERT INTO member_policy (member_id, override_json, loosen_json, updated_at) VALUES (7, $o, $l, '2026-01-01T00:00:00Z');",
+            ("$o", """{"compute":{"memoryMb":2048,"cpuPercent":50,"maxProcesses":32,"wallTimeoutSec":900}}"""),
+            ("$l", """{"compute":{"memoryMb":16384,"cpuPercent":100,"maxProcesses":4096}}"""));
         var store = new PolicyStore(cs);
-        store.SaveGlobal(WithMemory(32768), Linux);
-        Assert.Equal(32768, store.GetGlobal().Compute.MemoryMb);
+        var member = store.GetMember(7);
+        Assert.Equal(new ComputePatch(WallTimeoutSec: 900), member.Override.Compute);
+        Assert.True(member.Loosen.IsEmpty);
+        var effective = store.Effective(7, Linux);
+        Assert.Empty(effective.Violations);
+        Assert.Equal(900, effective.Policy.Compute.WallTimeoutSec);
+        Assert.Empty(effective.Policy.Loosened);
+
+        store.SaveOverride(7, member.Override, Linux);
+        var saved = Scalar("SELECT override_json FROM member_policy WHERE member_id = 7;")!;
+        Assert.Equal("""{"compute":{"wallTimeoutSec":900}}""", saved);
     }
 
+    [Fact]
+    public void RunMemoryMb_RoundTrips_AndClearsToTheDefault()
+    {
+        var store = new PolicyStore(cs);
+        Assert.Null(store.GetGlobal().App.RunMemoryMb);
+        store.SaveGlobal(PolicyFixtures.Global with { App = PolicyFixtures.Global.App with { RunMemoryMb = 8192 } }, Linux);
+        Assert.Equal(8192, store.GetGlobal().App.RunMemoryMb);
+        Assert.Contains("\"runMemoryMb\":8192", Scalar("SELECT policy_json FROM policy_global WHERE id = 1;")!);
+
+        store.SaveGlobal(PolicyFixtures.Global with { App = PolicyFixtures.Global.App with { RunMemoryMb = null } }, Linux);
+        Assert.Null(store.GetGlobal().App.RunMemoryMb);
+        Assert.DoesNotContain("runMemoryMb", Scalar("SELECT policy_json FROM policy_global WHERE id = 1;")!);
+    }
+
+    [Theory]
+    [InlineData(1023)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    public void RunMemoryMbUnder1Gb_IsRefusedByTheStore_AndNothingIsWritten(int mb)
+    {
+        var store = new PolicyStore(cs);
+        var e = Assert.Throws<PolicyException>(() => store.SaveGlobal(PolicyFixtures.Global with { App = PolicyFixtures.Global.App with { RunMemoryMb = mb } }, Linux));
+        Assert.Contains("global app.runMemoryMb: Memory for agent runs must be at least 1 GB.", e.Errors);
+        Assert.Null(Scalar("SELECT policy_json FROM policy_global WHERE id = 1;"));
+        store.SaveGlobal(PolicyFixtures.Global with { App = PolicyFixtures.Global.App with { RunMemoryMb = 1024 } }, Linux);
+        Assert.Equal(1024, store.GetGlobal().App.RunMemoryMb);
+    }
     [Fact]
     public void SavingAWideningOverrideIsRefused()
     {
         var store = new PolicyStore(cs);
-        store.SaveGlobal(PolicyFixtures.Global with { Compute = PolicyFixtures.Global.Compute with { MemoryMb = 4096 } });
+        store.SaveGlobal(PolicyFixtures.Global);
         var hosts = Assert.Throws<PolicyException>(() => store.SaveOverride(7, PolicyPatch.Parse("""{"network":{"allowHosts":["evil.example.com"]}}""", PatchKind.Override), Linux));
         Assert.Contains(hosts.Errors, e => e.Contains("loosen block"));
-        var memory = Assert.Throws<PolicyException>(() => store.SaveOverride(7, PolicyPatch.Parse("""{"compute":{"memoryMb":8192}}""", PatchKind.Override), Linux));
-        Assert.Contains(memory.Errors, e => e.Contains("memoryMb"));
+        var wall = Assert.Throws<PolicyException>(() => store.SaveOverride(7, PolicyPatch.Parse("""{"compute":{"wallTimeoutSec":99999}}""", PatchKind.Override), Linux));
+        Assert.Contains(wall.Errors, e => e.Contains("wallTimeoutSec"));
         Assert.True(store.GetMember(7).Override.IsEmpty);
 
         store.SaveOverride(7, PolicyFixtures.Override, Linux);

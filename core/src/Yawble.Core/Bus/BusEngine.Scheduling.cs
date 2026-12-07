@@ -40,6 +40,13 @@ public sealed partial class BusEngine
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Under the gate. What the queue waits for at the last admission when a slot was free but the live runs' memory had
+    /// reached the budget; null when it waits for a slot, or for nothing. Re-checked at every admission: when a run or
+    /// session ends and on the pump's poll, so a queued run starts once memory frees.
+    /// </summary>
+    private MemoryWait? _memoryWait;
+
     /// <summary>Slots in use now: every live sandbox, of every team and kind.</summary>
     private int SlotsInUse => _active.Count + _sessions.Count;
 
@@ -80,6 +87,9 @@ public sealed partial class BusEngine
             var waiter = _sessionWaiters.Values.FirstOrDefault(w => w.Ticket == ticket);
             return waiter is null ? null : RunScheduler.PositionOf(_store.Queue(), q => q.Id == waiter.QueueId);
         }, CancellationToken.None);
+
+    internal Task<MemoryWait?> SessionMemoryWaitAsync(SessionTicket ticket) =>
+        WithGate(() => _sessionWaiters.Values.Any(w => w.Ticket == ticket) ? _memoryWait : null, CancellationToken.None);
 
     /// <summary>The person closes the window before the session was admitted: its queue entry is removed.</summary>
     internal Task WithdrawSessionAsync(SessionTicket ticket) =>
@@ -236,6 +246,9 @@ public sealed partial class BusEngine
         Signal();
     }
 
+    /// <summary>The going runs' memory was measured again: admission runs again, so a run waiting for memory may start.</summary>
+    public void MemoryMeasured() => Signal();
+
     // ------------------------------------------------------------------ what the UI shows
 
     /// <summary>
@@ -272,7 +285,7 @@ public sealed partial class BusEngine
                 var m = members.GetValueOrDefault(q.MemberId);
                 return new QueuedEntry(i + 1, queue.Count, m?.Team ?? "", m?.Name ?? "", q.Kind, q.EnqueuedAt,
                     (long)Math.Max(0, (now - Parse(q.EnqueuedAt)).TotalMilliseconds),
-                    SchedulerSnapshot.QueuedLabel(q.Kind, i + 1, queue.Count));
+                    SchedulerSnapshot.QueuedLabel(q.Kind, i + 1, queue.Count, _memoryWait)) { MemoryWait = _memoryWait };
             }).ToArray();
 
             // Per team: how many runs and sessions it had, their summed wait and the longest one.
@@ -299,7 +312,7 @@ public sealed partial class BusEngine
                         w.Count, w.Sum, w.Max);
                 }).ToArray();
 
-            return new SchedulerSnapshot(live.Count, limit, queued.Length, live, queued, teams);
+            return new SchedulerSnapshot(live.Count, limit, queued.Length, live, queued, teams) { MemoryWait = queued.Length > 0 ? _memoryWait : null };
         }, ct);
 
     // Each member's run waits so far (count, sum and longest, in ms) and the newest run they include. Under the gate.

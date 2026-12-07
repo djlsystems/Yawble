@@ -808,6 +808,14 @@ public sealed class GuardrailProgress
         return ticket is null ? null : await ticket.PositionAsync();
     }
 
+    /// <summary>While waiting in the global run queue: what it waits for when it is memory, not a slot; null otherwise.</summary>
+    public async Task<Scheduling.MemoryWait?> MemoryWaitAsync()
+    {
+        Bus.SessionTicket? ticket;
+        lock (_lock) ticket = Phase == "queued" ? _ticket : null;
+        return ticket is null ? null : await ticket.MemoryWaitAsync();
+    }
+
     /// <summary>Takes a queued check out of the global run queue (its slot request ends "withdrawn").</summary>
     internal async Task WithdrawAsync()
     {

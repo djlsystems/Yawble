@@ -7,20 +7,25 @@ namespace Yawble.Core.Launch;
 /// Windows: the core runs the bundled wxc-exec.exe from the same sandbox release with the request
 /// in an owner-only file (<see cref="WxcExec.Arguments"/>: --config, never --config-base64). The wxc-exec route
 /// never reports timedOut, so the supervisor's own wall-clock timer ends the run on Windows. Interactive runs put
-/// wxc-exec on a ConPTY the core owns (<see cref="SpawnWithPty(string, PtySize, ComputeLimits?)"/>). Every run's wxc-exec is
-/// in a kill-on-close job the core owns, and the run's memory, process-count and CPU limits are on that job
-/// (<see cref="WithLimits"/>, <see cref="WindowsRunLimits"/>; docs/run-limits-windows.md).
+/// wxc-exec on a ConPTY the core owns. Every run's wxc-exec is in a kill-on-close job the core owns, which lists the
+/// run's processes (<see cref="WindowsRunJob"/>), and starts below normal priority (<see cref="IRunPriority"/>, set
+/// once while it is still suspended).
 /// A member's run (<paramref name="owner"/>) starts on a hidden desktop of its own from <paramref name="desktops"/>
 /// (<see cref="HiddenDesktops"/>), so no window it or anything it starts opens reaches the person's desktop; with no
 /// <paramref name="desktops"/>, or for a host run, the process keeps the core's desktop.
 /// </summary>
-public sealed class WxcExecBackend(string executable, string requestDir, HiddenDesktops? desktops = null, RunOwner owner = RunOwner.Member)
-    : ISandboxBackend, IRunLimitedBackend
+public sealed class WxcExecBackend(string executable, string requestDir, HiddenDesktops? desktops = null, RunOwner owner = RunOwner.Member,
+    IRunPriority? priority = null) : ISandboxBackend
 {
     public string Name => "wxc-exec";
 
     /// <summary>wxc-exec refuses a request with a structured error line on stderr and exit code 1 or -1 (sandbox 1.1.0).</summary>
     public bool ExecutorReportsOnStderr => true;
+
+    /// <summary>How wxc-exec is started in its job (the real starter; the tests give a fake that runs nothing).</summary>
+    internal IWxcStarter Starter { get; init; } = new WindowsWxcStarter();
+
+    private IRunPriority Priority => priority ?? RunPriority.ForThisHost;
 
     /// <summary>
     /// The request without the denied paths that do not exist on the host. The sandbox (wxc-exec 1.0.1) cannot start a
@@ -39,35 +44,20 @@ public sealed class WxcExecBackend(string executable, string requestDir, HiddenD
         return request.ToJsonString();
     }
 
-    public ISandboxProcess Spawn(string requestJson) => Spawn(requestJson, null);
-
-    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => SpawnWithPty(requestJson, size, null);
-
-    /// <summary>
-    /// This backend with <paramref name="compute"/>'s limits on each run's job: both <see cref="ISandboxBackend.Spawn"/>
-    /// (headless) and <see cref="ISandboxBackend.SpawnWithPty"/> (ConPTY) of the returned backend set them.
-    /// </summary>
-    public ISandboxBackend WithLimits(ComputeLimits compute) => new Limited(this, compute);
-
-    /// <summary>
-    /// A headless run: wxc-exec.exe --config &lt;file&gt; with piped stdout and stderr, in a kill-on-close job that
-    /// carries <paramref name="compute"/>'s limits (<see cref="WindowsRunLimits"/>).
-    /// </summary>
-    public ISandboxProcess Spawn(string requestJson, ComputeLimits? compute)
+    /// <summary>A headless run: wxc-exec.exe --config &lt;file&gt; with piped stdout and stderr, in a kill-on-close job.</summary>
+    public ISandboxProcess Spawn(string requestJson)
     {
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
         var desktop = DesktopForRun();
         var file = WriteRequest(requestJson, desktop);
-        var limits = new WindowsRunLimitsSetter(compute);
+        var job = new JobSetter(Priority);
         try
         {
-            var process = JobPipeProcess.Start(CommandLineFor(file), limits.Set, desktop?.Name);
-            return OnDesktop(new LimitedSandboxProcess(new WxcExecProcess(process, file), limits.Applied!), desktop);
+            return OnDesktop(new JobSandboxProcess(Starter.Piped(CommandLineFor(file), job.Set, desktop?.Name, file), job.Job), desktop);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
-            limits.Applied?.Dispose();
             desktop?.Dispose();
             try { File.Delete(file); } catch (IOException) { }
             throw new SandboxStartException(12, "wxc-exec.exe did not start: " + e.Message);
@@ -75,25 +65,22 @@ public sealed class WxcExecBackend(string executable, string requestDir, HiddenD
     }
 
     /// <summary>
-    /// An interactive run: wxc-exec.exe --config &lt;file&gt; on a ConPTY the core owns, in a kill-on-close job that carries
-    /// <paramref name="compute"/>'s limits. Policy errors on this route come back as terminal text and an exit code (the
-    /// request was validated before).
+    /// An interactive run: wxc-exec.exe --config &lt;file&gt; on a ConPTY the core owns, in a kill-on-close job. Policy
+    /// errors on this route come back as terminal text and an exit code (the request was validated before).
     /// </summary>
-    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size, ComputeLimits? compute)
+    public ISandboxProcess SpawnWithPty(string requestJson, PtySize size)
     {
         if (!OperatingSystem.IsWindows()) throw new SandboxStartException(2, "the wxc-exec backend runs only on Windows");
         if (!File.Exists(executable)) throw new SandboxStartException(4, $"wxc-exec.exe is missing at {executable}");
         var desktop = DesktopForRun();
         var file = WriteRequest(requestJson, desktop);
-        var limits = new WindowsRunLimitsSetter(compute);
+        var job = new JobSetter(Priority);
         try
         {
-            var pty = ConPtyProcess.Start(CommandLineFor(file), size, configureJob: limits.Set, desktop: desktop?.Name);
-            return OnDesktop(new LimitedSandboxProcess(new WxcExecPtyProcess(pty, file), limits.Applied!), desktop);
+            return OnDesktop(new JobSandboxProcess(Starter.Pty(CommandLineFor(file), size, job.Set, desktop?.Name, file), job.Job), desktop);
         }
         catch (System.ComponentModel.Win32Exception e)
         {
-            limits.Applied?.Dispose();
             desktop?.Dispose();
             try { File.Delete(file); } catch (IOException) { }
             throw new SandboxStartException(12, "wxc-exec.exe did not start on a ConPTY: " + e.Message);
@@ -126,27 +113,48 @@ public sealed class WxcExecBackend(string executable, string requestDir, HiddenD
 
     private string CommandLineFor(string requestFile) => CommandLine.Join(TargetOs.Windows, [executable, .. WxcExec.Arguments(requestFile)]);
 
-    /// <summary>The backend the launcher spawns a run through (<see cref="WithLimits"/>): the same wxc-exec, with the limits.</summary>
-    private sealed class Limited(WxcExecBackend backend, ComputeLimits compute) : ISandboxBackend
+    /// <summary>
+    /// While wxc-exec is in its job and still suspended: the job is kept for the run's process list, and wxc-exec is
+    /// lowered below normal priority, once.
+    /// </summary>
+    private sealed class JobSetter(IRunPriority priority)
     {
-        public string Name => backend.Name;
+        public IRunJob Job { get; private set; } = NoJob.Instance;
 
-        public bool ExecutorReportsOnStderr => backend.ExecutorReportsOnStderr;
-
-        public ISandboxProcess Spawn(string requestJson) => backend.Spawn(requestJson, compute);
-
-        public ISandboxProcess SpawnWithPty(string requestJson, PtySize size) => backend.SpawnWithPty(requestJson, size, compute);
+        public void Set(Microsoft.Win32.SafeHandles.SafeFileHandle job, int pid)
+        {
+            if (OperatingSystem.IsWindows()) Job = new WindowsRunJob(job);
+            priority.Lower(pid);
+        }
     }
 
-    /// <summary>Sets the compute block's limits on the run's job while wxc-exec is in it and still suspended.</summary>
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private sealed class WindowsRunLimitsSetter(ComputeLimits? compute)
+    private sealed class NoJob : IRunJob
     {
-        public WindowsRunLimits? Applied { get; private set; }
+        public static NoJob Instance { get; } = new();
 
-        public void Set(Microsoft.Win32.SafeHandles.SafeFileHandle job) => Applied = WindowsRunLimits.Apply(new WindowsComputeLimits(job), compute);
+        public IReadOnlyList<int>? ProcessIds() => null;
     }
 
+    /// <summary>Starts wxc-exec suspended in a new kill-on-close job, calls the setter with the job and its pid, then resumes it.</summary>
+    internal interface IWxcStarter
+    {
+        ISandboxProcess Piped(string commandLine, Action<Microsoft.Win32.SafeHandles.SafeFileHandle, int> onJob, string? desktop, string requestFile);
+
+        ISandboxProcess Pty(string commandLine, PtySize size, Action<Microsoft.Win32.SafeHandles.SafeFileHandle, int> onJob, string? desktop, string requestFile);
+    }
+
+    private sealed class WindowsWxcStarter : IWxcStarter
+    {
+        public ISandboxProcess Piped(string commandLine, Action<Microsoft.Win32.SafeHandles.SafeFileHandle, int> onJob, string? desktop, string requestFile) =>
+            OperatingSystem.IsWindows()
+                ? new WxcExecProcess(JobPipeProcess.Start(commandLine, onJob, desktop), requestFile)
+                : throw new PlatformNotSupportedException();
+
+        public ISandboxProcess Pty(string commandLine, PtySize size, Action<Microsoft.Win32.SafeHandles.SafeFileHandle, int> onJob, string? desktop, string requestFile) =>
+            OperatingSystem.IsWindows()
+                ? new WxcExecPtyProcess(ConPtyProcess.Start(commandLine, size, configureJob: onJob, desktop: desktop), requestFile)
+                : throw new PlatformNotSupportedException();
+    }
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private sealed class WxcExecPtyProcess(ConPtyProcess pty, string requestFile) : ISandboxProcess
     {

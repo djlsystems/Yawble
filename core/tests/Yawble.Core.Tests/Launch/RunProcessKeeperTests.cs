@@ -101,13 +101,13 @@ public class RunProcessKeeperTests : IDisposable
 
     // ------------------------------------------------------------------ a run's end, however it ends
 
-    public enum Ending { Finish, Stop, Timeout, MemoryLimit }
+    public enum Ending { Finish, Stop, Timeout, DiskQuota }
 
     [Theory]
     [InlineData(Ending.Finish)]
     [InlineData(Ending.Stop)]
     [InlineData(Ending.Timeout)]
-    [InlineData(Ending.MemoryLimit)]
+    [InlineData(Ending.DiskQuota)]
     public async Task ARunsGrandchild_IsEndedWithTheRun_HoweverItEnds(Ending ending)
     {
         await using var kit = await LaunchKit.StartAsync(idleSec: 3600, wallSec: ending == Ending.Timeout ? 60 : 3600);
@@ -134,9 +134,9 @@ public class RunProcessKeeperTests : IDisposable
                     os.Gone(child);
                     p.Exit(0);
                     break;
-                case Ending.MemoryLimit:
+                case Ending.DiskQuota:
                     os.Gone(root);
-                    p.ExitWith(new SandboxExit(1, false, new SandboxLimitHit(SandboxLimitKind.Memory, 512)));
+                    p.ExitWith(new SandboxExit(1, false, new SandboxLimitHit(SandboxLimitKind.Disk, 512)));
                     break;
             }
         };
@@ -497,89 +497,38 @@ public class RunProcessKeeperTests : IDisposable
     }
 
     // ------------------------------------------------------------------ limits: defaults and the memory reason
-
-    [Theory]
-    [InlineData(null, 4096)]
-    [InlineData(0L, 4096)]
-    [InlineData(-5L, 4096)]
-    [InlineData(2048L, 1536)]   // half is below the minimum, and the minimum is above the 75% ceiling: the ceiling
-    [InlineData(4096L, 2048)]
-    [InlineData(16384L, 8192)]
-    [InlineData(65536L, 32768)]
-    [InlineData(long.MaxValue, int.MaxValue)]
-    public void TheDefaultMemoryLimit_IsHalfTheMachine_AtLeast2GB_NeverAboveTheCeiling(long? machine, int expected) =>
-        Assert.Equal(expected, RunLimits.DefaultMemoryMb(machine));
+    // ------------------------------------------------------------------ a hard limit (the disk quota) and its reason
 
     [Fact]
-    public void ALimitThePolicySets_IsKept_AndOnlyMissingMemoryAndCpuGetTheDefaults()
-    {
-        var unset = new ComputeLimits(60, 120, null, null, null);
-        Assert.Equal(unset with { MemoryMb = 8192, CpuPercent = RunLimits.DefaultCpuPercent }, RunLimits.WithDefaults(unset, 16384));
-        var set = new ComputeLimits(60, 120, 512, 30, 64, 1000);
-        Assert.Equal(set, RunLimits.WithDefaults(set, 16384));
-    }
-
-    private sealed class FakeJob : IComputeLimits
-    {
-        public Queue<JobLimitMessage> Messages { get; } = new();
-        public ulong? Memory { get; private set; }
-        public uint? Cpu { get; private set; }
-        public void SetLimits(ulong? jobMemoryBytes, uint? activeProcesses) => Memory = jobMemoryBytes;
-        public void SetCpuRateHardCap(uint? cpuRate) => Cpu = cpuRate;
-        public JobLimitMessage? NextMessage() => Messages.TryDequeue(out var m) ? m : null;
-        public IReadOnlyList<int>? ProcessIds() => [11, 12, 13];
-        public void Dispose() { }
-    }
-
-    [Fact]
-    public void AJobAtItsDefaultMemoryLimit_EndsTheRun_WithTheMemoryReason_AndListsTheJobsProcesses()
-    {
-        var job = new FakeJob();
-        var compute = RunLimits.WithDefaults(new ComputeLimits(60, 120, null, null, null), 16384);
-        using var process = new LimitedSandboxProcess(new FakeProcess(RunKind.Headless), WindowsRunLimits.Apply(job, compute));
-        Assert.Equal(8192UL * 1024 * 1024, job.Memory);
-        Assert.Equal((uint)RunLimits.DefaultCpuPercent * 100, job.Cpu);
-        Assert.Equal([11, 12, 13], ((IRunProcessSource)process).RunProcessIds());
-
-        job.Messages.Enqueue(JobLimitMessage.JobMemoryLimit);
-        Assert.Null(process.TryWait()); // the hit kills the tree
-        var exit = process.TryWait();
-        Assert.NotNull(exit);
-        Assert.Equal("stopped: memory limit (8192 MB)", exit!.Value.Limit!.Value.Reason);
-    }
-
-    [Fact]
-    public async Task ARunStoppedAtItsMemoryLimit_SaysSoOnItsCard_AndAtTheEndOfItsOutput()
+    public async Task ARunStoppedAtItsDiskQuota_SaysSoOnItsCard_AndAtTheEndOfItsOutput()
     {
         await using var kit = await LaunchKit.StartAsync(idleSec: 3600, wallSec: 3600);
         var output = new System.Text.StringBuilder();
         kit.Registry.Added += r => r.Output.Data += d => { lock (output) output.Append(System.Text.Encoding.UTF8.GetString(d.Span)); };
         kit.Backend.Script = (req, p) =>
         {
-            p.ExitWith(LaunchKit.IsFor(req.ToJsonString(), "dev1") ? new SandboxExit(1, false, new SandboxLimitHit(SandboxLimitKind.Memory, 512)) : new SandboxExit(0, false));
+            p.ExitWith(LaunchKit.IsFor(req.ToJsonString(), "dev1") ? new SandboxExit(1, false, new SandboxLimitHit(SandboxLimitKind.Disk, 512)) : new SandboxExit(0, false));
             return Task.CompletedTask;
         };
         await kit.Bus.PersonTellAsync("alpha", "dev1", "build it", ct: Ct);
         var outcome = await kit.OutcomeAsync("dev1");
         Assert.Equal(MessageTypes.Failed, outcome.Type);
-        Assert.Contains("stopped: memory limit (512 MB)", outcome.Payload);
-        lock (output) Assert.Contains("[yawble] stopped: memory limit (512 MB)", output.ToString());
+        Assert.Contains("stopped: disk quota (512 MB)", outcome.Payload);
+        lock (output) Assert.Contains("[yawble] stopped: disk quota (512 MB)", output.ToString());
     }
 
-    private sealed class CgroupHost(string? procs) : IRunLimitHost
+    private sealed class CgroupHost(string? procs) : IRunScopeHost
     {
         public List<string> Read { get; } = [];
         public bool OnPath(string name) => true;
-        public RunLimitCommandResult Run(IReadOnlyList<string> argv) => new(0, "", "");
-        public IRunLimitHolder StartHolder(IReadOnlyList<string> argv) => throw new NotSupportedException();
+        public RunScopeCommandResult Run(IReadOnlyList<string> argv) => new(0, "", "");
+        public IRunScopeHolder StartHolder(IReadOnlyList<string> argv) => throw new NotSupportedException();
         public string? ReadFile(string path) { Read.Add(path); return procs; }
         public IReadOnlyList<int> Descendants(int pid) => [];
         public bool Exists(int pid) => false;
-        public int UserProcessCount() => 0;
-        public long? ProcessLimitHard() => null;
     }
 
-    private sealed class NoHolder : IRunLimitHolder
+    private sealed class NoHolder : IRunScopeHolder
     {
         public string? ReadLine(TimeSpan timeout) => null;
         public string Error() => "";
@@ -590,11 +539,11 @@ public class RunProcessKeeperTests : IDisposable
     public void ALinuxScope_ListsItsProcessesFromItsCgroup_OrNullWhenItCannot()
     {
         var host = new CgroupHost("4100\n4101\n\n 4102 \nx\n");
-        var scope = new ScopeSession(host, new ComputeLimits(60, 120, 512, null, null), "yawble-run-1-1.scope", "/user.slice/yawble-run-1-1.scope", new NoHolder());
+        var scope = new ScopeSession(host, "yawble-run-1-1.scope", "/user.slice/yawble-run-1-1.scope", new NoHolder());
         Assert.Equal([4100, 4101, 4102], scope.ProcessIds());
         Assert.Equal("/sys/fs/cgroup/user.slice/yawble-run-1-1.scope/cgroup.procs", Assert.Single(host.Read));
-        Assert.Null(new ScopeSession(new CgroupHost(null), new ComputeLimits(60, 120, 512, null, null), "u", "/u", new NoHolder()).ProcessIds());
-        Assert.Null(new ScopeSession(host, new ComputeLimits(60, 120, 512, null, null), "u", null, new NoHolder()).ProcessIds());
+        Assert.Null(new ScopeSession(new CgroupHost(null), "u", "/u", new NoHolder()).ProcessIds());
+        Assert.Null(new ScopeSession(host, "u", null, new NoHolder()).ProcessIds());
     }
 
     private sealed class StubSystem : IDoctorSystem

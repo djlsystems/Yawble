@@ -300,7 +300,7 @@ public sealed class ConciergeReadTools(
     {
         var sb = new StringBuilder();
         var slots = await bus.RunSlotsAsync(ct);
-        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.");
+        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
         sb.AppendLine(await RunProcessesLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
@@ -316,7 +316,7 @@ public sealed class ConciergeReadTools(
         {
             var cards = await bus.AgentCardsAsync(t.Id, ct);
             var running = cards.Where(c => c.State == "running").Select(c => c.Member.Name).ToList();
-            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength})").ToList();
+            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength}{(c.MemoryWait is { } w ? ", " + w.Text : "")})").ToList();
             var mine = hostRuns.Where(r => r.TeamId == t.Id).ToList();
             sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
                           $"running: {(running.Count == 0 ? mine.Count > 0 ? "no agent (busy: host run)" : "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
