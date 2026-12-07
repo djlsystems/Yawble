@@ -1411,7 +1411,16 @@ export interface CredentialStatus {
   implementation: string; storage: string; storageWarning: string | null;
   claude: { mode: 'subscription' | 'apiKey'; subscription: SecretStatus; apiKey: SecretStatus };
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
+  /** Where Yawble Agent's model calls go; an older core: absent. */
+  yawbleAgent?: YawbleAgentCredentials | null;
 }
+
+/**
+ * Yawble Agent's model source: mode "ownKey" (the person's own endpoint and key, the only one that runs today) or, later,
+ * "yawbleCloud". configured: the endpoint and key are both stored and usable. endpointHost: the endpoint's host only
+ * (never its path, never the key); key: presence only.
+ */
+export interface YawbleAgentCredentials { mode: 'ownKey' | 'yawbleCloud' | (string & {}); configured: boolean; endpointHost: string | null; key: SecretStatus; cloudAvailable: boolean }
 
 export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {

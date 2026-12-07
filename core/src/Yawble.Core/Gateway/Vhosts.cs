@@ -23,6 +23,12 @@ public static class Vhosts
     /// <summary>Codex with its sign-in held by the gateway → https://chatgpt.com (ChatGPT's backend API).</summary>
     public const string Codex = "codex.yawble.internal";
 
+    /// <summary>
+    /// Yawble Agent's model calls → the ONE upstream its model source names (the person's own endpoint today), read per
+    /// request: not in <see cref="ProductionUpstreams"/>, which holds fixed vendor hosts only.
+    /// </summary>
+    public const string YawbleAgent = "yawble-agent.yawble.internal";
+
     public static readonly IReadOnlyDictionary<string, Uri> ProductionUpstreams = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase)
     {
         [Model] = new("https://api.anthropic.com"),
@@ -67,6 +73,12 @@ public static class Vhosts
             {
                 ("GET", "/backend-api/codex/models"), ("POST", "/backend-api/codex/responses"),
                 ("GET", "/backend-api/wham/accounts/check"), ("GET", "/backend-api/wham/settings/user"),
+            },
+            // yawble-agent: the one call it makes to its base URL (OpenAI Chat Completions, streamed). Paths are relative to
+            // the upstream's base URL.
+            [YawbleAgent] = new HashSet<(string, string)>
+            {
+                ("POST", "/chat/completions"),
             },
         };
 
