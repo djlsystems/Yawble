@@ -66,4 +66,41 @@ describe('a run\'s output, for a person to read', () => {
       ['end', 'Run finished', '6 s · 2 turns'],
     ]);
   });
+
+  it('turns Yawble Agent stream-json (Claude Code shape, lower-case tools) into its tools named like the others', () => {
+    // As yawble-agent's internal/headless/stream.go writes it: init, assistant text + tool_use, user tool_result, result.
+    const out = parseTranscript(lines(
+      { type: 'system', subtype: 'init', session_id: 's1', model: 'gpt-5.2', cwd: '/work/repo', tools: ['read', 'shell'], version: '2026.12.01.1' },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 'c1', name: 'read', input: { path: 'go.mod' } }] }, session_id: 's1' },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'module x', is_error: false }] }, session_id: 's1' },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c2', name: 'shell', input: { command: 'go test ./...' } }] }, session_id: 's1' },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c2', content: 'exit 1', is_error: true }] }, session_id: 's1' },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c3', name: 'web_fetch', input: { url: 'https://example.com' } }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c4', name: 'todo', input: { items: [{ text: 'Read', status: 'done' }, { text: 'Fix', status: 'in_progress' }, { text: 'Test', status: 'pending' }] } }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c5', name: 'mcp__yawble_bridge__progress', input: { status: 'testing' } }] } },
+      { type: 'result', subtype: 'error_max_turns', is_error: true, result: 'stopped', num_turns: 3, duration_ms: 4200, usage: { input_tokens: 1 }, model: 'gpt-5.2' },
+    ));
+    expect(out.map((e) => [e.kind, e.title, e.body])).toEqual([
+      ['start', 'Session started', 'model gpt-5.2 · in /work/repo'],
+      ['text', '', 'Reading it.'],
+      ['tool', 'Read', 'go.mod'],
+      ['result', 'Result', 'module x'],
+      ['tool', 'Shell', 'go test ./...'],
+      ['result', 'Error', 'exit 1'],
+      ['tool', 'Web fetch', 'https://example.com'],
+      ['tool', 'Todo', '✓ Read\n▶ Fix\n· Test'],
+      ['tool', 'yawble_bridge: progress', 'testing'],
+      ['end', 'Run ended with an error', '4 s · 3 turns'],
+    ]);
+  });
+
+  it("names every Yawble Agent tool, and leaves other CLIs' names and an inherited property name alone", () => {
+    expect(['shell', 'read', 'write', 'edit', 'glob', 'grep', 'list', 'todo', 'web_fetch', 'web_search'].map(toolName))
+      .toEqual(['Shell', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'List', 'Todo', 'Web fetch', 'Web search']);
+    expect(toolName('Bash')).toBe('Bash');
+    expect(toolName('read_file')).toBe('read_file');
+    expect(toolName('constructor')).toBe('constructor');
+    expect(toolSummary('todo', { items: [] })).toBe('');
+    expect(toolSummary('TodoWrite', { todos: [{ content: 'x' }] })).toBe('{"todos":[{"content":"x"}]}');
+  });
 });
