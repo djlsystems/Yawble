@@ -79,7 +79,7 @@ public sealed class TeamFolderTests : IDisposable
         Assert.DoesNotContain(Sessions, Merged(_betaManager).Policy.Readwrite);
         Assert.Empty(_store.TeamFoldersOfMember(_betaManager));
         // The team-wide read (teams.agents) gives the same answer as the member's own.
-        Assert.Contains(Sessions, _store.Effective(_dev1, Layout(_dev1), null, _store.SharedOf(_alpha)).Policy.Readwrite);
+        Assert.Contains(Sessions, _store.Effective(_dev1, Layout(_dev1), _store.SharedOf(_alpha)).Policy.Readwrite);
 
         var row = Assert.Single(_store.TeamFolders(_alpha));
         Assert.Equal((Sessions, "readwrite", "alice", "app"), (row.Path, row.Access, row.AddedBy, row.AddedVia));
