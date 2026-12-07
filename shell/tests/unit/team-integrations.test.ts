@@ -116,6 +116,51 @@ describe('remember-choice approvals', () => {
     expect(calls.find((c) => c.method === 'integrations.decline')!.params).toEqual({ id: 12, note: undefined, remember: 'never', scope: 'team' });
   });
 
+  it('always allow, any commit shows only with a commit shape and sends always-commit with the chosen scope', async () => {
+    const plain = mountView(ask({ commitShape: null }));
+    await flushPromises();
+    expect(plain.w.find('[data-test=ask-always-commit]').exists()).toBe(false);
+    expect(plain.w.find('[data-test=ask-commit-shape]').exists()).toBe(false);
+    expect(plain.w.find('[data-test=ask-scope]').attributes('title')).toBe('Applies to Always allow, Keep asking and Never');
+
+    const { w, calls } = mountView(ask({ command: 'git checkout 3f2a9c1', commitShape: 'git checkout <commit>' }));
+    await flushPromises();
+    const btn = w.get('[data-test=ask-always-commit]');
+    expect(btn.text()).toBe('Always allow, any commit');
+    expect(btn.attributes('title')).toContain('any commit of the team\'s repository');
+    expect(btn.attributes('title')).toContain('never a forced update');
+    expect(btn.classes()).not.toContain('primary');
+    // Approve once stays the primary button; the new one comes right after Always allow.
+    expect(w.get('[data-test=ask-approve]').classes()).toContain('primary');
+    expect(w.findAll('.ask .row button.primary')).toHaveLength(1);
+    const order = w.findAll('.ask .row button').map((b) => b.attributes('data-test'));
+    expect(order.indexOf('ask-always-commit')).toBe(order.indexOf('ask-always') + 1);
+    expect(w.get('[data-test=ask-commit-shape]').text()).toBe('Any commit remembers as git checkout <commit>');
+    expect(w.get('[data-test=ask-commit-shape] code').text()).toBe('git checkout <commit>');
+    expect(w.get('[data-test=ask-scope]').attributes('title')).toContain('Always allow, any commit');
+    await w.find('[data-test=ask-scope]').setValue('all');
+    await btn.trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'integrations.approve')!.params).toEqual({ id: 12, remember: 'always-commit', scope: 'all' });
+  });
+
+  it('always allow, any commit shows Approving… while it runs and defaults to this team', async () => {
+    let release!: () => void;
+    const { api, calls } = fakeApi({
+      'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [ask({ commitShape: 'git checkout <commit>' })],
+      'integrations.approve': () => new Promise((r) => { release = () => r({ remembered: true }); }), 'integrations.decline': () => ({}),
+    });
+    const w = mount(TeamView, { props: { team, api, pollMs: 100000 }, global: { stubs: { TaskAskCard: true } } });
+    await flushPromises();
+    await w.get('[data-test=ask-always-commit]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=ask-always-commit]').text()).toContain('Approving…');
+    expect(w.get('[data-test=ask-approve]').attributes('disabled')).toBeDefined();
+    expect(calls.find((c) => c.method === 'integrations.approve')!.params).toEqual({ id: 12, remember: 'always-commit', scope: 'team' });
+    release();
+    await flushPromises();
+  });
+
   it('always allow is hidden when the ask cannot be always-allowed', async () => {
     const { w } = mountView(ask({ canAlways: false }));
     await flushPromises();
