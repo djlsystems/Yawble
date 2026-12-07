@@ -36,10 +36,30 @@ public class CommitShapeTests
         var s = CommitRules.Shape(FastForward("0123456789abcdef0123456789abcdef01234567"));
         Assert.NotNull(s);
         Assert.Equal("api -X PATCH repos/djlsystems/DJLWebsites/git/refs/heads/master -f sha=<commit> -F force=false", s.Shape);
-        Assert.Equal("djlsystems/djlwebsites", s.OwnerRepo);
+        Assert.Equal("github.com/djlsystems/djlwebsites", s.Repo);
         // a whole-word sha, and a short one
         Assert.Equal("api repos/o/r/commits/x <commit>", CommitRules.Shape(["api", "repos/o/r/commits/x", "abc1234"])!.Shape);
     }
+
+    [Theory]
+    [InlineData("api --hostname github.com repos/o/r/git/refs/heads/master -f sha=abc1234")]
+    [InlineData("api --HOSTNAME=GitHub.com repos/o/r/git/refs/heads/master -f sha=abc1234")]
+    [InlineData("api https://api.github.com/repos/o/r/git/refs/heads/master -f sha=abc1234")]
+    public void Shape_OnGitHubByNameOrUrl_IsTheOriginsRepository(string line)
+    {
+        var s = CommitRules.Shape(line.Split(' '));
+        Assert.NotNull(s);
+        Assert.Equal(CommitRules.RepoOfOrigin("https://github.com/o/r.git"), s.Repo);
+    }
+
+    [Theory]
+    [InlineData("api https://ghe.example/api/v3/repos/o/r/git/refs/heads/master -f sha=abc1234", "https://ghe.example/o/r.git", true)]
+    [InlineData("api --hostname ghe.example repos/o/r/git/refs/heads/master -f sha=abc1234", "git@ghe.example:o/r.git", true)]
+    [InlineData("api repos/o/r/git/refs/heads/master -f sha=abc1234", "https://ghe.example/o/r.git", false)] // no host is github.com
+    [InlineData("api --hostname evil.example repos/o/r/git/refs/heads/master -f sha=abc1234", "https://github.com/o/r.git", false)]
+    [InlineData("api https://evil.example/repos/o/r/git/refs/heads/master -f sha=abc1234", "https://github.com/o/r.git", false)]
+    public void Shape_HostMustBeTheOrigins(string line, string origin, bool same) =>
+        Assert.Equal(same, CommitRules.Shape(line.Split(' '))!.Repo == CommitRules.RepoOfOrigin(origin));
 
     [Theory]
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 -F force=true")]
@@ -62,25 +82,36 @@ public class CommitShapeTests
     [InlineData("api repos/o/r/compare/x repos/p/q/x -f sha=abc1234")] // two repositories
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master --input body.json -f sha=abc1234")] // a body from a file
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=<commit>")] // already a token
+    [InlineData("api graphql -f query=mutation($oid:GitObjectID!){updateRef(input:{refId:\"R\",oid:$oid,force:true}){clientMutationId}} -f oid=abc1234 -f r=/repos/o/r")] // GraphQL force
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 -F force[]=true")]
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 -F Force=false")] // only force=false exactly
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=abc1234 -F x=force")]
+    [InlineData("api https://evil.example/repos/o/r/git/refs/heads/master https://github.com/x -f sha=abc1234")] // two hosts
+    [InlineData("api --hostname evil.example https://github.com/repos/o/r/git/refs/heads/master -f sha=abc1234")] // two hosts
+    [InlineData("api repos/o/r/git/refs/heads/master -f sha=abc1234 --hostname")] // no host after --hostname
+    [InlineData("api repos/o/r/git/refs/heads/master -f sha=abc1234 --hostnamex")]
     public void Shape_IsNull(string line) => Assert.Null(CommitRules.Shape(line.Split(' ')));
 
     [Fact]
     public void Shape_ForceFalse_IsNotForcing()
     {
         Assert.False(CommitRules.Forces(FastForward("abc1234")));
+        Assert.False(CommitRules.Forces(["api", "-Fforce=false"]));
         Assert.True(CommitRules.Forces(FastForward("abc1234", force: "force=true")));
         Assert.True(CommitRules.Forces(["api", "--input", "-", "{\"force\":true}"]));
+        Assert.True(CommitRules.Forces(["api", "graphql", "-f", "query={updateRef(input:{FORCE:false})}"]));
     }
 
     [Theory]
-    [InlineData("https://github.com/djlsystems/DJLWebsites.git", "djlsystems/djlwebsites")]
-    [InlineData("https://github.com/djlsystems/DJLWebsites", "djlsystems/djlwebsites")]
-    [InlineData("git@github.com:djlsystems/DJLWebsites.git", "djlsystems/djlwebsites")]
-    [InlineData("ssh://git@github.com/djlsystems/DJLWebsites.git", "djlsystems/djlwebsites")]
+    [InlineData("https://github.com/djlsystems/DJLWebsites.git", "github.com/djlsystems/djlwebsites")]
+    [InlineData("https://github.com/djlsystems/DJLWebsites", "github.com/djlsystems/djlwebsites")]
+    [InlineData("git@github.com:djlsystems/DJLWebsites.git", "github.com/djlsystems/djlwebsites")]
+    [InlineData("ssh://git@github.com/djlsystems/DJLWebsites.git", "github.com/djlsystems/djlwebsites")]
+    [InlineData("https://GHE.example/o/r.git", "ghe.example/o/r")]
     [InlineData(@"C:\repos\DJLWebsites", null)]
     [InlineData("file:///C:/repos/o/r", null)]
     [InlineData("", null)]
-    public void OwnerRepoOfOrigin(string origin, string? expected) => Assert.Equal(expected, CommitRules.OwnerRepoOfOrigin(origin));
+    public void RepoOfOrigin(string origin, string? expected) => Assert.Equal(expected, CommitRules.RepoOfOrigin(origin));
 
     [Theory]
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=def5678 -F force=false", "def5678")]
@@ -94,6 +125,10 @@ public class CommitShapeTests
     [InlineData("api -x patch repos/o/r/git/refs/heads/master -f sha=def5678 -F force=false", null)] // another letter case
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha= -F force=false", null)] // no value
     [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f ref=def5678 -F force=false", null)] // another key
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=@path -F force=false", null)] // gh reads a file
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=<commit> -F force=false", null)]
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=a<b -F force=false", null)]
+    [InlineData("api -X PATCH repos/o/r/git/refs/heads/master -f sha=a>b -F force=false", null)]
     public void Match(string line, string? value)
     {
         const string shape = "api -X PATCH repos/o/r/git/refs/heads/master -f sha=<commit> -F force=false";
@@ -169,9 +204,11 @@ public class CommitShapeTests
                      FastForward(known, method: "POST"),
                      FastForward(known, force: "force=true"),
                      [.. FastForward(known), "--verbose"],
+                     FastForward("@" + known), // gh would read the value from a file
+                     FastForward("<" + known + ">"),
                  })
             Assert.StartsWith("asked:", await rig.Gh(args));
-        Assert.Equal(7, rig.Pending.Count);
+        Assert.Equal(9, rig.Pending.Count);
         Assert.DoesNotContain(await rig.Calls(), c => c["commit"] is not null);
     }
 
@@ -189,6 +226,29 @@ public class CommitShapeTests
         Assert.Null((await rig.AsksJson(stored))["commitShape"]);
         var mcp = rig.InsertAsk("mcp:server", FastForward(sha));
         Assert.Null((await rig.AsksJson(mcp))["commitShape"]);
+    }
+
+    [Fact]
+    public async Task Shape_IsOffered_OnlyForTheOriginsHost()
+    {
+        await using var rig = await Rig.Make(Origin);
+        var sha = rig.Commit("one");
+        var masterUrl = "/" + RefPath;
+        foreach (var args in new string[][]
+                 {
+                     ["api", "https://evil.example" + masterUrl, "-f", $"sha={sha}"],
+                     ["api", "--hostname", "evil.example", RefPath, "-f", $"sha={sha}"],
+                     ["api", "--Hostname=evil.example", RefPath, "-f", $"sha={sha}"],
+                     ["api", "graphql", "-f", "query=mutation($oid:GitObjectID!){updateRef(input:{refId:\"R\",oid:$oid,force:true}){clientMutationId}}", "-f", $"oid={sha}", "-f", "r=/" + RefPath],
+                 })
+        {
+            Assert.StartsWith("asked:", await rig.Gh(args));
+            Assert.Null((await rig.AsksJson())["commitShape"]);
+            rig.Resolve();
+        }
+        // github.com named by --hostname is the origin's host
+        Assert.StartsWith("asked:", await rig.Gh(["api", "--hostname", "github.com", RefPath, "-f", $"sha={sha}"]));
+        Assert.Equal($"api --hostname github.com {RefPath} -f sha=<commit>", (await rig.AsksJson())["commitShape"]!.GetValue<string>());
     }
 
     [Fact]
