@@ -29,6 +29,11 @@ export const agentsTips = {
   duplicate:
     'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
     'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
+  yawbleAgentSignIn:
+    "Sign in to Yawble Cloud by running 'yawble-agent login' in your own terminal: it shows a code and a link, and opens your browser. " +
+    "Yawble Agent's runs are then billed to your Yawble Cloud organization; 'yawble-agent balance' shows what is left. " +
+    'You can instead use your own Azure AI Foundry key: put it in apiKey in ~/.yawble-agent/config.json or in YAWBLE_AGENT_API_KEY. ' +
+    'For example, sign in on a new computer, then press Detect again and its tile says signed in.',
 };
 
 export const conciergeTips = {
