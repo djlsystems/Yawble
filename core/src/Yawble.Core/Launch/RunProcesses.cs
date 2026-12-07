@@ -81,6 +81,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     private readonly Action<string>? _log;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, MarkedRun> _runs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _measuredMb = new(StringComparer.Ordinal); // by run key, at its last refresh
     private readonly CancellationTokenSource _stop = new();
     private DateTimeOffset _nextSweep;
     private int _disposed;
@@ -136,10 +137,14 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         }
     });
 
+    /// <summary>Raised after each <see cref="Tick"/>: the going runs' memory was measured again (the memory budget re-checks).</summary>
+    public event Action? Measured;
+
     /// <summary>Keeps every going run's marker current and, once <see cref="SweepEvery"/> has passed on the core's clock, sweeps.</summary>
     public void Tick()
     {
         RefreshAll();
+        Measured?.Invoke();
         var now = _clock.GetUtcNow();
         bool sweep;
         lock (_lock)
@@ -205,6 +210,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
                 }
             }
             if (changed) Save();
+            _measuredMb[run.RunKey] = Mb(alive.Sum(p => p.MemoryBytes));
             return alive;
         }
     }
@@ -281,6 +287,17 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             return new RunProcessUsage(run.RunKey, run.BusRunId, run.Team, run.Member, alive.Count, Mb(alive.Sum(p => p.MemoryBytes)));
         })];
 
+    /// <summary>
+    /// Every going sandboxed run (headless, Manager, interactive, script) and their committed memory together, as each
+    /// run's processes were last measured (when it started and every <see cref="RefreshEvery"/>): no process is read here.
+    /// A run that ended is not counted. Host runs are never in the registry, so never counted.
+    /// </summary>
+    public Scheduling.RunMemoryUse MeasuredMemory()
+    {
+        var live = _registry.All();
+        lock (_lock) return Scheduling.RunMemoryUse.Sum(live.Select(r => _measuredMb.GetValueOrDefault(r.RunKey)));
+    }
+
     /// <summary>What the marker holds now, by run key: the pid and creation time of each marked process.</summary>
     internal IReadOnlyDictionary<string, IReadOnlyList<(int Pid, DateTimeOffset StartedAt)>> Marked()
     {
@@ -324,6 +341,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     {
         lock (_lock)
         {
+            _measuredMb.Remove(run.RunKey);
             if (Volatile.Read(ref _disposed) != 0 || !_runs.TryGetValue(run.RunKey, out var entry)) return;
             entry.Ended = true;
             try { EndAlive(entry, "its run ended"); }
