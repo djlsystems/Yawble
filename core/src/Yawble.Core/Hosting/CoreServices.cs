@@ -208,7 +208,7 @@ public sealed class CoreServices : IAsyncDisposable
         RunProcesses.CleanUpEarlierSession();
         RunProcesses.Start();
         // The memory budget for agent runs (app.runMemoryMb, else 60% of this computer's memory, read at every check): a
-        // queued run starts only while the going runs' measured memory is below it, one run per measure while a budget is set.
+        // queued run starts only while the going runs' measured memory is below it, a run started since the last measure counted at an estimate until measured.
         RunMemory = new Yawble.Core.Scheduling.RunMemoryGate(
             Yawble.Core.Scheduling.PolicyRunMemoryBudget.From(_database, line => _log($"bus: {line}")), RunProcesses.MeasuredMemory);
         RunProcesses.Measured += RunMemory.Measured;
