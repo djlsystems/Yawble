@@ -7,7 +7,7 @@ namespace Yawble.Core.Agents;
 /// </summary>
 public sealed class CliDetectorRegistry(IReadOnlyList<AgentCliDetector> detectors, Func<DetectionHost> host) : ICliDetector
 {
-    public static IReadOnlyList<AgentCliDetector> Default => [new ClaudeDetector(), new GrokDetector(), new GrokUnifiedDetector(), new CodexDetector(), new CopilotDetector(), new AntigravityDetector()];
+    public static IReadOnlyList<AgentCliDetector> Default => [new ClaudeDetector(), new GrokDetector(), new GrokUnifiedDetector(), new CodexDetector(), new CopilotDetector(), new AntigravityDetector(), new YawbleAgentDetector()];
 
     public static CliDetectorRegistry ForThisHost() => new(Default, DetectionHost.ForThisHost);
 

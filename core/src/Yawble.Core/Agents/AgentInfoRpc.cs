@@ -9,7 +9,7 @@ namespace Yawble.Core.Agents;
 
 /// <summary>
 /// What the shell calls about agent CLIs, their models and their runs (core side). Every method takes a <c>cli</c> (claude, grok, codex,
-/// copilot, antigravity) unless noted; nothing returns a secret, and the environment is only ever NAMES.
+/// copilot, antigravity, yawble-agent) unless noted; nothing returns a secret, and the environment is only ever NAMES.
 /// <list type="bullet">
 /// <item><c>agents.commandLine</c> {cli, model?} or {team, member} -> {cli, model: {value, source}, headless: {argv[], env[]}, interactive: {argv[], env[]}}.
 /// The argv is the launched one with &lt;prompt&gt;, &lt;session id&gt;, &lt;workspace&gt;/.yawble/mcp.json placeholders. Each kind also has
