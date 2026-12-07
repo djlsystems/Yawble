@@ -71,11 +71,11 @@ public class YawbleAgentStreamTests
         Assert.True(o.HasFinal);
         Assert.StartsWith("yawble-agent is not configured.", o.Error!);
 
-        // Stopped at --max-turns with no answer text: the subtype says why, and the reply is what it said so far.
+        // Stopped at --max-turns with an empty result: the subtype says why, and the answer is that empty result (as Claude's).
         var turns = new ConciergeOutput(AgentCli.YawbleAgent);
         Feed(turns.Write, [FakeYawbleAgent.Stream[1], FakeYawbleAgent.MaxTurns]);
         Assert.Equal("error_max_turns", turns.Error);
-        Assert.Equal("Looking.", turns.Text);
+        Assert.Equal("", turns.Text);
     }
 
     [Fact]

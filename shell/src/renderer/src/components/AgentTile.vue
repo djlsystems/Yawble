@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { cliVariantLabel, installable, signInModeLabel, wrongBuildLabel } from '../agentClis';
+import { cliGuides, cliVariantLabel, installable, installSteps, signInModeLabel, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
+import InfoTip from './InfoTip.vue';
+import { agentsTips } from '../settingsTips';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
 import { vChange } from '../remoteAccess';
 
@@ -34,6 +36,8 @@ const props = withDefaults(defineProps<{
   updating?: boolean;
   /** agents.commandLine's signInMode for this agent ("held" or "copied"); none (an older core, or not loaded): no line. */
   signInMode?: string | null;
+  /** The computer's operating system (win32, linux, darwin) for a CLI's own install steps; none (a cloud viewer): all of them. */
+  platform?: string | null;
 }>(), { mayTerminal: true, mayInstall: true, mayChange: true });
 const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [] }>();
 
@@ -47,6 +51,10 @@ const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
 const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
 const variant = computed(() => cliVariantLabel(props.detected?.variant));
+// A CLI the app neither installs nor updates (Yawble Agent): its own install command per system, how to sign in, how to update.
+const guide = computed(() => cliGuides[props.cliId] ?? null);
+const steps = computed(() => installSteps(props.cliId, props.platform));
+const signedIn = computed(() => props.detected?.signIn?.status === 'signed-in');
 </script>
 
 <template>
@@ -75,7 +83,7 @@ const variant = computed(() => cliVariantLabel(props.detected?.variant));
       </template>
       <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
       <button class="small-btn" data-test="tile-model" v-change :disabled="!changeOk" @click="emit('model')">Model</button>
-      <button v-if="!custom && found" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating" @click="emit('update')"><BusyLabel :busy="!!updating" text="Opening…">Update</BusyLabel></button>
+      <button v-if="!custom && found && !guide" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating" @click="emit('update')"><BusyLabel :busy="!!updating" text="Opening…">Update</BusyLabel></button>
       <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
         title="Opens a terminal that runs the maker's own install command" @click="emit('install')"><BusyLabel :busy="!!updating" text="Opening…">Install</BusyLabel></button>
       <button class="small-btn" data-test="tile-duplicate" v-change :disabled="!changeOk" @click="emit('duplicate')">Duplicate</button>
@@ -93,7 +101,18 @@ const variant = computed(() => cliVariantLabel(props.detected?.variant));
       <!-- The core's sign-in check, in its own words: signed in (and how agents use it), or how to sign in. -->
       <div v-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
         :data-status="detected.signIn.status" data-test="cli-signin">{{ detected.signIn.detail }}</div>
+      <div v-else-if="detected && !found && guide && !custom" data-test="cli-install-help">
+        Not installed. Install it yourself with its own install command:
+        <ul class="steps" data-test="cli-install-steps">
+          <li v-for="s in steps" :key="s.os" :data-os="s.os" data-test="cli-install-step"><b>{{ s.os }}:</b> <code class="mono">{{ s.command }}</code> <span class="muted">{{ s.note }}</span></li>
+        </ul>
+      </div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
+      <div v-if="detected && guide && !custom && !signedIn" class="muted" data-test="cli-guide-signin">
+        Sign in to Yawble Cloud: run <code class="mono">{{ guide.signIn }}</code> in your own terminal.
+        <InfoTip :text="agentsTips.yawbleAgentSignIn" label="Sign in to Yawble Cloud" test="tip-agents-yawble-signin" />
+      </div>
+      <div v-if="guide && !custom && found" class="muted" data-test="cli-guide-update">{{ guide.update }}</div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>
       <div v-else class="muted" data-test="tile-default-model">Default model: {{ defaultModel || "the CLI's default" }}</div>
@@ -121,6 +140,7 @@ h3 { margin: 0; font-size: 14px; }
 .small-btn { padding: 2px 8px; font-size: 12px; }
 .body { margin-top: 3px; display: flex; flex-direction: column; gap: 1px; }
 .problems { margin: 2px 0 0; padding-left: 18px; }
+.steps { margin: 2px 0 0; padding-left: 18px; }
 .small { font-size: 12px; }
 .faint { opacity: 0.6; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
