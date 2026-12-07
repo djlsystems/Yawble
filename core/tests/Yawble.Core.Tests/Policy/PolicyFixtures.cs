@@ -106,6 +106,7 @@ internal static class PolicyFixtures
             AgentCli.Grok or AgentCli.GrokUnified => [H(".grok")],
             AgentCli.Codex => [H(".codex")],
             AgentCli.Copilot => [H(".copilot")],
+            AgentCli.YawbleAgent => [H(".yawble-agent")],
             _ => [H(".gemini")],
         };
         string exe;
@@ -211,6 +212,18 @@ internal static class PolicyFixtures
             case "antigravity":
                 exe = H(".local", "share", "agy", "agy");
                 ro = [H(".local", "share", "agy")];
+                kind = "native";
+                break;
+            case "yawble-agent" when w:
+                // install.ps1: a single binary in %LOCALAPPDATA%\Programs\yawble-agent.
+                exe = H("AppData", "Local", "Programs", "yawble-agent", "yawble-agent.exe");
+                ro = [H("AppData", "Local", "Programs", "yawble-agent")];
+                kind = "native";
+                break;
+            case "yawble-agent":
+                // install.sh: a single binary in ~/.local/bin.
+                exe = H(".local", "bin", "yawble-agent");
+                ro = [H(".local", "bin")];
                 kind = "native";
                 break;
             default:
