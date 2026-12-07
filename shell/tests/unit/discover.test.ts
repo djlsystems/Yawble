@@ -349,6 +349,23 @@ describe('discover checklist', () => {
     w2.unmount();
   });
 
+  it('a commit rule shows its pattern and the any-commit note, and removes like any other rule', async () => {
+    let rules = [{ id: 9, teamId: 3, pattern: 'pr checkout <commit>', decision: 'allow' as const, commit: true }, { id: 10, teamId: null, pattern: 'pr list', decision: 'allow' as const }];
+    const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
+      'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    await flushPromises();
+    expect(w2.find('[data-test=discover-other]').text()).toContain('pr checkout <commit>');
+    expect(w2.find('[data-test=other-commit-9]').text()).toBe("any commit of the team's repository");
+    expect(w2.find('[data-test=other-commit-9]').classes()).toContain('muted');
+    expect(w2.find('[data-test=other-commit-10]').exists()).toBe(false);
+    await w2.find('[data-test=other-remove-9]').trigger('click');
+    await flushPromises();
+    expect(f.calls.find((c) => c.method === 'integrations.deleteRule')!.params).toEqual({ id: 9 });
+    expect(w2.find('[data-test=other-commit-9]').exists()).toBe(false);
+    w2.unmount();
+  });
+
   it('an MCP server removes an other rule with mcpDeleteRule', async () => {
     const data = checklist({ kind: 'mcp', runs: 2, otherRules: [{ id: 4, teamId: null, pattern: 'create_*', decision: 'allow' }] }, [node('search', { class: 'readonly', ...decided('allow') })]);
     const { w, calls } = await open({ 'integrations.mcpDeleteRule': () => ({ ok: true }) }, data, { kind: 'mcp', cli: 'files' });
