@@ -35,6 +35,13 @@ public sealed class RunProcessSourceTests
     private static ScopeSession Scope(IRunScopeHost host, string? cgroup) =>
         new(host, "yawble-run-1-1.scope", cgroup, new NoHolder());
 
+    /// <summary>
+    /// The console host's pid is read through kernel32 (ReadProcessMemory, GetProcessId, VirtualAlloc), which Linux and
+    /// macOS do not have; [SupportedOSPlatform] only quiets the analyzer, it never skips a test.
+    /// </summary>
+    private static void SkipOffWindows() =>
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "reads the console host through kernel32, which only Windows has");
+
     [Fact]
     public void TheNativeSandboxProcess_IsARunProcessSource()
     {
@@ -113,6 +120,7 @@ public sealed class RunProcessSourceTests
     [SupportedOSPlatform("windows")]
     public void AnUnreadableConsoleAddress_GivesNoHostPid_WithoutCrashing()
     {
+        SkipOffWindows();
         Assert.Null(ConPtyProcess.ReadHostHandle(IntPtr.Zero));
         Assert.Null(ConPtyProcess.ConsoleHostPid(IntPtr.Zero));
         Assert.Null(ConPtyProcess.ReadHostHandle(1));
@@ -129,6 +137,7 @@ public sealed class RunProcessSourceTests
     [SupportedOSPlatform("windows")]
     public void AReadableHandle_ReachesGetProcessId()
     {
+        SkipOffWindows();
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         var block = Marshal.AllocHGlobal(3 * IntPtr.Size);
         try
