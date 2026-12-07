@@ -144,7 +144,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
                 var isError = root.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
                 var result = Str(root, "result");
                 if (isError) _error = (string.IsNullOrWhiteSpace(result) ? null : result) ?? Str(root, "subtype") ?? "the agent reported an error";
-                _final = (string.IsNullOrWhiteSpace(result) ? string.Join("\n\n", _texts) : result).Trim();
+                _final = (result ?? string.Join("\n\n", _texts)).Trim();
             }
         }
         catch (JsonException)
