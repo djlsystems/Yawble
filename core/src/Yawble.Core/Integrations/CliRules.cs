@@ -45,7 +45,8 @@ public static class CliRules
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
         {
-            var best = layer.Where(r => Matches(r.Pattern, line))
+            // a shape with <commit> is never matched as text (a line holding "<commit>" itself must not hit it): see CommitRules
+            var best = layer.Where(r => !CommitRules.IsCommitPattern(r.Pattern) && Matches(r.Pattern, line))
                 .OrderByDescending(r => r.Pattern.Count(c => c != '*'))
                 .ThenBy(r => r.Decision switch { Decisions.Deny => 0, Decisions.Ask => 1, _ => 2 })
                 .FirstOrDefault();
