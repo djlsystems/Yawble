@@ -37,7 +37,7 @@ function keep(w: VueWrapper) { wrapper = w; return w; }
 const policy = (over: Partial<GlobalPolicyDoc['compute']> = {}): GlobalPolicyDoc => ({
   filesystem: { grantableRoots: ['~/src'], readonly: ['/opt/tools'], readwrite: [], denied: ['~/.ssh'] },
   network: { allowHosts: ['api.github.com'] },
-  compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: 2048, cpuPercent: 50, maxProcesses: 64, ...over },
+  compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, ...over },
   ui: { clipboard: 'read' },
   app: { maxConcurrentAgents: 4, backend: 'sandbox' },
 });
@@ -212,7 +212,7 @@ describe('Settings > Guardrails', () => {
     const ids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
     expect(ids).toEqual(['global-section-limits', 'global-section-network', 'global-section-files', 'global-section-desktop',
       'global-section-sandbox', 'global-guardrail', 'global-savebar']);
-    // The caps (memory, CPU, processes, disk) are not shown in the global editor.
+    // No memory, CPU or process cap anywhere, and the disk quota is not shown in the global editor.
     expect(w.text()).not.toContain('Not enforced yet');
     for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
     expect(w.get('[data-test=global-section-limits]').text()).toContain('most sandboxes at once across all teams: member runs, Manager runs and interactive sessions');
@@ -269,8 +269,9 @@ describe('Settings > Guardrails', () => {
     expect(rule).not.toMatch(/position\s*:\s*(sticky|fixed|absolute)/);
   });
 
-  it('sends every field in one payload, with the stored caps sent back exactly as loaded', async () => {
-    const { w, calls } = await mountPolicy(policy({ diskMb: 10240 }));
+  it('sends every field in one payload: the stored disk quota as loaded, the caps an older document still has left out', async () => {
+    const old = { diskMb: 10240, memoryMb: 2048, cpuPercent: 50, maxProcesses: 64 } as Partial<GlobalPolicyDoc['compute']>;
+    const { w, calls } = await mountPolicy(policy(old));
     await w.get('[data-test=global-maxConcurrentAgents]').setValue('6');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -278,15 +279,15 @@ describe('Settings > Guardrails', () => {
       policy: {
         filesystem: { grantableRoots: ['~/src'], readonly: ['/opt/tools'], readwrite: [], denied: ['~/.ssh'] },
         network: { allowHosts: ['api.github.com'] },
-        compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: 2048, cpuPercent: 50, maxProcesses: 64, diskMb: 10240 },
+        compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, diskMb: 10240 },
         ui: { clipboard: 'read' },
         app: { maxConcurrentAgents: 6, backend: 'sandbox', heavyWorkAtOnce: 1 },
       },
     });
   });
 
-  it('caps left empty are left out', async () => {
-    const { w, calls } = await mountPolicy(policy({ memoryMb: null, cpuPercent: null, maxProcesses: null } as any));
+  it('a disk quota left empty is left out', async () => {
+    const { w, calls } = await mountPolicy(policy({ diskMb: null }));
     await w.get('[data-test=global-clipboard]').setValue('none');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();

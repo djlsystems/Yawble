@@ -104,6 +104,11 @@ export const guardrailsTips = {
   heavyWork:
     'Agents take a turn before heavy work such as a full test suite or a full build, so the computer is not overloaded. This is how many may do ' +
     'heavy work at once; the others wait. For example, with 1, two developers who both want to run all the tests do it one after the other.',
+  runMemory:
+    'A start gate on the memory all agent runs use together, counting the runs of every team (runs on this computer outside a sandbox do not count). ' +
+    'A run waits to start while the agent runs already going use this much memory, and starts once enough is free. ' +
+    'A running run is never stopped by it, and one run can always start when no other run is going. ' +
+    "Empty uses the default, 60% of this computer's memory. For example, with 8 GB, a queued run waits while the running ones use 8 GB or more.",
   wallTimeout:
     'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
     'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',

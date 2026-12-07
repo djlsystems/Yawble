@@ -80,7 +80,7 @@ const answers: Record<string, (p: any) => unknown> = {
   'policy.getGlobal': () => ({
     filesystem: { grantableRoots: ['~/src'], readonly: ['/opt/tools'], readwrite: [], denied: ['~/.ssh'] },
     network: { allowHosts: ['api.github.com'] },
-    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: null, cpuPercent: null, maxProcesses: null },
+    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800 },
     ui: { clipboard: 'read' },
     app: { maxConcurrentAgents: 4, backend: 'sandbox' },
   }),

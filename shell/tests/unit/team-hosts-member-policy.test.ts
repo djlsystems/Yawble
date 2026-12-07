@@ -30,11 +30,11 @@ const view = (teamHosts: string[]) => ({
   memberId: 3, backend: 'x', machineMemoryMb: null, loosenApprovedAt: null,
   global: {
     filesystem: { readonly: [], readwrite: [], denied: [] }, network: { allowHosts: [] },
-    compute: { cpuPercent: 50, memoryMb: 2048, wallTimeoutSec: 3600 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 2 },
+    compute: { wallTimeoutSec: 3600 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 2 },
   },
   override: {}, loosen: {}, widening: [], violations: [], teamHosts, loosenSummary: [],
   effective: {
-    readonly: [], readwrite: [], denied: [], allowHosts: teamHosts, compute: { cpuPercent: 50, memoryMb: 2048, wallTimeoutSec: 3600 },
+    readonly: [], readwrite: [], denied: [], allowHosts: teamHosts, compute: { wallTimeoutSec: 3600 },
     clipboard: 'none', notes: [], loosened: teamHosts.map((h) => `network.allowHosts + ${h} (team)`),
   },
   implicit: { readwrite: [], readonly: [], denied: [] },
