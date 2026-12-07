@@ -78,53 +78,57 @@ public sealed class PolicyRunMemoryBudget(Func<Policy.AppPolicy> app, Func<long>
 /// The memory budget as a start gate: a queued run starts only while the live sandboxed runs' measured memory together
 /// is below the budget. One run can always start when no run is going. It never stops a running run. Host runs are not
 /// sandboxed runs: they are neither counted nor gated.
-/// While a budget is set, runs start gently: after a start no further run starts on memory grounds until the runs'
-/// memory has been measured again (<see cref="Measured"/>), so the new run is counted before the next one starts.
+/// A run that has just started has not been measured at its size yet: until the runs' memory is measured again
+/// (<see cref="Measured"/>), each start since counts as <see cref="StartEstimateMb"/> on top of the measured memory. So a
+/// burst of starts far below the budget all start at once, and one near the budget stops where the estimates reach it.
 /// The bus and the script runner share one gate, so this holds across both.
 /// </summary>
-public sealed class RunMemoryGate(IRunMemoryBudget budget, Func<RunMemoryUse> use)
+public sealed class RunMemoryGate(IRunMemoryBudget budget, Func<RunMemoryUse> use, double startEstimateMb = RunMemoryGate.StartEstimateMb)
 {
+    /// <summary>What a run started since the last measure counts as until it is measured.</summary>
+    public const double StartEstimateMb = 512;
+
     /// <summary>A gate that never holds a run back (no budget, nothing measured).</summary>
     public static readonly RunMemoryGate Open = new(UnlimitedRunMemoryBudget.Instance, () => RunMemoryUse.None);
 
     private readonly Lock _lock = new();
-    private bool _startedSinceMeasure;
+    private int _startedSinceMeasure;
 
     /// <summary>Null when a run may start now; else what it waits for. Reserves nothing (for answers that only report).</summary>
     public MemoryWait? Check() => Check(reserve: false);
 
     /// <summary>
-    /// Null when a run may start now, and the start is counted: while a budget is set, the next start waits for the next
-    /// measure. Else what the run waits for, and nothing is counted.
+    /// Null when a run may start now, and the start is counted (at the estimate until the next measure). Else what the
+    /// run waits for, and nothing is counted.
     /// </summary>
     public MemoryWait? TryStart() => Check(reserve: true);
 
     /// <summary>
     /// A run starts although the gate answered a wait (the one run that may always start when none is going): counted
-    /// like any start, so the next one waits for the next measure.
+    /// like any start, at the estimate until the next measure.
     /// </summary>
     public void Started()
     {
         if (budget.BudgetMb() == long.MaxValue) return;
-        lock (_lock) _startedSinceMeasure = true;
+        lock (_lock) _startedSinceMeasure++;
     }
 
-    /// <summary>The going runs' memory was measured again: a run started since is counted now, the next may start.</summary>
+    /// <summary>The going runs' memory was measured again: the runs started since are counted at their measured size now.</summary>
     public void Measured()
     {
-        lock (_lock) _startedSinceMeasure = false;
+        lock (_lock) _startedSinceMeasure = 0;
     }
 
     private MemoryWait? Check(bool reserve)
     {
-        var now = use();
+        var measured = use();
         var budgetMb = budget.BudgetMb();
-        if (Check(now, budgetMb) is { } over) return over;
-        if (budgetMb == long.MaxValue) return null;
+        if (budgetMb == long.MaxValue) return Check(measured, budgetMb);
         lock (_lock)
         {
-            if (_startedSinceMeasure) return Wait(now, budgetMb);
-            if (reserve) _startedSinceMeasure = true;
+            var now = new RunMemoryUse(measured.Runs + _startedSinceMeasure, measured.InUseMb + _startedSinceMeasure * startEstimateMb);
+            if (Check(now, budgetMb) is { } over) return over;
+            if (reserve) _startedSinceMeasure++;
             return null;
         }
     }
