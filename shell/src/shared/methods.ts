@@ -26,7 +26,7 @@ import type {
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
-import type { TeamTilesAnswer } from './coreTypes';
+import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
@@ -119,8 +119,10 @@ export const CORE_METHODS = {
 
   'app.overview': m<None, Overview>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
+  'app.setTeamsSort': m<{ sort: TeamsSort }, TeamsSortAnswer>(),
   'app.setTeamsView': m<{ view: TeamsView }, TeamsViewAnswer>(),
   'app.teamTiles': m<None, TeamTilesAnswer>(),
+  'app.teamsSort': m<None, TeamsSortAnswer>(),
   'app.teamsView': m<None, TeamsViewAnswer>(),
   'app.version': m<None, AppVersion>(),
 

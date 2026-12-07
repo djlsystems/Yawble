@@ -36,6 +36,26 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.teamsView", async (p, ct) => new JsonObject { ["view"] = await bus.TeamsViewAsync(ct) });
         routes.Change("app.setTeamsView", async (p, ct) =>
             new JsonObject { ["view"] = await bus.SetTeamsViewAsync(p.OneOf("view", BusStore.TeamsViews), ct) });
+        // The Teams page's table sort, kept likewise: { sort: { key, dir } | null }, null when none is chosen (the order
+        // given). { sort: { key, dir } } keeps one (key exactly name, state, running, queued or last; dir exactly asc or
+        // desc), { sort: null } forgets it; anything else is refused. Both answer what is kept now.
+        routes.Read("app.teamsSort", async (p, ct) => TeamsSortAnswer(await bus.TeamsSortAsync(ct)));
+        routes.Change("app.setTeamsSort", async (p, ct) => TeamsSortAnswer(await bus.SetTeamsSortAsync(TeamsSortArg(p), ct)));
+    }
+
+    private static JsonObject TeamsSortAnswer(TeamsTableSort? s) =>
+        new() { ["sort"] = s is null ? null : new JsonObject { ["key"] = s.Key, ["dir"] = s.Dir } };
+
+    /// <summary>app.setTeamsSort's sort: required, null (forget) or an object with an exact key and dir.</summary>
+    private static TeamsTableSort? TeamsSortArg(RpcArgs p)
+    {
+        if (p.Object is not { } o || !o.ContainsKey("sort")) throw new RpcException(ArgErrors.BadParams, "sort is required (null for none)");
+        return p["sort"] switch
+        {
+            null => null,
+            JsonObject s => new TeamsTableSort(new RpcArgs(s).OneOf("key", BusStore.TeamsSortKeys), new RpcArgs(s).OneOf("dir", BusStore.TeamsSortDirs)),
+            _ => throw new RpcException(ArgErrors.BadParams, "sort must be { key, dir } or null"),
+        };
     }
 
     private static JsonObject TeamTiles(TeamTileSize? s) =>

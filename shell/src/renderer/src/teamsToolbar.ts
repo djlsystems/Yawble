@@ -2,11 +2,12 @@ import type { TeamSummary } from '../../shared/coreTypes';
 
 // The Teams page toolbar's rule: which of its buttons apply to the selected teams, and when one does not, the reason
 // its tooltip gives. New team is not here: it is always enabled. A button applies only when it applies to every team
-// selected, so an action never half-applies to a mixed selection.
+// selected, so an action never half-applies to a mixed selection. A team's Settings is not here either: each row has
+// its own Settings button (TeamsTable.vue).
 
 /** The toolbar's buttons that act on the selection. */
-export type ToolbarAction = 'settings' | 'pause' | 'resume' | 'archive' | 'unarchive' | 'delete';
-/** The core method each acting button calls once per selected team (Settings opens the team's dialog instead). */
+export type ToolbarAction = 'pause' | 'resume' | 'archive' | 'unarchive' | 'delete';
+/** The core method each acting button calls once per selected team. */
 export const TOOLBAR_METHODS = {
   pause: 'teams.pause', resume: 'teams.resume', archive: 'teams.archive', unarchive: 'teams.unarchive', delete: 'teams.delete',
 } as const;
@@ -18,7 +19,6 @@ export type ToolbarState = Record<ToolbarAction, ButtonState>;
 
 export const NOTHING_SELECTED = 'Select a team first';
 export const REASONS: Record<ToolbarAction, string> = {
-  settings: 'Settings needs exactly one team',
   pause: 'Pause needs teams that are running: not paused and not archived',
   resume: 'Resume needs paused teams that are not archived',
   archive: 'Archive needs teams that are not archived',
@@ -34,11 +34,10 @@ const when = (applies: boolean, action: ToolbarAction): ButtonState => (applies 
 export function toolbarState(selected: readonly TeamSummary[]): ToolbarState {
   if (!selected.length) {
     const none = no(NOTHING_SELECTED);
-    return { settings: none, pause: none, resume: none, archive: none, unarchive: none, delete: none };
+    return { pause: none, resume: none, archive: none, unarchive: none, delete: none };
   }
   const all = (test: (t: TeamSummary) => boolean) => selected.every(test);
   return {
-    settings: when(selected.length === 1, 'settings'),
     pause: when(all((t) => !t.paused && !t.archived), 'pause'),
     resume: when(all((t) => !!t.paused && !t.archived), 'resume'),
     archive: when(all((t) => !t.archived), 'archive'),
