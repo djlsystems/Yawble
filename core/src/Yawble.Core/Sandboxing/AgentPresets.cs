@@ -1079,7 +1079,7 @@ public static class AgentPresets
     public const string GrokAuthJsonVariable = "YAWBLE_GROK_AUTH_JSON";
 
     /// <summary>What a compiled request names as Yawble Agent's upstream: the model source's base URL, chosen in Settings (never a key).</summary>
-    public const string YawbleAgentUpstreamDescription = "the model source's base URL (Settings → Model credentials)";
+    public const string YawbleAgentUpstreamDescription = "the model source's base URL (Settings → Agents → Yawble Agent)";
 
     public static IReadOnlyList<GatewayVhost> Vhosts(CredentialMode mode) => mode == CredentialMode.CodexGatewaySignIn
         ?
