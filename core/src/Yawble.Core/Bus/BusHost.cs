@@ -46,7 +46,8 @@ public static class BusHost
         string connectionString, Func<string, string?> env, Action<string>? log, IAgentRunner? launcher, IAgentRunner? runner, Func<int>? maxConcurrentAgents,
         string? appDataRoot = null, Skills.SkillCatalog? skills = null,
         Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? availableAgents = null,
-        Func<IAgentRunner, IAgentRunner>? wrapRunner = null, Teams.TeamEnvVault? envVault = null)
+        Func<IAgentRunner, IAgentRunner>? wrapRunner = null, Teams.TeamEnvVault? envVault = null,
+        Func<Scheduling.MemoryWait?>? memoryGate = null)
     {
 #if YAWBLE_TEST_RUNNERS
         var chosen = runner ?? env(RunnerVariable) switch
@@ -76,6 +77,8 @@ public static class BusHost
             Log = log,
             MaxConcurrentAgents = maxConcurrentAgents ?? Scheduling.PolicyRunLimit.From(connectionString, log),
             HeavyWorkAtOnce = Scheduling.PolicyRunLimit.HeavyFrom(connectionString),
+            // The memory budget for agent runs gates admission too (a start gate; it never stops a running run).
+            MemoryGate = memoryGate ?? (() => null),
             Skills = skills,
             AvailableAgents = availableAgents,
             Repos = repos,

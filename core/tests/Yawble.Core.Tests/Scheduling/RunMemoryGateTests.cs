@@ -1,0 +1,313 @@
+using Yawble.Core.Bus;
+using Yawble.Core.Launch;
+using Yawble.Core.Sandboxing;
+using Yawble.Core.Scheduling;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Launch;
+using Xunit;
+
+namespace Yawble.Core.Tests.Scheduling;
+
+/// <summary>A budget the test sets.</summary>
+internal sealed class FakeRunMemoryBudget(long mb) : IRunMemoryBudget
+{
+    public long Mb { get; set; } = mb;
+
+    public long BudgetMb() => Mb;
+}
+
+/// <summary>
+/// The memory budget as a start gate at run admission: a queued run starts only while the going runs' measured memory is
+/// below the budget, one run always starts when none is going, a running run is never stopped, and every answer that
+/// reports a queued run says when it waits for memory rather than a slot. Fakes only: a fake budget and fake usage.
+/// </summary>
+public class RunMemoryGateTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("yawble-runmem-").FullName;
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    // ------------------------------------------------------------------ the rule
+
+    [Fact]
+    public void TheGate_AdmitsUnderTheBudget_WaitsAtOrOverIt_AndNeverWhenNoRunIsGoing()
+    {
+        Assert.Null(RunMemoryGate.Check(new RunMemoryUse(2, 999.9), 1000));
+        Assert.Equal(new MemoryWait(1000, 1000), RunMemoryGate.Check(new RunMemoryUse(1, 1000), 1000));
+        Assert.Equal(new MemoryWait(12800, 9830), RunMemoryGate.Check(new RunMemoryUse(3, 12799.6), 9830));
+        // No run going: one can always start, however small the budget.
+        Assert.Null(RunMemoryGate.Check(RunMemoryUse.None, 0));
+        Assert.Null(RunMemoryGate.Open.Check());
+
+        var budget = new FakeRunMemoryBudget(2048);
+        var use = new RunMemoryUse(1, 1024);
+        var gate = new RunMemoryGate(budget, () => use);
+        Assert.Null(gate.Check());
+        use = new RunMemoryUse(2, 2048);
+        Assert.Equal(new MemoryWait(2048, 2048), gate.Check());
+        budget.Mb = 4096; // read at every check
+        Assert.Null(gate.Check());
+    }
+
+    [Fact]
+    public void TheWaitText_SaysGbToOneDecimal()
+    {
+        Assert.Equal("waiting for memory (12.5 GB of 9.6 GB in use)", new MemoryWait(12800, 9830).Text);
+        Assert.Equal("waiting for memory (1.0 GB of 1.0 GB in use)", new MemoryWait(1024, 1024).Text);
+        Assert.Equal("waiting for memory (0.0 GB of 16.0 GB in use)", new MemoryWait(0, 16384).Text);
+        Assert.Equal("2 run(s) queued, waiting for memory (1.0 GB of 1.0 GB in use).", new RunSlots(1, 4, 2) { MemoryWait = new(1024, 1024) }.QueuedText);
+        Assert.Equal("2 run(s) queued for a slot.", new RunSlots(1, 4, 2).QueuedText);
+        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1.0 GB of 1.0 GB in use)", SchedulerSnapshot.QueuedLabel("run", 1, 2, new(1024, 1024)));
+        Assert.Equal("waiting for memory (1.0 GB of 1.0 GB in use) (position 3)", SchedulerSnapshot.QueuedLabel("interactive", 3, 4, new(1024, 1024)));
+        Assert.Equal("Queued · position 1 of 2", SchedulerSnapshot.QueuedLabel("run", 1, 2));
+        Assert.Equal("waiting for a run slot (position 3)", SchedulerSnapshot.QueuedLabel("interactive", 3, 4));
+    }
+
+    [Fact]
+    public void Admission_UnderTheBudgetBySlots_OverItNoneWhileARunGoes_OneWhenNoneGoes_AndASlotWaitIsNoMemoryWait()
+    {
+        var over = new MemoryWait(5000, 4000);
+        Assert.Equal([1, 2], RunScheduler.Admit(0, 2, [1, 2, 3], null, out var wait));
+        Assert.Null(wait);
+        Assert.Empty(RunScheduler.Admit(1, 4, [1, 2, 3], over, out wait));
+        Assert.Equal(over, wait);
+        Assert.Equal([1], RunScheduler.Admit(0, 4, [1, 2, 3], over, out wait));
+        Assert.Equal(over, wait); // the rest wait for memory
+        Assert.Equal([1], RunScheduler.Admit(0, 4, [1], over, out wait));
+        Assert.Null(wait); // nobody is left waiting
+        Assert.Empty(RunScheduler.Admit(2, 2, [1, 2], over, out wait));
+        Assert.Null(wait); // no slot is free: waiting for a slot as today
+    }
+
+    // ------------------------------------------------------------------ the bus
+
+    /// <summary>A bus whose runs each use <paramref name="mbPerRun"/> MB while they go, under a fake budget.</summary>
+    private sealed class MemoryBus(int limit, long budgetMb, double mbPerRun, int otherRuns = 0) : IAsyncDisposable
+    {
+        public readonly TempDb Db = new();
+        public readonly FakeRunMemoryBudget Budget = new(budgetMb);
+        public readonly Dictionary<string, TaskCompletionSource> Gates = new(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> Cancelled = [];
+        public int Going;
+        public int OtherRuns = otherRuns; // sandboxed runs outside the bus (a script's), each using mbPerRun
+        public ScriptedRunner Runner = null!;
+        public BusEngine Engine = null!;
+
+        public TaskCompletionSource GateOf(string who)
+        {
+            lock (Gates) return Gates.TryGetValue(who, out var g) ? g : Gates[who] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public RunMemoryUse Use()
+        {
+            var runs = Volatile.Read(ref Going) + Volatile.Read(ref OtherRuns);
+            return new RunMemoryUse(runs, runs * mbPerRun);
+        }
+
+        public async Task<BusEngine> StartAsync(params string[] members)
+        {
+            Runner = new ScriptedRunner
+            {
+                Default = async (run, ct) =>
+                {
+                    if (run.Member.Role == MemberRole.Manager) return RunResult.Ok;
+                    Interlocked.Increment(ref Going);
+                    try
+                    {
+                        await GateOf(run.Member.Qualified).Task.WaitAsync(ct);
+                        return RunResult.Ok;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        lock (Cancelled) Cancelled.Add(run.Member.Qualified);
+                        throw;
+                    }
+                    finally { Interlocked.Decrement(ref Going); }
+                },
+            };
+            var gate = new RunMemoryGate(Budget, Use);
+            Engine = new BusEngine(Db.OpenStore(), Runner, new BusOptions
+            {
+                MaxConcurrentAgents = () => limit,
+                MemoryGate = gate.Check,
+                SafetyPoll = TimeSpan.FromMilliseconds(100),
+            });
+            await Engine.CreateTeamAsync("Alpha", ct: Ct);
+            foreach (var m in members) await Engine.AddMemberAsync("Alpha", m, ct: Ct);
+            await Engine.StartAsync(Ct);
+            return Engine;
+        }
+
+        public List<string> AdmittedMembers() =>
+            [.. Runner.AdmittedNames().Where(n => !n.EndsWith("/Manager", StringComparison.Ordinal))];
+
+        public async ValueTask DisposeAsync()
+        {
+            lock (Gates) foreach (var g in Gates.Values) g.TrySetResult();
+            await Engine.DisposeAsync();
+            Db.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task UnderTheBudget_QueuedRunsAreAdmittedBySlotsAsBefore()
+    {
+        await using var bus = new MemoryBus(limit: 4, budgetMb: 10_000, mbPerRun: 1000);
+        var engine = await bus.StartAsync("a1", "a2", "a3");
+        foreach (var m in new[] { "a1", "a2", "a3" }) await engine.PersonTellAsync("Alpha", m, "job", ct: Ct);
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 3, "all three admitted");
+        Assert.Null((await engine.RunSlotsAsync(Ct)).MemoryWait);
+    }
+
+    [Fact]
+    public async Task OverTheBudget_QueuedRunsWaitForMemory_EveryQueuedAnswerSaysSo_ARunningRunIsNeverStopped_AndARunsEndAdmitsTheNext()
+    {
+        await using var bus = new MemoryBus(limit: 4, budgetMb: 1024, mbPerRun: 1024);
+        var engine = await bus.StartAsync("a1", "a2", "a3", "a4");
+        await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
+
+        // a1 uses 1.0 GB of a 1.0 GB budget: a2 and a3 wait for memory with three slots free.
+        await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        await engine.PersonTellAsync("Alpha", "a3", "job", ct: Ct);
+        var expected = new MemoryWait(1024, 1024);
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a3").MemoryWait is not null, "a3 waits for memory");
+        await Task.Delay(300, Ct); // further passes admit nothing
+        Assert.Equal(["Alpha/a1"], bus.AdmittedMembers());
+
+        // MCP status (and the Concierge's team status): each queued member carries the wait.
+        var status = await engine.TeamStatusAsync("Alpha", Ct);
+        Assert.Equal(("queued", expected), (status.Single(s => s.Name == "a2").State, status.Single(s => s.Name == "a2").MemoryWait));
+        Assert.Null(status.Single(s => s.Name == "a1").MemoryWait);
+        // The member cards.
+        var teamId = (await engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
+        var cards = await engine.AgentCardsAsync(teamId, Ct);
+        Assert.Equal((WaitStates.Queued, expected), (cards.Single(c => c.Member.Name == "a3").State, cards.Single(c => c.Member.Name == "a3").MemoryWait));
+        Assert.Null(cards.Single(c => c.Member.Name == "a1").MemoryWait);
+        var screenCards = await engine.AgentCardsForScreenAsync(teamId, Ct);
+        Assert.Equal(expected, screenCards.Single(c => c.Member.Name == "a2").MemoryWait);
+        // The run slots (system status, the overview, the MCP status line).
+        var slots = await engine.RunSlotsAsync(Ct);
+        Assert.Equal((1, 2, expected), (slots.Running, slots.Queued, slots.MemoryWait));
+        Assert.Equal("2 run(s) queued, waiting for memory (1.0 GB of 1.0 GB in use).", slots.QueuedText);
+        Assert.Equal(expected, (await engine.RunSlotsForScreenAsync(Ct)).MemoryWait);
+        // The run queue (scheduler.getState).
+        var snapshot = await engine.SchedulerSnapshotAsync(Ct);
+        Assert.Equal(expected, snapshot.MemoryWait);
+        Assert.All(snapshot.Queue, q => Assert.Equal(expected, q.MemoryWait));
+        Assert.Equal("Queued · position 1 of 2 · waiting for memory (1.0 GB of 1.0 GB in use)", snapshot.Queue[0].Label);
+
+        // Over budget, a1 keeps running: the budget only gates starts.
+        bus.Budget.Mb = 512;
+        await Task.Delay(300, Ct);
+        Assert.Equal(1, Volatile.Read(ref bus.Going));
+        lock (bus.Cancelled) Assert.Empty(bus.Cancelled);
+
+        // a1 ends: its memory is gone and no run goes, so the queued runs start (slots are free).
+        bus.Budget.Mb = 1024;
+        bus.GateOf("Alpha/a1").SetResult();
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 3, "a2 and a3 admitted");
+        Assert.Equal(["Alpha/a1", "Alpha/a2", "Alpha/a3"], bus.AdmittedMembers());
+
+        // a2 and a3 use 2.0 GB: a4 (and the Manager a1's end woke, gated like any run) wait for memory; the budget is
+        // raised and the next refresh admits them, no run ending.
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 2, "a2 and a3 running");
+        await engine.PersonTellAsync("Alpha", "a4", "job", ct: Ct);
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a4").MemoryWait is not null, "a4 waits for memory");
+        Assert.Equal(new MemoryWait(2048, 1024), (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a4").MemoryWait);
+        bus.Budget.Mb = 4096;
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 4, "a4 admitted");
+        await Wait.UntilAsync(async () => (await engine.RunSlotsAsync(Ct)).MemoryWait is null, "no memory wait left");
+        lock (bus.Cancelled) Assert.Empty(bus.Cancelled);
+    }
+
+    [Fact]
+    public async Task WithNoSlotFree_AQueuedRunWaitsForASlot_NotForMemory()
+    {
+        await using var bus = new MemoryBus(limit: 1, budgetMb: 1024, mbPerRun: 4096);
+        var engine = await bus.StartAsync("a1", "a2");
+        await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
+        await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").State == "queued", "a2 queued");
+        await Task.Delay(300, Ct);
+        Assert.Null((await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").MemoryWait);
+        var slots = await engine.RunSlotsAsync(Ct);
+        Assert.Null(slots.MemoryWait);
+        Assert.Equal("1 run(s) queued for a slot.", slots.QueuedText);
+        Assert.Equal("Queued · position 1 of 1", (await engine.SchedulerSnapshotAsync(Ct)).Queue[0].Label);
+    }
+
+    [Fact]
+    public async Task WithNoBusRunGoing_OneRunStarts_EvenOverTheBudget_AndAnInteractiveSessionWaitsForMemoryToo()
+    {
+        // Two script runs outside the bus already hold 8 GB of a 1 GB budget.
+        await using var bus = new MemoryBus(limit: 4, budgetMb: 1024, mbPerRun: 4096, otherRuns: 2);
+        var engine = await bus.StartAsync("a1", "a2", "s1");
+        await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Count == 1, "one admitted");
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").MemoryWait is not null, "a2 waits for memory");
+        await Task.Delay(300, Ct);
+        Assert.Equal(["Alpha/a1"], bus.AdmittedMembers());
+        Assert.Equal(new MemoryWait(12288, 1024), (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").MemoryWait);
+
+        // An interactive session queues behind a2 and waits for memory as well (guardrail.get and the terminal read this).
+        var ticket = await engine.RequestSessionAsync("Alpha", "s1", _ => Task.CompletedTask, Ct);
+        await Wait.UntilAsync(async () => await ticket.MemoryWaitAsync() is not null, "the session waits for memory");
+        Assert.Equal(2, await ticket.PositionAsync());
+        var snapshot = await engine.SchedulerSnapshotAsync(Ct);
+        Assert.Equal("waiting for memory (12.0 GB of 1.0 GB in use) (position 2)", snapshot.Queue[1].Label);
+        await ticket.WithdrawAsync();
+        Assert.Null(await ticket.MemoryWaitAsync());
+    }
+
+    // ------------------------------------------------------------------ what is counted
+
+    private static LiveRun Live(string runKey, FakeProcess process, RunKind kind, string member) =>
+        new(runKey, 1, "alpha", member, kind, process,
+            new RunSupervisor(process, 60, 0, new RunActivity(TimeProvider.System), null), new RunOutputBuffer());
+
+    [Fact]
+    public void TheMeasuredMemory_CountsHeadlessInteractiveAndScriptRuns_NotHostRunsOrEndedRuns()
+    {
+        var registry = new RunRegistry();
+        var os = new FakeRunOs();
+        using var keeper = new RunProcessKeeper(registry, Path.Combine(_dir, RunProcessKeeper.FileName), os, TimeProvider.System);
+        Assert.Equal(RunMemoryUse.None, keeper.MeasuredMemory());
+
+        // A host run's program (and the person's own) is never a sandboxed run: not in the registry, never counted.
+        os.Spawn(7777, 1, FakeRunOs.T0, "dotnet", memoryMb: 30_000);
+
+        LiveRun Start(RunKind kind, string member, long mb)
+        {
+            var process = new FakeProcess(kind);
+            os.Spawn(process.Id, 1, FakeRunOs.T0, "wxc-exec", memoryMb: 1);
+            os.Spawn(process.Id + 100000, process.Id, FakeRunOs.T0.AddSeconds(1), "node", memoryMb: mb - 1);
+            var run = Live("r-" + member, process, kind, member);
+            registry.Add(run); // measured as it starts
+            return run;
+        }
+        Start(RunKind.Headless, "dev1", 1000);
+        var session = Start(RunKind.Interactive, "dev2", 2000);
+        Start(RunKind.Headless, "nightly-script", 500);
+        Assert.Equal(new RunMemoryUse(3, 3500), keeper.MeasuredMemory());
+
+        // The next refresh measures what grew.
+        os.Spawn(session.SandboxPid + 200000, session.SandboxPid, FakeRunOs.T0.AddSeconds(2), "node", memoryMb: 1500);
+        var measured = 0;
+        keeper.Measured += () => measured++;
+        keeper.Tick();
+        Assert.Equal(1, measured);
+        Assert.Equal(new RunMemoryUse(3, 5000), keeper.MeasuredMemory());
+
+        // A run that ended is not counted, at once.
+        registry.Remove(session);
+        Assert.Equal(new RunMemoryUse(2, 1500), keeper.MeasuredMemory());
+    }
+}

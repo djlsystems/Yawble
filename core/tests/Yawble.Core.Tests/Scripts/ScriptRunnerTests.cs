@@ -358,6 +358,50 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task OverTheMemoryBudget_ARunWithAFreeSlotWaitsForMemory_AndStartsWhenARunEndsOrMemoryFrees()
+    {
+        _limit = 4;
+        var scripts = new[] { await Script("a"), await Script("b"), await Script("c") };
+        var gates = scripts.ToDictionary(s => s.Member, _ => new TaskCompletionSource());
+        var launched = new List<string>();
+        var going = 0;
+        long budget = 1024;
+        _launcher.Run = async (request, _) =>
+        {
+            lock (launched) launched.Add(request.Member);
+            Interlocked.Increment(ref going);
+            try { await gates[request.Member].Task; }
+            finally { Interlocked.Decrement(ref going); }
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        var runner = Runner();
+        // A fake budget over fake usage: each going run uses 1 GB.
+        runner.MemoryGate = () => Yawble.Core.Scheduling.RunMemoryGate.Check(
+            new Yawble.Core.Scheduling.RunMemoryUse(Volatile.Read(ref going), Volatile.Read(ref going) * 1024.0), Interlocked.Read(ref budget));
+        var runs = new List<long> { runner.Start(scripts[0].Id, "person", null).RunId!.Value };
+        await Wait.UntilAsync(() => Volatile.Read(ref going) == 1, "a to go");
+        runs.AddRange(scripts.Skip(1).Select(s => runner.Start(s.Id, "person", null).RunId!.Value));
+        await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for memory")), "b and c to wait for memory");
+        Assert.Equal(["a"], launched);
+        Assert.StartsWith("waiting for memory (1.0 GB of 1.0 GB in use)\n", _store.Run(runs[1])!.Log);
+
+        // a ends: its memory is gone, b starts; c waits behind b's memory.
+        gates["a"].SetResult();
+        await Wait.UntilAsync(() => launched.Count == 2, "b to launch");
+        await Task.Delay(100, Ct);
+        Assert.Equal(["a", "b"], launched);
+
+        // Memory frees with no run ending (here: a raised budget): the next measure starts c.
+        Interlocked.Exchange(ref budget, 4096);
+        runner.LimitChanged();
+        await Wait.UntilAsync(() => launched.Count == 3, "c to launch");
+        gates["b"].SetResult();
+        gates["c"].SetResult();
+        await runner.WhenIdleAsync();
+        Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
+    }
+
+    [Fact]
     public async Task AChangedLimit_AppliesAtOnce_ARaisedOneStartsWaitingRuns_ALoweredOneLetsTheGoingRunsFinish()
     {
         _limit = 1;

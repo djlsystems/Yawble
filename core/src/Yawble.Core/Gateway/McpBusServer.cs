@@ -240,7 +240,7 @@ public sealed class McpBusServer : IBusEndpoint
         var hostRuns = hostLines.Count == 0 ? "Host runs of your team: none."
             : $"Host runs of your team (programs run on this computer; the team is busy while one goes): {string.Join("; ", hostLines)}.";
         return roster + Environment.NewLine + bottleneck + Environment.NewLine + hostRuns + Environment.NewLine
-            + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
+            + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}";
     }
 
     /// <summary>
