@@ -33,6 +33,9 @@ public sealed record SaveResult(int Allowed, int Asked, int Denied, int Removed)
 public static class RememberChoice
 {
     public const string Once = "once", Always = "always", Ask = "ask", Never = "never";
+
+    /// <summary>Always allow this passthrough line with any commit of the team's repository in place of its one sha (the ask's commitShape).</summary>
+    public const string AlwaysCommit = "always-commit";
 }
 
 public sealed record DiscoverJob(string Cli, string State, int Found, int Walked, string Current, double Seconds, string? Error, DiscoverOutcome? Outcome);
@@ -506,6 +509,28 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             tx.Commit();
         }
         return null;
+    }
+
+    /// <summary>
+    /// Remembers "Always allow, any commit" for a team or every team (null): an allow rule whose pattern is the shape (a passthrough
+    /// line with its one commit as <see cref="CommitRules.Token"/>), replacing the same pattern at that scope. The caller checked the
+    /// shape against the ask (<see cref="CommitRules.Shape"/>, the team's repository, the floors).
+    /// </summary>
+    public string RememberCommit(string cliName, long? teamId, string shape)
+    {
+        var name = CheckName(cliName);
+        var id = IntegrationId(name) ?? throw new ArgumentException($"{name} is not set up yet");
+        if (teamId is { } t && !_store.TeamExists(t)) throw new ArgumentException($"no team {t}");
+        if (!CommitRules.IsCommitPattern(shape)) throw new ArgumentException("this line has no commit to remember");
+        if (CliRules.Problem(shape, Decisions.Allow) is { } why) throw new ArgumentException(why);
+        var now = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+        using var c = _store.Open();
+        using var tx = c.BeginTransaction();
+        c.Exec(tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p;", ("$i", id), ("$t", teamId), ("$p", shape));
+        c.Exec(tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
+            ("$i", id), ("$t", teamId), ("$p", shape), ("$d", Decisions.Allow), ("$now", now));
+        tx.Commit();
+        return shape;
     }
 
     /// <summary>The MCP twin of <see cref="Remember"/>: the row is the tool, classified from its annotations if the server listed it.</summary>

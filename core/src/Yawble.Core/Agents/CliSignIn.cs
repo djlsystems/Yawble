@@ -248,7 +248,7 @@ public static class SignInCatalog
     }
 
     /// <summary>Yawble Agent's tile when its model source has no usable endpoint and key (the start of its Detail).</summary>
-    public const string YawbleAgentNotConfigured = "Not configured: add your endpoint's base URL and key in Settings → Model credentials (Yawble Agent)";
+    public const string YawbleAgentNotConfigured = "Not configured: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
 
     /// <summary>
     /// Yawble Agent: no sign-in file of its own is used (a run's home never holds its Yawble Cloud sign-in). Its runs' model calls

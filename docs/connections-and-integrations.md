@@ -468,14 +468,30 @@ A call that asks first shows on the team's page with the agent's reason and the 
 |---|---|
 | **Approve once** | Runs this call only. |
 | **Always allow** | Runs it and allows this command from now on. |
+| **Always allow, any commit** | Runs it and allows this exact line from now on with any commit of the team's repository in place of its commit sha. Offered only for the pass-through lines described below. |
 | **Keep asking** | Runs it and keeps asking each time. |
 | **Decline** | Does not run it. You can add a note for the agent. |
 | **Never** | Does not run it and turns this command off. |
 
-**Always allow**, **Keep asking** and **Never** apply to **this team** or **every team**, as you choose. They save an
-ordinary rule, which you can edit or remove later. An approval is remembered for the command you saw, never for a
-whole family of commands. Pass-through commands (`gh api`, `az rest`, anything named `api`, `rest` or `graphql`) are
-remembered only as the exact line. A tool that reveals a sign-in cannot be always allowed.
+**Always allow**, **Always allow, any commit**, **Keep asking** and **Never** apply to **this team** or **every team**,
+as you choose. They save an ordinary rule, which you can edit or remove later. An approval is remembered for the command
+you saw, never for a whole family of commands. Pass-through commands (`gh api`, `az rest`, anything named `api`, `rest`
+or `graphql`) are remembered only as the exact line. A tool that reveals a sign-in cannot be always allowed.
+
+**Always allow, any commit** is for a pass-through line whose only changing part is a commit, such as moving a branch to
+a new commit: `gh api -X PATCH repos/<owner>/<repo>/git/refs/heads/master -f sha=<sha> -F force=false`. The rule saved
+is the line with that sha replaced by `<commit>`, and the rules list marks it as a commit rule. Its safety rules:
+
+- It is offered only when the line has exactly one commit sha (7 to 40 hex characters, a whole word or the value of
+  `key=value`), names one owner/repo that is the origin of one of the team's repositories, does not force (no
+  `force=` other than `false`, no `--force`, no `+` refspec), reads no body from a file (`--input`), and no sign-in floor
+  refuses it.
+- A later call runs without asking only when every other word is identical, in the same order and the same letter case
+  (method, path, owner/repo, branch, every flag), and its commit word is a sha, a team branch or a tag that resolves to a
+  commit in your checkout of that repository. Anything else (an unknown sha, a value that is not a commit, another
+  branch, flag or method, a line that forces) asks as before; it is never allowed by mistake.
+- A floor and a deny rule still win over it.
+- Every call it allows is logged with the full commit sha it ran with.
 
 The agent does not wait. It is woken in the same deliverable with the result.
 
