@@ -234,7 +234,7 @@ public sealed partial class TeamNetworkAllowTests : IAsyncLifetime
     [Fact]
     public void TheMerger_DropsAFloorRefusedTeamHostWithANote_NeverAViolation()
     {
-        var merged = PolicyMerger.Merge(GlobalPolicy.Default, null, null, _layout, null, null, ["pypi.org", "api.anthropic.com"]);
+        var merged = PolicyMerger.Merge(GlobalPolicy.Default, null, null, _layout, null, ["pypi.org", "api.anthropic.com"]);
 
         Assert.Empty(merged.Violations);
         Assert.Contains("pypi.org", merged.Policy.AllowHosts);

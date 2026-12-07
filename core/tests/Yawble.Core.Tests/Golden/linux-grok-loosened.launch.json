@@ -2,9 +2,6 @@
   "compute": {
     "idleTimeoutSec": 1800,
     "wallTimeoutSec": 14400,
-    "memoryMb": null,
-    "cpuPercent": 90,
-    "maxProcesses": null,
     "diskMb": null
   },
   "gateway": {

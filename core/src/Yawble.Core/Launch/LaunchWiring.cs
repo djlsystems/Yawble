@@ -130,7 +130,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         ISandboxBackend backend = OperatingSystem.IsWindows()
             ? new WxcExecBackend(Path.Combine(AppContext.BaseDirectory, "wxc-exec.exe"), Path.Combine(data, "requests"),
                 HiddenDesktops.ForThisComputer(log), RunOwner.Member)
-            : new NativeSandboxBackend(RunLimits.ForThisHost);
+            : new NativeSandboxBackend(RunScopes.ForThisHost);
         // macOS: the per-user temp folder each run's own short folder goes in; what a crash or restart left there is
         // removed now (no run of this core is live yet). Another app instance of the same user shares that folder: the
         // owner marker beside each run folder (this core's data folder, pid and start time) keeps a live core's folders.
