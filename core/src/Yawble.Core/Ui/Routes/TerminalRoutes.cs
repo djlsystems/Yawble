@@ -15,7 +15,6 @@ internal sealed class TerminalRoutes(
     BusEngine engine,
     PolicyStore policies,
     MemberLayouts layouts,
-    long? machineMemoryMb,
     IModelCredentials credentials,
     IHostTerminals hostTerminals,
     IInteractiveSessions interactive,
@@ -35,7 +34,7 @@ internal sealed class TerminalRoutes(
     }
 
     private MergeResult Effective(MemberRow m, IReadOnlyList<MemberRow> everyone) =>
-        policies.Effective(m.Id, layouts.For(m, everyone), machineMemoryMb);
+        policies.Effective(m.Id, layouts.For(m, everyone));
 
     private async Task<JsonNode?> BannerAsync(long memberId, CancellationToken ct)
     {

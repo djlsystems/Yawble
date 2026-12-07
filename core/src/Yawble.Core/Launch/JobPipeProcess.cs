@@ -35,11 +35,11 @@ public sealed class JobPipeProcess : IDisposable
     }
 
     /// <summary>
-    /// Starts <paramref name="commandLine"/> (an exact Windows command line). <paramref name="configureJob"/> sets the
-    /// job's limits while the process is in the job and still suspended. <paramref name="desktop"/> ("station\desktop",
+    /// Starts <paramref name="commandLine"/> (an exact Windows command line). <paramref name="configureJob"/> is given the
+    /// job and the process's id while the process is in the job and still suspended. <paramref name="desktop"/> ("station\desktop",
     /// <see cref="RunDesktop.Name"/>) is the desktop it and everything it starts open their windows on; null keeps the core's own.
     /// </summary>
-    public static JobPipeProcess Start(string commandLine, Action<SafeFileHandle>? configureJob = null, string? desktop = null)
+    public static JobPipeProcess Start(string commandLine, Action<SafeFileHandle, int>? configureJob = null, string? desktop = null)
     {
         SafeFileHandle? inRead = null, inWrite = null, outRead = null, outWrite = null, errRead = null, errWrite = null, job = null;
         var attrList = IntPtr.Zero;
@@ -84,7 +84,7 @@ public sealed class JobPipeProcess : IDisposable
             {
                 job = CreateJob();
                 if (!AssignProcessToJobObject(job, process)) throw new Win32Exception();
-                configureJob?.Invoke(job);
+                configureJob?.Invoke(job, (int)pi.dwProcessId);
                 if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
             }
             catch

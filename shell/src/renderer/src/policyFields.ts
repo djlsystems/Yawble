@@ -17,9 +17,6 @@ export const POLICY_FIELDS: FieldDef[] = [
   { path: 'filesystem.denied', label: 'Denied folders', kind: 'list', hint: 'a union: never removed', loosen: false },
   { path: 'compute.wallTimeoutSec', label: 'Wall-clock timeout', kind: 'number', hint: 'seconds', loosen: true },
   { path: 'compute.idleTimeoutSec', label: 'Idle timeout', kind: 'number', hint: 'seconds', loosen: true },
-  { path: 'compute.memoryMb', label: 'Memory cap', kind: 'number', hint: 'MB · stops the run where the OS limits memory', loosen: true },
-  { path: 'compute.cpuPercent', label: 'CPU cap', kind: 'number', hint: '% · 90% by default · slows the run where the OS limits CPU', loosen: true },
-  { path: 'compute.maxProcesses', label: 'Process cap', kind: 'number', hint: 'stops the run where the OS limits processes', loosen: true },
   { path: 'compute.diskMb', label: 'Disk quota', kind: 'number', hint: "MB · the member's folders; over it the run is stopped", loosen: true },
   { path: 'ui.clipboard', label: 'Clipboard', kind: 'clipboard', loosen: false },
 ];

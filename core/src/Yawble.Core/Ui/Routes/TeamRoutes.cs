@@ -13,7 +13,7 @@ namespace Yawble.Core.Ui.Routes;
 /// a team, its agents' cards, its variables, its standing approvals, its deliverable expiry and "Allow localhost
 /// (macOS)", the defaults for new teams, the role catalog and a team's hire list.
 /// </summary>
-internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberLayouts layouts, long? machineMemoryMb) : BusRoutes(engine)
+internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberLayouts layouts) : BusRoutes(engine)
 {
     /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
     public Agents.MemberModels? Models { get; set; }
@@ -313,7 +313,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             if (Models is { } models) node["agentModel"] = Agents.MemberModels.Json(models.For(card.Member));
             try
             {
-                var effective = policies.Effective(card.Member.Id, layouts.For(card.Member, everyone), machineMemoryMb, shared!);
+                var effective = policies.Effective(card.Member.Id, layouts.For(card.Member, everyone), shared!);
                 node["net"] = PolicyBanner.Net(effective.Policy);
                 node["wallTimeout"] = PolicyBanner.Duration(effective.Policy.Compute.WallTimeoutSec);
                 node["loosened"] = S(effective.Policy.Loosened);

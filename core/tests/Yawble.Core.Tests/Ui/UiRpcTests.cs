@@ -59,40 +59,74 @@ public sealed class UiRpcTests : IAsyncLifetime
         await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 
     [Fact]
-    public async Task GlobalMemorySaveUsesTheRoutesMachineMemory()
+    public async Task GetGlobal_CarriesTheRunMemoryDefault_AndTheMachinesMemory()
     {
-        var global = GlobalPolicy.Default;
-        var allowed = global with { Compute = global.Compute with { MemoryMb = 12288 } };
-        await Call("policy.saveGlobal", new { policy = allowed.ToJson() });
-        foreach (var mb in new[] { 12289, 32768, int.MaxValue })
-        {
-            var refused = global with { Compute = global.Compute with { MemoryMb = mb } };
-            Assert.Equal("policy_refused", (await Refused("policy.saveGlobal", new { policy = refused.ToJson() })).Code);
-            Assert.Equal(12288, new PolicyStore(_db.ConnectionString).GetGlobal().Compute.MemoryMb);
-        }
+        var app = (await Call("policy.getGlobal"))!["app"]!;
+        Assert.Equal(9830, app["runMemoryDefaultMb"]!.GetValue<long>()); // 60% of 16384
+        Assert.Equal(16384, app["machineMemoryMb"]!.GetValue<long>());
+        Assert.Null(app["runMemoryMb"]);
+    }
+
+    [Fact]
+    public async Task RunMemoryMb_RoundTrips_IgnoresTheComputedFields_AndClearsToTheDefault()
+    {
+        var doc = GlobalPolicy.Default.ToJson();
+        doc["app"]!["runMemoryMb"] = 8192;
+        doc["app"]!["runMemoryDefaultMb"] = 1; // computed: ignored when sent back
+        doc["app"]!["machineMemoryMb"] = "lots";
+        var saved = (await Call("policy.saveGlobal", new { policy = doc }))!["app"]!;
+        Assert.Equal(8192, saved["runMemoryMb"]!.GetValue<int>());
+        Assert.Equal(9830, saved["runMemoryDefaultMb"]!.GetValue<long>());
+        Assert.Equal(8192, new PolicyStore(_db.ConnectionString).GetGlobal().App.RunMemoryMb);
+        Assert.Equal(8192, (await Call("policy.getGlobal"))!["app"]!["runMemoryMb"]!.GetValue<int>());
+
+        doc["app"]!["runMemoryMb"] = null;
+        var cleared = (await Call("policy.saveGlobal", new { policy = doc }))!["app"]!;
+        Assert.Null(cleared["runMemoryMb"]);
+        Assert.Null(new PolicyStore(_db.ConnectionString).GetGlobal().App.RunMemoryMb);
     }
 
     [Theory]
-    [InlineData(0L)]
-    [InlineData(-1L)]
-    [InlineData(long.MinValue)]
-    public async Task GlobalMemorySaveTreatsNonpositiveMachineMemoryAsUnknown(long machineMb)
+    [InlineData(1023, "Memory for agent runs must be at least 1 GB.")]
+    [InlineData(0, "Memory for agent runs must be at least 1 GB.")]
+    [InlineData(-4096, "Memory for agent runs must be at least 1 GB.")]
+    [InlineData(int.MinValue, "Memory for agent runs must be at least 1 GB.")]
+    [InlineData(16385, "Memory for agent runs can't be more than this computer's memory (16 GB).")]
+    [InlineData(int.MaxValue, "Memory for agent runs can't be more than this computer's memory (16 GB).")]
+    public async Task RunMemoryMbOutOfRange_IsRefusedAsBadParams_AndNothingChanges(int mb, string message)
     {
-        var policies = new PolicyStore(_db.ConnectionString);
-        var home = Path.Combine(_db.Dir, "home");
-        var ui = new UiRpc(_bus, policies,
-            new MemberLayouts(Path.Combine(_db.Dir, "data"), Path.Combine(_db.Dir, "install"), home),
-            new FakeModelCredentials(), new FakeHostTerminals(_terminals, TimeSpan.FromMilliseconds(5)),
-            _interactive, _terminals, machineMb);
-        var rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
-        var global = GlobalPolicy.Default;
-        var allowed = global with { Compute = global.Compute with { MemoryMb = int.MaxValue } };
-        var result = await rpc.DispatchAsync("policy.saveGlobal", new JsonObject { ["policy"] = allowed.ToJson() },
-            TestContext.Current.CancellationToken);
-        Assert.Equal(int.MaxValue, result!["compute"]!["memoryMb"]!.GetValue<int>());
-        Assert.Equal(int.MaxValue, policies.GetGlobal().Compute.MemoryMb);
+        var before = GlobalPolicy.Default.ToJson();
+        before["app"]!["runMemoryMb"] = 4096;
+        await Call("policy.saveGlobal", new { policy = before });
+        var doc = GlobalPolicy.Default.ToJson();
+        doc["app"]!["runMemoryMb"] = mb;
+        var refused = await Refused("policy.saveGlobal", new { policy = doc });
+        Assert.Equal("bad_params", refused.Code);
+        Assert.Equal(message, refused.Message);
+        Assert.Equal(4096, new PolicyStore(_db.ConnectionString).GetGlobal().App.RunMemoryMb);
     }
 
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(16384)]
+    public async Task RunMemoryMbAtEitherBound_Saves(int mb)
+    {
+        var doc = GlobalPolicy.Default.ToJson();
+        doc["app"]!["runMemoryMb"] = mb;
+        await Call("policy.saveGlobal", new { policy = doc });
+        Assert.Equal(mb, new PolicyStore(_db.ConnectionString).GetGlobal().App.RunMemoryMb);
+    }
+
+    [Fact]
+    public async Task SavingAGlobalPolicyWithTheRetiredCaps_DropsThem()
+    {
+        var doc = GlobalPolicy.Default.ToJson();
+        doc["compute"]!["memoryMb"] = 4096;
+        doc["compute"]!["cpuPercent"] = 90;
+        doc["compute"]!["maxProcesses"] = 64;
+        var saved = (await Call("policy.saveGlobal", new { policy = doc }))!["compute"]!.AsObject();
+        Assert.False(saved.ContainsKey("memoryMb") || saved.ContainsKey("cpuPercent") || saved.ContainsKey("maxProcesses"));
+    }
     /// <summary>The mixed team's repository: a git folder of the test's own.</summary>
     private string PaymentsRepo => Path.Combine(_db.Dir, "src", "payments");
 

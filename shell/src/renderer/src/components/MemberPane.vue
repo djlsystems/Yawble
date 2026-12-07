@@ -16,7 +16,7 @@ import { displayName, memberStateOf, memberStateLabel, NotBroughtIn } from '../f
 import { renderMarkdown } from '../markdown';
 import { memberReport, WaitingLabel } from '../reportFormat';
 import { leaseText } from '../heavyLease';
-import { cardState, waitSays } from '../waiting';
+import { cardState, memoryWaitOf, memoryWaitText, waitSays } from '../waiting';
 import { outputHeight } from '../agentOutputHeight';
 import { errorText, resolveApi } from '../api';
 import { getMemberView, MemberViews, setMemberView, type MemberView } from '../memberPaneView';
@@ -49,7 +49,11 @@ const stateLine = computed(() => {
   const c = { ...props.card, state: state.value };
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
   const instructions = `${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}`;
-  if (c.state === 'queued') return `position ${c.queuePosition} of ${c.queueLength} for a global run slot · ${instructions}`;
+  if (c.state === 'queued') {
+    const mem = memoryWaitOf(c.memoryWait);
+    return mem ? `position ${c.queuePosition} of ${c.queueLength} · ${memoryWaitText(mem)} · ${instructions}`
+      : `position ${c.queuePosition} of ${c.queueLength} for a global run slot · ${instructions}`;
+  }
   // Work held for another run, a paused team or anything else is no place in the run queue.
   if (c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending') return `${waitSays(c.state, c.waitsFor)} · ${instructions}`;
   if (c.state === 'running') return '';

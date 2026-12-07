@@ -472,7 +472,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'policy.getGlobal': () => ({
     filesystem: { grantableRoots: ['~/src', 'D:/work'], readonly: ['C:/tools', 'C:/sdk', 'C:/Program Files/Git'], readwrite: ['C:/scratch'], denied: ['~/.ssh', '~/.aws', '~/.azure'] },
     network: { allowHosts: ['api.github.com', 'registry.npmjs.org', 'api.nuget.org', 'pypi.org', 'files.pythonhosted.org', 'objects.githubusercontent.com'] },
-    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800, memoryMb: null, cpuPercent: null, maxProcesses: null },
+    compute: { wallTimeoutSec: 7200, idleTimeoutSec: 1800 },
     ui: { clipboard: 'read' }, app: { maxConcurrentAgents: 4, backend: 'sandbox', heavyWorkAtOnce: 1 },
   }),
   // With setGitPreview(true) (the Git previews fixture), team/payments is 1 behind main until Sync now or Merge, with the contract's from / to.
