@@ -61,6 +61,9 @@ public sealed class LaunchWiring : IAsyncDisposable
 
     public GrokHome? GrokHome { get; private init; }
 
+    /// <summary>Yawble Agent's model source (its own endpoint and key in the credential store) the gateway and the launcher use; null when off.</summary>
+    public YawbleAgentModel? YawbleAgentModel { get; private init; }
+
     /// <summary>The default model per built-in agent (agent_defaults, 0033).</summary>
     public Agents.AgentDefaultsStore? AgentDefaults { get; private init; }
 
@@ -117,8 +120,11 @@ public sealed class LaunchWiring : IAsyncDisposable
         // Claude's sign-in is held by the gateway: read from the person's own host sign-in at every request,
         // renewed by the person's own claude on the host when it is about to expire (macOS: from the login Keychain).
         var claudeHost = ClaudeHostSession.ForThisHost(env, () => Agents.HostCli.Path(clis, "claude"), log);
+        // Yawble Agent's model calls: the one upstream its model source names (the person's own endpoint and key).
+        var yawbleAgent = new YawbleAgentModel(credentials);
         var gatewayHost = new GatewayHost(new GatewayCredentials(credentials, personsGrok, keeper, claudeHost: claudeHost,
-            codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log)), new GatewayLog(connectionString),
+            codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log),
+            yawbleAgent: yawbleAgent), new GatewayLog(connectionString),
             new RunTokenRegistry())
         {
             // Read the web's CA: made on first use, its key in the credential store (ReadWebCa).
@@ -154,8 +160,8 @@ public sealed class LaunchWiring : IAsyncDisposable
         var modelSettings = Agents.CliModelSettings.ForThisComputer();
         var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
-            // Each CLI's own sign-in on this host; the app's credential store is not a source for runs.
-            new HostSignInModes(), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
+            // Each CLI's own sign-in on this host; the app's credential store is a source for Yawble Agent's model only.
+            new HostSignInModes(yawbleAgent), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
             new RunRecordStore(connectionString), registry,
             transcripts: new StoreTranscripts(new TranscriptStore(data, connectionString)), agentDefaults: agentDefaults,
             log: log, cliSettings: modelSettings);
@@ -165,6 +171,7 @@ public sealed class LaunchWiring : IAsyncDisposable
             ModelSettings = modelSettings,
             Credentials = credentials,
             GrokHome = grokHome,
+            YawbleAgentModel = yawbleAgent,
         };
     }
 
