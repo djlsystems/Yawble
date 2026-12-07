@@ -8,6 +8,8 @@ import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
 import TeamsToolbar from '../../src/renderer/src/components/TeamsToolbar.vue';
 import { backlogRequest, deliverablesRequest, type BacklogRequest, type DeliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { reloadTeamsViewMode, setTeamsViewMode, syncTeamsViewMode, teamsViewMode } from '../../src/renderer/src/teamsViewMode';
+import { reloadTeamsSort, setTeamsSort, teamsSort, type TeamsSort } from '../../src/renderer/src/teamsSort';
+import { nextTeamsSort, orderTeams } from '../../src/renderer/src/teamsOrder';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
@@ -62,7 +64,7 @@ const three = () => [
 ];
 
 describe('Teams page: Tiles | Details switch', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   it('shows Tiles by default, switches to Details and back, pressed state and tooltips', async () => {
     const w = mountList(three());
@@ -164,7 +166,7 @@ describe('Teams page: Tiles | Details switch', () => {
 });
 
 describe('Teams page: the Details table', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
 
   it('one row per team with its columns; no member icons, no deliverables', async () => {
     const w = mountList(three(), [], { 3: 2 });
@@ -449,7 +451,7 @@ describe('Teams page: the Details table', () => {
 });
 
 describe('Teams page: the toolbar', () => {
-  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('tiles'); document.body.innerHTML = ''; });
 
   type Call = { method: string; params: Record<string, unknown> };
   function mountWithCalls(teams: TeamSummary[], archived: TeamSummary[] = []) {
@@ -582,6 +584,155 @@ describe('Teams page: the toolbar', () => {
     expect(old().every((b) => !b.element.checked)).toBe(true);
     expect(bar(w).props('selected')).toEqual([]);
     expect(bar(w).props('archivedView')).toBe(false);
+    w.unmount();
+  });
+});
+
+describe('Teams page: the kept sort orders the rows and the tiles', () => {
+  beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
+
+  /** A core that keeps the Teams view and sort like the computer does (none by default), recording every call. */
+  function sortCore(opts: { failRead?: boolean; failSet?: boolean } = {}) {
+    let sort: TeamsSort = null;
+    const calls: { method: string; params: unknown }[] = [];
+    const api = {
+      call: async (method: string, params?: unknown) => {
+        calls.push({ method, params });
+        if (method === 'app.teamsSort') { if (opts.failRead) throw new Error('no such method'); return { sort }; }
+        if (method === 'app.setTeamsSort') {
+          if (opts.failSet) throw new Error('refused');
+          sort = (params as { sort: TeamsSort }).sort;
+          return { sort };
+        }
+        if (method === 'app.teamsView') return { view: teamsViewMode.value };
+        return method === 'bus.deliverables' ? [] : { ok: true };
+      },
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    return { api, calls, kept: () => sort, keep: (s: TeamsSort) => { sort = s; } };
+  }
+  /** The teams with a last activity each (not in TeamSummary's type yet), so every column orders them differently. */
+  const withLast = (t: TeamSummary, at: string): TeamSummary => Object.assign({}, t, { lastActivityAt: at });
+  const four = () => [
+    withLast(mk(1, 'Bravo', { running: 2, queued: 0 }), '2026-12-01T10:00:00Z'),
+    withLast(mk(2, 'alpha', { running: 0, queued: 3, paused: true }), '2026-12-03T10:00:00Z'),
+    withLast(mk(3, 'Charlie', { running: 1, queued: 1, waiting: 1 }), '2026-11-20T10:00:00Z'),
+    mk(4, 'delta', { queued: 2 }),
+  ];
+  const archivedTwo = () => [mk(7, 'old-b', { archived: true, running: 1 }), mk(8, 'Old-a', { archived: true, queued: 4 })];
+  function mountSorted(api: YawbleApi, teams = four(), archived = archivedTwo()) {
+    return mount(TeamsList, { props: { teams, archived, api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
+  }
+  const tileNames = (w: W, sel = '[data-test=team-card]') => w.findAll(`${sel} .card-name`).map((n) => n.text());
+  const th = (w: W, key: string) => w.get(`[data-test=teams-sort-${key}]`).element.closest('th')!;
+
+  it('a header click sorts ascending, then descending, and keeps each on the computer (app.setTeamsSort)', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.teamsSort')).toHaveLength(1); // read when the list is shown
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w, '[data-test=teams-details]')).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    expect(th(w, 'running').getAttribute('aria-sort')).toBe('ascending');
+    expect(w.get('[data-test=teams-sort-running]').text()).toBe('Running ▴');
+    await w.get('[data-test=teams-sort-running]').trigger('click');
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'Charlie', 'delta', 'alpha']);
+    expect(th(w, 'running').getAttribute('aria-sort')).toBe('descending');
+    expect(w.get('[data-test=teams-sort-running]').text()).toBe('Running ▾');
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    await flushPromises();
+    expect(core.calls.filter((c) => c.method === 'app.setTeamsSort').map((c) => c.params)).toEqual([
+      { sort: { key: 'running', dir: 'asc' } }, { sort: { key: 'running', dir: 'desc' } }, { sort: { key: 'name', dir: 'asc' } },
+    ]);
+    expect(core.kept()).toEqual({ key: 'name', dir: 'asc' });
+    expect(teamsSort.value).toEqual({ key: 'name', dir: 'asc' });
+    w.unmount();
+  });
+
+  it('the sort survives a reload: nothing in this window, the core answers the kept sort, rows and tiles show it', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    await w.get('[data-test=teams-sort-queued]').trigger('click');
+    await flushPromises();
+    w.unmount();
+
+    localStorage.clear();
+    reloadTeamsSort();
+    expect(teamsSort.value).toBeNull();
+    const again = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toEqual({ key: 'queued', dir: 'desc' });
+    expect(names(again, '[data-test=teams-details]')).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    expect(th(again, 'queued').getAttribute('aria-sort')).toBe('descending');
+    await again.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(again)).toEqual(['alpha', 'delta', 'Charlie', 'Bravo']);
+    again.unmount();
+  });
+
+  it('the tiles (and the archived tiles) show the same order as the rows, for every column and both directions', async () => {
+    const core = sortCore();
+    for (const key of ['name', 'state', 'running', 'queued', 'last'] as const) {
+      for (const dir of ['asc', 'desc'] as const) {
+        core.keep({ key, dir });
+        setTeamsViewMode('details');
+        const w = mountSorted(core.api);
+        await flushPromises();
+        expect(teamsSort.value).toEqual({ key, dir });
+        await w.get('[data-test=show-archived]').trigger('click');
+        const rows = names(w, '[data-test=teams-details]');
+        const oldRows = names(w, '[data-test=teams-details-archived]');
+        expect(rows).toEqual(orderTeams(four(), { key, dir }).map((t) => t.name));
+        await w.get('[data-test=teams-view-tiles]').trigger('click');
+        if (!w.find('[data-test=archived-grid]').exists()) await w.get('[data-test=show-archived]').trigger('click');
+        expect(tileNames(w), `${key} ${dir}`).toEqual(rows);
+        expect(tileNames(w, '[data-test=archived-team-card]'), `${key} ${dir} archived`).toEqual(oldRows);
+        w.unmount();
+      }
+    }
+    // Spot checks of the shared order: last activity puts the team without one first ascending; state ranks the busiest first.
+    expect(orderTeams(four(), { key: 'last', dir: 'asc' }).map((t) => t.name)).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+    expect(orderTeams(four(), { key: 'state', dir: 'asc' }).map((t) => t.name)).toEqual(['Bravo', 'Charlie', 'alpha', 'delta']);
+    expect(orderTeams(archivedTwo(), { key: 'name', dir: 'asc' }).map((t) => t.name)).toEqual(['Old-a', 'old-b']);
+  });
+
+  it('no sort chosen: the order given, in the rows and the tiles, and nothing is kept', async () => {
+    const core = sortCore();
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toBeNull();
+    expect(names(w, '[data-test=teams-details]')).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    expect(['name', 'state', 'running', 'queued', 'last'].map((k) => th(w, k).getAttribute('aria-sort'))).toEqual(Array(5).fill('none'));
+    await w.get('[data-test=show-archived]').trigger('click');
+    expect(names(w, '[data-test=teams-details-archived]')).toEqual(['old-b', 'Old-a']);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(w)).toEqual(['Bravo', 'alpha', 'Charlie', 'delta']);
+    expect(tileNames(w, '[data-test=archived-team-card]')).toEqual(['old-b', 'Old-a']);
+    expect(core.calls.some((c) => c.method === 'app.setTeamsSort')).toBe(false);
+    // The order helpers: no sort returns the list as given; a click on another column starts ascending.
+    const given = four();
+    expect(orderTeams(given, null)).toBe(given);
+    expect(nextTeamsSort(null, 'last')).toEqual({ key: 'last', dir: 'asc' });
+    expect(nextTeamsSort({ key: 'last', dir: 'desc' }, 'last')).toEqual({ key: 'last', dir: 'asc' });
+    expect(nextTeamsSort({ key: 'last', dir: 'desc' }, 'name')).toEqual({ key: 'name', dir: 'asc' });
+    w.unmount();
+  });
+
+  it('a failed core read keeps the sort shown; a failed change still sorts what is shown; no error', async () => {
+    setTeamsSort({ key: 'name', dir: 'desc' }); // this window's sort, before any core
+    const core = sortCore({ failRead: true, failSet: true });
+    const w = mountSorted(core.api);
+    await flushPromises();
+    expect(teamsSort.value).toEqual({ key: 'name', dir: 'desc' });
+    expect(names(w, '[data-test=teams-details]')).toEqual(['delta', 'Charlie', 'Bravo', 'alpha']);
+    await w.get('[data-test=teams-sort-name]').trigger('click');
+    await flushPromises();
+    expect(names(w, '[data-test=teams-details]')).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
+    expect(w.find('[data-test=teams-action-error]').exists()).toBe(false);
+    await w.get('[data-test=teams-view-tiles]').trigger('click');
+    expect(tileNames(w)).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
     w.unmount();
   });
 });

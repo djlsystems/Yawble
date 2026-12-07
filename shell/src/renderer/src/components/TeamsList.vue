@@ -20,6 +20,8 @@ import { openBacklogPage, openDeliverablesPage } from '../deliverables/page';
 import TeamsTable from './TeamsTable.vue';
 import TeamsToolbar from './TeamsToolbar.vue';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
+import { syncTeamsSort, teamsSort } from '../teamsSort';
+import { orderTeams } from '../teamsOrder';
 
 // The Teams page, in Tiles or Details. Tiles: a New team button in the page head, then one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
@@ -97,6 +99,12 @@ const views: { mode: TeamsViewMode; label: string; tip: string }[] = [
   { mode: 'details', label: 'Details', tip: 'Details: one row per team, to compare teams and select several' },
 ];
 watch(teamsViewMode, () => void fit());
+// The sort chosen with the table's headers (teamsSort.ts), kept on the computer and read again each time the list is
+// shown; the tiles follow it with the table's comparers (teamsOrder.ts). No sort: the order given.
+onMounted(() => { void syncTeamsSort(props.api); });
+watch(() => props.api, (api) => void syncTeamsSort(api));
+const tiles = computed(() => orderTeams(props.teams, teamsSort.value));
+const archivedTiles = computed(() => orderTeams(props.archived, teamsSort.value));
 // The Details view's selection: the ids ticked in one table, the active teams' or the archived teams'. Ticking in one
 // table clears the other; a team that leaves its list (archived, deleted) leaves the selection.
 const selection = ref<{ archived: boolean; ids: number[] }>({ archived: false, ids: [] });
@@ -150,7 +158,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     </template>
     <template v-else>
     <div class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="team-grid">
-      <div v-for="t in teams" :key="t.id" class="tile-cell">
+      <div v-for="t in tiles" :key="t.id" class="tile-cell">
       <div class="team-card" :class="`is-${teamState(t)}`" :data-state="teamState(t)" data-test="team-card">
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
@@ -186,7 +194,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <template v-if="archived.length">
       <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
       <div v-if="showArchived" class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="archived-grid">
-        <div v-for="t in archived" :key="t.id" class="tile-cell">
+        <div v-for="t in archivedTiles" :key="t.id" class="tile-cell">
         <div class="team-card archived" data-test="archived-team-card">
           <button class="card-open" @click="emit('open', t.id)">
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>

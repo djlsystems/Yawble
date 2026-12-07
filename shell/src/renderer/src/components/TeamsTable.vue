@@ -2,7 +2,9 @@
 import { computed, ref } from 'vue';
 import type { TeamSummary } from '../../../shared/coreTypes';
 import { ago } from '../board/cards';
-import { memberCounts, teamState, type TeamState } from '../teamState';
+import { memberCounts, teamState } from '../teamState';
+import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
+import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
 import AlertMark from './AlertMark.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
@@ -14,7 +16,8 @@ import { usePhone } from '../phone';
  * the team; neither list is drawn here), then, on a team that is not archived, its Settings. A row that is not archived
  * shows the team's state like a tile does: a coloured left edge (moving while running). The page keeps the selection; the table draws
  * it and says what changed. A click on a box ticks or unticks that row; a shift-click sets every row from the last
- * clicked one to this one the same way. The sort is the table's own (the order given until a header is clicked).
+ * clicked one to this one the same way. A header click sorts by that column (ascending, then descending); the sort is
+ * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given.
  */
 const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<number, number>; selected: number[] }>();
 const emit = defineEmits<{
@@ -25,44 +28,16 @@ const emit = defineEmits<{
   settings: [team: TeamSummary];
 }>();
 
-type SortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
 const phone = usePhone();
-const sort = ref<{ key: SortKey; desc: boolean } | null>(null);
 
-/** When the team last did something; null when the core does not say (TeamSummary has no such field yet). */
-function lastActivity(t: TeamSummary): string | null {
-  if (!('lastActivityAt' in t)) return null;
-  const v = t.lastActivityAt;
-  return typeof v === 'string' && v ? v : null;
-}
 /** The repository's folder name (the full path is the tooltip). */
 const repoName = (p: string | null) => (p ? p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p : '');
-/** The states in the order the state chip ranks them: the busiest first. */
-const stateRank: Record<TeamState, number> = { running: 0, waiting: 1, paused: 2, queued: 3, idle: 4 };
 
-const compare: Record<SortKey, (a: TeamSummary, b: TeamSummary) => number> = {
-  name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
-  state: (a, b) => stateRank[teamState(a)] - stateRank[teamState(b)],
-  running: (a, b) => a.running - b.running,
-  queued: (a, b) => a.queued - b.queued,
-  // A team with no last activity sorts as the oldest.
-  last: (a, b) => (Date.parse(lastActivity(a) ?? '') || 0) - (Date.parse(lastActivity(b) ?? '') || 0),
-};
-const rows = computed(() => {
-  const s = sort.value;
-  if (!s) return props.teams;
-  const by = compare[s.key];
-  // Ties keep the given order (Array.prototype.sort is stable); the name breaks ties of the other columns.
-  return [...props.teams].sort((a, b) => {
-    const d = by(a, b) || (s.key === 'name' ? 0 : compare.name(a, b));
-    return s.desc ? -d : d;
-  });
-});
-function sortBy(key: SortKey) {
-  sort.value = sort.value?.key === key ? { key, desc: !sort.value.desc } : { key, desc: false };
-}
-const ariaSort = (key: SortKey) => (sort.value?.key === key ? (sort.value.desc ? 'descending' : 'ascending') : 'none');
-const arrow = (key: SortKey) => (sort.value?.key === key ? (sort.value.desc ? ' ▾' : ' ▴') : '');
+// The kept sort (teamsSort.ts) in the shared order (teamsOrder.ts), so the Tiles show the same order.
+const rows = computed(() => orderTeams(props.teams, teamsSort.value));
+function sortBy(key: TeamsSortKey) { setTeamsSort(nextTeamsSort(teamsSort.value, key)); }
+const ariaSort = (key: TeamsSortKey) => (teamsSort.value?.key === key ? (teamsSort.value.dir === 'desc' ? 'descending' : 'ascending') : 'none');
+const arrow = (key: TeamsSortKey) => (teamsSort.value?.key === key ? (teamsSort.value.dir === 'desc' ? ' ▾' : ' ▴') : '');
 
 // ---- the selection ----
 const picked = computed(() => new Set(props.selected));
