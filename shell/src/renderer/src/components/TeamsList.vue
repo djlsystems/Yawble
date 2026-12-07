@@ -23,11 +23,11 @@ import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode 
 import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
 
-// The Teams page, in Tiles or Details. Tiles: a New team button in the page head, then one grid of equally sized tiles,
+// The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
 // counts), a row of icon buttons, then the recent deliverables, which scroll inside the tile. The tile's buttons:
-// backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (New team, and the
-// actions on the selected teams), then the table (TeamsTable.vue).
+// backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
+// selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number> }>();
 const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
@@ -131,7 +131,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <div class="teams-head">
       <h2>Teams</h2>
       <span class="head-actions">
-      <button v-if="teamsViewMode !== 'details'" type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
+      <button type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
         @click="emit('new-team')"><Icon name="plus" :size="16" /><span>New team</span></button>
       <div class="view-switch" role="group" aria-label="Show the teams as" data-test="teams-view-switch">
         <button v-for="v in views" :key="v.mode" type="button" class="view-btn" :class="{ on: teamsViewMode === v.mode }" :aria-pressed="teamsViewMode === v.mode"
@@ -145,8 +145,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
     <template v-if="teamsViewMode === 'details'">
-      <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived"
-        @new-team="emit('new-team')" @done="clearSelection" />
+      <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" />
       <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
         @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
@@ -234,7 +233,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .view-btn.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
 .view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .phone .view-btn { width: 44px; height: 44px; }
-/* Tiles: New team sits in the head, left of the view switch (Details has it in its toolbar instead). */
+/* New team sits in the head, left of the view switch, in Tiles and Details. */
 .head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 .head-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; font-size: 12.5px; line-height: 1;
   white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
