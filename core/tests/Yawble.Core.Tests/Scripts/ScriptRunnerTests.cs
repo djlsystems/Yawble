@@ -187,11 +187,11 @@ public sealed class ScriptRunnerTests : IDisposable
             await Ask(request, "run.start");
             Print(request, "building\n");
             await Ask(request, "run.end", new JsonObject { ["exitCode"] = 0 });
-            var hit = new SandboxLimitHit(SandboxLimitKind.Memory, 512);
+            var hit = new SandboxLimitHit(SandboxLimitKind.Disk, 512);
             return new LaunchOutcome("r-test", RunEnd.Failed, hit.Reason, new SupervisedExit(RunEnd.Failed, 137, false, TimeSpan.Zero, null, false, Limit: hit), []);
         });
         Assert.Equal(ScriptRunStatus.Failed, limited.Status);
-        Assert.Equal(new SandboxLimitHit(SandboxLimitKind.Memory, 512).Reason, limited.Reason);
+        Assert.Equal(new SandboxLimitHit(SandboxLimitKind.Disk, 512).Reason, limited.Reason);
     }
 
     [Fact]

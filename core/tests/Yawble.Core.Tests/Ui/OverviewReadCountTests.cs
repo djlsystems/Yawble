@@ -171,7 +171,7 @@ public class OverviewReadCountTests
         var everyone = rig.Store.MemberRows();
         foreach (var m in everyone.Where(m => m.Team == name))
         {
-            var own = rig.Policies.Effective(m.Id, rig.Layouts.For(m, everyone), 16_384);
+            var own = rig.Policies.Effective(m.Id, rig.Layouts.For(m, everyone));
             Assert.Equal(PolicyBanner.Net(own.Policy), cards[m.Name]["net"]?.GetValue<string>());
             Assert.Equal(own.Violations.Count, cards[m.Name]["policyProblems"]!.AsArray().Count);
         }
@@ -187,8 +187,8 @@ public class OverviewReadCountTests
         foreach (var m in everyone)
         {
             var layout = rig.Layouts.For(m, everyone);
-            var own = rig.Policies.Effective(m.Id, layout, 16_384);
-            var withShared = rig.Policies.Effective(m.Id, layout, 16_384, shared);
+            var own = rig.Policies.Effective(m.Id, layout);
+            var withShared = rig.Policies.Effective(m.Id, layout, shared);
             Assert.Equal(System.Text.Json.JsonSerializer.Serialize(own.Policy), System.Text.Json.JsonSerializer.Serialize(withShared.Policy));
             Assert.Equal(own.Violations, withShared.Violations);
         }
