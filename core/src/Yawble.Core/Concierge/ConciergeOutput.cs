@@ -14,6 +14,7 @@ namespace Yawble.Core.Concierge;
 /// <item>Grok (json): one summary object at the end; its "text" is the answer.</item>
 /// <item>Antigravity (stream-json): each agent_response step's text as it is written, each tool step once it is done;
 ///   the result event's "response" is the final answer.</item>
+/// <item>Yawble Agent (stream-json): Claude's events, read the same way.</item>
 /// <item>Codex, Copilot: plain text; the whole output (without terminal escapes) is the answer.</item>
 /// </list>
 /// </summary>
@@ -29,7 +30,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
     private readonly SortedDictionary<int, StringBuilder> _agySteps = []; // Antigravity: each response step's text so far
 
     /// <summary>The CLI's own bookkeeping steps, not something the person needs to see (Claude's deferred-tool lookup).</summary>
-    private static readonly HashSet<string> Hidden = new(StringComparer.Ordinal) { "ToolSearch", "TodoWrite" };
+    private static readonly HashSet<string> Hidden = new(StringComparer.Ordinal) { "ToolSearch", "TodoWrite", "todo" };
     private string? _final;
     private string? _error;
 
@@ -62,7 +63,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
             lock (_lock)
             {
                 if (_final is not null) return _final;
-                if (cli == AgentCli.Claude) return string.Join("\n\n", _texts);
+                if (cli is AgentCli.Claude or AgentCli.YawbleAgent) return string.Join("\n\n", _texts);
                 if (cli.IsGrok()) return "";
                 if (cli == AgentCli.Antigravity) return string.Join("\n\n", _agySteps.Values.Select(s => s.ToString().Trim()).Where(s => s.Length > 0));
                 return Clean(_plain.ToString() + _line);
@@ -103,6 +104,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
         switch (cli)
         {
             case AgentCli.Claude:
+            case AgentCli.YawbleAgent:
                 ClaudeLine(line);
                 break;
             case AgentCli.Grok:
@@ -141,8 +143,8 @@ public sealed partial class ConciergeOutput(AgentCli cli)
             {
                 var isError = root.TryGetProperty("is_error", out var e) && e.ValueKind == JsonValueKind.True;
                 var result = Str(root, "result");
-                if (isError) _error = result ?? Str(root, "subtype") ?? "the agent reported an error";
-                _final = (result ?? string.Join("\n\n", _texts)).Trim();
+                if (isError) _error = (string.IsNullOrWhiteSpace(result) ? null : result) ?? Str(root, "subtype") ?? "the agent reported an error";
+                _final = (string.IsNullOrWhiteSpace(result) ? string.Join("\n\n", _texts) : result).Trim();
             }
         }
         catch (JsonException)
