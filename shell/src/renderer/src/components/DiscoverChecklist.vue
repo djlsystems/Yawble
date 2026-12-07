@@ -384,6 +384,7 @@ defineExpose({ dirtyCount, start, save });
         <ul class="small mono other" data-test="discover-other">
           <li v-for="r in data.otherRules" :key="r.id">
             <span :class="r.decision">{{ r.pattern }} &rarr; {{ r.decision }}</span>
+            <span v-if="r.commit" class="muted" :data-test="`other-commit-${r.id}`">any commit of the team's repository</span>
             <span class="muted">{{ r.teamId === null ? 'every team' : (teams.find((t) => t.id === r.teamId)?.name ?? `team ${r.teamId}`) }}</span>
             <button class="mini" :data-test="`other-remove-${r.id}`" :aria-label="`Remove rule ${r.pattern}`" :disabled="removingRule !== null" @click="removeRule(r.id)"><BusyLabel :busy="removingRule === r.id" text="Removing…">Remove</BusyLabel></button>
           </li>
