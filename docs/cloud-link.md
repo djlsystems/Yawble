@@ -380,16 +380,109 @@ What the desktop does with the cloud's messages:
 
 ## Capabilities in the hello
 
-When it connects, the app sends a hello: `{"type": "hello", "name", "os", "version", "caps": [...]}`. `caps` says
-what this computer understands:
+When it connects, the app sends a hello: `{"type": "hello", "name", "os", "version", "caps": [...], "actionKid",
+"policy"}`. `caps` says what this computer understands:
 
 | Cap | Meaning |
 |---|---|
 | `access` | The app checks each call's `access` and refuses a read-only viewer's changes (above). |
 | `summary` | The app answers `org.summary`, `org.summary.watch` and `org.summary.unwatch`, and pushes `org.summaryChanged` while watched (below). |
 | `logsTail` | The app answers `logs.tail` and `logs.untail`, and pushes `logs.tailEntry` while tailed (below). |
+| `actions` | The app takes signed organization actions (below, "Organization actions"). |
+
+`actionKid` is the organization key the app pinned (64 hex), or `null` before the first. `policy` is `{"version": n}`, the
+computer policy applied, or `null` when none.
 
 The site shows a computer whose hello lacks `summary` as "update Yawble to appear here" on the org dashboard.
+
+## Organization actions
+
+Actions an organization's admins approve (script runs, pushes, rollbacks, the computer policy) reach this computer as
+**bundles** signed with the organization's action key. The site relays them; it cannot make one this computer will run.
+The code is `core/src/Yawble.Core/Link/ActionKeyTrust.cs`, `ActionBundleVerifier.cs`, `ActionDeliveryClient.cs`,
+`OrgActionsStore.cs` and `OrgActionHandlers.cs`.
+
+### The organization key
+
+- **Wire rules.** ES256 (ECDSA P-256, SHA-256), signatures in IEEE P1363 form (64 bytes); public keys as SPKI DER;
+  both base64url without padding. `kid` is the lowercase hex SHA-256 of the SPKI DER; the fingerprint is its first 8
+  bytes in uppercase hex, in four groups (`A1B2-C3D4-E5F6-0718`). Times are UTC, `yyyy-MM-ddTHH:mm:ss.fffffffZ`.
+- **`action.key`** (site → app): `{type, org, current: {kid, publicKey, alg: "ES256", fingerprint, created}, chain:
+  [{kid, publicKey, prevKid, created, endorsement}], repin}`. A message whose `current` is not a P-256 key with that kid,
+  or whose `alg` is not `ES256`, is ignored.
+- **First pin.** With no pin, `current` is pinned at once, with its org id: the trust of the attach itself. The window
+  shows a notice with the fingerprint until OK (`link.dismissActionKey`); its "This is not my organization" is the detach.
+- **Rotation.** Each link of `chain` (oldest first, at most 20) must follow the key before it (`prevKid`), be its own
+  key's kid, and carry the key before's signature (`endorsement`) over the rotation text: the UTF-8 of
+  `yawble-action-key/1`, the org id, the new kid, the new public key and `created`, joined with `\n`, no newline at the
+  end. The last link is `current`. Then `current` is pinned and the key before it kept for grace. Nobody is asked; an
+  Activity line says the key was renewed.
+- **Re-pin.** `repin: true` pins nothing. The new key waits for the window's **Trust the new key**
+  (`link.trustActionKey {kid}`: pinned, the old pin dropped, the hello sent again with the new `actionKid`) or **Not now**
+  (`link.dismissActionKey`: hidden until the site asks again). Every bundle meanwhile is refused `bad_signature`, summary
+  "Organization key not confirmed on this computer".
+- **A chain that fails** (a bad endorsement, a broken `prevKid`, no chain, a chain that does not end at `current`,
+  another org, more than 20 links): no offer to trust. Every bundle is refused `bad_signature`, summary "Organization
+  key change could not be verified", until the computer is detached and attached again.
+- **Detach** (the window, the site's `detached`, a site that no longer knows the computer) clears the trust record, the
+  journal and the results; the Activity lines stay.
+
+### Bundles
+
+`action` (site → app): `{type, bundle: <base64url of the payload bytes>, sig: {v: 1, kid, s}}`. `s` signs
+`"yawble-action/1\n"` followed by the payload bytes, exactly as sent: nothing is re-serialised to verify. The payload is
+UTF-8 JSON: `v` (1), `kind` (`run`, `rollback`, `policy`), `bundleId` (`ab_` and 12 characters), `org`, `instance`,
+`run` (null only for `policy`), `approval`, `requester {id, email, user}`, `approvers` (0 to 3), `issued`, `expires`,
+`nonce`, `kid`, `script {id, version, name, contentHash}` or null, `steps` (run: `{n, method, params, summary, undo}`,
+1 to 100; rollback: `{n, undo}`; policy: none), `rollbackOf {run, bundleId}` (rollback), `policy {version, settings}`
+(policy).
+
+The app checks, in this order; the first that fails answers `action.result` with `status: "refused"` and that code,
+with no ack before it:
+
+| Code | When |
+|---|---|
+| `bad_bundle` | `bundle` is not base64url. (No bundle id can be read: nothing is answered; an Activity line stays.) |
+| `too_large` | The payload is over 4 194 304 bytes. |
+| `bad_signature` | `sig.kid` is neither the pinned key nor the one before it, a re-pin waits, a key change failed, or `s` does not verify. |
+| `bad_bundle` | Only now are the bytes read as JSON: not JSON, `v` ≠ 1, a required field missing or of the wrong type, `issued` more than 5 minutes ahead, or the payload's `kid` ≠ `sig.kid`. |
+| `wrong_target` | `org` is not the pinned org, or `instance` not this computer. |
+| `expired` | Now is after `expires`. |
+| `replayed` | The `bundleId` is known with another `run`, `instance`, `kind`, `steps` or `policy`; a `policy` whose version is not above the one applied; a `rollback` of a bundle already undone. |
+| `disabled` | "Actions from my organization" is Never (never for a `policy` bundle). |
+| `declined` | The person answered Not now to Ask me first. |
+
+A bundle that passed: **Run and tell me** answers `action.ack {bundleId, state: "running"}` and runs it; **Ask me
+first** answers `action.ack {state: "asking"}` and waits for the window (`link.answerOrgAction {bundleId, run}`); a yes
+after `expires` is `expired`, and at `expires` an unanswered one is answered `expired`. A `policy` bundle is never asked
+about. The same bundle again (same id, same payload but for `nonce`, `issued`, `kid` and the signature) is answered with
+its state or its result, never run twice.
+
+- **Running.** One bundle at a time, through the handler of its kind. `action.cancel {bundleId}` (site → app) stops a
+  bundle none of whose steps has started (asking or queued): `cancelled`. After a step started it is ignored.
+- **`action.result`** (app → site), once per bundle: `{type, bundleId, run, ok, status, code, stepReached, steps: [{n,
+  ok, error: {code, message} | null, undoable}], summary, undoUntil, policyVersion, finished}`. `status` is `done`,
+  `failed`, `refused`, `cancelled`, `undone` or `undo_failed`; `ok` is true for `done` and `undone`. `steps` is capped at
+  the bundle's step count, `summary` and each `message` cut to 400 UTF-16 units, each error `code` to 64.
+- **Kept.** Each result is kept until the site's `action.result.ack {bundleId}` and sent again after each hello, for 30
+  days. A bundle's record (the replay check) is kept until its `expires` + 1 day. A bundle queued or running when the
+  app stopped ends `failed` at the next start. All of it is in `org-actions.json` in the data folder.
+
+### "Actions from my organization"
+
+Run and tell me (`runAndTell`), Ask me first (`askFirst`) or Never (`never`). Until the person chooses, Run and tell me
+on Enterprise and Ask me first otherwise. A computer policy may lock it to Run and tell me (`locked`, `lockedBy`); the
+window cannot change it then.
+
+### The window's calls
+
+All window-only (refused over the Cloud Link, and to the Concierge, a companion or an agent), each answering like
+`link.orgActions`, which is also pushed as `link.orgActionsChanged` on every change (never sent up):
+
+- `link.orgActions`: `{org, key: {kid, fingerprint, created, since, byUser, previous} | null, notice, repin: {kid,
+  fingerprint, trusted, since, hidden} | null, broken: {at, why} | null, setting: {value, chosen, default, locked,
+  lockedBy}, asking: [{bundleId, kind, issued, expires, payload}], activity: [{at, text, dim}]}`.
+- `link.trustActionKey {kid}`, `link.dismissActionKey`, `link.setOrgActions {value}`, `link.answerOrgAction {bundleId, run}`.
 
 ## The org dashboard
 
