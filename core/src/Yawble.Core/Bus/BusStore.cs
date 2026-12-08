@@ -341,6 +341,22 @@ public sealed partial class BusStore : IDisposable
         return list;
     }
 
+    /// <summary>The open deliverables that touched a team (not ended, as <see cref="DeliverableEnded"/> reads it), oldest first. One statement.</summary>
+    public IReadOnlyList<long> OpenDeliverablesOf(string team)
+    {
+        using var cmd = Command(
+            """
+            SELECT h.id FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
+            WHERE t.team = lower($team) AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
+            ORDER BY h.id;
+            """,
+            ("$team", team));
+        using var r = cmd.ExecuteReader();
+        var list = new List<long>();
+        while (r.Read()) list.Add(r.GetInt64(0));
+        return list;
+    }
+
     /// <summary>Wakes asked for in this deliverable that have not fired.</summary>
     public int OpenWakes(long correlation) =>
         (int)Scalar<long>("SELECT count(*) FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = $c;", ("$c", correlation));
