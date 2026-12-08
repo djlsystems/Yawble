@@ -275,6 +275,162 @@ public class YawbleAgentLaunchTests
         Assert.Contains(SandboxRequestInvariants.CheckRequest(request, run), p => p.Contains(key, StringComparison.Ordinal));
     }
 
+    private const string PolicyInstance = "inst_Q1w2E3r4";
+
+    /// <summary>A policy as the store makes it: the agent keys, and a desktop key the file must never carry.</summary>
+    private static YawbleAgentPolicyFile APolicy()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "yawble-agentpolicy-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        var store = new Yawble.Core.Link.ComputerPolicyStore(dir, () => PolicyInstance);
+        store.Save(new Yawble.Core.Link.AppliedComputerPolicy
+        {
+            InstanceId = PolicyInstance, Org = "org_A1b2C3d4", OrgName = "Acme", Version = 8, Issued = "2026-12-08T12:00:00.0000000Z",
+            Settings = new JsonObject
+            {
+                ["agent.noYolo"] = true, ["agent.allowedModels"] = new JsonArray("gpt-5.4-mini"), ["desktop.orgActionsLock"] = "run_and_tell",
+            },
+        });
+        return store.AgentFile()!;
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    [InlineData(TargetOs.MacOS)]
+    public void WithAComputerPolicy_TheRunGetsItsFileAndTheInstanceId_AndWithoutOneNeither(TargetOs os)
+    {
+        var l = PolicyFixtures.Layout(os, AgentCli.YawbleAgent);
+        var policy = APolicy();
+        var sep = os == TargetOs.Windows ? "\\" : "/";
+        var env = AgentPresets.Environment(l, Mode, "t", null, policy);
+        Assert.Equal(l.Workspace + sep + ".yawble" + sep + "agent-policy.json", env["YAWBLE_AGENT_POLICY"]);
+        Assert.Equal(AgentPresets.YawbleAgentPolicyPath(l), env["YAWBLE_AGENT_POLICY"]);
+        Assert.Equal(PolicyInstance, env["YAWBLE_INSTANCE_ID"]);
+        // Its file is seeded with the policy's content: the agent.* keys only.
+        var seeds = AgentPresets.Seeds(l, Mode, null, policy);
+        Assert.Equal([AgentPresets.McpConfigPath(l), AgentPresets.YawbleAgentPolicyPath(l)], seeds.Select(s => s.Path));
+        var body = JsonNode.Parse(seeds[1].Content)!.AsObject();
+        Assert.Equal(["agent.noYolo", "agent.allowedModels"], body["settings"]!.AsObject().Select(k => k.Key));
+        Assert.DoesNotContain("desktop.", seeds[1].Content);
+        Assert.Equal((8, true, PolicyInstance), ((int)body["version"]!, (bool)body["managed"]!, (string)body["instanceId"]!));
+
+        // No policy: neither variable, and no file.
+        var none = AgentPresets.Environment(l, Mode, "t");
+        Assert.DoesNotContain("YAWBLE_AGENT_POLICY", none.Keys);
+        Assert.DoesNotContain("YAWBLE_INSTANCE_ID", none.Keys);
+        Assert.Single(AgentPresets.Seeds(l, Mode));
+        // Another CLI never gets them, policy or not.
+        var claude = PolicyFixtures.Layout(os, AgentCli.Claude);
+        var claudeEnv = AgentPresets.Environment(claude, CredentialMode.ClaudeSubscription, "t", null, policy);
+        Assert.DoesNotContain("YAWBLE_AGENT_POLICY", claudeEnv.Keys);
+        Assert.DoesNotContain("YAWBLE_INSTANCE_ID", claudeEnv.Keys);
+        Assert.DoesNotContain(AgentPresets.Seeds(claude, CredentialMode.ClaudeSubscription, null, policy), s => s.Path.EndsWith("agent-policy.json", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    [InlineData(TargetOs.MacOS)]
+    public void TheCompiledRequest_WithAComputerPolicy_PassesTheInvariants_AndCarriesTheVariablesAndTheFile(TargetOs os)
+    {
+        var policy = APolicy();
+        var run = PolicyFixtures.Run(os, Mode) with { YawbleAgentPolicy = policy };
+        var c = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run);
+        Assert.Empty(SandboxRequestInvariants.Check(c, run));
+        var env = ((JsonArray)c.Request["process"]!["env"]!).Select(n => n!.GetValue<string>()).ToList();
+        Assert.Contains("YAWBLE_AGENT_POLICY=" + AgentPresets.YawbleAgentPolicyPath(run.Layout), env);
+        Assert.Contains("YAWBLE_INSTANCE_ID=" + PolicyInstance, env);
+        Assert.Equal(policy.Content, c.Seeds.Single(s => s.Path == AgentPresets.YawbleAgentPolicyPath(run.Layout)).Content);
+
+        var plain = PolicyFixtures.Run(os, Mode);
+        var p = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, plain);
+        Assert.Empty(SandboxRequestInvariants.Check(p, plain));
+        var plainEnv = ((JsonArray)p.Request["process"]!["env"]!).Select(n => n!.GetValue<string>()).ToList();
+        Assert.DoesNotContain(plainEnv, e => e.StartsWith("YAWBLE_AGENT_POLICY=", StringComparison.Ordinal) || e.StartsWith("YAWBLE_INSTANCE_ID=", StringComparison.Ordinal));
+        Assert.DoesNotContain(p.Seeds, s => s.Path == AgentPresets.YawbleAgentPolicyPath(plain.Layout));
+    }
+
+    [Theory]
+    [InlineData(true, "YAWBLE_AGENT_POLICY", null)]
+    [InlineData(true, "YAWBLE_AGENT_POLICY", "/home/alice/policy.json")]
+    [InlineData(true, "YAWBLE_INSTANCE_ID", null)]
+    [InlineData(true, "YAWBLE_INSTANCE_ID", "inst_Other0001")]
+    [InlineData(false, "YAWBLE_AGENT_POLICY", "/tmp/agent-policy.json")]
+    [InlineData(false, "YAWBLE_INSTANCE_ID", "inst_Q1w2E3r4")]
+    public void APolicyVariableMissingWrongOrWithoutAPolicy_IsRefused(bool withPolicy, string key, string? value)
+    {
+        var run = withPolicy ? PolicyFixtures.Run(TargetOs.Linux, Mode) with { YawbleAgentPolicy = APolicy() } : PolicyFixtures.Run(TargetOs.Linux, Mode);
+        var c = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run);
+        Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));
+        var request = (JsonObject)c.Request.DeepClone();
+        var env = ((JsonArray)request["process"]!["env"]!).Select(n => n!.GetValue<string>()).Where(e => !e.StartsWith(key + "=", StringComparison.Ordinal)).ToList();
+        if (value is not null) env.Add($"{key}={value}");
+        request["process"]!["env"] = new JsonArray(env.Select(e => (JsonNode?)e).ToArray());
+        Assert.Contains(SandboxRequestInvariants.CheckRequest(request, run), p => p.Contains(key, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void APolicyVariableOnAnotherCli_AMalformedInstanceId_OrAPolicyFileWithADesktopKey_IsRefused()
+    {
+        // A Claude run carrying either variable.
+        var claude = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription);
+        var cc = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, claude);
+        foreach (var key in new[] { "YAWBLE_AGENT_POLICY", "YAWBLE_INSTANCE_ID" })
+        {
+            var request = (JsonObject)cc.Request.DeepClone();
+            request["process"]!["env"]!.AsArray().Add($"{key}=x");
+            Assert.Contains(SandboxRequestInvariants.CheckRequest(request, claude), p => p.Contains(key, StringComparison.Ordinal));
+        }
+        // An instance id that is not one (too long, a space, a slash, empty).
+        foreach (var bad in new[] { new string('a', 33), "inst Q1", "inst/Q1", "" })
+        {
+            var run = PolicyFixtures.Run(TargetOs.Linux, Mode) with { YawbleAgentPolicy = APolicy() with { InstanceId = bad } };
+            // The compiler checks its own output: it never builds the request.
+            var refused = Assert.Throws<InvalidOperationException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run));
+            Assert.Contains("YAWBLE_INSTANCE_ID", refused.Message);
+        }
+        Assert.True(AgentPresets.IsInstanceId(new string('a', 32)));
+        Assert.True(AgentPresets.IsInstanceId("A-z_0"));
+        // A policy file holding a desktop key, or another content than the policy's, or none at all.
+        var ok = PolicyFixtures.Run(TargetOs.Linux, Mode) with { YawbleAgentPolicy = APolicy() };
+        var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, ok);
+        var path = AgentPresets.YawbleAgentPolicyPath(ok.Layout);
+        var withDesktop = """{"settings":{"agent.noYolo":true,"desktop.orgActionsLock":"run_and_tell"}}""";
+        var forged = ok with { YawbleAgentPolicy = ok.YawbleAgentPolicy! with { Content = withDesktop } };
+        Assert.Contains(SandboxRequestInvariants.Check(compiled with { Seeds = [.. compiled.Seeds.Where(s => s.Path != path), new SeedFile(path, withDesktop)] }, forged),
+            p => p.Contains("desktop.orgActionsLock", StringComparison.Ordinal));
+        Assert.Contains(SandboxRequestInvariants.Check(compiled with { Seeds = [.. compiled.Seeds.Where(s => s.Path != path), new SeedFile(path, "{}")] }, ok),
+            p => p.Contains(path, StringComparison.Ordinal));
+        Assert.Contains(SandboxRequestInvariants.Check(compiled with { Seeds = [.. compiled.Seeds.Where(s => s.Path != path)] }, ok),
+            p => p.Contains(path, StringComparison.Ordinal));
+        // A file without a policy.
+        var plain = PolicyFixtures.Run(TargetOs.Linux, Mode);
+        var pc = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, plain);
+        Assert.Contains(SandboxRequestInvariants.Check(pc with { Seeds = [.. pc.Seeds, new SeedFile(AgentPresets.YawbleAgentPolicyPath(plain.Layout), "{}")] }, plain),
+            p => p.Contains("agent-policy.json", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AYawbleAgentRequestCompiledWhileThePolicyTurnsYoloOff_IsRefused_AnotherCliIsNot()
+    {
+        var noYolo = new YawbleAgentNoYolo("Acme", 4);
+        const string sentence = "Acme's policy for this computer (version 4) turns off yolo mode (agent.noYolo), so Yawble Agent members cannot run here. Other agents still can.";
+        Assert.Equal(sentence, noYolo.Refusal);
+        // The compiler checks its own output: a Yawble Agent run that reached it anyway is never built.
+        var run = PolicyFixtures.Run(TargetOs.Linux, Mode) with { YawbleAgentPolicy = APolicy(), YawbleAgentNoYolo = noYolo };
+        var refused = Assert.Throws<InvalidOperationException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run));
+        Assert.Contains(sentence, refused.Message);
+        // The same request compiled without it passes; with it, the invariants name it.
+        var ok = run with { YawbleAgentNoYolo = null };
+        var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, ok);
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, ok));
+        Assert.Equal([sentence], SandboxRequestInvariants.Check(compiled, run));
+        // Another CLI is not held to it.
+        var claude = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription) with { YawbleAgentNoYolo = noYolo };
+        var cc = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, claude);
+        Assert.Empty(SandboxRequestInvariants.Check(cc, claude));
+    }
+
     [Fact]
     public void ACommitCoAuthoredByIt_IsAiAttribution_ButAPersonAtYawbleIsNot()
     {

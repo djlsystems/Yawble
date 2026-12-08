@@ -94,6 +94,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
         var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct) : [];
         needsYou += syncNotes.Count;
         foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team));
+        // Deliverables the stall watcher raised to the person ("Team X: deliverable N stalled"), until something moves in them.
+        var stalls = bus.StallRaises();
+        needsYou += stalls.Count;
+        foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.Title, s.Team));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -110,6 +114,15 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["toolAsks"] = toolAsks,
             ["folderAsks"] = folderAsks,
             ["releaseChecks"] = releaseChecks,
+            // Deliverables raised as stalled: { team, teamId, deliverable, at, title }, oldest first ([] when none).
+            ["stalls"] = new JsonArray([.. stalls.Select(s => (JsonNode)new JsonObject
+            {
+                ["team"] = s.Team,
+                ["teamId"] = s.TeamId,
+                ["deliverable"] = s.Deliverable,
+                ["at"] = s.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                ["title"] = s.Title,
+            })]),
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
             // The window's bell lists them and marks their teams.
             ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
@@ -130,6 +143,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             // they could not be read.
             ["hostTasks"] = HostTasksRunning(),
         };
+        // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
+        var shown = bus.StallsNow();
+        foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
+            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId)) row["stall"] = StallJson.OfTeam(shown, teamId);
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;

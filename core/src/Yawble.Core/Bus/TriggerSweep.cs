@@ -141,8 +141,9 @@ internal sealed class TriggerSweep
         {
             try
             {
-                var member = _store.Member(wake.MemberId);
-                if (member is null || _store.Find(wake.CausationSeq) is null) continue;
+                var member = _store.Member(wake.MemberId)
+                    ?? throw new InvalidOperationException("its member is gone");
+                if (_store.Find(wake.CausationSeq) is null) throw new InvalidOperationException("the message it was asked from is gone");
                 var text = $"Wake-up you asked for earlier (wake_me): {wake.Note}";
                 var seq = _store.InTransaction(() =>
                 {
@@ -150,15 +151,50 @@ internal sealed class TriggerSweep
                     _store.MarkWakeFired(wake.Id, m.Seq);
                     return m.Seq;
                 });
+                _wakeFailures.Remove(wake.Id);
                 Log($"{member.Qualified}: woken (wake {wake.Id}) as message {seq}");
             }
             catch (Exception ex)
             {
-                var member = MemberOrNull(wake.MemberId);
-                Logs.Diag.Warning("triggers", $"wake {wake.Id} failed: {ex.GetType().Name}: {ex.Message}",
-                    ("team", member?.Team), ("member", member?.Qualified), ("wake", wake.Id), ("schedule", "wake"),
-                    ("causation", wake.CausationSeq),("exception", ex.GetType().Name));
+                WakeFailed(wake, ex);
             }
+        }
+    }
+
+    /// <summary>The wakes whose delivery failed once, by id: each is tried once more at the next sweep.</summary>
+    private readonly Dictionary<long, int> _wakeFailures = [];
+
+    /// <summary>A wake is tried this many times in all; then it is given up (cancelled), so it counts as no wake.</summary>
+    internal const int WakeTries = 2;
+
+    /// <summary>
+    /// A wake whose delivery failed is tried once more at the next sweep; when that fails too it is given up (fired_seq 0,
+    /// as a cancelled wake), so nothing waits on it: the deliverable is not kept from idleness or a stall by a wake that
+    /// will never come.
+    /// </summary>
+    private void WakeFailed(WakeRow wake, Exception ex)
+    {
+        var member = MemberOrNull(wake.MemberId);
+        var tries = _wakeFailures.GetValueOrDefault(wake.Id) + 1;
+        var givenUp = tries >= WakeTries;
+        Logs.Diag.Warning("triggers", $"wake {wake.Id} failed (try {tries} of {WakeTries}{(givenUp ? ", given up" : ", tried again")}): {ex.GetType().Name}: {ex.Message}",
+            ("team", member?.Team), ("member", member?.Qualified), ("wake", wake.Id), ("schedule", "wake"),
+            ("causation", wake.CausationSeq), ("exception", ex.GetType().Name), ("try", tries));
+        if (!givenUp)
+        {
+            _wakeFailures[wake.Id] = tries;
+            return;
+        }
+        _wakeFailures.Remove(wake.Id);
+        try
+        {
+            _store.MarkWakeFired(wake.Id, 0);
+            Log($"wake {wake.Id}{(member is null ? "" : $" of {member.Qualified}")}: given up after {WakeTries} failed deliveries ({ex.Message})");
+        }
+        catch (Exception markEx)
+        {
+            Logs.Diag.Warning("triggers", $"wake {wake.Id} could not be given up: {markEx.GetType().Name}: {markEx.Message}",
+                ("wake", wake.Id), ("exception", markEx.GetType().Name));
         }
     }
 

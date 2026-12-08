@@ -453,15 +453,9 @@ public sealed partial class IntegrationService
         if (decision == Decisions.Ask)
         {
             if (reason is null) throw new ArgumentException($"this call asks the person first: give a reason ({ReasonProperty}, one line)");
-            var id = Scalar(
-                """
-                INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, action)
-                VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $action) RETURNING id;
-                """,
-                ("$at", Now()), ("$i", integration), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", JsonSerializer.Serialize(callArgs)),
-                ("$r", Clip(SecretScrubber.Scrub(reason), 500)), ("$w", run.Correlation), ("$c", run.Causation), ("$action", op.Id));
+            var (id, joined) = AskOrJoin(run, integration, callArgs, Clip(SecretScrubber.Scrub(reason), 500), op.Id);
             Record("asked", ruleText);
-            return new ToolReply($"asked: {api.Name}'s {op.Id} waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", null);
+            return new ToolReply($"asked: {api.Name}'s {op.Id} waits for the person's approval (request {id}){JoinedText(joined)}. You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", null);
         }
         Record(Decisions.Allow, ruleText); // recorded first: an action is never unlogged, whatever the window does
         return await SendWebsiteAsync(api, request, ct);
@@ -474,7 +468,10 @@ public sealed partial class IntegrationService
 
     private void GrantScreenshot(AskRow ask, long apiId)
     {
-        lock (_screenshotGate) _screenshotGrants[(apiId, ask.TeamId, ask.Deliverable)] = (_clock.GetUtcNow() + ScreenshotGrantLife, ask.Id);
+        // every deliverable whose call joined the ask gets the picture too
+        var deliverables = JoinsOf(ask.Id).Select(j => j.Deliverable).Prepend(ask.Deliverable).Distinct().ToList();
+        lock (_screenshotGate)
+            foreach (var d in deliverables) _screenshotGrants[(apiId, ask.TeamId, d)] = (_clock.GetUtcNow() + ScreenshotGrantLife, ask.Id);
     }
 
     private long? TakeScreenshotGrant(long apiId, long teamId, long deliverable)

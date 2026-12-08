@@ -83,6 +83,7 @@ public static class BusHost
             AvailableAgents = availableAgents,
             Repos = repos,
             EnvVault = envVault,
+            StallWatch = true,
         });
         await engine.StartAsync();
         return engine;
