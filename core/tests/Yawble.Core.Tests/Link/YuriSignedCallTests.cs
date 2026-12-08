@@ -620,7 +620,8 @@ public class YuriSignedCallTests
         public async Task<JsonObject> AnswerAsync(JsonObject call)
         {
             JsonObject? sent = null;
-            await Link.AnswerAsync(call, m => { sent = m; return Task.CompletedTask; }, Ct);
+            // A call wrongly held would wait for the window forever: fail it instead of hanging the run.
+            await Link.AnswerAsync(call, m => { sent = m; return Task.CompletedTask; }, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
             Assert.NotNull(sent);
             return sent!;
         }
