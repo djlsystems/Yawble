@@ -128,6 +128,26 @@ public sealed record CommandLineDescription(RunKind Kind, IReadOnlyList<string> 
 /// <summary>A file the host writes into the member's folders before launch.</summary>
 public sealed record SeedFile(string Path, string Content);
 
+/// <summary>
+/// The computer policy a yawble-agent run is held to: this computer's instance id on the Cloud Link
+/// (YAWBLE_INSTANCE_ID) and the file yawble-agent reads at start (YAWBLE_AGENT_POLICY), in the shape of the cloud's
+/// GET /api/agent/policy answer with the agent.* keys only. Null when no policy is applied: neither variable is set.
+/// </summary>
+public sealed record YawbleAgentPolicyFile(string InstanceId, string Content);
+
+/// <summary>
+/// An applied computer policy that turns yolo mode off (agent.noYolo is the boolean true). Yawble Agent members always run
+/// with --yolo, so none runs on this computer while it is applied; other CLIs are not affected.
+/// </summary>
+public sealed record YawbleAgentNoYolo(string Org, int Version)
+{
+    public const string Key = "agent.noYolo";
+
+    /// <summary>The reason a refused run gives (the run-failed message and the member's Activity line).</summary>
+    public string Refusal =>
+        $"{Org}'s policy for this computer (version {Version}) turns off yolo mode ({Key}), so Yawble Agent members cannot run here. Other agents still can.";
+}
+
 /// <summary>One virtual host the run's gateway serves.</summary>
 public sealed record GatewayVhost(string Host, string Kind, string? Upstream, string? Credential, IReadOnlyList<string> AllowedPaths);
 
@@ -162,6 +182,22 @@ public static class AgentPresets
 
     /// <summary>yawble-agent's model variable: the run's model, else its own default deployment (it will not start without one).</summary>
     public const string YawbleAgentModelVariable = "YAWBLE_AGENT_MODEL";
+
+    /// <summary>The path of the computer policy's file yawble-agent reads at start (set only while a policy is applied).</summary>
+    public const string YawbleAgentPolicyVariable = "YAWBLE_AGENT_POLICY";
+
+    /// <summary>This computer's instance id on the Cloud Link, for yawble-agent's sign-in binding (set only while a policy is applied).</summary>
+    public const string YawbleInstanceIdVariable = "YAWBLE_INSTANCE_ID";
+
+    /// <summary>
+    /// The computer policy's file in a run: written fresh by the host before each Yawble Agent run that has a policy, removed
+    /// before one that has none. In the app's own folder of the member's workspace (the run cannot read the data folder).
+    /// </summary>
+    public static string YawbleAgentPolicyPath(RunLayout l) => Join(l, l.Workspace, ".yawble", "agent-policy.json");
+
+    /// <summary>An instance id as the cloud makes them and yawble-agent takes them: 1 to 32 of A-Z a-z 0-9 _ -.</summary>
+    public static bool IsInstanceId(string? id) =>
+        id is { Length: >= 1 and <= 32 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     /// <summary>
     /// yawble-agent's variables a run never gets: its Brave key (a credential the app does not hold), its Yawble Cloud site
@@ -767,9 +803,11 @@ public static class AgentPresets
 
     /// <summary>
     /// The preset's variables: config folder, base URLs, the placeholder credential, isolation. <paramref name="model"/> is
-    /// the run's model (Grok 2.x names it in GROK_DEFAULT_MODEL too).
+    /// the run's model (Grok 2.x names it in GROK_DEFAULT_MODEL too). <paramref name="agentPolicy"/>: the computer policy a
+    /// Yawble Agent run is held to (null: none, and neither of its variables is set); ignored for every other CLI.
     /// </summary>
-    public static IReadOnlyDictionary<string, string> Environment(RunLayout l, CredentialMode mode, string runToken, string? model = null)
+    public static IReadOnlyDictionary<string, string> Environment(RunLayout l, CredentialMode mode, string runToken, string? model = null,
+        YawbleAgentPolicyFile? agentPolicy = null)
     {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         switch (mode)
@@ -898,6 +936,12 @@ public static class AgentPresets
                 env[YawbleAgentGatewayUrlVariable] = "http://" + YawbleAgentModelHost;
                 env[YawbleAgentGatewayTokenVariable] = runToken;
                 env[YawbleAgentModelVariable] = string.IsNullOrWhiteSpace(model) ? Agents.ModelCatalog.YawbleAgentModels[0] : model.Trim();
+                // The computer policy: the file it reads at start and this computer's instance id; neither without one.
+                if (agentPolicy is not null)
+                {
+                    env[YawbleAgentPolicyVariable] = YawbleAgentPolicyPath(l);
+                    env[YawbleInstanceIdVariable] = agentPolicy.InstanceId;
+                }
                 break;
         }
         return env;
@@ -920,8 +964,9 @@ public static class AgentPresets
     /// <summary>
     /// The config the host seeds; never a credentials file (the credential invariants). <paramref name="model"/> is the
     /// run's model: a Grok 2.x run whose model is outside <see cref="GrokUnifiedModels"/> gets a gateway entry for it too.
+    /// <paramref name="agentPolicy"/>: a Yawble Agent run's computer policy, seeded as its file (none without one).
     /// </summary>
-    public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null)
+    public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null, YawbleAgentPolicyFile? agentPolicy = null)
     {
         if (CliOf(mode) == AgentCli.YawbleAgent)
         {
@@ -934,7 +979,8 @@ public static class AgentPresets
                     ["bus"] = new JsonObject { ["type"] = "stdio", ["command"] = BridgePath(l), ["args"] = new JsonArray() },
                 },
             };
-            return [new SeedFile(McpConfigPath(l), mcp.ToJsonString(SandboxJson.Indented))];
+            var mcpSeed = new SeedFile(McpConfigPath(l), mcp.ToJsonString(SandboxJson.Indented));
+            return agentPolicy is null ? [mcpSeed] : [mcpSeed, new SeedFile(YawbleAgentPolicyPath(l), agentPolicy.Content)];
         }
         if (CliOf(mode) == AgentCli.Claude)
         {

@@ -167,4 +167,22 @@ describe('remember-choice approvals', () => {
     expect(w.find('[data-test=ask-approve]').exists()).toBe(true);
     expect(w.find('[data-test=ask-always]').exists()).toBe(false);
   });
+
+  it('an ask that identical calls joined says "asked 2 times" with who asked; one asked shows nothing', async () => {
+    const joined = mountView(ask({ askedCount: 2, askedBy: ['ops/dev', 'ops/tester'] }));
+    await flushPromises();
+    const line = joined.w.get('[data-test=ask-asked-count]');
+    expect(line.text()).toBe('asked 2 times: one answer covers every run that asked');
+    expect(line.attributes('title')).toBe('Asked by dev, tester');
+    // one answer for them all: Approve once sends the one ask's id
+    await joined.w.find('[data-test=ask-approve]').trigger('click');
+    await flushPromises();
+    expect(joined.calls.find((c) => c.method === 'integrations.approve')!.params).toEqual({ id: 12, remember: 'once' });
+
+    for (const once of [ask({ askedCount: 1, askedBy: ['ops/dev'] }), ask()]) { // ask(): an older core sends no askedCount
+      const { w } = mountView(once);
+      await flushPromises();
+      expect(w.find('[data-test=ask-asked-count]').exists()).toBe(false);
+    }
+  });
 });

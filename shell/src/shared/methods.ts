@@ -102,6 +102,39 @@ export interface LinkDevices {
   yuriRequests: LinkYuriRequest[];
 }
 
+/** "Actions from my organization": run and tell me, ask me first, or never (the core's link.setOrgActions {value}). */
+export type OrgActionsValue = 'runAndTell' | 'askFirst' | 'never';
+/**
+ * link.orgActions (and every org action call, and the link.orgActionsChanged push): the org key this computer trusts
+ * (fingerprint A1B2-C3D4-E5F6-0718; times ISO 8601), the first-pin notice, a re-pin waiting, a key change that could
+ * not be verified, the setting and its lock, the actions asking (with the step numbers the organization could undo, as
+ * the cloud predicts it), and the Activity lines (newest last; a step's line keeps its output as detail).
+ */
+export interface OrgActions {
+  org: string | null;
+  key: { kid: string; fingerprint: string; created: string | null; since: string; byUser: boolean; previous: { kid: string; fingerprint: string } | null } | null;
+  notice: { fingerprint: string; at: string } | null;
+  repin: { kid: string; fingerprint: string; trusted: string | null; since: string; hidden: boolean } | null;
+  broken: { at: string; why: string } | null;
+  setting: { value: OrgActionsValue; chosen: OrgActionsValue | null; default: OrgActionsValue; locked: boolean; lockedBy: string | null };
+  /** The computer policy applied here when it manages any setting (with or without the lock); null otherwise. An older core sends none. */
+  managedBy?: { org: string; version: number } | null;
+  asking: OrgActionAsking[];
+  activity: OrgActionActivity[];
+}
+/** An org action waiting for the person's Run / Not now: its verified payload as the cloud signed it. */
+export interface OrgActionAsking {
+  bundleId: string;
+  kind: 'run' | 'rollback' | 'policy';
+  issued: string;
+  expires: string;
+  payload: Record<string, unknown> | null;
+  /** An older core sends none. */
+  undoable?: number[];
+}
+/** One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none. */
+export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null }
+
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
 export type TeamsView = 'tiles' | 'details';
 /** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
@@ -328,6 +361,15 @@ export const CORE_METHODS = {
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
   'link.answerYuriRequest': m<{ id: string; approve: boolean }, LinkDevices>(),
+  // Org actions: the org key this computer trusts (the window only; each answers like link.orgActions, which is also
+  // pushed as link.orgActionsChanged on every change).
+  'link.orgActions': m<None, OrgActions>(),
+  'link.trustActionKey': m<{ kid: string }, OrgActions>(),
+  'link.dismissActionKey': m<None, OrgActions>(),
+  // "Actions from my organization" (refused with bad_state while a computer policy locks it), and the answer to an
+  // Ask me first (run: false is Not now; not_found when it no longer waits).
+  'link.setOrgActions': m<{ value: OrgActionsValue }, OrgActions>(),
+  'link.answerOrgAction': m<{ bundleId: string; run: boolean }, OrgActions>(),
 
   'logs.prune': m<LogsCutoffParams & { confirm: true }, LogsPruneAnswer>(),
   'logs.prunePreview': m<LogsCutoffParams, LogPrunePreview>(),
@@ -443,7 +485,8 @@ export const CORE_METHODS = {
   'tasks.list': m<{ teamId: number }, { tasks: HostTaskInfo[]; repos: string[] }>(),
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
-  'tasks.runNow': m<{ teamId: number; name: string }, TaskRunNowAnswer>(),
+  // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
+  'tasks.runNow': m<{ teamId: number; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: number }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),

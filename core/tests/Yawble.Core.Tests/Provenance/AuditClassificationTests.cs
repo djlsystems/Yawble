@@ -136,6 +136,8 @@ public class AuditClassificationTests
         "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
         // The window's answer to a Yuri call from a browser not approved yet.
         "link.answerYuriRequest",
+        // Org actions: trusting a re-pinned key, the notice's OK or Not now, the setting, an Ask me first's answer.
+        "link.trustActionKey", "link.dismissActionKey", "link.setOrgActions", "link.answerOrgAction",
         "device.enroll",
         "logs.prune",
         "logs.setRetention",
@@ -234,6 +236,9 @@ public class AuditClassificationTests
         "run.start", "run.end", "saved.set", "call.poll", "integration.call", "hostTask.run", "heavyWork.begin", "heavyWork.end",
         // ...and what a Debug run's helper asks of it.
         "debug.start", "debug.paused", "debug.resumed", "debug.next", "debug.result", "debug.breakpoints",
+        // The cloud site's org action messages on the link socket (Link/CloudLink.cs, ActionDeliveryClient.cs): message
+        // types, not calls; nothing a person or a client calls by these names.
+        "action.key", "action.cancel", "action.result.ack",
     };
 
     /// <summary>
