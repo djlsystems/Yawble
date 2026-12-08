@@ -245,7 +245,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
              WHERE r.requested_by IS NOT NULL AND ut.name || '/' || m.name = r.requested_by COLLATE NOCASE
                 AND EXISTS (SELECT 1 FROM script_runs sr WHERE sr.use_id = u.id AND sr.status = 'running')
              ORDER BY u.id LIMIT 1),
-            r.state, r.param_values, r.requested_by, r.deliverable, r.waits_for_run_id
+            r.state, r.param_values, r.requested_by, r.deliverable, r.waits_for_run_id,
+            r.covered_by_run_id, r.covered_relation, r.covered_commit, r.covering_commit, r.cover_note
         FROM host_task_runs r LEFT JOIN teams t ON t.id = r.team_id
         WHERE r.state IN ('running', 'queued')
         ORDER BY r.state = 'queued', CASE WHEN r.state = 'running' THEN r.started_at END, r.id;
@@ -253,6 +254,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         {
             State = r.GetString(6), Values = r.StringOrNull(7), RequestedBy = r.StringOrNull(8),
             Deliverable = r.LongOrNull(9) is > 0 and var d ? d : null, WaitsFor = r.LongOrNull(10),
+            CoveredByRunId = r.LongOrNull(11), CoveredRelation = r.StringOrNull(12), CoveredCommit = r.StringOrNull(13), CoveringCommit = r.StringOrNull(14),
+            CoverNote = r.StringOrNull(15),
         });
 
     /// <summary>The runs left 'running' (read at start, before <see cref="MarkInterrupted"/>).</summary>

@@ -159,6 +159,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["member"] = r.Member,
             ["deliverable"] = r.Deliverable,
             ["waitsFor"] = r.WaitsFor,
+            // A request waiting on another run instead of running itself ({runId, relation, commit, coveringCommit}), as tasks.runs says it; null otherwise.
+            ["coveredBy"] = Tasks.HostTaskRpc.CoveredByJson(r),
+            // A request that was covered and then runs on its own: why; null otherwise.
+            ["coverNote"] = r.CoverNote,
         })]);
     }
 
