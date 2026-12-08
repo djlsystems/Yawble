@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
+using Yawble.Core.Ipc;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Xunit;
@@ -120,7 +121,10 @@ public class IntegrationTests
         Assert.Equal(("git", "Alpha/Ada", "see what changed"), (ask.Integration, ask.Member, ask.Reason));
         Assert.Equal(1, integrations.PendingCount());
 
-        await integrations.DispatchAsync("integrations.approve", new JsonObject { ["id"] = ask.Id, ["always"] = true }, Ct);
+        // a line of a CLI never discovered does not offer "always": refused, the request stays waiting; approved once it runs
+        await Assert.ThrowsAsync<RpcException>(() => integrations.DispatchAsync("integrations.approve", new JsonObject { ["id"] = ask.Id, ["always"] = true }, Ct));
+        Assert.Equal(1, integrations.PendingCount());
+        await integrations.DispatchAsync("integrations.approve", new JsonObject { ["id"] = ask.Id, ["remember"] = "once" }, Ct);
         Assert.Equal(0, integrations.PendingCount());
         // The approved call runs in the background (the click returns at once); the result reaches Ada in her deliverable.
         await Wait.UntilAsync(() =>
@@ -133,7 +137,8 @@ public class IntegrationTests
         var told = store.Deliverable(root.Seq).Last(m => m.Type == MessageTypes.InstructionPrefix + "Alpha/Ada");
         Assert.Contains("The person approved your call `git count-objects -v`", Payload.Field(told, "text"));
         Assert.Contains("exit ", Payload.Field(told, "text"));
-        // "Always" on a one-word guess of a CLI never discovered ("count-objects") remembers the exact line for the team.
+        // Remembering a one-word guess of a CLI never discovered ("count-objects") falls back to the exact line for the team.
+        Assert.Null(integrations.Discover.Remember("git", alpha, ["count-objects", "-v"], null, Decisions.Allow));
         var list = (await integrations.DispatchAsync("integrations.list", null, Ct))!["integrations"]!.AsArray();
         var git = list.Single(i => i!["name"]!.GetValue<string>() == "git")!;
         Assert.Contains(git["rules"]!.AsArray(), r => r!["pattern"]!.GetValue<string>() == "count-objects -v" && r["teamId"]!.GetValue<long>() == alpha);
