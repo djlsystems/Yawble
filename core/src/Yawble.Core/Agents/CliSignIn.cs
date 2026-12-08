@@ -250,20 +250,38 @@ public static class SignInCatalog
     /// <summary>Yawble Agent's tile when its model source has no usable endpoint and key (the start of its Detail).</summary>
     public const string YawbleAgentNotConfigured = "Not configured: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
 
+    /// <summary>What the tile adds about the other model source while the own key is in use.</summary>
+    public const string YawbleAgentCloudOption =
+        "Or sign in to Yawble Cloud for agents in Settings → Agents → Yawble Agent (on a computer linked to Yawble Cloud): model calls then go to Yawble Cloud's model proxy.";
+
     /// <summary>
     /// Yawble Agent: no sign-in file of its own is used (a run's home never holds its Yawble Cloud sign-in). Its runs' model calls
-    /// go through the gateway to the model source's upstream, so the tile says whether that is configured: "signed-in" with the
-    /// endpoint's host (never the key) when the own endpoint and key are stored and usable, "not-signed-in" with how to add them
-    /// otherwise. Nothing is granted to the sandbox (no files, no variables).
+    /// go through the gateway to the model source's upstream, so the tile says whether the source in use can run: with the own
+    /// key, "signed-in" with the endpoint's host (never the key) when the endpoint and key are stored and usable; with Yawble
+    /// Cloud, "signed-in" with the site's host when this computer is linked and signed in (never the token); "not-signed-in"
+    /// with what to do otherwise. Nothing is granted to the sandbox (no files, no variables).
     /// </summary>
     public static CliSignIn YawbleAgent(Credentials.YawbleAgentModel model)
     {
+        if (model.Mode == Credentials.YawbleAgentModel.YawbleCloud)
+        {
+            var (state, message, _, _, siteHost) = model.CloudStatus();
+            return state switch
+            {
+                "signedIn" or "refused" => new CliSignIn(SignInStatus.SignedIn,
+                    $"Signed in to Yawble Cloud: model calls go to Yawble Cloud's model proxy at {siteHost} through the app's gateway, which adds "
+                    + "the sign-in to each request there: agents never see it." + (state == "refused" && message is not null ? $" {message}" : ""),
+                    [], new Dictionary<string, string>()),
+                "notLinked" => new CliSignIn(SignInStatus.NotSignedIn, $"Not ready: {Credentials.YawbleAgentModel.NotLinked}.", [], new Dictionary<string, string>()),
+                _ => new CliSignIn(SignInStatus.NotSignedIn, $"Not ready: {Credentials.YawbleAgentModel.CloudNotSignedIn}.", [], new Dictionary<string, string>()),
+            };
+        }
         var (configured, host, _) = model.OwnKeyStatus();
         return configured
             ? new CliSignIn(SignInStatus.SignedIn, $"Configured with your own key: model calls go to {host} through the app's gateway, which adds "
-                + "your key to each request there: agents never see it. Signing in to Yawble Cloud for agents is not available yet.",
+                + $"your key to each request there: agents never see it. {YawbleAgentCloudOption}",
                 [], new Dictionary<string, string>())
-            : new CliSignIn(SignInStatus.NotSignedIn, $"{YawbleAgentNotConfigured}. Signing in to Yawble Cloud for agents is not available yet.",
+            : new CliSignIn(SignInStatus.NotSignedIn, $"{YawbleAgentNotConfigured}. {YawbleAgentCloudOption}",
                 [], new Dictionary<string, string>());
     }
 
