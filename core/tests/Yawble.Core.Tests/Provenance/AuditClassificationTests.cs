@@ -68,6 +68,8 @@ public class AuditClassificationTests
         "credentials.setMode",
         "credentials.setXaiApiKey",
         "credentials.setYawbleAgentKey",
+        "credentials.startYawbleCloudSignIn",
+        "credentials.cancelYawbleCloudSignIn",
         "docs.delete",
         "docs.folder",
         "docs.mkdir",
@@ -131,6 +133,8 @@ public class AuditClassificationTests
         "link.setShowCode",
         // Signed calls: a device approved, denied or removed, a person's access, the signing mode; and a browser's request to enrol.
         "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
+        // The window's answer to a Yuri call from a browser not approved yet.
+        "link.answerYuriRequest",
         "device.enroll",
         "logs.prune",
         "logs.setRetention",

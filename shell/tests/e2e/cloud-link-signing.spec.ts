@@ -74,6 +74,7 @@ function computer(instanceId: string) {
     signing: state.mode,
     people: enrolled.size ? [{ user: state.user, access: 'full', devices: [...enrolled].map(([kid, d]) => ({ kid, fingerprint: fingerprintOf(kid), name: d.name, enrolledAt: new Date().toISOString(), lastUsedAt: null })) }] : [],
     pending: [...pending.values()].map(({ publicKey: _, ...p }) => p),
+    yuriRequests: [],
   });
   const changed = () => { for (const f of onChange) f(); };
 

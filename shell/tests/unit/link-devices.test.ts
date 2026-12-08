@@ -31,6 +31,7 @@ function start(): LinkDevices {
       { user: 'bo@example.com', access: 'read', devices: [] },
     ],
     pending: [],
+    yuriRequests: [],
   };
 }
 
@@ -133,7 +134,7 @@ describe('Settings › Cloud Link: the enrolled devices', () => {
   });
 
   it('says when nobody is enrolled', async () => {
-    const f = fake({ signing: 'warn', people: [], pending: [] });
+    const f = fake({ signing: 'warn', people: [], pending: [], yuriRequests: [] });
     const w = mount(LinkDevicesSection, { props: { api: f.api } });
     await flushPromises();
     expect(w.get('[data-test=link-devices-none]').text()).toBe('No browser is enrolled on this computer yet.');

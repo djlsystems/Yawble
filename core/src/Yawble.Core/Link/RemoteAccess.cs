@@ -200,6 +200,8 @@ public static class RemoteAccess
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
             "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",
+            // Yawble Agent's Yawble Cloud sign-in: under "Credentials, connections and sign-ins" (GroupOf), like the other writes.
+            "credentials.startYawbleCloudSignIn", "credentials.cancelYawbleCloudSignIn",
             "hostTerminal.start",
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
             "skills.save", "skills.delete", "skills.restore",
