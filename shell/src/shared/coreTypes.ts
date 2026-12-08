@@ -1413,16 +1413,18 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
   /** Where Yawble Agent's model calls go; an older core: absent. */
   yawbleAgent?: YawbleAgentCredentials | null;
+  /** Yawble Agent's one sentence on what to do (not linked, not signed in), where a core sends it beside yawbleAgent. */
+  message?: string | null;
 }
 
 /**
- * Yawble Agent's model source: mode "ownKey" (the person's own endpoint and key) or "yawbleCloud" (calls through the
- * app's gateway to Yawble Cloud's model proxy, billed to the organization). configured: the endpoint and key are both
- * stored and usable. endpointHost: the endpoint's host only (never its path, never the key); key: presence only.
+ * Yawble Agent's model source: always Yawble Cloud (calls through the app's gateway to Yawble Cloud's model proxy, billed
+ * to the organization). message: one sentence saying what to do when this computer is not linked or not signed in.
  * cloud: the Yawble Cloud sign-in; an older core: absent.
  */
 export interface YawbleAgentCredentials {
-  mode: 'ownKey' | 'yawbleCloud' | (string & {}); configured: boolean; endpointHost: string | null; key: SecretStatus;
+  mode: 'yawbleCloud' | (string & {});
+  message?: string | null;
   cloud?: YawbleCloudSignIn | null;
 }
 
@@ -1660,6 +1662,10 @@ export interface AgentProfileDeleted { deleted: true }
 export type AgentCommandLineParams = { team: string; member: string } | ({ cli: string; model?: string } & AgentArgLists);
 /** agents.checkForUpdates / agents.install: a visible terminal was opened running this command. */
 export interface AgentTerminalOpened { opened: true; command: string[] }
+/** agents.install for yawble-agent: the core downloaded it, checked it and put it in place (no terminal). */
+export interface AgentInstalled { installed: true; version: string; path: string }
+/** agents.update for yawble-agent: updated false when the installed version is already the newest; version is the one in place. */
+export interface AgentUpdated { updated: boolean; version: string; path: string }
 /** agents.stopTest's answer: whether a session of that CLI (or that run) was stopped. */
 export interface AgentTestStopped { stopped: boolean }
 
