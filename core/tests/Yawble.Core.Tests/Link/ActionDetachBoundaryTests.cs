@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 using Yawble.Core.Link;
 
@@ -36,6 +37,112 @@ public class ActionDetachBoundaryTests
         release.SetResult();
         await resend;
         Assert.Empty(freshSends);
+    }
+
+    private static string? Type(JsonObject m) => (string?)m["type"];
+
+    private static string? Id(JsonObject m) => (string?)m["bundleId"];
+
+    [Fact]
+    public async Task AnAckOnALinkFromBeforeADetach_LeavesTheNewAttachmentsResultWithTheSameId()
+    {
+        using var r = new ActionsRig();
+        await r.PinAsync();
+        var id = FakeOrgKeys.NewBundleId();
+        await r.Handle(r.Run(id));
+        await r.Client.IdleAsync();
+
+        // Detached while the link made before stays open; attached again and the same id runs for the new attachment.
+        r.Store.Forget();
+        r.Store.SetValue(OrgActionsSetting.RunAndTell);
+        await r.PinAsync();
+        lock (r.Sent) r.Sent.Clear();
+        await r.Handle(r.Run(id));
+        await r.Client.IdleAsync();
+        // Nothing of the new attachment goes through the old attachment's link.
+        Assert.Empty(r.Of("action.result", id));
+        lock (r.Store.Gate) Assert.True(r.Store.Data.Results.ContainsKey(id));
+
+        await r.Handle(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = id });
+        lock (r.Store.Gate) Assert.True(r.Store.Data.Results.ContainsKey(id));
+
+        // The new attachment's own link sends it after its hello, and its ack removes it.
+        r.Client.Disconnected();
+        r.Connect();
+        Assert.Equal("done", (string?)r.Result(id)["status"]);
+        await r.Handle(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = id });
+        lock (r.Store.Gate) Assert.False(r.Store.Data.Results.ContainsKey(id));
+    }
+
+    [Fact]
+    public async Task AResultWhoseSendWaitsOverADetach_GoesOnlyThroughItsOwnLink_AndIsNotKept()
+    {
+        using var r = new ActionsRig();
+        await r.PinAsync();
+        r.Client.Disconnected();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await r.Client.ConnectedAsync(async m =>
+        {
+            if (Type(m) != "action.result") return;
+            entered.TrySetResult();
+            await release.Task;
+        });
+        var id = FakeOrgKeys.NewBundleId();
+        await r.Handle(r.Run(id));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        r.Client.Disconnected();
+        r.Store.Forget();
+        var fresh = new List<JsonObject>();
+        await r.Client.ConnectedAsync(m =>
+        {
+            lock (fresh) fresh.Add((JsonObject)m.DeepClone());
+            return Task.CompletedTask;
+        });
+        await r.PinAsync();
+        release.SetResult();
+        await r.Client.IdleAsync();
+
+        lock (fresh) Assert.DoesNotContain(fresh, m => Id(m) == id);
+        lock (r.Store.Gate) Assert.Empty(r.Store.Data.Results);
+    }
+
+    [Fact]
+    public async Task ARefusalWhoseAttachmentEndsBeforeItIsSent_IsNotSentOnTheFreshLink()
+    {
+        using var r = new ActionsRig(connect: false, setting: OrgActionsSetting.Never);
+        var fresh = new List<JsonObject>();
+        var old = new List<JsonObject>();
+        ActionDeliveryClient? client = null;
+        var detached = false;
+        // The detach and a fresh connection come right after the refusal is kept, before it is sent.
+        client = new ActionDeliveryClient(r.Store, () => ActionsRig.Instance, s =>
+        {
+            if (detached || !s.Contains("was refused", StringComparison.Ordinal)) return;
+            detached = true;
+            client!.Disconnected();
+            r.Store.Forget();
+            client.ConnectedAsync(m =>
+            {
+                lock (fresh) fresh.Add((JsonObject)m.DeepClone());
+                return Task.CompletedTask;
+            }).GetAwaiter().GetResult();
+        });
+        using var _ = client;
+        await client.ConnectedAsync(m =>
+        {
+            lock (old) old.Add((JsonObject)m.DeepClone());
+            return Task.CompletedTask;
+        });
+        await client.HandleAsync(r.Keys.KeyMessage(null));
+        var id = FakeOrgKeys.NewBundleId();
+        await client.HandleAsync(r.Run(id));
+
+        Assert.True(detached);
+        lock (fresh) Assert.Empty(fresh);
+        lock (old) Assert.DoesNotContain(old, m => Id(m) == id);
+        lock (r.Store.Gate) Assert.Empty(r.Store.Data.Results);
     }
 
     [Fact]
