@@ -3,6 +3,7 @@ using Yawble.Core.Agents;
 using Yawble.Core.Bus;
 using Yawble.Core.Credentials;
 using Yawble.Core.Launch;
+using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Tests.Bus;
@@ -111,12 +112,14 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, gateway.Run.Credential);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.Equal(ModelCatalog.YawbleAgentModels[0], env["YAWBLE_AGENT_MODEL"]);
         Assert.Equal(AgentPresets.YawbleAgentHome(layout), env["YAWBLE_AGENT_HOME"]);
         Assert.DoesNotContain("YAWBLE_AGENT_CLOUD_SITE", env.Keys);
         Assert.DoesNotContain("YAWBLE_AGENT_BRAVE_API_KEY", env.Keys);
+        foreach (var retired in new[] { "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_AUTH_MODE" })
+            Assert.DoesNotContain(retired, env.Keys);
         // The gateway plan serves the bus and the agent's model host, nothing else.
         Assert.Equal([AgentPresets.BusHost, AgentPresets.YawbleAgentModelHost], gateway.Plan!.Vhosts.Select(v => v.Host));
         // The bus is in its MCP file (so its tools load), and no seed is a sign-in.
@@ -134,6 +137,164 @@ public sealed class YawbleAgentModelLaunchTests
     }
 
     private const string CloudToken = "yat_FAKE-agent-token-for-tests-0000";
+
+    [Fact]
+    public async Task WithAComputerPolicy_TheRunGetsItsFileFresh_AndTheInstanceId()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var policy = new YawbleAgentPolicyFile("inst_Q1w2E3r4",
+            """{"org":{"id":"org_A1","name":"Acme"},"managed":true,"version":8,"settings":{"agent.noYolo":true},"instanceId":"inst_Q1w2E3r4","issued":"2026-12-08T12:00:00.0000000Z","sig":null}""");
+        kit.Launcher.YawbleAgentPolicy = () => policy;
+        // An earlier run left a file with a key of its own: this run's is written fresh, never merged with it.
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        var file = AgentPresets.YawbleAgentPolicyPath(layout);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{"settings":{"agent.webTools":true},"extra":1}""");
+
+        string? during = null;
+        JsonObject? request = null;
+        kit.Backend.Script = (req, p) =>
+        {
+            request = req;
+            during = File.Exists(file) ? File.ReadAllText(file) : null;
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal(policy.Content, during);
+        var env = LaunchKit.Env(request!);
+        Assert.Equal(file, env["YAWBLE_AGENT_POLICY"]);
+        Assert.Equal("inst_Q1w2E3r4", env["YAWBLE_INSTANCE_ID"]);
+    }
+
+    [Fact]
+    public async Task WithoutAComputerPolicy_TheRunGetsNeitherVariable_AndAnEarlierRunsFileIsRemoved()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        kit.Launcher.YawbleAgentPolicy = () => null;
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        var file = AgentPresets.YawbleAgentPolicyPath(layout);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{"settings":{"agent.noYolo":true}}""");
+
+        bool? fileDuringRun = null;
+        JsonObject? request = null;
+        kit.Backend.Script = (req, p) =>
+        {
+            request = req;
+            fileDuringRun = File.Exists(file);
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.False(fileDuringRun);
+        var env = LaunchKit.Env(request!);
+        Assert.DoesNotContain("YAWBLE_AGENT_POLICY", env.Keys);
+        Assert.DoesNotContain("YAWBLE_INSTANCE_ID", env.Keys);
+    }
+
+    private const string Instance = "inst_Q1w2E3r4";
+
+    /// <summary>The computer policy store the app wires into the launcher (CoreServices), on this computer's attachment.</summary>
+    private static ComputerPolicyStore PolicyStoreIn(TempDb creds, LaunchKit kit)
+    {
+        var store = new ComputerPolicyStore(Path.Combine(creds.Dir, "policy"), () => Instance);
+        kit.Launcher.YawbleAgentPolicy = store.AgentFile;
+        kit.Launcher.YawbleAgentNoYolo = store.NoYolo;
+        return store;
+    }
+
+    private static AppliedComputerPolicy PolicyVersion(int version, string settings) => new()
+    {
+        InstanceId = Instance, Org = "org_A1", OrgName = "Acme", Version = version,
+        Settings = JsonNode.Parse(settings)!.AsObject(), Issued = "2026-12-08T12:00:00.0000000Z",
+        Applied = DateTimeOffset.UtcNow, BundleId = "bnd_" + version,
+    };
+
+    private static string NoYoloSentence(int version) =>
+        $"Acme's policy for this computer (version {version}) turns off yolo mode (agent.noYolo), so Yawble Agent members cannot run here. Other agents still can.";
+
+    private static List<Message> Ended(LaunchKit kit, string member) =>
+        [.. kit.Messages().Where(m => m.Source == "alpha/" + member && m.Type is MessageTypes.Completed or MessageTypes.Failed)];
+
+    [Fact]
+    public async Task NoYoloOn_AYawbleAgentRunIsRefusedBeforeAnythingStarts_WithTheSentence_AndAClaudeRunStarts()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var store = PolicyStoreIn(creds, kit);
+        store.Save(PolicyVersion(3, """{"agent.noYolo":true,"agent.webTools":false}"""));
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        await kit.Bus.PersonTellAsync("alpha", "dev1", "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+
+        Assert.Equal(MessageTypes.Failed, outcome.Type);
+        Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal(NoYoloSentence(3), Payload.Field(outcome, "reason"));
+        // Nothing of the run: no gateway (no run token), no sandbox request, no seed or policy file written.
+        lock (kit.Gateways.Started) Assert.DoesNotContain(kit.Gateways.Started, g => g.Run.Member == Member);
+        lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
+        Assert.False(File.Exists(AgentPresets.YawbleAgentPolicyPath(layout)));
+        Assert.False(File.Exists(AgentPresets.McpConfigPath(layout)));
+
+        // A Claude Code member on the same computer runs as usual.
+        var claude = await kit.OutcomeAsync("dev1");
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(claude, "failureClass"));
+        lock (kit.Backend.Requests) Assert.Contains(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, "dev1"));
+    }
+
+    [Theory]
+    [InlineData("""{"agent.noYolo":false}""")]
+    [InlineData("""{"agent.noYolo":"true"}""")]
+    [InlineData("""{"agent.noYolo":1}""")]
+    [InlineData("""{"agent.noYolo":null}""")]
+    [InlineData("""{"agent.webTools":false}""")]
+    [InlineData("{}")]
+    [InlineData(null)]
+    public async Task NoYoloNotTheBooleanTrue_AYawbleAgentRunStartsAsUsual(string? settings)
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var store = PolicyStoreIn(creds, kit);
+        if (settings is not null) store.Save(PolicyVersion(2, settings));
+        Assert.Null(store.NoYolo());
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        lock (kit.Backend.Requests) Assert.Contains(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
+    }
+
+    [Fact]
+    public async Task NoYoloInVersion1_ThenVersion2WithoutIt_TheNextRunStarts()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var store = PolicyStoreIn(creds, kit);
+        store.Save(PolicyVersion(1, """{"agent.noYolo":true}"""));
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var first = await kit.OutcomeAsync(Member);
+        Assert.Equal(NoYoloSentence(1), Payload.Field(first, "reason"));
+
+        store.Save(PolicyVersion(2, """{"agent.webTools":false}"""));
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it again", ct: Ct);
+        await Wait.UntilAsync(() => Ended(kit, Member).Count >= 2, "the second run to end");
+        var second = Ended(kit, Member)[1];
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(second, "failureClass"));
+        lock (kit.Backend.Requests) Assert.Contains(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
+    }
 
     [Fact]
     public async Task SignedInToYawbleCloud_TheRunGetsThePlaceholderOnly_AndTheTokenIsInNoFileEnvOrRecord()
@@ -156,8 +317,8 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         var env = LaunchKit.Env(request!);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.DoesNotContain("yat_", request!.ToJsonString());
         Assert.DoesNotContain("yat_", string.Join("\n", kit.Records.All().Select(r => r.ToString())));
         Assert.DoesNotContain("yat_", outcome.Payload);
@@ -194,8 +355,10 @@ public sealed class YawbleAgentModelLaunchTests
         await using var kit = await KitAsync(model);
         Assert.NotNull(new Modes(model).NotReady(AgentCli.YawbleAgent));
         var described = await kit.Launcher.DescribeAsync(AgentCli.YawbleAgent, null, null, Ct);
-        Assert.Contains("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
-        Assert.Contains("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_TOKEN", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_URL", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, described.HeadlessMode);
     }
 }

@@ -21,6 +21,33 @@ The sign-in is kept in the app's credential store, never in a run's files, logs 
 app's gateway, which adds the sign-in to each request to the proxy; the agent never sees it. When Yawble Cloud signs the
 computer out, the sign-in is dropped and the sentence above is shown again.
 
+A run starts yawble-agent with `YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yawble.internal` (the gateway's model host,
+reached through the run's proxy) and the run's own token in `YAWBLE_AGENT_GATEWAY_TOKEN`, which it sends as its bearer.
+The variables older builds read (`YAWBLE_AGENT_BASE_URL`, `YAWBLE_AGENT_API_KEY`, `YAWBLE_AGENT_AUTH_MODE`) are never
+set, and a run that would carry one is refused.
+
+## The computer policy
+
+While the organization this computer is attached to (Settings → Cloud Link) has a computer policy applied here, every
+Yawble Agent run also gets:
+
+- `YAWBLE_INSTANCE_ID`: this computer's instance id on the Cloud Link, so the agent's own sign-in is bound to it.
+- `YAWBLE_AGENT_POLICY`: the path of `<member's home>/.yawble/agent-policy.json`, which the app writes fresh before the
+  run starts. It has the shape of Yawble Cloud's `GET /api/agent/policy` answer (`org`, `managed`, `version`,
+  `settings`, `instanceId`, `issued`, `sig: null`) with the `agent.*` keys only; the desktop's own keys
+  (`desktop.orgActionsLock`) are never in it.
+
+Without a policy, or with a version that manages nothing (`{}`), neither variable is set and the file is removed before
+the run. The applied policy itself is kept in the app's data folder (`computer-policy.json`) and is cleared when the
+computer is detached. A policy with `desktop.orgActionsLock: "run_and_tell"` locks "Actions from my organization" to Run
+and tell me, shown as "Managed by <Org> (version n)"; versions only go up.
+
+Yawble Agent members always run with `--yolo`. While the applied policy sets `agent.noYolo` to `true` (only the
+boolean; any other value, or no such key, leaves yolo mode on), every Yawble Agent run is refused before anything
+starts, with the reason "<Org>'s policy for this computer (version n) turns off yolo mode (agent.noYolo), so Yawble
+Agent members cannot run here. Other agents still can." Members on other agents (Claude Code, Codex, Copilot, ...) run as
+usual. The policy is read at each launch, so a change counts from the next run; a run already going is not stopped.
+
 ## What is refused while not linked or not signed in
 
 Each of these is refused with the sentence above, error code `unavailable`, before anything is kept or started:

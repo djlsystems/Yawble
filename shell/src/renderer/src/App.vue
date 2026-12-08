@@ -4,7 +4,7 @@
 import {
   BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
-  YuriRequestDialog,
+  YuriRequestDialog, OrgActionPrompt,
 } from './lazy';
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
@@ -464,6 +464,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <DeviceApprovalDialog v-if="!api.remote" :api="api" />
       <!-- Yuri's call signed by a browser key not approved yet: approved (and run) or refused in the window only. -->
       <YuriRequestDialog v-if="!api.remote" :api="api" />
+      <OrgActionPrompt v-if="!api.remote" :api="api" />
       <NeedsYouBanners :api="api" :poll-ms="pollMs" :on-board="view === 'board'" />
       <!-- A team's release computer that is not set up (its setup check, or the release watcher stopped on it): Check again, in every view. -->
       <ReleaseChecklists :api="api" :poll-ms="pollMs" />
