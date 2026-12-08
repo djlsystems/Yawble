@@ -466,14 +466,13 @@ public sealed class ActionDeliveryClient : IDisposable
         ["run"] = run,
         ["ok"] = o.Status is OrgActionStatus.Done or OrgActionStatus.Undone,
         ["status"] = o.Status,
-        ["code"] = o.Code,
+        ["code"] = string.IsNullOrEmpty(o.Code) ? null : o.Code,
         ["stepReached"] = Math.Clamp(o.StepReached, 0, stepCount),
         ["steps"] = new JsonArray(o.Steps.Take(stepCount).Select(s => (JsonNode)new JsonObject
         {
             ["n"] = s.N,
             ["ok"] = s.Ok,
-            ["error"] = s.Ok && s.ErrorCode is null && s.ErrorMessage is null ? null
-                : new JsonObject { ["code"] = Cut(s.ErrorCode ?? "", MaxErrorCode), ["message"] = Cut(s.ErrorMessage ?? "", MaxText) },
+            ["error"] = StepError(s),
             ["undoable"] = s.Undoable,
         }).ToArray()),
         ["summary"] = Cut(o.Summary, MaxText),
@@ -481,6 +480,19 @@ public sealed class ActionDeliveryClient : IDisposable
         ["policyVersion"] = o.PolicyVersion,
         ["finished"] = ActionKeyTrust.Stamp(Now()),
     };
+
+    /// <summary>
+    /// A step's <c>error</c>: <c>code</c> and <c>message</c> cut, each left out when the step has none (the cloud keeps a
+    /// missing one as null, an empty string as ""); null when it has neither.
+    /// </summary>
+    internal static JsonObject? StepError(OrgActionStepOutcome s)
+    {
+        if (string.IsNullOrEmpty(s.ErrorCode) && string.IsNullOrEmpty(s.ErrorMessage)) return null;
+        var error = new JsonObject();
+        if (!string.IsNullOrEmpty(s.ErrorCode)) error["code"] = Cut(s.ErrorCode, MaxErrorCode);
+        if (!string.IsNullOrEmpty(s.ErrorMessage)) error["message"] = Cut(s.ErrorMessage, MaxText);
+        return error;
+    }
 
     /// <summary>At most <paramref name="max"/> UTF-16 units, never ending in half a surrogate pair.</summary>
     public static string Cut(string s, int max)

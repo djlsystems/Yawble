@@ -463,7 +463,8 @@ its state or its result, never run twice.
 - **`action.result`** (app → site), once per bundle: `{type, bundleId, run, ok, status, code, stepReached, steps: [{n,
   ok, error: {code, message} | null, undoable}], summary, undoUntil, policyVersion, finished}`. `status` is `done`,
   `failed`, `refused`, `cancelled`, `undone` or `undo_failed`; `ok` is true for `done` and `undone`. `steps` is capped at
-  the bundle's step count, `summary` and each `message` cut to 400 UTF-16 units, each error `code` to 64.
+  the bundle's step count, `summary` and each `message` cut to 400 UTF-16 units, each error `code` to 64. An error's
+  `code` or `message` the step does not have is left out, never sent as `""`; `error` is null when it has neither.
 - **Kept.** Each result is kept until the site's `action.result.ack {bundleId}` and sent again after each hello, for 30
   days. A bundle's record (the replay check) is kept until its `expires` + 1 day. A bundle queued or running when the
   app stopped ends `failed` at the next start. All of it is in `org-actions.json` in the data folder.
