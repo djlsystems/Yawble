@@ -228,8 +228,56 @@ another computer, a changed method or changed parameters fail. The call runs wit
    lower a viewer, never raise one. Then the usual checks apply with that access.
 
 A refused call answers
-`{"code": "remote_bad_signature", "message": "This call's signature was refused (<reason>)."}` and is written to
-`cloud-link-audit.log` with that message.
+`{"code": "remote_bad_signature", "message": "This call's signature was refused (<reason>).", "reason": "<slug>"}` and is
+written to `cloud-link-audit.log` with that message. `reason` names the check for programs; the message keeps the words:
+
+| Reason in the message | `reason` |
+|---|---|
+| `malformed` | `malformed` |
+| `unknown key` | `unknown_key` |
+| `another person's key` | `another_persons_key` |
+| `stale` | `stale` |
+| `bad signature` | `bad_signature` |
+| `replay` | `replay` |
+| `bad device key` (Yuri calls only, below) | `bad_device_key` |
+
+### Yuri calls
+
+The site's Yuri page sends a person's one-off action in the session `yuri`, signed at Confirm by the same browser key the
+remote view uses, with that key beside it:
+
+```json
+{ "type": "call", "session": "yuri", "id": "yuri-...", "method": "...", "user": "...", "access": "full",
+  "sig": { "v": 1, "kid", "nonce", "ts", "p", "s" },
+  "deviceKey": { "publicKey": "<SPKI DER, base64url>", "kid": "<64 hex>", "fingerprint": "..." } }
+```
+
+`sig` and `deviceKey` are both optional. `deviceKey` is read only in the `yuri` session; every other session's is ignored.
+
+- **Signed, with a key already approved** for the call's `user`: checked and run exactly as a viewer's call, with the
+  lower of the person's recorded access and the site's.
+- **Signed, with a key not approved yet, and `deviceKey`:** the shape of `sig` is checked first, as for any call (a
+  malformed `sig` is `malformed`, whatever `deviceKey` holds). Then, as `sig.kid` is not an approved key,
+  `deviceKey.kid` and `sig.kid` must both be the SHA-256 of `deviceKey.publicKey` (a P-256 key), otherwise
+  `bad device key`. Then `ts`, the signature (against `deviceKey.publicKey`) and the nonce are checked as for any call,
+  in that order. Only a call that passes all of them is **held**, and
+  the window shows its request: "**Approve this browser and run**" or "**Not now**". A forged, stale or replayed call
+  never makes a request. The fingerprint shown is computed from `publicKey`; `deviceKey.fingerprint` is not used. At most
+  3 requests wait per user and 10 in all; over that the call is refused at once as `unknown key`.
+  - **Approve this browser and run** enrols the key for the call's `user`, as `link.approveDevice` does (a person new to
+    this computer gets `full`; a person already here keeps their access), then checks `ts` again and runs the held call
+    with `p`. Its next Yuri action, and the remote view from that browser, need no prompt.
+  - **Not now** refuses the call as `unknown key`; the key stays unapproved.
+  - **No answer** by the time `ts` leaves its 60 seconds: the site is answered `unknown key`. The request stays in the
+    window for 10 minutes; approving it then enrols the key, runs nothing, and the audit log says "Approved the browser;
+    the action itself had expired. Ask Yuri again."
+  - Held calls and their requests live in memory only: a restart forgets them, and detaching the computer refuses them.
+- **Signed, with a key not approved yet, and no `deviceKey`:** `unknown key`, as for any call.
+- **Unsigned:** as any unsigned call in the mode (`required` refuses it with `remote_unsigned`; `warn` runs and logs it;
+  `off` runs it). An unsigned Yuri call never shows a prompt. With signing `off`, `sig` and `deviceKey` are ignored.
+
+The audit log gets a `waiting:` line naming the key's fingerprint when a call is held, then the call's outcome; never its
+parameters.
 
 ### Signing modes
 
@@ -249,7 +297,7 @@ own reads for its org dashboard, which come in the site's session `org-hub` with
 
 `cloud-link-devices.json`, next to `cloud-link.json` in the app's data folder, holds the mode and, per person, their
 access and enrolled devices (kid, public key, name, when enrolled, when last used; the last use is written at most once
-a minute). Pending requests, denials and seen nonces live in memory only. Detaching the computer (here or on the site)
+a minute). Pending requests, denials, held Yuri calls and seen nonces live in memory only. Detaching the computer (here or on the site)
 deletes the file. With no file, the mode is `warn` and no one is enrolled.
 
 ### The window's calls
@@ -257,9 +305,14 @@ deletes the file. With no file, the mode is `warn` and no one is enrolled.
 The window reads and changes all of this; every one of these is refused from the site:
 
 - `link.devices` answers `{signing, people: [{user, access, devices: [{kid, fingerprint, name, enrolledAt, lastUsedAt}]}],
-  pending: [{kid, fingerprint, name, user, cloudAccess, requestedAt}]}`.
+  pending: [{kid, fingerprint, name, user, cloudAccess, requestedAt}],
+  yuriRequests: [{id, user, method, params, kid, fingerprint, requestedAt, expiresAt}]}`. A Yuri request's `params` is the
+  signed `p` as JSON text; `expiresAt` is 10 minutes after `requestedAt`.
 - `link.approveDevice {kid, access: "full" | "read"}`, `link.denyDevice {kid}`, `link.removeDevice {kid}`,
   `link.setDeviceAccess {user, access}` and `link.setSigning {mode: "off" | "warn" | "required"}` each answer the same.
+- `link.answerYuriRequest {id, approve: true | false}` answers a Yuri request ("Approve this browser and run" or "Not
+  now", above) and answers the same. An id that is not waiting (unknown, answered, or past its 10 minutes) fails with
+  `not_found`; a missing `id` or an `approve` that is not a boolean with `bad_params`.
 - The push `link.devicesChanged` carries the same answer to the window on every change. It is never sent to the site.
 
 ## Embedded in the cloud page

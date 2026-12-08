@@ -63,6 +63,12 @@ public sealed class AgentTestSessions(
     public Task<JsonObject> StartAsync(string cliId, bool diagnostic, CancellationToken ct) => StartAsync(cliId, null, diagnostic, ct);
 
     /// <summary>
+    /// Why Yawble Agent cannot run now (this computer not linked to Yawble Cloud, or not signed in there): one sentence, or null.
+    /// Set by the app; a Yawble Agent session is refused "unavailable" with it before anything starts.
+    /// </summary>
+    public Func<string?>? YawbleAgentNotReady { get; set; }
+
+    /// <summary>
     /// Starts the CLI's interactive session. <paramref name="agent"/> names a custom agent based on that CLI: its
     /// argument changes and default model are applied as for a member of it (the same LaunchMember the Command line
     /// dialog describes, AgentInfoRpc.Subject). Without <paramref name="diagnostic"/> the session starts with no
@@ -92,6 +98,7 @@ public sealed class AgentTestSessions(
                 throw new RpcException("bad_params", $"{resolved.Name} is based on {resolved.Cli.Id()}, not {cliId}");
             if (resolved.Custom) custom = resolved;
         }
+        if (cli == AgentCli.YawbleAgent && YawbleAgentNotReady?.Invoke() is { } notReady) throw new RpcException("unavailable", notReady);
         var channel = Channel(cliId);
         // One session per CLI (its folders _agent-test/members/<cli>): the CLI is reserved before anything is awaited,
         // so a second start that arrives meanwhile is refused, and released once the run has ended or did not start.

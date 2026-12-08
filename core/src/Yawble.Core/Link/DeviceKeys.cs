@@ -18,7 +18,7 @@ namespace Yawble.Core.Link;
 ///   "yawble-call/1", this computer's instance id, the method, the hex SHA-256 of <c>p</c>, the nonce and <c>ts</c>.
 ///   The parameters are <c>p</c>; any outer params are ignored.</item>
 /// <item>The enrolled keys and the signing mode are kept in cloud-link-devices.json next to cloud-link.json; the pending
-///   requests, the denials and the seen nonces in memory only.</item>
+///   requests, the denials, the held Yuri calls and the seen nonces in memory only.</item>
 /// </list>
 /// </summary>
 public sealed class DeviceKeys
@@ -71,6 +71,29 @@ public sealed class DeviceKeys
     public const string Stale = "stale";
     public const string BadSignature = "bad signature";
     public const string Replay = "replay";
+    public const string BadDeviceKey = "bad device key";
+
+    /// <summary>The refusal's reason as the error's <c>reason</c> field carries it (the message keeps the words).</summary>
+    public static string Slug(string reason) => reason switch
+    {
+        Malformed => "malformed",
+        UnknownKey => "unknown_key",
+        AnotherPersonsKey => "another_persons_key",
+        Stale => "stale",
+        BadSignature => "bad_signature",
+        Replay => "replay",
+        BadDeviceKey => "bad_device_key",
+        _ => reason.Replace(' ', '_').Replace("'", "", StringComparison.Ordinal),
+    };
+
+    /// <summary>The session the cloud's Yuri one-off actions come in: such a call may carry <c>deviceKey</c>.</summary>
+    public const string YuriSession = "yuri";
+
+    /// <summary>The window's answer to a held Yuri call: <c>link.answerYuriRequest {id, approve}</c>.</summary>
+    public const string AnswerYuriMethod = "link.answerYuriRequest";
+
+    /// <summary>What the audit says when the window approved a browser after its Yuri call had already been answered.</summary>
+    public const string ApprovedTooLate = "Approved the browser; the action itself had expired. Ask Yuri again.";
 
     private const string SignedPrefix = "yawble-call/1";
 
@@ -85,6 +108,7 @@ public sealed class DeviceKeys
     private readonly Dictionary<string, Dictionary<string, DateTimeOffset>> _nonces = new(StringComparer.Ordinal);
     private readonly Dictionary<(string User, string Method), (DateTimeOffset At, int Skipped)> _warned = new();
     private DateTimeOffset _usageSavedAt = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, YuriRequest> _yuri = new(StringComparer.Ordinal);
 
     /// <summary>The clock the checks use (tests give their own).</summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -94,6 +118,9 @@ public sealed class DeviceKeys
 
     /// <summary>Called after every change, with the link.devices answer.</summary>
     public Action<JsonObject>? Changed { get; set; }
+
+    /// <summary>Writes a line to the Cloud Link's audit log: (user, method, outcome). Never given the parameters.</summary>
+    public Action<string, string, string>? Audit { get; set; }
 
     public DeviceKeys(string dataDir, Action<string>? log = null)
     {
@@ -161,6 +188,8 @@ public sealed class DeviceKeys
         lock (_lock)
         {
             _store = new Store();
+            foreach (var held in _yuri.Values) held.Finish(Refused(UnknownKey));
+            _yuri.Clear();
             _pending.Clear();
             _denied.Clear();
             _nonces.Clear();
@@ -180,15 +209,24 @@ public sealed class DeviceKeys
 
     // ---------- signed calls ----------
 
-    /// <summary>What <see cref="Check"/> found: a refusal's reason, or the access the call runs with and its parameters.</summary>
-    public readonly record struct Verdict(string? Reason, string? Access, JsonObject? Parameters);
+    /// <summary>
+    /// What <see cref="Check"/> found: a refusal's reason, or the access the call runs with and its parameters; or, for a
+    /// Yuri call from a browser not approved yet, the request the window answers (<see cref="Held"/>).
+    /// </summary>
+    public readonly record struct Verdict(string? Reason, string? Access, JsonObject? Parameters, YuriRequest? Held = null);
 
     /// <summary>
     /// The checks of a signed call, in order: shape (malformed), an enrolled key (unknown key), the key's person is the
     /// call's user (another person's key), the time (stale), the signature (bad signature), the nonce (replay). A call
     /// that passes runs with the lower of the person's access here and the cloud's.
+    /// <para>
+    /// <paramref name="deviceKey"/> (a Yuri call's <c>{publicKey, kid, fingerprint}</c>, null for every other session):
+    /// when the key is not enrolled, its kid must be the hash of <c>publicKey</c> and equal <c>sig.kid</c> (bad device
+    /// key); then the time, the signature against that public key and the nonce are checked as above, and only a call
+    /// that passes them all is held as a request for the window to approve.
+    /// </para>
     /// </summary>
-    public Verdict Check(JsonNode? sig, string? instanceId, string method, string user, string cloudAccess)
+    public Verdict Check(JsonNode? sig, string? instanceId, string method, string user, string cloudAccess, JsonNode? deviceKey = null)
     {
         // 1. Shape.
         if (sig is not JsonObject o
@@ -201,18 +239,29 @@ public sealed class DeviceKeys
             return Refused(Malformed);
 
         string publicKey;
-        string recordAccess;
-        Device device;
+        string? recordAccess = null;
+        Device? device = null;
         lock (_lock)
         {
             // 2. An enrolled key of this computer.
             var found = _store.People.SelectMany(person => person.Devices.Select(d => (person, d))).FirstOrDefault(x => x.d.Kid == kid);
-            if (found.d is null) return Refused(UnknownKey);
-            // 3. Its person is the call's user.
-            if (!string.Equals(found.person.User, user, StringComparison.Ordinal)) return Refused(AnotherPersonsKey);
-            device = found.d;
-            publicKey = device.PublicKey;
-            recordAccess = found.person.Access;
+            if (found.d is null)
+            {
+                // A Yuri call's own key, not approved yet: it must be the key the call is signed with.
+                if (deviceKey is null) return Refused(UnknownKey);
+                if (deviceKey is not JsonObject dk || Text(dk["publicKey"]) is not { } offered || !IsP256Spki(offered, out var der)
+                    || KidOf(der) != kid || !string.Equals(Text(dk["kid"]), kid, StringComparison.Ordinal))
+                    return Refused(BadDeviceKey);
+                publicKey = offered;
+            }
+            else
+            {
+                // 3. Its person is the call's user.
+                if (!string.Equals(found.person.User, user, StringComparison.Ordinal)) return Refused(AnotherPersonsKey);
+                device = found.d;
+                publicKey = device.PublicKey;
+                recordAccess = found.person.Access;
+            }
         }
 
         // 4. The time, by this computer's clock.
@@ -224,6 +273,7 @@ public sealed class DeviceKeys
         if (string.IsNullOrEmpty(instanceId) || !Verifies(publicKey, SignedText(instanceId, method, p, nonce, ts), signature))
             return Refused(BadSignature);
 
+        YuriRequest held;
         lock (_lock)
         {
             // 6. The nonce, not seen for this key in the last 120 s.
@@ -232,15 +282,26 @@ public sealed class DeviceKeys
             if (seen.ContainsKey(nonce) || seen.Count >= MaxNoncesPerKey) return Refused(Replay);
             seen[nonce] = now;
 
-            // 7. The lower access; the key was used now (written at most once a minute).
-            device.LastUsedAt = now;
-            if (now - _usageSavedAt >= SaveUsageEvery)
+            if (device is not null)
             {
-                _usageSavedAt = now;
-                TrySave();
+                // 7. The lower access; the key was used now (written at most once a minute).
+                device.LastUsedAt = now;
+                if (now - _usageSavedAt >= SaveUsageEvery)
+                {
+                    _usageSavedAt = now;
+                    TrySave();
+                }
+                return new Verdict(null, Lower(recordAccess!, cloudAccess), parameters);
             }
+
+            // 7. A Yuri call that passed every check but the approval: held for the window, within the limits.
+            PruneYuri(now);
+            if (_yuri.Values.Count(r => r.User == user) >= MaxPendingPerUser || _yuri.Count >= MaxPending) return Refused(UnknownKey);
+            held = new YuriRequest(NewId(), user, method, p, parameters, kid, publicKey, ts, cloudAccess, now);
+            _yuri[held.Id] = held;
         }
-        return new Verdict(null, Lower(recordAccess, cloudAccess), parameters);
+        Publish();
+        return new Verdict(null, null, null, held);
     }
 
     private static Verdict Refused(string reason) => new(reason, null, null);
@@ -372,6 +433,143 @@ public sealed class DeviceKeys
         return new JsonObject { ["state"] = state };
     }
 
+    // ---------- Yuri calls from a browser not approved yet ----------
+
+    /// <summary>
+    /// A Yuri call whose signature, time and nonce passed against the key it carried, held until the window approves that
+    /// browser ("Approve this browser and run") or not ("Not now"), or its <c>ts</c> leaves the window. The request stays
+    /// listed for <see cref="PendingFor"/>; approving it after the call was answered still enrols the key.
+    /// </summary>
+    public sealed class YuriRequest
+    {
+        private readonly TaskCompletionSource<Verdict> _outcome = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal YuriRequest(string id, string user, string method, string p, JsonObject parameters, string kid, string publicKey, long ts,
+            string cloudAccess, DateTimeOffset requestedAt)
+        {
+            Id = id;
+            User = user;
+            Method = method;
+            P = p;
+            Parameters = parameters;
+            Kid = kid;
+            PublicKey = publicKey;
+            Ts = ts;
+            CloudAccess = cloudAccess;
+            RequestedAt = requestedAt;
+        }
+
+        public string Id { get; }
+        public string User { get; }
+        public string Method { get; }
+
+        /// <summary>The signed parameters as the browser signed them (JSON text).</summary>
+        public string P { get; }
+
+        internal JsonObject Parameters { get; }
+        public string Kid { get; }
+        internal string PublicKey { get; }
+        public long Ts { get; }
+        internal string CloudAccess { get; }
+        public DateTimeOffset RequestedAt { get; }
+        public DateTimeOffset ExpiresAt => RequestedAt + PendingFor;
+        public string Fingerprint => DeviceKeys.Fingerprint(Kid);
+
+        /// <summary>When the call's <c>ts</c> leaves the window: the site is answered by then.</summary>
+        public DateTimeOffset CallEndsAt => DateTimeOffset.FromUnixTimeMilliseconds(Ts) + Window;
+
+        /// <summary>What the held call gets: a refusal's reason, or the access and parameters it runs with.</summary>
+        public Task<Verdict> Outcome => _outcome.Task;
+
+        /// <summary>Whether the held call has had its answer.</summary>
+        public bool Answered => _outcome.Task.IsCompleted;
+
+        /// <summary>Gives the held call its outcome; false when it already had one.</summary>
+        internal bool Finish(Verdict verdict) => _outcome.TrySetResult(verdict);
+    }
+
+    private static string NewId() => "yuri-" + ToBase64Url(RandomNumberGenerator.GetBytes(12));
+
+    /// <summary>Requests past <see cref="PendingFor"/> are dropped; a call still held then is refused as unknown key.</summary>
+    private void PruneYuri(DateTimeOffset now)
+    {
+        foreach (var id in _yuri.Where(kv => now > kv.Value.ExpiresAt).Select(kv => kv.Key).ToList())
+        {
+            _yuri[id].Finish(Refused(UnknownKey));
+            _yuri.Remove(id);
+        }
+    }
+
+    /// <summary>
+    /// Every held call whose <c>ts</c> has left the window by this computer's clock is answered unknown key; its request
+    /// stays listed for the window until it is answered or <see cref="PendingFor"/> passes.
+    /// </summary>
+    public void SweepYuri()
+    {
+        lock (_lock)
+        {
+            var now = Clock.GetUtcNow();
+            foreach (var r in _yuri.Values.Where(r => !r.Answered && now > r.CallEndsAt)) r.Finish(Refused(UnknownKey));
+            PruneYuri(now);
+        }
+    }
+
+    /// <summary>The site connection ended or the app stops: the held call is answered unknown key (its request stays listed).</summary>
+    public void EndHold(YuriRequest request) => request.Finish(Refused(UnknownKey));
+
+    /// <summary>
+    /// link.answerYuriRequest {id, approve}: approve enrols the browser's key for the call's person (a person new to this
+    /// computer gets full access, a person already here keeps theirs), then the held call runs with its signed parameters
+    /// if its <c>ts</c> is still in the window, and is refused as stale if not. Not now refuses the call as unknown key
+    /// and leaves the key unapproved. Answers the link.devices answer.
+    /// </summary>
+    public JsonObject AnswerYuri(JsonObject? parameters)
+    {
+        var id = Text(parameters?["id"]) ?? throw new RpcException("bad_params", "id is required");
+        if (parameters?["approve"] is not JsonValue a || a.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+            throw new RpcException("bad_params", "approve must be true or false");
+        var approve = a.GetValue<bool>();
+        YuriRequest r;
+        var tooLate = false;
+        lock (_lock)
+        {
+            var now = Clock.GetUtcNow();
+            PruneYuri(now);
+            if (!_yuri.Remove(id, out r!)) throw new RpcException("not_found", "no Yuri request with that id waits for an answer");
+            if (!approve)
+            {
+                r.Finish(Refused(UnknownKey));
+            }
+            else
+            {
+                var owner = _store.People.FirstOrDefault(p => p.Devices.Any(d => d.Kid == r.Kid));
+                if (owner is not null && owner.User != r.User)
+                {
+                    // Enrolled for someone else since the call came: it does not become this person's.
+                    r.Finish(Refused(AnotherPersonsKey));
+                }
+                else
+                {
+                    var person = owner ?? _store.People.FirstOrDefault(p => p.User == r.User);
+                    if (person is null) _store.People.Add(person = new Person { User = r.User, Access = RemoteAccess.Full });
+                    if (owner is null)
+                        person.Devices.Add(new Device { Kid = r.Kid, Name = YuriDeviceName, PublicKey = r.PublicKey, EnrolledAt = now });
+                    if (_pending.TryGetValue(r.Kid, out var w) && w.User == r.User) _pending.Remove(r.Kid);
+                    _denied.Remove(r.Kid);
+                    Save();
+                    var inWindow = Math.Abs((decimal)now.ToUnixTimeMilliseconds() - r.Ts) <= (decimal)Window.TotalMilliseconds;
+                    var finished = r.Finish(inWindow ? new Verdict(null, Lower(person.Access, r.CloudAccess), r.Parameters) : Refused(Stale));
+                    tooLate = !inWindow || !finished;
+                }
+            }
+        }
+        if (tooLate) Audit?.Invoke(r.User, r.Method, ApprovedTooLate);
+        return Publish();
+    }
+
+    /// <summary>The name a browser approved from a Yuri call is listed under (it sent none).</summary>
+    public const string YuriDeviceName = "Browser (approved for a Yuri action)";
+
     private void Prune(DateTimeOffset now)
     {
         foreach (var kid in _pending.Where(kv => now - kv.Value.RequestedAt > PendingFor).Select(kv => kv.Key).ToList()) _pending.Remove(kid);
@@ -386,6 +584,7 @@ public sealed class DeviceKeys
         lock (_lock)
         {
             Prune(Clock.GetUtcNow());
+            PruneYuri(Clock.GetUtcNow());
             return new JsonObject
             {
                 ["signing"] = _store.Signing,
@@ -403,6 +602,11 @@ public sealed class DeviceKeys
                 {
                     ["kid"] = w.Kid, ["fingerprint"] = Fingerprint(w.Kid), ["name"] = w.Name, ["user"] = w.User,
                     ["cloudAccess"] = w.CloudAccess, ["requestedAt"] = w.RequestedAt,
+                }).ToArray()),
+                ["yuriRequests"] = new JsonArray(_yuri.Values.OrderBy(r => r.RequestedAt).Select(r => (JsonNode)new JsonObject
+                {
+                    ["id"] = r.Id, ["user"] = r.User, ["method"] = r.Method, ["params"] = r.P, ["kid"] = r.Kid,
+                    ["fingerprint"] = r.Fingerprint, ["requestedAt"] = r.RequestedAt, ["expiresAt"] = r.ExpiresAt,
                 }).ToArray()),
             };
         }

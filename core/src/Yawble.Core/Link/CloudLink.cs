@@ -107,7 +107,11 @@ public sealed class CloudLink : IAsyncDisposable
         _dispatch = dispatch;
         _events = events;
         _log = log;
-        Devices = new DeviceKeys(dataDir, log) { Changed = devices => _events.Publish(DeviceKeys.ChangedEvent, devices) };
+        Devices = new DeviceKeys(dataDir, log)
+        {
+            Changed = devices => _events.Publish(DeviceKeys.ChangedEvent, devices),
+            Audit = AuditText,
+        };
         // Before the rename to Cloud Link these files were management-link.json and management-link-audit.log.
         MoveOld(Path.Combine(dataDir, "management-link.json"), _settingsFile);
         MoveOld(Path.Combine(dataDir, "management-link-audit.log"), _auditFile);
@@ -739,9 +743,10 @@ public sealed class CloudLink : IAsyncDisposable
         var method = call["method"]?.GetValue<string>() ?? "";
         var user = call["user"]?.GetValue<string>() ?? "unknown";
         var reply = new JsonObject { ["type"] = "result", ["session"] = call["session"]?.DeepClone(), ["id"] = call["id"]?.DeepClone() };
-        async Task Refuse(string code, string message)
+        async Task Refuse(string code, string message, string? reason = null)
         {
             reply["error"] = new JsonObject { ["code"] = code, ["message"] = message };
+            if (reason is not null) reply["error"]!["reason"] = DeviceKeys.Slug(reason);
             Audit(user, method, message);
             try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
         }
@@ -770,10 +775,18 @@ public sealed class CloudLink : IAsyncDisposable
         var access = cloudAccess;
         if (signing != DeviceKeys.Off && call["sig"] is { } sig)
         {
-            var verdict = Devices.Check(sig, instanceId, method, user, cloudAccess);
+            // A Yuri call may carry its browser's key: a key not approved yet makes a request the window answers, and
+            // only once the call passed every other check. Every other session's deviceKey is ignored.
+            var deviceKey = session == DeviceKeys.YuriSession ? call["deviceKey"] : null;
+            var verdict = Devices.Check(sig, instanceId, method, user, cloudAccess, deviceKey);
+            if (verdict.Held is { } held)
+            {
+                AuditText(user, method, $"waiting: the window is asked to approve the browser with key {held.Fingerprint}");
+                verdict = await HoldAsync(held, ct).ConfigureAwait(false);
+            }
             if (verdict.Reason is { } reason)
             {
-                await Refuse(DeviceKeys.BadSignatureCode, DeviceKeys.BadSignatureMessage(reason)).ConfigureAwait(false);
+                await Refuse(DeviceKeys.BadSignatureCode, DeviceKeys.BadSignatureMessage(reason), reason).ConfigureAwait(false);
                 return;
             }
             access = verdict.Access!;
@@ -858,10 +871,40 @@ public sealed class CloudLink : IAsyncDisposable
     /// <summary>What the site's own session reads for device.enroll or device.status: enrolment is a person's browser's.</summary>
     public const string DeviceRefusedForSite = "device enrolment is for a person's browser, not the cloud site's own calls";
 
-    private void Audit(string user, string method, string? refusal)
+    /// <summary>
+    /// A Yuri call held for the window's answer: until it is answered, or its <c>ts</c> leaves the window (checked by the
+    /// devices' clock each time the wait ends), or the link stops.
+    /// </summary>
+    private async Task<DeviceKeys.Verdict> HoldAsync(DeviceKeys.YuriRequest held, CancellationToken ct)
     {
-        if (refusal is null && Provenance.AuditLog.IsReadOnly(method)) return;
-        var line = $"{DateTimeOffset.UtcNow:O}\t{user.Replace('\t', ' ')}\t{method}\t{(refusal is null ? "done" : "refused: " + refusal)}{Environment.NewLine}";
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            while (!held.Answered)
+            {
+                var left = held.CallEndsAt - Devices.Clock.GetUtcNow();
+                var wait = left < TimeSpan.FromMilliseconds(50) ? TimeSpan.FromMilliseconds(50) : left + TimeSpan.FromMilliseconds(10);
+                try { await Task.WhenAny(held.Outcome, Task.Delay(wait, stop.Token)).ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                if (ct.IsCancellationRequested) Devices.EndHold(held);
+                else if (!held.Answered) Devices.SweepYuri();
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+        }
+        return await held.Outcome.ConfigureAwait(false);
+    }
+
+    private void Audit(string user, string method, string? refusal) =>
+        AuditText(user, method, refusal is null ? null : "refused: " + refusal);
+
+    /// <summary>One audit line: the time, who, the method and what came of it (null: "done"). Never the parameters.</summary>
+    private void AuditText(string user, string method, string? outcome)
+    {
+        if (outcome is null && Provenance.AuditLog.IsReadOnly(method)) return;
+        var line = $"{DateTimeOffset.UtcNow:O}\t{user.Replace('\t', ' ')}\t{method}\t{outcome ?? "done"}{Environment.NewLine}";
         lock (_auditLock)
         {
             try { File.AppendAllText(_auditFile, line); }

@@ -11,8 +11,11 @@ export const agentClis = [
 
 export type AgentCliId = (typeof agentClis)[number]['id'];
 
-/** The CLIs whose maker documents an install command the app can run for the person (core: Agents/AgentModels.cs InstallCommands). */
-export const installable: readonly string[] = ['claude', 'grok', 'codex', 'copilot'];
+/**
+ * The CLIs the tile offers Install for: those whose maker documents an install command the app runs in a terminal (core:
+ * Agents/AgentModels.cs InstallCommands), and Yawble Agent, which the core installs itself.
+ */
+export const installable: readonly string[] = ['claude', 'grok', 'codex', 'copilot', 'yawble-agent'];
 
 export const cliLabel = (id: string): string => agentClis.find((c) => c.id === id)?.label ?? id;
 
@@ -49,37 +52,14 @@ export function signInModeLabel(mode: string | null | undefined, cliId: string):
     : 'sign-in copied into the run';
 }
 
-/** One way to install a CLI on one operating system: what it is for, the command to paste, and what it does. */
-export interface InstallStep { os: string; command: string; note: string }
-
 /**
- * How the person installs and updates a CLI the app neither installs nor updates (Yawble Agent: its runs start with
- * --no-update-check and YAWBLE_AGENT_NO_UPDATE=1). From yawble-agent's own install scripts (scripts/install.ps1,
- * scripts/install.sh) and its `update` command.
+ * The CLIs the core itself installs and updates, with no terminal (agents.install / agents.update): Yawble Agent, from
+ * Yawble Cloud's release, its checksum checked. Its runs never update it themselves (YAWBLE_AGENT_NO_UPDATE=1).
  */
-export interface CliGuide { install: Record<'win32' | 'linux' | 'darwin', InstallStep>; update: string }
+export const installedByApp: readonly string[] = ['yawble-agent'];
 
-export const cliGuides: Readonly<Record<string, CliGuide>> = {
-  'yawble-agent': {
-    install: {
-      win32: { os: 'Windows', command: 'irm https://cloud.yawble.ai/agent/install.ps1 | iex',
-        note: 'Run it in PowerShell. For 64-bit Intel or AMD Windows. It installs to %LOCALAPPDATA%\\Programs\\yawble-agent and adds that folder to your PATH.' },
-      linux: { os: 'Linux', command: 'curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh',
-        note: 'Run it in a terminal. For 64-bit Intel or AMD Linux. It installs to ~/.local/bin; add that folder to your PATH if the script says it is missing.' },
-      darwin: { os: 'macOS', command: 'curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh',
-        note: 'Run it in Terminal. For Macs with Apple silicon. It installs to ~/.local/bin; add that folder to your PATH if the script says it is missing.' },
-    },
-    update: "Yawble does not update Yawble Agent. To update it, run 'yawble-agent update' in your own terminal, or run its install command again.",
-  },
-};
-
-/** The install steps to show: this computer's operating system only, or all three when it is not known (a cloud viewer). */
-export function installSteps(cliId: string, platform: string | null | undefined): InstallStep[] {
-  const g = cliGuides[cliId];
-  if (!g) return [];
-  if (platform === 'win32' || platform === 'linux' || platform === 'darwin') return [g.install[platform]];
-  return [g.install.win32, g.install.linux, g.install.darwin];
-}
+/** What a not-installed tile of a CLI the app installs says, instead of the maker's install help. */
+export const appInstallHelp = 'Not installed. Install downloads it from Yawble Cloud, checks it and puts it in place on this computer.';
 
 /** The CLI's name without its maker ("Codex", "Claude Code"), as the core's DisplayName says it in "Your Codex settings". */
 export const cliName = (id: string): string => cliLabel(id).replace(/\s*\([^)]*\)\s*$/, '');
