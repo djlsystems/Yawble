@@ -30,11 +30,13 @@ export const agentsTips = {
     'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
     'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
   yawbleAgentModel:
-    "Yawble Agent's model calls use the endpoint and key you set here: your own OpenAI-compatible or Azure AI Foundry endpoint. " +
-    "Runs never get the key: each run talks to the app's gateway, which adds your key to each request it sends on to your endpoint. " +
+    "Where Yawble Agent's model calls go. Your own endpoint: the calls use the endpoint and key you set here, your own OpenAI-compatible " +
+    "or Azure AI Foundry endpoint. Runs never get the key: each run talks to the app's gateway, which adds your key to each request it sends on to your endpoint. " +
     'The base URL must start with https:// and name a host (no IP address, no other port); the key is kept on this computer and is never shown again, ' +
-    'only that it is saved. Until both are set, Yawble Agent runs do not start. ' +
-    "Billing your runs to Yawble Cloud through its model proxy is coming; it is not available yet. " +
+    'only that it is saved. Until both are set, Yawble Agent runs on your own endpoint do not start. ' +
+    'Yawble Cloud: this computer must be linked to Yawble Cloud (Settings → Cloud Link). Sign in shows a code that you approve on the Yawble Cloud site; ' +
+    "after that each run's calls go through the app's gateway to Yawble Cloud's model proxy and are billed to your organization. " +
+    'The agent never sees the sign-in token: the gateway adds it to each request. Sign out ends it on this computer. ' +
     "For example, set your Azure AI Foundry resource's base URL and key, then press Test ▶ on this tile.",
 };
 
