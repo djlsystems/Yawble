@@ -97,16 +97,23 @@ public class YawbleAgentLaunchTests
         {
             ["YAWBLE_AGENT_HOME"] = l.Workspace + sep + ".yawble" + sep + "agent",
             ["YAWBLE_AGENT_NO_UPDATE"] = "1",
-            ["YAWBLE_AGENT_BASE_URL"] = "http://yawble-agent.yawble.internal",
-            ["YAWBLE_AGENT_API_KEY"] = "run-token-xyz",
+            ["YAWBLE_AGENT_GATEWAY_URL"] = "http://yawble-agent.yawble.internal",
+            ["YAWBLE_AGENT_GATEWAY_TOKEN"] = "run-token-xyz",
             // No model named: its own default deployment (it does not start without one).
             ["YAWBLE_AGENT_MODEL"] = "gpt-5.4-mini",
         }, env);
         Assert.Equal("team-coder", AgentPresets.Environment(l, Mode, "t", "  team-coder ")["YAWBLE_AGENT_MODEL"]);
-        // The run token only in the key variable.
-        Assert.Equal(["YAWBLE_AGENT_API_KEY"], env.Where(e => e.Value.Contains("run-token-xyz", StringComparison.Ordinal)).Select(e => e.Key));
+        // The run token only in the token variable.
+        Assert.Equal(["YAWBLE_AGENT_GATEWAY_TOKEN"], env.Where(e => e.Value.Contains("run-token-xyz", StringComparison.Ordinal)).Select(e => e.Key));
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_TOKEN", AgentPresets.CredentialVariables);
+        // The retired endpoint and key variables are never set, and stay reserved credential names.
+        foreach (var retired in new[] { "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_AUTH_MODE" })
+        {
+            Assert.DoesNotContain(retired, env.Keys);
+            Assert.Contains(retired, AgentPresets.YawbleAgentNeverVariables);
+        }
         Assert.Contains("YAWBLE_AGENT_API_KEY", AgentPresets.CredentialVariables);
-        Assert.Equal(["YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_HOME", "YAWBLE_AGENT_MODEL", "YAWBLE_AGENT_NO_UPDATE"],
+        Assert.Equal(["YAWBLE_AGENT_GATEWAY_TOKEN", "YAWBLE_AGENT_GATEWAY_URL", "YAWBLE_AGENT_HOME", "YAWBLE_AGENT_MODEL", "YAWBLE_AGENT_NO_UPDATE"],
             AgentPresets.Describe(l, Mode, RunKind.Headless, null).EnvNames);
         // Never a seed in its home: no config.json with a key, no Yawble Cloud sign-in.
         Assert.DoesNotContain(AgentPresets.Seeds(l, Mode), s => s.Path.StartsWith(AgentPresets.YawbleAgentHome(l), StringComparison.Ordinal));
@@ -243,11 +250,16 @@ public class YawbleAgentLaunchTests
     [InlineData("YAWBLE_AGENT_NO_UPDATE", null)]
     [InlineData("YAWBLE_AGENT_NO_UPDATE", "0")]
     [InlineData("YAWBLE_AGENT_NO_UPDATE", "true")]
-    [InlineData("YAWBLE_AGENT_BASE_URL", null)]
-    [InlineData("YAWBLE_AGENT_BASE_URL", "https://foundry-fake.services.ai.azure.com/openai/v1")]
-    [InlineData("YAWBLE_AGENT_BASE_URL", "http://YAWBLE-AGENT.yawble.internal.evil")]
-    [InlineData("YAWBLE_AGENT_API_KEY", null)]
+    [InlineData("YAWBLE_AGENT_GATEWAY_URL", null)]
+    [InlineData("YAWBLE_AGENT_GATEWAY_URL", "https://foundry-fake.services.ai.azure.com/openai/v1")]
+    [InlineData("YAWBLE_AGENT_GATEWAY_URL", "http://YAWBLE-AGENT.yawble.internal.evil")]
+    [InlineData("YAWBLE_AGENT_GATEWAY_URL", "http://127.0.0.1:8080")]
+    [InlineData("YAWBLE_AGENT_GATEWAY_TOKEN", null)]
+    [InlineData("YAWBLE_AGENT_GATEWAY_TOKEN", "FAKE-real-looking-key-0000")]
+    // The retired variables, even pointing where the new ones do.
+    [InlineData("YAWBLE_AGENT_BASE_URL", "http://yawble-agent.yawble.internal")]
     [InlineData("YAWBLE_AGENT_API_KEY", "FAKE-real-looking-key-0000")]
+    [InlineData("YAWBLE_AGENT_AUTH_MODE", "bearer")]
     [InlineData("YAWBLE_AGENT_MODEL", null)]
     [InlineData("YAWBLE_AGENT_CLOUD_SITE", "https://cloud.yawble.ai")]
     [InlineData("YAWBLE_AGENT_BRAVE_API_KEY", "FAKE-brave-0000")]

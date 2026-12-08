@@ -88,8 +88,8 @@ public enum CredentialMode
 
     /// <summary>
     /// Yawble Agent (yawble-agent) with its model held by the GATEWAY: the agent loop, its tools and MCP (the bus, by
-    /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_BASE_URL=http://yawble-agent.yawble.internal
-    /// with YAWBLE_AGENT_API_KEY=&lt;run token&gt;. The gateway forwards them to the one upstream the model source names (the
+    /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yawble.internal
+    /// with YAWBLE_AGENT_GATEWAY_TOKEN=&lt;run token&gt; (its bearer). The gateway forwards them to the one upstream the model source names (the
     /// linked site's Yawble Cloud model proxy) and puts the Yawble Cloud sign-in on them there.
     /// The run has its own data folder (YAWBLE_AGENT_HOME=&lt;workspace&gt;/.yawble/agent) with no sign-in in it, and no
     /// passthrough host.
@@ -148,20 +148,27 @@ public static class AgentPresets
     public const string CodexHost = "codex.yawble.internal";
     public const string YawbleAgentModelHost = Gateway.Vhosts.YawbleAgent;
 
-    /// <summary>yawble-agent's base URL variable: the gateway's model host in every run (it posts &lt;base&gt;/chat/completions).</summary>
-    public const string YawbleAgentBaseUrlVariable = "YAWBLE_AGENT_BASE_URL";
+    /// <summary>yawble-agent's gateway URL variable: the gateway's model host in every run (it posts &lt;url&gt;/chat/completions).</summary>
+    public const string YawbleAgentGatewayUrlVariable = "YAWBLE_AGENT_GATEWAY_URL";
 
-    /// <summary>yawble-agent's key variable: the run token (the placeholder the gateway swaps), never a real key.</summary>
-    public const string YawbleAgentApiKeyVariable = "YAWBLE_AGENT_API_KEY";
+    /// <summary>yawble-agent's gateway token variable (sent as its bearer): the run token the gateway swaps, never a real key.</summary>
+    public const string YawbleAgentGatewayTokenVariable = "YAWBLE_AGENT_GATEWAY_TOKEN";
+
+    /// <summary>
+    /// The variables older yawble-agent builds read for their model endpoint and key. No run sets them, and a request that
+    /// carries one (a leftover in the person's own environment, say) is refused.
+    /// </summary>
+    public static IReadOnlyList<string> YawbleAgentRetiredVariables { get; } = ["YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_AUTH_MODE"];
 
     /// <summary>yawble-agent's model variable: the run's model, else its own default deployment (it will not start without one).</summary>
     public const string YawbleAgentModelVariable = "YAWBLE_AGENT_MODEL";
 
     /// <summary>
-    /// yawble-agent's variables a run never gets: its Brave key (a credential the app does not hold) and its Yawble Cloud site
-    /// (sign-in is never the run's).
+    /// yawble-agent's variables a run never gets: its Brave key (a credential the app does not hold), its Yawble Cloud site
+    /// (sign-in is never the run's) and the retired endpoint and key variables.
     /// </summary>
-    public static IReadOnlyList<string> YawbleAgentNeverVariables { get; } = ["YAWBLE_AGENT_BRAVE_API_KEY", "YAWBLE_AGENT_CLOUD_SITE"];
+    public static IReadOnlyList<string> YawbleAgentNeverVariables { get; } =
+        ["YAWBLE_AGENT_BRAVE_API_KEY", "YAWBLE_AGENT_CLOUD_SITE", .. YawbleAgentRetiredVariables];
 
     /// <summary>
     /// The sign-in file yawble-agent keeps in its home: while it exists the CLI runs its loop in Yawble Cloud with MCP (the bus)
@@ -179,7 +186,8 @@ public static class AgentPresets
     public static IReadOnlyList<string> CredentialVariables { get; } =
     [
         "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
-        "CLAUDE_CODE_HOST_CREDS_FILE", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND", YawbleAgentApiKeyVariable,
+        "CLAUDE_CODE_HOST_CREDS_FILE", "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND", YawbleAgentGatewayTokenVariable,
+        "YAWBLE_AGENT_API_KEY",
     ];
 
     public static AgentCli CliOf(CredentialMode mode) => mode switch
@@ -886,9 +894,9 @@ public static class AgentPresets
                 env[Agents.YawbleAgentDetector.HomeVariable] = YawbleAgentHome(l);
                 env[Agents.YawbleAgentDetector.NoUpdateVariable] = "1";
                 // Its model calls through the gateway (plain http to the gateway's host; the gateway goes on over https),
-                // presenting the run token as its key. The CLI starts only with a model: the run's, else its own default.
-                env[YawbleAgentBaseUrlVariable] = "http://" + YawbleAgentModelHost;
-                env[YawbleAgentApiKeyVariable] = runToken;
+                // presenting the run token as its bearer. The CLI starts only with a model: the run's, else its own default.
+                env[YawbleAgentGatewayUrlVariable] = "http://" + YawbleAgentModelHost;
+                env[YawbleAgentGatewayTokenVariable] = runToken;
                 env[YawbleAgentModelVariable] = string.IsNullOrWhiteSpace(model) ? Agents.ModelCatalog.YawbleAgentModels[0] : model.Trim();
                 break;
         }
