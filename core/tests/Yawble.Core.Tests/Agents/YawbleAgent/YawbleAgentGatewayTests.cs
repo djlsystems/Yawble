@@ -290,14 +290,49 @@ public sealed class YawbleAgentGatewayTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task TheYawbleCloudSource_GivesAClearRefusal_NotACall()
+    public async Task TheYawbleCloudSource_NotLinkedOrNotSignedIn_GivesAClearRefusal_NotACall()
     {
-        await using var gateway = Start(new SourceOnly(() => new YawbleCloudModelSource().Resolve()));
+        await using var gateway = Start(new SourceOnly(() => new YawbleCloudModelSource(_model).Resolve()));
+        using var client = ProxyClient.For(gateway);
+        using (var response = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Contains("this computer is not linked to Yawble Cloud", await response.Content.ReadAsStringAsync(Ct));
+        }
+        _model.CloudLink = () => YawbleCloudLink.From(CloudSite, "inst-42", null);
+        using (var response = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Contains("Yawble Agent is not signed in to Yawble Cloud", await response.Content.ReadAsStringAsync(Ct));
+        }
+        Assert.Empty(_upstream.Requests);
+    }
+
+    private const string CloudSite = "https://cloud.example.com/yawble/";
+    private const string CloudToken = "yat_FAKE-agent-token-for-tests-0000";
+
+    [Fact]
+    public async Task SignedInToYawbleCloud_AModelCall_GoesToTheProxyWithTheBearer_AndTheTokenIsInNoLog()
+    {
+        _model.CloudLink = () => YawbleCloudLink.From(CloudSite, "inst-42", null);
+        _credentials.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
+        _credentials.Set(CredentialSlot.YawbleCloudAgentSite, CloudSite);
+        _model.UseMode(YawbleAgentModel.YawbleCloud);
+        _upstream.Answer = HttpStatusCode.OK;
+        await using var gateway = Start();
         using var client = ProxyClient.For(gateway);
         using var response = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct);
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains("Yawble Cloud model proxy not available yet", await response.Content.ReadAsStringAsync(Ct));
-        Assert.Empty(_upstream.Requests);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var seen = Assert.Single(_upstream.Requests);
+        Assert.Equal(new Uri("https://cloud.example.com/yawble/api/agent/openai/v1/chat/completions"), seen.Uri);
+        // The bearer replaces whatever the CLI sent; the run token (sent as api-key) never goes upstream.
+        Assert.Equal("Bearer " + CloudToken, seen.Authorization);
+        Assert.Null(seen.ApiKey);
+        Assert.DoesNotContain(gateway.Token.Value, seen.Body + seen.Uri);
+        await Wait.UntilAsync(() => UsageRows() == 1, "one usage row");
+        Assert.DoesNotContain("yat_", Everything());
+        Assert.DoesNotContain("yat_", await response.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]

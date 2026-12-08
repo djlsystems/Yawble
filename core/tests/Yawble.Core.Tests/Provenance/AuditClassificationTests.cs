@@ -68,6 +68,8 @@ public class AuditClassificationTests
         "credentials.setMode",
         "credentials.setXaiApiKey",
         "credentials.setYawbleAgentKey",
+        "credentials.startYawbleCloudSignIn",
+        "credentials.cancelYawbleCloudSignIn",
         "docs.delete",
         "docs.folder",
         "docs.mkdir",

@@ -55,21 +55,33 @@ public sealed class OwnKeyModelSource(CredentialService credentials) : IAgentMod
 }
 
 /// <summary>
-/// The Yawble Cloud model proxy (signed-in mode). Its URL, auth and usage answer are not defined yet, so it never resolves:
-/// choosing it gives <see cref="YawbleAgentModel.CloudNotAvailable"/>, never a run.
+/// The Yawble Cloud model proxy (signed-in mode): {link site}/api/agent/openai/v1 with the agent token the device flow gave
+/// as Authorization: Bearer. Refused with a sentence when this computer is not linked to Yawble Cloud, or Yawble Agent is not
+/// signed in there (or the token was given by another site than the one linked now).
 /// </summary>
-public sealed class YawbleCloudModelSource : IAgentModelSource
+public sealed class YawbleCloudModelSource(YawbleAgentModel model) : IAgentModelSource
 {
     public string Id => YawbleAgentModel.YawbleCloud;
 
-    public AgentModelResolution Resolve() => AgentModelResolution.Refused(YawbleAgentModel.CloudNotAvailable);
+    /// <summary>The header the proxy reads the agent token from.</summary>
+    public const string Header = "Authorization";
+
+    public AgentModelResolution Resolve()
+    {
+        if (model.Link() is not { } link) return AgentModelResolution.Refused(YawbleAgentModel.NotLinked);
+        if (model.TokenFor(link) is not { } token) return AgentModelResolution.Refused(YawbleAgentModel.CloudNotSignedIn);
+        if (link.Root.Scheme != Uri.UriSchemeHttps) return AgentModelResolution.Refused(YawbleAgentModel.CloudNotHttps);
+        return new(new AgentModelUpstream(link.ProxyBase, Header, "Bearer " + token, "bearer (Yawble Cloud)"), null);
+    }
 }
 
 /// <summary>
-/// Yawble Agent's model upstream on this computer: which source is in use (own key; the Yawble Cloud proxy is refused until it
-/// exists), the own endpoint and key kept in the credential store (never in a run's files), and the presence-only status.
+/// Yawble Agent's model upstream on this computer: which source is in use ("ownKey" or "yawbleCloud", kept in the credential
+/// store), the own endpoint and key, the Yawble Cloud sign-in (its token in the credential store, never in a run's files), and
+/// the presence-only status. One instance serves the gateway, the launcher and the screens: the cloud's last refusal and a
+/// sign-in in progress are kept in memory here.
 /// </summary>
-public sealed class YawbleAgentModel
+public sealed class YawbleAgentModel : IYawbleCloudCalls
 {
     public const string OwnKey = "ownKey";
     public const string YawbleCloud = "yawbleCloud";
@@ -77,19 +89,191 @@ public sealed class YawbleAgentModel
     public const string NotConfigured =
         "Yawble Agent has no model endpoint: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
 
-    public const string CloudNotAvailable = "Yawble Cloud model proxy not available yet";
+    public const string NotLinked = "this computer is not linked to Yawble Cloud: link it in Settings → Yawble Cloud";
+
+    public const string CloudNotSignedIn = "Yawble Agent is not signed in to Yawble Cloud: sign in in Settings → Agents → Yawble Agent";
+
+    public const string CloudNotHttps =
+        "the Yawble Cloud site this computer is linked to is not https, so Yawble Agent's model calls cannot go there";
+
+    /// <summary>What the status says after Yawble Cloud answered a call with 401 signed_out.</summary>
+    public const string CloudSignedOutSentence =
+        "Yawble Cloud signed Yawble Agent out on this computer: sign in again in Settings → Agents → Yawble Agent";
+
+    /// <summary>setMode yawbleCloud refusals.</summary>
+    public const string LinkFirst = "link this computer to Yawble Cloud first";
+
+    public const string SignInFirst = "sign in to Yawble Cloud for Yawble Agent first";
 
     private readonly CredentialService _credentials;
     private readonly IReadOnlyDictionary<string, IAgentModelSource> _sources;
+    private readonly Lock _lock = new();
+    private (string Code, string Sentence)? _refusal;
 
-    public YawbleAgentModel(CredentialService credentials, IEnumerable<IAgentModelSource>? sources = null)
+    public YawbleAgentModel(CredentialService credentials, IEnumerable<IAgentModelSource>? sources = null, HttpMessageHandler? cloudHandler = null,
+        TimeProvider? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null, Action<string>? log = null)
     {
         _credentials = credentials;
-        _sources = (sources ?? [new OwnKeyModelSource(credentials), new YawbleCloudModelSource()]).ToDictionary(s => s.Id, StringComparer.Ordinal);
+        _sources = (sources ?? [new OwnKeyModelSource(credentials), new YawbleCloudModelSource(this)]).ToDictionary(s => s.Id, StringComparer.Ordinal);
+        Log = log;
+        CloudSignIn = new YawbleCloudSignIn(Link, KeepToken, cloudHandler, clock, delay, line => Log?.Invoke(line));
     }
 
-    /// <summary>The source runs use: the own key (the only one that can run today).</summary>
-    public string Mode => OwnKey;
+    /// <summary>Lines for the core's log (never a token).</summary>
+    public Action<string>? Log { get; set; }
+
+    /// <summary>The Cloud Link this computer is attached to now, or null (set by the host once the Cloud Link exists).</summary>
+    public Func<YawbleCloudLink?> CloudLink { get; set; } = () => null;
+
+    /// <summary>The device-flow sign-in (its state is in memory only).</summary>
+    public YawbleCloudSignIn CloudSignIn { get; }
+
+    /// <summary><see cref="CloudLink"/>, or null when it cannot be read.</summary>
+    public YawbleCloudLink? Link()
+    {
+        try
+        {
+            return CloudLink();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The source runs use: "yawbleCloud" when the person chose it, otherwise "ownKey".</summary>
+    public string Mode => _credentials.Get(CredentialSlot.YawbleAgentMode) == YawbleCloud ? YawbleCloud : OwnKey;
+
+    /// <summary>
+    /// Chooses the source runs use. "yawbleCloud" needs this computer linked and Yawble Agent signed in there; "ownKey" needs
+    /// the own endpoint and key. Throws <see cref="YawbleCloudRefusal"/> (not_linked, not_signed_in, not_connected, bad_mode).
+    /// </summary>
+    public void UseMode(string mode)
+    {
+        switch (mode)
+        {
+            case OwnKey:
+                if (!OwnKeyStatus().Configured) throw new YawbleCloudRefusal("not_connected", "add your endpoint and key before switching to it");
+                _credentials.Clear(CredentialSlot.YawbleAgentMode);
+                break;
+            case YawbleCloud:
+                if (Link() is not { } link) throw new YawbleCloudRefusal("not_linked", LinkFirst);
+                if (TokenFor(link) is null) throw new YawbleCloudRefusal("not_signed_in", SignInFirst);
+                _credentials.Set(CredentialSlot.YawbleAgentMode, YawbleCloud);
+                break;
+            default:
+                throw new YawbleCloudRefusal("bad_mode", $"'{mode}' is not a credential mode of yawble-agent");
+        }
+    }
+
+    /// <summary>The stored agent token when it was given by <paramref name="link"/>'s site and is well formed; otherwise null.</summary>
+    internal string? TokenFor(YawbleCloudLink link)
+    {
+        var token = _credentials.Get(CredentialSlot.YawbleCloudAgentToken);
+        if (!YawbleCloudTokenShape.IsUsable(token)) return null;
+        var site = _credentials.Get(CredentialSlot.YawbleCloudAgentSite);
+        return site is not null && string.Equals(site, link.Root.AbsoluteUri, StringComparison.Ordinal) ? token : null;
+    }
+
+    /// <summary>Whether a token is kept for the Cloud Link as it is now.</summary>
+    public bool CloudSignedIn => Link() is { } link && TokenFor(link) is not null;
+
+    private void KeepToken(YawbleCloudLink link, string token)
+    {
+        _credentials.Set(CredentialSlot.YawbleCloudAgentToken, token);
+        _credentials.Set(CredentialSlot.YawbleCloudAgentSite, link.Root.AbsoluteUri);
+        lock (_lock) _refusal = null;
+    }
+
+    /// <summary>Starts the device-flow sign-in on the linked site. Throws <see cref="YawbleCloudRefusal"/> (not_linked first).</summary>
+    public Task<YawbleCloudSignInStart> StartCloudSignInAsync(CancellationToken ct) =>
+        Link() is { } link ? CloudSignIn.StartAsync(link, ct) : throw new YawbleCloudRefusal("not_linked", LinkFirst);
+
+    /// <summary>Stops a sign-in in progress.</summary>
+    public void CancelCloudSignIn() => CloudSignIn.Cancel();
+
+    /// <summary>
+    /// Signs Yawble Agent out of Yawble Cloud on this computer: tells the site that gave the token (POST /api/agent/signout,
+    /// best effort), then drops the token; runs go back to the own key. True when a token was kept.
+    /// </summary>
+    public async Task<bool> SignOutOfCloudAsync(CancellationToken ct)
+    {
+        CloudSignIn.Cancel();
+        var token = _credentials.Get(CredentialSlot.YawbleCloudAgentToken);
+        var site = _credentials.Get(CredentialSlot.YawbleCloudAgentSite);
+        if (token is not null && YawbleCloudTokenShape.IsUsable(token) && site is not null && Uri.TryCreate(site, UriKind.Absolute, out var root))
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(root, "api/agent/signout"));
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+                using var _ = await CloudSignIn.Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidOperationException)
+            {
+                Log?.Invoke($"Yawble Agent: Yawble Cloud was not told about the sign-out ({e.GetType().Name}); the token is dropped here");
+            }
+        }
+        var had = _credentials.Clear(CredentialSlot.YawbleCloudAgentToken);
+        _credentials.Clear(CredentialSlot.YawbleCloudAgentSite);
+        _credentials.Clear(CredentialSlot.YawbleAgentMode);
+        lock (_lock) _refusal = null;
+        CloudSignIn.Note(null);
+        return had;
+    }
+
+    /// <summary>
+    /// Yawble Cloud answered a model call with 401 signed_out (the gateway calls this): the token is dead for good (no
+    /// refresh route), so it is dropped and the status says to sign in again. The chosen source stays, so the next run is
+    /// refused with <see cref="CloudNotSignedIn"/> instead of trying the dead token.
+    /// </summary>
+    public void CloudSignedOut()
+    {
+        var had = _credentials.Clear(CredentialSlot.YawbleCloudAgentToken);
+        _credentials.Clear(CredentialSlot.YawbleCloudAgentSite);
+        lock (_lock) _refusal = null;
+        CloudSignIn.Note(CloudSignedOutSentence);
+        if (had) Log?.Invoke("Yawble Agent: Yawble Cloud signed this computer out; the token was dropped");
+    }
+
+    /// <summary>
+    /// Yawble Cloud refused a model call for credit, plan or a limit (the gateway calls this): the code and its one plain
+    /// sentence are shown in the status until the next call that goes through. In memory only.
+    /// </summary>
+    public void NoteCloudRefusal(string code, string sentence)
+    {
+        var plain = YawbleCloudSignIn.Plain(sentence) ?? $"Yawble Cloud refused the model call ({YawbleCloudSignIn.Plain(code) ?? "refused"})";
+        lock (_lock) _refusal = (YawbleCloudSignIn.Plain(code) ?? "refused", plain);
+    }
+
+    /// <summary>A model call through Yawble Cloud went through (the gateway calls this): the last refusal is cleared.</summary>
+    public void CloudCallOk()
+    {
+        lock (_lock) _refusal = null;
+    }
+
+    /// <summary>The last refusal noted (<see cref="NoteCloudRefusal"/>), or null.</summary>
+    public (string Code, string Sentence)? CloudRefusal
+    {
+        get { lock (_lock) return _refusal; }
+    }
+
+    /// <summary>
+    /// The Yawble Cloud part of the status: State "notLinked", "notSignedIn", "signingIn", "signedIn" or "refused" (signed in,
+    /// but the last call was refused: Message is its sentence). Never the token, a prefix or a hash.
+    /// </summary>
+    public (string State, string? Message, string? UserCode, string? VerificationUrl, string? SiteHost) CloudStatus()
+    {
+        if (Link() is not { } link) return ("notLinked", null, null, null, null);
+        var host = link.Root.Host;
+        var (active, userCode, page, message) = CloudSignIn.State();
+        if (active) return ("signingIn", null, userCode, page, host);
+        if (TokenFor(link) is not null)
+            return CloudRefusal is { } r ? ("refused", r.Sentence, null, null, host) : ("signedIn", null, null, null, host);
+        return ("notSignedIn", message, null, null, host);
+    }
 
     /// <summary>The upstream for the source in use, read now.</summary>
     public AgentModelResolution Resolve() => Resolve(Mode);
