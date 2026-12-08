@@ -244,6 +244,51 @@ for (const size of PHONES) {
       expect(errors).toEqual([]);
     });
 
+    test('Deliverables: a tap anywhere in a row\'s 44 px tick cell ticks the row, not only on the 20 px box', async ({ browser }) => {
+      const { page, errors } = await open(browser, size, { asks: false });
+      await nav(page, 'nav-teams');
+      await page.locator('[data-test=team-open-payments]').click();
+      await expect(page.locator('[data-test=team-title]').first()).toBeVisible();
+      await nav(page, 'drawer-team-deliverables');
+      const row = page.locator('[data-test=deliverables-row]').first();
+      await expect(row).toBeVisible({ timeout: 15_000 });
+      await settled(page);
+      const hit = row.locator('td.pk label.pkhit');
+      const box = hit.locator('[data-test=deliverables-pick]');
+      // What the page has at (x, y): this row's label itself (or something in it), never its input.
+      const atPoint = (x: number, y: number) => hit.evaluate((lbl, p) => {
+        const el = document.elementFromPoint(p.x, p.y);
+        if (!el) return 'nothing';
+        if (el.closest('label.pkhit') !== lbl) return `${el.tagName}.${el.className}`;
+        return el.tagName === 'INPUT' ? 'input' : 'label';
+      }, { x, y });
+      const hb = (await hit.boundingBox())!;
+      const bb = (await box.boundingBox())!;
+      expect.soft(`${Math.round(hb.width)}x${Math.round(hb.height)}`, `deliverables tick cell @${tag(size)}: 44x44`).toBe('44x44');
+      // A point 4 px in from the label's top-left corner lies outside the 20 px box.
+      const x = hb.x + 4, y = hb.y + 4;
+      expect(x < bb.x || y < bb.y, `deliverables tick cell @${tag(size)}: the tap point is outside the box`).toBe(true);
+      expect(await atPoint(x, y), `deliverables tick cell @${tag(size)}: the first tap point is on the label, not the box`).toBe('label');
+      await expect(row).not.toHaveClass(/\bpicked\b/);
+      await page.touchscreen.tap(x, y);
+      await expect(row).toHaveClass(/\bpicked\b/);
+      await expect(box).toBeChecked();
+      await expect(page.locator('[data-test=deliverables-picked-count]')).toHaveText('1 selected');
+      // The tap ticks, it does not open the row's pane.
+      await expect(page.locator('[data-test=deliverable-pane]')).toHaveCount(0);
+      // The opposite corner unticks it again (one tick per tap, not two). The selection bar that
+      // appears on the first tick moves the row down, so measure the label again.
+      const hb2 = (await hit.boundingBox())!;
+      const bb2 = (await box.boundingBox())!;
+      const x2 = hb2.x + hb2.width - 4, y2 = hb2.y + hb2.height - 4;
+      expect(x2 > bb2.x + bb2.width || y2 > bb2.y + bb2.height, `deliverables tick cell @${tag(size)}: the second tap point is outside the box`).toBe(true);
+      expect(await atPoint(x2, y2), `deliverables tick cell @${tag(size)}: the second tap point is on the label, not the box`).toBe('label');
+      await page.touchscreen.tap(x2, y2);
+      await expect(row).not.toHaveClass(/\bpicked\b/);
+      await expect(box).not.toBeChecked();
+      expect(errors).toEqual([]);
+    });
+
     test('Monitor: dark, compact controls, and the forces panel', async ({ browser }) => {
       const { page, errors } = await open(browser, size, { asks: false });
       await nav(page, 'nav-monitor');

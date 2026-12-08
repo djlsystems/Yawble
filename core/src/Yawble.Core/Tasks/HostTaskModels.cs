@@ -172,10 +172,125 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     public string? ParamValues { get; init; }
 }
 
-/// <summary>A host task run running now (app.overview's hostTasks).</summary>
+/// <summary>A host task run running or queued now (app.overview's hostTasks).</summary>
 /// <param name="Team">The team's name; null when the team is gone.</param>
+/// <param name="StartedAt">When it started; for a queued run, when it was queued.</param>
 /// <param name="Script">The name of the script whose run waits on this task run; null when no script run waits on it.</param>
-public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string? Team, string StartedAt, string? Script);
+public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string? Team, string StartedAt, string? Script)
+{
+    /// <summary>running or queued.</summary>
+    public string State { get; init; } = "running";
+
+    /// <summary>Its parameter values as JSON {name: value}; null for a task without parameters.</summary>
+    public string? Values { get; init; }
+
+    /// <summary>Who asked ("Team/Member", "_concierge/…", "_companion/…"); null for the person's own run.</summary>
+    public string? RequestedBy { get; init; }
+
+    /// <summary>The deliverable it was asked in; null for none (the person's own run records 0, read as none).</summary>
+    public long? Deliverable { get; init; }
+
+    /// <summary>A queued run: the run ahead of it. Null for a running run.</summary>
+    public long? WaitsFor { get; init; }
+
+    /// <summary>The member name when <see cref="RequestedBy"/> is a member of the run's team ("Team/Member"); null otherwise.</summary>
+    public string? Member =>
+        RequestedBy is { } r && Team is { } team && r.Length > team.Length + 1 && r.StartsWith(team + "/", StringComparison.OrdinalIgnoreCase) ? r[(team.Length + 1)..] : null;
+}
+
+/// <summary>The words for a host task run's state, shared by every screen and tool, and the failures a log shows.</summary>
+public static class HostTaskRunText
+{
+    /// <summary>What an interrupted run says: the app or the computer stopped while it ran.</summary>
+    public const string Interrupted = "interrupted (the app or computer stopped)";
+
+    /// <summary>"running", "exit 1", "stopped by the person", "interrupted (the app or computer stopped)", …</summary>
+    public static string Outcome(TaskRunRow r) => r.State switch
+    {
+        "running" => "running",
+        "queued" => r.WaitsForRunId is { } ahead ? $"queued: {HostTaskService.WaitsText(ahead, r.WaitsForTaskName ?? "another task")}" : "queued",
+        "not-run" => $"did not run ({r.NotRunReason ?? "it left the queue"})",
+        "refused" => r.NotRunReason is { } why ? $"refused (nothing ran): {why}" : "refused (nothing ran)",
+        "interrupted" => Interrupted,
+        "stopped" => "stopped by the person",
+        _ when r.TimedOut => "timed out (process tree stopped)",
+        _ when r.KilledBy == "person" => "stopped by the person",
+        _ when r.ExitCode is { } x => $"exit {x}",
+        _ => "could not start",
+    };
+
+    /// <summary>"6m", "1h 05m", "40s": a host run's elapsed time as the status lines say it.</summary>
+    public static string Elapsed(TimeSpan t)
+    {
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        var h = (long)t.TotalHours;
+        return h > 0 ? $"{h}h {t.Minutes:00}m" : t.Minutes > 0 ? $"{t.Minutes}m" : $"{t.Seconds}s";
+    }
+
+    /// <summary>"waiting on host run 59 (test-ref, 6m)".</summary>
+    public static string WaitingLine(long runId, string task, TimeSpan elapsed) => $"waiting on host run {runId} ({task}, {Elapsed(elapsed)})";
+
+    /// <summary>One line per run for a status text: "run 59 test-ref (commit=1a2b3c4) running 6m" / "run 60 build queued (waits for run 59)".</summary>
+    public static string ActivityLine(RunningTaskRun r, DateTimeOffset now)
+    {
+        var values = ValuesText(r.Values);
+        var head = $"run {r.RunId} {r.Task}{(values is null ? "" : $" ({values})")}";
+        var started = ParseTime(r.StartedAt);
+        return r.State == "queued"
+            ? $"{head} queued{(r.WaitsFor is { } w ? $" (waits for run {w})" : "")}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}"
+            : $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{(r.RequestedBy is { } by ? $", asked by {by}" : ", the person's own run")}";
+    }
+
+    /// <summary>"commit=1a2b3c4, n=3" (a commit shortened), or null without values.</summary>
+    public static string? ValuesText(string? json)
+    {
+        if (HostTaskRpc.ValuesNode(json) is not { Count: > 0 } o) return null;
+        return string.Join(", ", o.Select(kv =>
+        {
+            var v = kv.Value is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<string>(out var s) ? s : kv.Value?.ToJsonString() ?? "";
+            return $"{kv.Key}={(v.Length == 40 && v.All(Uri.IsHexDigit) ? v[..7] : v)}";
+        }));
+    }
+
+    public static DateTimeOffset? ParseTime(string? at) =>
+        at is not null && DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+
+    /// <summary>At most this many failures are listed.</summary>
+    public const int MaxFailures = 100;
+
+    private static readonly System.Text.RegularExpressions.Regex[] FailurePatterns =
+    [
+        // dotnet test: "  Failed Namespace.Class.Method [12 ms]"
+        new(@"^\s*Failed\s+\S+", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        // dotnet / MSBuild: "Foo.cs(12,5): error CS1002: ; expected", "error MSB3073: ..."
+        new(@"(^|:\s*)error\s+[A-Z]{2,}\d{3,}\s*:", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        // vitest / jest: " FAIL  tests/unit/x.test.ts > suite > test", " × test", " ✕ test", " ✗ test"
+        new(@"^\s*(FAIL\s+\S|[×✕✗]\s+\S)", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        // jest: "  ● suite › test"
+        new(@"^\s*●\s+.+›", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+    ];
+
+    /// <summary>
+    /// The lines of <paramref name="log"/> a check recognises as a failure (dotnet "Failed &lt;name&gt;" and build errors,
+    /// vitest/jest FAIL, ×, ●), in order, each text once, at most <see cref="MaxFailures"/>.
+    /// </summary>
+    public static IReadOnlyList<string> Failures(string log)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>();
+        foreach (var raw in log.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = StripAnsi(raw).TrimEnd();
+            if (line.Length == 0 || !FailurePatterns.Any(p => p.IsMatch(line))) continue;
+            if (!seen.Add(line.Trim())) continue;
+            list.Add(line.Trim());
+            if (list.Count >= MaxFailures) break;
+        }
+        return list;
+    }
+
+    private static string StripAnsi(string s) => s.Contains('\u001b') ? System.Text.RegularExpressions.Regex.Replace(s, @"\u001b\[[0-9;?]*[A-Za-z]", "") : s;
+}
 
 /// <summary>A refusal before any ask: which precondition and what the person must fix.</summary>
 public sealed record TaskRefusal(int Precondition, string Message);

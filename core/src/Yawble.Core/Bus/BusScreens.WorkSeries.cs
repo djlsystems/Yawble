@@ -29,7 +29,7 @@ public sealed partial class BusScreens
             var matched = _page.MatchAll(store, view, teamId, q, state, include, retros);
             var ids = matched.Select(m => m.Head.Id).ToHashSet();
             var deliverables = matched.Select(m => new SeriesDeliverable(m.Head.Id, m.Head.First,
-                m.Head.Ended ? m.Head.SpanEnd ?? m.Head.EndAt : null, m.Head.Ended ? WorkSeries.EndedOf(m.Status) : null));
+                WorkSeries.EndOf(m.Head), m.Head.Ended ? WorkSeries.EndedOf(m.Status) : null));
             var agent = store.AgentRunSpans(ids).Select(r => new SeriesSpan(r.Start, r.End, r.Member));
             // A script run tied to a deliverable counts with it (when the filter keeps it); one tied to none, with its team.
             var teams = teamId is { } t ? new HashSet<long> { t } : store.Teams().Select(x => x.Id).ToHashSet();

@@ -6,7 +6,7 @@ namespace Yawble.Core.Launch;
 /// <summary>One sandbox that is running now: what the card's Stop and the terminal window act on.</summary>
 public sealed class LiveRun(
     string runKey, long? busRunId, string team, string member, RunKind kind,
-    ISandboxProcess process, RunSupervisor supervisor, RunOutputBuffer output)
+    ISandboxProcess process, RunSupervisor supervisor, RunOutputBuffer output, RunTree? tree = null)
 {
     public string RunKey => runKey;
     public long? BusRunId => busRunId;
@@ -15,6 +15,12 @@ public sealed class LiveRun(
     public RunKind Kind => kind;
     public int SandboxPid => process.Id;
     public RunOutputBuffer Output => output;
+
+    /// <summary>The sandbox's handle: the run's processes are listed through it where it can (<see cref="IRunProcessSource"/>).</summary>
+    internal ISandboxProcess Process => process;
+
+    /// <summary>macOS: the run's processes as the core follows them (<see cref="RunTree"/>); null elsewhere.</summary>
+    internal RunTree? Tree => tree;
 
     public void Stop() => supervisor.RequestStop();
 

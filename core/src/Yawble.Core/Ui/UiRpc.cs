@@ -38,7 +38,7 @@ public sealed class UiRpc
         Monitor.CodeEvents? codeEvents = null)
     {
         _overview = new OverviewRoutes(bus);
-        _teams = new TeamRoutes(bus, policies, layouts, machineMemoryMb);
+        _teams = new TeamRoutes(bus, policies, layouts);
         _docs = new DocRoutes(bus);
         _conversation = new ConversationRoutes(bus, (method, p, ct) => DispatchAsync(method, p, ct));
 
@@ -55,11 +55,15 @@ public sealed class UiRpc
         new GoalRoutes(bus).Register(_routes);
         new PolicyRoutes(bus, policies, layouts, machineMemoryMb).Register(_routes);
         new CredentialRoutes(credentials).Register(_routes);
-        new TerminalRoutes(bus, policies, layouts, machineMemoryMb, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
+        new TerminalRoutes(bus, policies, layouts, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
         new TriggerRoutes(bus).Register(_routes);
         new ReleaseRoutes(bus).Register(_routes);
+        new RunRoutes(bus, () => RunProcesses).Register(_routes);
     }
+
+    /// <summary>The going runs' processes and memory (runs.processes); null: not followed in this core.</summary>
+    public Launch.RunProcessKeeper? RunProcesses { get; set; }
 
     /// <summary>Every route of the screens' areas (the "scripts." methods are <see cref="ScriptsRpc"/>'s).</summary>
     internal IReadOnlyCollection<Route> Routes => _routes.All;
@@ -88,8 +92,8 @@ public sealed class UiRpc
     /// <inheritdoc cref="DocRoutes.DeleteDocument"/>
     internal Action<string, string>? DeleteDocument { get => _docs.DeleteDocument; set => _docs.DeleteDocument = value; }
 
-    /// <summary>The methods here, by prefix, and deliverableExtend under its contract name (also bus.deliverableExtend).</summary>
-    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "deliverableExtend";
+    /// <summary>The methods here, by prefix, deliverableExtend under its contract name (also bus.deliverableExtend), and runs.processes.</summary>
+    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "deliverableExtend" or RunRoutes.Processes;
 
     /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
     public ScriptsRpc? Scripts { get; set; }

@@ -23,7 +23,11 @@ public class UiRouteTests
     private const string Pinned = """
         app.overview: read
         app.setTeamTiles: change
+        app.setTeamsSort: change
+        app.setTeamsView: change
         app.teamTiles: read
+        app.teamsSort: read
+        app.teamsView: read
         bus.answer: change
         bus.closeDeliverable: change
         bus.decisions: read
@@ -37,6 +41,7 @@ public class UiRouteTests
         credentials.setClaudeSetupToken: change
         credentials.setMode: change
         credentials.setXaiApiKey: change
+        credentials.setYawbleAgentKey: change
         credentials.status: read
         deliverableExtend: change
         deliverables.get: read
@@ -98,6 +103,7 @@ public class UiRouteTests
         roles.list: read
         roles.remove: change
         roles.save: change
+        runs.processes: read
         skills.conciergeLessons: read
         skills.delete: change
         skills.list: read

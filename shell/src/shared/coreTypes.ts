@@ -122,7 +122,8 @@ export type GuardrailState =
   | { state: 'none'; error: string | null }
   // phase 'queued': waiting for another check or a global run slot (position in the run queue, or null);
   // phase 'running': the probe's sandbox is up.
-  | { state: 'running'; phase: 'queued' | 'running'; position: number | null }
+  // memoryWait: queued for memory rather than a run slot (absent from an older core).
+  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null }
   | { state: 'failed'; error: string }
   | { state: 'done'; report: GuardrailReport };
 
@@ -353,6 +354,12 @@ export interface TeamSummary {
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
   scripts?: number;
+  /**
+   * Its host runs (programs run on this computer for it) running / queued now; absent from an older core (read 0). The
+   * team is busy while either is above 0, even with `running` (agents) 0.
+   */
+  hostRunning?: number;
+  hostQueued?: number;
 }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
@@ -384,11 +391,13 @@ export interface DeliverableSummary {
    */
   status?: DeliverableRowStatus | null;
   waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
+  /** waitingFor slot: the queued run waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
 /** The categories, each moment of a card or deliverable in exactly one (kebab-case on the wire). */
-export type TimeCategory = 'agent-working' | 'stalled' | 'waiting-on-you' | 'waiting-for-slot' | 'waiting-on-teammate'
+export type TimeCategory = 'agent-working' | 'stalled' | 'waiting-on-you' | 'waiting-for-slot' | 'waiting-on-host-run' | 'waiting-on-teammate'
   | 'blocked' | 'scheduled' | 'not-started' | 'idle' | 'was-done';
 /** How a card or deliverable ended: a card is done; a deliverable completed, closed, stopped or expired. */
 export type TimeEndedHow = 'done' | 'completed' | 'closed' | 'stopped' | 'expired';
@@ -408,6 +417,11 @@ export interface ItemTime {
   breakdown: { category: TimeCategory; ms: number }[];
   /** A deliverable: the member its Waiting on a teammate time waited on most, and for how long; absent when nothing waited. */
   mostWaitedOn?: { member: string; ms: number } | null;
+  /**
+   * A deliverable: the host run its Waiting on a host run time waited on longest; text is "waiting on host run 59
+   * (test-ref)". Absent when it never waited on one (or an older core).
+   */
+  hostRunWait?: { runId: number; task: string; ms: number; text: string } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -473,11 +487,18 @@ export interface DeliverableItem { label: string; title: string; archived: boole
  * that sent it ends (waitsFor: the sender's name); held: the team is paused or archived; pending: anything else.
  */
 export type WorkerWaitState = 'queued' | 'waits-for-run' | 'held' | 'pending';
+/**
+ * A queued run that waits for memory, not a run slot: the live agent runs use inUseMb of the budgetMb "Memory for agent
+ * runs". Null or absent (or an older core): it waits for a run slot.
+ */
+export interface MemoryWait { inUseMb: number; budgetMb: number }
 /** Who works a deliverable now: its run is active, waits for the heavy-work lease, or a delivery waits (WorkerWaitState). */
 export interface DeliverableMember {
   id: number; name: string; state: 'running' | 'lease' | WorkerWaitState;
   /** waits-for-run: the member whose run must end first. */
   waitsFor?: string | null;
+  /** queued: it waits for memory rather than a run slot. */
+  memoryWait?: MemoryWait | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
 export interface DeliverableRow extends DeliverableSummary {
@@ -551,8 +572,10 @@ export interface IntegrationInfo {
   /** True when the person added or configured this CLI (it has an integration row); the catalog lists the rest. */
   configured?: boolean;
   preset: { pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
-  rules: { id: number; teamId: number | null; team: string | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  rules: (IntegrationRule & { team: string | null })[];
 }
+/** A saved rule of an integration. commit = true when its pattern holds the token `<commit>` (any commit of the team's repository). */
+export interface IntegrationRule { id: number; teamId: number | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean }
 /** What a row shows and what Save can send for it. never = a sign-in row, set by the app only. */
 export type RowState = 'allow' | 'ask' | 'off' | 'never';
 export type ChoiceState = 'allow' | 'ask' | 'off' | 'default' | 'undecided';
@@ -572,7 +595,7 @@ export interface DiscoverChecklistData {
   cli: string; teamId: number | null; version: string | null; discoveredAt: string | null; runs: number; partial: boolean; partialReason: string | null;
   error: string | null; new: number; changed: number; gone: number; choices: number; nodes: DiscoverNode[];
   kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: number[]; counts: { allowed: number; ask: number; off: number; undecided: number };
-  otherRules: { id: number; teamId: number | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  otherRules: IntegrationRule[];
 }
 /** The walk's state (integrations.discover / discoverStatus). */
 export interface DiscoverJobData {
@@ -594,7 +617,7 @@ export interface McpServerInfo {
   sources: string[];
   counts?: DiscoverChecklistData['counts'] | null;
   tools: { name: string; description: string }[];
-  rules: { id: number; teamId: number | null; team: string | null; pattern: string; decision: 'allow' | 'ask' | 'deny' }[];
+  rules: (IntegrationRule & { team: string | null })[];
 }
 /** One field of a Connection's sign-in. `shown` is the masked value for a secret (never the secret), the stored text otherwise; `set` says a value is stored. */
 export interface ConnectionField { key: string; label: string; secret: boolean; shown: string | null; set: boolean }
@@ -715,6 +738,8 @@ export interface IntegrationAsk {
   id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
+  /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
+  commitShape?: string | null;
   /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
   args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }
@@ -736,12 +761,40 @@ export interface HostTaskDef {
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
 /**
+ * A host run's state. stopped: the person stopped it while it ran (killedBy 'person'; older cores recorded such a run
+ * 'done'). interrupted: the app or the computer stopped while it ran (notRunReason says so).
+ */
+export type TaskRunState = 'running' | 'done' | 'stopped' | 'interrupted' | 'refused' | 'queued' | 'not-run';
+/**
+ * tasks.run: one host run as the live view shows it. text: its state in words ("running", "exit 1", "stopped by the
+ * person", "interrupted (the app or computer stopped)", ...). elapsedMs: started -> ended, or -> the core's now while it
+ * runs or waits. lines: the last 200 lines of its log at most (untrusted program text). failures: the lines a check
+ * recognises (dotnet "Failed <name>" and build errors, vitest/jest FAIL, ×, ●), in log order, each once, at most 100;
+ * read again on every call, so they grow with the log.
+ */
+export interface HostRunView {
+  runId: number; task: string; teamId: number; team: string | null;
+  state: TaskRunState; text: string;
+  startedAt: string; endedAt: string | null; elapsedMs: number;
+  exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
+  values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: number | null;
+  logPath: string | null; lines: string[]; failures: string[];
+}
+/**
+ * tasks.stop's answer: stopped is true when a running run was stopped (its process tree killed, recorded 'stopped') or a
+ * queued one was taken out of the queue; false when it was neither (text says what it is). text: one sentence for the person.
+ */
+export interface TaskStopAnswer { stopped: boolean; text: string }
+/** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
+export const TASKS_RUN = 'tasks.run';
+export const TASKS_STOP = 'tasks.stop';
+/**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
  * An older core omits the three wait fields.
  */
 export interface TaskRun {
-  id: number; task: string; teamId: number; state: 'running' | 'done' | 'interrupted' | 'refused' | 'queued' | 'not-run'; startedAt: string; endedAt: string | null; commit: string | null;
+  id: number; task: string; teamId: number; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
@@ -800,15 +853,22 @@ export type CloudAllows = Record<CloudGroup, boolean>;
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
- * hostTasks: the host task runs running now, oldest first (empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none).
+ * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
  */
 export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
- * A host task run running now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and teamId
- * are null when its team is gone; startedAt is ISO 8601 UTC; script names the script whose run waits on this task run,
- * else null.
+ * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
+ * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the
+ * script whose run waits on this task run, else null. state: an older core sends none, meaning running. values: its
+ * parameter values (null without parameters). requestedBy: who asked ("Team/Member", "_concierge/…", "_companion/…"),
+ * null for the person's own run; member: the member's name when a member of its team asked. deliverable: the deliverable
+ * it was asked in. waitsFor: a queued run's run ahead of it.
  */
-export interface HostTaskRunning { task: string; team: string | null; teamId: number | null; runId: number; startedAt: string; script: string | null }
+export interface HostTaskRunning {
+  task: string; team: string | null; teamId: number | null; runId: number; startedAt: string; script: string | null;
+  state?: 'running' | 'queued'; values?: Record<string, string> | null; requestedBy?: string | null; member?: string | null;
+  deliverable?: number | null; waitsFor?: number | null;
+}
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
 /**
@@ -1192,6 +1252,21 @@ export interface TeamSyncState {
   /** from / to: the pair behind count (from = the team tip, to = the base it is behind), passed unchanged to
    * git.commitRange. The core sends both whenever behind is non-null (contract.md); optional only for an older core. */
   behind: { teamBranch: string; count: number; text: string; from?: string | null; to?: string | null } | null;
+  /** Every unresolved member-branch conflict, escalated or not (an escalated one is also a line of note, which then
+   * holds only what the person must act on). Absent from an older core, whose note holds every conflict. */
+  members?: TeamSyncMember[];
+  /** Minutes after which a member conflict nobody resolves is escalated to note (the core's default 120). */
+  staleAfterMinutes?: number;
+  /** The git read's failure message, null when it worked. When set, note and members are still what the core stored,
+   * so they may be out of date. Absent from an older core (read as null). */
+  error?: string | null;
+}
+/** One member branch that could not be brought up to the team branch. since: ISO-8601 UTC, first seen; repo: the extra
+ * repository's name, null for the main one; reason: why it was escalated (null while the team is handling it);
+ * line: the full note line. */
+export interface TeamSyncMember {
+  member: string; branch: string; repo: string | null; files: string[]; since: string; escalated: boolean;
+  reason: 'stale' | 'idle' | null; line: string;
 }
 /** git.sync, "Sync now" (core Teams/TeamRepos.Sync.cs BranchSyncResult). */
 export interface BranchSyncResult {
@@ -1253,7 +1328,7 @@ export interface DeletePreview {
 export interface MemberRow {
   id: number; teamId: number; team: string; name: string; role: 'manager' | 'member';
   /** The member's agent: a built-in CLI, or the name of a custom agent (Settings > Agents). */
-  cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | (string & {});
+  cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | 'yawble-agent' | (string & {});
   instructions: string; model: string; credential: string;
   /** The role from the team's hire list the member was hired as (Developer, Tester...); null or absent when none. */
   hireRole?: string | null;
@@ -1270,6 +1345,14 @@ export interface AgentCard {
   waitState?: WorkerWaitState | null;
   /** waits-for-run: the member whose run must end first. */
   waitsFor?: string | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
+  /**
+   * A host run this member asked for that is running or queued while the member does not run (state stays as it is).
+   * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
+   * Null or absent otherwise (or an older core).
+   */
+  waitingOnHostRun?: { runId: number; task: string; startedAt: string; state: 'running' | 'queued' } | null;
   queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
   lastRunState: string | null; lastRunReason: string | null;
   /**
@@ -1328,15 +1411,31 @@ export interface CredentialStatus {
   implementation: string; storage: string; storageWarning: string | null;
   claude: { mode: 'subscription' | 'apiKey'; subscription: SecretStatus; apiKey: SecretStatus };
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
+  /** Where Yawble Agent's model calls go; an older core: absent. */
+  yawbleAgent?: YawbleAgentCredentials | null;
 }
 
-export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; memoryMb: number | null; cpuPercent: number | null; maxProcesses: number | null; diskMb?: number | null }
+/**
+ * Yawble Agent's model source: mode "ownKey" (the person's own endpoint and key, the only one that runs today) or, later,
+ * "yawbleCloud". configured: the endpoint and key are both stored and usable. endpointHost: the endpoint's host only
+ * (never its path, never the key); key: presence only.
+ */
+export interface YawbleAgentCredentials { mode: 'ownKey' | 'yawbleCloud' | (string & {}); configured: boolean; endpointHost: string | null; key: SecretStatus; cloudAvailable: boolean }
+
+export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {
   filesystem: { grantableRoots: string[]; readonly: string[]; readwrite: string[]; denied: string[] };
   network: { allowHosts: string[] };
   compute: Partial<ComputeValues> & { idleTimeoutSec: number; wallTimeoutSec: number };
   ui: { clipboard: string };
-  app: { maxConcurrentAgents: number; backend: string; heavyWorkAtOnce?: number };
+  app: {
+    maxConcurrentAgents: number; backend: string; heavyWorkAtOnce?: number;
+    /** Memory for agent runs (MB): a start gate on the total memory of live agent runs; null = the default. Older cores: absent. */
+    runMemoryMb?: number | null;
+    /** Read-only, computed by the core: the default budget (60% of this computer's memory) and this computer's memory. */
+    runMemoryDefaultMb?: number | null;
+    machineMemoryMb?: number | null;
+  };
 }
 export type PolicyPatchDoc = {
   filesystem?: { readonly?: string[]; readwrite?: string[]; denied?: string[] };
@@ -1377,6 +1476,8 @@ export interface TerminalBanner {
   memberId: number; channel: string; title: string; details: string[]; loosened: string[];
   /** As AgentCard.state: running, idle, or the WorkerWaitState of work not started. */
   state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
   /** The member holds or waits for an INTERACTIVE session (never a headless run). */
   interactive?: boolean;
   lastRunState: string | null; lastRunReason: string | null;
@@ -1547,6 +1648,12 @@ export interface AgentTestStopped { stopped: boolean }
 
 /** app.teamTiles / app.setTeamTiles: the Teams list's tile size kept on this computer; null when none is kept. */
 export interface TeamTilesAnswer { size: { w: number; h: number } | null }
+/** A column the Teams page's table sorts by, as app.teamsSort / app.setTeamsSort name it (exactly these). */
+export type TeamsSortKey = 'name' | 'state' | 'running' | 'queued' | 'last';
+/** The Teams page's table sort kept on this computer: a column and a direction; null when none is chosen (the order given). */
+export type TeamsSort = { key: TeamsSortKey; dir: 'asc' | 'desc' } | null;
+/** app.teamsSort / app.setTeamsSort: the kept sort; null when none is kept. */
+export interface TeamsSortAnswer { sort: TeamsSort }
 
 // ---- backlog ----
 
@@ -1612,8 +1719,11 @@ export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLi
 
 /** deliverables.list's state filter (trimmed, any case): a chip or one status. */
 export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'closed' | DeliverableRowStatus;
-/** deliverables.list params, every key optional; goal is a goal's id or "none". */
-export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean };
+/**
+ * deliverables.list params, every key optional; goal is a goal's id or "none". tz: an IANA zone whose local day
+ * counts.completedToday counts (as stats.workSeries' tz); absent, the core's own zone. An older core ignores it.
+ */
+export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean; tz?: string };
 
 // ---- docs ----
 
@@ -1659,7 +1769,8 @@ export interface DiscoverOutcomeData {
   new: number | null; changed: number | null; gone: number | null; unchanged: number | null; dropped: string[] | null; modelClassified: number;
 }
 /** integrations.approve params: remember defaults to once (always: true is an older shell's "always"); scope defaults to team. */
-export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+/** always-commit: remember the ask's commitShape, so the same line with any commit of the team's repository runs without asking. */
+export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'always-commit' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
 /** integrations.decline params: remember 'never' saves the row off at the scope. */
 export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
 /**
@@ -1779,6 +1890,8 @@ export interface MonitorMemberCard {
   /** The member's newest unanswered needs_decision (its message seq), null when none. */
   decisionId: number | null;
   waitState: WorkerWaitState | null; waitsFor: string | null;
+  /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
+  memoryWait?: MemoryWait | null;
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
   runDeliverables: number[];
   attention: MonitorAttention | null;
@@ -1863,9 +1976,10 @@ export interface OpsRestoreAnswer { staged: BackupItem; restarting: true }
 export interface PolicyGlobalInput {
   filesystem?: { grantableRoots?: string[] | null; readonly?: string[] | null; readwrite?: string[] | null; denied?: string[] | null } | null;
   network?: { allowHosts?: string[] | null } | null;
-  compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; memoryMb?: number | null; cpuPercent?: number | null; maxProcesses?: number | null } | null;
+  compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; diskMb?: number | null } | null;
   ui?: { clipboard?: string | null } | null;
-  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null } | null;
+  /** runMemoryMb: null clears it to the default. Sent only to a core whose policy.getGlobal answers runMemoryDefaultMb. */
+  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null } | null;
 }
 
 // ---- skills ----

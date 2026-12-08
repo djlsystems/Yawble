@@ -110,6 +110,10 @@ public sealed class GuardrailService
                 ["state"] = "running",
                 ["phase"] = progress?.Phase ?? "queued",
                 ["position"] = progress?.PositionAsync().GetAwaiter().GetResult(),
+                // { inUseMb, budgetMb } while the queue waits for memory rather than a slot; null otherwise.
+                ["memoryWait"] = progress?.MemoryWaitAsync().GetAwaiter().GetResult() is { } wait
+                    ? new JsonObject { ["inUseMb"] = wait.InUseMb, ["budgetMb"] = wait.BudgetMb }
+                    : null,
             };
         }
         if (_errors.TryGetValue(key, out var error)) return new JsonObject { ["state"] = "failed", ["error"] = error };

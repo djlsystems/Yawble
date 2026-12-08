@@ -54,7 +54,7 @@ public class TimelineCalculatorTests
     [Fact]
     public void ThePriorityOrderIsTheSpecs_AndEveryCategoryIsKebabCase()
     {
-        Assert.Equal(["agent-working", "waiting-on-you", "stalled", "waiting-for-slot", "waiting-on-teammate", "blocked", "scheduled",
+        Assert.Equal(["agent-working", "waiting-on-you", "stalled", "waiting-for-slot", "waiting-on-host-run", "waiting-on-teammate", "blocked", "scheduled",
             "not-started", "idle", "was-done"], C.ByPriority);
         Assert.Equal(TimeSpan.FromMinutes(10), C.StallThreshold);
     }

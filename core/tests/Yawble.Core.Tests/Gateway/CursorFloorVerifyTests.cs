@@ -131,20 +131,26 @@ public class CursorFloorVerifyTests
             $"resolve localhost\\0.example.org: {(got is null ? "error " + error?.GetType().Name + ": " + error?.Message : string.Join(",", got.Select(a => a.ToString())))}");
     }
 
-    // What the real resolver does with Latin-1 compatibility characters (they reach the gateway as sent, Latin-1 decoded).
+    // Latin-1 look-alikes of localhost (they reach the gateway as sent, Latin-1 decoded). System resolvers differ: macOS's
+    // folds them onto localhost, and Linux's (systemd-resolved, nss-myhostname) answers every *.localhost with loopback.
+    // So the gateway refuses the name itself, before the floor, the allowlist or any lookup: here the name is listed,
+    // private targets are allowed and the fake resolver maps it onto loopback, so only that check can refuse it.
     [Theory]
     [InlineData("lºcalhost")]
     [InlineData("local­host")]
     [InlineData("ª.localhost")]
-    public async Task TheSystemResolver_WithALatin1LookAlike(string name)
+    public async Task ALatin1LookAlikeOfLocalhost_IsRefusedBeforeTheResolver(string name)
     {
-        IPAddress[]? got = null;
-        Exception? error = null;
-        try { got = await SocketConnectDialer.Instance.ResolveAsync(name, Ct); }
-        catch (Exception e) { error = e; }
-        TestContext.Current.SendDiagnosticMessage(
-            $"resolve {Uri.EscapeDataString(name)}: {(got is null ? "error " + error?.GetType().Name + ": " + error?.Message : string.Join(",", got.Select(a => a.ToString())))}");
-        Assert.True(got is null || !got.Any(IPAddress.IsLoopback), "the system resolver mapped the look-alike onto localhost");
+        await using var f = await FixtureAsync();
+        f.Dialer!.AddName(name, IPAddress.Loopback);
+        await using var gateway = f.StartRun(10, allowHosts: [.. Allow, name]);
+
+        var status = await SendConnectAsync(gateway, name + ":443");
+
+        Assert.StartsWith("HTTP/1.1 403", status);
+        Assert.Empty(f.Dialer.Resolved);
+        Assert.Empty(f.Dialer.Dialed);
+        Assert.Contains(f.Log.Read(10), e => e.Kind == GatewayEventKinds.ConnectDenied && e.Detail == "malformed authority");
     }
 
     [Theory]

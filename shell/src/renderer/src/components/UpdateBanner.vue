@@ -91,7 +91,8 @@ async function install(confirmed = false) {
   }
   confirm.value = null;
   busy.value = 'install';
-  try { await props.api.installUpdate?.(); }
+  // The app asks again while a host run is running or queued; an answer of Wait or Cancel comes back here without restarting.
+  try { await props.api.installUpdate?.(); busy.value = null; await readWait(); }
   catch (e) { error.value = errorText(e); busy.value = null; }
 }
 

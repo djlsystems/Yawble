@@ -393,15 +393,27 @@ public sealed class ConciergeTools(
     private async Task<string> TeamStatusAsync(TeamSummary team, CancellationToken ct)
     {
         var sb = new StringBuilder($"Team {team.Name} (repository {team.RepoPath ?? "none"})\n");
-        foreach (var c in await bus.AgentCardsAsync(team.Id, ct))
+        var now = bus.UtcNow;
+        var cards = await bus.AgentCardsAsync(team.Id, ct);
+        foreach (var c in cards)
         {
-            sb.Append($"- {c.Member.Name} ({c.Member.Role}, {c.Member.Cli}): {c.State}");
+            // A member whose own host run goes while it does not run waits on it: it is not idle.
+            sb.Append($"- {c.Member.Name} ({c.Member.Role}, {c.Member.Cli}): {(c.WaitingOnHostRun is { } wait && c.State == "idle" ? wait.Line(now) : c.State)}");
             if (c.QueuePosition is { } q) sb.Append($", queued {q} of {c.QueueLength}");
             if (c.QueuedInstructions > 0)
                 sb.Append($", {c.QueuedInstructions} instruction(s) waiting ({WaitStates.Text(c.WaitState ?? WaitStates.Pending, c.WaitsFor)})");
             if (c.StatusLine is { Length: > 0 } s) sb.Append($"; says: {s}");
             else if (c.LastRunState is { } last) sb.Append($"; last run {(c.LastRunStopped ? "stopped" : last)}{(c.LastRunReason is { } r ? $" ({r})" : "")}");
             sb.AppendLine();
+        }
+        // Programs run on this computer for the team: activity like a run, so a team with only a host run going is busy.
+        var hostRuns = await bus.HostRunsNowAsync(team.Id, ct);
+        if (hostRuns.Count > 0)
+        {
+            if (!cards.Any(c => c.State == "running"))
+                sb.AppendLine($"Team is busy: {HostRunsCount(hostRuns)} (a restart or quit would stop them).");
+            sb.AppendLine("Host runs (programs run on this computer for the team):");
+            foreach (var l in BusEngine.HostRunLines(hostRuns, now)) sb.AppendLine("- " + l);
         }
         if (bus.Repos is { } repos && await repos.BehindLineAsync(team.Id, team.Name, ct) is { } behind) sb.AppendLine("Branch: " + behind + ".");
         var decisions = await bus.OpenDecisionsAsync(team.Name, ct);
@@ -425,6 +437,15 @@ public sealed class ConciergeTools(
             }
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>"1 host run going", "1 host run going, 2 queued", "1 host run queued".</summary>
+    internal static string HostRunsCount(IReadOnlyCollection<HostRunNow> runs)
+    {
+        int running = runs.Count(r => r.Running), queued = runs.Count - running;
+        return running > 0
+            ? $"{running} host run{(running == 1 ? "" : "s")} going{(queued > 0 ? $", {queued} queued" : "")}"
+            : $"{queued} host run{(queued == 1 ? "" : "s")} queued";
     }
 
     private async Task<string> ActivityAsync(TeamSummary team, int limit, CancellationToken ct)
@@ -703,7 +724,7 @@ public sealed class ConciergeTools(
             ("no_repo", "boolean", "true for a team that does not work on code: the app makes an empty repository for it.", false),
             ("repo_path", "string", "Older form of repos: one repository folder on this computer.", false),
             ("repo_url", "string", "Older form of repos: one repository address to clone.", false),
-            ("manager_cli", "string", "The Manager's agent CLI: claude, grok, codex, copilot or antigravity (default: the person's default Manager's).", false)),
+            ("manager_cli", "string", "The Manager's agent CLI: claude, grok, codex, copilot, antigravity or yawble-agent (default: the person's default Manager's).", false)),
         Tool("team_repos", "A team's repositories: its main one and any others, writable or read-only references.",
             ("team", "string", "The team's name.", true)),
         Tool("team_repo_add", "Give a team another repository, when the person asks (a team works on one main repository and may have more). " +

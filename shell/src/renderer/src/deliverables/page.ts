@@ -6,7 +6,7 @@ import {
 import type { YawbleApi } from '../../../shared/ipc';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
-import { waitSays } from '../waiting';
+import { capitalized, memoryWaitOf, memoryWaitText, waitSays } from '../waiting';
 
 // The Deliverables page's pure parts - the status looks, the text filter and its highlight, the chips, the default
 // order and the column sorts, the time bar, the summary line, the filters in the hash and in localStorage, and the
@@ -47,13 +47,20 @@ function waitsForRunSays(members: DeliverableRow['members'] | undefined): string
 function workersWait(members: DeliverableRow['members'] | undefined): string | null {
   const ws = members ?? [];
   if (!ws.length || ws.some((m) => m.state === 'queued' || m.state === 'running' || m.state === 'lease')) return null;
-  return `Waiting: ${ws.map((m) => `${displayName(m.name)} ${waitSays(m.state, m.waitsFor)}`).join('; ')}`;
+  return `Waiting: ${ws.map((m) => `${displayName(m.name)} ${waitSays(m.state, m.waitsFor, m.memoryWait)}`).join('; ')}`;
+}
+/** A row waiting for a slot: "Waiting for memory (…)" when the core says the row's (or a queued worker's) run waits for memory. */
+function slotSays(w: Partial<Pick<DeliverableRow, 'members' | 'memoryWait'>>): string {
+  const mem = memoryWaitOf(w.memoryWait) ?? (w.members ?? []).map((m) => (m.state === 'queued' ? memoryWaitOf(m.memoryWait) : null)).find((x) => x) ?? null;
+  return mem ? capitalized(memoryWaitText(mem)) : WaitingFor.slot;
 }
 /** The Status cell's tooltip: what it waits for, or the expiry countdown of an idle one. */
-export function statusTip(w: Pick<DeliverableRow, 'status' | 'state' | 'waitingFor' | 'expiresAt' | 'working'> & Partial<Pick<DeliverableRow, 'members'>>, now = Date.now()): string {
+export function statusTip(w: Pick<DeliverableRow, 'status' | 'state' | 'waitingFor' | 'expiresAt' | 'working'> & Partial<Pick<DeliverableRow, 'members' | 'memoryWait'>>, now = Date.now()): string {
   const look = statusLook(w);
   if (w.status === 'waiting') return (w.waitingFor !== 'lease' && w.waitingFor !== 'wake' ? workersWait(w.members) : null)
-    ?? (w.waitingFor === 'waits-for-run' ? waitsForRunSays(w.members) : WaitingFor[w.waitingFor ?? ''] ?? 'Waiting');
+    ?? (w.waitingFor === 'waits-for-run' ? waitsForRunSays(w.members)
+      : w.waitingFor === 'slot' ? slotSays(w)
+        : WaitingFor[w.waitingFor ?? ''] ?? 'Waiting');
   if (w.status === 'idle') {
     if (!w.expiresAt) return 'Open, nobody is working it';
     const left = Date.parse(w.expiresAt) - now;
@@ -248,7 +255,11 @@ export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<Del
 /** A goal filter: a goal's id (or "none": the deliverables with no goal) and its name for the chip. */
 export interface GoalFilter { id: number | 'none'; name: string }
 export interface DeliverablesRequest { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null; seq: number }
-export interface BacklogRequest { label: string; archived: boolean; seq: number }
+/**
+ * A request to show the Backlog: at an item (label, and archived for its tab), or filtered to one team (teamId; null:
+ * all teams). A request with no teamId leaves the team filter as it is.
+ */
+export interface BacklogRequest { label?: string; archived?: boolean; teamId?: number | null; seq: number }
 let seq = 0;
 export const deliverablesRequest = shallowRef<DeliverablesRequest | null>(null);
 export const backlogRequest = shallowRef<BacklogRequest | null>(null);
@@ -256,3 +267,5 @@ export const backlogRequest = shallowRef<BacklogRequest | null>(null);
 export function openDeliverablesPage(o: { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null } = {}): void { deliverablesRequest.value = { ...o, seq: ++seq }; }
 /** Opens the Backlog with this item selected (an archived one in the archive view). */
 export function openBacklogItem(label: string, archived = false): void { backlogRequest.value = { label, archived, seq: ++seq }; }
+/** Opens the Backlog filtered to a team's items (no team, or null: all teams). */
+export function openBacklogPage(o: { teamId?: number | null } = {}): void { backlogRequest.value = { teamId: o.teamId ?? null, seq: ++seq }; }

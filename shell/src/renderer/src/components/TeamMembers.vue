@@ -5,8 +5,9 @@ import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
-import { cardState, waitSays } from '../waiting';
+import { cardState, memoryWaitOf, memoryWaitText, waitSays } from '../waiting';
 import { hireRoleOf } from '../agentModels';
+import { hostWaitLine, hostWaitOf } from '../hostRuns';
 
 // A team's members on its tile in the Teams list: each one's avatar with its state ring and animation, as on the
 // team page. Hovering one shows its name, state and what it is doing. It sits inside the tile's open button (spans only).
@@ -24,12 +25,17 @@ async function load() {
 function tip(card: AgentCard): string {
   const c = { ...card, state: cardState(card) }; // the wait state in either shape
   const doing = c.statusLine?.split('\n').find((l) => l.trim() !== '')?.trim();
-  const queued = c.state === 'queued' && c.queuePosition ? ` (#${c.queuePosition} in the queue)`
+  const mem = c.state === 'queued' ? memoryWaitOf(c.memoryWait) : null;
+  const queued = c.state === 'queued' && c.queuePosition ? ` (#${c.queuePosition} in the queue${mem ? `, ${memoryWaitText(mem)}` : ''})`
+    : mem ? ` (${memoryWaitText(mem)})`
     : c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending' ? ` (${waitSays(c.state, c.waitsFor)})` : '';
   const line = doing ? `\n${doing.length > 160 ? `${doing.slice(0, 159)}…` : doing}` : '';
   const role = hireRoleOf(c.member);
   const kind = c.member.role === 'manager' ? 'manager' : 'member';
-  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${memberStateLabel(c)}${queued}${line}`;
+  // Idle while its host run goes: says the run instead ("waiting on host run 59 (test-ref, 6m)").
+  const wait = hostWaitOf(card);
+  const state = wait && memberStateOf(c) === 'idle' ? hostWaitLine(wait, Date.now()) : memberStateLabel(c);
+  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${state}${queued}${line}`;
 }
 
 usePoll(load, Math.max(5000, props.pollMs ?? 5000));

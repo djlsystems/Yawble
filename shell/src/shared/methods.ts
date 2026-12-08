@@ -23,9 +23,10 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
+import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
-import type { TeamTilesAnswer } from './coreTypes';
+import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
@@ -90,6 +91,11 @@ export interface LinkDevices {
   pending: LinkPendingDevice[];
 }
 
+/** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
+export type TeamsView = 'tiles' | 'details';
+/** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
+export interface TeamsViewAnswer { view: TeamsView }
+
 const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
@@ -113,7 +119,11 @@ export const CORE_METHODS = {
 
   'app.overview': m<None, Overview>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
+  'app.setTeamsSort': m<{ sort: TeamsSort }, TeamsSortAnswer>(),
+  'app.setTeamsView': m<{ view: TeamsView }, TeamsViewAnswer>(),
   'app.teamTiles': m<None, TeamTilesAnswer>(),
+  'app.teamsSort': m<None, TeamsSortAnswer>(),
+  'app.teamsView': m<None, TeamsViewAnswer>(),
   'app.version': m<None, AppVersion>(),
 
   'backlog.add': m<{ title: string; body?: string; team?: string | null }, BacklogItem>(),
@@ -180,6 +190,9 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
+  // Each answers with the status after the change; a key goes in once and never comes back.
+  'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
+  'credentials.remove': m<{ which: 'yawbleAgentKey' }, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
@@ -353,6 +366,8 @@ export const CORE_METHODS = {
   // name is required (the core refuses an empty one); model null: the agent's default; originalName: the role renamed.
   'roles.save': m<{ name: string; job?: string; agent?: string; model?: string | null; originalName?: string | null }, RoleRow>(),
 
+  'runs.processes': m<None, { at: string; runs: { teamId: number; team: string; member: string; runId: number | null; processes: number; memoryMb: number }[] }>(),
+
   'scripts.appSettings': m<None, ScriptAppSettings>(),
   'scripts.breakpoints': m<{ id: number }, ScriptBreakpoint[]>(),
   'scripts.breakpointsSet': m<{ id: number; path: string; lines: number[] }, ScriptBreakpoint[]>(),
@@ -413,8 +428,10 @@ export const CORE_METHODS = {
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
   'tasks.runNow': m<{ teamId: number; name: string }, TaskRunNowAnswer>(),
+  'tasks.run': m<{ runId: number }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),
+  'tasks.stop': m<{ runId: number }, TaskStopAnswer>(),
 
   'teams.addApproval': m<{ teamId: number; text: string }, TeamApproval>(),
   'teams.addRepo': m<{ teamId: number; name?: string; path?: string; url?: string; writable?: boolean }, TeamRepoAdded>(),

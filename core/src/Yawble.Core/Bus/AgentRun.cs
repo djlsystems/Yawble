@@ -30,7 +30,17 @@ public sealed record RunResult(bool Succeeded, string? Reason = null, string? Fa
 /// held, pending); null when none waits.</param>
 /// <param name="WaitsFor">With waits-for-run, the member whose run must end first.</param>
 public sealed record MemberStatus(string Name, string Role, string State, int? QueuePosition, int QueuedInstructions, string? StatusLine, string? HeavyLease = null,
-    long? DecisionId = null, string? WaitState = null, string? WaitsFor = null);
+    long? DecisionId = null, string? WaitState = null, string? WaitsFor = null)
+{
+    /// <summary>The state of a member that does not run while a host task run it asked for is running or queued (in place of idle).</summary>
+    public const string WaitingOnHostRunState = "waiting-on-host-run";
+
+    /// <summary>"waiting on host run 59 (test-ref, 6m)" while a run it asked for is going and it does not run; null otherwise.</summary>
+    public string? WaitingOnHostRun { get; init; }
+
+    /// <summary>While queued: the queue waits for memory, not for a slot (null: waiting for a slot as usual).</summary>
+    public Scheduling.MemoryWait? MemoryWait { get; init; }
+}
 
 /// <summary>One run's view of the bus: its batch, and the tools its agent may call.</summary>
 public sealed class RunContext
@@ -387,6 +397,9 @@ public sealed class SessionTicket
 
     /// <summary>"waiting for a run slot (position N)"; null once admitted or withdrawn.</summary>
     public Task<int?> PositionAsync() => _engine.SessionPositionAsync(this);
+
+    /// <summary>While queued: what the queue waits for when it is memory, not a slot; null otherwise (or once admitted or withdrawn).</summary>
+    public Task<Scheduling.MemoryWait?> MemoryWaitAsync() => _engine.SessionMemoryWaitAsync(this);
 
     /// <summary>The person closes the window before the session started.</summary>
     public Task WithdrawAsync() => _engine.WithdrawSessionAsync(this);

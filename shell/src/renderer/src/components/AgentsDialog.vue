@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createPoll, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, DetectedCli } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
@@ -16,6 +16,7 @@ import { agentsTips } from '../settingsTips';
 import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
+import YawbleAgentKeyDialog from './YawbleAgentKeyDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
@@ -52,7 +53,7 @@ const starting = ref<{ key: string; kind: 'terminal' | 'test' } | null>(null);
 const updating = ref<string | null>(null);
 const stoppingTest = ref(false);
 
-const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)' };
+const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)', 'yawble-agent': 'Yawble Agent' };
 const titleOf = (cliId: string) => names[cliId] ?? cliLabel(cliId);
 
 interface Tile { key: string; dataTest: string; title: string; cliId: string; custom: boolean; detected: DetectedCli | null; profile: AgentProfileRow }
@@ -251,8 +252,54 @@ async function install(cliId: string) {
   }
 }
 
+// ------------------------------------------------------------------ Yawble Agent's model endpoint and key
+// Read once its tile is shown (credentials.status yawbleAgent: the endpoint's host and whether a key is saved, never the
+// key). A failed read or an older core shows no status, only the buttons.
+const mayCredentials = computed(() => cloudAllowed(api, 'credentials'));
+const modelKey = ref<YawbleAgentCredentials | null>(null);
+const modelKeyLoading = ref(false);
+const removingKey = ref(false);
+let modelKeyAsked = false;
+async function loadModelKey() {
+  modelKeyAsked = true;
+  modelKeyLoading.value = true;
+  try { modelKey.value = (await api.call('credentials.status')).yawbleAgent ?? null; }
+  catch { modelKey.value = null; }
+  finally { modelKeyLoading.value = false; }
+}
+watch(() => tiles.value.some((t) => t.cliId === 'yawble-agent' && !t.custom), (shown) => { if (shown && !modelKeyAsked) void loadModelKey(); }, { immediate: true });
+
+/** The endpoint and key changed: keep the new status, and detect again quietly so the core's sign-in line follows. */
+function keyChanged(status: CredentialStatus) {
+  modelKey.value = status.yawbleAgent ?? null;
+  void detect(true);
+}
+
+function keySaved(status: CredentialStatus) {
+  dialog.value = null;
+  error.value = null;
+  notice.value = 'Yawble Agent\'s model endpoint and key saved.';
+  keyChanged(status);
+}
+
+async function removeKey() {
+  if (removingKey.value) return;
+  removingKey.value = true;
+  error.value = null;
+  notice.value = null;
+  try {
+    keyChanged(await api.call('credentials.remove', { which: 'yawbleAgentKey' }));
+    notice.value = 'Yawble Agent\'s model endpoint and key removed.';
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    removingKey.value = false;
+  }
+}
+
 // ------------------------------------------------------------------ dialogs
 type Dialog =
+  | { kind: 'yawbleKey' }
   | { kind: 'cmd'; tile: Tile }
   | { kind: 'model'; tile: Tile }
   | { kind: 'edit'; mode: 'new' | 'edit'; baseCli: string; initial: AgentDraft }
@@ -350,18 +397,23 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
     <LoadingNote v-if="!clis && detecting" text="Loading agents (looking for the agent CLIs on this computer)…" />
     <div class="tiles" data-test="agent-tiles">
       <AgentTile v-for="t in tiles" :key="t.key" :data-test="t.dataTest" :title="t.title" :cli-id="t.cliId" :custom="t.custom"
-        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel" :sign-in-mode="signInModes[t.cliId] ?? null"
+        :base-title="titleOf(t.cliId)" :detected="t.detected" :version="versions[t.cliId] ?? null" :default-model="t.profile.defaultModel" :sign-in-mode="signInModes[t.cliId] ?? null" :platform="api.remote ? null : api.platform"
         :remote="!!api.remote" :may-terminal="mayTerminal" :may-install="mayInstall" :may-change="mayChange" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
-        @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }" />
+        @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
+        :model-key="modelKey" :model-key-loading="modelKeyLoading" :may-credentials="mayCredentials" :removing-key="removingKey"
+        @set-key="dialog = { kind: 'yawbleKey' }" @remove-key="removeKey" />
     </div>
     <OnlyOnComputer :api="api" group="agentTerminals" />
+    <OnlyOnComputer v-if="tiles.some((t) => t.cliId === 'yawble-agent' && !t.custom)" :api="api" group="credentials" />
     <OnlyOnComputer :api="api" group="installs" />
     <OnlyOnComputer :api="api" group="hostPrograms" />
     <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there.</p>
 
+    <YawbleAgentKeyDialog v-if="dialog?.kind === 'yawbleKey'" :api="api" :endpoint-host="modelKey?.configured ? modelKey.endpointHost : null"
+      @close="dialog = null" @saved="keySaved" />
     <AgentCommandLineDialog v-if="dialog?.kind === 'cmd'" :api="api" :cli="dialog.tile.custom ? dialog.tile.profile.name : dialog.tile.cliId"
       :title="dialog.tile.title" :detected="dialog.tile.detected" @close="dialog = null" />
     <AgentModelDialog v-if="dialog?.kind === 'model'" :api="api" :agent="dialog.tile.profile" :title="dialog.tile.title"

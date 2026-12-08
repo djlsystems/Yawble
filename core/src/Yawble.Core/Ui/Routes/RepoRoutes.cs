@@ -74,8 +74,9 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
 
     /// <summary>
     /// Reads, or sets, "Bring branches up to the base before new work" (on by default), with what the team page shows:
-    /// the note of a sync that could not be done (with its files) and how far the team branch is behind its base (read-only
-    /// git in the team repository: no fetch).
+    /// the note of a sync that could not be done (with its files), the member conflicts the team is handling (each read
+    /// looks at git again and drops a member's as soon as its branch has the parked work) and how far the team branch is
+    /// behind its base (read-only git in the team repository: no fetch).
     /// </summary>
     private async Task<JsonNode> SyncSettingAsync(long teamId, bool? on, CancellationToken ct)
     {
@@ -87,11 +88,25 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
             try { behind = await repos.BehindBaseAsync(teamId, team.Name, DateTimeOffset.UtcNow, ct); }
             catch (Exception e) when (e is Teams.GitException or IOException or InvalidOperationException) { }
         }
+        // A git read that fails still answers what is stored, with git's message in error.
+        var state = await repos.SyncStateAsync(teamId, ct);
         return new JsonObject
         {
-            ["on"] = repos.SyncsToBase(teamId), ["note"] = repos.SyncNote(teamId),
+            // note: only what the person must act on (the team branch's conflict, a fetch-back that failed, an escalated
+            // member conflict), null when nothing. members: every member conflict the team is handling, escalated or not.
+            ["on"] = repos.SyncsToBase(teamId), ["note"] = state.Note,
+            ["members"] = new JsonArray([.. state.Members.Select(m => (JsonNode)new JsonObject
+            {
+                ["member"] = m.Member, ["branch"] = m.Branch, ["repo"] = m.Repo,
+                ["files"] = new JsonArray([.. m.Files.Select(f => (JsonNode)JsonValue.Create(f)!)]),
+                ["since"] = m.Since.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                ["escalated"] = m.Escalated, ["reason"] = m.Reason, ["line"] = m.Line,
+            })]),
+            ["staleAfterMinutes"] = (int)Teams.TeamRepos.StaleAfter.TotalMinutes,
             ["baseBranch"] = repos.RepoOf(teamId)?.BaseBranch,
             ["behind"] = behind is { Behind: > 0 } b ? new JsonObject { ["teamBranch"] = b.TeamBranch, ["count"] = b.Behind, ["text"] = b.Text, ["from"] = b.Range?.From, ["to"] = b.Range?.To } : null,
+            // error: why git could not be read for this answer (note and members are then what is stored), null when it could.
+            ["error"] = state.Error,
         };
     }
 

@@ -15,9 +15,10 @@ public sealed record DeliverableItemRef(long Id, string Label, string Title, boo
 /// <summary>
 /// A member working a deliverable now: running (its run is active), lease (its run waits for the heavy-work lease), or one of
 /// <see cref="WaitStates"/> for work not started yet. <paramref name="WaitsFor"/>: with waits-for-run, the name of the member
-/// whose run must end first (the hand-back's sender); null otherwise.
+/// whose run must end first (the hand-back's sender); null otherwise. <paramref name="MemoryWait"/>: with queued, the queue
+/// waits for memory rather than a run slot; null otherwise.
 /// </summary>
-public sealed record DeliverableWorker(long Id, string Name, string State, string? WaitsFor = null);
+public sealed record DeliverableWorker(long Id, string Name, string State, string? WaitsFor = null, Scheduling.MemoryWait? MemoryWait = null);
 
 /// <summary>
 /// Why a member's undelivered work has not started (the Deliverables page's members, team status, the timeline).
@@ -54,7 +55,11 @@ public static class WaitStates
 /// its team, the Status column's word, who works it now and the backlog item it came from.
 /// </summary>
 public sealed record DeliverableRow(DeliverableSummary Summary, string Team, long TeamId, long? OwnerId, string Status, string? WaitingFor,
-    bool Working, DeliverableItemRef? Item, IReadOnlyList<DeliverableWorker> Members);
+    bool Working, DeliverableItemRef? Item, IReadOnlyList<DeliverableWorker> Members)
+{
+    /// <summary>With waitingFor slot: the queue waits for memory rather than a run slot; null otherwise.</summary>
+    public Scheduling.MemoryWait? MemoryWait => WaitingFor == "slot" ? Members.FirstOrDefault(m => m.State == WaitStates.Queued)?.MemoryWait : null;
+}
 
 /// <summary>deliverables.list's answer: the rows, the chips' counts (team and text filters only), whether rows were cut, and the core's now.</summary>
 public sealed record DeliverablesPage(IReadOnlyList<DeliverableRow> Rows, IReadOnlyDictionary<string, int> Counts, bool Truncated, DateTimeOffset Now);
@@ -111,10 +116,13 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// The page from one read of the database (<paramref name="store"/>) and the engine's state in <paramref name="view"/>.
     /// It touches nothing else of the engine, so it runs without the gate.
     /// </summary>
-    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.</remarks>
-    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true)
+    /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives, from the rows and the counts; counts["retros"] says how many.
+    /// <paramref name="zone"/>: counts["completedToday"] is the completed ones whose end falls in today's local day there
+    /// (as stats.workSeries' Day bucket counts them); null: this computer's zone.</remarks>
+    internal DeliverablesPage ReadPage(BusStore store, EngineView view, long? teamId, string? q, string? state, int limit, long? only, Func<long, bool>? include, bool retros = true,
+        TimeZoneInfo? zone = null)
     {
-        var read = Match(store, view, teamId, q, state, only, include, retros);
+        var read = Match(store, view, teamId, q, state, only, include, retros, zone);
         var (now, byTeam, pending, threads, wakes, counts, matching, retroOf) =
             (read.Now, read.ByTeam, read.Pending, read.Threads, read.Wakes, read.Counts, read.Matching, read.RetroOf);
         var shown = matching.Where((c, i) => i < limit || !c.Head.Ended).ToList();
@@ -153,7 +161,9 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         Dictionary<long, long> RetroOf);
 
     /// <summary>Steps 1 to 5 of the page: which deliverables, their filters, statuses and the chips' counts.</summary>
-    private Matched Match(BusStore store, EngineView view, long? teamId, string? q, string? state, long? only, Func<long, bool>? include, bool retros)
+    /// <remarks><paramref name="zone"/>: the zone whose local day counts["completedToday"] counts (null: this computer's).</remarks>
+    private Matched Match(BusStore store, EngineView view, long? teamId, string? q, string? state, long? only, Func<long, bool>? include, bool retros,
+        TimeZoneInfo? zone = null)
     {
         var now = store.Clock.GetUtcNow();
         var teams = store.Teams();
@@ -182,7 +192,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         {
             var item = items.GetValueOrDefault(h.Id);
             var c = new Candidate(h, team, owner, item, item?.Title is { Length: > 0 } t ? Clip(t) : TitleOf(h.Root));
-            if (!h.Ended) c.Members.AddRange(WorkersOf(view.Runs, h.Id, pending, leaseWaiting, byQualified, queue, held));
+            if (!h.Ended) c.Members.AddRange(WorkersOf(view.Runs, h.Id, pending, leaseWaiting, byQualified, queue, held, view.MemoryWait));
             candidates.Add(c);
         }
 
@@ -231,7 +241,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         }
 
         // 5. The chips' counts (before the state filter and the limit), then the state filter and the limit.
-        var today = now.UtcDateTime.Date;
+        var today = Stats.WorkSeries.DayOf(now, zone ?? TimeZoneInfo.Local);
         var counts = new Dictionary<string, int>
         {
             ["all"] = candidates.Count,
@@ -239,7 +249,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             ["needsYou"] = candidates.Count(c => c.Status == DeliverableStatuses.NeedsYou),
             ["done"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed),
             ["closed"] = candidates.Count(c => c.Status is DeliverableStatuses.Closed or DeliverableStatuses.Expired),
-            ["completedToday"] = candidates.Count(c => c.Status == DeliverableStatuses.Completed && c.Head.EndAt?.UtcDateTime.Date == today),
+            ["completedToday"] = candidates.Count(c => Stats.WorkSeries.CompletedIn(c.Head, c.Status, today)),
             ["retros"] = retroCount,
         };
         foreach (var s in new[] { DeliverableStatuses.Running, DeliverableStatuses.Waiting, DeliverableStatuses.Idle, DeliverableStatuses.Stopped, DeliverableStatuses.Completed, DeliverableStatuses.Expired })
@@ -328,7 +338,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// delivery here has not started (<see cref="WaitOf"/>: queued, waits-for-run with the sender's name, held, pending).
     /// </summary>
     private static IEnumerable<DeliverableWorker> WorkersOf(IReadOnlyList<RunContext> runs, long deliverable, IReadOnlyList<BusStore.PendingRow> pending, IReadOnlySet<long> leaseWaiting,
-        IReadOnlyDictionary<string, MemberRef> byQualified, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held)
+        IReadOnlyDictionary<string, MemberRef> byQualified, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held, Scheduling.MemoryWait? memoryWait)
     {
         var seen = new HashSet<long>();
         foreach (var run in runs.Where(r => r.Correlation == deliverable))
@@ -338,7 +348,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             if (byQualified.TryGetValue(g.Key, out var m) && seen.Add(m.Id))
             {
                 var (state, waitsFor) = WaitOf(m.Id, m.TeamId, [.. g], queue, held, runs);
-                yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor);
+                yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor, state == WaitStates.Queued ? memoryWait : null);
             }
     }
 

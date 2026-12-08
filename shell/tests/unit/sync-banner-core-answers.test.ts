@@ -138,3 +138,56 @@ describe('TeamSyncBanner on the real core\'s teams.syncToBase', () => {
     expect(marks(w)).toEqual([false, false]);
   });
 });
+
+describe('TeamSyncBanner when the core could not read git (teams.syncToBase error)', () => {
+  const msg = 'fatal: not a git repository (or any of the parent directories): .git';
+  const note = 'team/alpha could not be brought up to main (conflicts in: src/a.ts, src/b.ts)';
+  const member = {
+    member: 'Robin', branch: 'members/alpha/robin', repo: null, files: ['src/c.ts'], since: new Date().toISOString(),
+    escalated: false, reason: null, line: 'members/alpha/robin conflicts in: src/c.ts',
+  };
+  const answer = (extra: Record<string, unknown>) => ({ on: true, note: null, baseBranch: 'main', behind: null, members: [], ...extra });
+  const errLine = (w: any) => w.find('[data-test=team-sync-git-error]');
+
+  it('error with a note: the stored note and its files show, plus the git line with the message', async () => {
+    const { w } = await banner({ 'teams.syncToBase': () => answer({ note, error: msg }) });
+    expect(w.find('[data-test=team-sync-note]').exists()).toBe(true);
+    expect(w.findAll('[data-test=team-sync-note-line]')).toHaveLength(1);
+    expect(w.find('[data-test=team-sync-files]').text()).toContain('src/a.ts');
+    expect(errLine(w).text()).toBe(`Git could not be read, so this list may be out of date: ${msg}`);
+    expect(errLine(w).attributes('role')).toBe('status');
+  });
+
+  it('error with members: the Merging line and its members show, plus the git line', async () => {
+    const { w } = await banner({ 'teams.syncToBase': () => answer({ members: [member], error: msg }) });
+    expect(w.find('[data-test=team-sync-note]').exists()).toBe(false);
+    expect(w.find('[data-test=team-sync-merging]').text()).toContain('1 member is bringing their branch');
+    await w.find('[data-test=team-sync-merging-toggle]').trigger('click');
+    expect(w.find('[data-test=team-sync-merging-member]').text()).toContain('Robin');
+    expect(errLine(w).text()).toContain(msg);
+  });
+
+  it('error alone (no note, no members): the banner is just the git line', async () => {
+    const { w } = await banner({ 'teams.syncToBase': () => answer({ error: msg }) });
+    expect(w.find('[data-test=team-sync]').exists()).toBe(true);
+    expect(errLine(w).text()).toBe(`Git could not be read, so this list may be out of date: ${msg}`);
+    expect(w.find('[data-test=team-sync-note]').exists()).toBe(false);
+    expect(w.find('[data-test=team-sync-merging]').exists()).toBe(false);
+    expect(w.find('[data-test=team-behind]').exists()).toBe(false);
+  });
+
+  it('error missing (an older core) or null: no git line; the note shows as before, and nothing shows with nothing to say', async () => {
+    const older = await banner({ 'teams.syncToBase': () => answer({ note }) });
+    expect(older.w.find('[data-test=team-sync-note]').exists()).toBe(true);
+    expect(errLine(older.w).exists()).toBe(false);
+    const none = await banner({ 'teams.syncToBase': () => answer({ error: null }) });
+    expect(none.w.find('[data-test=team-sync]').exists()).toBe(false);
+    const blank = await banner({ 'teams.syncToBase': () => answer({ error: '  ' }) });
+    expect(blank.w.find('[data-test=team-sync]').exists()).toBe(false);
+  });
+
+  it('the call itself fails (an older core\'s git_failed): no banner, as before', async () => {
+    const { w } = await banner({ 'teams.syncToBase': () => { throw Object.assign(new Error(msg), { code: 'git_failed' }); } });
+    expect(w.find('[data-test=team-sync]').exists()).toBe(false);
+  });
+});

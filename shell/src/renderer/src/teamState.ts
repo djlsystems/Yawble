@@ -1,5 +1,6 @@
 import type { TeamSummary } from '../../shared/coreTypes';
 import { WaitingLabel } from './reportFormat';
+import { hostCounts } from './hostRuns';
 
 /**
  * What a team is doing, for its card and its sidebar dot. One order everywhere: running > waiting > paused > queued > idle.
@@ -13,11 +14,15 @@ export function memberCounts(t: Pick<TeamSummary, 'members' | 'scripts'>): strin
 
 export type TeamState = 'running' | 'waiting' | 'queued' | 'paused' | 'idle';
 
-export function teamState(t: Pick<TeamSummary, 'running' | 'queued' | 'paused' | 'waiting'>): TeamState {
-  if (t.running > 0) return 'running';
+/** A host run running counts as running, and one queued as queued, even with no agent running (an older core: none). */
+export type TeamStateInput = Pick<TeamSummary, 'running' | 'queued' | 'paused' | 'waiting'> & Partial<Pick<TeamSummary, 'hostRunning' | 'hostQueued'>>;
+
+export function teamState(t: TeamStateInput): TeamState {
+  const host = hostCounts(t);
+  if (t.running > 0 || host.running > 0) return 'running';
   if ((t.waiting ?? 0) > 0) return 'waiting';
   if (t.paused) return 'paused';
-  if (t.queued > 0) return 'queued';
+  if (t.queued > 0 || host.queued > 0) return 'queued';
   return 'idle';
 }
 

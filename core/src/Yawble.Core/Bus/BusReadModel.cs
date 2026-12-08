@@ -32,6 +32,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         var open = store.OpenDecisionsByTeam();
         // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
         var scripts = store.ScriptMemberIds();
+        var hostRuns = store.HostRunsNow();
         var teams = store.Teams().Select(t =>
         {
             var mine = members.Where(m => m.TeamId == t.Id).ToList();
@@ -43,7 +44,12 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
             return new TeamSummary(t.Id, t.Name, t.RepoPath, ids.Count - scriptCount,
                 // An interactive session holds a run slot, so it counts as running.
                 view.Runs.Count(r => ids.Contains(r.Member.Id)) + view.Sessions.Count(ids.Contains),
-                queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount);
+                queue.Count(q => ids.Contains(q.MemberId)), t.Paused, t.Archived, t.DeliverableExpiryDays ?? DefaultDeliverableExpiryDays, waiting, scriptCount)
+            {
+                // A program run on this computer for the team is its activity too, when no agent runs.
+                HostRunning = hostRuns.Count(r => r.TeamId == t.Id && r.Running),
+                HostQueued = hostRuns.Count(r => r.TeamId == t.Id && !r.Running),
+            };
         }).ToArray();
         return new TeamsOverview(teams, open);
     }
@@ -52,7 +58,11 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
     {
         var scripts = view.Runs.Count == 0 ? 0 : view.Runs.Count(r => store.ScriptMemberIds().Contains(r.Member.Id));
         // An interactive session holds a slot as a run does.
-        return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), store.Queue().Count, scripts);
+        var queued = store.Queue().Count;
+        return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), queued, scripts)
+        {
+            MemoryWait = queued > 0 ? view.MemoryWait : null,
+        };
     }
 
     /// <summary>
@@ -65,6 +75,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         var lastRuns = store.LastRuns(teamId);
         // A member with an open needs_decision shows "Waiting on you" (and the decision's id), whatever it said after.
         var asking = rows.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(store, rows[0].Team);
+        IReadOnlyList<HostRunNow> hostRuns = rows.Count == 0 ? [] : [.. store.HostRunsNow().Where(r => r.TeamId == teamId)];
         return rows.Select(m =>
         {
             var lease = LeaseOf(m.Id, view.LeaseHolders, view.LeaseQueue);
@@ -75,6 +86,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
             var decision = asking.GetValueOrDefault(qualified);
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, qualified, StringComparison.OrdinalIgnoreCase)).ToList();
             var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, view.Runs);
+            var running = active is not null || view.Sessions.Contains(m.Id);
             return new AgentCard(m,
                 // A live interactive session holds a slot: the card shows it running (and Stop ends it).
                 // Work not started and not in the run queue says why (waits-for-run, held, pending), as WaitOf does.
@@ -87,7 +99,12 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
                 last?.State, last?.Reason,
                 lease?.State, lease?.What, lease?.Position,
                 view.HasSession(m.Id), last?.FailureClass, decision?.Seq, waitState, waitsFor,
-                AgentCard.DeliverablesOf(active?.Items));
+                AgentCard.DeliverablesOf(active?.Items))
+            {
+                // A run of its own going on this computer while the member does not run: it waits on it, it is not idle.
+                WaitingOnHostRun = running ? null : HostRunWait.Of(hostRuns, qualified),
+                MemoryWait = !running && position is not null ? view.MemoryWait : null,
+            };
         }).ToArray();
     }
 

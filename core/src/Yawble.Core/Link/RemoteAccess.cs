@@ -90,7 +90,9 @@ public static class RemoteAccess
         reads:
         [
             // app.teamTiles: the Teams list's tile size as kept (keeping one, app.setTeamTiles, is a change).
-            "app.overview", "app.version", "app.teamTiles", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
+            // app.teamsView: the Teams page's view (tiles or details) as kept (keeping one, app.setTeamsView, is a change).
+            // app.teamsSort: the Teams page's table sort as kept (keeping one, app.setTeamsSort, is a change).
+            "app.overview", "app.version", "app.teamTiles", "app.teamsView", "app.teamsSort", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
@@ -132,6 +134,8 @@ public static class RemoteAccess
             "agents.detect", "agents.testSessions", "agents.commandLine", "agents.defaultModels", "agents.models", "agents.resolveModel",
             "agents.runRecords", "agents.versionStatus",
             "runs.list",
+            // Each going run's processes and memory now (ending a run, runs.stop, is a change).
+            "runs.processes",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",
@@ -141,6 +145,8 @@ public static class RemoteAccess
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
             "tasks.list", "tasks.asks", "tasks.runs",
+            // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
+            "tasks.run",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
             "ops.doctor", "ops.doctorLast",
@@ -170,6 +176,10 @@ public static class RemoteAccess
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
             "app.setTeamTiles",
+            // Keeping the Teams page's view (tiles or details) on this computer, likewise.
+            "app.setTeamsView",
+            // Keeping the Teams page's table sort on this computer, likewise.
+            "app.setTeamsSort",
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
@@ -189,7 +199,7 @@ public static class RemoteAccess
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
-            "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.remove", "credentials.setMode",
+            "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",
             "hostTerminal.start",
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
             "skills.save", "skills.delete", "skills.restore",
@@ -213,6 +223,8 @@ public static class RemoteAccess
             "integrations.websiteSignInDone",
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",
+            // Stopping a running host run (its process tree is killed) or taking a queued one out: the person's level only.
+            "tasks.stop",
             // An entry's Always allow switch, what it covers included: a full viewer only (a Visitor is not shown the switch).
             "tasks.alwaysAllow",
             "network.answer",

@@ -6,7 +6,8 @@ namespace Yawble.Core.Teams;
 /// What bringing a team's branches up to its base branch did. <c>Outcome</c>: <c>off</c> (the team's setting is
 /// off: nothing was touched), <c>no-base</c> (the repository has no base branch yet), <c>in-step</c> (nothing was behind),
 /// <c>synced</c> (<c>Moved</c> names the branches that moved) or <c>conflict</c> (the team branch could not be brought up:
-/// <c>Conflicts</c> names the files, <c>Note</c> is what the Manager's first instruction says and what Needs You shows).
+/// <c>Conflicts</c> names the files). <c>Note</c> is what the run's instruction says: every line, the team branch's conflict
+/// and each member's parked work; Needs You counts only what the person must act on (<see cref="TeamRepos.SyncNotesAsync"/>).
 /// </summary>
 public sealed record BranchSyncResult(string Outcome, string BaseBranch, string? BaseSha, int Behind,
     IReadOnlyList<string> Moved, IReadOnlyList<string> Conflicts, string? Note)
@@ -44,31 +45,37 @@ public sealed partial class TeamRepos
     public void SetSyncsToBase(long teamId, bool on)
     {
         Exec("UPDATE teams SET sync_to_base = $v WHERE id = $t;", ("$v", on ? 1 : 0), ("$t", teamId));
-        if (!on) SetSyncNote(teamId, null); // nothing is synced, so there is nothing to be asked about
+        if (on) return;
+        // Nothing is synced, so there is nothing to be asked about, and nothing the team is handling either.
+        ClearMemberConflicts(teamId);
+        SetSyncNote(teamId, null);
     }
 
-    /// <summary>The note a conflicting sync left for the team (null when there is none).</summary>
+    /// <summary>
+    /// The text the team's syncs and fetch-backs left as it is stored: the team branch's conflict and fetch-backs that
+    /// failed (null when there is none). What counts for the person is <see cref="SyncNotesAsync"/> and <see cref="SyncStateAsync"/>.
+    /// </summary>
     public string? SyncNote(long teamId)
     {
         using var c = Open();
         return c.Scalar("SELECT sync_note FROM teams WHERE id = $t;", ("$t", teamId)) as string;
     }
 
-    /// <summary>The teams whose last sync conflicted: each is a Needs You item.</summary>
-    public IReadOnlyList<(long TeamId, string Team, string Note)> SyncNotes()
-    {
-        using var c = Open();
-        return c.Query("SELECT id, name, sync_note FROM teams WHERE sync_note IS NOT NULL AND archived_at IS NULL ORDER BY id;",
-            r => (r.GetInt64(0), r.GetString(1), r.GetString(2)));
-    }
-
     private void SetSyncNote(long teamId, string? note)
     {
-        Exec("UPDATE teams SET sync_note = $n WHERE id = $t;", ("$n", (object?)note ?? DBNull.Value), ("$t", teamId));
+        using (var c = Open())
+        {
+            // sync_note_at moves only when the text changes: the bell keeps a note's time while it says the same.
+            c.Exec("UPDATE teams SET sync_note_at = CASE WHEN $n IS NULL THEN NULL WHEN sync_note IS $n THEN sync_note_at ELSE $a END, sync_note = $n WHERE id = $t;",
+                ("$n", (object?)note ?? DBNull.Value), ("$a", Now()), ("$t", teamId));
+        }
         SyncNotesChanged?.Invoke();
     }
 
-    /// <summary>Called when a team's sync note is written or cleared: a Needs You item came or went. It answers at once.</summary>
+    /// <summary>
+    /// Called when what a team's sync asks of the person or its team may have changed: a note written or cleared, a
+    /// member's conflict noted or cleared, or an escalation reached (its time passed, or the member went idle). It answers at once.
+    /// </summary>
     public Action? SyncNotesChanged { get; set; }
 
     /// <summary>Adds a line to the team's note (a fetch-back that could not bring a clone's work in), once.</summary>
@@ -151,22 +158,24 @@ public sealed partial class TeamRepos
         // The shared view and its bundle always follow the repository, so members fetch what the host now has.
         await TryUpdateSharedLockedAsync(team, repo, ct);
 
-        // Clone work an earlier fetch-back could not bring in (it conflicts with its synced branch) is still said, until
-        // the member merges and the next fetch-back lands it.
-        var parked = new List<string>(await ParkedNotesAsync(repo.TeamId, path, ct));
-        foreach (var extra in ExtrasOf(repo.TeamId).Where(e => e.Writable && Directory.Exists(e.Path)))
-            parked.AddRange(await ParkedNotesAsync(repo.TeamId, extra.Path, ct));
+        // Clone work an earlier fetch-back could not bring in (it conflicts with its synced branch) is still said to the
+        // team, until the member merges and the next fetch-back lands it. It is kept apart from the person's note: the
+        // person is asked only when it is escalated (see TeamRepos.SyncConflicts.cs).
+        var snapshot = ConflictRows(repo.TeamId);
+        var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
+        ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
+        var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
         string? Joined(string? first) => string.Join('\n', new[] { first }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
 
         if (teamConflict)
         {
             var note = $"{teamBranch} is {behindTeam} commit{(behindTeam == 1 ? "" : "s")} behind {baseName} and could not be synced automatically "
                 + $"(conflicts in: {string.Join(", ", conflicts)}). Merge {baseName} into it first and resolve the conflicts before other work.";
-            SetSyncNote(repo.TeamId, Joined(note));
+            SetSyncNote(repo.TeamId, note);
             _log?.Invoke($"team {team}: {note}");
             return new BranchSyncResult("conflict", baseName, target, behindTeam, moved, conflicts, Joined(note));
         }
-        SetSyncNote(repo.TeamId, Joined(null));
+        SetSyncNote(repo.TeamId, null);
         if (moved.Count > 0) _log?.Invoke($"team {team}: brought {string.Join(", ", moved)} up to {baseName} at {Short(target)}");
         var result = new BranchSyncResult(moved.Count > 0 ? "synced" : "in-step", baseName, target, 0, moved, [], Joined(null));
         if (teamBefore is null || !moved.Contains(teamBranch)) return result;

@@ -874,6 +874,8 @@ public sealed class SandboxLauncher(
         var configuredMode = credentials.ModeFor(member.Cli);
         if (configuredMode is null && probe is null && request.Subject is null)
             return Fail($"no model credential is set up for {cliName}: add one in Settings → Model credentials");
+        // A model credential the app holds for this CLI that is missing or cannot be used: refused here, before anything starts.
+        if (probe is null && credentials.NotReady(member.Cli) is { } notReady) return Fail(notReady);
         var mode = ModeFor(member.Cli, kind, configuredMode);
 
         // The member's CLI as installed on this computer at launch (no pinned version, no toolchain).
@@ -1110,6 +1112,10 @@ public sealed class SandboxLauncher(
                     // goes before this run starts; a run that would find it is not started.
                     if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
                         throw new InvalidOperationException(left + ", so this run is not started");
+                    // Yawble Agent: a Yawble Cloud sign-in in its home would move its loop to the cloud and turn the bus off.
+                    // None is ever seeded; one an earlier run left (the agent itself signed in) goes before this run starts.
+                    if (layout.Cli == AgentCli.YawbleAgent && YawbleAgentCloudToken.Remove(layout) is { } cloudToken)
+                        throw new InvalidOperationException(cloudToken + ", so this run is not started");
                     var submitted = compiled.Request;
                     if (probe is not null)
                     {
@@ -1139,11 +1145,9 @@ public sealed class SandboxLauncher(
                 try
                 {
                     activity.Touch();
-                    // The run's memory, process and CPU limits, where the backend enforces them (RunLimits).
-                    var spawner = backend is IRunLimitedBackend limited ? limited.WithLimits(compiled.Compute) : backend;
                     process = kind == RunKind.Headless
-                        ? spawner.Spawn(requestJson)
-                        : spawner.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
+                        ? backend.Spawn(requestJson)
+                        : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
                 }
                 catch (SandboxStartException ex)
                 {
@@ -1181,11 +1185,12 @@ public sealed class SandboxLauncher(
                         : null;
                     // The run's temp folder goes only once its processes are gone (a live build holds sockets in it), and
                     // before the run is reported done.
+                    var tree = TreeFor(process.Id);
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
-                        answer is null ? null : () => answer.At, TreeFor(process.Id),
+                        answer is null ? null : () => answer.At, tree,
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },
                         Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk);
-                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output);
+                    var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output, tree);
                     registry.Add(live);
                     SupervisedExit exit;
                     try
@@ -1196,6 +1201,8 @@ public sealed class SandboxLauncher(
                     {
                         registry.Remove(live);
                     }
+                    // A run stopped on a hard limit says so at the end of its own output too, not only on its card.
+                    if (exit.Limit is { } hit) output.Write(System.Text.Encoding.UTF8.GetBytes($"\r\n[yawble] {hit.Reason}\r\n"));
 
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
@@ -1287,6 +1294,7 @@ public sealed class SandboxLauncher(
             reason = (reason is null ? "" : reason + "; ") + $"{exit.LeftBehind} of the run's processes were still running after SIGTERM and SIGKILL";
         else if (exit.TreeSurvived)
             reason =(reason is null ? "" : reason + "; ") + "the sandbox was not gone within 5 s of the kill, so its handle was freed";
+        reason = ShownWindows.WithShown(reason, exit.WindowShown);
         return reason;
     }
 

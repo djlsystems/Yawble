@@ -1,7 +1,7 @@
 // The Teams page's card buttons on an iPhone-wide screen, in a real browser (headless
 // Chrome) against the FAKE core (tests/e2e/phone/fake-core.ts). Measured, not guessed:
-//  - 375 x 812 (iPhone): Settings, Pause, Archive and Delete on ONE row, each a 44 x 44 icon button whose aria-label
-//    is its label (title starts with it); the labels hidden; nothing off the card's edge.
+//  - 375 x 812 (iPhone): Backlog, Deliverables, Settings, Pause, Archive and Delete on ONE row, each a 44 x 44 icon
+//    button whose aria-label starts with its label; the labels hidden; nothing off the card's edge.
 //  - the Delete confirm row (tap Delete): one row, "Cancel" and "Delete" shown as words, the question ellipsized,
 //    the buttons 44 px tall, nothing past the row's edge.
 //  - 1280 x 900 (desktop): the labels shown on one row.
@@ -72,14 +72,15 @@ test('375 px iPhone: the four buttons are 44 px icons on one row', async ({ brow
   expect(m.gridIconsOnly, 'icons-only switched on').toBe(true);
   expect(m.flexWrap).toBe('nowrap');
   const btns = m.items;
-  expect(btns.map((b) => b.test)).toEqual(['card-settings', 'card-pause', 'card-archive', 'card-delete']);
-  const labels = ['Settings', 'Pause', 'Archive', 'Delete'];
+  expect(btns.map((b) => b.test)).toEqual(['card-backlog', 'card-deliverables', 'card-settings', 'card-pause', 'card-archive', 'card-delete']);
+  const labels = ['Backlog', 'Deliverables', 'Settings', 'Pause', 'Archive', 'Delete'];
   btns.forEach((b, i) => {
     expect.soft(b.w, `${b.test} width`).toBe(44);
     expect.soft(b.h, `${b.test} height`).toBe(44);
     expect.soft(b.y, `${b.test} on the first button's row`).toBe(btns[0].y);
-    expect.soft(b.aria, `${b.test} aria-label`).toBe(labels[i]);
-    expect.soft(b.title ?? '', `${b.test} title`).toMatch(new RegExp(`^${labels[i]}`));
+    // Backlog and Deliverables name the team ("Backlog of <team>"), like the Details row buttons.
+    expect.soft(b.aria ?? '', `${b.test} aria-label`).toMatch(new RegExp(`^${labels[i]}`));
+    expect.soft(b.title ?? '', `${b.test} title`).toMatch(new RegExp(labels[i], 'i'));
     expect.soft(b.lblShown, `${b.test} label hidden`).toBe(false);
     expect.soft(b.x + b.w, `${b.test} inside the row`).toBeLessThanOrEqual(m.row.x + m.row.w + 0.5);
   });
@@ -133,15 +134,15 @@ test('1280 px desktop, default 320 px tile: recorded (the labelled row needs mor
   await ctx.close();
 });
 
-test('1280 px desktop, a 480 px tile: the labels are shown', async ({ browser }) => {
-  const { page, ctx } = await teamsPage(browser, 1280, 900, { w: 480, h: 260 });
+test('1280 px desktop, a 640 px tile: the labels are shown', async ({ browser }) => {
+  const { page, ctx } = await teamsPage(browser, 1280, 900, { w: 640, h: 260 });
   const m = await row(page);
-  measured['desktop1280.tile480'] = m;
+  measured['desktop1280.tile640'] = m;
   expect(m.gridIconsOnly).toBe(false);
   for (const b of m.items) {
     expect.soft(b.lblShown, `${b.test} label shown`).toBe(true);
     expect.soft(b.y, `${b.test} on one row`).toBe(m.items[0].y);
   }
-  expect(m.items.map((b) => b.text)).toEqual(['Settings', 'Pause', 'Archive', 'Delete']);
+  expect(m.items.map((b) => b.text)).toEqual(['Backlog', 'Deliverables', 'Settings', 'Pause', 'Archive', 'Delete']);
   await ctx.close();
 });

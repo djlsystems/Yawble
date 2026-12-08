@@ -83,6 +83,19 @@ public class LockedArgumentTests
         { AgentCli.Antigravity, ["--settings={}"] },
         { AgentCli.Antigravity, ["-mgemini"] },
         { AgentCli.Antigravity, ["--"] },
+        // Yawble Agent: approvals, the bus, the output form, the prompt, the session and the model.
+        { AgentCli.YawbleAgent, ["--yolo"] },
+        { AgentCli.YawbleAgent, ["--mcp-config", "other.json"] },
+        { AgentCli.YawbleAgent, ["--mcp-config=other.json"] },
+        { AgentCli.YawbleAgent, ["--output-format=text"] },
+        { AgentCli.YawbleAgent, ["-p", "x"] },
+        { AgentCli.YawbleAgent, ["-px"] },
+        { AgentCli.YawbleAgent, ["--print=x"] },
+        { AgentCli.YawbleAgent, ["--resume", "abc"] },
+        { AgentCli.YawbleAgent, ["--session-id=s"] },
+        { AgentCli.YawbleAgent, ["--model=gpt-5.4"] },
+        { AgentCli.YawbleAgent, ["--dangerously-anything"] },
+        { AgentCli.YawbleAgent, ["--"] },
     };
 
     [Theory]
@@ -109,6 +122,8 @@ public class LockedArgumentTests
         { AgentCli.Codex, [], ["-i", "picture.png"] },
         { AgentCli.Grok, ["--max-turns", "50"], [] },
         { AgentCli.Copilot, [], ["--log-level=debug"] },
+        { AgentCli.YawbleAgent, ["--max-turns", "50"], [] },
+        { AgentCli.YawbleAgent, [], ["--image=diagram.png"] },
     };
 
     [Theory]

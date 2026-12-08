@@ -75,10 +75,16 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.readWeb", "teams.readWebSites",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
+        // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).
+        "app.teamsView",
+        // The Teams page's table sort as kept (app.setTeamsSort is audited).
+        "app.teamsSort",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
         // The Team page's bottleneck banner, polled beside teams.agents.
         "teams.bottleneck",
+        // Each going run's processes and memory, polled (stopping a run, runs.stop, is audited).
+        "runs.processes",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.
@@ -86,6 +92,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // Integrations read-outs: recent calls and task runs, a pasted MCP config parsed, the configs found on this
         // computer, and a server's tools listed (a check that saves nothing).
         "integrations.calls", "integrations.taskRuns", "integrations.mcpParse", "integrations.mcpImportScan", "integrations.mcpCheck",
+        // A host run's live view, polled while it is open (stopping a run, tasks.stop, is audited).
+        "tasks.run",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
         "integrations.emailPolicy",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).

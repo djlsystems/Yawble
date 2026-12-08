@@ -224,7 +224,13 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     /// waits on it. A run waits for its script when the script's member asked for it ("Team/Member") and a run of that
     /// script on that team is still running (a script run that ended leaves its task run to finish on its own).
     /// </summary>
-    public IReadOnlyList<RunningTaskRun> RunningRuns() => Query("""
+    public IReadOnlyList<RunningTaskRun> RunningRuns() => ActiveRuns().Where(r => r.State == "running").ToList();
+
+    /// <summary>
+    /// Every host task run running or queued now, of every team: the running ones oldest start first, then the queued ones
+    /// in queue order. Each with its state, values, who asked, its deliverable and (queued) the run ahead of it.
+    /// </summary>
+    public IReadOnlyList<RunningTaskRun> ActiveRuns() => Query("""
         SELECT r.id, r.task_name, r.team_id, t.name, r.started_at,
             (SELECT s.name FROM script_uses u
                 JOIN scripts s ON s.id = u.script_id
@@ -232,11 +238,19 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
                 JOIN members m ON m.id = u.member_id
              WHERE r.requested_by IS NOT NULL AND ut.name || '/' || m.name = r.requested_by COLLATE NOCASE
                 AND EXISTS (SELECT 1 FROM script_runs sr WHERE sr.use_id = u.id AND sr.status = 'running')
-             ORDER BY u.id LIMIT 1)
+             ORDER BY u.id LIMIT 1),
+            r.state, r.param_values, r.requested_by, r.deliverable, r.waits_for_run_id
         FROM host_task_runs r LEFT JOIN teams t ON t.id = r.team_id
-        WHERE r.state = 'running'
-        ORDER BY r.started_at, r.id;
-        """, r => new RunningTaskRun(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.StringOrNull(3), r.GetString(4), r.StringOrNull(5)));
+        WHERE r.state IN ('running', 'queued')
+        ORDER BY r.state = 'queued', CASE WHEN r.state = 'running' THEN r.started_at END, r.id;
+        """, r => new RunningTaskRun(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.StringOrNull(3), r.GetString(4), r.StringOrNull(5))
+        {
+            State = r.GetString(6), Values = r.StringOrNull(7), RequestedBy = r.StringOrNull(8),
+            Deliverable = r.LongOrNull(9) is > 0 and var d ? d : null, WaitsFor = r.LongOrNull(10),
+        });
+
+    /// <summary>The runs left 'running' (read at start, before <see cref="MarkInterrupted"/>).</summary>
+    public IReadOnlyList<TaskRunRow> RunningRunRows() => Query($"SELECT {RunColumns} FROM host_task_runs WHERE state = 'running' ORDER BY id;", ReadRun);
 
     /// <summary>
     /// Called when a host task run starts or ends (or runs left from a closed app are marked cut off): app.overview's
@@ -327,7 +341,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     /// <summary>On app start: a run left 'running' means the app died (the job object killed the process).</summary>
     public int MarkInterrupted()
     {
-        var marked = Count("UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit' WHERE state = 'running';", ("$now", Now()));
+        var marked = Count("UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit', not_run_reason = $why WHERE state = 'running';",
+            ("$now", Now()), ("$why", HostTaskRunText.Interrupted));
         if (marked > 0) RunsChanged?.Invoke();
         return marked;
     }

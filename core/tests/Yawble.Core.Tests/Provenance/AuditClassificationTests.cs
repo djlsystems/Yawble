@@ -29,6 +29,8 @@ public class AuditClassificationTests
         "backlog.archive",
         "backlog.attach",
         "app.setTeamTiles",
+        "app.setTeamsView",
+        "app.setTeamsSort",
         "backlog.detach",
         "backlog.delete",
         "backlog.dispatch",
@@ -65,6 +67,7 @@ public class AuditClassificationTests
         "credentials.setClaudeSetupToken",
         "credentials.setMode",
         "credentials.setXaiApiKey",
+        "credentials.setYawbleAgentKey",
         "docs.delete",
         "docs.folder",
         "docs.mkdir",
@@ -171,6 +174,8 @@ public class AuditClassificationTests
         "tasks.revoke",
         "tasks.runNow",
         "tasks.save",
+        // Stopping a running host run (its process tree killed) or taking a queued one out of the queue.
+        "tasks.stop",
         "teams.addApproval",
         "teams.addRepo",
         "teams.archive",
@@ -273,6 +278,7 @@ public class AuditClassificationTests
     [InlineData("uploads.begin")]
     [InlineData("uploads.chunk")]
     [InlineData("uploads.cancel")]
+    [InlineData("runs.processes")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

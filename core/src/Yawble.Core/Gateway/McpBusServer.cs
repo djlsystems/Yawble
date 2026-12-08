@@ -225,8 +225,9 @@ public sealed class McpBusServer : IBusEndpoint
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
 
     /// <summary>
-    /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the computer's
-    /// run slots (how many members can run at once: the limit on parallel work).
+    /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the team's host
+    /// runs (programs run on this computer for it, running or queued), then the computer's run slots (how many members can
+    /// run at once: the limit on parallel work).
     /// </summary>
     private async Task<string> StatusTextAsync(CancellationToken ct)
     {
@@ -234,7 +235,12 @@ public sealed class McpBusServer : IBusEndpoint
         var roster = JsonSerializer.Serialize(members, RpcJson);
         var bottleneck = JsonSerializer.Serialize(new { bottleneck = Teams.Bottleneck.Line(members) }, RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
-        return roster + Environment.NewLine + bottleneck + Environment.NewLine + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.";
+        // Programs run on this computer for the team: the team is busy while one goes, even with no agent running.
+        var hostLines = BusEngine.HostRunLines(await run.Engine.HostRunsNowAsync(run.Member.TeamId, ct), run.Engine.UtcNow);
+        var hostRuns = hostLines.Count == 0 ? "Host runs of your team: none."
+            : $"Host runs of your team (programs run on this computer; the team is busy while one goes): {string.Join("; ", hostLines)}.";
+        return roster + Environment.NewLine + bottleneck + Environment.NewLine + hostRuns + Environment.NewLine
+            + $"Run slots: {slots.Running} in use of {slots.Limit} on this computer{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}";
     }
 
     /// <summary>

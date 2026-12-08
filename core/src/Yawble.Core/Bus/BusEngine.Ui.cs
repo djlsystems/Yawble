@@ -15,6 +15,32 @@ public sealed record TeamSummary(long Id, string Name, string? RepoPath, int Mem
 {
     /// <summary>The counts in words, for the Concierge: "3 agents", or "3 agents and 1 script" when the team has scripts.</summary>
     public string MembersText => $"{Members} agent{(Members == 1 ? "" : "s")}" + (Scripts > 0 ? $" and {Scripts} script{(Scripts == 1 ? "" : "s")}" : "");
+
+    /// <summary>How many of the team's host task runs (programs run on this computer for it) are running now: activity even when no agent runs.</summary>
+    public int HostRunning { get; init; }
+
+    /// <summary>How many of the team's host task runs are queued (allowed, waiting for the run ahead).</summary>
+    public int HostQueued { get; init; }
+}
+
+/// <summary>
+/// The host task run a member waits on: one it asked for that is running or queued while the member itself does not run.
+/// <paramref name="StartedAt"/>: ISO 8601 UTC (a queued run: when it was queued). <paramref name="State"/>: running or queued.
+/// </summary>
+public sealed record HostRunWait(long RunId, string Task, string StartedAt, string State)
+{
+    /// <summary>The member a run was asked by, as the run records it ("Team/Member"), and the first such run going (running before queued).</summary>
+    internal static HostRunWait? Of(IReadOnlyList<HostRunNow> runs, string qualified) =>
+        runs.FirstOrDefault(r => string.Equals(r.RequestedBy, qualified, StringComparison.OrdinalIgnoreCase)) is { } r
+            ? new HostRunWait(r.RunId, r.Task, Utc(r.StartedAt), r.State)
+            : null;
+
+    /// <summary>"waiting on host run 59 (test-ref, 6m)" as of <paramref name="now"/>.</summary>
+    public string Line(DateTimeOffset now) =>
+        Tasks.HostTaskRunText.WaitingLine(RunId, Task, Tasks.HostTaskRunText.ParseTime(StartedAt) is { } s ? now - s : TimeSpan.Zero);
+
+    private static string Utc(string at) =>
+        Tasks.HostTaskRunText.ParseTime(at) is { } t ? t.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture) : at;
 }
 
 /// <summary>The team list and each team's open questions (needs_decision messages the person has not answered), by team name.</summary>
@@ -23,7 +49,15 @@ public sealed record TeamsOverview(IReadOnlyList<TeamSummary> Teams, IReadOnlyDi
 /// <summary>The header: global running / limit, and how many wait for a slot across all teams. <paramref name="Scripts"/>:
 /// how many of <paramref name="Running"/> are a script's run (one a tell started holds a slot as an agent's run does);
 /// the rest are agents.</summary>
-public sealed record RunSlots(int Running, int Limit, int Queued, int Scripts = 0);
+public sealed record RunSlots(int Running, int Limit, int Queued, int Scripts = 0)
+{
+    /// <summary>The queued runs wait for memory, not for a slot: the live runs' memory has reached the budget. Null: waiting for a slot as usual.</summary>
+    public Scheduling.MemoryWait? MemoryWait { get; init; }
+
+    /// <summary>"N run(s) queued for a slot." or, over the memory budget, "N run(s) queued, waiting for memory (X GB of Y GB in use)."</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string QueuedText => MemoryWait is { } wait && Queued > 0 ? $"{Queued} run(s) queued, {wait.Text}." : $"{Queued} run(s) queued for a slot.";
+}
 
 /// <summary>One agent card: the member, its state, queue position and the last run's outcome. Interactive: the
 /// member holds or waits for an interactive terminal session (not a headless run), so the pane's ✕ may end it.
@@ -49,6 +83,15 @@ public sealed record AgentCard(
 {
     /// <summary>Never null: a card built without it lists no deliverables.</summary>
     public IReadOnlyList<long> RunDeliverables { get; init; } = RunDeliverables ?? [];
+
+    /// <summary>
+    /// A host task run this member asked for that is running or queued while the member does not run; null otherwise. The
+    /// card says "waiting on host run 59 (test-ref, 6m)" instead of idle.
+    /// </summary>
+    public HostRunWait? WaitingOnHostRun { get; init; }
+
+    /// <summary>While queued: the queue waits for memory, not for a slot (null: waiting for a slot as usual).</summary>
+    public Scheduling.MemoryWait? MemoryWait { get; init; }
 
     /// <summary>The distinct deliverables of a run's items, in the order they first appear (items are oldest first).</summary>
     internal static IReadOnlyList<long> DeliverablesOf(IReadOnlyList<Message>? items) =>
@@ -204,6 +247,20 @@ public sealed partial class BusEngine
     /// <summary>The team list, under the gate: what the tools, the Concierge and every change look a team up in.</summary>
     public async Task<IReadOnlyList<TeamSummary>> TeamsAsync(CancellationToken ct = default) =>
         (await WithGate(() => BusReadModel.TeamsOverview(_store, BuildView()), ct)).Teams;
+
+    /// <summary>The host task runs running or queued now (every team's, or one team's), under the gate: the status tools' host runs.</summary>
+    /// <summary>The bus's time now (its store's clock: a test's fixed clock).</summary>
+    public DateTimeOffset UtcNow => _store.Clock.GetUtcNow();
+
+    public Task<IReadOnlyList<HostRunNow>> HostRunsNowAsync(long? teamId = null, CancellationToken ct = default) =>
+        WithGate<IReadOnlyList<HostRunNow>>(() => [.. _store.HostRunsNow().Where(r => teamId is null || r.TeamId == teamId)], ct);
+
+    /// <summary>The team's host runs as status lines ("run 59 test-ref (commit=1a2b3c4) running 6m, …"), running first; empty when none.</summary>
+    public static IReadOnlyList<string> HostRunLines(IEnumerable<HostRunNow> runs, DateTimeOffset now) =>
+        [.. runs.Select(r => Tasks.HostTaskRunText.ActivityLine(new Tasks.RunningTaskRun(r.RunId, r.Task, r.TeamId, null, r.StartedAt, null)
+        {
+            State = r.State, Values = r.Values, RequestedBy = r.RequestedBy, Deliverable = r.Deliverable, WaitsFor = r.WaitsFor,
+        }, now))];
 
     /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
     public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);

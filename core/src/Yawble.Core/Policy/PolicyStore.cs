@@ -83,14 +83,13 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
 
     /// <summary>
     /// Saves the global policy. <paramref name="sample"/> is a representative member run for the sandbox dry run.
-    /// <paramref name="machineMemoryMb"/>, when known, refuses a memoryMb above the floor's ceiling (75% of it).
     /// </summary>
-    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null, long? machineMemoryMb = null)
+    public void SaveGlobal(GlobalPolicy policy, RunLayout? sample = null)
     {
-        var errors = new List<string>(PolicyMerger.CheckGlobal(policy, machineMemoryMb));
+        var errors = new List<string>(PolicyMerger.CheckGlobal(policy));
         if (sample is not null)
         {
-            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize, machineMemoryMb);
+            var merged = PolicyMerger.Merge(policy, null, null, sample, canonicalize);
             errors.AddRange(merged.Violations);
             if (errors.Count == 0 && dryRun is not null) errors.AddRange(dryRun(policy, null, null, sample));
         }
@@ -167,10 +166,10 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     /// list and its team's folder list. <paramref name="deniedLstat"/> (Linux and macOS, the launch's look at the host) lets
     /// the merger refuse a denial through a dangling link then ".." that reads as a grant (card 1037).
     /// </summary>
-    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb = null, Func<string, PathEntry>? deniedLstat = null)
+    public MergeResult Effective(long memberId, RunLayout layout, Func<string, PathEntry>? deniedLstat = null)
     {
         var m = GetMember(memberId);
-        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId), deniedLstat, atLaunch: true);
+        return PolicyMerger.Merge(GetGlobal(), m.Override, m.Loosen, layout, canonicalize, TeamHostsOfMember(memberId), TeamFoldersOfMember(memberId), deniedLstat, atLaunch: true);
     }
 
     /// <summary>What every member of a team shares in its effective policy: the global policy, the team's network allow list and the team's folder list.</summary>
@@ -179,13 +178,13 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     public TeamShared SharedOf(long teamId) => new(GetGlobal(), [.. TeamHosts(teamId).Select(h => h.Host)], [.. TeamFolders(teamId).Select(f => f.Grant)]);
 
     /// <summary>
-    /// <see cref="Effective(long, RunLayout, long?)"/> for a member of the team <paramref name="shared"/> was read for:
+    /// <see cref="Effective(long, RunLayout, Func{string, PathEntry}?)"/> for a member of the team <paramref name="shared"/> was read for:
     /// a reader of many members of one team reads the shared part once.
     /// </summary>
-    public MergeResult Effective(long memberId, RunLayout layout, long? machineMemoryMb, TeamShared shared)
+    public MergeResult Effective(long memberId, RunLayout layout, TeamShared shared)
     {
         var m = GetMember(memberId);
-        return PolicyMerger.Merge(shared.Global, m.Override, m.Loosen, layout, canonicalize, machineMemoryMb, shared.Hosts, shared.Folders, atLaunch: true);
+        return PolicyMerger.Merge(shared.Global, m.Override, m.Loosen, layout, canonicalize, shared.Hosts, shared.Folders, atLaunch: true);
     }
 
     // ---------------------------------------------------------------- the team's network allow list (0041)
@@ -331,7 +330,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         for (var i = 0; i < members.Count; i++)
         {
             var (m, layout) = (state.Members[i], members[i].Layout);
-            var merged = PolicyMerger.Merge(state.Global, m.Override, m.Loosen, layout, canonicalize, null, [.. state.Hosts, host], [.. state.Folders.Select(f => f.Grant)]);
+            var merged = PolicyMerger.Merge(state.Global, m.Override, m.Loosen, layout, canonicalize, [.. state.Hosts, host], [.. state.Folders.Select(f => f.Grant)]);
             errors.AddRange(merged.Violations);
             if (merged.Violations.Count == 0 && dryRun is not null)
                 errors.AddRange(dryRun(state.Global, m.Override, m.Loosen with { Network = new NetworkPatch([.. m.Loosen.Network?.AllowHosts ?? [], .. state.Hosts, host]) }, layout));
@@ -451,7 +450,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
                 continue;
             }
             List<TeamFolderGrant> folders = [.. state.Folders.Where(f => !paths.Same(f.Path, folder)).Select(f => f.Grant), new(folder, write)];
-            var merged = PolicyMerger.Merge(state.Global, m.Override, m.Loosen, layout, canonicalize, null, state.Hosts, folders);
+            var merged = PolicyMerger.Merge(state.Global, m.Override, m.Loosen, layout, canonicalize, state.Hosts, folders);
             errors.AddRange(merged.Violations);
             if (merged.Violations.Count > 0) continue;
             var granted = Integrations.FolderAskRules.Granted(paths, merged.Policy, layout, folder);

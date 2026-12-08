@@ -46,6 +46,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var row = page.GetValueOrDefault(w.Id);
             o["status"] = w.State != "open" ? w.State : row?.Status;
             o["waitingFor"] = row?.WaitingFor;
+            o["memoryWait"] = S(row?.MemoryWait);
         }
         return items;
     }
@@ -54,13 +55,17 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     public const int DeliverableMessages = 30;
 
     /// <summary>
-    /// deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?, retros?}: {deliverables, counts, truncated, backlog, now}.
+    /// deliverables.list {teamId?, q?, state?, goal? (a goal's id, or "none"), limit?, retros?, tz?}: {deliverables, counts, truncated, backlog, now}.
     /// Without retros: true the Managers' retrospectives are left out of the rows and the counts; counts.retros says how many there are.
+    /// tz: an IANA zone (missing, this computer's), read as stats.workSeries reads it (<see cref="StatsRoutes.ZoneOf"/>; a bad one
+    /// is a bad_params error): counts.completedToday is the completed deliverables whose end (its span's end, else its end
+    /// message) falls in today's local day there, the same number stats.workSeries' Day bucket for today counts as completed.
     /// </summary>
     private async Task<JsonNode> DeliverablesListAsync(RpcArgs p, CancellationToken ct)
     {
+        var (zone, _) = StatsRoutes.ZoneOf(p);
         var f = await FilterAsync(bus, p, ct);
-        var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct);
+        var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct, zone);
         var (assigned, goals) = (f.Assigned, f.Goals);
         return new JsonObject
         {
@@ -162,10 +167,16 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         node["teamId"] = r.TeamId;
         node["status"] = r.Status;
         node["waitingFor"] = r.WaitingFor;
+        // With waitingFor slot: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
+        node["memoryWait"] = S(r.MemoryWait);
         node["working"] = r.Working;
         node["item"] = r.Item is { } i ? new JsonObject { ["label"] = i.Label, ["title"] = i.Title, ["archived"] = i.Archived } : null;
-        // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run.
-        node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor })]);
+        // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run;
+        // memoryWait (queued only) says the queue waits for memory.
+        node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject
+        {
+            ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
+        })]);
         return node;
     }
 

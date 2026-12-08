@@ -29,6 +29,13 @@ export const agentsTips = {
   duplicate:
     'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
     'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
+  yawbleAgentModel:
+    "Yawble Agent's model calls use the endpoint and key you set here: your own OpenAI-compatible or Azure AI Foundry endpoint. " +
+    "Runs never get the key: each run talks to the app's gateway, which adds your key to each request it sends on to your endpoint. " +
+    'The base URL must start with https:// and name a host (no IP address, no other port); the key is kept on this computer and is never shown again, ' +
+    'only that it is saved. Until both are set, Yawble Agent runs do not start. ' +
+    "Billing your runs to Yawble Cloud through its model proxy is coming; it is not available yet. " +
+    "For example, set your Azure AI Foundry resource's base URL and key, then press Test ▶ on this tile.",
 };
 
 export const conciergeTips = {
@@ -104,6 +111,11 @@ export const guardrailsTips = {
   heavyWork:
     'Agents take a turn before heavy work such as a full test suite or a full build, so the computer is not overloaded. This is how many may do ' +
     'heavy work at once; the others wait. For example, with 1, two developers who both want to run all the tests do it one after the other.',
+  runMemory:
+    'A start gate on the memory all agent runs use together, counting the runs of every team (runs on this computer outside a sandbox do not count). ' +
+    'A run waits to start while the agent runs already going use this much memory, and starts once enough is free. ' +
+    'A running run is never stopped by it, and one run can always start when no other run is going. ' +
+    "Empty uses the default, 60% of this computer's memory. For example, with 8 GB, a queued run waits while the running ones use 8 GB or more.",
   wallTimeout:
     'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
     'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',
@@ -138,7 +150,9 @@ export const guardrailsTips = {
 export const integrationsTips = {
   cli:
     'A CLI is a command-line tool installed on this computer, such as gh (GitHub) or az (Azure). It runs outside the sandbox with your own sign-in; ' +
-    'agents ask to run its commands and get only the output. For example, add gh and allow "gh pr list" so agents can see your pull requests.',
+    'agents ask to run its commands and get only the output. For example, add gh and allow "gh pr list" so agents can see your pull requests. ' +
+    'When an ask names a commit, "Always allow, any commit" allows that exact line with any commit of the team\'s repository; ' +
+    'its rule shows <commit> in place of the commit.',
   api:
     'An API is a web service agents call by its address, signing in with a Connection; Yawble reads its description and lists its actions. ' +
     "A website is a site an agent uses in a browser window here. For example, add https://api.example.com as an API, or your company's intranet as a website.",

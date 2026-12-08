@@ -11,7 +11,11 @@ import { entryTime, deliverableLook } from './deliverables';
  * What the pointer is over on the wall, above it: a file, a folder (or "+N"), a commit dot, a deliverable node (with
  * the backlog item it came from, item), a team or a member.
  */
-defineProps<{ hover: SceneHover; item: DeliverableItem | null }>();
+withDefaults(defineProps<{
+  hover: SceneHover; item: DeliverableItem | null;
+  /** A member's run on this computer: its processes and memory ("7 processes · 1.2 GB"), and whether it is heavy. */
+  usage?: { line: string; heavy: boolean } | null;
+}>(), { usage: null });
 </script>
 
 <template>
@@ -46,6 +50,7 @@ defineProps<{ hover: SceneHover; item: DeliverableItem | null }>();
       <strong>{{ hover.kind === 'team' ? hover.name : spaced(hover.name) }}</strong>
       <span v-if="hover.kind === 'member' && hover.state" :style="{ color: stateColor(hover.state) }">{{ MemberStateLabel[hover.state] }}</span>
       <span v-if="hover.kind === 'member'" class="dim">{{ hover.team }}<template v-if="hover.queued"> · {{ hover.queued }} queued</template></span>
+      <span v-if="hover.kind === 'member' && usage" :class="usage.heavy ? 'heavy-run' : 'dim'" data-test="monitor-tip-usage">{{ usage.line }}{{ usage.heavy ? ' · heavy' : '' }}</span>
       <span v-if="hover.statusLine" class="dim">"{{ hover.statusLine }}"</span>
     </template>
   </div>
@@ -56,6 +61,7 @@ defineProps<{ hover: SceneHover; item: DeliverableItem | null }>();
   background: rgba(12, 19, 34, .95); border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
 .path { font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all; }
 .dim { color: #94a3b8; }
+.heavy-run { color: var(--warn-chip); font-weight: 600; }
 @media (max-width: 759.98px) {
   .tip { max-width: calc(100vw - 24px); }
 }

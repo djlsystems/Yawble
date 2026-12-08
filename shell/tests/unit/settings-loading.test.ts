@@ -160,7 +160,7 @@ describe('settings tabs: a loading state until the first answer', () => {
     await f.answer('policy.getGlobal', {
       app: { maxConcurrentAgents: 4, backend: 'sandbox' }, network: { allowHosts: [] },
       filesystem: { grantableRoots: [], readonly: [], readwrite: [], denied: [] },
-      compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600, memoryMb: null, cpuPercent: null, maxProcesses: null }, ui: { clipboard: 'none' },
+      compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600 }, ui: { clipboard: 'none' },
     });
     expect(notes(w)).not.toContain('Loading the global policy…');
     expect(w.find('[data-test=global-maxConcurrentAgents]').exists()).toBe(true);

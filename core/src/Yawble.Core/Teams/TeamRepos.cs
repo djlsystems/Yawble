@@ -589,7 +589,8 @@ public sealed partial class TeamRepos
             if (ExtraRow(member.Id, extra.Name) is not { } row) continue;
             var r = await FetchBranchAsync(member, extra.Path, extra.BaseBranch, row.Path, row.Branch, ExtraSharedPath(member.Team, extra.Name),
                 error => UpdateExtraClone(member.Id, extra.Name, "last_error = $e", ("$e", error)),
-                sha => UpdateExtraClone(member.Id, extra.Name, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct);
+                sha => UpdateExtraClone(member.Id, extra.Name, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
+                repoName: extra.Name);
             if (r.Error is not null) extraErrors.Add($"{extra.Name}: {r.Error}");
         }
         return extraErrors.Count == 0 ? result : result with { Error = string.Join("; ", extraErrors) };
@@ -637,7 +638,8 @@ public sealed partial class TeamRepos
     /// that repository's shared view up to date. Never pushes; never runs git inside the clone.
     /// </summary>
     private async Task<FetchResult> FetchBranchAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, string branch,
-        string sharedPath, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? deliverableId = null)
+        string sharedPath, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? deliverableId = null,
+        string? repoName = null)
     {
         var gitDir = Path.Combine(clonePath, ".git");
         var error = CloneGitDirProblem(clonePath);
@@ -680,12 +682,16 @@ public sealed partial class TeamRepos
                 ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+{refName}:{staging}"], ct);
             if (fetched.ExitCode != 0) return Fail("could not fetch the member's branch: " + fetched.Stderr);
             var before = await RevAsync(repoPath, refName, ct);
-            var (landed, landedBehind) = await LandFetchedAsync(member, repoPath, branch, sha, ct);
+            var (landed, landedBehind, conflicts) = await LandFetchedAsync(member, repoPath, branch, sha, ct);
             if (landed is not null)
             {
-                AddSyncNote(member.TeamId, landed);
-                return Fail(landed, landed.Contains("does not merge cleanly", StringComparison.Ordinal) ? "conflict" : "failed");
+                // A conflict is the member's to resolve (the team is told, the person only when it is escalated); any
+                // other failure is the person's at once.
+                if (conflicts is not null) NoteMemberConflict(member.TeamId, repoName, new ParkedConflict(branch, member.Name, conflicts, landed));
+                else AddSyncNote(member.TeamId, landed);
+                return Fail(landed, conflicts is not null ? "conflict" : "failed");
             }
+            ClearMemberConflict(member.TeamId, repoName, branch); // the branch now has the clone's work
             // Recorded only when the clone's commit is on the branch (or the branch is ahead of it): the start-up
             // fetch-back takes fetched_sha to mean that this commit needs nothing more (NothingNewInClones).
             recordFetched(sha);
@@ -723,19 +729,19 @@ public sealed partial class TeamRepos
     /// compare-and-swap update-ref. Returns null, or why the work could not be brought in (the branch is then unchanged
     /// and the work stays at the staging ref). Runs git only in the host repository; the caller holds the team lock.
     /// </summary>
-    private async Task<(string? Error, bool Behind)> LandFetchedAsync(MemberRef member, string repoPath, string branch, string sha, CancellationToken ct)
+    private async Task<(string? Error, bool Behind, IReadOnlyList<string>? Conflicts)> LandFetchedAsync(MemberRef member, string repoPath, string branch, string sha, CancellationToken ct)
     {
         var refName = "refs/heads/" + branch;
         var current = await RevAsync(repoPath, refName, ct);
-        if (current == sha) return (null, false);
+        if (current == sha) return (null, false, null);
         if (current is not null && await CheckedOutAnywhereAsync(repoPath, branch, ct) is { } where)
-            return ($"{branch} is checked out in {where}, so the app did not update it; the clone's work is at {FetchStagingPrefix}{branch}", false);
+            return ($"{branch} is checked out in {where}, so the app did not update it; the clone's work is at {FetchStagingPrefix}{branch}", false, null);
         // No AI attribution in the work's new commits (those no branch of the host repository has yet): refused, never
         // stripped. The work stays at the staging ref, which is the host's only, so the commits are still the member's
         // unpushed own and it amends them itself.
         var newCommits = await Git.RunAsync(repoPath, ct, "log", CommitAttribution.LogFormat, sha, "--not", "--branches", "--");
         if (CommitAttribution.ParseLog(newCommits) is { Count: > 0 } attributed)
-            return (CommitAttribution.RefusalText(member.Name, branch, attributed), false);
+            return (CommitAttribution.RefusalText(member.Name, branch, attributed), false, null);
         string next;
         if (current is null || await IsAncestorAsync(repoPath, current, sha, ct)) next = sha;
         else if (await IsAncestorAsync(repoPath, sha, current, ct))
@@ -743,7 +749,7 @@ public sealed partial class TeamRepos
             // At debug; the start-up summary counts it, and a line is written only when the clone's state changes.
             Logs.Diag.Debug("teams", $"{member.Qualified}: the clone's {branch} ({Short(sha)}) is behind the team repository's ({Short(current)}); left as it is",
                 ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)), ("current", Short(current)));
-            return (null, true);
+            return (null, true, null);
         }
         else
         {
@@ -751,13 +757,13 @@ public sealed partial class TeamRepos
             if (tree is null)
             {
                 // A merge conflict is a warning (Fail writes it, status conflict); the work waits at the staging ref.
-                return (ParkedNote(member.Name, branch, files), false);
+                return (ParkedNote(member.Name, branch, files), false, files);
             }
             next = await Git.RunAsync(repoPath, ct, "-c", "user.name=" + ManagedIdentityName, "-c", "user.email=" + ManagedIdentityEmail,
                 "commit-tree", tree, "-p", current, "-p", sha, "-m", $"Merge {member.Name}'s {branch} into the synced {branch}");
         }
         var update = await Git.TryRunAsync(repoPath, ["update-ref", "-m", "fetch back " + member.Qualified, refName, next, current ?? ""], ct);
-        return (update.ExitCode == 0 ? null : $"{branch} moved while its work was being brought in; the clone's work is at {FetchStagingPrefix}{branch}", false);
+        return (update.ExitCode == 0 ? null : $"{branch} moved while its work was being brought in; the clone's work is at {FetchStagingPrefix}{branch}", false, null);
     }
 
     private static string ParkedNote(string memberName, string branch, IReadOnlyList<string> files) =>
@@ -768,9 +774,9 @@ public sealed partial class TeamRepos
     /// The fetched clone work that is still parked because it conflicts with its branch (a staging ref its branch does
     /// not contain): one note each. Read-only, in the host repository.
     /// </summary>
-    private async Task<IReadOnlyList<string>> ParkedNotesAsync(long teamId, string repoPath, CancellationToken ct)
+    private async Task<IReadOnlyList<ParkedConflict>> ParkedNotesAsync(long teamId, string repoPath, CancellationToken ct)
     {
-        var notes = new List<string>();
+        var notes = new List<ParkedConflict>();
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         using (var c = Open())
         using (var cmd = c.CreateCommand())
@@ -789,7 +795,11 @@ public sealed partial class TeamRepos
             if (await RevAsync(repoPath, "refs/heads/" + branch, ct) is not { } tip || await IsAncestorAsync(repoPath, parts[1], tip, ct)) continue;
             if (await IsAncestorAsync(repoPath, tip, parts[1], ct)) continue; // a fast-forward the next fetch-back makes
             var (tree, files) = await MergeTreeAsync(repoPath, tip, parts[1], ct);
-            if (tree is null) notes.Add(ParkedNote(names.GetValueOrDefault(branch, branch), branch, files));
+            if (tree is null)
+            {
+                var member = names.GetValueOrDefault(branch, branch);
+                notes.Add(new ParkedConflict(branch, member, files, ParkedNote(member, branch, files)));
+            }
         }
         return notes;
     }

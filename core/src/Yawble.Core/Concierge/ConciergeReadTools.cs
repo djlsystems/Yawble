@@ -44,10 +44,13 @@ public sealed class ConciergeReadTools(
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];
 
     public static readonly IReadOnlyList<string> Names =
-        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
+        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", RestartCheck, "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
          "skills_list", "skills_get", .. ConciergeCodeTools.Names];
 
     public static bool Handles(string name) => Names.Contains(name);
+
+    /// <summary>"Is it safe to restart?": the host runs and agent runs a restart, update or quit would stop.</summary>
+    public const string RestartCheck = "restart_check";
 
     private readonly HostGit? _git = git ?? bus.Repos?.Git;
     private readonly Func<string?, CancellationToken, Task<IReadOnlyList<GitRepoTarget>>> _targets = gitTargets ?? ((team, ct) => TargetsFromAsync(bus, team, ct));
@@ -62,6 +65,7 @@ public sealed class ConciergeReadTools(
             "board_list" => await BoardListAsync(Optional(args, "team"), ct),
             "board_card" => await BoardCardAsync(Required(args, "card"), ct),
             "system_status" => await SystemStatusAsync(ct),
+            RestartCheck => await RestartCheckAsync(ct),
             "team_git" => await TeamGitAsync(Optional(args, "team"), ct),
             "git_tidy_plan" => await TidyPlanAsync(Optional(args, "team"), ct),
             "git_merge_preview" => await MergePreviewAsync(Required(args, "team"), Optional(args, "repo"), ct),
@@ -260,23 +264,65 @@ public sealed class ConciergeReadTools(
 
     // ------------------------------------------------------------------------------------------------ system
 
+    /// <summary>
+    /// restart_check: { safe, hostRuns, agentRuns, says }. Safe only when no host run is running or queued and no agent
+    /// runs (a run or an interactive session): a restart, an update or a quit stops a running one and drops a queued one.
+    /// </summary>
+    internal async Task<string> RestartCheckAsync(CancellationToken ct)
+    {
+        var now = bus.UtcNow;
+        var teams = await bus.TeamsAsync(ct);
+        var hostRuns = await bus.HostRunsNowAsync(null, ct);
+        var host = new JsonArray();
+        foreach (var r in hostRuns)
+        {
+            var started = Tasks.HostTaskRunText.ParseTime(r.StartedAt);
+            host.Add(new JsonObject
+            {
+                ["runId"] = r.RunId, ["team"] = teams.FirstOrDefault(t => t.Id == r.TeamId)?.Name, ["task"] = r.Task, ["state"] = r.State,
+                ["startedAt"] = started?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) ?? r.StartedAt,
+                ["elapsed"] = started is { } s ? Tasks.HostTaskRunText.Elapsed(now - s) : null,
+                ["values"] = Tasks.HostTaskRpc.ValuesNode(r.Values),
+            });
+        }
+        var agents = new JsonArray();
+        foreach (var t in teams)
+            foreach (var c in (await bus.AgentCardsAsync(t.Id, ct)).Where(c => c.State == "running"))
+                agents.Add(new JsonObject { ["team"] = t.Name, ["member"] = c.Member.Name, ["state"] = c.Interactive ? "session" : "running", ["since"] = c.RunStartedAt });
+        var safe = host.Count == 0 && agents.Count == 0;
+        var says = safe
+            ? "Safe: no host run and no agent run is going; restarting now stops nothing."
+            : $"Not safe: restarting now stops {(hostRuns.Count == 0 ? "no host run" : ConciergeTools.HostRunsCount(hostRuns))} and {agents.Count} agent run{(agents.Count == 1 ? "" : "s")}.";
+        return new JsonObject { ["safe"] = safe, ["hostRuns"] = host, ["agentRuns"] = agents, ["says"] = says }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     private async Task<string> SystemStatusAsync(CancellationToken ct)
     {
         var sb = new StringBuilder();
         var slots = await bus.RunSlotsAsync(ct);
-        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.Queued} run(s) queued for a slot.");
+        sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
+        sb.AppendLine(await RunProcessesLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
         var decisionLines = new List<string>();
+        // Programs run on this computer for a team count as its activity: a team with only a host run going is busy.
+        var hostRuns = await bus.HostRunsNowAsync(null, ct);
+        var now = bus.UtcNow;
+        if (hostRuns.Count > 0)
+            sb.AppendLine($"Host runs on this computer: {ConciergeTools.HostRunsCount(hostRuns)} (a restart or quit stops a running one; restart_check says whether it is safe).");
         sb.AppendLine(teams.Count == 0 ? "Teams: none." : "Teams:");
         foreach (var t in teams)
         {
             var cards = await bus.AgentCardsAsync(t.Id, ct);
             var running = cards.Where(c => c.State == "running").Select(c => c.Member.Name).ToList();
-            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength})").ToList();
+            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength}{(c.MemoryWait is { } w ? ", " + w.Text : "")})").ToList();
+            var mine = hostRuns.Where(r => r.TeamId == t.Id).ToList();
             sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
-                          $"running: {(running.Count == 0 ? "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
+                          $"running: {(running.Count == 0 ? mine.Count > 0 ? "no agent (busy: host run)" : "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
+            if (mine.Count > 0) sb.AppendLine($"  host runs: {string.Join("; ", BusEngine.HostRunLines(mine, now))}");
+            foreach (var c in cards.Where(c => c.State == "idle" && c.WaitingOnHostRun is not null))
+                sb.AppendLine($"  {c.Member.Name}: {c.WaitingOnHostRun!.Line(now)}");
             if (bus.Repos is { } repos && await repos.BehindLineAsync(t.Id, t.Name, ct) is { } behind) sb.AppendLine($"  {behind}.");
             foreach (var d in await bus.OpenDecisionsAsync(t.Name, ct))
             {
@@ -303,8 +349,13 @@ public sealed class ConciergeReadTools(
         sb.AppendLine(folderLines.Count == 0 ? "Folder requests (folders agents asked to read or write): none."
             : $"Folder requests waiting for the person ({folderLines.Count}; they are answered in Needs you, in the window or over the Cloud Link, not from here):");
         foreach (var l in folderLines) sb.AppendLine(l);
-        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count} item(s) ({needsYou} decision(s), {asks} approval(s), " +
-                      $"{hostLines.Count} network request(s), {toolLines.Count} tool request(s), {folderLines.Count} folder request(s)).");
+        // A team whose branch sync needs the person (as Needs you counts it): a member conflict its team is still handling is not one.
+        var syncNotes = bus.Repos is { } syncRepos ? await syncRepos.SyncNotesAsync(ct) : [];
+        sb.AppendLine(syncNotes.Count == 0 ? "Branch syncs waiting for the person: none."
+            : $"Branch syncs waiting for the person ({syncNotes.Count}):");
+        foreach (var s in syncNotes) sb.AppendLine($"- {s.Team}: {Clip(s.Note.Replace('\n', ' '), 300)}");
+        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count} item(s) ({needsYou} decision(s), {asks} approval(s), " +
+                      $"{hostLines.Count} network request(s), {toolLines.Count} tool request(s), {folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s)).");
         if (remote)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
@@ -321,6 +372,30 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// system_status's line on what the going runs use now (runs.processes): per run its processes and committed memory,
+    /// "none" when no run is going, and said, not skipped, when it cannot be read.
+    /// </summary>
+    private async Task<string> RunProcessesLineAsync(CancellationToken ct)
+    {
+        JsonObject? r;
+        try { r = await ui("runs.processes", null, ct) as JsonObject; }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Runs' processes and memory: not available from here ({e.Message}); check not run.";
+        }
+        if (r?["runs"] is not JsonArray runs) return "Runs' processes and memory: not available from here (check not run).";
+        if (runs.Count == 0) return "Runs' processes and memory: no run is going.";
+        var parts = runs.OfType<JsonObject>().Select(o =>
+        {
+            var runId = o["runId"] is JsonValue v && v.TryGetValue<long>(out var id) ? $" (run {id.ToString(CultureInfo.InvariantCulture)})" : "";
+            var count = o["processes"]?.GetValue<int>() ?? 0;
+            var mb = o["memoryMb"]?.GetValue<double>() ?? 0;
+            return $"{S(o, "team")}/{S(o, "member")}{runId}: {count} process{(count == 1 ? "" : "es")}, {mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
+        });
+        return $"Runs' processes and memory now: {string.Join("; ", parts)}.";
     }
 
     // ------------------------------------------------------------------------------------------------ integrations
@@ -930,7 +1005,10 @@ public sealed class ConciergeReadTools(
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("board_card", "One board card in full: its description and trail.", ("card", "integer", "The card's number.", true));
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +
+                                           "the host runs (programs run on this computer for a team, running or queued) per team, " +
                                            "open decisions across teams, approvals waiting, and the Cloud Link state.");
+        yield return Tool(RestartCheck, "Is it safe to restart, update or quit the app now? Answers {safe, hostRuns, agentRuns, says}: the host runs (programs run on this computer for a team) " +
+                                        "running or queued and the agent runs going, which a restart would stop. Safe only when both lists are empty. Reads only.");
         yield return Tool("team_git", "Git state per team and writable repository: local and origin branches with last commit, ahead/behind base, merged or not, " +
                                       "open PRs (through gh, when it is signed in on this computer); each member clone's commits not yet in the team repository and its local-only branches; " +
                                       "whether origin's base matches the team's. Uncommitted changes in member clones are NOT checked (that would run git inside an agent's clone); " +

@@ -12,7 +12,8 @@ const ready: UpdateStatus = {
   canInstall: true, auto: true, checkedAt: '2026-12-05T12:00:00Z', error: null, downloaded: 0, size: 0,
 };
 const task = (name: string, extra: Partial<HostTask> = {}): HostTask => ({
-  task: name, team: 'Deploy', teamId: 3, runId: 41, startedAt: '2026-12-05T10:00:00Z', script: null, ...extra,
+  task: name, team: 'Deploy', teamId: 3, runId: 41, startedAt: '2026-12-05T10:00:00Z', script: null,
+  state: 'running', values: null, requestedBy: null, waitsFor: null, ...extra,
 });
 
 function fakeApi(opts: { tasks?: HostTask[] | null; running?: number } = {}) {
@@ -90,6 +91,28 @@ describe('Restart to update while a task runs on this computer', () => {
     await flushPromises();
     expect(f.installs()).toBe(1);
     expect(f.waits()).toBe(0);
+    w.unmount();
+  });
+
+  it('Restart now that main turned into a wait (its own question, Wait until they finish): no spinner, the wait shows', async () => {
+    const f = fakeApi({ tasks: [task('release-mac')] });
+    f.api.installUpdate = async () => { f.setWait({ waiting: true, tasks: ['release-mac'], tasksUnknown: false, error: null }); };
+    const w = await clickRestart(f.api);
+    await w.get('[data-test=update-anyway]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=update-waiting]').text()).toBe('Restarts when release-mac ends');
+    expect(w.text()).not.toContain('Restarting…');
+    w.unmount();
+  });
+
+  it('Restart now that main cancelled (its own question, Cancel): the button is back, not stuck on Restarting…', async () => {
+    const f = fakeApi({ tasks: [task('release-mac')] });
+    const w = await clickRestart(f.api);
+    await w.get('[data-test=update-anyway]').trigger('click');
+    await flushPromises();
+    expect(f.installs()).toBe(1);
+    expect(w.get('[data-test=update-install]').text()).toBe('Restart to update');
+    expect(w.find('[data-test=update-waiting]').exists()).toBe(false);
     w.unmount();
   });
 

@@ -18,7 +18,9 @@ public sealed class TranscriptContext(string team, string member)
 /// THE STEPS IN A TRANSCRIPT: each line of a headless run's output that says the agent did something, as a step.
 /// Claude Code's stream-json is read fully: each tool_use in an assistant event is a step (Read is "read", Edit
 /// "edit", Write "create", Bash and PowerShell "run", Grep and Glob "search", WebFetch "web", the bus's MCP tools
-/// "bus"...), a thinking block is "think" and a text block "say". Codex's exec --json items are read as far as they
+/// "bus"...), a thinking block is "think" and a text block "say". Yawble Agent's stream-json has the same events (system
+/// init, whole assistant messages, user tool results, result), with its own lower-case tools (read, write, edit, shell,
+/// grep, glob, list, todo, web_fetch, web_search) and MCP tools named mcp__&lt;server&gt;__&lt;tool&gt; as Claude's. Codex's exec --json items are read as far as they
 /// go (commands, file changes, MCP calls, web searches). Anything else, an interactive session's PTY stream among
 /// them, is passed over: a line that is not a JSON object is never parsed.
 ///
@@ -172,6 +174,16 @@ public static class TranscriptSteps
             "Task" or "Agent" => new ParsedStep("agent", name, Clip(In("description"))),
             "TodoWrite" => new ParsedStep("plan", name, null),
             "Skill" => new ParsedStep("skill", name, Clip(In("skill") ?? In("name"))),
+            // Yawble Agent: the same events as Claude Code, with its own lower-case tools.
+            "read" => new ParsedStep("read", name, File("path")),
+            "write" => new ParsedStep("create", name, File("path")),
+            "edit" => new ParsedStep("edit", name, File("path")),
+            "shell" => new ParsedStep("run", name, Clip(FirstLine(In("command")))),
+            "grep" or "glob" => new ParsedStep("search", name, Clip(In("pattern"))),
+            "list" => new ParsedStep("search", name, File("path")),
+            "todo" => new ParsedStep("plan", name, null),
+            "web_fetch" => new ParsedStep("web", name, Clip(In("url"))),
+            "web_search" => new ParsedStep("web", name, Clip(In("query"))),
             _ => new ParsedStep("tool", name, null),
         };
     }

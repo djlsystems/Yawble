@@ -16,11 +16,18 @@ import TeamDeliverables from './TeamDeliverables.vue';
 import RunningOutline from './RunningOutline.vue';
 import TileGrip from './TileGrip.vue';
 import { usePhone } from '../phone';
-import { openDeliverablesPage } from '../deliverables/page';
+import { openBacklogPage, openDeliverablesPage } from '../deliverables/page';
+import TeamsTable from './TeamsTable.vue';
+import TeamsToolbar from './TeamsToolbar.vue';
+import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
+import { syncTeamsSort, teamsSort } from '../teamsSort';
+import { orderTeams } from '../teamsOrder';
 
-// The Teams page: one grid of equally sized tiles (every team, then "New team"), resized together by the grip on any
-// of them (teamTileSize.ts). A tile is the header (name, state, counts), a row of icon buttons, then the recent
-// deliverables, which scroll inside the tile. The tile's buttons: settings, pause/resume, archive, delete (two clicks).
+// The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
+// one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
+// counts), a row of icon buttons, then the recent deliverables, which scroll inside the tile. The tile's buttons:
+// backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
+// selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number> }>();
 const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
@@ -83,15 +90,74 @@ const lab = (method: string, id: number, idle: string, busy: string) => (cardDoi
 // gap is no tap target, and one column has nothing to size). Labels and icons as long as the row fits, as on a desktop.
 const phone = usePhone();
 watch(phone, () => void fit());
+
+// Tiles or Details (teamsViewMode.ts): kept on the computer and read again each time the list is shown.
+onMounted(() => { void syncTeamsViewMode(props.api); });
+watch(() => props.api, (api) => void syncTeamsViewMode(api));
+const views: { mode: TeamsViewMode; label: string; tip: string }[] = [
+  { mode: 'tiles', label: 'Tiles', tip: 'Tiles: one tile per team, with its buttons and recent deliverables' },
+  { mode: 'details', label: 'Details', tip: 'Details: one row per team, to compare teams and select several' },
+];
+watch(teamsViewMode, () => void fit());
+// The sort chosen with the table's headers (teamsSort.ts), kept on the computer and read again each time the list is
+// shown; the tiles follow it with the table's comparers (teamsOrder.ts). No sort: the order given.
+onMounted(() => { void syncTeamsSort(props.api); });
+watch(() => props.api, (api) => void syncTeamsSort(api));
+const tiles = computed(() => orderTeams(props.teams, teamsSort.value));
+const archivedTiles = computed(() => orderTeams(props.archived, teamsSort.value));
+// The Details view's selection: the ids ticked in one table, the active teams' or the archived teams'. Ticking in one
+// table clears the other; a team that leaves its list (archived, deleted) leaves the selection.
+const selection = ref<{ archived: boolean; ids: number[] }>({ archived: false, ids: [] });
+const selectedIn = (archived: boolean) => (selection.value.archived === archived ? selection.value.ids : []);
+function select(archived: boolean, ids: number[]) { selection.value = { archived, ids }; }
+watch([() => props.teams, () => props.archived], () => {
+  const shown = new Set((selection.value.archived ? props.archived : props.teams).map((t) => t.id));
+  const ids = selection.value.ids.filter((id) => shown.has(id));
+  if (ids.length !== selection.value.ids.length) selection.value = { ...selection.value, ids };
+});
+// The toolbar (Details only) acts on the selected teams, in the order ticked. Going back to Tiles drops the selection,
+// so Details never comes back with teams ticked that the person can no longer see were ticked.
+watch(teamsViewMode, (mode) => { if (mode !== 'details') clearSelection(); });
+const selectedTeams = computed<TeamSummary[]>(() => {
+  if (teamsViewMode.value !== 'details') return [];
+  const byId = new Map((selection.value.archived ? props.archived : props.teams).map((t) => [t.id, t]));
+  return selection.value.ids.flatMap((id) => byId.get(id) ?? []);
+});
+function clearSelection() { selection.value = { archived: false, ids: [] }; }
 </script>
 
 <template>
   <div ref="wrap" class="teams-list" :class="{ phone }">
-    <h2>Teams</h2>
+    <div class="teams-head">
+      <h2>Teams</h2>
+      <span class="head-actions">
+      <button type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
+        @click="emit('new-team')"><Icon name="plus" :size="16" /><span>New team</span></button>
+      <div class="view-switch" role="group" aria-label="Show the teams as" data-test="teams-view-switch">
+        <button v-for="v in views" :key="v.mode" type="button" class="view-btn" :class="{ on: teamsViewMode === v.mode }" :aria-pressed="teamsViewMode === v.mode"
+          :title="v.tip" :aria-label="v.label" :data-test="`teams-view-${v.mode}`" @click="setTeamsViewMode(v.mode)">
+          <svg v-if="v.mode === 'tiles'" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
+          <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12 M2 8h12 M2 12.5h12" /></svg>
+        </button>
+      </div>
+      </span>
+    </div>
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
+    <template v-if="teamsViewMode === 'details'">
+      <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" />
+      <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
+        @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)"
+        @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
+      <template v-if="archived.length">
+        <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
+        <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
+          @update:selected="select(true, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
+      </template>
+    </template>
+    <template v-else>
     <div class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="team-grid">
-      <div v-for="t in teams" :key="t.id" class="tile-cell">
+      <div v-for="t in tiles" :key="t.id" class="tile-cell">
       <div class="team-card" :class="`is-${teamState(t)}`" :data-state="teamState(t)" data-test="team-card">
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
@@ -101,6 +167,10 @@ watch(phone, () => void fit());
         </button>
         <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
           <template v-if="confirmDelete !== t.id">
+            <button class="tile-btn" data-test="card-backlog" :title="`The Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`"
+              @click.stop="openBacklogPage({ teamId: t.id })"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
+            <button class="tile-btn" data-test="card-deliverables" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`"
+              @click.stop="openDeliverablesPage({ teamId: t.id })"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
             <button class="tile-btn" data-test="card-settings" title="Settings: the team's repositories and path, pause and archive, environment, reset, delete" aria-label="Settings"
               @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /><span class="lbl">Settings</span></button>
             <button v-if="!t.paused" class="tile-btn" data-test="card-pause" :title="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :aria-label="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :disabled="cardBusy" @click.stop="teamAction('teams.pause', t.id)"><BusyLabel :busy="cardDoing('teams.pause', t.id)" :text="iconsOnly ? undefined : 'Pausing…'"><Icon name="pause" :size="16" /><span class="lbl">Pause</span></BusyLabel></button>
@@ -119,18 +189,11 @@ watch(phone, () => void fit());
       </div>
       <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
       </div>
-      <div class="tile-cell">
-      <div class="team-card add-wrap" data-test="team-card-new-tile">
-        <button class="add" data-test="team-card-new" @click="emit('new-team')"><Icon name="plus" />New team</button>
-        <TileGrip v-if="!phone" />
-      </div>
-      <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
-      </div>
     </div>
     <template v-if="archived.length">
       <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
       <div v-if="showArchived" class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="archived-grid">
-        <div v-for="t in archived" :key="t.id" class="tile-cell">
+        <div v-for="t in archivedTiles" :key="t.id" class="tile-cell">
         <div class="team-card archived" data-test="archived-team-card">
           <button class="card-open" @click="emit('open', t.id)">
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>
@@ -153,6 +216,7 @@ watch(phone, () => void fit());
         </div>
       </div>
     </template>
+    </template>
     <p v-if="!teams.length" class="muted" data-test="no-teams">No teams yet. Install and sign in to your agent CLIs in your own terminal (Settings → Agents), then create a team with a Manager.</p>
   </div>
 </template>
@@ -160,6 +224,22 @@ watch(phone, () => void fit());
 <style scoped>
 .teams-list { margin: 12px auto; }
 .teams-list h2 { margin: 0 0 4px; font-size: 22px; }
+.teams-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Tiles | Details: two icon buttons in one outlined group; the pressed one carries the accent. */
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.view-btn { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 0; background: var(--surface); color: var(--muted); cursor: pointer; }
+.view-btn + .view-btn { border-left: 1px solid var(--line); }
+.view-btn:hover { background: var(--hover); color: var(--ink); }
+.view-btn.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.phone .view-btn { width: 44px; height: 44px; }
+/* New team sits in the head, left of the view switch, in Tiles and Details. */
+.head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.head-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; font-size: 12.5px; line-height: 1;
+  white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.head-btn:hover { background: var(--hover); }
+.phone .head-btn { height: 44px; min-width: 44px; }
+.teams-toolbar-row { margin: 10px 0 0; }
 /* One size for every tile: columns are the shared width (or the whole row when narrower), rows the shared height. */
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, min(var(--tile-w), 100%)); grid-auto-rows: var(--tile-h); justify-content: start; gap: 14px; margin: 18px 0; }
 /* Each tile sits in a cell; the width and height handles live in the 14px gaps right of and below the cell, outside the tile. */
@@ -196,8 +276,6 @@ watch(phone, () => void fit());
 .card-title > :not(.card-name) { flex: none; }
 .paused-tag { color: var(--warn); font-weight: 600; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 0; }
-.team-card.add-wrap { border-style: dashed; padding: 0; }
-.add-wrap .add { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: var(--muted); }
 .small { font-size: 12.5px; }
 /* A phone, set by usePhone()'s class: no size grips (in the template), tap-sized buttons; the column and the card height are the @media rules below. */
 .phone .team-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0; }
@@ -210,11 +288,12 @@ watch(phone, () => void fit());
   .team-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 12px; }
   .tile-cell > .team-card { height: auto; }
   .team-card { max-height: 22rem; }
-  .team-card.add-wrap { min-height: 64px; }
   /* One row, never wrapped: a wrapped row never overflows, so fit() would never switch a phone to icons-only. */
   .card-actions { flex-wrap: nowrap; }
   .tile-btn { height: 44px; padding: 0 12px; }
   .icons-only .card-actions.normal .tile-btn { width: 44px; }
   .link { min-height: 44px; }
+  .view-btn { width: 44px; height: 44px; }
+  .head-btn { height: 44px; min-width: 44px; }
 }
 </style>

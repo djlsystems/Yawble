@@ -247,6 +247,26 @@ public static class SignInCatalog
             new Dictionary<string, string>(), "antigravity", "run 'agy' in your own terminal and sign in");
     }
 
+    /// <summary>Yawble Agent's tile when its model source has no usable endpoint and key (the start of its Detail).</summary>
+    public const string YawbleAgentNotConfigured = "Not configured: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
+
+    /// <summary>
+    /// Yawble Agent: no sign-in file of its own is used (a run's home never holds its Yawble Cloud sign-in). Its runs' model calls
+    /// go through the gateway to the model source's upstream, so the tile says whether that is configured: "signed-in" with the
+    /// endpoint's host (never the key) when the own endpoint and key are stored and usable, "not-signed-in" with how to add them
+    /// otherwise. Nothing is granted to the sandbox (no files, no variables).
+    /// </summary>
+    public static CliSignIn YawbleAgent(Credentials.YawbleAgentModel model)
+    {
+        var (configured, host, _) = model.OwnKeyStatus();
+        return configured
+            ? new CliSignIn(SignInStatus.SignedIn, $"Configured with your own key: model calls go to {host} through the app's gateway, which adds "
+                + "your key to each request there: agents never see it. Signing in to Yawble Cloud for agents is not available yet.",
+                [], new Dictionary<string, string>())
+            : new CliSignIn(SignInStatus.NotSignedIn, $"{YawbleAgentNotConfigured}. Signing in to Yawble Cloud for agents is not available yet.",
+                [], new Dictionary<string, string>());
+    }
+
     /// <param name="gatewayHeld">The gateway holds this sign-in (Claude, Grok, Codex, GitHub Copilot): agents never see it.</param>
     /// <param name="renews">Whether the text says the person's own CLI renews the sign-in (left out for GitHub Copilot).</param>
     internal static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool gatewayHeld = false,
