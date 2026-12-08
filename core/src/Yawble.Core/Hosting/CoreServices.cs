@@ -59,6 +59,12 @@ public sealed class CoreServices : IAsyncDisposable
     private Yawble.Core.Credentials.GrokKeeper _grokKeeper = null!;
     private Yawble.Core.Credentials.YawbleAgentModel _yawbleAgent = null!;
     private Yawble.Core.Credentials.FileIssuedKeyLedger _issuedKeys = null!;
+
+    /// <summary>The org actions' undo journal (30 days, on this computer only).</summary>
+    public Yawble.Core.Link.OrgUndoJournal OrgJournal { get; private set; } = null!;
+
+    /// <summary>How an org action's yawble-agent task is launched and undone (its Environment takes more variables).</summary>
+    public Yawble.Core.Link.YawbleAgentSteps OrgAgentSteps { get; private set; } = null!;
     private Yawble.Core.Concierge.ConciergeHostTasks? _conciergeHostTasks;
     private Yawble.Core.Agents.ICliModelSettings _cliModelSettings = null!;
     private Yawble.Core.Agents.Profiles.AgentProfileRpc _agentProfileRpc = null!;
@@ -457,6 +463,10 @@ public sealed class CoreServices : IAsyncDisposable
         // The Cloud Link (optional): a remote viewer's calls go through the window's dispatcher, after RemoteAccess.
         Link = OwnAsync(new Yawble.Core.Link.CloudLink(_dataDir,
             (method, p, ct) => _dispatcherForLink.Value.DispatchAsAsync(Yawble.Core.Provenance.Actor.Current ?? Yawble.Core.Provenance.Actor.Window, method, p, ct), Events, _log));
+        // Org actions: run bundles' steps and their rollback, with the undo journal kept beside org-actions.json.
+        (OrgJournal, OrgAgentSteps) = (new Yawble.Core.Link.OrgUndoJournal(_dataDir, Link.Actions.Store, _log), new Yawble.Core.Link.YawbleAgentSteps(() => Yawble.Core.Agents.YawbleAgentPlatform.Current().TargetPath, () => Link.InstanceId));
+        Link.Actions.SetHandler(Yawble.Core.Link.OrgActionKind.Run, new Yawble.Core.Link.OrgRunHandler(Link.Actions, Link, OrgJournal, OrgAgentSteps));
+        Link.Actions.SetHandler(Yawble.Core.Link.OrgActionKind.Rollback, new Yawble.Core.Link.OrgRollbackHandler(Link.Actions, Link, OrgJournal, OrgAgentSteps));
         // Yawble Agent signs in to Yawble Cloud on the linked site, as this computer (the link's instance id).
         _yawbleAgent.CloudLink = () =>
         {
