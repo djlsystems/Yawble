@@ -85,6 +85,8 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
   mkdirSync(config, { recursive: true });
   const tmp = path.join(home, 'tmp'); // the run's temp root: the secrets folder is made (and must be gone) here
   mkdirSync(tmp);
+  // Where a mac run's short smoke-check folder goes (a real run: /tmp), so no test writes to the host's /tmp.
+  const shortTmp = path.join(home, 'short').split(path.sep).join('/');
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
   const state = { assets: assets.map((name) => ({ name, size: 10 })), uploads: [], calls: [], ghEnvs: [], otherEnvs: [], notaryKeySeen: [] };
@@ -170,11 +172,11 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
   // The processes the lock check sees (pid -> start time): this run is pid 7001; no real process is ever looked at.
   const running = { [OwnPid]: OwnStart, ...procs };
   const owner = { pid: OwnPid, alive: (pid) => Object.hasOwn(running, pid), startOf: (pid) => running[pid] ?? null };
-  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9', ...env }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki], tmp, owner };
+  const opts = { cmd, home, platform: platform === 'linux' ? 'linux' : 'darwin', env: { PATH: '/usr/bin', YAWBLE_BUILD_VERSION: '9.9.9.9', ...env }, log: (l) => lines.push(l), nodeDir: '/opt/node/bin', pinned: [spki], tmp, shortTmp, owner };
   const done = () => rmSync(home, { recursive: true, force: true });
   const key = (name = 'linux-signing.pem') => writeFileSync(path.join(config, name), privateKey.export({ format: 'pem', type: 'pkcs8' }));
   const pem = () => privateKey.export({ format: 'pem', type: 'pkcs8' });
-  return { home, config, tmp, privateKey, spki, state, opts, lines, done, v, key, pem, running };
+  return { home, config, tmp, shortTmp, privateKey, spki, state, opts, lines, done, v, key, pem, running };
 }
 
 test('Linux: builds at the tag in its own clone, signs SHA256SUMS-linux with the pinned key, uploads all three', async () => {
@@ -941,6 +943,33 @@ test('on macOS the smoke checks use a short folder in /tmp, so the core socket o
   assert.ok(Buffer.byteLength(`${mac}/tmp/yawble-XXXXXX/core.sock`) < 80);
   assert.equal(checksScratch('linux', '/tmp', 12), path.join('/tmp', 'yawble-release-checks-12'));
   assert.equal(checksScratch('win32', 'C:\\Temp', 12), path.join('C:\\Temp', 'yawble-release-checks-12'));
+  assert.equal(checksScratch('darwin', '/var/folders/x/T/', 12, '/short'), '/short/yawble-rc-12'); // the short root a test gives
+  assert.equal(checksScratch('linux', '/tmp', 12, '/short'), path.join('/tmp', 'yawble-release-checks-12')); // only macOS uses it
+});
+
+test('the smoke checks\' folder follows the platform being released, whatever OS the host is (darwin, linux, win32)', async () => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    for (const host of ['darwin', 'linux', 'win32']) {
+      Object.defineProperty(process, 'platform', { ...real, value: host });
+      for (const platform of ['linux', 'mac']) {
+        const w = platform === 'mac' ? macWorld() : world();
+        try {
+          w.key(platform === 'linux' ? 'linux-signing.pem' : 'release-signing.pem');
+          assert.equal(await run(['--platform', platform], w.opts), 0, `${host} host, ${platform}: ${w.lines.join('\n')}`);
+          const want = platform === 'linux' ? path.join(w.tmp, `yawble-release-checks-${process.pid}`) : `${w.shortTmp}/yawble-rc-${process.pid}`;
+          for (const env of [w.state.smokeEnv, w.state.asNodeEnv]) {
+            assert.equal(env.YAWBLE_HOME, path.join(want, 'companion'), `${host} host, ${platform}`);
+            assert.equal(env.TMPDIR, path.join(want, 'tmp'), `${host} host, ${platform}`);
+          }
+          assert.equal(w.state.asNodeEnv.YAWBLE_DATA_DIR, path.join(want, 'data'), `${host} host, ${platform}`);
+          assert.ok(!existsSync(want), `${host} host, ${platform}: deleted after the checks`);
+        } finally { w.done(); }
+      }
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', real);
+  }
 });
 
 // ---- the per-platform lock: its owner process decides, through the fake `owner` (no real process is looked at) ----
