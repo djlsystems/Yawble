@@ -452,15 +452,9 @@ public sealed partial class IntegrationService : IAsyncDisposable
                 return $"refused: {server.Name}'s {tool} is not allowed for your team. Do not try to work around it.";
             case Decisions.Ask:
                 if (reason is null) throw new ArgumentException($"this call asks the person first: give a reason ({ReasonProperty}, one line)");
-                var id = Scalar(
-                    """
-                    INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, action)
-                    VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $action) RETURNING id;
-                    """,
-                    ("$at", Now()), ("$i", integration), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", JsonSerializer.Serialize(callArgs)),
-                    ("$r", Clip(reason, 500)), ("$w", run.Correlation), ("$c", run.Causation), ("$action", tool));
+                var (id, joined) = AskOrJoin(run, integration, callArgs, Clip(reason, 500), tool);
                 Insert(integration, run.Member.Team, run.Member.Qualified, run.Correlation, callArgs, "asked", rule?.Pattern, null, Provenance.Actor.Current);
-                return $"asked: {server.Name}'s {tool} waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
+                return $"asked: {server.Name}'s {tool} waits for the person's approval (request {id}){JoinedText(joined)}. You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
             default:
                 var text = await RunMcpAsync(server, tool, clean, ct);
                 Insert(integration, run.Member.Team, run.Member.Qualified, run.Correlation, callArgs, Decisions.Allow, rule?.Pattern, null, Provenance.Actor.Current);
