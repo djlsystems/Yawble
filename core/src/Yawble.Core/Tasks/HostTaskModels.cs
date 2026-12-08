@@ -49,6 +49,19 @@ public sealed record HostTaskDef(
     /// </summary>
     public IReadOnlyList<TaskParam> Params { get; init; } = [];
 
+    /// <summary>
+    /// Up to how many runs of this task start together (JSON runsAtOnce), 1 to <see cref="HostTaskRules.MaxRunsAtOnce"/>; 1 by
+    /// default: one at a time. Not pinned: it changes how many run together, not what runs.
+    /// </summary>
+    public int RunsAtOnce { get; init; } = 1;
+
+    /// <summary>The same entry apart from <see cref="RunsAtOnce"/>: a save that changes only that keeps the standing approval.</summary>
+    public bool SameApartFromRunsAtOnce(HostTaskDef o) =>
+        Name == o.Name && Repo == o.Repo && Program == o.Program && Args.SequenceEqual(o.Args) && Workdir == o.Workdir && TimeoutSeconds == o.TimeoutSeconds
+        && EnvNames.SequenceEqual(o.EnvNames) && Watch.SequenceEqual(o.Watch) && PinMode == o.PinMode && CommandLineOnly == o.CommandLineOnly
+        && EnvFromConnections.SequenceEqual(o.EnvFromConnections) && Description == o.Description && CheckAfter == o.CheckAfter && Folder == o.Folder
+        && System.Text.Json.Nodes.JsonNode.DeepEquals(TaskParams.Json(Params), TaskParams.Json(o.Params));
+
     public static HostTaskDef Make(string name, string program, IEnumerable<string>? args = null, string repo = "main", string workdir = ".",
         int timeoutSeconds = 600, IEnumerable<string>? envNames = null, IEnumerable<string>? watch = null, string pinMode = PinModes.Files,
         bool commandLineOnly = false, IEnumerable<EnvBinding>? envFromConnections = null, string? description = null, string? checkAfter = null,
@@ -170,6 +183,26 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
 
     /// <summary>The run's parameter values as passed to the program, as JSON {name: value} (a commit is its full sha). Null: the task has no parameters.</summary>
     public string? ParamValues { get; init; }
+
+    /// <summary>
+    /// A request that waits on another run instead of running itself: that run, and why (<see cref="CoverRelations"/>). Null for
+    /// any other run, and once the request runs on its own.
+    /// </summary>
+    public long? CoveredByRunId { get; init; }
+    public string? CoveredRelation { get; init; }
+
+    /// <summary>For an 'ancestor' cover: this request's commit value and the covering run's (full shas). For 'same': the commit both share, or null.</summary>
+    public string? CoveredCommit { get; init; }
+    public string? CoveringCommit { get; init; }
+
+    /// <summary>A request that was covered and runs on its own after all: "run 12 failed, so 1a2b3c4 runs on its own as run 10". Null otherwise.</summary>
+    public string? CoverNote { get; init; }
+}
+
+/// <summary>Why a request waits on another run: <see cref="Same"/> task and values, or its commit is an <see cref="Ancestor"/> of that run's.</summary>
+public static class CoverRelations
+{
+    public const string Same = "same", Ancestor = "ancestor";
 }
 
 /// <summary>A host task run running or queued now (app.overview's hostTasks).</summary>
@@ -193,6 +226,15 @@ public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string
     /// <summary>A queued run: the run ahead of it. Null for a running run.</summary>
     public long? WaitsFor { get; init; }
 
+    /// <summary>A request waiting on another run instead of running itself: that run and why (<see cref="CoverRelations"/>), as on <see cref="TaskRunRow"/>. Null otherwise.</summary>
+    public long? CoveredByRunId { get; init; }
+    public string? CoveredRelation { get; init; }
+    public string? CoveredCommit { get; init; }
+    public string? CoveringCommit { get; init; }
+
+    /// <summary>A request that was covered and runs on its own after all: why. Null otherwise.</summary>
+    public string? CoverNote { get; init; }
+
     /// <summary>The member name when <see cref="RequestedBy"/> is a member of the run's team ("Team/Member"); null otherwise.</summary>
     public string? Member =>
         RequestedBy is { } r && Team is { } team && r.Length > team.Length + 1 && r.StartsWith(team + "/", StringComparison.OrdinalIgnoreCase) ? r[(team.Length + 1)..] : null;
@@ -208,6 +250,7 @@ public static class HostTaskRunText
     public static string Outcome(TaskRunRow r) => r.State switch
     {
         "running" => "running",
+        "queued" when r.CoveredByRunId is { } by => $"queued: {HostTaskService.CoverText(by, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}",
         "queued" => r.WaitsForRunId is { } ahead ? $"queued: {HostTaskService.WaitsText(ahead, r.WaitsForTaskName ?? "another task")}" : "queued",
         "not-run" => $"did not run ({r.NotRunReason ?? "it left the queue"})",
         "refused" => r.NotRunReason is { } why ? $"refused (nothing ran): {why}" : "refused (nothing ran)",
@@ -309,6 +352,12 @@ public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskI
     /// <see cref="Text"/> already is these words.
     /// </summary>
     public string? Message { get; init; }
+
+    /// <summary>
+    /// For <see cref="RequestKind.Queued"/>: set when the request joined or was folded into another run instead of running itself
+    /// ("joined run N (same task and values)", "covered by run N (a is an ancestor of b)"). Null otherwise.
+    /// </summary>
+    public string? Covered { get; init; }
 }
 
 /// <summary>The message that wakes the requesting agent once a task run, or an ask about it, is over.</summary>
@@ -398,7 +447,11 @@ public static partial class HostTaskRules
         if (Shells.Contains(program) && d.Args.Any(IsInlineCommandFlag))
             throw new ArgumentException("a shell with an inline command is not allowed (it could not be pinned): put the commands in a script in the repository and run it with -File or by path");
         ValidateParams(d);
+        if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
     }
+
+    /// <summary>The most runs of one task that start together.</summary>
+    public const int MaxRunsAtOnce = 8;
 
     public const int MaxParamNameLength = 20, MaxChoices = 20, MaxChoiceLength = 200;
 

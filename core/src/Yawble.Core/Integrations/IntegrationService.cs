@@ -14,8 +14,17 @@ namespace Yawble.Core.Integrations;
 public sealed record IntegrationRow(long Id, string Kind, string Name, string? Path, string? Version, string? Manifest, string? Status, bool EnabledAll);
 
 /// <summary>A call waiting for the person, or decided.</summary>
+/// <param name="JoinedBy">The members whose identical calls joined this ask while it waited, oldest first (none: only <paramref name="Member"/> asked).</param>
 public sealed record AskRow(long Id, string At, string Integration, long TeamId, string Member, IReadOnlyList<string> Args, string Reason,
-    long Deliverable, long CausationSeq, string State, string? DecidedBy, string? Note, string? Repo = null, string? Action = null);
+    long Deliverable, long CausationSeq, string State, string? DecidedBy, string? Note, string? Repo = null, string? Action = null,
+    IReadOnlyList<string>? JoinedBy = null)
+{
+    /// <summary>How many calls this one ask stands for: the first asker and every call that joined it.</summary>
+    public int AskedCount => 1 + (JoinedBy?.Count ?? 0);
+}
+
+/// <summary>A call that joined an ask already waiting: who asked, in which deliverable, and the message their run started from (woken with the answer).</summary>
+public sealed record AskJoin(string Member, long Deliverable, long CausationSeq);
 
 /// <summary>What an agent's tool call returned: the text it reads and, for a website screenshot, a PNG.</summary>
 public sealed record ToolReply(string Text, byte[]? Png);
@@ -584,16 +593,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 return $"refused: `{line}` is not allowed{(rule?.Layer == "floor" ? " (it would reveal or change the person's sign-in)" : rule is null ? "" : $" (rule \"{rule.Pattern}\")")}. Do not try to work around it; say so in your report if you needed it.";
             case Decisions.Ask:
                 if (reason is null) throw new ArgumentException("this call asks the person first: give a reason (one line) for it");
-                var id = Scalar(
-                    """
-                    INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, repo, action)
-                    VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $repo, $action) RETURNING id;
-                    """,
-                    ("$at", Now()), ("$i", row.Name), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", JsonSerializer.Serialize(list)),
-                    ("$r", Clip(reason, 500)), ("$w", run.Correlation), ("$c", run.Causation), ("$repo", (object?)repo ?? DBNull.Value),
-                    ("$action", action ?? Discover.FoundPathOf(row.Name, list)));
+                var (id, joined) = AskOrJoin(run, row.Name, list, Clip(reason, 500), action ?? Discover.FoundPathOf(row.Name, list), repo);
                 Log(row.Name, run, list, "asked", rule, null);
-                return $"asked: `{line}` waits for the person's approval (request {id}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
+                return $"asked: `{line}` waits for the person's approval (request {id}){JoinedText(joined)}. You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
             default:
                 var output = await RunAsync(row, list, run.Member.TeamId, ct, repo);
                 Log(row.Name, run, list, Decisions.Allow, rule, output, commit);
@@ -602,6 +604,65 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     // ------------------------------------------------------------------ the person's approvals
+
+    /// <summary>Makes the find-a-waiting-ask-or-insert one step in this process, so two identical calls at once raise one ask.</summary>
+    private readonly Lock _askJoinGate = new();
+
+    /// <summary>
+    /// An agent's call that asks the person: joins the ask of its team already waiting for the same call (same integration, same args
+    /// exactly, same action and repository), else raises a new one. One answer then settles every call that joined, and each member is
+    /// woken (<see cref="Tell"/>). An ask that is no longer waiting (answered, withdrawn) is never joined, nor another team's, nor a
+    /// script's (its waiting call is its own) or a host task's. Returns the ask's id and whether the call joined one.
+    /// </summary>
+    private (long Id, bool Joined) AskOrJoin(RunContext run, string integration, IReadOnlyList<string> args, string reason, string? action, string? repo = null)
+    {
+        var argsJson = JsonSerializer.Serialize(args);
+        lock (_askJoinGate)
+        {
+            var waiting = new List<(long Id, string Member)>();
+            using (var c = Open())
+            using (var cmd = c.Command(
+                "SELECT id, member FROM integration_asks WHERE state = 'pending' AND team_id = $t AND integration = $i AND args = $a " +
+                "AND action IS $action AND repo IS $repo AND task_id IS NULL ORDER BY id;",
+                ("$t", run.Member.TeamId), ("$i", integration), ("$a", argsJson), ("$action", (object?)action ?? DBNull.Value), ("$repo", (object?)repo ?? DBNull.Value)))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read()) waiting.Add((r.GetInt64(0), r.GetString(1)));
+            foreach (var (id, member) in waiting)
+            {
+                if (IsScriptAsk(new AskRow(id, "", integration, run.Member.TeamId, member, args, "", 0, 0, "pending", null, null))) continue;
+                // written only while the ask still waits: an answer in between leaves nothing to join, and the call asks anew
+                if (Exec("""
+                         INSERT INTO integration_ask_joins (ask_id, at, member, deliverable, causation_seq, reason)
+                         SELECT $id, $at, $m, $w, $c, $r WHERE EXISTS (SELECT 1 FROM integration_asks WHERE id = $id AND state = 'pending');
+                         """,
+                        ("$id", id), ("$at", Now()), ("$m", run.Member.Qualified), ("$w", run.Correlation), ("$c", run.Causation), ("$r", reason)) == 1)
+                    return (id, true);
+            }
+            var newId = Scalar(
+                """
+                INSERT INTO integration_asks (at, integration, team_id, member, args, reason, deliverable, causation_seq, repo, action)
+                VALUES ($at, $i, $t, $m, $a, $r, $w, $c, $repo, $action) RETURNING id;
+                """,
+                ("$at", Now()), ("$i", integration), ("$t", run.Member.TeamId), ("$m", run.Member.Qualified), ("$a", argsJson),
+                ("$r", reason), ("$w", run.Correlation), ("$c", run.Causation), ("$repo", (object?)repo ?? DBNull.Value),
+                ("$action", (object?)action ?? DBNull.Value));
+            return (newId, false);
+        }
+    }
+
+    /// <summary>What a call that joined a waiting ask is told after "(request n)".</summary>
+    private static string JoinedText(bool joined) => joined ? ", the same request another run already made: one answer covers every run that asked" : "";
+
+    /// <summary>The calls that joined an ask (see <see cref="AskOrJoin"/>), oldest first.</summary>
+    private IReadOnlyList<AskJoin> JoinsOf(long askId)
+    {
+        using var c = Open();
+        using var cmd = c.Command("SELECT member, deliverable, causation_seq FROM integration_ask_joins WHERE ask_id = $id ORDER BY id;", ("$id", askId));
+        using var r = cmd.ExecuteReader();
+        var list = new List<AskJoin>();
+        while (r.Read()) list.Add(new AskJoin(r.GetString(0), r.GetInt64(1), r.GetInt64(2)));
+        return list;
+    }
 
     public int PendingCount(long? teamId = null) =>
         (int)Scalar($"SELECT count(*) FROM integration_asks WHERE state = 'pending'{(teamId is null ? "" : " AND team_id = $t")};", ("$t", teamId));
@@ -829,19 +890,29 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         return new JsonObject { ["ok"] = true, ["remembered"] = remembered };
     }
 
+    /// <summary>
+    /// Wakes the member who asked with the answer, and every member whose call joined the ask (<see cref="AskOrJoin"/>), each in the
+    /// deliverable it asked from; a member who asked twice from the same message is told once.
+    /// </summary>
     private async Task Tell(AskRow ask, string text, CancellationToken ct)
     {
         if (IsScriptAsk(ask)) return; // a tell to a script's member would start the script: its own call has the answer
-        var slash = ask.Member.IndexOf('/');
-        try { await bus.PersonTellAsync(ask.Member[..slash], ask.Member[(slash + 1)..], text, ask.CausationSeq, ct); }
-        catch (BusRefusal) { /* the member or team is gone or archived: the decision is still recorded */ }
+        var told = new HashSet<(string, long)>();
+        foreach (var (member, causation) in JoinsOf(ask.Id).Select(j => (j.Member, j.CausationSeq)).Prepend((ask.Member, ask.CausationSeq)))
+        {
+            if (!told.Add((member.ToLowerInvariant(), causation))) continue;
+            var slash = member.IndexOf('/');
+            try { await bus.PersonTellAsync(member[..slash], member[(slash + 1)..], text, causation, ct); }
+            catch (BusRefusal) { /* the member or team is gone or archived: the decision is still recorded */ }
+        }
     }
 
     public IReadOnlyList<AskRow> Asks(long? teamId, bool pendingOnly)
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, at, integration, team_id, member, args, reason, deliverable, causation_seq, state, decided_by, note, repo, action FROM integration_asks " +
+        cmd.CommandText = "SELECT id, at, integration, team_id, member, args, reason, deliverable, causation_seq, state, decided_by, note, repo, action, " +
+            "(SELECT json_group_array(member) FROM (SELECT j.member FROM integration_ask_joins j WHERE j.ask_id = integration_asks.id ORDER BY j.id)) FROM integration_asks " +
             $"WHERE 1 = 1 {(pendingOnly ? "AND state = 'pending'" : "")} {(teamId is null ? "" : "AND team_id = $t")} ORDER BY id;";
         if (teamId is not null) cmd.Parameters.AddWithValue("$t", teamId);
         using var r = cmd.ExecuteReader();
@@ -849,7 +920,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         while (r.Read())
             list.Add(new AskRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4),
                 JsonSerializer.Deserialize<List<string>>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetString(9),
-                r.StringOrNull(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13)));
+                r.StringOrNull(10), r.StringOrNull(11), r.StringOrNull(12), r.StringOrNull(13),
+                r.StringOrNull(14) is { } joined ? JsonSerializer.Deserialize<List<string>>(joined) ?? [] : []));
         return list;
     }
 
@@ -861,6 +933,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             : a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) ? $"{a.Integration[EmailIntegrationPrefix.Length..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
             : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
         ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a), ["commitShape"] = CommitShapeOf(a),
+        // identical calls that joined this ask while it waited: one answer covers them all
+        ["askedCount"] = a.AskedCount, ["askedBy"] = new JsonArray((a.JoinedBy ?? []).Prepend(a.Member).Select(m => (JsonNode?)m).ToArray()),
     }).ToArray());
 
     /// <summary>The row the card says it remembers as: a CLI ask's stored action only while it still holds (an older ask's group or short guess is the exact line).</summary>
@@ -872,7 +946,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         catch (ArgumentException) { return null; }
     }
 
-    /// <summary>Whether the approval card may offer "always allow": the ask has a row to remember it under and the row is not a sign-in.</summary>
+    /// <summary>
+    /// Whether the approval card may offer "always allow": the ask has a row to remember it under and the row is not a sign-in;
+    /// or it is a passthrough line that can only read the team's own repository, remembered as that exact line.
+    /// </summary>
     private bool CanAlways(AskRow a)
     {
         // a mailbox send is approved once: whether sends ask is the send policy's mode
@@ -881,7 +958,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         {
             return a.Integration.StartsWith("mcp:", StringComparison.Ordinal) ? Discover.CanAlwaysMcp(a.Integration[4..], a.Action ?? a.Args[0])
                 : a.Integration.StartsWith("api:", StringComparison.Ordinal) ? CanAlwaysApi(a.Integration[4..], a.Action ?? a.Args[0])
-                : Discover.CanAlways(a.Integration, a.Args, a.Action);
+                : Discover.CanAlways(a.Integration, a.Args, a.Action) || CanAlwaysReadOnlyLine(a);
         }
         catch (ArgumentException) { return false; }
     }

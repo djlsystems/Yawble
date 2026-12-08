@@ -295,3 +295,88 @@ describe('in App.vue: after the bell, before the gear, and a row opens App\'s Ho
     });
   }
 });
+
+// A request folded into another run (coveredBy): listed after the queue, said "covered by run N" with the commit
+// relation, never as queued or waiting; "Covered by run N" opens run N, the row itself the request. coveredBy null (or
+// absent) leaves a row as it was.
+describe('a covered request in the host-runs list', () => {
+  const Older = '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const Newer = '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const Fold64 = run({ runId: 64, task: 'test-ref', state: 'queued', startedAt: ago(1), values: { commit: Older },
+    coveredBy: { runId: 59, relation: 'ancestor', commit: Older, coveringCommit: Newer } });
+  const Join65 = run({ runId: 65, task: 'test-ref', state: 'queued', startedAt: ago(1), values: { commit: Newer },
+    coveredBy: { runId: 59, relation: 'same', commit: null, coveringCommit: null } });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Now); screen(); hostRunsNow.value = []; closeHostRun(); });
+  afterEach(() => {
+    while (wrappers.length) wrappers.pop()!.unmount();
+    document.body.innerHTML = '';
+    hostRunsNow.value = [];
+    closeHostRun();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  async function openList() {
+    show();
+    await flushPromises();
+    q('[data-test="host-runs-button"]')!.click();
+    await flushPromises();
+  }
+
+  it('lists covered requests after the queued ones, with "covered by run N" and the relation (ancestor and same)', async () => {
+    hostRunsNow.value = [Ops59, Fold64, Ops60, Join65];
+    await openList();
+    expect(rows().map((r) => r.dataset.run)).toEqual(['59', '60', '64', '65']);
+    expect(rows().map((r) => r.dataset.state)).toEqual(['running', 'queued', 'covered', 'covered']);
+    const when = (i: number) => rows()[i].querySelector('[data-test="host-runs-when"]')!.textContent;
+    expect(when(2)).toBe('covered by run 59');
+    expect(when(3)).toBe('covered by run 59');
+    expect(when(2)).not.toMatch(/queued|waits/);
+    const covers = [...document.body.querySelectorAll<HTMLElement>('[data-test="host-runs-cover"]')];
+    expect(covers.map((c) => c.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+      'Covered by run 59: 1111111 is an ancestor of 2222222',
+      'Covered by run 59: same task and values',
+    ]);
+    expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 going, 1 queued, 2 covered');
+  });
+
+  it('"Covered by run 59" opens run 59 and closes the list; the row opens the request itself', async () => {
+    hostRunsNow.value = [Ops59, Fold64];
+    await openList();
+    q('[data-test="host-runs-cover"]')!.click();
+    await flushPromises();
+    expect(openRunId.value).toBe(59);
+    expect(q('[data-test="host-runs-list"]')).toBeNull();
+    closeHostRun();
+    q('[data-test="host-runs-button"]')!.click();
+    await flushPromises();
+    rows()[1].click();
+    expect(openRunId.value).toBe(64);
+  });
+
+  it('arrows reach the cover link too', async () => {
+    hostRunsNow.value = [Ops59, Fold64];
+    await openList();
+    expect(document.activeElement).toBe(rows()[0]);
+    q('[data-test="host-runs-list"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement?.getAttribute('data-test')).toBe('host-runs-cover');
+  });
+
+  it('only covered requests: the badge counts them, quietly, and the mark is still', async () => {
+    hostRunsNow.value = [Fold64];
+    show();
+    await flushPromises();
+    expect(q('[data-test="host-runs-count"]')!.textContent).toBe('1');
+    expect(q('[data-test="host-runs-count"]')!.classList.contains('quiet')).toBe(true);
+    expect(q('[data-test="host-runs-mark"]')!.dataset.motion).toBe('still');
+    expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 covered');
+  });
+
+  it('coveredBy null: a queued row is as before, with no cover link', async () => {
+    hostRunsNow.value = [Ops59, { ...Ops60, coveredBy: null }];
+    await openList();
+    expect(rows()[1].dataset.state).toBe('queued');
+    expect(rows()[1].querySelector('[data-test="host-runs-when"]')!.textContent).toBe('queued · waits for run 59');
+    expect(q('[data-test="host-runs-cover"]')).toBeNull();
+    expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 going, 1 queued');
+  });
+});
