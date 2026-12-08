@@ -112,6 +112,8 @@ public sealed class CloudLink : IAsyncDisposable
             Changed = devices => _events.Publish(DeviceKeys.ChangedEvent, devices),
             Audit = AuditText,
         };
+        Actions = new ActionDeliveryClient(new OrgActionsStore(dataDir, TimeProvider.System, log), () => InstanceId, log);
+        Actions.Changed = () => _events.Publish(ActionDeliveryClient.ChangedEvent, Actions.ToJson());
         // Before the rename to Cloud Link these files were management-link.json and management-link-audit.log.
         MoveOld(Path.Combine(dataDir, "management-link.json"), _settingsFile);
         MoveOld(Path.Combine(dataDir, "management-link-audit.log"), _auditFile);
@@ -129,6 +131,58 @@ public sealed class CloudLink : IAsyncDisposable
 
     /// <summary>The browsers' device keys approved in the window, the requests waiting, and the signing mode (signed calls).</summary>
     public DeviceKeys Devices { get; }
+
+    /// <summary>The org actions: the org's key this computer trusts, the signed bundles, "Actions from my organization".</summary>
+    public ActionDeliveryClient Actions { get; }
+
+    /// <summary>This computer's instance id on the site; null when not attached.</summary>
+    public string? InstanceId
+    {
+        get { lock (_lock) return _settings?.InstanceId; }
+    }
+
+    /// <summary>Sends this computer's hello again on the open connection (after a re-pin, so the site learns the new
+    /// actionKid and sends again what waits); null while not connected.</summary>
+    private Func<Task>? _helloAgain;
+
+    /// <summary>The detach: the device keys and the org actions' trust, journal and results are forgotten.</summary>
+    private void ForgetKeys()
+    {
+        Devices.Forget();
+        Actions.Store.Forget();
+        Actions.Changed?.Invoke();
+    }
+
+    /// <summary>link.trustActionKey {kid}: the window's Trust the new key on a re-pin; the hello goes again with it.</summary>
+    public JsonObject TrustActionKey(JsonObject? p)
+    {
+        Actions.Trust.Trust((p?["kid"] as JsonValue)?.TryGetValue<string>(out var kid) == true ? kid : null);
+        if (Volatile.Read(ref _helloAgain) is { } again) _ = Task.Run(again);
+        return Actions.ToJson();
+    }
+
+    /// <summary>link.dismissActionKey: OK on the first-pin notice, Not now on a re-pin.</summary>
+    public JsonObject DismissActionKey()
+    {
+        Actions.Trust.Dismiss();
+        return Actions.ToJson();
+    }
+
+    /// <summary>link.setOrgActions {value}: "Actions from my organization" (runAndTell | askFirst | never); refused while locked.</summary>
+    public JsonObject SetOrgActions(JsonObject? p)
+    {
+        Actions.Store.SetValue((p?["value"] as JsonValue)?.TryGetValue<string>(out var value) == true ? value : "");
+        Actions.Changed?.Invoke();
+        return Actions.ToJson();
+    }
+
+    /// <summary>link.answerOrgAction {bundleId, run}: the answer to an Ask me first.</summary>
+    public async Task<JsonObject> AnswerOrgActionAsync(JsonObject? p)
+    {
+        var run = p?["run"] is JsonValue r && r.TryGetValue<bool>(out var yes) ? yes : throw new RpcException("bad_params", "run is true or false");
+        await Actions.AnswerAsync((p?["bundleId"] as JsonValue)?.TryGetValue<string>(out var id) == true ? id : null, run).ConfigureAwait(false);
+        return Actions.ToJson();
+    }
 
     /// <summary>
     /// The session the cloud site's own calls use (its org dashboard: the site's LinkHub.HubSession). With read access
@@ -333,7 +387,7 @@ public sealed class CloudLink : IAsyncDisposable
             _error = null;
             TryDelete(_settingsFile);
         }
-        Devices.Forget();
+        ForgetKeys();
         PublishState();
     }
 
@@ -536,7 +590,7 @@ public sealed class CloudLink : IAsyncDisposable
                     _settings = null;
                     TryDelete(_settingsFile);
                 }
-                Devices.Forget();
+                ForgetKeys();
                 SetState("off", "the cloud site no longer knows this computer (it was detached there)");
                 return;
             }
@@ -614,12 +668,21 @@ public sealed class CloudLink : IAsyncDisposable
         }, ViewsTerminal);
         try
         {
-            await Send(Hello()).ConfigureAwait(false);
+            // The hello names the org key this computer pinned and the computer policy it applied; then the results
+            // the site has not acknowledged go again.
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion()));
+            await SayHello().ConfigureAwait(false);
+            Volatile.Write(ref _helloAgain, SayHello);
+            await Actions.ConnectedAsync(Send).ConfigureAwait(false);
             while (!ct.IsCancellationRequested && await ReceiveAsync(ws, ct).ConfigureAwait(false) is { } text)
             {
                 if (JsonNode.Parse(text) is not JsonObject message) continue;
                 switch (message["type"]?.GetValue<string>())
                 {
+                    // Org actions, in the order they came: a key before the bundles it signs.
+                    case "action.key" or "action" or "action.cancel" or "action.result.ack":
+                        await Actions.HandleAsync(message).ConfigureAwait(false);
+                        break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
                         break;
@@ -642,7 +705,7 @@ public sealed class CloudLink : IAsyncDisposable
                             _settings = null;
                             TryDelete(_settingsFile);
                         }
-                        Devices.Forget();
+                        ForgetKeys();
                         SetState("off", "this computer was detached on the cloud site");
                         _work?.Cancel();
                         return;
@@ -675,6 +738,8 @@ public sealed class CloudLink : IAsyncDisposable
         }
         finally
         {
+            Volatile.Write(ref _helloAgain, null);
+            Actions.Disconnected();
             // The link is gone: nobody is viewing any more, so every cloud watch (org.summary.watch, logs.tail) ends.
             ViewersNow([]);
         }
@@ -699,16 +764,24 @@ public sealed class CloudLink : IAsyncDisposable
     /// This computer's hello on the link: who it is, and what it understands. "caps": "access" says it enforces each
     /// call's "access" (a read-only viewer's change calls are refused here), so the site lets a Visitor open it;
     /// "summary" that it answers org.summary and pushes org.summaryChanged while watched; "logsTail" that it answers
-    /// logs.tail with logs.tailEntry pushes. The site shows a computer without them as "update Yawble to appear here".
+    /// logs.tail with logs.tailEntry pushes; "actions" that it takes signed org actions (action.key, action, action.cancel,
+    /// action.result.ack). The site shows a computer without them as "update Yawble to appear here". With "actions" go
+    /// actionKid (the org key it pinned, null before the first) and policy ({ version } of the computer policy applied,
+    /// null when none).
     /// </summary>
-    internal static JsonObject Hello() => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = new JsonArray(AccessCap, SummaryCap, LogsTailCap),
+        ["caps"] = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap),
+        ["actionKid"] = actionKid,
+        ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
+
+    /// <summary>The capability: signed org actions (the org key, bundles, acks, results and cancels).</summary>
+    public const string ActionsCap = "actions";
 
     /// <summary>The capability the hello announces: this computer reads and enforces call["access"].</summary>
     public const string AccessCap = "access";
@@ -950,8 +1023,8 @@ public sealed class CloudLink : IAsyncDisposable
     /// </summary>
     internal static bool Forwards(string? eventName, bool agentTerminals = false) =>
         eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && (agentTerminals || eventName != Agents.AgentTestSessions.ChangedEvent)
-        // The enrolled devices and the requests waiting are the window's alone.
-        && eventName != DeviceKeys.ChangedEvent;
+        // The enrolled devices and the requests waiting are the window's alone, and so are the org actions.
+        && eventName != DeviceKeys.ChangedEvent && eventName != ActionDeliveryClient.ChangedEvent;
 
     /// <summary>
     /// Whether this push goes up: <see cref="Forwards(string?, bool)"/>, and an agent's Terminal / Test session's output or
@@ -999,5 +1072,6 @@ public sealed class CloudLink : IAsyncDisposable
     {
         lock (_lock) _work?.Cancel();
         try { await _running.ConfigureAwait(false); } catch (Exception) { }
+        Actions.Dispose();
     }
 }
