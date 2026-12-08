@@ -238,8 +238,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     };
 
     /// <summary>{runId, relation: "same" | "ancestor", commit, coveringCommit}, or null for a run no other run covers.</summary>
-    public static JsonObject? CoveredByJson(TaskRunRow r) => r.CoveredByRunId is { } by
-        ? new JsonObject { ["runId"] = by, ["relation"] = r.CoveredRelation, ["commit"] = r.CoveredCommit, ["coveringCommit"] = r.CoveringCommit }
+    public static JsonObject? CoveredByJson(TaskRunRow r) => CoveredByJson(r.CoveredByRunId, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit);
+
+    /// <summary>The same for a running or queued run (app.overview's hostTasks).</summary>
+    public static JsonObject? CoveredByJson(RunningTaskRun r) => CoveredByJson(r.CoveredByRunId, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit);
+
+    private static JsonObject? CoveredByJson(long? coveredBy, string? relation, string? commit, string? coveringCommit) => coveredBy is { } by
+        ? new JsonObject { ["runId"] = by, ["relation"] = relation, ["commit"] = commit, ["coveringCommit"] = coveringCommit }
         : null;
 
     private static string? Short(string? hash) => hash is { Length: > 12 } ? hash[..12] : hash;

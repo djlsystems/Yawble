@@ -28,7 +28,7 @@ interface BindingRow { name: string; connectionId: number | null; field: string;
 /** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
 interface Form {
   name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string;
-  /** How many of its runs may start together: 1 or more (the number box may hold anything while typed). */
+  /** How many of its runs may start together: 1 to 8 (the number box may hold anything while typed). */
   runsAtOnce: number | string;
 }
 const NO_REPO = '';
@@ -71,10 +71,13 @@ function runsARepositoryScript(program: string, args: string): boolean {
   return first !== undefined && isRelativePath(first);
 }
 
-/** A runs at once value: a whole number of 1 or more, else undefined. */
+/** The most runs of one task the core lets start together. */
+const MAX_RUNS_AT_ONCE = 8;
+
+/** A runs at once value: a whole number from 1 to MAX_RUNS_AT_ONCE, else undefined. */
 function runsAtOnceOf(v: unknown): number | undefined {
   const n = typeof v === 'string' && v.trim() ? Number(v) : v;
-  return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : undefined;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_RUNS_AT_ONCE ? n : undefined;
 }
 
 /** The core sends a binding's connectionId as a string ("7"); Connections have numeric ids. Normalised once, on load. */
@@ -136,7 +139,7 @@ function defOf(f: Form): HostTaskDef {
 }
 
 /** What is wrong with Runs at once, or null. */
-const runsAtOnceProblem = computed(() => (runsAtOnceOf(form.value.runsAtOnce) === undefined ? 'Runs at once is a whole number, 1 or more.' : null));
+const runsAtOnceProblem = computed(() => (runsAtOnceOf(form.value.runsAtOnce) === undefined ? `Runs at once is a whole number from 1 to ${MAX_RUNS_AT_ONCE}.` : null));
 
 /** The computer's own pickers: absent in a remote view (a browser cannot browse the computer), where the path is typed. */
 const canPickFile = typeof props.api.pickFile === 'function' && !props.api.remote;
@@ -256,7 +259,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <div class="field block">
       <span class="head"><label :for="`${uid}-at-once`">Runs at once</label><InfoTip :text="tips.atOnce" label="Runs at once" test="tip-runs-at-once" /></span>
-      <input :id="`${uid}-at-once`" v-model.number="form.runsAtOnce" type="number" min="1" step="1" class="narrow" data-test="task-runs-at-once"
+      <input :id="`${uid}-at-once`" v-model.number="form.runsAtOnce" type="number" min="1" :max="MAX_RUNS_AT_ONCE" step="1" class="narrow" data-test="task-runs-at-once"
         :aria-describedby="`${uid}-at-once-help`" :aria-invalid="!!runsAtOnceProblem" />
       <p :id="`${uid}-at-once-help`" class="muted small" data-test="task-runs-at-once-help">Raise it only when the task's runs are independent of each other.</p>
       <p v-if="runsAtOnceProblem" class="error small" data-test="task-runs-at-once-problem">{{ runsAtOnceProblem }}</p>
