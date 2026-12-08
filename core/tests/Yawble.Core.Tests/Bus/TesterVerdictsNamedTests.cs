@@ -5,8 +5,8 @@ namespace Yawble.Core.Tests.Bus;
 
 /// <summary>
 /// TesterVerdicts.Named reads each "PASS/FAIL: card N" line of a hand-back, and Outstanding records each named verdict
-/// about one of the deliverable's cards on that card, not on the card the tester was told. A hand-back that names none of
-/// them keeps its opening verdict on the told card. Built messages and a fake runner only.
+/// about a card the tester was told on that card; a line naming only another card (the card under test) is the told
+/// card's. A hand-back that names no card keeps its opening verdict on the told card. Built messages and a fake runner only.
 /// </summary>
 public class TesterVerdictsNamedTests
 {
@@ -78,24 +78,35 @@ public class TesterVerdictsNamedTests
     }
 
     [Fact]
-    public void OneHandBackWithAFailAndAPass_RecordsEachOnItsCard()
+    public void ATesterToldBothCards_OneHandBackWithAFailAndAPass_RecordsEachOnItsCard()
     {
-        var fails = Outstanding(Tell("TesterGary", 10), Handback("PASS: card 10 fine\nFAIL: card 11 the Save button does nothing"));
+        var fails = Outstanding(Tell("TesterGary", 11), Tell("TesterGary", 10),
+            Handback("PASS: card 10 fine\nFAIL: card 11 the Save button does nothing"));
 
         var fail = Assert.Single(fails);
         Assert.Equal(11, fail.Card);
         Assert.Equal("FAIL: card 11 the Save button does nothing", fail.FailLine);
         Assert.Equal(10, fail.ToldCard);
         Assert.Equal(_seq, fail.FailSeq);
+        Assert.Contains("from TesterGary's hand-back on card 10", TesterVerdicts.Refusal(fails).Message);
     }
 
     [Fact]
-    public void AMisAddressedFail_IsNotPutOnTheToldCard()
+    public void AFailNamingTheCardUnderTest_AndAPassOnTheToldCard_IsAFailOnTheToldCard()
+    {
+        var fails = Outstanding(Tell("TesterGary", 10), Handback("PASS: card 10 fine\nFAIL: card 11 the Save button does nothing"));
+
+        var fail = Assert.Single(fails);
+        Assert.Equal((10L, "FAIL: card 11 the Save button does nothing", (long?)10), (fail.Card, fail.FailLine, fail.ToldCard));
+    }
+
+    [Fact]
+    public void AFailNamingTheCardUnderTest_IsPutOnTheToldCard()
     {
         var fails = Outstanding(Tell("TesterGary", 11), Handback("FAIL: card 10 the list is empty"));
 
-        Assert.Equal(new long[] { 10 },fails.Select(f => f.Card));
-        Assert.Contains("from TesterGary's hand-back on card 11", TesterVerdicts.Refusal(fails).Message);
+        Assert.Equal(new long[] { 11 }, fails.Select(f => f.Card));
+        Assert.DoesNotContain("hand-back on card", TesterVerdicts.Refusal(fails).Message);
     }
 
     [Fact]
@@ -133,19 +144,30 @@ public class TesterVerdictsNamedTests
     }
 
     [Fact]
-    public void AHandBackNamingOnlyAnotherCard_GivesTheToldCardNothing()
+    public void AHandBackNamingOnlyAnotherToldCard_GivesTheToldCardNothing()
     {
-        // The told card's earlier FAIL stands; the new hand-back is about card 11 only.
+        // The told card's earlier FAIL stands; the new hand-back is about card 11 only, which the tester was told too.
         var fails = Outstanding(
-            Tell("TesterGary", 10), Handback("FAIL: card 10 broken"),
+            Tell("TesterGary", 11), Tell("TesterGary", 10), Handback("FAIL: card 10 broken"),
             Tell("TesterGary", 10), Handback("PASS: card 11 fine"));
 
-        Assert.Equal(new long[] { 10 },fails.Select(f => f.Card));
+        Assert.Equal(new long[] { 10 }, fails.Select(f => f.Card));
         Assert.Equal("FAIL: card 10 broken", fails[0].FailLine);
     }
 
     [Fact]
-    public async Task TheEngine_PutsANamedFailOnACardToldInTheThread()
+    public void APassNamingOnlyTheCardUnderTest_ClearsTheToldCardsFail()
+    {
+        Assert.Empty(Outstanding(
+            Tell("TesterGary", 10), Handback("FAIL: card 10 broken"),
+            Tell("TesterGary", 10), Handback("PASS: card 11 fine")));
+        Assert.Empty(Outstanding(
+            Tell("TesterGary", 10), Handback("FAIL 10: card 11 broken"),
+            Tell("TesterGary", 10), Handback("PASS 11: fixed")));
+    }
+
+    [Fact]
+    public async Task TheEngine_PutsAFailNamingTheCardUnderTestOnTheTestersOwnCard()
     {
         using var db = new TempDb();
         var runner = new ScriptedRunner();
@@ -185,8 +207,8 @@ public class TesterVerdictsNamedTests
 
         Assert.False(declared);
         Assert.NotNull(refusal);
-        Assert.Contains("card 62's latest test is a FAIL", refusal);
-        Assert.Contains("from TesterGary's hand-back on card 61", refusal);
-        Assert.DoesNotContain("card 61's latest test", refusal);
+        Assert.Contains("card 61's latest test is a FAIL: TesterGary handed back \"FAIL: card 62 the Save button does nothing\"", refusal);
+        Assert.DoesNotContain("hand-back on card", refusal);
+        Assert.DoesNotContain("card 62's latest test", refusal);
     }
 }
