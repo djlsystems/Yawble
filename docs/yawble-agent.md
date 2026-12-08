@@ -42,6 +42,12 @@ the run. The applied policy itself is kept in the app's data folder (`computer-p
 computer is detached. A policy with `desktop.orgActionsLock: "run_and_tell"` locks "Actions from my organization" to Run
 and tell me, shown as "Managed by <Org> (version n)"; versions only go up.
 
+Yawble Agent members always run with `--yolo`. While the applied policy sets `agent.noYolo` to `true` (only the
+boolean; any other value, or no such key, leaves yolo mode on), every Yawble Agent run is refused before anything
+starts, with the reason "<Org>'s policy for this computer (version n) turns off yolo mode (agent.noYolo), so Yawble
+Agent members cannot run here. Other agents still can." Members on other agents (Claude Code, Codex, Copilot, ...) run as
+usual. The policy is read at each launch, so a change counts from the next run; a run already going is not stopped.
+
 ## What is refused while not linked or not signed in
 
 Each of these is refused with the sentence above, error code `unavailable`, before anything is kept or started:

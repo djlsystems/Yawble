@@ -39,6 +39,8 @@ public static class SandboxRequestInvariants
         }
         if (run.Layout.Cli == AgentCli.Claude) problems.AddRange(ClaudeSeedProblems(compiled.Seeds, run.Layout));
         if (run.Layout.Cli == AgentCli.YawbleAgent) problems.AddRange(YawbleAgentPolicySeedProblems(compiled.Seeds, run));
+        // Yawble Agent always runs with --yolo: never while the computer policy turns yolo mode off.
+        if (run.Layout.Cli == AgentCli.YawbleAgent && run.YawbleAgentNoYolo is { } noYolo) problems.Add(noYolo.Refusal);
         return problems;
     }
 

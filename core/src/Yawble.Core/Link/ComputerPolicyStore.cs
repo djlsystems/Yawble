@@ -174,6 +174,18 @@ public sealed class ComputerPolicyStore
         return new YawbleAgentPolicyFile(p.InstanceId, body.ToJsonString(SandboxJson.Indented));
     }
 
+    /// <summary>
+    /// The org and version when the applied policy turns yolo mode off (agent.noYolo is the boolean true; any other value,
+    /// or no such key, leaves it on); null otherwise. Read at each launch, so a change counts from the next run.
+    /// </summary>
+    public YawbleAgentNoYolo? NoYolo()
+    {
+        if (Current is not { Managed: true } p) return null;
+        return p.Settings[YawbleAgentNoYolo.Key] is JsonValue v && v.GetValueKind() == JsonValueKind.True
+            ? new YawbleAgentNoYolo(p.ShownOrg, p.Version)
+            : null;
+    }
+
     /// <summary>The agent.* keys of <paramref name="settings"/>, as sent; the desktop's own keys are left out.</summary>
     public static JsonObject AgentSettings(JsonObject settings)
     {
