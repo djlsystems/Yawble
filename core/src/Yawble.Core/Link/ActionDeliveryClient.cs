@@ -136,10 +136,12 @@ public sealed class ActionDeliveryClient : IDisposable
     private async Task ActionAsync(JsonObject m)
     {
         Sweep();
+        long epoch;
+        lock (_store.Gate) epoch = _store.Epoch;
         var check = ActionBundleVerifier.Check(m, kid => (Trust.KeyFor(kid, out var why), why), Trust.Org, _instanceId(), Now());
         if (check.Code is { } code)
         {
-            await RefuseAsync(check.BundleId, check.Run, code, check.Summary!, null).ConfigureAwait(false);
+            await RefuseAsync(check.BundleId, check.Run, code, check.Summary!, null, epoch: epoch).ConfigureAwait(false);
             return;
         }
         var action = check.Action!;
@@ -149,6 +151,8 @@ public sealed class ActionDeliveryClient : IDisposable
         var start = false;
         lock (_store.Gate)
         {
+            // Checked against the attachment before a detach: nothing of it goes into the state after.
+            if (_store.Epoch != epoch) return;
             var d = _store.Data;
             var known = d.Journal.GetValueOrDefault(action.BundleId);
             var undone = action.RollbackOfBundle is { } of && d.Journal.Values.Any(e =>
@@ -180,13 +184,13 @@ public sealed class ActionDeliveryClient : IDisposable
         }
         if (replayed is not null)
         {
-            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Replayed, replayed, null).ConfigureAwait(false);
+            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Replayed, replayed, null, epoch: epoch).ConfigureAwait(false);
             return;
         }
         if (disabled is not null)
         {
             lock (_store.Gate) _store.Note($"Refused {Title(action)} (your setting is Never)");
-            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Disabled, disabled, null, quiet: true).ConfigureAwait(false);
+            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Disabled, disabled, null, quiet: true, epoch: epoch).ConfigureAwait(false);
             return;
         }
         await SendAsync(answer!).ConfigureAwait(false);
@@ -220,7 +224,7 @@ public sealed class ActionDeliveryClient : IDisposable
         OrgAction? action;
         lock (_store.Gate)
         {
-            if (entry.State != "asking") throw new RpcException("not_found", "no organization action with that id waits for your answer");
+            if (entry.State != "asking" || !Live(entry)) throw new RpcException("not_found", "no organization action with that id waits for your answer");
             action = entry.Payload is { } p ? ActionBundleVerifier.Read(p, Text(p["kid"]) ?? "") : null;
             entry.State = "queued";
             _store.Note($"You let {TitleOf(entry.Payload)} run");
@@ -273,7 +277,7 @@ public sealed class ActionDeliveryClient : IDisposable
         {
             lock (client._store.Gate)
             {
-                if (entry.State == "ended") return false;
+                if (entry.State == "ended" || !client.Live(entry)) return false;
                 if (!entry.Started)
                 {
                     entry.Started = true;
@@ -290,6 +294,8 @@ public sealed class ActionDeliveryClient : IDisposable
         catch (OperationCanceledException) { return; }
         try
         {
+            // Taken before the entry: a detach after this cancels the run.
+            var attachment = _store.Attachment;
             OrgActionEntry? entry;
             lock (_store.Gate)
             {
@@ -298,9 +304,14 @@ public sealed class ActionDeliveryClient : IDisposable
                 entry.State = "running";
                 _store.Save();
             }
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, attachment);
             OrgActionOutcome outcome;
-            try { outcome = await HandlerOf(action.Kind).RunAsync(action, new RunGate(this, entry), _stop.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+            try { outcome = await HandlerOf(action.Kind).RunAsync(action, new RunGate(this, entry), cancel.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                if (attachment.IsCancellationRequested) _log?.Invoke($"Cloud Link: the action {action.BundleId} stopped at a detach");
+                return;
+            }
             catch (Exception e)
             {
                 _log?.Invoke($"Cloud Link: the {action.Kind} handler failed on {action.BundleId}: {e}");
@@ -325,6 +336,11 @@ public sealed class ActionDeliveryClient : IDisposable
         JsonObject result;
         lock (_store.Gate)
         {
+            if (!Live(entry))
+            {
+                _log?.Invoke($"Cloud Link: the action {entry.BundleId} ended after a detach; its result is dropped");
+                return;
+            }
             if (entry.State == "ended" && !force) return;
             var count = entry.Payload?["steps"] is JsonArray a ? a.Count : 0;
             result = Result(entry.BundleId, Text(entry.Payload?["run"]), o, count);
@@ -338,8 +354,10 @@ public sealed class ActionDeliveryClient : IDisposable
     }
 
     /// <summary>A refusal: <c>refused</c> with its code, kept and sent like any result. With no bundle id it cannot be
-    /// answered (the site never learns of it); an Activity line is still kept for support.</summary>
-    private async Task RefuseAsync(string? bundleId, string? run, string code, string summary, OrgActionEntry? entry, string? activity = null, bool quiet = false)
+    /// answered (the site never learns of it); an Activity line is still kept for support. Nothing is kept or sent when
+    /// the attachment it came for is gone: <paramref name="entry"/> no longer in the journal, or <paramref name="epoch"/> past.</summary>
+    private async Task RefuseAsync(string? bundleId, string? run, string code, string summary, OrgActionEntry? entry, string? activity = null, bool quiet = false,
+        long? epoch = null)
     {
         if (bundleId is not { Length: ActionBundleVerifier.IdLength })
         {
@@ -355,6 +373,7 @@ public sealed class ActionDeliveryClient : IDisposable
         var result = Result(bundleId, run, new OrgActionOutcome(OrgActionStatus.Refused, code, 0, [], summary), 0);
         lock (_store.Gate)
         {
+            if (entry is not null ? !Live(entry) : epoch is { } e && e != _store.Epoch) return;
             if (entry is not null)
             {
                 if (entry.State == "ended") return;
@@ -371,6 +390,10 @@ public sealed class ActionDeliveryClient : IDisposable
         await SendAsync(result).ConfigureAwait(false);
         Changed?.Invoke();
     }
+
+    /// <summary>The entry is still this attachment's (under the gate): a detach replaces the journal, so an entry held
+    /// from before it is not the one there, even when the same id came again after a fresh attach.</summary>
+    private bool Live(OrgActionEntry entry) => ReferenceEquals(_store.Data.Journal.GetValueOrDefault(entry.BundleId), entry);
 
     /// <summary>The entry ends with <paramref name="result"/>, kept to answer again, and the result waits for its ack (under the gate).</summary>
     private void Finish(OrgActionEntry entry, JsonObject result, string status)
