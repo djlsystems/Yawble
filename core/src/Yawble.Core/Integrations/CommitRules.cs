@@ -181,6 +181,79 @@ public static partial class CommitRules
         return new ShapeOf(shape, h.Index, h.Prefix, h.Value, repo);
     }
 
+    /// <summary>Long options that send a body or fields (and so make gh POST): --field, --raw-field, --input, az rest's --body. A shortened spelling counts too.</summary>
+    private static readonly string[] SendsOptions = ["--field", "--raw-field", "--input", "--body"];
+
+    /// <summary>Short options that send a body or fields, alone or bundled: gh's -f / -F, az rest's -b.</summary>
+    private static readonly char[] SendsLetters = ['f', 'F', 'b'];
+
+    /// <summary>Whether a method value is GET (any letter case), the only method a read-only line may name.</summary>
+    private static bool IsGet(string? value) => string.Equals(value, "GET", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a line can only read, so "Always allow this exact line" may remember it: a passthrough (api, rest) that does not
+    /// force and reads nothing from a file (<see cref="Shapeable"/>), names one repository (<see cref="Repo"/>: one host, one
+    /// owner/repo), and has no method but GET (-X / --method / az's -m, separate, attached or with '='), no field or body
+    /// (-f, -F, --field, --raw-field, --input, --body, also bundled or shortened), no lone "-" (stdin), nothing about graphql or a
+    /// mutation, and no word that holds a space, '*', '&lt;' or '&gt;' (the words must read back as the same line). Whether the
+    /// repository is the team's and whether a floor refuses the line is the caller's check. Errs on the safe side: an option it
+    /// cannot read refuses the line.
+    /// </summary>
+    public static bool ReadOnlyLine(IReadOnlyList<string> args)
+    {
+        if (args.Any(a => a is null)) return false;
+        var words = Words(args);
+        if (words.Count is 0 or > MaxWords || !Shapeable(words) || Repo(words) is null) return false;
+        if (words.Any(w => w == "-" || w.Any(char.IsWhiteSpace) || w.IndexOfAny(['*', '<', '>']) >= 0)) return false;
+        if (words.Any(w => w.Contains("graphql", StringComparison.OrdinalIgnoreCase) || w.Contains("mutation", StringComparison.OrdinalIgnoreCase)
+                           || w.Contains("GH_HOST", StringComparison.OrdinalIgnoreCase))) return false;
+        for (var i = 0; i < words.Count; i++)
+        {
+            var w = words[i];
+            if (w == "--") continue;
+            if (w.StartsWith("--", StringComparison.Ordinal))
+            {
+                var eq = w.IndexOf('=');
+                var name = eq < 0 ? w : w[..eq];
+                if (name.Length < 3) return false;
+                if (SendsOptions.Any(o => o.StartsWith(name, StringComparison.OrdinalIgnoreCase))) return false;
+                if ("--method".StartsWith(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    var value = eq >= 0 ? w[(eq + 1)..] : ++i < words.Count ? words[i] : null;
+                    if (!IsGet(value)) return false;
+                }
+                continue;
+            }
+            if (w.Length < 2 || w[0] != '-') continue;
+            var letters = w[1..];
+            if (letters[0] is 'X' or 'm')
+            {
+                var value = letters.Length == 1 ? ++i < words.Count ? words[i] : null : letters[1..].TrimStart('=');
+                if (!IsGet(value)) return false;
+                continue;
+            }
+            // a bundle that ends in a method or holds a field letter ("-iX", "-if")
+            if (letters.IndexOfAny([.. SendsLetters, 'X', 'm']) >= 0) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a rule pattern is a read-only exact line (<see cref="ReadOnlyLine"/> of its words): such a rule matches only a call
+    /// with the very same words, in the same order and letter case (<see cref="SameWords"/>), never a longer or reworded line.
+    /// </summary>
+    public static bool IsReadOnlyPattern(string? pattern) =>
+        pattern is not null && !pattern.Contains('*') && !IsCommitPattern(pattern) && ReadOnlyLine(pattern.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>Whether a call's words are exactly the pattern's words (ordinal, one argument per word).</summary>
+    public static bool SameWords(string pattern, IReadOnlyList<string> args)
+    {
+        if (args.Any(a => a is null)) return false;
+        var parts = pattern.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var words = Words(args);
+        return parts.Length == words.Count && parts.Zip(words).All(p => string.Equals(p.First, p.Second, StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// Whether a shape matches a call: the same number of words, every word but the commit word identical (ordinal), the commit word
     /// its text around the token with a non-empty value in its place that does not start with '@' (gh reads -F x=@path from a file)
