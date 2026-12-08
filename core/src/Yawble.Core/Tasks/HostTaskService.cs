@@ -76,7 +76,8 @@ public sealed class HostTaskService
     private readonly Action<string>? _log;
     private readonly Connections.ConnectionService? _connections;
     private readonly object _gate = new();
-    private readonly Dictionary<string, long> _busy = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    /// <summary>Each key a run holds (its task, its checkout) and the runs holding it, with their task (guarded by <see cref="_gate"/>).</summary>
+    private readonly Dictionary<string, List<(long Run, long Task)>> _busy = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<long, (CancellationTokenSource Cts, Task Done)> _active = new();
     /// <summary>The log file of each run under way (its record names the log only once it is over).</summary>
     private readonly ConcurrentDictionary<long, string> _liveLogs = new();
@@ -286,8 +287,10 @@ public sealed class HostTaskService
     /// <param name="askerKind">Who asks, for the request's card: "manager", "member", "concierge", "companion" or "script"; null: read from the requester's key.</param>
     /// <param name="values">The values for the task's parameters, by name. A missing, extra or failing value is refused in one
     /// sentence before anything is asked or run (<see cref="TaskParams.FillAsync"/>).</param>
+    /// <param name="runAnyway">True: the run never joins a run of the same task and values, nor folds into a run of a newer commit
+    /// (the caller checks that only the person or a Manager asks for it).</param>
     public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default,
-        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null)
+        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null, bool runAnyway = false)
     {
         var task = _store.Task(teamId, name?.Trim() ?? "");
         if (task is null)
@@ -332,7 +335,14 @@ public sealed class HostTaskService
         var approval = _store.Approval(task.Id);
         if (eval!.Covers(approval))
         {
-            var (reservation, runId, ahead) = ReserveOrQueue(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current);
+            var (reservation, runId, ahead, covered) = await PlaceAsync(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current, runAnyway, ct);
+            if (covered is not null)
+            {
+                _store.Call(task, member, deliverable, "queued", covered, _store.Run(runId), Actor.Current);
+                return new TaskRequestResult(RequestKind.Queued,
+                    $"{Capital(covered)} (standing approval): run {runId} of task {task.Def.Name}{fill!.Shown} waits for it and gets its result. You will be woken with the result.",
+                    RunId: runId) { Message = covered, Covered = covered };
+            }
             if (reservation is null)
             {
                 var message = WaitsText(ahead, TaskNameOfRun(ahead));
@@ -357,7 +367,7 @@ public sealed class HostTaskService
             _store.Call(task, member, deliverable, "deny", "too many requests", null, Actor.Current);
             return Refused(task, 0, "too many task requests from this team in the last hour; say what you need in your report instead.");
         }
-        var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind);
+        var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind, runAnyway);
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
             $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
@@ -551,10 +561,12 @@ public sealed class HostTaskService
     /// <c>params</c>), <c>params</c> and the <c>values</c> passed, which an approval runs with.
     /// </summary>
     private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
-        CancellationToken ct, string? askerKind = null)
+        CancellationToken ct, string? askerKind = null, bool runAnyway = false)
     {
         var detail = new JsonObject
         {
+            // Run anyway: once allowed, the run joins no other run and folds into none.
+            ["runAnyway"] = runAnyway ? true : null,
             ["commit"] = eval.Commit, ["program"] = eval.ProgramResolved, ["workdir"] = eval.WorkdirPath, ["args"] = new JsonArray(fill.Args.Select(a => (JsonNode?)a).ToArray()),
             ["paramArgs"] = new JsonArray(fill.Indexes.Select(i => (JsonNode?)i).ToArray()), ["params"] = TaskParams.Json(task.Def.Params),
             ["values"] = fill.Passed.Count == 0 ? null : fill.ValuesObject(),
@@ -638,7 +650,8 @@ public sealed class HostTaskService
         if (eval!.Commit != ask.CommitSha || eval.DefinitionHash != ask.DefinitionHash || eval.FilesHash != ask.FilesHash)
         {
             _store.CloseAsk(askId, "declined", ReplacedNote, who);
-            var fresh = await CreateAskAsync(task, eval, fill!, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask));
+            var fresh = await CreateAskAsync(task, eval, fill!, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask),
+                RunAnywayOf(ask));
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
             return new TaskRequestResult(RequestKind.Asked,
@@ -657,7 +670,16 @@ public sealed class HostTaskService
         if (!_store.CloseAsk(askId, "approved", null, who)) throw new ArgumentException($"request {askId} is not waiting");
         _store.MarkAllowed(task.Id, here: who.Via == Actor.App);
         if (always) _store.SetApproval(task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit, who);
-        var (reservation, runId, ahead) = ReserveOrQueue(eval, fill!, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who);
+        var (reservation, runId, ahead, covered) = await PlaceAsync(eval, fill!, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, RunAnywayOf(ask), ct);
+        if (covered is not null)
+        {
+            _store.Call(task, ask.Member, ask.Deliverable, "queued", covered, _store.Run(runId), who);
+            await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq,
+                $"{Capital(covered)}.\nThe person allowed request {askId}{(always ? " (Always for this team)" : "")}. Run {runId} of task {task.Def.Name}{fill!.Shown} waits for it and gets its result; "
+                + "you will be woken with the result.") { Progress = true });
+            var said = $"Allowed: {covered}";
+            return new TaskRequestResult(RequestKind.Queued, said, askId, runId) { Message = said, Covered = covered };
+        }
         if (reservation is null)
         {
             var message = WaitsText(ahead, TaskNameOfRun(ahead));
@@ -669,6 +691,14 @@ public sealed class HostTaskService
         }
         var behind = await StartRunAsync(reservation, runId, eval, fill!, askId, ask.Member, ask.Deliverable, ask.CausationSeq, "approved", who, ct);
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{fill!.Shown}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
+    }
+
+    /// <summary>Whether a waiting request asked to run anyway (its detail's "runAnyway").</summary>
+    private static bool RunAnywayOf(TaskAskRow ask)
+    {
+        if (ask.DetailJson is null) return false;
+        try { return JsonNode.Parse(ask.DetailJson)?["runAnyway"] is JsonValue v && v.TryGetValue<bool>(out var b) && b; }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     /// <summary>The values a waiting request showed (its detail's "values"); null when it has none.</summary>
@@ -713,7 +743,9 @@ public sealed class HostTaskService
 
     /// <summary>The person runs their own task from the Tasks tab: same preconditions and records, no ask, no agent to wake.</summary>
     /// <param name="values">The values for the task's parameters, checked as an agent's are.</param>
-    public async Task<TaskRequestResult> RunNowAsync(long teamId, string name, CancellationToken ct = default, IReadOnlyDictionary<string, string>? values = null)
+    /// <param name="runAnyway">True: it never joins a run of the same task and values, nor folds into a run of a newer commit.</param>
+    public async Task<TaskRequestResult> RunNowAsync(long teamId, string name, CancellationToken ct = default, IReadOnlyDictionary<string, string>? values = null,
+        bool runAnyway = false)
     {
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
         // An entry a request made runs only once the person answered that request, and over the Cloud Link only under the rule for allowing it.
@@ -726,7 +758,13 @@ public sealed class HostTaskService
         var (fill, badValues) = await FillAsync(eval!, values, ct);
         if (badValues is not null) return Refused(task, ValuesPrecondition, badValues);
         if (BindingRefusal(eval!, null, null, 0, Who, fill) is { } unbound) return Refused(task, 9, unbound);
-        var (reservation, runId, ahead) = ReserveOrQueue(eval!, fill!, null, null, 0, 0, "allow", Who);
+        var (reservation, runId, ahead, covered) = await PlaceAsync(eval!, fill!, null, null, 0, 0, "allow", Who, runAnyway, ct);
+        if (covered is not null)
+        {
+            _store.Call(task, null, 0, "queued", covered, _store.Run(runId), Who);
+            var said = $"{Capital(covered)}: run {runId} waits for it and gets its result";
+            return new TaskRequestResult(RequestKind.Queued, said, RunId: runId) { Message = said, Covered = covered };
+        }
         if (reservation is null)
         {
             var message = WaitsText(ahead, TaskNameOfRun(ahead));
@@ -799,6 +837,7 @@ public sealed class HostTaskService
             ["exitCode"] = run.ExitCode, ["killedBy"] = run.KilledBy, ["timedOut"] = run.TimedOut,
             ["values"] = HostTaskRpc.ValuesNode(run.ParamValues), ["requestedBy"] = run.RequestedBy,
             ["deliverable"] = run.Deliverable is > 0 ? run.Deliverable : null, ["waitsFor"] = run.WaitsForRunId,
+            ["coveredBy"] = HostTaskRpc.CoveredByJson(run), ["coverNote"] = run.CoverNote,
             ["logPath"] = log,
             ["lines"] = new JsonArray([.. (lines.Length == 0 ? [] : lines.Split('\n')).Select(l => (JsonNode?)l)]),
             ["failures"] = new JsonArray([.. HostTaskRunText.Failures(ReadTail(log, int.MaxValue, FailureScanBytes)).Select(l => (JsonNode?)l)]),
@@ -1073,14 +1112,23 @@ public sealed class HostTaskService
     // ------------------------------------------------------------------ one run at a time, the others queued
 
     /// <summary>Holds a run's keys (its task and its checkout) until it is over; giving them back starts the next queued run.</summary>
-    private sealed class Reservation(HostTaskService owner, string[] keys) : IDisposable
+    private sealed class Reservation(HostTaskService owner, string[] keys, long runId) : IDisposable
     {
         private int _disposed;
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
-            lock (owner._gate) foreach (var k in keys) owner._busy.Remove(k);
+            lock (owner._gate)
+            {
+                foreach (var k in keys)
+                    if (owner._busy.TryGetValue(k, out var holders))
+                    {
+                        holders.RemoveAll(h => h.Run == runId);
+                        if (holders.Count == 0) owner._busy.Remove(k);
+                    }
+                owner._running.Remove(runId);
+            }
             owner.Pump();
         }
     }
@@ -1101,10 +1149,30 @@ public sealed class HostTaskService
         public Actor? Who { get; } = who;
         /// <summary>The run it waits for now, as last written to its record.</summary>
         public long WaitsFor { get; set; }
+        /// <summary>Asked with run anyway: it never joins another run nor folds into one.</summary>
+        public bool RunAnyway { get; init; }
+        public long TaskId => Eval.Task.Id;
+        /// <summary>While it waits on another run instead of running itself: that run, why, and the two commits (<see cref="CoverRelations"/>).</summary>
+        public long? CoveredBy { get; set; }
+        public string? Relation { get; set; }
+        public string? CoveredCommit { get; set; }
+        public string? CoveringCommit { get; set; }
     }
 
-    /// <summary>The queued runs in request order (guarded by <see cref="_gate"/>). A run starts when none of its keys is held and no earlier queued run shares one.</summary>
+    /// <summary>
+    /// The queued runs in request order (guarded by <see cref="_gate"/>). A run starts when its keys are free for it (no other
+    /// task holds one, and fewer runs of its task than its runs-at-once hold the task) and no earlier queued run shares one.
+    /// </summary>
     private readonly List<QueuedRun> _queue = [];
+
+    /// <summary>The runs holding their keys now, by run (guarded by <see cref="_gate"/>): what a new request may join or fold into.</summary>
+    private readonly Dictionary<long, QueuedRun> _running = [];
+
+    /// <summary>Requests waiting on another run instead of running themselves (guarded by <see cref="_gate"/>).</summary>
+    private readonly List<QueuedRun> _covered = [];
+
+    /// <summary>The wake a run that ran gave at its end, kept until the requests it covered are told (<see cref="ReleaseCovered"/>).</summary>
+    private readonly ConcurrentDictionary<long, TaskWake> _endWakes = new();
 
     /// <summary>Completes when a queued run is over: it ran to its end, was refused at its turn, or left the queue.</summary>
     private readonly ConcurrentDictionary<long, TaskCompletionSource> _waiting = new();
@@ -1127,14 +1195,45 @@ public sealed class HostTaskService
     /// <summary>What a queued run's answer, its record and its asker's wake say.</summary>
     public static string WaitsText(long aheadRunId, string aheadTask) => $"Allowed: waits for run {aheadRunId} ({aheadTask}) to finish";
 
-    /// <summary>Under the gate: the run a run with <paramref name="keys"/> would wait for, queued at <paramref name="before"/> (the latest earlier queued run sharing a key, else the run holding one); 0 when none.</summary>
-    private long AheadOf(string[] keys, int before)
+    /// <summary>
+    /// Under the gate: the run a run of <paramref name="taskId"/> with <paramref name="keys"/> would wait for, queued at
+    /// <paramref name="before"/> (the latest earlier queued run sharing a key, else a run holding a key it cannot share); 0 when none.
+    /// </summary>
+    private long AheadOf(string[] keys, long taskId, int before)
     {
         for (var i = before - 1; i >= 0; i--)
             if (_queue[i].Keys.Intersect(keys).Any()) return _queue[i].RunId;
+        return Blocker(keys, taskId);
+    }
+
+    /// <summary>
+    /// Under the gate: a run holding a key a run of <paramref name="taskId"/> cannot share, or 0. Runs of one task share its
+    /// checkout and its task key up to the task's runs-at-once; a run of another task shares nothing.
+    /// </summary>
+    private long Blocker(string[] keys, long taskId)
+    {
         foreach (var k in keys)
-            if (_busy.TryGetValue(k, out var holder)) return holder;
+        {
+            if (!_busy.TryGetValue(k, out var holders) || holders.Count == 0) continue;
+            if (holders.FirstOrDefault(h => h.Task != taskId) is { Run: > 0 } other) return other.Run;
+            if (k.StartsWith("task:", StringComparison.Ordinal) && holders.Count >= RunsAtOnceOf(taskId)) return holders[0].Run;
+        }
         return 0;
+    }
+
+    /// <summary>The task's runs-at-once as saved now (1 when it is gone).</summary>
+    private int RunsAtOnceOf(long taskId) => Math.Clamp(_store.TaskById(taskId)?.Def.RunsAtOnce ?? 1, 1, HostTaskRules.MaxRunsAtOnce);
+
+    /// <summary>Under the gate: the run takes its keys and is one of the runs going.</summary>
+    private Reservation Take(QueuedRun q)
+    {
+        foreach (var k in q.Keys)
+        {
+            if (!_busy.TryGetValue(k, out var holders)) _busy[k] = holders = [];
+            holders.Add((q.RunId, q.TaskId));
+        }
+        _running[q.RunId] = q;
+        return new Reservation(this, q.Keys, q.RunId);
     }
 
     private string TaskNameOfRun(long runId) => _store.Run(runId)?.TaskName ?? "another task";
@@ -1142,6 +1241,10 @@ public sealed class HostTaskService
     /// <summary>The run is over (or never started): whoever waits for it (<see cref="WaitForRunAsync"/>) goes on.</summary>
     private void Settle(long runId)
     {
+        // The requests it covered get its result, or run on their own, before anyone waiting for it goes on.
+        try { ReleaseCovered(runId); }
+        catch (Exception e) when (e is not OutOfMemoryException) { _log?.Invoke($"run {runId}: the requests it covered could not be settled: {e.Message}"); }
+        _endWakes.TryRemove(runId, out _);
         if (_waiting.TryRemove(runId, out var w)) w.TrySetResult();
     }
 
@@ -1150,28 +1253,299 @@ public sealed class HostTaskService
     /// 'running' record is made (the reservation is returned); otherwise a 'queued' record is made behind the run ahead of it.
     /// </summary>
     private (Reservation? Reservation, long RunId, long Ahead) ReserveOrQueue(TaskEvaluation eval, ParamFill fill, long? askId, string? member, long deliverable, long causation,
-        string decision, Actor? who)
+        string decision, Actor? who, bool runAnyway = false)
     {
         var task = eval.Task;
         var keys = KeysOf(eval);
         lock (_gate)
         {
-            var ahead = AheadOf(keys, _queue.Count);
+            var ahead = AheadOf(keys, task.Id, _queue.Count);
             if (ahead == 0)
             {
                 var runId = _store.InsertRun(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, null, who, deliverable, causation,
                     fill.ValuesJson);
-                foreach (var k in keys) _busy[k] = runId;
+                var reservation = Take(new QueuedRun(runId, eval, fill, keys, askId, member, deliverable, causation, decision, who) { RunAnyway = runAnyway });
                 // The record is there before the process: a caller that finds it waits until the run is over.
                 _waiting[runId] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                return (new Reservation(this, keys), runId, 0);
+                return (reservation, runId, 0);
             }
             var queued = _store.InsertQueued(task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, ahead, deliverable, causation,
                 fill.ValuesJson);
-            _queue.Add(new QueuedRun(queued, eval, fill, keys, askId, member, deliverable, causation, decision, who) { WaitsFor = ahead });
+            _queue.Add(new QueuedRun(queued, eval, fill, keys, askId, member, deliverable, causation, decision, who) { WaitsFor = ahead, RunAnyway = runAnyway });
             _waiting[queued] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             return (null, queued, ahead);
         }
+    }
+
+    // ------------------------------------------------------------------ joining a duplicate, folding an ancestor commit
+
+    /// <summary>"joined run 12 (same task and values)" / "covered by run 12 (1a2b3c4 is an ancestor of 5d6e7f8)".</summary>
+    public static string CoverText(long runId, string? relation, string? commit, string? coveringCommit) =>
+        relation == CoverRelations.Ancestor
+            ? $"covered by run {runId} ({TaskPinning.Short(commit ?? "")} is an ancestor of {TaskPinning.Short(coveringCommit ?? "")})"
+            : $"joined run {runId} (same task and values)";
+
+    private static string CoverText(QueuedRun q) => CoverText(q.CoveredBy ?? 0, q.Relation, q.CoveredCommit, q.CoveringCommit);
+
+    private static string Capital(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    /// <summary>The same task and team, at the same checkout commit, definition and pinned files: what joining or folding requires besides the values.</summary>
+    private static bool SameBase(QueuedRun a, QueuedRun b) =>
+        a.TaskId == b.TaskId && a.Eval.Task.TeamId == b.Eval.Task.TeamId && a.Eval.Commit == b.Eval.Commit
+        && a.Eval.DefinitionHash == b.Eval.DefinitionHash && a.Eval.FilesHash == b.Eval.FilesHash;
+
+    private static bool SameValues(QueuedRun a, QueuedRun b) => a.Fill.Passed.SequenceEqual(b.Fill.Passed);
+
+    private static Dictionary<string, string> ValuesOf(ParamFill f) => f.Passed.ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+
+    private static List<string> CommitParams(HostTaskDef d) => [.. d.Params.Where(p => p.Kind == ParamKinds.Commit).Select(p => p.Name)];
+
+    /// <summary>
+    /// The first commit value of <paramref name="a"/> that differs from <paramref name="b"/>'s, with <paramref name="b"/>'s; null when
+    /// every commit value is the same.
+    /// </summary>
+    private static (string Commit, string Covering)? FirstDifferentCommit(QueuedRun a, QueuedRun b)
+    {
+        var va = ValuesOf(a.Fill);
+        var vb = ValuesOf(b.Fill);
+        foreach (var c in CommitParams(a.Eval.Task.Def))
+            if (va.TryGetValue(c, out var x) && vb.TryGetValue(c, out var y) && x != y) return (x, y);
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="older"/> folds into <paramref name="newer"/>: the task has a commit parameter, every other value is
+    /// equal, and each commit value of the older is the newer's or an ancestor of it in the task's repository (at least one
+    /// differs). Never across teams, tasks or different non-commit values.
+    /// </summary>
+    private static async Task<bool> FoldsIntoAsync(QueuedRun older, QueuedRun newer, CancellationToken ct)
+    {
+        if (!SameBase(older, newer) || !older.Eval.InRepo) return false;
+        var commits = CommitParams(older.Eval.Task.Def);
+        if (commits.Count == 0) return false;
+        var o = ValuesOf(older.Fill);
+        var n = ValuesOf(newer.Fill);
+        if (o.Count != n.Count || o.Any(kv => !commits.Contains(kv.Key) && (!n.TryGetValue(kv.Key, out var v) || v != kv.Value))) return false;
+        var differs = false;
+        foreach (var c in commits)
+        {
+            if (!o.TryGetValue(c, out var a) || !n.TryGetValue(c, out var b)) return false;
+            if (a == b) continue;
+            if (!await IsAncestorAsync(older.Eval.Git, a, b, ct)) return false;
+            differs = true;
+        }
+        return differs;
+    }
+
+    /// <summary>git merge-base --is-ancestor: false on any git error.</summary>
+    private static async Task<bool> IsAncestorAsync(RepoGit git, string ancestor, string of, CancellationToken ct)
+    {
+        if (!TaskParams.IsHexSha(ancestor) || !TaskParams.IsHexSha(of)) return false;
+        try { return (await git.TryAsync(ct, "merge-base", "--is-ancestor", ancestor, of)).ExitCode == 0; }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    /// <summary>Under the gate: the runs going or queued (not covered) of the same task, team, checkout commit and pinned files: running ones first.</summary>
+    private List<(QueuedRun Run, bool Running)> OthersLike(QueuedRun probe) =>
+    [
+        .. _running.Values.Where(r => r.RunId != probe.RunId && SameBase(r, probe)).OrderBy(r => r.RunId).Select(r => (r, true)),
+        .. _queue.Where(r => r.RunId != probe.RunId && SameBase(r, probe)).Select(r => (r, false)),
+    ];
+
+    private bool IsGoing(long runId) => _running.ContainsKey(runId) || _queue.Any(q => q.RunId == runId);
+
+    private QueuedRun? GoingRun(long runId) => _running.GetValueOrDefault(runId) ?? _queue.FirstOrDefault(q => q.RunId == runId);
+
+    /// <summary>
+    /// Under the gate: <paramref name="q"/> waits on <paramref name="target"/> instead of running itself (its record says so), and so
+    /// does every request that waited on <paramref name="q"/>.
+    /// </summary>
+    private void Cover(QueuedRun q, QueuedRun target)
+    {
+        foreach (var x in _covered.Where(x => x.CoveredBy == q.RunId).ToList()) SetCover(x, target);
+        SetCover(q, target);
+        if (!_covered.Contains(q)) _covered.Add(q);
+    }
+
+    private void SetCover(QueuedRun q, QueuedRun target)
+    {
+        var diff = FirstDifferentCommit(q, target);
+        q.CoveredBy = target.RunId;
+        q.WaitsFor = target.RunId;
+        q.Relation = diff is null ? CoverRelations.Same : CoverRelations.Ancestor;
+        if (diff is { } d) (q.CoveredCommit, q.CoveringCommit) = (d.Commit, d.Covering);
+        else q.CoveredCommit = q.CoveringCommit = CommitParams(q.Eval.Task.Def).Select(c => ValuesOf(q.Fill).GetValueOrDefault(c)).FirstOrDefault(v => v is not null);
+        _store.SetCovered(q.RunId, target.RunId, q.Relation, q.CoveredCommit, q.CoveringCommit);
+    }
+
+    /// <summary>
+    /// Where a request that would run goes: it joins a run of the same task and values going or queued, or folds into one whose
+    /// commit its commit is an ancestor of (unless <paramref name="runAnyway"/>); otherwise it starts or is queued as before, and
+    /// the queued requests whose commit is an ancestor of its own fold into it. <c>Covered</c> is set when it joined or folded.
+    /// </summary>
+    private async Task<(Reservation? Reservation, long RunId, long Ahead, string? Covered)> PlaceAsync(TaskEvaluation eval, ParamFill fill, long? askId, string? member,
+        long deliverable, long causation, string decision, Actor? who, bool runAnyway, CancellationToken ct)
+    {
+        var probe = new QueuedRun(0, eval, fill, KeysOf(eval), askId, member, deliverable, causation, decision, who) { RunAnyway = runAnyway };
+        List<(QueuedRun Run, bool Running)> others;
+        lock (_gate) others = OthersLike(probe);
+        QueuedRun? into = null;
+        var older = new List<QueuedRun>();
+        if (!runAnyway) into = others.Select(o => o.Run).FirstOrDefault(o => SameValues(o, probe));
+        if (into is null)
+            foreach (var (other, running) in others)
+            {
+                if (!runAnyway && await FoldsIntoAsync(probe, other, ct))
+                {
+                    into = other;
+                    break;
+                }
+                if (!running && !other.RunAnyway && await FoldsIntoAsync(other, probe, ct)) older.Add(other);
+            }
+
+        if (into is not null)
+        {
+            lock (_gate)
+            {
+                if (IsGoing(into.RunId))
+                {
+                    var id = _store.InsertQueued(eval.Task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, into.RunId,
+                        deliverable, causation, fill.ValuesJson);
+                    var q = new QueuedRun(id, eval, fill, probe.Keys, askId, member, deliverable, causation, decision, who);
+                    _waiting[id] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Cover(q, into);
+                    return (null, id, into.RunId, CoverText(q));
+                }
+            }
+        }
+
+        var (reservation, runId, ahead) = ReserveOrQueue(eval, fill, askId, member, deliverable, causation, decision, who, runAnyway);
+        if (older.Count > 0)
+        {
+            FoldInto(older, runId);
+            // A request folded into this one no longer stands ahead of it: the answer names the run it waits for now.
+            if (reservation is null)
+                lock (_gate)
+                    if (_queue.FirstOrDefault(q => q.RunId == runId) is { WaitsFor: > 0 } still) ahead = still.WaitsFor;
+        }
+        return (reservation, runId, ahead, null);
+    }
+
+    /// <summary>The queued requests in <paramref name="older"/> that still wait fold into run <paramref name="runId"/>; each asker is told.</summary>
+    private void FoldInto(List<QueuedRun> older, long runId)
+    {
+        var folded = new List<QueuedRun>();
+        lock (_gate)
+        {
+            if (GoingRun(runId) is not { } target) return;
+            foreach (var o in older)
+            {
+                if (!_queue.Remove(o)) continue; // it started or left meanwhile
+                Cover(o, target);
+                folded.Add(o);
+            }
+            RefreshWaitsFor();
+        }
+        foreach (var o in folded) TellCovered(o);
+        if (folded.Count > 0) Pump();
+    }
+
+    private void TellCovered(QueuedRun q)
+    {
+        if (q.Member is null) return;
+        _ = WakeAsync(new TaskWake(q.Eval.Task.TeamId, q.Member, q.Deliverable, q.Causation,
+            $"task {q.Eval.Task.Def.Name}: run {q.RunId}{q.Fill.Shown} is {CoverText(q)}: it waits for that run and gets its result. You will be woken with the result.") { Progress = true });
+    }
+
+    /// <summary>
+    /// A queued run's turn came: when a run of the same task and values is running, or one of a commit its commit is an ancestor
+    /// of is running or queued, it waits on that one instead (its keys go back). True when it did.
+    /// </summary>
+    private async Task<bool> CoverAtTurnAsync(QueuedRun q, Reservation reservation)
+    {
+        if (q.RunAnyway) return false;
+        List<(QueuedRun Run, bool Running)> others;
+        lock (_gate) others = OthersLike(q);
+        QueuedRun? into = null;
+        // The same values join only a run already running (one queued behind it would only make it wait longer).
+        foreach (var (other, running) in others)
+            if ((running && SameValues(other, q)) || await FoldsIntoAsync(q, other, CancellationToken.None))
+            {
+                into = other;
+                break;
+            }
+        if (into is null) return false;
+        lock (_gate)
+        {
+            if (!IsGoing(into.RunId)) return false;
+            Cover(q, into);
+        }
+        reservation.Dispose();
+        TellCovered(q);
+        return true;
+    }
+
+    /// <summary>
+    /// A run is over: each request waiting on it gets its result when it passed (a request of the same task and values: when it
+    /// ran at all), and otherwise is queued again on its own for its own values, its asker told why.
+    /// </summary>
+    private void ReleaseCovered(long runId)
+    {
+        List<QueuedRun> mine;
+        lock (_gate)
+        {
+            mine = [.. _covered.Where(c => c.CoveredBy == runId)];
+            if (mine.Count == 0) return;
+            foreach (var c in mine) _covered.Remove(c);
+        }
+        var run = _store.Run(runId);
+        _endWakes.TryGetValue(runId, out var endWake);
+        var ran = run is { State: "done" or "stopped" } && (run.ExitCode is not null || run.TimedOut || run.KilledBy is not null);
+        var passed = run is { State: "done", ExitCode: 0, TimedOut: false, KilledBy: null };
+        var requeued = false;
+        foreach (var c in mine)
+        {
+            var name = c.Eval.Task.Def.Name;
+            var cover = CoverText(c);
+            if (run is not null && (c.Relation == CoverRelations.Same ? ran : passed))
+            {
+                _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
+                var row = _store.Run(c.RunId);
+                if (_store.TaskById(c.TaskId) is { } t) _store.Call(t, c.Member, c.Deliverable, c.Decision, cover, row, c.Who);
+                if (c.Member is not null)
+                {
+                    var body = endWake?.Text.Split('\n', 2) is { Length: 2 } parts ? "\n" + parts[1] : "";
+                    _ = WakeAsync(new TaskWake(c.Eval.Task.TeamId, c.Member, c.Deliverable, c.Causation,
+                        $"task {name}: run {c.RunId}{c.Fill.Shown} {cover}, which ended: {(run is null ? "over" : HostTaskRunText.Outcome(run))}{At(run?.CommitSha)}{body}")
+                    {
+                        Run = row, Tail = endWake?.Tail, Def = c.Eval.Task.Def,
+                    });
+                }
+                Settle(c.RunId);
+                continue;
+            }
+
+            var verb = run?.State switch { "done" => "failed", "stopped" => "was stopped", _ => "did not run" };
+            var what = c.CoveredCommit is { } commit ? TaskPinning.Short(commit) : "this request";
+            var note = $"run {runId} {verb}, so {what} runs on its own as run {c.RunId}";
+            long ahead;
+            lock (_gate)
+            {
+                c.CoveredBy = null;
+                c.Relation = c.CoveredCommit = c.CoveringCommit = null;
+                var at = _queue.FindIndex(x => x.RunId > c.RunId);
+                if (at < 0) at = _queue.Count;
+                _queue.Insert(at, c);
+                ahead = AheadOf(c.Keys, c.TaskId, at);
+                c.WaitsFor = ahead;
+                _store.ClearCovered(c.RunId, ahead == 0 ? null : ahead, note);
+            }
+            requeued = true;
+            if (c.Member is not null)
+                _ = WakeAsync(new TaskWake(c.Eval.Task.TeamId, c.Member, c.Deliverable, c.Causation,
+                    $"task {name}: {note}. You will be woken when it starts and with the result.") { Progress = true });
+        }
+        if (requeued) Pump();
     }
 
     /// <summary>
@@ -1187,15 +1561,14 @@ public sealed class HostTaskService
             for (var i = 0; i < _queue.Count;)
             {
                 var q = _queue[i];
-                if (q.Keys.Any(k => _busy.ContainsKey(k) || blocked.Contains(k)))
+                if (q.Keys.Any(blocked.Contains) || Blocker(q.Keys, q.TaskId) != 0)
                 {
                     foreach (var k in q.Keys) blocked.Add(k);
                     i++;
                     continue;
                 }
-                foreach (var k in q.Keys) _busy[k] = q.RunId;
                 _queue.RemoveAt(i);
-                starting.Add((q, new Reservation(this, q.Keys)));
+                starting.Add((q, Take(q)));
             }
             RefreshWaitsFor();
         }
@@ -1208,7 +1581,7 @@ public sealed class HostTaskService
         for (var i = 0; i < _queue.Count; i++)
         {
             var q = _queue[i];
-            var ahead = AheadOf(q.Keys, i);
+            var ahead = AheadOf(q.Keys, q.TaskId, i);
             if (ahead == 0 || ahead == q.WaitsFor) continue;
             try
             {
@@ -1252,6 +1625,8 @@ public sealed class HostTaskService
                 Settle(q.RunId);
                 return;
             }
+            // A run of the same values, or of a commit this one's is an ancestor of, may be going by now: this one waits on it instead.
+            if (await CoverAtTurnAsync(q, reservation)) return;
             if (!_store.StartQueued(q.RunId, fresh!.Commit, fresh.DefinitionHash, fresh.FilesHash, fresh.ProgramResolved, null))
             {
                 reservation.Dispose();
@@ -1283,10 +1658,14 @@ public sealed class HostTaskService
         QueuedRun? q;
         lock (_gate)
         {
-            q = _queue.FirstOrDefault(x => x.RunId == runId);
+            // A request waiting on another run (joined or folded) leaves the same way; the run it waited on goes on.
+            q = _queue.FirstOrDefault(x => x.RunId == runId) ?? _covered.FirstOrDefault(x => x.RunId == runId);
             if (q is null || (requester is not null && !string.Equals(q.Member, requester, StringComparison.OrdinalIgnoreCase))) return false;
-            _queue.Remove(q);
+            if (!_queue.Remove(q)) _covered.Remove(q);
             _store.EndQueued(runId, "not-run", reason);
+            // The requests waiting on it wait on what it waited on, or run on their own.
+            if (q.CoveredBy is { } by && GoingRun(by) is { } target)
+                foreach (var x in _covered.Where(x => x.CoveredBy == runId).ToList()) SetCover(x, target);
             RefreshWaitsFor();
         }
         var run = _store.Run(runId);
@@ -1432,11 +1811,13 @@ public sealed class HostTaskService
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);
-            if (member is not null)
-                await WakeAsync(new TaskWake(task.TeamId, member, deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))
-                {
-                    Run = run, Tail = result?.Tail, Def = task.Def,
-                });
+            var end = new TaskWake(task.TeamId, member ?? "", deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))
+            {
+                Run = run, Tail = result?.Tail, Def = task.Def,
+            };
+            // Kept for the requests this run covered: they are told the same result when it is settled.
+            _endWakes[runId] = end;
+            if (member is not null) await WakeAsync(end);
             Retain(task);
         }
         catch (Exception e)
