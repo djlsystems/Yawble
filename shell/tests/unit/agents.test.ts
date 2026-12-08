@@ -376,63 +376,120 @@ describe('agents screen: Yawble Agent', () => {
   });
   const withPlatform = (api: YawbleApi, platform: string): YawbleApi => Object.assign(api, { platform });
 
-  it('is listed last as "Yawble Agent", with this computer\'s install command and no Install or Update button', async () => {
-    const { api } = fakeApi({ 'agentProfiles.list': () => [builtIn('claude'), builtIn('antigravity'), builtIn('yawble-agent')], 'agents.detect': () => [claude, yawbleMissing], 'agents.commandLine': () => null, 'agents.versionStatus': () => null });
-    const w = mount(AgentsDialog, { props: { api: withPlatform(api, 'linux') } });
-    await flushPromises();
-    const tiles = w.findAll('[data-test=agent-tiles] > article');
-    expect(tiles[tiles.length - 1].find('h3').text()).toBe('Yawble Agent');
-    const t = w.get('[data-test=agent-cli-yawble-agent]');
-    expect(t.find('[data-test=tile-install-btn]').exists()).toBe(false);
-    expect(t.findAll('[data-test=cli-install-step]').map((s) => s.attributes('data-os'))).toEqual(['Linux']);
-    expect(t.get('[data-test=cli-install-step] code').text()).toBe('curl -fsSL https://cloud.yawble.ai/agent/install.sh | sh');
-    expect(t.find('[data-test=cli-guide-signin]').exists()).toBe(false);
-    expect(t.text()).not.toContain('yawble-agent login');
+  const NOT_SIGNED_IN = 'Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.';
+  const signedIn = { claude: { mode: 'subscription' }, grok: { mode: 'login' }, yawbleAgent: { mode: 'yawbleCloud', cloud: { state: 'signedIn', siteHost: 'cloud.yawble.ai' } } };
+  const refusal = (code: string, sentence: string) => new Error(`Error invoking remote method 'core:call': CoreRpcError[${code}]: ${sentence}`);
+  const installed = { installed: true, version: '2026.12.09.1', path: 'C:\\Users\\u\\AppData\\Local\\Programs\\yawble-agent\\yawble-agent.exe' };
+
+  it('is listed last as "Yawble Agent", not installed: Install, and no script to run on any system', async () => {
+    for (const platform of ['linux', 'win32', 'darwin']) {
+      const { api } = fakeApi({ 'agentProfiles.list': () => [builtIn('claude'), builtIn('antigravity'), builtIn('yawble-agent')], 'agents.detect': () => [claude, yawbleMissing], 'agents.commandLine': () => null, 'agents.versionStatus': () => null, 'credentials.status': () => signedIn });
+      const w = mount(AgentsDialog, { props: { api: withPlatform(api, platform) } });
+      await flushPromises();
+      const tiles = w.findAll('[data-test=agent-tiles] > article');
+      expect(tiles[tiles.length - 1].find('h3').text()).toBe('Yawble Agent');
+      const t = w.get('[data-test=agent-cli-yawble-agent]');
+      expect(t.get('[data-test=tile-install-btn]').text()).toBe('Install');
+      expect(t.find('[data-test=cli-install-step]').exists()).toBe(false);
+      for (const gone of ['install.sh', 'install.ps1', 'curl ', 'irm ', 'core install help', 'yawble-agent login'])
+        expect(t.text()).not.toContain(gone);
+      w.unmount();
+    }
   });
 
-  it('a cloud viewer sees all three systems\' install commands (it cannot know the computer\'s)', async () => {
-    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleMissing] }, true);
-    const w = mount(AgentsDialog, { props: { api: withPlatform(api, 'win32') } });
-    await flushPromises();
-    expect(w.findAll('[data-test=agent-cli-yawble-agent] [data-test=cli-install-step]').map((s) => s.attributes('data-os'))).toEqual(['Windows', 'Linux', 'macOS']);
-  });
-
-  // The core's own words (CliSignIn.YawbleAgent) and credentials.status yawbleAgent: the host and presence only.
-  const configuredLine = 'Configured with your own key: model calls go to my-resource.example.com through the app\'s gateway.';
-  const notConfiguredLine = 'Not configured: add your endpoint\'s base URL and key.';
-  const keyStatus = (host: string | null) => ({
-    claude: { mode: 'subscription' }, grok: { mode: 'login' },
-    yawbleAgent: { mode: 'ownKey', configured: host !== null, endpointHost: host, key: { connected: host !== null } },
-  });
-  const SECRET = 'sk-test-0123456789abcdef';
-
-  it('shows the core\'s configured line from agents.detect and the host from credentials.status; how to update it instead of Update', async () => {
-    const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', configuredLine)], 'credentials.status': () => keyStatus('my-resource.example.com') });
+  it('Install: "Installing…" while the core installs it, then the version, the list detected again, no terminal', async () => {
+    let answer!: (v: unknown) => void;
+    let now: DetectedCli = yawbleMissing;
+    const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [now], 'credentials.status': () => signedIn,
+      'agents.install': () => new Promise((r) => { answer = r; }) });
     const w = mount(AgentsDialog, { props: { api } });
     await flushPromises();
-    const t = w.get('[data-test=agent-cli-yawble-agent]');
-    expect(t.get('[data-test=cli-found]').text()).toBe('Found');
-    expect(t.get('[data-test=cli-signin]').text()).toBe(configuredLine);
-    expect(t.get('[data-test=cli-signin]').classes()).toContain('muted');
-    expect(t.get('[data-test=yawble-model-status]').text()).toBe('Model endpoint: my-resource.example.com · key saved');
-    expect(t.find('[data-test=cli-guide-signin]').exists()).toBe(false);
-    expect(t.find('[data-test=tile-update]').exists()).toBe(false);
-    expect(t.get('[data-test=cli-guide-update]').text()).toContain("run 'yawble-agent update' in your own terminal");
-    expect(t.find('[data-test=test-yawble-agent]').exists()).toBe(true);
-    expect(calls.filter((c) => c.method === 'credentials.status')).toHaveLength(1);
+    await w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-install-btn]').trigger('click');
+    await flushPromises();
+    const busy = w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-install-btn]');
+    expect(busy.text()).toContain('Installing…');
+    expect(busy.attributes('aria-busy')).toBe('true');
+    expect(busy.attributes('disabled')).toBeDefined();
+    const detects = calls.filter((c) => c.method === 'agents.detect').length;
+    now = yawbleFound('signed-in', 'Signed in to Yawble Cloud.');
+    answer(installed);
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'agents.install').map((c) => c.params)).toEqual([{ cli: 'yawble-agent' }]);
+    expect(w.get('[data-test=agents-notice]').text()).toBe('Yawble Agent version 2026.12.09.1 is installed.');
+    expect(w.text()).not.toContain('A terminal opened');
+    expect(calls.filter((c) => c.method === 'agents.detect').length).toBe(detects + 1);
+    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-found]').text()).toBe('Found');
+    expect(w.find('[data-test=agents-error]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("Install refused (the checksum did not match): the core's sentence as it is, nothing else changes", async () => {
+    const sentence = 'The download did not match its checksum; nothing was installed.';
+    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleMissing], 'credentials.status': () => signedIn,
+      'agents.install': () => { throw refusal('unavailable', sentence); } });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+    await w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-install-btn]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agents-error]').text()).toBe(sentence);
+    expect(w.find('[data-test=agents-notice]').exists()).toBe(false);
+    const btn = w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-install-btn]');
+    expect(btn.text()).toBe('Install');
+    expect(btn.attributes('disabled')).toBeUndefined();
+    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-found]').text()).toBe('Not found');
+  });
+
+  it('Update: a newer release says the new version; already current says so; neither opens a terminal', async () => {
+    let answer: { updated: boolean; version: string; path: string } = { updated: true, version: '2026.12.09.1', path: installed.path };
+    let hold: Promise<void> | null = null;
+    const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', 'Signed in to Yawble Cloud.')], 'credentials.status': () => signedIn,
+      'agents.update': async () => { if (hold) await hold; return answer; } });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+    let release!: () => void;
+    hold = new Promise<void>((r) => { release = r; });
+    await w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').text()).toContain('Updating…');
+    const detects = calls.filter((c) => c.method === 'agents.detect').length;
+    release();
+    hold = null;
+    await flushPromises();
+    expect(w.get('[data-test=agents-notice]').text()).toBe('Yawble Agent is updated to version 2026.12.09.1.');
+    expect(calls.filter((c) => c.method === 'agents.detect').length).toBe(detects + 1);
+
+    answer = { updated: false, version: '2026.12.09.1', path: installed.path };
+    await w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agents-notice]').text()).toBe('Yawble Agent is up to date (version 2026.12.09.1).');
+    expect(calls.filter((c) => c.method === 'agents.update').map((c) => c.params)).toEqual([{ cli: 'yawble-agent' }, { cli: 'yawble-agent' }]);
     expect(calls.some((c) => c.method === 'agents.checkForUpdates')).toBe(false);
+    expect(w.text()).not.toContain('A terminal opened');
   });
 
-  it('not configured: the core\'s line in warning style and "not configured", no Yawble Cloud sign-in line', async () => {
-    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('not-signed-in', notConfiguredLine)], 'credentials.status': () => keyStatus(null) });
+  it("Update refused: the core's sentence as it is", async () => {
+    const sentence = 'Yawble Cloud has no Yawble Agent release for this computer.';
+    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', 'x')], 'credentials.status': () => signedIn,
+      'agents.update': () => { throw refusal('unavailable', sentence); } });
     const w = mount(AgentsDialog, { props: { api } });
     await flushPromises();
-    const line = w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-signin]');
-    expect(line.classes()).toContain('warn');
-    expect(line.attributes('data-status')).toBe('not-signed-in');
-    expect(line.text()).toBe(notConfiguredLine);
-    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=yawble-model-status]').text()).toBe('Model endpoint: not configured');
-    expect(w.get('[data-test=agent-cli-yawble-agent]').text()).not.toContain('Sign in to Yawble Cloud');
+    await w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agents-error]').text()).toBe(sentence);
+    expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').text()).toBe('Update');
+  });
+
+  it("a Test or Terminal refused because Yawble Cloud is not signed in shows the core's sentence as it is", async () => {
+    const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('not-signed-in', NOT_SIGNED_IN)], 'credentials.status': () => signedIn,
+      'agents.testSessions': () => [], 'agents.test': () => { throw refusal('unavailable', NOT_SIGNED_IN); } });
+    const w = mount(AgentsDialog, { props: { api } });
+    await flushPromises();
+    await w.get('[data-test=test-yawble-agent]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agents-error]').text()).toBe(NOT_SIGNED_IN);
+    await w.get('[data-test=terminal-yawble-agent]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=agents-error]').text()).toBe(NOT_SIGNED_IN);
   });
 
   it('no Yawble Agent tile: credentials.status is not asked; a failed read shows no status and no error', async () => {
@@ -443,140 +500,26 @@ describe('agents screen: Yawble Agent', () => {
     const b = fakeApi({ ...quiet, 'agents.detect': () => [yawbleMissing], 'credentials.status': () => { throw new Error('unknown method'); } });
     const w = mount(AgentsDialog, { props: { api: b.api } });
     await flushPromises();
-    expect(w.get('[data-test=yawble-model-status]').attributes('data-state')).toBe('unknown');
+    expect(w.get('[data-test=yawble-model]').attributes('data-state')).toBe('unknown');
     expect(w.find('[data-test=agents-error]').exists()).toBe(false);
   });
 
-  it('Set endpoint and key: a dialog with the base URL focused and a masked key; Save sends both, then the tile shows the host only', async () => {
-    let status = keyStatus(null);
-    const { api, calls } = fakeApi({
-      ...quiet, 'agents.detect': () => [yawbleFound(status.yawbleAgent.configured ? 'signed-in' : 'not-signed-in', status.yawbleAgent.configured ? configuredLine : notConfiguredLine)],
-      'credentials.status': () => status,
-      'credentials.setYawbleAgentKey': () => { status = keyStatus('my-resource.example.com'); return status; },
-    });
-    const w = mount(AgentsDialog, { props: { api }, attachTo: document.body });
+  it('a cloud viewer without "Credentials, connections and sign-ins" sees the status, Sign out disabled and where to allow it; Update follows installs', async () => {
+    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: true };
     try {
-      await flushPromises();
-      await w.get('[data-test=yawble-model-set]').trigger('click');
-      const d = w.get('[data-test=yawble-key-dialog]');
-      expect(w.find('[role=dialog][aria-label="Model endpoint and key · Yawble Agent"]').exists()).toBe(true);
-      expect(document.activeElement).toBe(d.get('[data-test=yawble-key-url]').element);
-      expect(d.get('[data-test=yawble-key-input]').attributes('type')).toBe('password');
-      expect(d.find('[data-test=yawble-key-current]').exists()).toBe(false);
-      await d.get('[data-test=yawble-key-url]').setValue('  https://my-resource.example.com/openai/v1 ');
-      await d.get('[data-test=yawble-key-input]').setValue(` ${SECRET} `);
-      await d.get('[data-test=yawble-key-input]').trigger('keydown', { key: 'Enter' }); // Enter in a field saves
-      await flushPromises();
-      expect(calls.find((c) => c.method === 'credentials.setYawbleAgentKey')!.params).toEqual({ baseUrl: 'https://my-resource.example.com/openai/v1', key: SECRET });
-      expect(w.find('[data-test=yawble-key-dialog]').exists()).toBe(false);
-      expect(w.get('[data-test=yawble-model-status]').text()).toBe('Model endpoint: my-resource.example.com · key saved');
-      expect(w.get('[data-test=agents-notice]').text()).toBe("Yawble Agent's model endpoint and key saved.");
-      // Detected again, so the core's own line follows.
-      expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=cli-signin]').text()).toBe(configuredLine);
-      expect(calls.filter((c) => c.method === 'agents.detect').length).toBe(2);
-      expect(w.html()).not.toContain(SECRET);
-      expect(w.html()).not.toContain('/openai/v1');
-
-      // Change: the dialog says which host it replaces, with empty fields (nothing shown back).
-      await w.get('[data-test=yawble-model-set]').trigger('click');
-      expect(w.get('[data-test=yawble-key-current]').text()).toBe('my-resource.example.com');
-      expect((w.get('[data-test=yawble-key-url]').element as HTMLInputElement).value).toBe('');
-      expect((w.get('[data-test=yawble-key-input]').element as HTMLInputElement).value).toBe('');
-      await w.get('[data-test=yawble-key-cancel]').trigger('click');
-      expect(w.find('[data-test=yawble-key-dialog]').exists()).toBe(false);
-    } finally { w.unmount(); }
-  });
-
-  it.each([
-    ['bad_endpoint', 'that endpoint cannot be used: the endpoint must be https://'],
-    ['empty', "paste the endpoint's API key"],
-    ['bad_format', "that does not look like the endpoint's API key: one line, no spaces, at least 8 characters"],
-  ])('the core\'s %s refusal shows in the dialog as plain text, and the dialog stays open', async (code, message) => {
-    const { api } = fakeApi({
-      ...quiet, 'agents.detect': () => [yawbleMissing], 'credentials.status': () => keyStatus(null),
-      'credentials.setYawbleAgentKey': () => { throw new Error(`Error invoking remote method 'core:call': CoreRpcError[${code}]: ${message}`); },
-    });
-    const w = mount(AgentsDialog, { props: { api } });
-    await flushPromises();
-    await w.get('[data-test=yawble-model-set]').trigger('click');
-    await w.get('[data-test=yawble-key-url]').setValue('http://x');
-    await w.get('[data-test=yawble-key-input]').setValue('short');
-    await w.get('[data-test=yawble-key-save]').trigger('click');
-    await flushPromises();
-    expect(w.get('[data-test=yawble-key-dialog] [data-test=yawble-key-error]').text()).toBe(message);
-    expect(w.get('[data-test=yawble-key-error]').text()).not.toContain(code);
-    expect(w.find('[data-test=agents-error]').exists()).toBe(false);
-    expect(w.get('[data-test=yawble-model-status]').text()).toBe('Model endpoint: not configured');
-  });
-
-  it('while the save runs, Escape, ✕ and a backdrop click do nothing; Cancel and Save are disabled; a refusal then shows', async () => {
-    let reject: (e: Error) => void = () => {};
-    const { api } = fakeApi({
-      ...quiet, 'agents.detect': () => [yawbleMissing], 'credentials.status': () => keyStatus(null),
-      'credentials.setYawbleAgentKey': () => new Promise((_, no) => { reject = no; }),
-    });
-    const w = mount(AgentsDialog, { props: { api } });
-    try {
-      await flushPromises();
-      await w.get('[data-test=yawble-model-set]').trigger('click');
-      await w.get('[data-test=yawble-key-url]').setValue('https://my-resource.example.com');
-      await w.get('[data-test=yawble-key-input]').setValue(SECRET);
-      await w.get('[data-test=yawble-key-save]').trigger('click');
-      await flushPromises();
-      expect(w.get('[data-test=yawble-key-save]').attributes('aria-busy')).toBe('true');
-      expect(w.get('[data-test=yawble-key-cancel]').attributes('disabled')).toBeDefined();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      w.get('[data-test=yawble-key-dialog]').element.closest('[role=dialog]')!.querySelector<HTMLElement>('[data-test=modal-close]')!.click();
-      const backdrop = w.get('[data-test=yawble-key-dialog]').element.closest('.backdrop')!;
-      backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      await flushPromises();
-      expect(w.find('[data-test=yawble-key-dialog]').exists()).toBe(true);
-      reject(new Error('CoreRpcError[bad_endpoint]: that endpoint cannot be used: the endpoint must use https\'s own port (443)'));
-      await flushPromises();
-      expect(w.get('[data-test=yawble-key-error]').text()).toBe("that endpoint cannot be used: the endpoint must use https's own port (443)");
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await flushPromises();
-      expect(w.find('[data-test=yawble-key-dialog]').exists()).toBe(false);
-    } finally { w.unmount(); }
-  });
-
-  it('Remove sends credentials.remove yawbleAgentKey; the tile then says not configured; a failure shows as the screen\'s error', async () => {
-    let status = keyStatus('my-resource.example.com');
-    let fail = false;
-    const { api, calls } = fakeApi({
-      ...quiet, 'agents.detect': () => [yawbleFound('signed-in', configuredLine)], 'credentials.status': () => status,
-      'credentials.remove': () => { if (fail) throw new Error('CoreRpcError[bad_credential]: no credential named \'x\''); status = keyStatus(null); return status; },
-    });
-    const w = mount(AgentsDialog, { props: { api } });
-    await flushPromises();
-    fail = true;
-    await w.get('[data-test=yawble-model-remove]').trigger('click');
-    await flushPromises();
-    expect(w.get('[data-test=agents-error]').text()).toBe("no credential named 'x'");
-    fail = false;
-    await w.get('[data-test=yawble-model-remove]').trigger('click');
-    await flushPromises();
-    expect(calls.filter((c) => c.method === 'credentials.remove').map((c) => c.params)).toEqual([{ which: 'yawbleAgentKey' }, { which: 'yawbleAgentKey' }]);
-    expect(w.get('[data-test=yawble-model-status]').text()).toBe('Model endpoint: not configured');
-    expect(w.find('[data-test=yawble-model-remove]').exists()).toBe(false);
-    expect(w.get('[data-test=agents-notice]').text()).toBe("Yawble Agent's model endpoint and key removed.");
-    expect(w.find('[data-test=agents-error]').exists()).toBe(false);
-  });
-
-  it('a cloud viewer without "Credentials, connections and sign-ins" sees the status, the buttons disabled and where to allow it', async () => {
-    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: true, credentials: false, backups: false, logs: false, agentTerminals: true };
-    try {
-      const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', configuredLine)], 'credentials.status': () => keyStatus('my-resource.example.com') }, true);
+      const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', 'x')], 'credentials.status': () => signedIn }, true);
       const w = mount(AgentsDialog, { props: { api } });
       await flushPromises();
-      expect(w.get('[data-test=yawble-model-status]').text()).toBe('Model endpoint: my-resource.example.com · key saved');
-      expect(w.get('[data-test=yawble-model-set]').attributes('disabled')).toBeDefined();
-      expect(w.get('[data-test=yawble-model-remove]').attributes('disabled')).toBeDefined();
+      expect(w.get('[data-test=yawble-cloud-status]').text()).toBe('Signed in on cloud.yawble.ai: model calls are billed to your organization');
+      expect(w.get('[data-test=yawble-cloud-signout]').attributes('disabled')).toBeDefined();
+      expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').attributes('disabled')).toBeDefined();
       expect(w.get('[data-group=credentials]').text()).toBe(onlyOnComputerText('credentials'));
-      cloudAllows.value = { ...cloudAllows.value, credentials: true };
+      cloudAllows.value = { ...cloudAllows.value, credentials: true, installs: true };
       await flushPromises();
-      expect(w.get('[data-test=yawble-model-set]').attributes('disabled')).toBeUndefined();
+      expect(w.get('[data-test=yawble-cloud-signout]').attributes('disabled')).toBeUndefined();
+      expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').attributes('disabled')).toBeUndefined();
       expect(w.find('[data-group=credentials]').exists()).toBe(false);
+      expect(w.get('[data-test=agents-remote-note]').text()).toContain("Yawble Agent's need no terminal");
     } finally { cloudAllows.value = null; }
   });
 });
