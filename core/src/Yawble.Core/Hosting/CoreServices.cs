@@ -537,7 +537,13 @@ public sealed class CoreServices : IAsyncDisposable
             canonicalize: Yawble.Core.Policy.HostPathCanonicalizer.Canonicalize);
         BindFolderAsksToBus();
         BindIntegrationsToLink();
+        // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
+        ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
+        if (Launch.Launcher is { } policyLauncher) policyLauncher.YawbleAgentPolicy = ComputerPolicy.AgentFile;
     }
+
+    /// <summary>The computer policy applied on this computer (from the Cloud Link's policy bundles).</summary>
+    public Yawble.Core.Link.ComputerPolicyStore ComputerPolicy { get; private set; } = null!;
 
     /// <summary>
     /// Host tasks: the programs a team may have run on this computer, outside any sandbox, under the person's approval pinned to what runs.

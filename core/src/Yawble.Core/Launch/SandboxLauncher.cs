@@ -810,6 +810,12 @@ public sealed class SandboxLauncher(
 
     public RunRegistry Registry => registry;
 
+    /// <summary>
+    /// The computer policy every Yawble Agent run is held to (its file and this computer's instance id), read at each launch;
+    /// null, or answering null: none, and the run gets neither variable nor file.
+    /// </summary>
+    public Func<YawbleAgentPolicyFile?>? YawbleAgentPolicy { get; set; }
+
     /// <summary>Tests only: sees each run's input to the request compiler just before it is compiled.</summary>
     internal Action<RunSpec>? Compiling { get; set; }
 
@@ -1070,6 +1076,8 @@ public sealed class SandboxLauncher(
                         // Read the web: the CA's public certificate and the env that points the run's clients at it,
                         // only when this run's team has it on (the gateway factory decided, GatewayRunFactory).
                         ReadWeb = gateway.ReadWeb,
+                        // The computer policy this Yawble Agent run is held to, as it is now.
+                        YawbleAgentPolicy = layout.Cli == AgentCli.YawbleAgent ? this.YawbleAgentPolicy?.Invoke() : null,
                     };
                     Compiling?.Invoke(spec);
                     compiled = SandboxRequestCompiler.Compile(policy, spec, host.Canonicalize);
@@ -1079,6 +1087,10 @@ public sealed class SandboxLauncher(
                         Agents.RunArgv.ForRecord(compiled.Argv, prompt, [token, .. layout.CliInstall.SecretEnvironment.Values, AgentPresets.CopilotPlaceholder(token)]));
                     if (request.Bus?.Checkout?.CloneBaseCommit is { } cloneBase) records.BaseCommit(runKey, cloneBase);
                     gateway.Configure(compiled.Gateway);
+                    // Yawble Agent: an earlier run's computer policy file goes first, so this run's is written fresh (never
+                    // merged into what a run left there) and a run without a policy finds none.
+                    if (layout.Cli == AgentCli.YawbleAgent && Ops.HostWrites.Exists(layout.Workspace, AgentPresets.YawbleAgentPolicyPath(layout)))
+                        Ops.HostWrites.Delete(layout.Workspace, AgentPresets.YawbleAgentPolicyPath(layout));
                     RunFolders.Prepare(layout, compiled.Seeds);
                     // Read the web off for this run: an earlier run's CA files (public certificates) are removed, so a
                     // client that looks for them by name finds none.

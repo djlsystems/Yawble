@@ -138,6 +138,67 @@ public sealed class YawbleAgentModelLaunchTests
     private const string CloudToken = "yat_FAKE-agent-token-for-tests-0000";
 
     [Fact]
+    public async Task WithAComputerPolicy_TheRunGetsItsFileFresh_AndTheInstanceId()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var policy = new YawbleAgentPolicyFile("inst_Q1w2E3r4",
+            """{"org":{"id":"org_A1","name":"Acme"},"managed":true,"version":8,"settings":{"agent.noYolo":true},"instanceId":"inst_Q1w2E3r4","issued":"2026-12-08T12:00:00.0000000Z","sig":null}""");
+        kit.Launcher.YawbleAgentPolicy = () => policy;
+        // An earlier run left a file with a key of its own: this run's is written fresh, never merged with it.
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        var file = AgentPresets.YawbleAgentPolicyPath(layout);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{"settings":{"agent.webTools":true},"extra":1}""");
+
+        string? during = null;
+        JsonObject? request = null;
+        kit.Backend.Script = (req, p) =>
+        {
+            request = req;
+            during = File.Exists(file) ? File.ReadAllText(file) : null;
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal(policy.Content, during);
+        var env = LaunchKit.Env(request!);
+        Assert.Equal(file, env["YAWBLE_AGENT_POLICY"]);
+        Assert.Equal("inst_Q1w2E3r4", env["YAWBLE_INSTANCE_ID"]);
+    }
+
+    [Fact]
+    public async Task WithoutAComputerPolicy_TheRunGetsNeitherVariable_AndAnEarlierRunsFileIsRemoved()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        kit.Launcher.YawbleAgentPolicy = () => null;
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        var file = AgentPresets.YawbleAgentPolicyPath(layout);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, """{"settings":{"agent.noYolo":true}}""");
+
+        bool? fileDuringRun = null;
+        JsonObject? request = null;
+        kit.Backend.Script = (req, p) =>
+        {
+            request = req;
+            fileDuringRun = File.Exists(file);
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.False(fileDuringRun);
+        var env = LaunchKit.Env(request!);
+        Assert.DoesNotContain("YAWBLE_AGENT_POLICY", env.Keys);
+        Assert.DoesNotContain("YAWBLE_INSTANCE_ID", env.Keys);
+    }
+
+    [Fact]
     public async Task SignedInToYawbleCloud_TheRunGetsThePlaceholderOnly_AndTheTokenIsInNoFileEnvOrRecord()
     {
         using var creds = new TempDb();

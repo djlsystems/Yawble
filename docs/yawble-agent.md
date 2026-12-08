@@ -26,6 +26,22 @@ reached through the run's proxy) and the run's own token in `YAWBLE_AGENT_GATEWA
 The variables older builds read (`YAWBLE_AGENT_BASE_URL`, `YAWBLE_AGENT_API_KEY`, `YAWBLE_AGENT_AUTH_MODE`) are never
 set, and a run that would carry one is refused.
 
+## The computer policy
+
+While the organization this computer is attached to (Settings → Cloud Link) has a computer policy applied here, every
+Yawble Agent run also gets:
+
+- `YAWBLE_INSTANCE_ID`: this computer's instance id on the Cloud Link, so the agent's own sign-in is bound to it.
+- `YAWBLE_AGENT_POLICY`: the path of `<member's home>/.yawble/agent-policy.json`, which the app writes fresh before the
+  run starts. It has the shape of Yawble Cloud's `GET /api/agent/policy` answer (`org`, `managed`, `version`,
+  `settings`, `instanceId`, `issued`, `sig: null`) with the `agent.*` keys only; the desktop's own keys
+  (`desktop.orgActionsLock`) are never in it.
+
+Without a policy, or with a version that manages nothing (`{}`), neither variable is set and the file is removed before
+the run. The applied policy itself is kept in the app's data folder (`computer-policy.json`) and is cleared when the
+computer is detached. A policy with `desktop.orgActionsLock: "run_and_tell"` locks "Actions from my organization" to Run
+and tell me, shown as "Managed by <Org> (version n)"; versions only go up.
+
 ## What is refused while not linked or not signed in
 
 Each of these is refused with the sentence above, error code `unavailable`, before anything is kept or started:
