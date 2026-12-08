@@ -146,23 +146,38 @@ internal sealed class DeliverableStallWatch
                 if (StandingRaise(thread, manager?.Qualified) is { } raise)
                     _raised.TryAdd(id, new StallRaise(team.Id, team.Name, id, raise.OccurredAt, RaiseTitle(team.Name, id)));
                 else if (decision.Action != StallAction.Raise) _raised.Remove(id);
+                // What the screens show of it: read again from the thread when a nudge or raise was just added to it.
+                if (_clocks.ContainsKey(id) || _raised.ContainsKey(id))
+                {
+                    var read = decision.Action == StallAction.None ? thread : _store.Deliverable(id);
+                    var state = StateOf(id, read, manager?.Qualified, _clocks.GetValueOrDefault(id), now);
+                    if (Shown(state, read, manager?.Qualified)) _shown[id] = new StallShown(team.Id, team.Name, state);
+                    else _shown.Remove(id);
+                }
+                else _shown.Remove(id);
             }
         }
         // Ended (or gone) deliverables keep no stall.
         foreach (var id in _clocks.Keys.Where(k => !open.Contains(k)).ToList()) _clocks.Remove(id);
         foreach (var id in _raised.Keys.Where(k => !open.Contains(k)).ToList()) _raised.Remove(id);
+        foreach (var id in _shown.Keys.Where(k => !_clocks.ContainsKey(k) && !_raised.ContainsKey(k)).ToList()) _shown.Remove(id);
         Snapshot();
         return fired;
     }
 
+    /// <summary>The deliverables shown as stalled (nudged or raised, still at a dead end or with the raise standing), by deliverable.</summary>
+    private readonly Dictionary<long, StallShown> _shown = [];
+
     private volatile IReadOnlyList<StallRaise> _raisesNow = [];
     private volatile IReadOnlyDictionary<long, DateTimeOffset> _stalledNow = new Dictionary<long, DateTimeOffset>();
+    private volatile IReadOnlyDictionary<long, StallShown> _shownNow = new Dictionary<long, StallShown>();
 
     /// <summary>Publishes the raises and stalls as they stand, for the screens' reads that do not take the gate.</summary>
     private void Snapshot()
     {
         _raisesNow = [.. _raised.Values.OrderBy(r => r.At)];
         _stalledNow = _clocks.ToDictionary(kv => kv.Key, kv => kv.Value.Since);
+        _shownNow = new Dictionary<long, StallShown>(_shown);
     }
 
     private bool AtDepthLimit(IReadOnlyList<Message> thread) => _depthLimit > 0 && thread.Max(m => m.Depth) + 1 > _depthLimit;
@@ -212,4 +227,7 @@ internal sealed class DeliverableStallWatch
 
     /// <summary>The deliverables stalled at the last check, with when each was first seen. Safe from any thread, without the gate.</summary>
     internal IReadOnlyDictionary<long, DateTimeOffset> Stalled() => _stalledNow;
+
+    /// <summary>The deliverables shown as stalled at the last check, by deliverable. Safe from any thread, without the gate.</summary>
+    internal IReadOnlyDictionary<long, StallShown> ShownNow() => _shownNow;
 }

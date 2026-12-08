@@ -11,6 +11,7 @@ import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import AlertMark from './AlertMark.vue';
 import TeamStateChip from './TeamStateChip.vue';
+import StallLine from './StallLine.vue';
 import TeamMembers from './TeamMembers.vue';
 import TeamDeliverables from './TeamDeliverables.vue';
 import RunningOutline from './RunningOutline.vue';
@@ -164,6 +165,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
           <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" /><TeamStateChip :team="t" data-test="team-state" /></span>
           <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
+          <StallLine :stall="t.stall" />
         </button>
         <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
           <template v-if="confirmDelete !== t.id">

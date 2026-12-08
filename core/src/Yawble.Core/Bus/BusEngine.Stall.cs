@@ -80,6 +80,14 @@ public sealed partial class BusEngine
     /// </summary>
     public IReadOnlyDictionary<long, DateTimeOffset> StalledNow() => _stall.Stalled();
 
+    /// <summary>
+    /// The deliverables shown as stalled at the watcher's last check: still at a dead end with nothing moved since its
+    /// Manager's last nudge (in the last two hours), or with its raise to the person standing
+    /// (<see cref="DeliverableStallRules.Shown"/>). Within the grace period, before any nudge, a deliverable is not in it.
+    /// By deliverable; never waits for the gate (deliverables.list and app.overview read it).
+    /// </summary>
+    public IReadOnlyDictionary<long, StallShown> StallsNow() => _stall.ShownNow();
+
     /// <summary>The grace period in force, in minutes (the default 5 when none is kept).</summary>
     public Task<int> StallGraceMinutesAsync(CancellationToken ct = default) =>
         WithGate(() => (int)DeliverableStallWatch.GraceOf(_store).TotalMinutes, ct);
