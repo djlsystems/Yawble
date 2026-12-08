@@ -25,6 +25,7 @@ public class AuditClassificationTests
         "agents.setDefaultModel",
         "agents.stopTest",
         "agents.test",
+        "agents.update",
         "backlog.add",
         "backlog.archive",
         "backlog.attach",
