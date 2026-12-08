@@ -5,6 +5,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';
+import { openHostRun } from '../hostRuns';
+import { coverRelationWords } from '../../../shared/hostTasks';
 import { runValuesText } from '../programAsks';
 import { askedByWords, runTone } from '../taskRuns';
 import { formatDuration, useNow } from '../timeline/time';
@@ -31,10 +33,16 @@ const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const stopError = ref<string | null>(null);
 const stopping = ref(false);
+/** A Run anyway on its way, and its refusal or error (it stays until the next one). */
+const runningAnyway = ref(false);
+const anywayError = ref<string | null>(null);
 const now = useNow();
 
-const going = (v: HostRunView | null) => !!v && (v.state === 'running' || v.state === 'queued');
+/** Still going: running, waiting its turn, or folded into another run that has not ended it yet. */
+const going = (v: HostRunView | null) => !!v && (v.state === 'running' || v.state === 'queued' || (!!v.coveredBy && v.endedAt === null));
 const live = computed(() => going(view.value));
+/** Folded into another run (the core's coveredBy) while it goes: it gets that run's result, so it is not shown as waiting. */
+const cover = computed(() => (view.value && live.value ? view.value.coveredBy ?? null : null));
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let closed = false;
@@ -75,7 +83,9 @@ async function read(): Promise<void> {
   }
 }
 
-watch(() => props.runId, () => { clearTimer(); view.value = null; notice.value = null; error.value = null; stopError.value = null; void read(); }, { immediate: true });
+watch(() => props.runId, () => {
+  clearTimer(); view.value = null; notice.value = null; error.value = null; stopError.value = null; anywayError.value = null; void read();
+}, { immediate: true });
 onBeforeUnmount(() => { closed = true; clearTimer(); });
 
 const elapsed = computed(() => {
@@ -88,15 +98,19 @@ const values = computed(() => runValuesText(view.value?.values ?? null, []));
 const title = computed(() => (view.value ? `Run ${view.value.runId} · ${view.value.task}` : `Run ${props.runId}`));
 const logText = computed(() => (view.value?.lines ?? []).join('\n'));
 
-/** "Stop run 59 (test-ref)? Its run is recorded as stopped."; a queued run is taken out of the queue instead. */
-const stopQuestion = (v: HostRunView) => (v.state === 'queued'
-  ? `Cancel run ${v.runId} (${v.task})? It is taken out of the queue and will not run.`
-  : `Stop run ${v.runId} (${v.task})? Its run is recorded as stopped.`);
+/** Queued, or covered by another run: it has not started, so Stop is Cancel. */
+const notStarted = (v: HostRunView) => v.state === 'queued' || !!v.coveredBy;
+/** "Stop run 59 (test-ref)? Its run is recorded as stopped."; a queued or covered run is taken out instead. */
+const stopQuestion = (v: HostRunView) => (v.coveredBy
+  ? `Cancel run ${v.runId} (${v.task})? It no longer follows run ${v.coveredBy.runId} and will not run.`
+  : v.state === 'queued'
+    ? `Cancel run ${v.runId} (${v.task})? It is taken out of the queue and will not run.`
+    : `Stop run ${v.runId} (${v.task})? Its run is recorded as stopped.`);
 
 async function stop(): Promise<void> {
   const v = view.value;
-  if (!v || !going(v) || stopping.value || readOnly.value) return;
-  if (!(await confirmDialog({ message: stopQuestion(v), okLabel: v.state === 'queued' ? 'Cancel the run' : 'Stop', danger: true }))) return;
+  if (!v || !going(v) || stopping.value || runningAnyway.value || readOnly.value) return;
+  if (!(await confirmDialog({ message: stopQuestion(v), okLabel: notStarted(v) ? 'Cancel the run' : 'Stop', danger: true }))) return;
   stopping.value = true;
   stopError.value = null;
   notice.value = null;
@@ -111,8 +125,31 @@ async function stop(): Promise<void> {
   if (!closed) { clearTimer(); await read(); }
 }
 
-/** Escape, the close button and the backdrop do nothing while a Stop is on its way: its answer shows here. */
-function close() { if (!stopping.value) emit('close'); }
+/**
+ * Run anyway (a covered request, the person's level only): asks the core for a run of the same task with the same
+ * values that joins and folds into nothing (tasks.runNow runAnyway: true). The core's answer shows here; a refusal
+ * shows as an error.
+ */
+async function runAnyway(): Promise<void> {
+  const v = view.value;
+  if (!v || !cover.value || runningAnyway.value || stopping.value || readOnly.value) return;
+  runningAnyway.value = true;
+  anywayError.value = null;
+  notice.value = null;
+  try {
+    const r = await api.call('tasks.runNow', { teamId: v.teamId, name: v.task, ...(v.values ? { values: v.values } : {}), runAnyway: true });
+    if (r.kind === 'refused') anywayError.value = r.text;
+    else notice.value = r.text || (r.runId ? `Run ${r.runId} asked for.` : 'Asked for.');
+  } catch (e) {
+    anywayError.value = errorText(e);
+  } finally {
+    runningAnyway.value = false;
+  }
+  if (!closed) { clearTimer(); await read(); }
+}
+
+/** Escape, the close button and the backdrop do nothing while a Stop or a Run anyway is on its way: its answer shows here. */
+function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
 </script>
 
 <template>
@@ -121,18 +158,30 @@ function close() { if (!stopping.value) emit('close'); }
       <p v-if="!view && !error" class="muted small" data-test="host-run-loading">Reading the run…</p>
       <template v-if="view">
         <div class="head">
-          <span class="state" :class="runTone(view)" data-test="host-run-state">{{ view.text }}</span>
-          <span class="muted" data-test="host-run-elapsed">{{ view.state === 'queued' ? 'waiting' : live ? 'running for' : 'took' }} {{ elapsed }}</span>
+          <template v-if="cover">
+            <span class="state" data-test="host-run-state">Covered by
+              <button class="link" type="button" data-test="host-run-cover" :data-run="cover.runId" :title="`Open run ${cover.runId}`" @click="openHostRun(cover.runId)">run {{ cover.runId }}</button></span>
+            <span class="muted" data-test="host-run-cover-relation">{{ coverRelationWords(cover) }}</span>
+          </template>
+          <template v-else>
+            <span class="state" :class="runTone(view)" data-test="host-run-state">{{ view.text }}</span>
+            <span class="muted" data-test="host-run-elapsed">{{ view.state === 'queued' ? 'waiting' : live ? 'running for' : 'took' }} {{ elapsed }}</span>
+          </template>
           <span class="grow" />
-          <button v-if="live && !readOnly" class="danger" data-test="host-run-stop" :disabled="stopping" :aria-busy="stopping" @click="stop">
-            <BusyLabel :busy="stopping" :text="view.state === 'queued' ? 'Cancelling…' : 'Stopping…'">{{ view.state === 'queued' ? 'Cancel' : 'Stop' }}</BusyLabel></button>
+          <button v-if="cover && !readOnly" data-test="host-run-anyway" :disabled="runningAnyway || stopping" :aria-busy="runningAnyway"
+            title="Run it for its own values now, without waiting for the run that covers it" @click="runAnyway">
+            <BusyLabel :busy="runningAnyway" text="Asking…">Run anyway</BusyLabel></button>
+          <button v-if="live && !readOnly" class="danger" data-test="host-run-stop" :disabled="stopping || runningAnyway" :aria-busy="stopping" @click="stop">
+            <BusyLabel :busy="stopping" :text="notStarted(view) ? 'Cancelling…' : 'Stopping…'">{{ notStarted(view) ? 'Cancel' : 'Stop' }}</BusyLabel></button>
         </div>
         <p class="small muted" data-test="host-run-about">
-          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor"> · waits for run {{ view.waitsFor }}</template>
+          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for run {{ view.waitsFor }}</template>
         </p>
+        <p v-if="cover" class="small muted" data-test="host-run-cover-note">It gets the result of run {{ cover.runId }}.<template v-if="cover.relation === 'ancestor'"> Should that run fail, it runs on its own for its own commit.</template></p>
       </template>
       <p v-if="notice" class="ok small" role="status" data-test="host-run-notice">{{ notice }}</p>
       <p v-if="stopError" class="error small" data-test="host-run-stop-error">{{ stopError }}</p>
+      <p v-if="anywayError" class="error small" data-test="host-run-anyway-error">{{ anywayError }}</p>
       <p v-if="error" class="error small" data-test="host-run-error">{{ error }}</p>
       <template v-if="view">
         <section v-if="view.failures.length" class="failures" data-test="host-run-failures">
@@ -141,7 +190,7 @@ function close() { if (!stopping.value) emit('close'); }
         </section>
         <h3>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</h3>
         <pre v-if="view.lines.length" ref="logEl" class="log mono" data-test="host-run-log">{{ logText }}</pre>
-        <p v-else class="muted small" data-test="host-run-log-empty">{{ view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        <p v-else class="muted small" data-test="host-run-log-empty">{{ cover ? `It runs nothing itself while run ${cover.runId} covers it.` : view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
         <p v-if="view.logPath" class="small muted">Log: <span class="mono" data-test="host-run-log-path">{{ view.logPath }}</span></p>
       </template>
     </div>
@@ -162,6 +211,7 @@ h3 { font-size: 13px; margin: 8px 0 2px; }
 .small { font-size: 12px; margin: 2px 0; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
 .danger { color: var(--bad); }
+.link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 @media (max-width: 759.98px) {
   .head button { min-height: 44px; }
   .log { max-height: none; }

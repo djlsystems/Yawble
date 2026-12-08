@@ -6,7 +6,8 @@ import { runningWords } from '../shared/uiText';
  * The wait lives here in the app's main process, so closing the window does not drop it. It reads app.overview
  * every few seconds and does the restart or the quit once, as soon as no host task is listed. A read that fails, or
  * an overview saying the host tasks could not be read (hostTasks: null), keeps waiting: it never restarts or quits on
- * a guess.
+ * a guess. A request covered by another run (coveredBy) follows that run: it is listed until that run's result
+ * reaches it, so the wait goes on with that run, and its line says which run covers it rather than that it is queued.
  */
 export type WaitKind = 'restart' | 'quit';
 

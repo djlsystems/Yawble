@@ -26,7 +26,11 @@ const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): v
 /** One "secret from a Connection" row: the variable, the Connection and which of its secret fields. */
 interface BindingRow { name: string; connectionId: number | null; field: string; connectionName: string }
 /** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
-interface Form { name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string }
+interface Form {
+  name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string;
+  /** How many of its runs may start together: 1 or more (the number box may hold anything while typed). */
+  runsAtOnce: number | string;
+}
 const NO_REPO = '';
 /** Ties each label to its field. */
 const uid = `program-${useId()}`;
@@ -40,6 +44,7 @@ const tips = {
   folder: 'Where it runs when it is in no repository: the full path of one of the team\'s folders, e.g. D:\\data\\reports. Empty: the team\'s documents folder.',
   args: 'What follows the program on its command line, one per line, e.g. run and then test for npm run test.',
   timeout: 'How long it may run before it is stopped, in seconds (10 to 7200), e.g. 600 for ten minutes.',
+  atOnce: 'How many of its runs may start together, e.g. 2 to test two commits side by side. 1 runs them one at a time, the others waiting their turn.',
   secret: 'A secret it needs, read from one of your Connections when it starts and given to it in a variable, e.g. DEPLOY_TOKEN from the Azure connection. The value is never shown and never reaches an agent.',
   checkAfter: 'What to look at once it has run, to know it worked, e.g. a URL that must answer 200: https://example.org/health.',
   watch: 'Files of the repository whose change makes Always allow ask you again, one per line, e.g. scripts/** for every file under scripts.',
@@ -66,6 +71,12 @@ function runsARepositoryScript(program: string, args: string): boolean {
   return first !== undefined && isRelativePath(first);
 }
 
+/** A runs at once value: a whole number of 1 or more, else undefined. */
+function runsAtOnceOf(v: unknown): number | undefined {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 ? n : undefined;
+}
+
 /** The core sends a binding's connectionId as a string ("7"); Connections have numeric ids. Normalised once, on load. */
 function connectionIdOf(v: number | string | null | undefined): number | null {
   if (v === null || v === undefined || v === '') return null;
@@ -73,11 +84,14 @@ function connectionIdOf(v: number | string | null | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 const kept = props.entry?.def ?? null;
+/** The entry's runs at once as the core sent it (in the definition, else beside it); undefined from an older core. */
+const keptRunsAtOnce = runsAtOnceOf(kept?.runsAtOnce ?? props.entry?.runsAtOnce);
 const form = ref<Form>(kept
   ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
     timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
-    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '' }
-  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '' });
+    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '',
+    runsAtOnce: keptRunsAtOnce ?? 1 }
+  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', runsAtOnce: 1 });
 const preview = ref<TaskPreview | null>(null);
 const error = ref<string | null>(null);
 const noRepo = computed(() => form.value.repo === NO_REPO);
@@ -108,6 +122,7 @@ function defOf(f: Form): HostTaskDef {
   const checkAfter = oneLine(f.checkAfter);
   const outside = f.repo === NO_REPO;
   const folder = f.folder.trim();
+  const runsAtOnce = runsAtOnceOf(f.runsAtOnce) ?? 1;
   return {
     name: f.name.trim() || programNameFor(f.program, args), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
     timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
@@ -115,8 +130,13 @@ function defOf(f: Form): HostTaskDef {
     envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
     ...(kept?.params?.length ? { params: kept.params } : {}),
     ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
+    // Sent when it is not the default, or to change an entry's back to 1.
+    ...(runsAtOnce !== 1 || keptRunsAtOnce !== undefined ? { runsAtOnce } : {}),
   };
 }
+
+/** What is wrong with Runs at once, or null. */
+const runsAtOnceProblem = computed(() => (runsAtOnceOf(form.value.runsAtOnce) === undefined ? 'Runs at once is a whole number, 1 or more.' : null));
 
 /** The computer's own pickers: absent in a remote view (a browser cannot browse the computer), where the path is typed. */
 const canPickFile = typeof props.api.pickFile === 'function' && !props.api.remote;
@@ -234,6 +254,13 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
       <span class="head"><label :for="`${uid}-timeout`">Time limit (seconds)</label><InfoTip :text="tips.timeout" label="Time limit" test="tip-timeout" /></span>
       <input :id="`${uid}-timeout`" v-model.number="form.timeoutSeconds" type="number" min="10" max="7200" data-test="task-timeout" />
     </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-at-once`">Runs at once</label><InfoTip :text="tips.atOnce" label="Runs at once" test="tip-runs-at-once" /></span>
+      <input :id="`${uid}-at-once`" v-model.number="form.runsAtOnce" type="number" min="1" step="1" class="narrow" data-test="task-runs-at-once"
+        :aria-describedby="`${uid}-at-once-help`" :aria-invalid="!!runsAtOnceProblem" />
+      <p :id="`${uid}-at-once-help`" class="muted small" data-test="task-runs-at-once-help">Raise it only when the task's runs are independent of each other.</p>
+      <p v-if="runsAtOnceProblem" class="error small" data-test="task-runs-at-once-problem">{{ runsAtOnceProblem }}</p>
+    </div>
     <div class="block bindings" data-test="task-bindings">
       <span class="head"><span class="label">Secret from a Connection</span><InfoTip :text="tips.secret" label="Secret from a Connection" test="tip-secret" /></span>
       <p class="muted small">The program gets it in a variable when it starts. The value is never shown, is hidden in the log, and never reaches an agent.</p>
@@ -288,7 +315,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
     <div class="row foot">
       <OnlyOnComputer :api="api" group="hostPrograms" />
-      <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
+      <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem || !!runsAtOnceProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>
     </div>
@@ -302,6 +329,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
 .wide { grid-column: 1 / -1; }
 .field { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; min-width: 0; }
 .field.block { margin-top: 8px; }
+.narrow { width: 6em; }
 .head { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; }
 .with-btn { display: flex; gap: 6px; align-items: center; }
 .with-btn input { flex: 1; min-width: 0; }

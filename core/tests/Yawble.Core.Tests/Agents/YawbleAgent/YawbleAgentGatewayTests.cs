@@ -12,7 +12,7 @@ namespace Yawble.Core.Tests.Agents.YawbleAgent;
 
 /// <summary>
 /// Yawble Agent's model calls through the run's gateway (yawble-agent.yawble.internal): the CLI posts &lt;base&gt;/chat/completions
-/// with the run token as its api-key; the gateway checks it, forwards to the ONE upstream the model source names (the
+/// with the run token (YAWBLE_AGENT_GATEWAY_TOKEN, its bearer; an api-key header is checked the same); the gateway checks it, forwards to the ONE upstream the model source names (the
 /// Yawble Cloud model proxy of the linked site) with the agent token as Authorization: Bearer, streams the answer back and
 /// files its usage. The placeholder is never replaced for any other host, a look-alike name or a path off the list; the
 /// token is never in the gateway log or the usage rows. A fake proxy (in memory, no port) stands in for the site.
@@ -212,6 +212,43 @@ public sealed class YawbleAgentGatewayTests : IAsyncDisposable
         using var allowed = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal("Bearer " + CloudToken, Assert.Single(_upstream.Requests).Authorization);
+    }
+
+    [Fact]
+    public async Task TheRunToken_AsItsGatewayTokenBearer_IsAccepted_AndReplacedUpstream()
+    {
+        // YAWBLE_AGENT_GATEWAY_TOKEN goes out as Authorization: Bearer <token>.
+        SignIn();
+        await using var gateway = Start();
+        using var client = ProxyClient.For(gateway);
+        var chat = Chat(Agent + "/chat/completions", null);
+        chat.Headers.TryAddWithoutValidation("Authorization", "Bearer " + gateway.Token.Value);
+        using var response = await client.SendAsync(chat, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var seen = Assert.Single(_upstream.Requests);
+        Assert.Equal("Bearer " + CloudToken, seen.Authorization);
+        Assert.DoesNotContain(gateway.Token.Value, seen.Authorization + seen.ApiKey + seen.Body + seen.Uri);
+
+        var wrong = Chat(Agent + "/chat/completions", null);
+        wrong.Headers.TryAddWithoutValidation("Authorization", "Bearer not-the-run-token");
+        using var refused = await client.SendAsync(wrong, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Single(_upstream.Requests);
+    }
+
+    [Fact]
+    public async Task ACallStraightToTheGatewaysLoopbackAddress_IsNotItsModelHost_AndNothingLeaves()
+    {
+        // A client given http://127.0.0.1:<port> skips the proxy and sends origin-form with that Host: the gateway serves
+        // the model only under its virtual host, so the run's URL stays http://yawble-agent.yawble.internal.
+        SignIn();
+        await using var gateway = Start();
+        var host = $"127.0.0.1:{gateway.Port}";
+        var request = $"POST /chat/completions HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {gateway.Token.Value}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}";
+        var (status, stream, conn) = await ProxyClient.RawAsync(gateway, request);
+        using (conn) await stream.DisposeAsync();
+        Assert.StartsWith("HTTP/1.1 403", status);
+        Assert.Empty(_upstream.Requests);
     }
 
     [Theory]

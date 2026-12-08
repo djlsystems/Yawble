@@ -111,12 +111,14 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, gateway.Run.Credential);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.Equal(ModelCatalog.YawbleAgentModels[0], env["YAWBLE_AGENT_MODEL"]);
         Assert.Equal(AgentPresets.YawbleAgentHome(layout), env["YAWBLE_AGENT_HOME"]);
         Assert.DoesNotContain("YAWBLE_AGENT_CLOUD_SITE", env.Keys);
         Assert.DoesNotContain("YAWBLE_AGENT_BRAVE_API_KEY", env.Keys);
+        foreach (var retired in new[] { "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_AUTH_MODE" })
+            Assert.DoesNotContain(retired, env.Keys);
         // The gateway plan serves the bus and the agent's model host, nothing else.
         Assert.Equal([AgentPresets.BusHost, AgentPresets.YawbleAgentModelHost], gateway.Plan!.Vhosts.Select(v => v.Host));
         // The bus is in its MCP file (so its tools load), and no seed is a sign-in.
@@ -156,8 +158,8 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         var env = LaunchKit.Env(request!);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.DoesNotContain("yat_", request!.ToJsonString());
         Assert.DoesNotContain("yat_", string.Join("\n", kit.Records.All().Select(r => r.ToString())));
         Assert.DoesNotContain("yat_", outcome.Payload);
@@ -194,8 +196,10 @@ public sealed class YawbleAgentModelLaunchTests
         await using var kit = await KitAsync(model);
         Assert.NotNull(new Modes(model).NotReady(AgentCli.YawbleAgent));
         var described = await kit.Launcher.DescribeAsync(AgentCli.YawbleAgent, null, null, Ct);
-        Assert.Contains("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
-        Assert.Contains("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_TOKEN", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_URL", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, described.HeadlessMode);
     }
 }
