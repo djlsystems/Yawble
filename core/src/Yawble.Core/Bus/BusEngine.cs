@@ -27,6 +27,12 @@ public sealed class BusOptions
     /// <summary>Tell a deliverable's owner, once, when its run ends with the deliverable open and nobody working it (on by default).</summary>
     public bool IdleOffer { get; init; } = true;
 
+    /// <summary>
+    /// The stall watcher: an open deliverable with nothing in motion for the grace period gets a nudge for its Manager, then
+    /// is raised to the person (<see cref="DeliverableStallWatch"/>). Off by default; the core's bus (BusHost) turns it on.
+    /// </summary>
+    public bool StallWatch { get; init; }
+
     /// <summary>Queue a retro item for the team's Manager when a deliverable_complete is accepted (on by default).</summary>
     public bool Retros { get; init; } = true;
 
@@ -125,6 +131,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
+        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit);
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
         _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld);
@@ -660,6 +667,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         Pump();
         if (OfferIdleReminders()) Pump();
         Schedule();
+        // Open deliverables nothing moves: a nudge for the Manager, then the person (after the idle offer and the
+        // scheduler, so what a run that just ended published is delivered and queued first).
+        if (_options.StallWatch && _stall.CheckIfDue())
+        {
+            Pump();
+            Schedule();
+        }
         _lease.TidyLease(_store.Clock.GetUtcNow()); // the 30-minute limit, and a raised heavyWorkAtOnce
     }
 
@@ -925,6 +939,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             });
             // The idle reminder is decided in the next pump pass, after what the run published has been delivered.
             if (result.Succeeded) _endedRuns.Add(run);
+            _stall.RunEnded(); // the stall watcher looks at once in the next pass
             Signal();
         }
         finally
