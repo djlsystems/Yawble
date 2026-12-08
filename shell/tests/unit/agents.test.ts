@@ -402,7 +402,7 @@ describe('agents screen: Yawble Agent', () => {
   const notConfiguredLine = 'Not configured: add your endpoint\'s base URL and key.';
   const keyStatus = (host: string | null) => ({
     claude: { mode: 'subscription' }, grok: { mode: 'login' },
-    yawbleAgent: { mode: 'ownKey', configured: host !== null, endpointHost: host, key: { connected: host !== null }, cloudAvailable: false },
+    yawbleAgent: { mode: 'ownKey', configured: host !== null, endpointHost: host, key: { connected: host !== null } },
   });
   const SECRET = 'sk-test-0123456789abcdef';
 
