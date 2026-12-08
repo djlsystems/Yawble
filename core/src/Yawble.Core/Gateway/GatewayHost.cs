@@ -62,14 +62,14 @@ public sealed class GatewayCredentials(CredentialService credentials, GrokHome g
 
     public AgentModelResolution YawbleAgentModel() => _yawbleAgent.Resolve();
 
-    // The model keeps the Yawble Cloud sign-in's state when it takes these calls (IYawbleCloudCalls); until then they go nowhere.
-    private IYawbleCloudCalls? CloudCalls => (object)_yawbleAgent as IYawbleCloudCalls;
+    // The model keeps the Yawble Cloud sign-in's state, so the gateway's word on each proxy call goes to it.
+    private IYawbleCloudCalls CloudCalls => _yawbleAgent;
 
-    public void YawbleCloudSignedOut() => CloudCalls?.CloudSignedOut();
+    public void YawbleCloudSignedOut() => CloudCalls.CloudSignedOut();
 
-    public void YawbleCloudRefused(string code, string sentence) => CloudCalls?.NoteCloudRefusal(code, sentence);
+    public void YawbleCloudRefused(string code, string sentence) => CloudCalls.NoteCloudRefusal(code, sentence);
 
-    public void YawbleCloudCallOk() => CloudCalls?.CloudCallOk();
+    public void YawbleCloudCallOk() => CloudCalls.CloudCallOk();
 
     public Task<ClaudeHostToken?> ClaudeHostTokenAsync(CancellationToken ct) =>
         claudeHost?.CurrentAsync(ct) ?? Task.FromResult<ClaudeHostToken?>(null);

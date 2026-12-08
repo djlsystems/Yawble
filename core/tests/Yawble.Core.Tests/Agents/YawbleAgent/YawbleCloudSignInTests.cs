@@ -6,9 +6,11 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Agents;
 using Yawble.Core.Bus;
 using Yawble.Core.Credentials;
+using Yawble.Core.Gateway;
 using Yawble.Core.Launch;
 using Yawble.Core.Policy;
 using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Gateway;
 using Yawble.Core.Ui;
 using Xunit;
 
@@ -77,6 +79,9 @@ public sealed class YawbleCloudSignInTests : IDisposable
         public Func<HttpRequestMessage, Task>? Before { get; set; }
         public bool Unreachable { get; set; }
 
+        /// <summary>What the model proxy (/api/agent/openai/v1/...) answers a run's call.</summary>
+        public (int Status, string Body) ProxyAnswer { get; set; } = (200, """{"id":"c1","choices":[]}""");
+
         public IEnumerable<Seen> Polls => Requests.Where(r => r.Uri.AbsolutePath.EndsWith("/api/agent/device/token", StringComparison.Ordinal));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -90,6 +95,7 @@ public sealed class YawbleCloudSignInTests : IDisposable
             (int Status, string Body) answer = path.EndsWith("/api/agent/device/start", StringComparison.Ordinal) ? StartAnswer
                 : path.EndsWith("/api/agent/device/token", StringComparison.Ordinal) ? (TokenAnswers.Count > 1 ? TokenAnswers.Dequeue() : TokenAnswers.Peek())
                 : path.EndsWith("/api/agent/signout", StringComparison.Ordinal) ? (204, "")
+                : path.Contains("/api/agent/openai/v1/", StringComparison.Ordinal) ? ProxyAnswer
                 : (404, "");
             return new HttpResponseMessage((HttpStatusCode)answer.Status) { Content = new StringContent(answer.Body, Encoding.UTF8, "application/json") };
         }
@@ -505,6 +511,99 @@ public sealed class YawbleCloudSignInTests : IDisposable
         _cloud.TokenAnswers.Enqueue(Approved(Token));
         Assert.Equal(expected, (await Screens().StartYawbleCloudSignInAsync(Ct)).VerificationUrl);
         await _model.CloudSignIn.Polling;
+    }
+
+    /// <summary>
+    /// One Yawble Agent call through a real gateway whose credentials are the production <see cref="GatewayCredentials"/> over
+    /// this model: what the model proxy (the fake cloud) answers reaches the model the way a run's call would.
+    /// </summary>
+    private async Task<(HttpStatusCode Status, string Body)> RunCallAsync(int status, string body)
+    {
+        _cloud.ProxyAnswer = (status, body);
+        var gatewayCredentials = new GatewayCredentials(_credentials, GrokHome.InDataDir(Path.Combine(_db.Dir, "data")).EnsureCreated(), keeper: null,
+            yawbleAgent: _model);
+        using var host = new GatewayHost(gatewayCredentials, new GatewayLog(_db.ConnectionString), new RunTokenRegistry(), new GatewayHostOptions
+        {
+            Listener = () => new InMemoryGatewayListener(),
+            UpstreamHandler = _cloud,
+            ConnectDialer = new FakeConnectDialer(),
+        });
+        await using var gateway = host.Start(new RunGatewaySpec(7, "Alpha/agent1", RunGatewaySpec.VhostsFor("yawble-agent", default), [], TimeSpan.FromHours(1))
+            { RunKey = "run-7" }, new NoBus());
+        using var client = ProxyClient.For(gateway);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://" + Vhosts.YawbleAgent + "/chat/completions")
+        {
+            Content = new StringContent("""{"model":"gpt-5.4-mini","stream":false,"messages":[]}""", Encoding.UTF8, "application/json"),
+            Headers = { { "api-key", gateway.Token.Value } },
+        };
+        using var response = await client.SendAsync(request, Ct);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    private static string GatewaySentence(string body) => JsonNode.Parse(body)!["error"]!["message"]!.GetValue<string>();
+
+    private async Task SignedInOnTheCloudAsync()
+    {
+        await SignInAsync(Approved(Token));
+        Screens().SetMode("yawble-agent", "yawbleCloud");
+        Assert.Equal("signedIn", Cloud().State);
+    }
+
+    [Fact]
+    public async Task ThroughTheGateway_ACloud401_SignsTheModelOut_AndTheStatusSaysNotSignedIn()
+    {
+        await SignedInOnTheCloudAsync();
+
+        var (status, _) = await RunCallAsync(401, """{"error":"signed_out","message":"You are signed out of Yawble Cloud; sign in again."}""");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+        var proxied = Assert.Single(_cloud.Requests, r => r.Uri.AbsolutePath.Contains("/api/agent/openai/v1/", StringComparison.Ordinal));
+        Assert.Equal(("https://cloud.example.com/api/agent/openai/v1/chat/completions", "Bearer " + Token), (proxied.Uri.AbsoluteUri, proxied.Authorization));
+        Assert.Null(_credentials.Get(CredentialSlot.YawbleCloudAgentToken));
+        Assert.Null(_credentials.Get(CredentialSlot.YawbleCloudAgentSite));
+        Assert.Equal(new YawbleCloudAgentStatus("notSignedIn", YawbleAgentModel.CloudSignedOutSentence, null, null, "cloud.example.com"), Cloud());
+        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, _model.Resolve().Problem);
+        Assert.DoesNotContain("yat_", Readable());
+    }
+
+    [Fact]
+    public async Task ThroughTheGateway_ACloudRefusal_IsTheStatusMessage_AndACallThatGoesThroughClearsIt()
+    {
+        await SignedInOnTheCloudAsync();
+
+        var (status, body) = await RunCallAsync(402, """{"error":"balance_empty","message":"cloud's own words"}""");
+
+        Assert.Equal(HttpStatusCode.PaymentRequired, status);
+        var sentence = GatewaySentence(body);
+        Assert.Contains("credit is used up", sentence);
+        Assert.Equal(new YawbleCloudAgentStatus("refused", sentence, null, null, "cloud.example.com"), Cloud());
+        Assert.Equal("balance_empty", _model.CloudRefusal!.Value.Code);
+        // Still signed in: the token stays and runs still resolve.
+        Assert.Equal(Token, _credentials.Get(CredentialSlot.YawbleCloudAgentToken));
+        Assert.NotNull(_model.Resolve().Upstream);
+
+        (status, _) = await RunCallAsync(200, """{"id":"c2","choices":[]}""");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(new YawbleCloudAgentStatus("signedIn", null, null, null, "cloud.example.com"), Cloud());
+        Assert.Null(_model.CloudRefusal);
+        Assert.DoesNotContain("yat_", Readable());
+    }
+
+    [Fact]
+    public async Task TheGatewaysCredentials_TellTheModelItself()
+    {
+        // Each of the gateway's three calls reaches the model the screens read.
+        await SignedInOnTheCloudAsync();
+        var gatewayCredentials = (IGatewayCredentials)new GatewayCredentials(_credentials, GrokHome.InDataDir(Path.Combine(_db.Dir, "data")).EnsureCreated(),
+            keeper: null, yawbleAgent: _model);
+        gatewayCredentials.YawbleCloudRefused("cap_reached", "the spending cap is reached");
+        Assert.Equal(new YawbleCloudAgentStatus("refused", "the spending cap is reached", null, null, "cloud.example.com"), Cloud());
+        gatewayCredentials.YawbleCloudCallOk();
+        Assert.Equal("signedIn", Cloud().State);
+        gatewayCredentials.YawbleCloudSignedOut();
+        Assert.Equal(("notSignedIn", YawbleAgentModel.CloudSignedOutSentence), (Cloud().State, Cloud().Message));
+        Assert.Null(_credentials.Get(CredentialSlot.YawbleCloudAgentToken));
     }
 
     [Fact]
