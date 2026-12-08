@@ -518,7 +518,10 @@ undone is never undone again.
 
 Run and tell me (`runAndTell`), Ask me first (`askFirst`) or Never (`never`). Until the person chooses, Run and tell me
 on Enterprise and Ask me first otherwise. A computer policy may lock it to Run and tell me (`locked`, `lockedBy`); the
-window cannot change it then: Settings › Cloud Link shows "Managed by <lockedBy>" with the choices off.
+window cannot change it then: Settings › Cloud Link shows "Managed by <lockedBy>" with the choices off. A computer
+policy that manages any other setting (agent.* keys only, say) leaves the choices on, and the section still says
+"Managed by <Org> (version n)": `link.orgActions` returns `managedBy: { org, version }` whenever the policy applied here
+manages a setting, and `null` for none or `{}`.
 
 **Ask me first** opens a prompt in the window wherever the person is, oldest first ("1 of 3"), showing only the signed
 payload: the script's name ("an action" without one), who asked and who approved ("no approver needed"), each step's

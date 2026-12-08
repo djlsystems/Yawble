@@ -13,7 +13,8 @@ import {
 // after the first pin (OK, or "This is not my organization…", which asks before it detaches); a key the site asks to
 // re-pin (Trust the new key / Not now); a key change that could not be verified (only a detach and a fresh attach start
 // again); "Actions from my organization" (Run and tell me / Ask me first / Never; "Managed by …" with the choices off
-// while the organization's computer policy locks it); the actions waiting for an answer (Review opens the prompt); and
+// while the organization's computer policy locks it, "Managed by <Org> (version n)" with the choices on when a policy
+// manages other settings only); the actions waiting for an answer (Review opens the prompt); and
 // the Activity list, newest first, a step's output under it. There is no Undo here: undoing an organization's action is
 // the organization's rollback. Follows the link.orgActionsChanged push. The window only.
 const props = defineProps<{ api: YawbleApi }>();
@@ -65,6 +66,7 @@ async function notMine() {
 }
 
 const setting = computed(() => state.value?.setting ?? null);
+const managedBy = computed(() => state.value?.managedBy ?? null);
 const waiting = computed(() => (state.value?.asking ?? []).filter((a) => a.kind !== 'policy' && stillAsking(a)));
 /** Newest first. */
 const lines = computed(() => [...(state.value?.activity ?? [])].reverse());
@@ -134,6 +136,10 @@ onBeforeUnmount(() => off?.());
     <fieldset v-if="setting" class="setting" data-test="link-org-setting" :disabled="setting.locked">
       <legend>Actions from my organization</legend>
       <p v-if="setting.locked" class="managed" data-test="link-org-setting-locked">Managed by {{ setting.lockedBy ?? 'your organization\'s policy' }}</p>
+      <template v-else-if="managedBy">
+        <p class="managed" data-test="link-org-managed">Managed by {{ managedBy.org }} (version {{ managedBy.version }})</p>
+        <p class="muted small" data-test="link-org-managed-why">Your organization's computer policy manages some settings on this computer. This one is still yours to choose.</p>
+      </template>
       <label v-for="v in SETTING_VALUES" :key="v" class="choice" :data-test="`link-org-setting-${v}`">
         <input type="radio" name="org-actions-setting" :value="v" :checked="setting.value === v"
           :disabled="setting.locked || !!doing" @change="choose(v)">

@@ -316,6 +316,56 @@ public class OrgRunHandlerTests
         Assert.Contains("device.enroll\torg action ab_x.2: refused:", audit);
     }
 
+    /// <summary>A step call that does not stop when cancelled: it waits for the test, then succeeds.</summary>
+    private sealed class StubbornCalls : IOrgStepCalls
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<JsonNode?> CallAsync(string method, JsonObject parameters, string user, string actionId, CancellationToken ct)
+        {
+            Entered.TrySetResult();
+            await Release.Task;
+            return new JsonObject { ["ok"] = true };
+        }
+    }
+
+    [Fact]
+    public async Task AStepThatEndsAfterADetach_IsNotJournalled_AndTheBundleReportsNothing()
+    {
+        using var g = new OrgRunRig();
+        var calls = new StubbornCalls();
+        g.R.Client.SetHandler(OrgActionKind.Run, new OrgRunHandler(g.R.Client, calls, g.Journal, g.Agent));
+        await g.R.PinAsync();
+        var id = FakeOrgKeys.NewBundleId();
+        await g.R.Handle(g.RunOf(id, OrgRunRig.Step(1, "teams.archive",
+            undo: new JsonObject { ["method"] = "teams.restore", ["params"] = new JsonObject { ["id"] = "t1" } })));
+        await calls.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        g.R.Client.Disconnected();
+        g.R.Store.Forget();
+        g.R.Connect();
+        calls.Release.SetResult();
+        await g.R.Client.IdleAsync();
+
+        Assert.Equal(0, g.Journal.Count);
+        Assert.Null(g.Journal.Get(id, 1));
+        lock (g.R.Store.Gate) Assert.Empty(g.R.Store.Data.Results);
+        Assert.Empty(g.R.Of("action.result", id));
+    }
+
+    [Fact]
+    public void TheJournal_KeepsNothingAddedWithAnEpochFromBeforeADetach()
+    {
+        using var g = new OrgRunRig();
+        var before = g.Journal.Epoch;
+        g.R.Store.Forget();
+        g.Journal.Add(new OrgUndoEntry { BundleId = "ab_x", N = 1, Method = "teams.list", Params = new JsonObject(), Ran = ActionsRig.Start }, before);
+        Assert.Equal(0, g.Journal.Count);
+        g.Journal.Add(new OrgUndoEntry { BundleId = "ab_x", N = 1, Method = "teams.list", Params = new JsonObject(), Ran = ActionsRig.Start }, g.Journal.Epoch);
+        Assert.Equal(1, g.Journal.Count);
+    }
+
     [Fact]
     public void TheLaunchArguments_PutThePromptLast_AfterTheFlags()
     {

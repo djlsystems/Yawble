@@ -177,6 +177,31 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     expect(w.text()).not.toContain('(the default)');
   });
 
+  it('a policy that manages other settings only: "Managed by <Org> (version n)" with the lock off, the choices on and sent', async () => {
+    const f = fake(base({ managedBy: { org: 'Acme', version: 3 } }));
+    const w = mount(LinkOrgActionsSection, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-org-managed]').text()).toBe('Managed by Acme (version 3)');
+    expect(w.get('[data-test=link-org-managed-why]').text()).toBe('Your organization\'s computer policy manages some settings on this computer. This one is still yours to choose.');
+    expect(w.find('[data-test=link-org-setting-locked]').exists()).toBe(false);
+    expect(w.find('[data-test=link-org-setting-locked-why]').exists()).toBe(false);
+    expect(w.get('[data-test=link-org-setting]').attributes('disabled')).toBeUndefined();
+    expect(radio(w, 'never').attributes('disabled')).toBeUndefined();
+    await radio(w, 'never').trigger('change');
+    await flushPromises();
+    expect(f.calls.map((c) => c.method)).toEqual(['link.orgActions', 'link.setOrgActions']);
+    // With the lock as well, the lock's line stays as it was and the managed line is not shown twice.
+    f.push(base({ managedBy: { org: 'Acme', version: 4 }, setting: { value: 'runAndTell', chosen: null, default: 'askFirst', locked: true, lockedBy: 'Acme (version 4)' } }));
+    await flushPromises();
+    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Managed by Acme (version 4)');
+    expect(w.find('[data-test=link-org-managed]').exists()).toBe(false);
+    // No policy (or {}): neither line.
+    f.push(base({ managedBy: null }));
+    await flushPromises();
+    expect(w.find('[data-test=link-org-managed]').exists()).toBe(false);
+    expect(w.find('[data-test=link-org-setting-locked]').exists()).toBe(false);
+  });
+
   it('the lock arriving by the push turns the choices off; leaving gives them back', async () => {
     const f = fake(base());
     const w = mount(LinkOrgActionsSection, { props: { api: f.api } });

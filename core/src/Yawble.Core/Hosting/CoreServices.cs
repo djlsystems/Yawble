@@ -539,6 +539,7 @@ public sealed class CoreServices : IAsyncDisposable
         BindIntegrationsToLink();
         // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
+        Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
         if (Launch.Launcher is { } policyLauncher)
         {
             policyLauncher.YawbleAgentPolicy = ComputerPolicy.AgentFile;
