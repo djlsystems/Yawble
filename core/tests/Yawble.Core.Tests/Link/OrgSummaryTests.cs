@@ -222,7 +222,7 @@ public class OrgSummaryTests
     public void TheHello_AnnouncesSummaryAndLogsTail()
     {
         var caps = CloudLink.Hello()["caps"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
-        Assert.Equal(["access", "summary", "logsTail"], caps);
+        Assert.Equal(["access", "summary", "logsTail", "actions"], caps);
         Assert.Equal("summary", CloudLink.SummaryCap);
         Assert.Equal("logsTail", CloudLink.LogsTailCap);
     }

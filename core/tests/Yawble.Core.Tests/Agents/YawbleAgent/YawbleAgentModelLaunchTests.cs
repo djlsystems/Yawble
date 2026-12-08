@@ -13,16 +13,15 @@ namespace Yawble.Core.Tests.Agents.YawbleAgent;
 
 /// <summary>
 /// A Yawble Agent member's run through the launcher (fake sandbox, fake gateway, a stand-in yawble-agent): refused before
-/// anything starts while its model source has no usable endpoint and key; otherwise launched with the gateway's model host
-/// and the run token as its key, the bus in its MCP file, its own home with no Yawble Cloud sign-in in it (one left there is
-/// removed before the run), and the real key nowhere in the request, the seeds or the run record.
+/// anything starts, with the one sentence saying what to do, while this computer is not linked to Yawble Cloud or not
+/// signed in there; otherwise launched with the gateway's model host and the run token as its key, the bus in its MCP
+/// file, its own home with no Yawble Cloud sign-in in it (one left there is removed before the run), and the agent token
+/// nowhere in the request, the seeds or the run record.
 /// </summary>
 public sealed class YawbleAgentModelLaunchTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string Key = "FAKE-foundry-key-for-tests-0000";
-    private const string BaseUrl = "https://foundry-fake.services.ai.azure.com/openai/v1";
     private const string Member = "ya";
 
     /// <summary>Claude and Grok on the app's own test modes; Yawble Agent on its own, asking its model source as the app does.</summary>
@@ -40,9 +39,18 @@ public sealed class YawbleAgentModelLaunchTests
         public string? NotReady(AgentCli cli) => _host.NotReady(cli);
     }
 
-    /// <summary>The model source over its own credential store (a 0600 file in <paramref name="creds"/>'s folder).</summary>
+    /// <summary>The model source over its own credential store (a 0600 file in <paramref name="creds"/>'s folder); not linked.</summary>
     private static YawbleAgentModel ModelIn(TempDb creds) =>
         new(CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString));
+
+    /// <summary>Linked to https://cloud.example.com/ and signed in there with <see cref="CloudToken"/>.</summary>
+    private static YawbleAgentModel SignedInModelIn(TempDb creds)
+    {
+        var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
+        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
+        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
+        return new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
+    }
 
     private static async Task<LaunchKit> KitAsync(YawbleAgentModel model)
     {
@@ -53,7 +61,7 @@ public sealed class YawbleAgentModelLaunchTests
     }
 
     [Fact]
-    public async Task WithNoEndpointAndKey_TheRunIsRefusedBeforeLaunch_WithAClearReason()
+    public async Task NotLinkedToYawbleCloud_TheRunIsRefusedBeforeLaunch_WithTheSentence()
     {
         using var creds = new TempDb();
         await using var kit = await KitAsync(ModelIn(creds));
@@ -63,7 +71,7 @@ public sealed class YawbleAgentModelLaunchTests
 
         Assert.Equal(MessageTypes.Failed, outcome.Type);
         Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
-        Assert.Equal($"Yawble Agent cannot run: {YawbleAgentModel.NotConfigured}", Payload.Field(outcome, "reason"));
+        Assert.Equal("Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent.", Payload.Field(outcome, "reason"));
         // Stopped before the run: no gateway, no sandbox for it.
         await kit.OutcomeAsync("Manager");
         lock (kit.Gateways.Started) Assert.DoesNotContain(kit.Gateways.Started, g => g.Run.Member == Member);
@@ -71,12 +79,11 @@ public sealed class YawbleAgentModelLaunchTests
     }
 
     [Fact]
-    public async Task WithItsOwnKey_TheRunGetsTheGatewayHostAndThePlaceholder_NeverTheKey_AndNoCloudSignIn()
+    public async Task SignedIn_TheRunGetsTheGatewayHostAndThePlaceholder_AndNoCloudSignInInItsHome()
     {
         using var creds = new TempDb();
-        var model = ModelIn(creds);
+        var model = SignedInModelIn(creds);
         await using var kit = await KitAsync(model);
-        model.SetOwnKey(BaseUrl, Key);
 
         // An earlier run's agent signed in to Yawble Cloud inside its home: the file must be gone before this run starts.
         var layout = kit.Layout(Member, AgentCli.YawbleAgent);
@@ -104,12 +111,14 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, gateway.Run.Credential);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.Equal(ModelCatalog.YawbleAgentModels[0], env["YAWBLE_AGENT_MODEL"]);
         Assert.Equal(AgentPresets.YawbleAgentHome(layout), env["YAWBLE_AGENT_HOME"]);
         Assert.DoesNotContain("YAWBLE_AGENT_CLOUD_SITE", env.Keys);
         Assert.DoesNotContain("YAWBLE_AGENT_BRAVE_API_KEY", env.Keys);
+        foreach (var retired in new[] { "YAWBLE_AGENT_BASE_URL", "YAWBLE_AGENT_API_KEY", "YAWBLE_AGENT_AUTH_MODE" })
+            Assert.DoesNotContain(retired, env.Keys);
         // The gateway plan serves the bus and the agent's model host, nothing else.
         Assert.Equal([AgentPresets.BusHost, AgentPresets.YawbleAgentModelHost], gateway.Plan!.Vhosts.Select(v => v.Host));
         // The bus is in its MCP file (so its tools load), and no seed is a sign-in.
@@ -118,12 +127,12 @@ public sealed class YawbleAgentModelLaunchTests
         Assert.False(Directory.Exists(AgentPresets.YawbleAgentHome(layout))
                      && Directory.EnumerateFiles(AgentPresets.YawbleAgentHome(layout), "cloud-token.json", SearchOption.AllDirectories).Any());
 
-        // The key is nowhere the run or its record can show it.
-        Assert.DoesNotContain(Key, request!.ToJsonString());
-        Assert.DoesNotContain(Key, string.Join("\n", kit.Records.All().Select(r => r.ToString())));
-        Assert.DoesNotContain(Key, outcome.Payload);
+        // The agent token is nowhere the run or its record can show it.
+        Assert.DoesNotContain(CloudToken, request!.ToJsonString());
+        Assert.DoesNotContain(CloudToken, string.Join("\n", kit.Records.All().Select(r => r.ToString())));
+        Assert.DoesNotContain(CloudToken, outcome.Payload);
         foreach (var file in Directory.EnumerateFiles(layout.Workspace, "*", SearchOption.AllDirectories))
-            Assert.DoesNotContain(Key, File.ReadAllText(file));
+            Assert.DoesNotContain(CloudToken, File.ReadAllText(file));
     }
 
     private const string CloudToken = "yat_FAKE-agent-token-for-tests-0000";
@@ -132,12 +141,7 @@ public sealed class YawbleAgentModelLaunchTests
     public async Task SignedInToYawbleCloud_TheRunGetsThePlaceholderOnly_AndTheTokenIsInNoFileEnvOrRecord()
     {
         using var creds = new TempDb();
-        var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
-        var model = new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
-        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
-        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
-        model.UseMode(YawbleAgentModel.YawbleCloud);
-        await using var kit = await KitAsync(model);
+        await using var kit = await KitAsync(SignedInModelIn(creds));
         var layout = kit.Layout(Member, AgentCli.YawbleAgent);
 
         JsonObject? request = null;
@@ -154,8 +158,8 @@ public sealed class YawbleAgentModelLaunchTests
         FakeGatewayFactory.FakeGateway gateway;
         lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
         var env = LaunchKit.Env(request!);
-        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
-        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_GATEWAY_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_GATEWAY_TOKEN"]);
         Assert.DoesNotContain("yat_", request!.ToJsonString());
         Assert.DoesNotContain("yat_", string.Join("\n", kit.Records.All().Select(r => r.ToString())));
         Assert.DoesNotContain("yat_", outcome.Payload);
@@ -172,23 +176,19 @@ public sealed class YawbleAgentModelLaunchTests
     public async Task SignedOutOfYawbleCloud_TheRunIsRefusedBeforeLaunch_WithTheSentence()
     {
         using var creds = new TempDb();
-        var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
-        var model = new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
-        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
-        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
-        model.UseMode(YawbleAgentModel.YawbleCloud);
+        var model = SignedInModelIn(creds);
         model.CloudSignedOut();
         await using var kit = await KitAsync(model);
         kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
         await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
         var outcome = await kit.OutcomeAsync(Member);
         Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
-        Assert.Equal($"Yawble Agent cannot run: {YawbleAgentModel.CloudNotSignedIn}", Payload.Field(outcome, "reason"));
+        Assert.Equal("Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.", Payload.Field(outcome, "reason"));
         lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
     }
 
     [Fact]
-    public async Task TheGuardrailProbe_StillRuns_WithoutAKey()
+    public async Task TheGuardrailProbe_StillRuns_WithoutASignIn()
     {
         // The probe makes no model call: the model source is not asked (NotReady is for runs that may call the model).
         using var creds = new TempDb();
@@ -196,8 +196,10 @@ public sealed class YawbleAgentModelLaunchTests
         await using var kit = await KitAsync(model);
         Assert.NotNull(new Modes(model).NotReady(AgentCli.YawbleAgent));
         var described = await kit.Launcher.DescribeAsync(AgentCli.YawbleAgent, null, null, Ct);
-        Assert.Contains("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
-        Assert.Contains("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_TOKEN", described.Headless.EnvNames);
+        Assert.Contains("YAWBLE_AGENT_GATEWAY_URL", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_API_KEY", described.Headless.EnvNames);
+        Assert.DoesNotContain("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, described.HeadlessMode);
     }
 }
