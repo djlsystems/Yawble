@@ -144,6 +144,15 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 3 times per
   deliverable.
 - When a run ends with its deliverable still open and nothing else working on it, the Manager gets one reminder.
+- **Stalled deliverables.** At every run end, and once a minute, the app looks for an open deliverable at a dead end: no
+  member of its team running or queued, no ask, host task approval, host task run or script run of the team pending, no
+  question or blocked report waiting on the person, no wake (wake_me) or automatic resume due within the grace period,
+  the team not paused, and a run slot free. One that stays so for the grace period (5 minutes by default, kept on this
+  computer, 1 to 240) gets a nudge for its Manager in its thread: "Deliverable N has nothing in motion: ...". At most 2
+  nudges per deliverable in 2 hours. After that, or when the Manager's run after a nudge leaves the same dead end, it is
+  raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
+  something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
+  raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
 - **Deliverable expiry.** An open deliverable with no activity for the team's **deliverableExpiryDays** (Team settings, 1 to 365,
   default 3; settable from the cloud like the other team settings) is closed by the app as **expired**, distinct from
   closed by a person and from completed. Activity is any message in it (an instruction, a run's report, a hand-back, a

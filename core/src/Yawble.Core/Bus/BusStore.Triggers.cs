@@ -120,6 +120,11 @@ public sealed partial class BusStore
 
     public void MarkWakeFired(long id, long seq) => Exec("UPDATE wakes SET fired_seq = $s WHERE id = $id;", ("$s", seq), ("$id", id));
 
+    /// <summary>When the earliest wake asked for in this deliverable that has not fired is due; null when there is none.</summary>
+    public DateTimeOffset? NextWakeIn(long correlation) =>
+        Scalar<string?>("SELECT min(w.due_at) FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = $c;",
+            ("$c", correlation)) is { } due ? Parse(due) : null;
+
     private List<TriggerRow> TriggerRows(string where, params (string, object?)[] args)
     {
         using var cmd = Command($"SELECT {TriggerColumns} FROM triggers {where};", args);
