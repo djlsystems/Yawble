@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Yawble.Core.Sandboxing;
 
 namespace Yawble.Core.Link;
 
@@ -60,7 +61,8 @@ public sealed partial record OrgAgentTask(string Prompt, IReadOnlyList<string> A
 /// yawble-agent as an org action runs it, on this computer as the person (not in a team's sandbox: its file edits are
 /// the action's, and <c>yawble-agent undo</c> puts them back). A task is
 /// <c>yawble-agent --no-update-check --output-format stream-json --allow-tools &lt;tools&gt; --action-id &lt;bundleId&gt;.&lt;n&gt; --journal -p &lt;prompt&gt;</c>
-/// with <c>YAWBLE_INSTANCE_ID</c> set to this computer's instance id; an undo is <c>yawble-agent undo --action &lt;id&gt;</c>.
+/// with <c>YAWBLE_INSTANCE_ID</c> set to this computer's instance id and, while a managed computer policy is applied,
+/// <c>YAWBLE_AGENT_POLICY</c> (<see cref="PolicyEnvironment"/>); an undo is <c>yawble-agent undo --action &lt;id&gt;</c>.
 /// Both are given at most <see cref="Limit"/>; the output is kept up to <see cref="MaxOutput"/> characters.
 /// </summary>
 public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanceId) : IOrgAgentSteps
@@ -71,8 +73,50 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
 
     public TimeSpan Limit { get; init; } = DefaultLimit;
 
-    /// <summary>More of the launch's environment (the computer policy's file, for one), set by the host.</summary>
+    /// <summary>
+    /// More of the launch's environment, applied after <c>YAWBLE_INSTANCE_ID</c>. The core sets it to
+    /// <see cref="PolicyEnvironment"/>, so each launch gets the computer policy's file while a managed one is applied.
+    /// </summary>
     public Action<IDictionary<string, string?>>? Environment { get; set; }
+
+    /// <summary>The file an org launch's <c>YAWBLE_AGENT_POLICY</c> names, in the core's data folder.</summary>
+    public const string PolicyFileName = "org-agent-policy.json";
+
+    /// <summary>
+    /// The computer policy for each launch: while <paramref name="file"/> gives one (a managed policy, agent.* keys only,
+    /// in the shape of the cloud's GET /api/agent/policy), it is written fresh to <paramref name="path"/> and
+    /// <c>YAWBLE_AGENT_POLICY</c> names it; otherwise (none applied, or one that manages nothing) the variable is removed,
+    /// also one this process inherited, and the file from an earlier launch is deleted. When the file cannot be written
+    /// the launch gets no variable and no earlier file.
+    /// </summary>
+    public static Action<IDictionary<string, string?>> PolicyEnvironment(Func<YawbleAgentPolicyFile?> file, string path, Action<string>? log = null) => env =>
+    {
+        if (file() is { } policy)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var temp = path + ".tmp";
+                File.WriteAllText(temp, policy.Content);
+                File.Move(temp, path, overwrite: true);
+                env[AgentPresets.YawbleAgentPolicyVariable] = path;
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log?.Invoke($"Org actions: {PolicyFileName} not written, the launch gets no computer policy: {e.Message}");
+            }
+        }
+        env.Remove(AgentPresets.YawbleAgentPolicyVariable);
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Invoke($"Org actions: {PolicyFileName} not deleted: {e.Message}");
+        }
+    };
 
     /// <summary>The arguments of a task launch.</summary>
     public static IReadOnlyList<string> RunArguments(string actionId, OrgAgentTask task) =>
