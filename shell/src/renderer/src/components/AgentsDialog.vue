@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createPoll, setIfChanged, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials, YawbleCloudSignInStarted } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
@@ -301,16 +301,6 @@ async function removeKey() {
 // The source radio (credentials.setMode), the sign-in (start, cancel) and sign-out (credentials.remove yawbleCloud). A
 // refusal shows as the screen's error in the core's own words. While the sign-in waits for its approval on the site,
 // credentials.status is read again every few seconds (only while that state shows and the window is visible).
-interface CloudMethods {
-  'credentials.setMode': [{ cli: 'yawble-agent'; mode: 'ownKey' | 'yawbleCloud' }, CredentialStatus];
-  'credentials.startYawbleCloudSignIn': [undefined, YawbleCloudSignInStarted];
-  'credentials.cancelYawbleCloudSignIn': [undefined, unknown];
-  'credentials.remove': [{ which: 'yawbleCloud' }, CredentialStatus];
-}
-// These names are not in the shared method list yet (the core's side adds them): called by name until it does.
-const cloudCall = <M extends keyof CloudMethods>(method: M, params?: CloudMethods[M][0]): Promise<CloudMethods[M][1]> =>
-  (api.call as unknown as (m: string, p?: unknown) => Promise<CloudMethods[M][1]>)(method, params);
-
 type CloudBusy = 'mode' | 'signIn' | 'cancel' | 'signOut';
 const cloudBusy = ref<CloudBusy | null>(null);
 const CLOUD_POLL_MS = 3000;
@@ -326,18 +316,18 @@ async function cloudAction(busy: CloudBusy, run: () => Promise<void>) {
 }
 
 const chooseSource = (mode: 'ownKey' | 'yawbleCloud') => cloudAction('mode', async () => {
-  keyChanged(await cloudCall('credentials.setMode', { cli: 'yawble-agent', mode }));
+  keyChanged(await api.call('credentials.setMode', { cli: 'yawble-agent', mode }));
 });
 const cloudSignIn = () => cloudAction('signIn', async () => {
-  await cloudCall('credentials.startYawbleCloudSignIn');
+  await api.call('credentials.startYawbleCloudSignIn');
   await refreshCloud();
 });
 const cloudCancel = () => cloudAction('cancel', async () => {
-  await cloudCall('credentials.cancelYawbleCloudSignIn');
+  await api.call('credentials.cancelYawbleCloudSignIn');
   await refreshCloud();
 });
 const cloudSignOut = () => cloudAction('signOut', async () => {
-  keyChanged(await cloudCall('credentials.remove', { which: 'yawbleCloud' }));
+  keyChanged(await api.call('credentials.remove', { which: 'yawbleCloud' }));
 });
 
 /** Reads the status again, quietly: false when the read failed (the poll then waits longer). */

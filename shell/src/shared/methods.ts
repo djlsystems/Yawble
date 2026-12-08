@@ -32,6 +32,7 @@ import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { CompanionLevel } from './coreTypes';
+import type { YawbleCloudSignInStarted } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
@@ -192,8 +193,9 @@ export const CORE_METHODS = {
   'credentials.status': m<None, CredentialStatus>(),
   // Each answers with the status after the change; a key goes in once and never comes back.
   'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
-  'credentials.remove': m<{ which: 'yawbleAgentKey' }, CredentialStatus>(),
-  'credentials.startYawbleCloudSignIn': m<None, { userCode: string; verificationUrl: string; expiresAt: string }>(),
+  'credentials.remove': m<{ which: 'yawbleAgentKey' | 'yawbleCloud' }, CredentialStatus>(),
+  'credentials.setMode': m<{ cli: 'yawble-agent'; mode: 'ownKey' | 'yawbleCloud' }, CredentialStatus>(),
+  'credentials.startYawbleCloudSignIn': m<None, YawbleCloudSignInStarted>(),
   'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
