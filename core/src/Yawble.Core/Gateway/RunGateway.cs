@@ -22,8 +22,8 @@ public sealed record BusReply(int Status, string? Json);
 ///   grok.yawble.internal         → cli-chat-proxy.grok.com, run token swapped for the host Grok home's session token;
 ///                               only Grok models are listed and allowed there (RunGateway.GrokOnly.cs);
 ///   xai.yawble.internal          → api.x.ai, run token swapped for the xAI API key;
-///   yawble-agent.yawble.internal → the ONE upstream Yawble Agent's model source names (the person's own endpoint), its
-///                               run token (api-key) swapped for that source's credential there and nowhere else;
+///   yawble-agent.yawble.internal → the ONE upstream Yawble Agent's model source names (the linked site's Yawble Cloud
+///                               model proxy), its run token (api-key) swapped for the agent token there and nowhere else;
 ///   CONNECT host:443          → only with the run token in Proxy-Authorization (407 otherwise; see RunGatewaySpec.ConnectNeedsToken),
 ///                               and only hosts on the run's allowHosts, never the vendors' API or sign-in hosts.
 /// Model requests are checked against a per-vhost path allowlist, forwarded over TLS with every non-hop header
@@ -330,7 +330,7 @@ public sealed partial class RunGateway : IAsyncDisposable
     /// <param name="Extra">More headers the gateway sets (and does not take from the CLI), e.g. Codex's account.</param>
     /// <param name="Upstream">The upstream base URL that comes with this credential (Yawble Agent's model source); null for the fixed vendor hosts.</param>
     /// <param name="Target">Maps the request's path and query to the upstream URL (with <paramref name="Upstream"/>).</param>
-    /// <param name="Cloud">The upstream is the Yawble Cloud model proxy (by the source's Kind): its refusals become one sentence (RunGateway.YawbleCloud.cs).</param>
+    /// <param name="Cloud">The upstream is the Yawble Cloud model proxy (Yawble Agent's only source): its refusals become one sentence (RunGateway.YawbleCloud.cs).</param>
     private sealed record Credential(string? Header, string? Value, string? Problem, string Kind, IReadOnlyDictionary<string, string>? Extra = null,
         Uri? Upstream = null, Func<string, Uri>? Target = null, bool Cloud = false);
 
@@ -342,11 +342,11 @@ public sealed partial class RunGateway : IAsyncDisposable
         var credentials = _host.Credentials;
         if (IsAgentModel(vhost))
         {
-            // The model source in use, read now: the person's own endpoint and key (the Yawble Cloud proxy refuses until it exists).
+            // Yawble Agent's model source, read now: the Yawble Cloud model proxy of the linked site with its agent token.
             var resolved = credentials.YawbleAgentModel();
             return resolved.Upstream is { } up
-                ? new(up.Header, up.Value, null, up.Kind, Upstream: up.BaseUrl, Target: up.Target, Cloud: IsYawbleCloudKind(up.Kind))
-                : new(null, null, resolved.Problem ?? Credentials.YawbleAgentModel.NotConfigured, "none");
+                ? new(up.Header, up.Value, null, up.Kind, Upstream: up.BaseUrl, Target: up.Target, Cloud: true)
+                : new(null, null, resolved.Problem ?? Credentials.YawbleAgentModel.NoModelSource, "none");
         }
         if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
@@ -590,11 +590,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         // The session refused, read before a renewal below can replace it.
         var refused = IsGrok(vhost) ? _host.Credentials.StoredGrokSession() : null;
         string reason;
-        if (IsAgentModel(vhost))
-        {
-            reason = "the Yawble Agent endpoint refused your key (expired, revoked or for another endpoint): enter it again in Settings → Agents → Yawble Agent";
-        }
-        else if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
+        if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
             // The host token was refused although it had not expired: have the host's claude renew it for the next request.
             _ = _host.Credentials.RenewClaudeHostAsync();
