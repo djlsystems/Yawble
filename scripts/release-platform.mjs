@@ -53,10 +53,11 @@ import { fileURLToPath } from 'node:url';
 /**
  * The smoke checks' scratch folder. macOS keeps a Unix socket's path under 104 bytes, and a host task's os.tmpdir() there
  * is /var/folders/<..>/T/ (49 characters): the started app's core socket under TMPDIR would pass the limit, and the app
- * then shows no window. So on macOS the folder is short and in /tmp; elsewhere it is in the system's temp folder.
+ * then shows no window. So on macOS the folder is short and in /tmp (`shortTmp`); elsewhere it is in the system's temp
+ * folder. `platform` is the OS the release is built and checked on (run()'s `platform`), never assumed from the host.
  */
-export function checksScratch(hostPlatform, tmpdir, pid) {
-  return hostPlatform === 'darwin' ? path.posix.join('/tmp', `yawble-rc-${pid}`) : path.join(tmpdir, `yawble-release-checks-${pid}`);
+export function checksScratch(platform, tmpdir, pid, shortTmp = '/tmp') {
+  return platform === 'darwin' ? path.posix.join(shortTmp, `yawble-rc-${pid}`) : path.join(tmpdir, `yawble-release-checks-${pid}`);
 }
 
 export const Repo = 'djlsystems/Yawble';
@@ -322,8 +323,9 @@ function parseArgs(argv) {
  * The run. `cmd(program, args, { cwd, env, capture })` runs a program and returns { status, stdout }: the real one
  * spawns it; tests give a fake. `home` is where ~/.config/yawble-release and the default build folder are. `owner`
  * ({ pid, alive(pid), startOf(pid) }) is this process and how the lock's owner is checked: tests give a fake.
+ * The smoke checks' scratch folder (checksScratch) is in `tmp`, or for macOS in `shortTmp` (/tmp; tests give their own).
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), proc = process, owner = realOwner } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), shortTmp = '/tmp', proc = process, owner = realOwner } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
@@ -346,7 +348,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
   };
   const secrets = secretDir({ tmp, proc });
   try {
-    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked, owner };
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked, owner, tmp, shortTmp };
     return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
   } catch (e) {
     if (e instanceof Error) e.message = mask(e.message);
@@ -357,7 +359,7 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 }
 
 /** A release run (not --check-setup): see the top of this file. */
-async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked, owner }) {
+async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked, owner, tmp, shortTmp }) {
   // 1-2. Which release, and what it already has.
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
@@ -434,7 +436,7 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
     if (problems.length) throw new Error(`${p.sums} does not match the files: ${problems.join('; ')}`);
 
     // 5. The built app starts as a person would get it, and does not act as Node.
-    await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log });
+    await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log, tmp, shortTmp });
 
     // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
     const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
@@ -768,7 +770,7 @@ async function checkSetup({ o, cmd, config, env, childEnv, platform, log, gh, pi
  * The built app, started: Linux from the tarball unpacked into a temp folder, macOS the signed Yawble.app. Throws (so
  * nothing is uploaded) when a check fails or cannot run.
  */
-async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log }) {
+async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log, tmp, shortTmp }) {
   const cleanup = [];
   let exe;
   let unpacked = null;
@@ -796,7 +798,7 @@ async function smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exist
     }
     // The started apps get a scratch companion home (YAWBLE_HOME: their core never replaces the person's control.json)
     // and a scratch TMPDIR (xvfb-run's own folder and the smoke check's go there), all deleted after the checks.
-    const scratch = checksScratch(process.platform, os.tmpdir(), process.pid);
+    const scratch = checksScratch(platform, tmp, process.pid, shortTmp);
     rmSync(scratch, { recursive: true, force: true });
     for (const d of ['companion', 'tmp', 'data']) mkdirSync(path.join(scratch, d), { recursive: true });
     const checkEnv = { ...childEnv, YAWBLE_HOME: path.join(scratch, 'companion'), TMPDIR: path.join(scratch, 'tmp') };
