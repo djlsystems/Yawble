@@ -25,7 +25,7 @@ import type {
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
-import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
+import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
@@ -85,11 +85,21 @@ export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: E
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
 export interface LinkPendingDevice { kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; requestedAt: string }
+/**
+ * A call Yuri sends through the site, signed by a browser key this computer has not approved yet: it waits for the
+ * person at the window. user is the call's user; params is the call's params as JSON text; the fingerprint is the
+ * computer's own, computed from the key. Times are ISO 8601.
+ */
+export interface LinkYuriRequest {
+  id: string; user: string; method: string; params: string; kid: string; fingerprint: string; requestedAt: string; expiresAt: string;
+}
 /** link.devices (and every link.* device call, and the link.devicesChanged push). */
 export interface LinkDevices {
   signing: SigningMode;
   people: { user: string; access: 'full' | 'read'; devices: LinkDevice[] }[];
   pending: LinkPendingDevice[];
+  /** Absent from an older core: the screens read it as []. */
+  yuriRequests: LinkYuriRequest[];
 }
 
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
@@ -111,11 +121,14 @@ export const CORE_METHODS = {
   'agents.checkForUpdates': m<{ cli: string }, AgentTerminalOpened>(),
   'agents.commandLine': m<AgentCommandLineParams, CommandLines>(),
   'agents.detect': m<None, DetectedCli[]>(),
-  'agents.install': m<{ cli: string }, AgentTerminalOpened>(),
+  // A terminal running the maker's install command; yawble-agent: installed by the core itself.
+  'agents.install': m<{ cli: string }, AgentTerminalOpened | AgentInstalled>(),
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
   'agents.test': m<{ cli: string; agent?: string | null; diagnostic?: boolean }, AgentTestStarted>(),
   'agents.testSessions': m<None, AgentTestSession[]>(),
+  // yawble-agent only: the core downloads the newest release when it is newer than the one installed.
+  'agents.update': m<{ cli: 'yawble-agent' }, AgentUpdated>(),
   'agents.versionStatus': m<{ cli: string }, AgentVersionStatus>(),
 
   'app.overview': m<None, Overview>(),
@@ -191,10 +204,8 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
-  // Each answers with the status after the change; a key goes in once and never comes back.
-  'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
-  'credentials.remove': m<{ which: 'yawbleAgentKey' | 'yawbleCloud' }, CredentialStatus>(),
-  'credentials.setMode': m<{ cli: 'yawble-agent'; mode: 'ownKey' | 'yawbleCloud' }, CredentialStatus>(),
+  // Each answers with the status after the change.
+  'credentials.remove': m<{ which: 'yawbleCloud' }, CredentialStatus>(),
   'credentials.startYawbleCloudSignIn': m<None, YawbleCloudSignInStarted>(),
   'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
@@ -316,6 +327,7 @@ export const CORE_METHODS = {
   'link.removeDevice': m<{ kid: string }, LinkDevices>(),
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
+  'link.answerYuriRequest': m<{ id: string; approve: boolean }, LinkDevices>(),
 
   'logs.prune': m<LogsCutoffParams & { confirm: true }, LogsPruneAnswer>(),
   'logs.prunePreview': m<LogsCutoffParams, LogPrunePreview>(),
