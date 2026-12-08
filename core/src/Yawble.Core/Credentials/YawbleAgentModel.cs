@@ -81,7 +81,7 @@ public sealed class YawbleCloudModelSource(YawbleAgentModel model) : IAgentModel
 /// the presence-only status. One instance serves the gateway, the launcher and the screens: the cloud's last refusal and a
 /// sign-in in progress are kept in memory here.
 /// </summary>
-public sealed class YawbleAgentModel
+public sealed class YawbleAgentModel : IYawbleCloudCalls
 {
     public const string OwnKey = "ownKey";
     public const string YawbleCloud = "yawbleCloud";
