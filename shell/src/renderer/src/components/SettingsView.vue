@@ -123,7 +123,7 @@ async function set(patch: Partial<ShellSettings>) {
       </section>
       <HealthPanel v-else-if="tab === 'health'" :api="api" @open="emit('connections')" @changed="emit('changed')" />
       <CompanionPanel v-else-if="tab === 'companion' && !api.remote" :api="api" />
-      <AgentsDialog v-else-if="tab === 'agents'" inline :api="api" />
+      <AgentsDialog v-else-if="tab === 'agents'" inline :api="api" @open-link="choose('link')" />
       <ConciergeSettings v-else-if="tab === 'concierge'" :api="api" />
       <TeamsSettings v-else-if="tab === 'teams'" :api="api" />
       <ScriptsSettings v-else-if="tab === 'scripts'" :api="api" />

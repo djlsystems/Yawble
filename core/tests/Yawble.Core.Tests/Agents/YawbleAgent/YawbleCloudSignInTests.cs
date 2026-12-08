@@ -145,7 +145,8 @@ public sealed class YawbleCloudSignInTests : IDisposable
         var start = await Screens().StartYawbleCloudSignInAsync(Ct);
         Assert.Equal("BCDF-GHJK", start.UserCode);
         Assert.Equal("https://cloud.example.com/agent/link?code=BCDF-GHJK", start.VerificationUrl);
-        Assert.Equal(_clock.GetUtcNow() + TimeSpan.FromMinutes(10), start.ExpiresAt);
+        // Ten minutes from the start; the clock itself has moved on by now, as the background polling waited on it.
+        Assert.Equal(new DateTimeOffset(2026, 12, 7, 12, 10, 0, TimeSpan.Zero), start.ExpiresAt);
         var json = JsonSerializer.Serialize(start, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.StartsWith("{\"userCode\":\"BCDF-GHJK\",\"verificationUrl\":\"https://cloud.example.com/agent/link?code=BCDF-GHJK\",\"expiresAt\":", json);
 
@@ -253,6 +254,7 @@ public sealed class YawbleCloudSignInTests : IDisposable
 
     [Theory]
     [InlineData(" yat_FAKE-agent-token-0000 ")]
+    [InlineData("yat_FAKE-agent-token-0000 ")]
     [InlineData("yat_FAKE-agent-token-0000\n")]
     [InlineData("yat_FAKE agent-token-0000")]
     [InlineData("")]

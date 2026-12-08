@@ -1416,11 +1416,30 @@ export interface CredentialStatus {
 }
 
 /**
- * Yawble Agent's model source: mode "ownKey" (the person's own endpoint and key, the only one that runs today) or, later,
- * "yawbleCloud". configured: the endpoint and key are both stored and usable. endpointHost: the endpoint's host only
- * (never its path, never the key); key: presence only.
+ * Yawble Agent's model source: mode "ownKey" (the person's own endpoint and key) or "yawbleCloud" (calls through the
+ * app's gateway to Yawble Cloud's model proxy, billed to the organization). configured: the endpoint and key are both
+ * stored and usable. endpointHost: the endpoint's host only (never its path, never the key); key: presence only.
+ * cloud: the Yawble Cloud sign-in; an older core: absent.
  */
-export interface YawbleAgentCredentials { mode: 'ownKey' | 'yawbleCloud' | (string & {}); configured: boolean; endpointHost: string | null; key: SecretStatus; cloudAvailable: boolean }
+export interface YawbleAgentCredentials {
+  mode: 'ownKey' | 'yawbleCloud' | (string & {}); configured: boolean; endpointHost: string | null; key: SecretStatus;
+  cloud?: YawbleCloudSignIn | null;
+}
+
+/** Where this computer's Yawble Cloud sign-in for Yawble Agent stands. */
+export type YawbleCloudState = 'notLinked' | 'notSignedIn' | 'signingIn' | 'signedIn' | 'refused';
+
+/**
+ * The Yawble Cloud sign-in as credentials.status sends it. message: the core's own sentence (a refusal's credit, plan or
+ * limit). userCode and verificationUrl: while signingIn, the code to approve and where. siteHost: the Yawble Cloud
+ * site's host. Never a token.
+ */
+export interface YawbleCloudSignIn {
+  state: YawbleCloudState | (string & {}); message?: string | null; userCode?: string | null; verificationUrl?: string | null; siteHost?: string | null;
+}
+
+/** credentials.startYawbleCloudSignIn: the code to approve on the site, where, and until when. */
+export interface YawbleCloudSignInStarted { userCode: string; verificationUrl: string; expiresAt: string }
 
 export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {
