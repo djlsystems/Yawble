@@ -1,0 +1,69 @@
+# Yawble Agent
+
+Yawble Agent (`yawble-agent`) is Yawble's own agent CLI. Its model calls go through Yawble Cloud only: the model proxy
+of the cloud site this computer is linked to, with the sign-in Yawble Agent got there. There is no endpoint and key of
+your own any more.
+
+## What you need
+
+1. Link this computer to Yawble Cloud in **Settings → Cloud Link** (see [Cloud Link](cloud-link.md)).
+2. Sign in to Yawble Cloud in **Settings → Agents → Yawble Agent**. The app shows a code and opens the site's page;
+   approve the code there. Model calls are billed to your organization on that site.
+
+Until both are done, Yawble Agent cannot be hired and cannot run. The app says what to do in one sentence:
+
+| State | The sentence |
+| --- | --- |
+| Not linked | Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent. |
+| Linked, not signed in (or signing in) | Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent. |
+
+The sign-in is kept in the app's credential store, never in a run's files, logs or prompts. A run's model calls go to the
+app's gateway, which adds the sign-in to each request to the proxy; the agent never sees it. When Yawble Cloud signs the
+computer out, the sign-in is dropped and the sentence above is shown again.
+
+## What is refused while not linked or not signed in
+
+Each of these is refused with the sentence above, error code `unavailable`, before anything is kept or started:
+
+- Hiring a Yawble Agent member: a new team whose Manager is Yawble Agent (`teams.create`), `members.add`, a Manager's
+  `hire` (also when the Manager is on Yawble Agent and names no agent), and moving a member onto Yawble Agent
+  (`members.update`, the Concierge's `team_agent_change`). A member already on Yawble Agent keeps it.
+- Starting a Yawble Agent run: the agent's Terminal or Test session (`agents.test`), a Concierge turn on Yawble Agent
+  (`concierge.send`, also when it is the default agent), Generate names, and the script designer's chat and replies.
+- A team run of a Yawble Agent member that was hired earlier ends as failed to start, with the sentence as its reason.
+
+A custom agent based on Yawble Agent is treated the same way.
+
+## The core's calls (for the screens)
+
+`credentials.status` → `yawbleAgent`:
+
+```ts
+yawbleAgent: {
+  mode: 'yawbleCloud';            // always
+  cloud: {
+    state: 'notLinked' | 'notSignedIn' | 'signingIn' | 'signedIn' | 'refused';
+    message: string | null;       // the refusal, or why a sign-in ended (denied, expired, signed out)
+    userCode: string | null;      // while signingIn
+    verificationUrl: string | null; // while signingIn
+    siteHost: string | null;      // the linked site's host
+  };
+  message: string | null;         // the one sentence above while notLinked / notSignedIn / signingIn; null once signed in
+}
+```
+
+The own key's fields (`configured`, `endpointHost`, `key`) are gone.
+
+| Call | Answer |
+| --- | --- |
+| `credentials.setMode { cli: 'yawble-agent', mode }` (any mode) | `bad_params` "Yawble Agent uses Yawble Cloud only" |
+| `credentials.remove { which: 'yawbleAgentKey' }` | `bad_params` "Yawble Agent uses Yawble Cloud only" |
+| `credentials.setYawbleAgentKey` (kept for an older window) | `bad_params` "Yawble Agent uses Yawble Cloud only"; nothing stored |
+| `credentials.startYawbleCloudSignIn` / `cancelYawbleCloudSignIn` | unchanged |
+| `credentials.remove { which: 'yawbleCloud' }` | signs out (unchanged) |
+
+## Upgrading from an app with an own endpoint and key
+
+When the core starts, an endpoint and key an older app kept for Yawble Agent (and its source switch) are deleted from the
+credential store. This happens once: there is nothing left to delete on the next start. The audit log records it as
+`credentials.remove` by the host, naming the store entries that were removed; the key itself is never logged or shown.

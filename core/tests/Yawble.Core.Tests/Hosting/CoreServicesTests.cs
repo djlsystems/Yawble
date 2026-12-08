@@ -32,13 +32,15 @@ public class CoreServicesTests
             get { lock (lines) return [.. lines]; }
         }
 
-        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null)
+        /// <param name="seed">Runs on the data folder and the database before the core starts (what an older app left there).</param>
+        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null, Action<string, string>? seed = null)
         {
             var root = Directory.CreateTempSubdirectory("yawble-core-").FullName;
             var dataDir = Path.Combine(root, appRoot ? "data" : "elsewhere");
             Directory.CreateDirectory(dataDir);
             var dbPath = CoreHost.DatabasePath(dataDir);
             TemplateDb.CopyTo(dbPath);
+            seed?.Invoke(dataDir, $"Data Source={dbPath};Pooling=False");
             var lines = new List<string>();
             void Log(string line)
             {
@@ -128,6 +130,52 @@ public class CoreServicesTests
         Assert.Contains(await core.Bus.TeamsAsync(Ct), t => t.Name == "Photos");
         // The Concierge's route reaches the Board, made after the Concierge.
         Assert.NotNull(await core.ConciergeRoute("backlog.list", null, Ct));
+    }
+
+    /// <summary>
+    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store are removed
+    /// when the core starts, audited and logged by entry name only (never the value); the Yawble Cloud sign-in stays. The
+    /// hire and run gates are the model's, wired into the bus, the Terminal/Test sessions and the Concierge.
+    /// </summary>
+    [Fact]
+    public async Task AYawbleAgentOwnKeyAnOlderAppKept_IsRemovedAtStart_AuditedWithoutTheValue()
+    {
+        const string oldKey = "FAKE-foundry-key-for-tests-0000";
+        const string oldUrl = "https://foundry-fake.services.ai.azure.com/openai/v1";
+        await using var composed = await Composed.StartAsync(seed: (dataDir, cs) =>
+        {
+            var store = CredentialService.FileFallback(Path.Combine(dataDir, "credentials"), cs).Store;
+            store.Set("yawble-agent.api-key", oldKey);
+            store.Set("yawble-agent.base-url", oldUrl);
+            store.Set("yawble-agent.mode", "ownKey");
+            store.Set("yawble-agent.cloud-site", "https://cloud.example.com/");
+        });
+        var core = composed.Core;
+
+        foreach (var key in new[] { "yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode" })
+            Assert.Null(core.Credentials.Store.Get(key));
+        Assert.Equal("https://cloud.example.com/", core.Credentials.Store.Get("yawble-agent.cloud-site"));
+
+        var line = Assert.Single(composed.Lines, l => l.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
+        Assert.Contains("yawble-agent.api-key", line);
+        var audit = Assert.Single(new AuditLog($"Data Source={CoreHost.DatabasePath(composed.Host.DataDir)}").Recent(),
+            r => r.Outcome.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
+        Assert.Equal(("credentials.remove", Actor.Host), (audit.Method, audit.Via));
+        foreach (var text in composed.Lines.Append(audit.Outcome + " " + audit.Target))
+        {
+            Assert.DoesNotContain(oldKey, text);
+            Assert.DoesNotContain("foundry-fake", text);
+        }
+
+        // Not linked here: hiring Yawble Agent and its session are refused with the sentence through the composed core.
+        var teamId = await core.Bus.CreateTeamAsync("Payments", "Manager", "claude", null, Ct);
+        var hire = await Assert.ThrowsAsync<BusRefusal>(() => core.Bus.AddMemberAsync(teamId, "Developer Ada", "yawble-agent", Ct));
+        Assert.Equal(("unavailable", YawbleAgentModel.NotLinked), (hire.Code, hire.Message));
+        var session = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => core.AgentTests.StartAsync("yawble-agent", false, Ct));
+        Assert.Equal(("unavailable", YawbleAgentModel.NotLinked), (session.Code, session.Message));
+        var turn = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() =>
+            core.Concierge.DispatchAsync("concierge.send", new System.Text.Json.Nodes.JsonObject { ["text"] = "hi", ["cli"] = "yawble-agent" }, Ct));
+        Assert.Equal(("unavailable", YawbleAgentModel.NotLinked), (turn.Code, turn.Message));
     }
 
     /// <summary>The Concierge's request for approval is a bell item and a Needs you count for the window and a cloud viewer alike.</summary>

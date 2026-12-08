@@ -90,7 +90,7 @@ public enum CredentialMode
     /// Yawble Agent (yawble-agent) with its model held by the GATEWAY: the agent loop, its tools and MCP (the bus, by
     /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_BASE_URL=http://yawble-agent.yawble.internal
     /// with YAWBLE_AGENT_API_KEY=&lt;run token&gt;. The gateway forwards them to the one upstream the model source names (the
-    /// person's own endpoint and key today; the Yawble Cloud model proxy later) and puts the real credential on them there.
+    /// linked site's Yawble Cloud model proxy) and puts the Yawble Cloud sign-in on them there.
     /// The run has its own data folder (YAWBLE_AGENT_HOME=&lt;workspace&gt;/.yawble/agent) with no sign-in in it, and no
     /// passthrough host.
     /// </summary>
@@ -1078,8 +1078,8 @@ public static class AgentPresets
     /// <summary>Set to 1 in a Grok 2.x run: yawble-grok-auth then prints its JSON form (token, expiry and issuer).</summary>
     public const string GrokAuthJsonVariable = "YAWBLE_GROK_AUTH_JSON";
 
-    /// <summary>What a compiled request names as Yawble Agent's upstream: the model source's base URL, chosen in Settings (never a key).</summary>
-    public const string YawbleAgentUpstreamDescription = "the model source's base URL (Settings → Agents → Yawble Agent)";
+    /// <summary>What a compiled request names as Yawble Agent's upstream: the linked site's Yawble Cloud model proxy (never a token).</summary>
+    public const string YawbleAgentUpstreamDescription = "Yawble Cloud's model proxy on the linked site (Settings → Agents → Yawble Agent)";
 
     public static IReadOnlyList<GatewayVhost> Vhosts(CredentialMode mode) => mode == CredentialMode.CodexGatewaySignIn
         ?
