@@ -226,6 +226,15 @@ public sealed record RunningTaskRun(long RunId, string Task, long TeamId, string
     /// <summary>A queued run: the run ahead of it. Null for a running run.</summary>
     public long? WaitsFor { get; init; }
 
+    /// <summary>A request waiting on another run instead of running itself: that run and why (<see cref="CoverRelations"/>), as on <see cref="TaskRunRow"/>. Null otherwise.</summary>
+    public long? CoveredByRunId { get; init; }
+    public string? CoveredRelation { get; init; }
+    public string? CoveredCommit { get; init; }
+    public string? CoveringCommit { get; init; }
+
+    /// <summary>A request that was covered and runs on its own after all: why. Null otherwise.</summary>
+    public string? CoverNote { get; init; }
+
     /// <summary>The member name when <see cref="RequestedBy"/> is a member of the run's team ("Team/Member"); null otherwise.</summary>
     public string? Member =>
         RequestedBy is { } r && Team is { } team && r.Length > team.Length + 1 && r.StartsWith(team + "/", StringComparison.OrdinalIgnoreCase) ? r[(team.Length + 1)..] : null;
