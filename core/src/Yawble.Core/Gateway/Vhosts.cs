@@ -24,7 +24,7 @@ public static class Vhosts
     public const string Codex = "codex.yawble.internal";
 
     /// <summary>
-    /// Yawble Agent's model calls → the ONE upstream its model source names (the person's own endpoint today), read per
+    /// Yawble Agent's model calls → the ONE upstream its model source names (the linked site's Yawble Cloud model proxy), read per
     /// request: not in <see cref="ProductionUpstreams"/>, which holds fixed vendor hosts only.
     /// </summary>
     public const string YawbleAgent = "yawble-agent.yawble.internal";

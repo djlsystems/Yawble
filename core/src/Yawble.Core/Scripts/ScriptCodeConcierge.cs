@@ -56,6 +56,17 @@ public sealed class ScriptCodeConcierge
     public IAgentResolver? AgentResolver { get; set; }
 
     /// <summary>
+    /// Why Yawble Agent cannot run now (this computer not linked to Yawble Cloud, or not signed in there): one sentence, or null.
+    /// Set by the app; a turn or a reply on Yawble Agent (or a custom agent on it) is refused "unavailable" with it.
+    /// </summary>
+    public Func<string?>? YawbleAgentNotReady { get; set; }
+
+    private void RefuseYawbleAgentNotReady(ResolvedAgent agent)
+    {
+        if (agent.Cli == Policy.AgentCli.YawbleAgent && YawbleAgentNotReady?.Invoke() is { } sentence) throw new RpcException("unavailable", sentence);
+    }
+
+    /// <summary>
     /// A script's going Debug run (by the script's id): a turn that starts while it is paused is told where, and reads
     /// its call stack and values from a file. Null: turns are told of no paused run.
     /// </summary>
@@ -185,6 +196,7 @@ public sealed class ScriptCodeConcierge
         }
         var agentName = cli ?? await AgentAsync(script, ct);
         var agent = AgentResolver.Resolve(agentName);
+        RefuseYawbleAgentNotReady(agent);
         var turn = new Turn(script.Id, agentName, ModelOf(script) is { Length: > 0 } picked ? picked : null, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the script's own Concierge is still working on it: wait, or stop it");
         try
@@ -336,6 +348,7 @@ public sealed class ScriptCodeConcierge
         var memberRoot = _memberRoot ?? throw new RpcException("unavailable", "agents cannot run on this computer");
         var cli = await AgentAsync(script, ct);
         var agent = AgentResolver.Resolve(cli);
+        RefuseYawbleAgentNotReady(agent);
         var name = ReplyMemberOf(script.Id);
         var output = new ConciergeOutput(agent.Cli);
         if (!_replies.TryAdd(name, output)) throw new RpcException("busy", "an answer about this script is already being written");

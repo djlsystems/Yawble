@@ -16,15 +16,14 @@ import { agentsTips } from '../settingsTips';
 import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
-import YawbleAgentKeyDialog from './YawbleAgentKeyDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import { cloudAllowed } from '../cloudAllows';
 
 // Settings > Agents: ONE list of agent tiles. Each built-in CLI as detected live on this computer (agents.detect, no
-// cache; not found: only the install instructions, the app installs nothing), each of the person's own agents right
-// after the built-in it is based on. Every action opens a dialog: Command line, Model, Update (the CLI's own update
-// command), Duplicate / Edit (the agent editor), Delete. Terminal opens the agent's TUI (built-in or custom, its own
+// cache; not found: the install instructions or Install), each of the person's own agents right after the built-in it is
+// based on. Install and Update open a terminal with the CLI's own command; Yawble Agent's are done by the core itself.
+// Every other action opens a dialog: Command line, Model, Duplicate / Edit (the agent editor), Delete. Terminal opens the agent's TUI (built-in or custom, its own
 // argv and model) in a sandbox (global policy) in the terminal pane with no prompt; Test does the same with the
 // diagnostic prompt. One session per base CLI. A cloud viewer sees detection only (agentProfiles.* and agents.test are
 // not offered over the Cloud Link).
@@ -220,14 +219,23 @@ async function stop() {
   }
 }
 
+/** Update: a terminal runs the CLI's own update command; Yawble Agent is updated by the core itself (agents.update). */
 async function checkUpdates(cliId: string) {
   if (updating.value) return;
   notice.value = null;
   error.value = null;
   updating.value = cliId;
   try {
-    await api.call('agents.checkForUpdates', { cli: cliId });
-    notice.value = `A terminal opened with ${titleOf(cliId)}'s own update command.`;
+    if (cliId === 'yawble-agent') {
+      const done = await api.call('agents.update', { cli: 'yawble-agent' });
+      notice.value = done.updated
+        ? `${titleOf(cliId)} is updated to version ${done.version}.`
+        : `${titleOf(cliId)} is up to date (version ${done.version}).`;
+      void detect(true);
+    } else {
+      await api.call('agents.checkForUpdates', { cli: cliId });
+      notice.value = `A terminal opened with ${titleOf(cliId)}'s own update command.`;
+    }
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -235,16 +243,24 @@ async function checkUpdates(cliId: string) {
   }
 }
 
-/** Install: a terminal runs the maker's own install command; the person signs in, then presses Detect again. */
+/**
+ * Install: a terminal runs the maker's own install command; the person signs in, then the list updates by itself. Yawble
+ * Agent: the core downloads it, checks it and puts it in place, then answers with the version (or its refusal, as it is).
+ */
 async function install(cliId: string) {
   if (updating.value) return;
   notice.value = null;
   error.value = null;
   updating.value = cliId;
   try {
-    await api.call('agents.install', { cli: cliId });
-    notice.value = `A terminal opened with ${titleOf(cliId)}'s install command. When it finishes, sign in as its card says; this list updates by itself.`;
-    watchFor(cliId);
+    const done = await api.call('agents.install', { cli: cliId });
+    if ('installed' in done) {
+      notice.value = `${titleOf(cliId)} version ${done.version} is installed.`;
+      void detect(true);
+    } else {
+      notice.value = `A terminal opened with ${titleOf(cliId)}'s install command. When it finishes, sign in as its card says; this list updates by itself.`;
+      watchFor(cliId);
+    }
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -252,56 +268,41 @@ async function install(cliId: string) {
   }
 }
 
-// ------------------------------------------------------------------ Yawble Agent's model endpoint and key
-// Read once its tile is shown (credentials.status yawbleAgent: the endpoint's host and whether a key is saved, never the
-// key). A failed read or an older core shows no status, only the buttons.
+// ------------------------------------------------------------------ Yawble Agent's Yawble Cloud sign-in
+// Read once its tile is shown (credentials.status yawbleAgent: the sign-in's state, and the core's sentence on what to do
+// when this computer is not linked or not signed in). A failed read or an older core shows no status.
 const mayCredentials = computed(() => cloudAllowed(api, 'credentials'));
-const modelKey = ref<YawbleAgentCredentials | null>(null);
-const modelKeyLoading = ref(false);
-const removingKey = ref(false);
-let modelKeyAsked = false;
-async function loadModelKey() {
-  modelKeyAsked = true;
-  modelKeyLoading.value = true;
-  try { modelKey.value = (await api.call('credentials.status')).yawbleAgent ?? null; }
-  catch { modelKey.value = null; }
-  finally { modelKeyLoading.value = false; }
-}
-watch(() => tiles.value.some((t) => t.cliId === 'yawble-agent' && !t.custom), (shown) => { if (shown && !modelKeyAsked) void loadModelKey(); }, { immediate: true });
+const modelSource = ref<YawbleAgentCredentials | null>(null);
+const modelSourceLoading = ref(false);
+let modelSourceAsked = false;
 
-/** The endpoint and key changed: keep the new status, and detect again quietly so the core's sign-in line follows. */
-function keyChanged(status: CredentialStatus) {
-  modelKey.value = status.yawbleAgent ?? null;
+/** yawbleAgent of a status, with the core's sentence whether it sends it inside yawbleAgent or beside it. */
+function sourceOf(status: CredentialStatus): YawbleAgentCredentials | null {
+  const s = status.yawbleAgent ?? null;
+  const message = s?.message || status.message || null;
+  if (!s) return message ? { mode: 'yawbleCloud', message } : null;
+  return message ? { ...s, message } : s;
+}
+
+async function loadModelSource() {
+  modelSourceAsked = true;
+  modelSourceLoading.value = true;
+  try { modelSource.value = sourceOf(await api.call('credentials.status')); }
+  catch { modelSource.value = null; }
+  finally { modelSourceLoading.value = false; }
+}
+watch(() => tiles.value.some((t) => t.cliId === 'yawble-agent' && !t.custom), (shown) => { if (shown && !modelSourceAsked) void loadModelSource(); }, { immediate: true });
+
+/** The sign-in changed: keep the new status, and detect again quietly so the core's sign-in line follows. */
+function sourceChanged(status: CredentialStatus) {
+  modelSource.value = sourceOf(status);
   void detect(true);
 }
 
-function keySaved(status: CredentialStatus) {
-  dialog.value = null;
-  error.value = null;
-  notice.value = 'Yawble Agent\'s model endpoint and key saved.';
-  keyChanged(status);
-}
-
-async function removeKey() {
-  if (removingKey.value) return;
-  removingKey.value = true;
-  error.value = null;
-  notice.value = null;
-  try {
-    keyChanged(await api.call('credentials.remove', { which: 'yawbleAgentKey' }));
-    notice.value = 'Yawble Agent\'s model endpoint and key removed.';
-  } catch (e) {
-    error.value = errorText(e);
-  } finally {
-    removingKey.value = false;
-  }
-}
-
-// ------------------------------------------------------------------ Yawble Agent's Yawble Cloud source
-// The source radio (credentials.setMode), the sign-in (start, cancel) and sign-out (credentials.remove yawbleCloud). A
-// refusal shows as the screen's error in the core's own words. While the sign-in waits for its approval on the site,
-// credentials.status is read again every few seconds (only while that state shows and the window is visible).
-type CloudBusy = 'mode' | 'signIn' | 'cancel' | 'signOut';
+// The sign-in (start, cancel) and sign-out (credentials.remove yawbleCloud). A refusal shows as the screen's error in the
+// core's own words. While the sign-in waits for its approval on the site, credentials.status is read again every few
+// seconds (only while that state shows and the window is visible).
+type CloudBusy = 'signIn' | 'cancel' | 'signOut';
 const cloudBusy = ref<CloudBusy | null>(null);
 const CLOUD_POLL_MS = 3000;
 
@@ -315,9 +316,6 @@ async function cloudAction(busy: CloudBusy, run: () => Promise<void>) {
   finally { cloudBusy.value = null; }
 }
 
-const chooseSource = (mode: 'ownKey' | 'yawbleCloud') => cloudAction('mode', async () => {
-  keyChanged(await api.call('credentials.setMode', { cli: 'yawble-agent', mode }));
-});
 const cloudSignIn = () => cloudAction('signIn', async () => {
   await api.call('credentials.startYawbleCloudSignIn');
   await refreshCloud();
@@ -327,22 +325,21 @@ const cloudCancel = () => cloudAction('cancel', async () => {
   await refreshCloud();
 });
 const cloudSignOut = () => cloudAction('signOut', async () => {
-  keyChanged(await api.call('credentials.remove', { which: 'yawbleCloud' }));
+  sourceChanged(await api.call('credentials.remove', { which: 'yawbleCloud' }));
 });
 
 /** Reads the status again, quietly: false when the read failed (the poll then waits longer). */
 async function refreshCloud(): Promise<boolean> {
-  try { setIfChanged(modelKey, (await api.call('credentials.status')).yawbleAgent ?? null); return true; }
+  try { setIfChanged(modelSource, sourceOf(await api.call('credentials.status'))); return true; }
   catch { return false; }
 }
 const cloudPoll = createPoll(refreshCloud, CLOUD_POLL_MS, { immediate: false });
-watch(() => modelKey.value?.cloud?.state === 'signingIn', (signingIn) => { if (signingIn) cloudPoll.start(); else cloudPoll.stop(); });
+watch(() => modelSource.value?.cloud?.state === 'signingIn', (signingIn) => { if (signingIn) cloudPoll.start(); else cloudPoll.stop(); });
 
 const openLink = () => emit('openLink');
 
 // ------------------------------------------------------------------ dialogs
 type Dialog =
-  | { kind: 'yawbleKey' }
   | { kind: 'cmd'; tile: Tile }
   | { kind: 'model'; tile: Tile }
   | { kind: 'edit'; mode: 'new' | 'edit'; baseCli: string; initial: AgentDraft }
@@ -417,6 +414,8 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
     <p class="muted small">
       The app runs the agent CLIs installed on this computer, from where they are installed, inside the sandbox. Install and
       Update open a terminal that runs the CLI's own install or update command; you sign in to each CLI there, your own way.
+      Yawble Agent is the exception: the app downloads it from Yawble Cloud and checks it itself, and you sign in to Yawble
+      Cloud on its card.
     </p>
     <div class="row bar">
       <button data-test="agents-redetect" :disabled="detecting" :aria-busy="detecting" @click="detect()"><BusyLabel :busy="detecting" text="Detecting…">Detect again</BusyLabel></button>
@@ -446,18 +445,15 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
-        :model-key="modelKey" :model-key-loading="modelKeyLoading" :may-credentials="mayCredentials" :removing-key="removingKey"
-        @set-key="dialog = { kind: 'yawbleKey' }" @remove-key="removeKey"
-        :cloud-busy="cloudBusy" @source="chooseSource" @cloud-sign-in="cloudSignIn" @cloud-cancel="cloudCancel" @cloud-sign-out="cloudSignOut" @open-link="openLink" />
+        :model-source="modelSource" :model-source-loading="modelSourceLoading" :may-credentials="mayCredentials"
+        :cloud-busy="cloudBusy" @cloud-sign-in="cloudSignIn" @cloud-cancel="cloudCancel" @cloud-sign-out="cloudSignOut" @open-link="openLink" />
     </div>
     <OnlyOnComputer :api="api" group="agentTerminals" />
     <OnlyOnComputer v-if="tiles.some((t) => t.cliId === 'yawble-agent' && !t.custom)" :api="api" group="credentials" />
     <OnlyOnComputer :api="api" group="installs" />
     <OnlyOnComputer :api="api" group="hostPrograms" />
-    <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there.</p>
+    <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there. Yawble Agent's need no terminal: the computer installs and updates it by itself.</p>
 
-    <YawbleAgentKeyDialog v-if="dialog?.kind === 'yawbleKey'" :api="api" :endpoint-host="modelKey?.configured ? modelKey.endpointHost : null"
-      @close="dialog = null" @saved="keySaved" />
     <AgentCommandLineDialog v-if="dialog?.kind === 'cmd'" :api="api" :cli="dialog.tile.custom ? dialog.tile.profile.name : dialog.tile.cliId"
       :title="dialog.tile.title" :detected="dialog.tile.detected" @close="dialog = null" />
     <AgentModelDialog v-if="dialog?.kind === 'model'" :api="api" :agent="dialog.tile.profile" :title="dialog.tile.title"

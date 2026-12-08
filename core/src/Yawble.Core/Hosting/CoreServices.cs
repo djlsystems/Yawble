@@ -225,6 +225,7 @@ public sealed class CoreServices : IAsyncDisposable
         // sign-in in progress and the cloud's last refusal are kept in it). Its Cloud Link is bound once the link exists.
         _yawbleAgent = Launch.YawbleAgentModel ?? new Yawble.Core.Credentials.YawbleAgentModel(Credentials);
         _yawbleAgent.Log ??= line => _log($"credentials: {line}");
+        RemoveRetiredYawbleAgentKey();
         // The teams' environment values are encrypted in the database under a key in the credential store. A value stored
         // unencrypted (a database from a version that kept them so, or a restored backup of one) is encrypted here, before
         // the bus or a run reads any.
@@ -328,7 +329,9 @@ public sealed class CoreServices : IAsyncDisposable
         // A member's cli is a built-in's id or a custom agent's name: every site resolves it through this (base CLI, argv changes, default model).
         AgentResolver = Yawble.Core.Agents.Profiles.AgentProfileStore.ForReading(_database);
         Bus.AgentResolver = AgentResolver;
-        Layouts = new Yawble.Core.Ui.MemberLayouts(_dataDir,
+        // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
+        Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
+        Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver);
         // The app-private host Grok home and its keeper: the launcher's own when it is on, so there is one keeper per Grok
@@ -383,7 +386,33 @@ public sealed class CoreServices : IAsyncDisposable
         if (Guardrail.Problem is { } guardrailProblem) _log($"guardrail: the check is off: {guardrailProblem}");
         // The Agents dialog: the CLIs the person installed themselves, detected live on every call, and their Test (the
         // CLI's TUI in a sandbox under the global policy). The same detector feeds every launch.
-        AgentTests = new Yawble.Core.Agents.AgentTestSessions(Launch.Launcher, Launch.Problem, Terminals, Clis, _log, AgentResolver);
+        AgentTests = new Yawble.Core.Agents.AgentTestSessions(Launch.Launcher, Launch.Problem, Terminals, Clis, _log, AgentResolver)
+        {
+            YawbleAgentNotReady = _yawbleAgent.NotReady,
+        };
+    }
+
+    /// <summary>
+    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store (and its source
+    /// switch) are deleted here, at start. Audited and logged by entry name, never the value; nothing on later starts.
+    /// </summary>
+    private void RemoveRetiredYawbleAgentKey()
+    {
+        IReadOnlyList<string> removed;
+        try
+        {
+            removed = _yawbleAgent.RemoveRetiredOwnKey();
+        }
+        catch (Yawble.Core.Credentials.CredentialStoreException e)
+        {
+            _log($"credentials: Yawble Agent's retired own key could not be removed from the credential store: {e.Message}");
+            return;
+        }
+        if (removed.Count == 0) return;
+        var what = $"removed at start: Yawble Agent uses Yawble Cloud only ({string.Join(", ", removed)})";
+        _log($"credentials: {what}");
+        new Yawble.Core.Provenance.AuditLog(_database).Record(new Yawble.Core.Provenance.Actor(Yawble.Core.Provenance.Actor.Host, Yawble.Core.Provenance.Actor.LocalUser),
+            "credentials.remove", new System.Text.Json.Nodes.JsonObject { ["which"] = "yawbleAgentKey" }, what);
     }
 
     /// <summary>
@@ -414,7 +443,10 @@ public sealed class CoreServices : IAsyncDisposable
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },
-            AgentResolver);
+            AgentResolver)
+        {
+            YawbleAgentNotReady = _yawbleAgent.NotReady,
+        };
         BindCodeConciergeToScripts();
         BindConciergeToBus();
     }
@@ -681,7 +713,9 @@ public sealed class CoreServices : IAsyncDisposable
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.
         _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults, catalog, Clis,
-            new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog);
+            new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog,
+            // yawble-agent is installed and updated here, from Yawble Cloud's release list (SHA-256 checked).
+            new Yawble.Core.Agents.YawbleAgentInstaller());
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).
         CodeBrowser = OwnAsync(new Yawble.CodeBrowser.CodeBrowserService(new Yawble.Core.Code.CodeHost(Bus, Runs, Events, Policies)));
         CodeBrowser.Start();
@@ -772,7 +806,7 @@ public sealed class CoreServices : IAsyncDisposable
                 Bus.Repos is { } codeRepos ? member => codeRepos.MemberRoot(Yawble.Core.Concierge.ConciergeService.Team, member) : null,
                 Concierge.DefaultAgentAsync,
                 () => Skills.OfferedToConcierge().FirstOrDefault(s => s.Name == "scripts")?.Body ?? "")
-            { AgentResolver = AgentResolver, DebugOf = ScriptRunner.DebugOfScript, Runner = ScriptRunner };
+            { AgentResolver = AgentResolver, DebugOf = ScriptRunner.DebugOfScript, Runner = ScriptRunner, YawbleAgentNotReady = _yawbleAgent.NotReady };
         // A script's Explain words: one reply of the script's chat agent over its saved files, no tools.
         if (Window.Scripts is { Code: { } code } scripts)
             scripts.Explain = new ScriptExplain(ScriptStore, ScriptFolders, _database, code.ReplyAsync, Events)

@@ -7,7 +7,7 @@ namespace Yawble.Core.Credentials;
 /// <param name="BaseUrl">The endpoint's base URL (https, normalised by <see cref="AgentModelEndpoint.Parse"/>).</param>
 /// <param name="Header">The request header the credential goes in.</param>
 /// <param name="Value">The credential itself: only the gateway reads it, per request.</param>
-/// <param name="Kind">Plain words for the gateway log ("api-key (own key)"), never the value.</param>
+/// <param name="Kind">Plain words for the gateway log ("bearer (Yawble Cloud)"), never the value.</param>
 public sealed record AgentModelUpstream(Uri BaseUrl, string Header, string Value, string Kind)
 {
     /// <summary>The upstream URL for a request path the CLI sent to the gateway's host: the base URL's path, then that path.</summary>
@@ -23,46 +23,13 @@ public sealed record AgentModelResolution(AgentModelUpstream? Upstream, string? 
 }
 
 /// <summary>
-/// One way of filling the upstream's credential (the seam): the person's own endpoint and key today; the Yawble Cloud model
-/// proxy (a URL of its own and the desktop's Yawble Cloud sign-in) is a second source behind the same gateway path.
+/// Yawble Agent's one model source, the Yawble Cloud model proxy: {link site}/api/agent/openai/v1 with the agent token the
+/// device flow gave as Authorization: Bearer. Refused with a sentence when this computer is not linked to Yawble Cloud, or
+/// Yawble Agent is not signed in there (or the token was given by another site than the one linked now). Read at every
+/// request, so a sign-in or sign-out reaches running agents without a restart.
 /// </summary>
-public interface IAgentModelSource
+public sealed class YawbleCloudModelSource(YawbleAgentModel model)
 {
-    /// <summary>"ownKey" or "yawbleCloud" (<see cref="YawbleAgentModel"/>).</summary>
-    string Id { get; }
-
-    /// <summary>Read now, at every request (a key changed in Settings reaches running agents without a restart).</summary>
-    AgentModelResolution Resolve();
-}
-
-/// <summary>The person's own OpenAI-compatible (or Azure AI Foundry) endpoint and key, from the app's credential store.</summary>
-public sealed class OwnKeyModelSource(CredentialService credentials) : IAgentModelSource
-{
-    public string Id => YawbleAgentModel.OwnKey;
-
-    /// <summary>yawble-agent sends its key as "api-key" (Azure AI Foundry's header); the gateway sends the real key the same way.</summary>
-    public const string Header = "api-key";
-
-    public AgentModelResolution Resolve()
-    {
-        var url = credentials.Get(CredentialSlot.YawbleAgentBaseUrl);
-        var key = credentials.Get(CredentialSlot.YawbleAgentApiKey);
-        if (url is null || key is null) return AgentModelResolution.Refused(YawbleAgentModel.NotConfigured);
-        if (AgentModelEndpoint.Parse(url, out var baseUrl) is { } why)
-            return AgentModelResolution.Refused($"the Yawble Agent endpoint in Settings cannot be used ({why}): enter it again in Settings → Agents → Yawble Agent");
-        return new(new AgentModelUpstream(baseUrl!, Header, key, "api-key (own key)"), null);
-    }
-}
-
-/// <summary>
-/// The Yawble Cloud model proxy (signed-in mode): {link site}/api/agent/openai/v1 with the agent token the device flow gave
-/// as Authorization: Bearer. Refused with a sentence when this computer is not linked to Yawble Cloud, or Yawble Agent is not
-/// signed in there (or the token was given by another site than the one linked now).
-/// </summary>
-public sealed class YawbleCloudModelSource(YawbleAgentModel model) : IAgentModelSource
-{
-    public string Id => YawbleAgentModel.YawbleCloud;
-
     /// <summary>The header the proxy reads the agent token from.</summary>
     public const string Header = "Authorization";
 
@@ -71,27 +38,38 @@ public sealed class YawbleCloudModelSource(YawbleAgentModel model) : IAgentModel
         if (model.Link() is not { } link) return AgentModelResolution.Refused(YawbleAgentModel.NotLinked);
         if (model.TokenFor(link) is not { } token) return AgentModelResolution.Refused(YawbleAgentModel.CloudNotSignedIn);
         if (link.Root.Scheme != Uri.UriSchemeHttps) return AgentModelResolution.Refused(YawbleAgentModel.CloudNotHttps);
-        return new(new AgentModelUpstream(link.ProxyBase, Header, "Bearer " + token, "bearer (Yawble Cloud)"), null);
+        return new(new AgentModelUpstream(link.ProxyBase, Header, "Bearer " + token, Gateway.RunGateway.YawbleCloudKind), null);
     }
 }
 
 /// <summary>
-/// Yawble Agent's model upstream on this computer: which source is in use ("ownKey" or "yawbleCloud", kept in the credential
-/// store), the own endpoint and key, the Yawble Cloud sign-in (its token in the credential store, never in a run's files), and
-/// the presence-only status. One instance serves the gateway, the launcher and the screens: the cloud's last refusal and a
-/// sign-in in progress are kept in memory here.
+/// Yawble Agent's model upstream on this computer: Yawble Cloud only (the model proxy of the site this computer is linked to,
+/// with the agent token its sign-in gave, kept in the credential store and never in a run's files), and the presence-only
+/// status. One instance serves the gateway, the launcher and the screens: the cloud's last refusal and a sign-in in progress
+/// are kept in memory here.
 /// </summary>
 public sealed class YawbleAgentModel : IYawbleCloudCalls
 {
-    public const string OwnKey = "ownKey";
+    /// <summary>The one model source, as credentials.status names it (its <c>mode</c>).</summary>
     public const string YawbleCloud = "yawbleCloud";
 
-    public const string NotConfigured =
-        "Yawble Agent has no model endpoint: add your endpoint's base URL and key in Settings → Agents → Yawble Agent";
+    /// <summary>What hiring, a run and the status say when this computer is not linked to Yawble Cloud.</summary>
+    public const string NotLinked = "Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent.";
 
-    public const string NotLinked = "this computer is not linked to Yawble Cloud: link it in Settings → Yawble Cloud";
+    /// <summary>What hiring, a run and the status say when this computer is linked but Yawble Agent is not signed in there.</summary>
+    public const string CloudNotSignedIn = "Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.";
 
-    public const string CloudNotSignedIn = "Yawble Agent is not signed in to Yawble Cloud: sign in in Settings → Agents → Yawble Agent";
+    /// <summary>credentials.setMode for yawble-agent, credentials.setYawbleAgentKey and credentials.remove yawbleAgentKey (bad_params).</summary>
+    public const string CloudOnly = "Yawble Agent uses Yawble Cloud only";
+
+    /// <summary>A gateway with no Yawble Agent model wired (a core or test that has none).</summary>
+    public const string NoModelSource = "Yawble Agent's model source is not available in this core";
+
+    /// <summary>
+    /// The credential store entries an older app kept for Yawble Agent's own endpoint and key and its source switch; deleted at
+    /// core start (<see cref="RemoveRetiredOwnKey"/>).
+    /// </summary>
+    public static IReadOnlyList<string> RetiredStoreKeys { get; } = ["yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode"];
 
     public const string CloudNotHttps =
         "the Yawble Cloud site this computer is linked to is not https, so Yawble Agent's model calls cannot go there";
@@ -100,21 +78,19 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
     public const string CloudSignedOutSentence =
         "Yawble Cloud signed Yawble Agent out on this computer: sign in again in Settings → Agents → Yawble Agent";
 
-    /// <summary>setMode yawbleCloud refusals.</summary>
+    /// <summary>credentials.startYawbleCloudSignIn's refusal (not_linked).</summary>
     public const string LinkFirst = "link this computer to Yawble Cloud first";
 
-    public const string SignInFirst = "sign in to Yawble Cloud for Yawble Agent first";
-
     private readonly CredentialService _credentials;
-    private readonly IReadOnlyDictionary<string, IAgentModelSource> _sources;
+    private readonly YawbleCloudModelSource _source;
     private readonly Lock _lock = new();
     private (string Code, string Sentence)? _refusal;
 
-    public YawbleAgentModel(CredentialService credentials, IEnumerable<IAgentModelSource>? sources = null, HttpMessageHandler? cloudHandler = null,
+    public YawbleAgentModel(CredentialService credentials, HttpMessageHandler? cloudHandler = null,
         TimeProvider? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null, Action<string>? log = null)
     {
         _credentials = credentials;
-        _sources = (sources ?? [new OwnKeyModelSource(credentials), new YawbleCloudModelSource(this)]).ToDictionary(s => s.Id, StringComparer.Ordinal);
+        _source = new YawbleCloudModelSource(this);
         Log = log;
         CloudSignIn = new YawbleCloudSignIn(Link, KeepToken, cloudHandler, clock, delay, line => Log?.Invoke(line));
     }
@@ -141,29 +117,36 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
         }
     }
 
-    /// <summary>The source runs use: "yawbleCloud" when the person chose it, otherwise "ownKey".</summary>
-    public string Mode => _credentials.Get(CredentialSlot.YawbleAgentMode) == YawbleCloud ? YawbleCloud : OwnKey;
+    /// <summary>The source runs use: always "yawbleCloud".</summary>
+    public string Mode => YawbleCloud;
 
     /// <summary>
-    /// Chooses the source runs use. "yawbleCloud" needs this computer linked and Yawble Agent signed in there; "ownKey" needs
-    /// the own endpoint and key. Throws <see cref="YawbleCloudRefusal"/> (not_linked, not_signed_in, not_connected, bad_mode).
+    /// Why Yawble Agent cannot be hired or run on this computer now, as one sentence for the person: <see cref="NotLinked"/>,
+    /// <see cref="CloudNotSignedIn"/>, or null when this computer is linked and Yawble Agent is signed in there.
     /// </summary>
-    public void UseMode(string mode)
+    public string? NotReady() => Link() is not { } link ? NotLinked : TokenFor(link) is null ? CloudNotSignedIn : null;
+
+    /// <summary>
+    /// The status's sentence for a Yawble Cloud state (<see cref="CloudStatus"/>): not linked, or linked and not signed in
+    /// (a sign-in in progress included); null once signed in.
+    /// </summary>
+    public static string? StatusMessage(string cloudState) => cloudState switch
     {
-        switch (mode)
-        {
-            case OwnKey:
-                if (!OwnKeyStatus().Configured) throw new YawbleCloudRefusal("not_connected", "add your endpoint and key before switching to it");
-                _credentials.Clear(CredentialSlot.YawbleAgentMode);
-                break;
-            case YawbleCloud:
-                if (Link() is not { } link) throw new YawbleCloudRefusal("not_linked", LinkFirst);
-                if (TokenFor(link) is null) throw new YawbleCloudRefusal("not_signed_in", SignInFirst);
-                _credentials.Set(CredentialSlot.YawbleAgentMode, YawbleCloud);
-                break;
-            default:
-                throw new YawbleCloudRefusal("bad_mode", $"'{mode}' is not a credential mode of yawble-agent");
-        }
+        "notLinked" => NotLinked,
+        "notSignedIn" or "signingIn" => CloudNotSignedIn,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Deletes what an older app kept for Yawble Agent's own endpoint and key (and its source switch) from the credential
+    /// store. Returns the entries that were there (their names, never a value); none on every start after the first.
+    /// </summary>
+    public IReadOnlyList<string> RemoveRetiredOwnKey()
+    {
+        var removed = new List<string>();
+        foreach (var key in RetiredStoreKeys)
+            if (_credentials.Store.Delete(key)) removed.Add(key);
+        return removed;
     }
 
     /// <summary>The stored agent token when it was given by <paramref name="link"/>'s site and is well formed; otherwise null.</summary>
@@ -194,7 +177,7 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
 
     /// <summary>
     /// Signs Yawble Agent out of Yawble Cloud on this computer: tells the site that gave the token (POST /api/agent/signout,
-    /// best effort), then drops the token; runs go back to the own key. True when a token was kept.
+    /// best effort), then drops the token; Yawble Agent cannot run until it signs in again. True when a token was kept.
     /// </summary>
     public async Task<bool> SignOutOfCloudAsync(CancellationToken ct)
     {
@@ -218,7 +201,6 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
         }
         var had = _credentials.Clear(CredentialSlot.YawbleCloudAgentToken);
         _credentials.Clear(CredentialSlot.YawbleCloudAgentSite);
-        _credentials.Clear(CredentialSlot.YawbleAgentMode);
         lock (_lock) _refusal = null;
         CloudSignIn.Note(null);
         return had;
@@ -226,8 +208,8 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
 
     /// <summary>
     /// Yawble Cloud answered a model call with 401 signed_out (the gateway calls this): the token is dead for good (no
-    /// refresh route), so it is dropped and the status says to sign in again. The chosen source stays, so the next run is
-    /// refused with <see cref="CloudNotSignedIn"/> instead of trying the dead token.
+    /// refresh route), so it is dropped and the status says to sign in again; the next run is refused with
+    /// <see cref="CloudNotSignedIn"/> instead of trying the dead token.
     /// </summary>
     public void CloudSignedOut()
     {
@@ -275,73 +257,6 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
         return ("notSignedIn", message, null, null, host);
     }
 
-    /// <summary>The upstream for the source in use, read now.</summary>
-    public AgentModelResolution Resolve() => Resolve(Mode);
-
-    /// <summary>The upstream a named source gives (an unknown name, or a source not wired, is refused).</summary>
-    public AgentModelResolution Resolve(string mode) =>
-        _sources.TryGetValue(mode, out var source) ? source.Resolve() : AgentModelResolution.Refused($"'{mode}' is not a model source of Yawble Agent");
-
-    /// <summary>Stores the own endpoint (normalised) and key. Throws <see cref="ArgumentException"/> with the reason.</summary>
-    public void SetOwnKey(string? baseUrl, string? key)
-    {
-        if (AgentModelEndpoint.Parse(baseUrl, out var url) is { } why) throw new ArgumentException(why, nameof(baseUrl));
-        _credentials.Set(CredentialSlot.YawbleAgentBaseUrl, url!.AbsoluteUri.TrimEnd('/'));
-        _credentials.Set(CredentialSlot.YawbleAgentApiKey, key!);
-    }
-
-    /// <summary>Removes the own endpoint and key; true when either was there.</summary>
-    public bool RemoveOwnKey()
-    {
-        var key = _credentials.Clear(CredentialSlot.YawbleAgentApiKey);
-        var url = _credentials.Clear(CredentialSlot.YawbleAgentBaseUrl);
-        return key || url;
-    }
-
-    /// <summary>Whether the own key is stored, and its endpoint's host (never the key, never the full URL's path).</summary>
-    public (bool Configured, string? EndpointHost, bool KeyPresent) OwnKeyStatus()
-    {
-        var key = _credentials.Get(CredentialSlot.YawbleAgentApiKey) is not null;
-        var stored = _credentials.Get(CredentialSlot.YawbleAgentBaseUrl);
-        var host = stored is not null && AgentModelEndpoint.Parse(stored, out var url) is null ? url!.Host : null;
-        return (key && host is not null, host, key);
-    }
-}
-
-/// <summary>
-/// The own endpoint's base URL as the app accepts it: one line, https on port 443, a DNS host name of ASCII letters, digits,
-/// '-' and '.' with at least two labels (no IP address, no localhost, no app-reserved name), no user info, query or
-/// fragment. Normalised: the host in lower case without a trailing dot, the path without a trailing '/'.
-/// </summary>
-public static class AgentModelEndpoint
-{
-    public const int MaxLength = 2048;
-
-    /// <summary>Null when <paramref name="text"/> is a usable base URL (<paramref name="url"/> set); otherwise why not.</summary>
-    public static string? Parse(string? text, out Uri? url)
-    {
-        url = null;
-        if (string.IsNullOrWhiteSpace(text)) return "enter the endpoint's base URL (https://...)";
-        var t = text.Trim();
-        if (t.Length > MaxLength) return $"the URL is longer than {MaxLength} characters";
-        if (t.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))) return "the URL must be one line with no spaces or control characters";
-        if (t.Any(c => c > '~')) return "the URL must be plain ASCII (a look-alike letter is refused)";
-        if (!Uri.TryCreate(t, UriKind.Absolute, out var uri)) return "that is not a URL";
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)) return "the endpoint must be https://";
-        if (uri.UserInfo.Length > 0 || t.IndexOf('@', 8) >= 0) return "the URL must not carry a user name or password";
-        if (uri.Query.Length > 0 || uri.Fragment.Length > 0 || t.Contains('?') || t.Contains('#')) return "the URL must not have a ?query or #fragment";
-        if (uri.HostNameType != UriHostNameType.Dns) return "the endpoint must be a host name, not an IP address";
-        if (!uri.IsDefaultPort) return "the endpoint must use https's own port (443)";
-        var host = uri.Host.TrimEnd('.').ToLowerInvariant();
-        var labels = host.Split('.');
-        if (labels.Length < 2 || labels.Any(l => l.Length is 0 or > 63 || l.StartsWith('-') || l.EndsWith('-')
-                || !l.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')))
-            return "the endpoint's host name is not a plain DNS name (letters, digits, '-' and '.', at least two labels)";
-        if (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal)
-            || host == Policy.FloorRules.ReservedSuffix || host.EndsWith("." + Policy.FloorRules.ReservedSuffix, StringComparison.Ordinal))
-            return "the endpoint cannot be this computer or one of the app's own names";
-        var path = uri.AbsolutePath.TrimEnd('/');
-        url = new Uri($"https://{host}{path}");
-        return null;
-    }
+    /// <summary>The Yawble Cloud upstream, read now.</summary>
+    public AgentModelResolution Resolve() => _source.Resolve();
 }

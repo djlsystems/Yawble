@@ -20,8 +20,6 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
     private DateTimeOffset? _anthropicKeyAt;
     private DateTimeOffset? _xaiKeyAt;
     private DateTimeOffset? _grokLoginAt;
-    private string? _yawbleAgentHost;
-    private string _yawbleAgentMode = Credentials.YawbleAgentModel.OwnKey;
     private DateTimeOffset? _cloudSignInStarted;
     private bool _cloudSignedIn;
 
@@ -60,11 +58,13 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                     _grokLoginAt is { } g ? new GrokLoginStatus(true, g + TimeSpan.FromHours(6), g) : new GrokLoginStatus(false),
                     Secret(_xaiKeyAt)))
             {
-                YawbleAgent = new YawbleAgentCredentials(_yawbleAgentMode, _yawbleAgentHost is not null, _yawbleAgentHost,
-                    new SecretStatus(_yawbleAgentHost is not null), CloudStatus(now)),
+                YawbleAgent = YawbleAgent(CloudStatus(now)),
             };
         }
     }
+
+    private static YawbleAgentCredentials YawbleAgent(YawbleCloudAgentStatus cloud) =>
+        new(Credentials.YawbleAgentModel.YawbleCloud, cloud, Credentials.YawbleAgentModel.StatusMessage(cloud.State));
 
     /// <summary>The same states as the real one: a started sign-in turns signed in <see cref="FakeApproveAfter"/> later.</summary>
     private YawbleCloudAgentStatus CloudStatus(DateTimeOffset now)
@@ -98,12 +98,7 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
         lock (_lock) _cloudSignInStarted = null;
     }
 
-    public void SetYawbleAgentKey(string baseUrl, string key)
-    {
-        if (Credentials.AgentModelEndpoint.Parse(baseUrl, out var url) is { } why) throw new BusRefusal("bad_endpoint", $"that endpoint cannot be used: {why}");
-        Check(key, "the endpoint's API key");
-        lock (_lock) _yawbleAgentHost = url!.Host;
-    }
+    public void SetYawbleAgentKey(string baseUrl, string key) => throw new BusRefusal("bad_params", Credentials.YawbleAgentModel.CloudOnly);
 
     public void SetClaudeSetupToken(string token)
     {
@@ -133,11 +128,10 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                 case "anthropicApiKey": _anthropicKeyAt = null; break;
                 case "xaiApiKey": _xaiKeyAt = null; break;
                 case "grokLogin": _grokLoginAt = null; break;
-                case "yawbleAgentKey": _yawbleAgentHost = null; break;
+                case "yawbleAgentKey": throw new BusRefusal("bad_params", Credentials.YawbleAgentModel.CloudOnly);
                 case "yawbleCloud":
                     _cloudSignInStarted = null;
                     _cloudSignedIn = false;
-                    _yawbleAgentMode = Credentials.YawbleAgentModel.OwnKey;
                     break;
                 default: throw new BusRefusal("bad_credential", $"no credential named '{which}'");
             }
@@ -166,16 +160,8 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                     if (_xaiKeyAt is null) throw new BusRefusal("not_connected", "add an xAI API key before switching to it");
                     _grokMode = mode;
                     break;
-                case ("yawble-agent", Credentials.YawbleAgentModel.OwnKey):
-                    if (_yawbleAgentHost is null) throw new BusRefusal("not_connected", "add your endpoint and key before switching to it");
-                    _yawbleAgentMode = mode;
-                    break;
-                case ("yawble-agent", Credentials.YawbleAgentModel.YawbleCloud):
-                    if (!CloudLinked) throw new BusRefusal("not_linked", Credentials.YawbleAgentModel.LinkFirst);
-                    if (CloudStatus(_clock.GetUtcNow()).State != "signedIn")
-                        throw new BusRefusal("not_signed_in", Credentials.YawbleAgentModel.SignInFirst);
-                    _yawbleAgentMode = mode;
-                    break;
+                case ("yawble-agent", _):
+                    throw new BusRefusal("bad_params", Credentials.YawbleAgentModel.CloudOnly);
                 default:
                     throw new BusRefusal("bad_mode", $"'{mode}' is not a credential mode of {cli}");
             }
