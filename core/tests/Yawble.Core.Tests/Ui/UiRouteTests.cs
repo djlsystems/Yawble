@@ -268,6 +268,11 @@ public class UiRouteTests
         link.removeDevice: change, window only
         link.setDeviceAccess: change, window only
         link.setSigning: change, window only
+        link.orgActions: read, window only
+        link.trustActionKey: change, window only
+        link.dismissActionKey: change, window only
+        link.setOrgActions: change, window only
+        link.answerOrgAction: change, window only
         """;
 
     [Fact]

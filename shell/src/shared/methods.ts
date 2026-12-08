@@ -102,6 +102,24 @@ export interface LinkDevices {
   yuriRequests: LinkYuriRequest[];
 }
 
+/** "Actions from my organization": run and tell me, ask me first, or never (the core's link.setOrgActions {value}). */
+export type OrgActionsValue = 'runAndTell' | 'askFirst' | 'never';
+/**
+ * link.orgActions (and every org action call, and the link.orgActionsChanged push): the org key this computer trusts
+ * (fingerprint A1B2-C3D4-E5F6-0718; times ISO 8601), the first-pin notice, a re-pin waiting, a key change that could
+ * not be verified, the setting and its lock, the actions asking, and the Activity lines (newest last).
+ */
+export interface OrgActions {
+  org: string | null;
+  key: { kid: string; fingerprint: string; created: string | null; since: string; byUser: boolean; previous: { kid: string; fingerprint: string } | null } | null;
+  notice: { fingerprint: string; at: string } | null;
+  repin: { kid: string; fingerprint: string; trusted: string | null; since: string; hidden: boolean } | null;
+  broken: { at: string; why: string } | null;
+  setting: { value: OrgActionsValue; chosen: OrgActionsValue | null; default: OrgActionsValue; locked: boolean; lockedBy: string | null };
+  asking: { bundleId: string; kind: 'run' | 'rollback' | 'policy'; issued: string; expires: string; payload: Record<string, unknown> | null }[];
+  activity: { at: string; text: string; dim: boolean }[];
+}
+
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
 export type TeamsView = 'tiles' | 'details';
 /** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
@@ -328,6 +346,11 @@ export const CORE_METHODS = {
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
   'link.answerYuriRequest': m<{ id: string; approve: boolean }, LinkDevices>(),
+  // Org actions: the org key this computer trusts (the window only; each answers like link.orgActions, which is also
+  // pushed as link.orgActionsChanged on every change).
+  'link.orgActions': m<None, OrgActions>(),
+  'link.trustActionKey': m<{ kid: string }, OrgActions>(),
+  'link.dismissActionKey': m<None, OrgActions>(),
 
   'logs.prune': m<LogsCutoffParams & { confirm: true }, LogsPruneAnswer>(),
   'logs.prunePreview': m<LogsCutoffParams, LogPrunePreview>(),
