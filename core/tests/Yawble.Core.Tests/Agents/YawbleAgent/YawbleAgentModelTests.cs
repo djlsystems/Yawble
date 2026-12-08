@@ -35,6 +35,8 @@ public sealed class YawbleAgentModelTests : IDisposable
 
     public void Dispose() => _db.Dispose();
 
+    private static readonly YawbleCloudAgentStatus NotLinked = new("notLinked", null, null, null, null);
+
     private ModelCredentials Screens() => new(_credentials, GrokHome.InDataDir(Path.Combine(_db.Dir, "data")).EnsureCreated());
 
     [Theory]
@@ -105,12 +107,12 @@ public sealed class YawbleAgentModelTests : IDisposable
         var screens = Screens();
         Assert.False(screens.Status().YawbleAgent!.Configured);
         var status = screens.Status();
-        Assert.Equal(new YawbleAgentCredentials("ownKey", false, null, new SecretStatus(false), false), status.YawbleAgent);
+        Assert.Equal(new YawbleAgentCredentials("ownKey", false, null, new SecretStatus(false), NotLinked), status.YawbleAgent);
 
         screens.SetYawbleAgentKey(BaseUrl + "/", "  " + Key + " ");
         Assert.Equal(Key, _credentials.Get(CredentialSlot.YawbleAgentApiKey));
         Assert.Equal(BaseUrl, _credentials.Get(CredentialSlot.YawbleAgentBaseUrl));
-        Assert.Equal(new YawbleAgentCredentials("ownKey", true, "foundry-fake.services.ai.azure.com", new SecretStatus(true), false),
+        Assert.Equal(new YawbleAgentCredentials("ownKey", true, "foundry-fake.services.ai.azure.com", new SecretStatus(true), NotLinked),
             screens.Status().YawbleAgent);
         var json = JsonSerializer.Serialize(screens.Status(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Contains("\"yawbleAgent\":{\"mode\":\"ownKey\",\"configured\":true,\"endpointHost\":\"foundry-fake.services.ai.azure.com\"", json);
@@ -153,19 +155,18 @@ public sealed class YawbleAgentModelTests : IDisposable
     }
 
     [Fact]
-    public void TheYawbleCloudSource_IsAClearRefusal_EverywhereItCanBeChosen()
+    public void TheYawbleCloudSource_IsAClearRefusal_WhileThisComputerIsNotLinked()
     {
         _model.SetOwnKey(BaseUrl, Key);
-        Assert.Equal(YawbleAgentModel.CloudNotAvailable, _model.Resolve(YawbleAgentModel.YawbleCloud).Problem);
-        Assert.Equal("Yawble Cloud model proxy not available yet", YawbleAgentModel.CloudNotAvailable);
+        Assert.Equal("this computer is not linked to Yawble Cloud: link it in Settings → Yawble Cloud", _model.Resolve(YawbleAgentModel.YawbleCloud).Problem);
         Assert.NotNull(_model.Resolve("somethingElse").Problem);
-        foreach (IModelCredentials screens in new IModelCredentials[] { Screens(), new FakeModelCredentials() })
+        foreach (IModelCredentials screens in new IModelCredentials[] { Screens(), new FakeModelCredentials { CloudLinked = false } })
         {
             var refusal = Assert.Throws<BusRefusal>(() => screens.SetMode("yawble-agent", "yawbleCloud"));
-            Assert.Equal(("not_available", "Yawble Cloud model proxy not available yet"), (refusal.Code, refusal.Message));
+            Assert.Equal(("not_linked", "link this computer to Yawble Cloud first"), (refusal.Code, refusal.Message));
             Assert.Equal("not_connected", Assert.Throws<BusRefusal>(() => new FakeModelCredentials().SetMode("yawble-agent", "ownKey")).Code);
             Assert.Equal("bad_mode", Assert.Throws<BusRefusal>(() => screens.SetMode("yawble-agent", "cloud")).Code);
-            Assert.False(screens.Status().YawbleAgent!.CloudAvailable);
+            Assert.Equal(NotLinked, screens.Status().YawbleAgent!.Cloud);
         }
         Screens().SetMode("yawble-agent", "ownKey");
     }
@@ -191,7 +192,8 @@ public sealed class YawbleAgentModelTests : IDisposable
         var fake = new FakeModelCredentials();
         Assert.Equal("bad_endpoint", Assert.Throws<BusRefusal>(() => fake.SetYawbleAgentKey("http://x.example.com/v1", Key)).Code);
         fake.SetYawbleAgentKey(BaseUrl, Key);
-        Assert.Equal(new YawbleAgentCredentials("ownKey", true, "foundry-fake.services.ai.azure.com", new SecretStatus(true), false), fake.Status().YawbleAgent);
+        Assert.Equal(new YawbleAgentCredentials("ownKey", true, "foundry-fake.services.ai.azure.com", new SecretStatus(true),
+            new YawbleCloudAgentStatus("notSignedIn", null, null, null, FakeModelCredentials.FakeCloudHost)), fake.Status().YawbleAgent);
         fake.SetMode("yawble-agent", "ownKey");
         fake.Remove("yawbleAgentKey");
         Assert.False(fake.Status().YawbleAgent!.Configured);

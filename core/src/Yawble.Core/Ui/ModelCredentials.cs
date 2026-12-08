@@ -8,11 +8,14 @@ namespace Yawble.Core.Ui;
 /// and Anthropic API key with their switch, the xAI key with Grok's switch, and the person's Grok session in the
 /// app-private host Grok home. Status never carries a value, a prefix or a hash: only presence and dates.
 /// </summary>
-public sealed class ModelCredentials(CredentialService service, GrokHome grokHome, GrokKeeper? keeper = null, TimeProvider? clock = null)
+/// <param name="yawbleAgent">Yawble Agent's model source: the app's one instance (shared with the gateway and the launcher, so a
+/// sign-in in progress and the cloud's last refusal show here); null makes one over <paramref name="service"/>.</param>
+public sealed class ModelCredentials(CredentialService service, GrokHome grokHome, GrokKeeper? keeper = null, TimeProvider? clock = null,
+    YawbleAgentModel? yawbleAgent = null)
     : IModelCredentials
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly YawbleAgentModel _yawbleAgent = new(service);
+    private readonly YawbleAgentModel _yawbleAgent = yawbleAgent ?? new(service);
 
     public CredentialStatus Status()
     {
@@ -38,12 +41,31 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
         };
     }
 
-    /// <summary>Yawble Agent's model source as the screens show it: the endpoint's host and whether a key is stored, never the key.</summary>
+    /// <summary>
+    /// Yawble Agent's model source as the screens show it: the endpoint's host and whether a key is stored, and the Yawble Cloud
+    /// sign-in's state; never the key or the token.
+    /// </summary>
     public static YawbleAgentCredentials YawbleAgentStatus(YawbleAgentModel model)
     {
         var (configured, host, keyPresent) = model.OwnKeyStatus();
-        return new YawbleAgentCredentials(model.Mode, configured, host, new SecretStatus(keyPresent), CloudAvailable: false);
+        var (state, message, userCode, page, siteHost) = model.CloudStatus();
+        return new YawbleAgentCredentials(model.Mode, configured, host, new SecretStatus(keyPresent),
+            new YawbleCloudAgentStatus(state, message, userCode, page, siteHost));
     }
+
+    public async Task<YawbleCloudSignInStart> StartYawbleCloudSignInAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await _yawbleAgent.StartCloudSignInAsync(ct).ConfigureAwait(false);
+        }
+        catch (YawbleCloudRefusal r)
+        {
+            throw new BusRefusal(r.Code, r.Message);
+        }
+    }
+
+    public void CancelYawbleCloudSignIn() => _yawbleAgent.CancelCloudSignIn();
 
     public void SetYawbleAgentKey(string baseUrl, string key)
     {
@@ -78,6 +100,9 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
             case "anthropicApiKey": service.Clear(CredentialSlot.AnthropicApiKey); break;
             case "xaiApiKey": service.Clear(CredentialSlot.XaiApiKey); break;
             case "yawbleAgentKey": _yawbleAgent.RemoveOwnKey(); break;
+            // Signs Yawble Agent out of Yawble Cloud: the site is told (best effort, a few seconds at most), the token is dropped
+            // and runs go back to the own key.
+            case "yawbleCloud": _yawbleAgent.SignOutOfCloudAsync(CancellationToken.None).GetAwaiter().GetResult(); break;
             case "grokLogin":
                 // Signing out removes the session xAI's grok wrote into the app-private home; nothing else is there.
                 // Never the person's own Grok home: that sign-in is theirs, outside the app.
@@ -109,12 +134,16 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
                 Require(CredentialSlot.XaiApiKey, "add an xAI API key before switching to it");
                 service.GrokMode = GrokMode.ApiKey;
                 break;
-            case ("yawble-agent", YawbleAgentModel.OwnKey):
-                // The one source that runs today: nothing to switch, only that it is there.
-                if (!_yawbleAgent.OwnKeyStatus().Configured) throw new BusRefusal("not_connected", "add your endpoint and key before switching to it");
+            case ("yawble-agent", YawbleAgentModel.OwnKey or YawbleAgentModel.YawbleCloud):
+                try
+                {
+                    _yawbleAgent.UseMode(mode);
+                }
+                catch (YawbleCloudRefusal r)
+                {
+                    throw new BusRefusal(r.Code, r.Message);
+                }
                 break;
-            case ("yawble-agent", YawbleAgentModel.YawbleCloud):
-                throw new BusRefusal("not_available", YawbleAgentModel.CloudNotAvailable);
             default:
                 throw new BusRefusal("bad_mode", $"'{mode}' is not a credential mode of {cli}");
         }

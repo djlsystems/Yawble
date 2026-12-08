@@ -193,6 +193,8 @@ export const CORE_METHODS = {
   // Each answers with the status after the change; a key goes in once and never comes back.
   'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
   'credentials.remove': m<{ which: 'yawbleAgentKey' }, CredentialStatus>(),
+  'credentials.startYawbleCloudSignIn': m<None, { userCode: string; verificationUrl: string; expiresAt: string }>(),
+  'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),

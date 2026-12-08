@@ -37,13 +37,21 @@ public sealed record CredentialStatus(string Implementation, string Storage, str
 }
 
 /// <summary>
-/// Yawble Agent: where its runs' model calls go. <c>Mode</c> is "ownKey" (the person's own endpoint and key; the only one that
-/// runs today) or, later, "yawbleCloud" (the Yawble Cloud model proxy). <c>Configured</c>: the own endpoint and key are both
+/// Yawble Agent: where its runs' model calls go. <c>Mode</c> is "ownKey" (the person's own endpoint and key) or "yawbleCloud"
+/// (the Yawble Cloud model proxy, signed in on the linked site). <c>Configured</c>: the own endpoint and key are both
 /// stored and usable. <c>EndpointHost</c>: the endpoint's host only (never its path, never the key). <c>Key</c>: presence only.
-/// <c>CloudAvailable</c>: whether "yawbleCloud" can be chosen (false until the proxy exists; choosing it is refused with
-/// "Yawble Cloud model proxy not available yet").
+/// <c>Cloud</c>: the Yawble Cloud sign-in (<see cref="YawbleCloudAgentStatus"/>).
 /// </summary>
-public sealed record YawbleAgentCredentials(string Mode, bool Configured, string? EndpointHost, SecretStatus Key, bool CloudAvailable);
+public sealed record YawbleAgentCredentials(string Mode, bool Configured, string? EndpointHost, SecretStatus Key, YawbleCloudAgentStatus Cloud);
+
+/// <summary>
+/// Yawble Agent's Yawble Cloud sign-in on this computer. <c>State</c>: "notLinked" (no Cloud Link), "notSignedIn",
+/// "signingIn" (waiting for the browser: <c>UserCode</c> to check and <c>VerificationUrl</c> to open), "signedIn", or
+/// "refused" (signed in, but the last proxy call was refused for credit, plan or a limit). <c>Message</c>: one plain
+/// sentence (the refusal, or why a sign-in ended: denied, expired, signed out), or null. <c>SiteHost</c>: the linked site's
+/// host. Never the token, a prefix or a hash.
+/// </summary>
+public sealed record YawbleCloudAgentStatus(string State, string? Message, string? UserCode, string? VerificationUrl, string? SiteHost);
 
 /// <summary>The credential service as the screens use it (Credentials/ implements it).</summary>
 public interface IModelCredentials
@@ -64,11 +72,24 @@ public interface IModelCredentials
     /// </summary>
     void SetYawbleAgentKey(string baseUrl, string key);
 
-    /// <summary>claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleAgentKey.</summary>
+    /// <summary>claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleAgentKey | yawbleCloud (signs Yawble Agent out of Yawble Cloud).</summary>
     void Remove(string which);
 
-    /// <summary>Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey; yawble-agent → ownKey (yawbleCloud is refused for now).</summary>
+    /// <summary>
+    /// Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey; yawble-agent → ownKey | yawbleCloud
+    /// (refused unless this computer is linked to Yawble Cloud and Yawble Agent is signed in there).
+    /// </summary>
     void SetMode(string cli, string mode);
+
+    /// <summary>
+    /// Starts Yawble Agent's sign-in to Yawble Cloud on the linked site: the code to check and the page to open in the
+    /// browser. The core waits for the approval in the background; the screens read <see cref="Status"/>. Refused
+    /// "not_linked" when this computer is not linked.
+    /// </summary>
+    Task<Credentials.YawbleCloudSignInStart> StartYawbleCloudSignInAsync(CancellationToken ct);
+
+    /// <summary>Stops a Yawble Cloud sign-in in progress.</summary>
+    void CancelYawbleCloudSignIn();
 
     /// <summary>The host pane running `grok login` against the host Grok home ended with this exit code.</summary>
     void GrokLoginFinished(int exitCode);
