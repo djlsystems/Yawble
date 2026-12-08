@@ -76,15 +76,15 @@ public class YuriSignedCallTests
             return Task.CompletedTask;
         });
         using var key = new DeviceKey();
-        const string p = """{"name":"power","value":"Balanced","secret":"hunter2-secret"}""";
-        var call = fx.Yuri(key, "settings.set", p, Ada);
+        const string p = """{"card":7,"lane":"done","note":"hunter2-secret"}""";
+        var call = fx.Yuri(key, "board.move", p, Ada);
         call["deviceKey"]!["fingerprint"] = "0000-0000-0000-0000";
         var answer = fx.Start(call);
 
         var request = await fx.OneRequestAsync();
         Assert.StartsWith("yuri-", request["id"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(Ada, request["user"]!.GetValue<string>());
-        Assert.Equal("settings.set", request["method"]!.GetValue<string>());
+        Assert.Equal("board.move", request["method"]!.GetValue<string>());
         Assert.Equal(p, request["params"]!.GetValue<string>());
         Assert.Equal(key.Kid, request["kid"]!.GetValue<string>());
         // Computed from the public key, never the deviceKey's own fingerprint.
@@ -108,15 +108,15 @@ public class YuriSignedCallTests
 
         var reply = await answer.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Null(reply["error"]);
-        Assert.Equal("settings.set", reply["result"]!["echo"]!.GetValue<string>());
+        Assert.Equal("board.move", reply["result"]!["echo"]!.GetValue<string>());
         var (method, ran) = Assert.Single(fx.Calls);
-        Assert.Equal("settings.set", method);
+        Assert.Equal("board.move", method);
         Assert.Equal(p, ran!.ToJsonString());
 
         // The audit says what happened, never the parameters.
         var audit = File.ReadAllText(fx.Link.AuditFile);
-        Assert.Contains($"\t{Ada}\tsettings.set\twaiting: the window is asked to approve the browser with key {DeviceKeys.Fingerprint(key.Kid)}", audit);
-        Assert.Contains($"\t{Ada}\tsettings.set\tdone", audit);
+        Assert.Contains($"\t{Ada}\tboard.move\twaiting: the window is asked to approve the browser with key {DeviceKeys.Fingerprint(key.Kid)}", audit);
+        Assert.Contains($"\t{Ada}\tboard.move\tdone", audit);
         Assert.DoesNotContain("hunter2", audit, StringComparison.Ordinal);
 
         // The next Yuri action from that browser needs no prompt.
@@ -163,7 +163,7 @@ public class YuriSignedCallTests
     {
         await using var fx = new Fixture();
         using var key = new DeviceKey();
-        var answer = fx.Start(fx.Yuri(key, "settings.set", "{}", Ada));
+        var answer = fx.Start(fx.Yuri(key, "board.move", "{}", Ada));
         var request = await fx.OneRequestAsync();
 
         // Inside the window nothing is answered yet.
@@ -181,7 +181,7 @@ public class YuriSignedCallTests
         var devices = await fx.Window(DeviceKeys.AnswerYuriMethod, new JsonObject { ["id"] = request["id"]!.DeepClone(), ["approve"] = true });
         Assert.Equal(key.Kid, Assert.Single(devices["people"]!.AsArray())!["devices"]![0]!["kid"]!.GetValue<string>());
         Assert.Empty(fx.Calls);
-        Assert.Contains($"\t{Ada}\tsettings.set\t{DeviceKeys.ApprovedTooLate}", File.ReadAllText(fx.Link.AuditFile));
+        Assert.Contains($"\t{Ada}\tboard.move\t{DeviceKeys.ApprovedTooLate}", File.ReadAllText(fx.Link.AuditFile));
         Assert.Equal("Approved the browser; the action itself had expired. Ask Yuri again.", DeviceKeys.ApprovedTooLate);
     }
 
@@ -190,14 +190,14 @@ public class YuriSignedCallTests
     {
         await using var fx = new Fixture();
         using var key = new DeviceKey();
-        var answer = fx.Start(fx.Yuri(key, "settings.set", "{}", Ada));
+        var answer = fx.Start(fx.Yuri(key, "board.move", "{}", Ada));
         var request = await fx.OneRequestAsync();
         fx.Clock.Advance(TimeSpan.FromSeconds(61));
         var devices = await fx.Window(DeviceKeys.AnswerYuriMethod, new JsonObject { ["id"] = request["id"]!.DeepClone(), ["approve"] = true });
         Assert.Single(devices["people"]!.AsArray());
         AssertRefusal(await answer.WaitAsync(TimeSpan.FromSeconds(10), Ct), DeviceKeys.Stale, "stale");
         Assert.Empty(fx.Calls);
-        Assert.Contains($"\t{Ada}\tsettings.set\t{DeviceKeys.ApprovedTooLate}", File.ReadAllText(fx.Link.AuditFile));
+        Assert.Contains($"\t{Ada}\tboard.move\t{DeviceKeys.ApprovedTooLate}", File.ReadAllText(fx.Link.AuditFile));
     }
 
     [Fact]
@@ -205,7 +205,7 @@ public class YuriSignedCallTests
     {
         await using var fx = new Fixture();
         using var key = new DeviceKey();
-        var answer = fx.Start(fx.Yuri(key, "settings.set", "{}", Ada));
+        var answer = fx.Start(fx.Yuri(key, "board.move", "{}", Ada));
         var request = await fx.OneRequestAsync();
         fx.Clock.Advance(TimeSpan.FromMinutes(10));
         Assert.Single(fx.Requests());
