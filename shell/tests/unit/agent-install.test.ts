@@ -59,8 +59,9 @@ describe('Yawble Agent: installed and updated by the person, its model calls on 
   });
 
   // credentials.status yawbleAgent as the core sends it: the endpoint's host and whether a key is saved, never the key.
-  const configured = { mode: 'ownKey', configured: true, endpointHost: 'my-resource.example.com', key: { connected: true }, cloudAvailable: false };
-  const notConfigured = { mode: 'ownKey', configured: false, endpointHost: null, key: { connected: false }, cloudAvailable: false };
+  // An older core: no `cloud`, so no Yawble Cloud choice (the cloud side is in yawble-cloud-source.test.ts).
+  const configured = { mode: 'ownKey', configured: true, endpointHost: 'my-resource.example.com', key: { connected: true } };
+  const notConfigured = { mode: 'ownKey', configured: false, endpointHost: null, key: { connected: false } };
   const configuredLine = 'Configured with your own key: model calls go to my-resource.example.com through the app\'s gateway, which adds your key to each request there: agents never see it. Signing in to Yawble Cloud for agents is not available yet.';
 
   it('Found_NoUpdateButton_SaysHowThePersonUpdatesIt', () => {
@@ -71,11 +72,13 @@ describe('Yawble Agent: installed and updated by the person, its model calls on 
     expect(w.find('[data-test=cli-install-help]').exists()).toBe(false);
   });
 
-  it('NoSignInToYawbleCloudLine_NoLoginOrConfigFileAdvice_InTheTileOrTheTip', async () => {
+  it('AnOlderCore_NoYawbleCloudChoice_NoLoginOrConfigFileAdvice_InTheTileOrTheTip', async () => {
     for (const modelKey of [configured, notConfigured, null]) {
       for (const detected of [found({ status: 'not-signed-in', detail: 'Not configured.' }), found(null), missing('yawble-agent', 'core help')]) {
         const w = tile({ detected, modelKey });
         expect(w.find('[data-test=cli-guide-signin]').exists()).toBe(false);
+        expect(w.find('[data-test=yawble-cloud]').exists()).toBe(false);
+        expect(w.find('[data-test=yawble-source-own]').exists()).toBe(false);
         expect(w.text()).not.toContain('Sign in to Yawble Cloud');
         expect(w.text()).not.toContain('yawble-agent login');
       }
@@ -83,10 +86,13 @@ describe('Yawble Agent: installed and updated by the person, its model calls on 
     const w = tile({ modelKey: notConfigured });
     await w.find('[data-test=tip-agents-yawble-model]').trigger('click');
     const tip = w.find('[data-test=tip-agents-yawble-model-text]').text();
-    expect(tip).toContain("Yawble Agent's model calls use the endpoint and key you set here");
+    expect(tip).toContain('the calls use the endpoint and key you set here');
     expect(tip).toContain('the app\'s gateway, which adds your key');
-    expect(tip).toContain('is coming; it is not available yet');
-    for (const gone of ['yawble-agent login', 'config.json', 'YAWBLE_AGENT_API_KEY', 'billed to your Yawble Cloud organization', 'balance'])
+    // What signing in to Yawble Cloud does: through the gateway to the model proxy, billed to the organization, no token in the agent.
+    expect(tip).toContain("go through the app's gateway to Yawble Cloud's model proxy and are billed to your organization");
+    expect(tip).toContain('The agent never sees the sign-in token');
+    expect(tip).toContain('Settings → Cloud Link');
+    for (const gone of ['not available yet', 'is coming', 'yawble-agent login', 'config.json', 'YAWBLE_AGENT_API_KEY', 'balance'])
       expect(tip).not.toContain(gone);
   });
 

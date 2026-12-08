@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
 import { cliGuides, cliVariantLabel, installable, installSteps, signInModeLabel, wrongBuildLabel } from '../agentClis';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
@@ -46,8 +46,17 @@ const props = withDefaults(defineProps<{
   mayCredentials?: boolean;
   /** Remove was clicked and the core is removing the endpoint and key. */
   removingKey?: boolean;
+  /** Yawble Agent's Yawble Cloud action the core is doing: its button spins and the source's buttons wait. */
+  cloudBusy?: 'mode' | 'signIn' | 'cancel' | 'signOut' | null;
 }>(), { mayTerminal: true, mayInstall: true, mayChange: true, mayCredentials: true });
-const emit = defineEmits<{ terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: []; setKey: []; removeKey: [] }>();
+const emit = defineEmits<{
+  terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: []; setKey: []; removeKey: [];
+  /** Yawble Agent: the person chose where its model calls go. */
+  source: [mode: 'ownKey' | 'yawbleCloud'];
+  cloudSignIn: []; cloudCancel: []; cloudSignOut: [];
+  /** Settings → Cloud Link, to link this computer. */
+  openLink: [];
+}>();
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
@@ -65,6 +74,24 @@ const guide = computed(() => cliGuides[props.cliId] ?? null);
 const steps = computed(() => installSteps(props.cliId, props.platform));
 const keyStatus = computed(() => props.modelKey ?? null);
 const keyOk = computed(() => props.mayCredentials);
+// The Yawble Cloud source, from a core that tells of it: one line in plain words for each state of its sign-in.
+const cloud = computed(() => keyStatus.value?.cloud ?? null);
+const cloudSite = computed(() => cloud.value?.siteHost || 'Yawble Cloud');
+const cloudWait = computed(() => !keyOk.value || !!props.cloudBusy);
+// Only an https address is opened, the way the app opens any external link: the desktop's window-open handler, or a
+// browser's new tab; noopener so the site cannot reach this window.
+const approveUrl = computed(() => { const url = cloud.value?.verificationUrl ?? ''; return /^https:\/\//i.test(url) ? url : null; });
+function openApprove() { if (approveUrl.value) window.open(approveUrl.value, '_blank', 'noopener,noreferrer'); }
+
+/** A source radio: says the choice, and both radios show the source in effect until the core's answer moves them. */
+const ownRadio = ref<HTMLInputElement | null>(null);
+const cloudRadio = ref<HTMLInputElement | null>(null);
+function chooseSource(mode: 'ownKey' | 'yawbleCloud') {
+  const now = keyStatus.value?.mode;
+  if (ownRadio.value) ownRadio.value.checked = now === 'ownKey';
+  if (cloudRadio.value) cloudRadio.value.checked = now === 'yawbleCloud';
+  if (now !== mode) emit('source', mode);
+}
 </script>
 
 <template>
@@ -118,8 +145,12 @@ const keyOk = computed(() => props.mayCredentials);
         </ul>
       </div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
-      <!-- Where Yawble Agent's model calls go (credentials.status): the endpoint's host only, never the key. -->
-      <div v-if="guide && !custom" class="key-row" data-test="yawble-model">
+      <!-- Where Yawble Agent's model calls go (credentials.status): the endpoint's host only, never the key; or Yawble
+           Cloud, with its sign-in in one line (its state, code and site only). -->
+      <div v-if="guide && !custom" class="model-source" data-test="yawble-model" :role="cloud ? 'radiogroup' : undefined" :aria-label="cloud ? 'Where Yawble Agent\'s model calls go' : undefined">
+      <div class="key-row">
+        <label v-if="cloud" class="choice"><input ref="ownRadio" type="radio" name="yawble-agent-source" data-test="yawble-source-own" :checked="keyStatus?.mode === 'ownKey'"
+          :disabled="cloudWait" @change="chooseSource('ownKey')" />Your own endpoint</label>
         <span v-if="!keyStatus && modelKeyLoading" class="muted faint" data-test="yawble-model-status" data-state="loading">Model endpoint: …</span>
         <span v-else-if="!keyStatus" class="muted" data-test="yawble-model-status" data-state="unknown">Model endpoint</span>
         <span v-else-if="keyStatus.configured" class="muted" data-test="yawble-model-status" data-state="configured">
@@ -130,6 +161,34 @@ const keyOk = computed(() => props.mayCredentials);
         <button class="small-btn" data-test="yawble-model-set" v-change :disabled="!keyOk || removingKey" @click="emit('setKey')">{{ keyStatus?.configured ? 'Change endpoint and key' : 'Set endpoint and key' }}</button>
         <button v-if="keyStatus?.configured || keyStatus?.key.connected" class="small-btn danger" data-test="yawble-model-remove" v-change :disabled="!keyOk || removingKey" :aria-busy="removingKey"
           @click="emit('removeKey')"><BusyLabel :busy="!!removingKey" text="Removing…">Remove</BusyLabel></button>
+      </div>
+      <div v-if="cloud" class="key-row" data-test="yawble-cloud" :data-state="cloud.state">
+        <label class="choice"><input ref="cloudRadio" type="radio" name="yawble-agent-source" data-test="yawble-source-cloud" :checked="keyStatus?.mode === 'yawbleCloud'"
+          :disabled="cloudWait" :aria-busy="cloudBusy === 'mode'" @change="chooseSource('yawbleCloud')" />Yawble Cloud</label>
+        <template v-if="cloud.state === 'notLinked'">
+          <span class="warn" data-test="yawble-cloud-status">This computer is not linked to Yawble Cloud</span>
+          <button v-if="!remote" class="small-btn" data-test="yawble-cloud-link" @click="emit('openLink')">Open Settings → Cloud Link</button>
+        </template>
+        <template v-else-if="cloud.state === 'notSignedIn'">
+          <span class="muted" data-test="yawble-cloud-status">Not signed in</span>
+          <button class="small-btn" data-test="yawble-cloud-signin" v-change :disabled="cloudWait" :aria-busy="cloudBusy === 'signIn'"
+            @click="emit('cloudSignIn')"><BusyLabel :busy="cloudBusy === 'signIn'" text="Starting…">Sign in</BusyLabel></button>
+        </template>
+        <template v-else-if="cloud.state === 'signingIn'">
+          <span data-test="yawble-cloud-status">Code <strong class="mono" data-test="yawble-cloud-code">{{ cloud.userCode }}</strong> · Approve it on {{ cloudSite }}</span>
+          <button v-if="approveUrl" class="small-btn primary" data-test="yawble-cloud-open" :title="`Opens ${cloudSite} in your browser`" @click="openApprove">Open</button>
+          <button class="small-btn" data-test="yawble-cloud-cancel" v-change :disabled="cloudWait" :aria-busy="cloudBusy === 'cancel'"
+            @click="emit('cloudCancel')"><BusyLabel :busy="cloudBusy === 'cancel'" text="Cancelling…">Cancel</BusyLabel></button>
+        </template>
+        <template v-else-if="cloud.state === 'signedIn'">
+          <span class="muted" data-test="yawble-cloud-status">Signed in on {{ cloudSite }}: model calls are billed to your organization</span>
+        </template>
+        <!-- Refused: the core's own sentence (credit, plan or limit), as it is. -->
+        <span v-else-if="cloud.state === 'refused'" class="error" data-test="yawble-cloud-status">{{ cloud.message || 'Yawble Cloud refused the sign-in.' }}</span>
+        <span v-else-if="cloud.message" class="muted" data-test="yawble-cloud-status">{{ cloud.message }}</span>
+        <button v-if="cloud.state === 'signedIn' || cloud.state === 'refused'" class="small-btn" data-test="yawble-cloud-signout" v-change :disabled="cloudWait"
+          :aria-busy="cloudBusy === 'signOut'" @click="emit('cloudSignOut')"><BusyLabel :busy="cloudBusy === 'signOut'" text="Signing out…">Sign out</BusyLabel></button>
+      </div>
       </div>
       <div v-if="guide && !custom && found" class="muted" data-test="cli-guide-update">{{ guide.update }}</div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
@@ -161,6 +220,8 @@ h3 { margin: 0; font-size: 14px; }
 .problems { margin: 2px 0 0; padding-left: 18px; }
 .steps { margin: 2px 0 0; padding-left: 18px; }
 .key-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.model-source { display: flex; flex-direction: column; gap: 2px; }
+.choice { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
 .small { font-size: 12px; }
 .faint { opacity: 0.6; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
@@ -169,5 +230,6 @@ h3 { margin: 0; font-size: 14px; }
   .tile.custom { margin-left: 0; }
   .grow { flex-basis: 100%; height: 0; }
   .small-btn { min-height: 44px; padding: 0 12px; font-size: 13px; }
+  .choice { min-height: 44px; padding-right: 8px; }
 }
 </style>

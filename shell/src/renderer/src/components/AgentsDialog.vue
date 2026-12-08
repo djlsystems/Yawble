@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { createPoll, type Poll } from '../usePoll';
+import { createPoll, setIfChanged, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
+import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials, YawbleCloudSignInStarted } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { cliLabel } from '../agentClis';
@@ -29,7 +29,7 @@ import { cloudAllowed } from '../cloudAllows';
 // diagnostic prompt. One session per base CLI. A cloud viewer sees detection only (agentProfiles.* and agents.test are
 // not offered over the Cloud Link).
 const props = defineProps<{ api?: YawbleApi; inline?: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; /** Settings → Cloud Link (Yawble Cloud's "not linked" line). */ openLink: [] }>();
 const api = resolveApi(props.api);
 
 const clis = ref<DetectedCli[] | null>(null);
@@ -297,6 +297,59 @@ async function removeKey() {
   }
 }
 
+// ------------------------------------------------------------------ Yawble Agent's Yawble Cloud source
+// The source radio (credentials.setMode), the sign-in (start, cancel) and sign-out (credentials.remove yawbleCloud). A
+// refusal shows as the screen's error in the core's own words. While the sign-in waits for its approval on the site,
+// credentials.status is read again every few seconds (only while that state shows and the window is visible).
+interface CloudMethods {
+  'credentials.setMode': [{ cli: 'yawble-agent'; mode: 'ownKey' | 'yawbleCloud' }, CredentialStatus];
+  'credentials.startYawbleCloudSignIn': [undefined, YawbleCloudSignInStarted];
+  'credentials.cancelYawbleCloudSignIn': [undefined, unknown];
+  'credentials.remove': [{ which: 'yawbleCloud' }, CredentialStatus];
+}
+// These names are not in the shared method list yet (the core's side adds them): called by name until it does.
+const cloudCall = <M extends keyof CloudMethods>(method: M, params?: CloudMethods[M][0]): Promise<CloudMethods[M][1]> =>
+  (api.call as unknown as (m: string, p?: unknown) => Promise<CloudMethods[M][1]>)(method, params);
+
+type CloudBusy = 'mode' | 'signIn' | 'cancel' | 'signOut';
+const cloudBusy = ref<CloudBusy | null>(null);
+const CLOUD_POLL_MS = 3000;
+
+async function cloudAction(busy: CloudBusy, run: () => Promise<void>) {
+  if (cloudBusy.value) return;
+  cloudBusy.value = busy;
+  error.value = null;
+  notice.value = null;
+  try { await run(); }
+  catch (e) { error.value = errorText(e); }
+  finally { cloudBusy.value = null; }
+}
+
+const chooseSource = (mode: 'ownKey' | 'yawbleCloud') => cloudAction('mode', async () => {
+  keyChanged(await cloudCall('credentials.setMode', { cli: 'yawble-agent', mode }));
+});
+const cloudSignIn = () => cloudAction('signIn', async () => {
+  await cloudCall('credentials.startYawbleCloudSignIn');
+  await refreshCloud();
+});
+const cloudCancel = () => cloudAction('cancel', async () => {
+  await cloudCall('credentials.cancelYawbleCloudSignIn');
+  await refreshCloud();
+});
+const cloudSignOut = () => cloudAction('signOut', async () => {
+  keyChanged(await cloudCall('credentials.remove', { which: 'yawbleCloud' }));
+});
+
+/** Reads the status again, quietly: false when the read failed (the poll then waits longer). */
+async function refreshCloud(): Promise<boolean> {
+  try { setIfChanged(modelKey, (await api.call('credentials.status')).yawbleAgent ?? null); return true; }
+  catch { return false; }
+}
+const cloudPoll = createPoll(refreshCloud, CLOUD_POLL_MS, { immediate: false });
+watch(() => modelKey.value?.cloud?.state === 'signingIn', (signingIn) => { if (signingIn) cloudPoll.start(); else cloudPoll.stop(); });
+
+const openLink = () => emit('openLink');
+
 // ------------------------------------------------------------------ dialogs
 type Dialog =
   | { kind: 'yawbleKey' }
@@ -366,7 +419,7 @@ onMounted(() => {
   offChanged = api.onEvent?.((e) => { if (e.event === AGENT_TEST_CHANGED) onChanged(e.data); }) ?? null;
   void loadSessions();
 });
-onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); window.removeEventListener('focus', onFocus); });
+onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); cloudPoll.stop(); window.removeEventListener('focus', onFocus); });
 </script>
 
 <template>
@@ -404,7 +457,8 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); win
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-key="modelKey" :model-key-loading="modelKeyLoading" :may-credentials="mayCredentials" :removing-key="removingKey"
-        @set-key="dialog = { kind: 'yawbleKey' }" @remove-key="removeKey" />
+        @set-key="dialog = { kind: 'yawbleKey' }" @remove-key="removeKey"
+        :cloud-busy="cloudBusy" @source="chooseSource" @cloud-sign-in="cloudSignIn" @cloud-cancel="cloudCancel" @cloud-sign-out="cloudSignOut" @open-link="openLink" />
     </div>
     <OnlyOnComputer :api="api" group="agentTerminals" />
     <OnlyOnComputer v-if="tiles.some((t) => t.cliId === 'yawble-agent' && !t.custom)" :api="api" group="credentials" />
