@@ -88,8 +88,11 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var after = Math.Max(0, store.Cursor());
                 var page = await bus.MessagesFromAsync(after, 500, ct);
                 if (page.Count == 0) return read;
-                var testers = TesterRule.ByTeam(await bus.AllMemberRowsAsync(ct));
+                var members = await bus.AllMemberRowsAsync(ct);
+                var testers = TesterRule.ByTeam(members);
                 _projector.TestersOf = team => testers.TryGetValue(team, out var s) ? s : NoTesters;
+                var managers = ManagersByTeam(members);
+                _projector.ManagerOf = team => managers.TryGetValue(team, out var name) ? name : null;
                 // A tester's hand-back is read over its deliverable's thread, as the completion check reads it.
                 var threads = new Dictionary<long, IReadOnlyList<Message>>();
                 foreach (var m in page)
@@ -107,6 +110,15 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             }
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>Each team's Manager by name (its member whose role is manager), by team name (any case).</summary>
+    public static Dictionary<string, string> ManagersByTeam(IEnumerable<MemberRow> members)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in members)
+            if (string.Equals(m.Role, "manager", StringComparison.OrdinalIgnoreCase)) map.TryAdd(m.Team, m.Name);
+        return map;
     }
 
     /// <summary>The messages skipped so far (each is reported once, also when its page is read again).</summary>
