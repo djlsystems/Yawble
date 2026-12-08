@@ -509,11 +509,11 @@ public static class SandboxRequestInvariants
                     problems.Add($"{Agents.YawbleAgentDetector.HomeVariable} must be the member's own folder (<workspace>/.yawble/agent)");
                 if (env.GetValueOrDefault(Agents.YawbleAgentDetector.NoUpdateVariable) != "1")
                     problems.Add($"{Agents.YawbleAgentDetector.NoUpdateVariable} must be 1");
-                // Its model calls go only to the gateway's model host, with the run token as the key.
-                if (env.GetValueOrDefault(AgentPresets.YawbleAgentBaseUrlVariable) != "http://" + AgentPresets.YawbleAgentModelHost)
-                    problems.Add($"{AgentPresets.YawbleAgentBaseUrlVariable} must be the gateway's model host (http://{AgentPresets.YawbleAgentModelHost})");
-                if (env.GetValueOrDefault(AgentPresets.YawbleAgentApiKeyVariable) != run.RunToken)
-                    problems.Add($"{AgentPresets.YawbleAgentApiKeyVariable} must be the run token placeholder");
+                // Its model calls go only to the gateway's model host, with the run token as the bearer.
+                if (env.GetValueOrDefault(AgentPresets.YawbleAgentGatewayUrlVariable) != "http://" + AgentPresets.YawbleAgentModelHost)
+                    problems.Add($"{AgentPresets.YawbleAgentGatewayUrlVariable} must be the gateway's model host (http://{AgentPresets.YawbleAgentModelHost})");
+                if (env.GetValueOrDefault(AgentPresets.YawbleAgentGatewayTokenVariable) != run.RunToken)
+                    problems.Add($"{AgentPresets.YawbleAgentGatewayTokenVariable} must be the run token placeholder");
                 if (string.IsNullOrWhiteSpace(env.GetValueOrDefault(AgentPresets.YawbleAgentModelVariable)))
                     problems.Add($"{AgentPresets.YawbleAgentModelVariable} must name the run's model");
                 foreach (var k in AgentPresets.YawbleAgentNeverVariables)
