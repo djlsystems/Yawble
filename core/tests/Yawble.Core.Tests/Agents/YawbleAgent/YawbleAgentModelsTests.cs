@@ -128,9 +128,9 @@ public sealed class YawbleAgentModelsTests : IDisposable
     }
 
     [Fact]
-    public void ItsUpdateCommand_IsItsOwn_AndItsInstallCommandIsTheOneLiner()
+    public void ItHasNoTerminalCommands_TheCoreInstallsAndUpdatesIt()
     {
-        Assert.Equal([Exe, "update"], UpdateCommands.For(AgentCli.YawbleAgent, Exe));
-        Assert.Contains(InstallCommands.For(AgentCli.YawbleAgent)!, a => a.Contains("cloud.yawble.ai/agent/install.ps1", StringComparison.Ordinal));
+        Assert.Null(UpdateCommands.For(AgentCli.YawbleAgent, Exe));
+        Assert.Null(InstallCommands.For(AgentCli.YawbleAgent));
     }
 }

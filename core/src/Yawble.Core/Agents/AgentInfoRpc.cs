@@ -29,8 +29,13 @@ namespace Yawble.Core.Agents;
 /// <item><c>agents.resolveModel</c> {team, member} or {cli, model?} -> {model, source: member|agent|settings|cli, label}: the member's model,
 /// else the agent's default, else the model the person's CLI settings name (label e.g. "Your Codex settings (gpt-6.1-sol)"), else the CLI's
 /// own default (label "The CLI's default"); label e.g. "Agent default (opus)".</item>
-/// <item><c>agents.versionStatus</c> {cli} -> {cli, detected, lastRun, changed}.</item>
-/// <item><c>agents.checkForUpdates</c> {cli} -> {opened, command[]}: opens a visible terminal running the CLI's own update command. The person's window only.</item>
+/// <item><c>agents.versionStatus</c> {cli} -> {cli, detected, lastRun, changed}; for yawble-agent also latest (the version Yawble
+/// Cloud's release list offers, null when it cannot be read) and updateAvailable.</item>
+/// <item><c>agents.checkForUpdates</c> {cli} -> {opened, command[]}: opens a visible terminal running the CLI's own update command. The person's window only.
+/// For yawble-agent no terminal: {opened: false, command: [], latest, updateAvailable} from the release list.</item>
+/// <item><c>agents.install</c> {cli}: a visible terminal running the maker's install command, {opened, command[]}; for yawble-agent the
+/// core installs it from the release list (<see cref="YawbleAgentInstaller"/>): {installed: true, version, path}.</item>
+/// <item><c>agents.update</c> {cli}: yawble-agent only, in the core: {updated, version, path} (updated false: already the newest).</item>
 /// <item><c>agents.runRecords</c> {team?, member?, limit?} -> runs, newest first: agent, model, modelSource, cliVersion, argv[], startedAt, endedAt (UTC).</item>
 /// </list>
 /// </summary>
@@ -43,10 +48,12 @@ public sealed class AgentInfoRpc(
     IMemberDirectory members,
     IUpdateTerminal terminal,
     Profiles.IAgentResolver? agents = null,
-    Profiles.AgentChangeLog? changes = null)
+    Profiles.AgentChangeLog? changes = null,
+    YawbleAgentInstaller? yawbleAgent = null)
 {
     public static bool Handles(string method) => method is "agents.commandLine" or "agents.models" or "agents.defaultModels"
-        or "agents.setDefaultModel" or "agents.resolveModel" or "agents.versionStatus" or "agents.checkForUpdates" or "agents.install" or "agents.runRecords";
+        or "agents.setDefaultModel" or "agents.resolveModel" or "agents.versionStatus" or "agents.checkForUpdates" or "agents.install"
+        or "agents.update" or "agents.runRecords";
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
@@ -136,11 +143,19 @@ public sealed class AgentInfoRpc(
                 var cli = Cli(p);
                 var detected = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id())?.Version;
                 var last = records.LastVersion(cli.Id());
-                return new JsonObject
+                var status = new JsonObject
                 {
                     ["cli"] = cli.Id(), ["detected"] = detected, ["lastRun"] = last,
                     ["changed"] = detected is not null && last is not null && !string.Equals(detected, last, StringComparison.Ordinal),
                 };
+                if (cli == AgentCli.YawbleAgent)
+                {
+                    // The newest version Yawble Cloud offers (reused for a few minutes); null when its release list cannot be read.
+                    var latest = yawbleAgent is null ? null : await yawbleAgent.LatestVersionAsync(ct);
+                    status["latest"] = latest;
+                    status["updateAvailable"] = detected is not null && latest is not null && YawbleAgentInstaller.IsNewer(latest, detected);
+                }
+                return status;
             }
             case "agents.checkForUpdates":
             {
@@ -151,6 +166,21 @@ public sealed class AgentInfoRpc(
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
                 if (found is not { Found: true, ExecutablePath: { } exe })
                     throw new RpcException("unavailable", $"{cli.Id()} is not installed on this computer");
+                if (cli == AgentCli.YawbleAgent)
+                {
+                    // No terminal: the newest version is read from Yawble Cloud's release list; agents.update installs it.
+                    var installer = YawbleAgentOrRefuse();
+                    try
+                    {
+                        var latest = (await installer.ReadManifestAsync("nothing was checked", ct)).Version;
+                        return new JsonObject
+                        {
+                            ["opened"] = false, ["command"] = new JsonArray(), ["latest"] = latest,
+                            ["updateAvailable"] = YawbleAgentInstaller.IsNewer(latest, found.Version),
+                        };
+                    }
+                    catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
+                }
                 var command = UpdateCommands.For(cli, exe) ?? throw new RpcException("unavailable", $"the app does not know an update command for {cli.Id()}");
                 try { terminal.Open($"Update {cli.Id()}", command); }
                 catch (Exception e) when (e is PlatformNotSupportedException or System.ComponentModel.Win32Exception)
@@ -168,6 +198,17 @@ public sealed class AgentInfoRpc(
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
                 if (found is { Found: true })
                     throw new RpcException("unavailable", $"{cli.Id()} is already installed ({found.ExecutablePath}); use Update");
+                if (cli == AgentCli.YawbleAgent)
+                {
+                    // In the core, from Yawble Cloud's release list, checked against its SHA-256: no terminal.
+                    var installer = YawbleAgentOrRefuse();
+                    try
+                    {
+                        var done = await installer.InstallAsync(ct);
+                        return new JsonObject { ["installed"] = true, ["version"] = done.Version, ["path"] = done.Path };
+                    }
+                    catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
+                }
                 var command = InstallCommands.For(cli)
                     ?? throw new RpcException("unavailable", $"{cli.Id()} has no install command; install it from its maker's site");
                 try { terminal.Open($"Install {cli.Id()}", command); }
@@ -176,6 +217,28 @@ public sealed class AgentInfoRpc(
                     throw new RpcException("unavailable", e.Message);
                 }
                 return new JsonObject { ["opened"] = true, ["command"] = new JsonArray(command.Select(c => (JsonNode?)c).ToArray()) };
+            }
+            case "agents.update":
+            {
+                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                        : "an update is started by the person, in the app's window on this computer");
+                var cli = Cli(p);
+                if (cli != AgentCli.YawbleAgent)
+                    throw new RpcException("unavailable", $"The app updates only Yawble Agent itself; use Check for updates for {cli.Id()}.");
+                var installer = YawbleAgentOrRefuse();
+                var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
+                if (found is not { Found: true, ExecutablePath: { } exe })
+                    throw new RpcException("unavailable", "Yawble Agent is not installed on this computer; use Install.");
+                // Only the copy the app installs (where the detector looks first) is replaced: one elsewhere is the person's own.
+                if (!SamePath(exe, installer.TargetPath) && !SamePath(found.LauncherPath, installer.TargetPath))
+                    throw new RpcException("unavailable", $"Yawble Agent at {exe} was not installed by the app; update it where you installed it.");
+                try
+                {
+                    var done = await installer.UpdateAsync(found.Version, ct);
+                    return new JsonObject { ["updated"] = done.Changed, ["version"] = done.Version, ["path"] = done.Path };
+                }
+                catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
             }
             case "agents.runRecords":
             {
@@ -195,6 +258,12 @@ public sealed class AgentInfoRpc(
                 throw new RpcException("unknown_method", $"no method named '{method}'");
         }
     }
+
+    private YawbleAgentInstaller YawbleAgentOrRefuse() =>
+        yawbleAgent ?? throw new RpcException("unavailable", "The app cannot install Yawble Agent on this computer; install it from https://cloud.yawble.ai/agent.");
+
+    private static bool SamePath(string? a, string b) =>
+        a is not null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The CLI asked about: a built-in's id, or a custom agent's name (its base CLI).</summary>
     private AgentCli Cli(JsonObject? p)

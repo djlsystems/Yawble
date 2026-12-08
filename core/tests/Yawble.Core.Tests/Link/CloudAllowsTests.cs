@@ -29,6 +29,7 @@ public class CloudAllowsTests
         { nameof(CloudGroup.Installs), "tools.install", """{"id":1}""" },
         { nameof(CloudGroup.Installs), "git.install", null },
         { nameof(CloudGroup.Installs), "agents.install", """{"cli":"claude"}""" },
+        { nameof(CloudGroup.Installs), "agents.update", """{"cli":"yawble-agent"}""" },
         { nameof(CloudGroup.Installs), "updates.download", null },
         { nameof(CloudGroup.Installs), "ops.doctorFix", null },
         { nameof(CloudGroup.Credentials), "credentials.setAnthropicApiKey", null },
