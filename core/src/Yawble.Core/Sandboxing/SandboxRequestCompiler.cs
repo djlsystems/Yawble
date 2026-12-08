@@ -59,6 +59,9 @@ public sealed record RunSpec
 
     /// <summary>A Yawble Agent run's computer policy (its file and this computer's instance id); null = none applied. Other CLIs ignore it.</summary>
     public YawbleAgentPolicyFile? YawbleAgentPolicy { get; init; }
+
+    /// <summary>A Yawble Agent run's computer policy turns yolo mode off; such a run is refused (the launcher refuses it first). Other CLIs ignore it.</summary>
+    public YawbleAgentNoYolo? YawbleAgentNoYolo { get; init; }
 }
 
 /// <summary>

@@ -135,6 +135,19 @@ public sealed record SeedFile(string Path, string Content);
 /// </summary>
 public sealed record YawbleAgentPolicyFile(string InstanceId, string Content);
 
+/// <summary>
+/// An applied computer policy that turns yolo mode off (agent.noYolo is the boolean true). Yawble Agent members always run
+/// with --yolo, so none runs on this computer while it is applied; other CLIs are not affected.
+/// </summary>
+public sealed record YawbleAgentNoYolo(string Org, int Version)
+{
+    public const string Key = "agent.noYolo";
+
+    /// <summary>The reason a refused run gives (the run-failed message and the member's Activity line).</summary>
+    public string Refusal =>
+        $"{Org}'s policy for this computer (version {Version}) turns off yolo mode ({Key}), so Yawble Agent members cannot run here. Other agents still can.";
+}
+
 /// <summary>One virtual host the run's gateway serves.</summary>
 public sealed record GatewayVhost(string Host, string Kind, string? Upstream, string? Credential, IReadOnlyList<string> AllowedPaths);
 

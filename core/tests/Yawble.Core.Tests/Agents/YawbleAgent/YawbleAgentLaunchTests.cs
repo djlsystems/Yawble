@@ -411,6 +411,27 @@ public class YawbleAgentLaunchTests
     }
 
     [Fact]
+    public void AYawbleAgentRequestCompiledWhileThePolicyTurnsYoloOff_IsRefused_AnotherCliIsNot()
+    {
+        var noYolo = new YawbleAgentNoYolo("Acme", 4);
+        const string sentence = "Acme's policy for this computer (version 4) turns off yolo mode (agent.noYolo), so Yawble Agent members cannot run here. Other agents still can.";
+        Assert.Equal(sentence, noYolo.Refusal);
+        // The compiler checks its own output: a Yawble Agent run that reached it anyway is never built.
+        var run = PolicyFixtures.Run(TargetOs.Linux, Mode) with { YawbleAgentPolicy = APolicy(), YawbleAgentNoYolo = noYolo };
+        var refused = Assert.Throws<InvalidOperationException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, run));
+        Assert.Contains(sentence, refused.Message);
+        // The same request compiled without it passes; with it, the invariants name it.
+        var ok = run with { YawbleAgentNoYolo = null };
+        var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, ok);
+        Assert.Empty(SandboxRequestInvariants.Check(compiled, ok));
+        Assert.Equal([sentence], SandboxRequestInvariants.Check(compiled, run));
+        // Another CLI is not held to it.
+        var claude = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.ClaudeSubscription) with { YawbleAgentNoYolo = noYolo };
+        var cc = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, PolicyFixtures.Loosen, claude);
+        Assert.Empty(SandboxRequestInvariants.Check(cc, claude));
+    }
+
+    [Fact]
     public void ACommitCoAuthoredByIt_IsAiAttribution_ButAPersonAtYawbleIsNot()
     {
         Assert.True(Yawble.Core.Teams.CommitAttribution.Has("fix\n\nCo-Authored-By: Yawble Agent <agent@yawble.ai>"));

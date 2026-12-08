@@ -86,6 +86,37 @@ public class ComputerPolicyTests
     }
 
     [Fact]
+    public async Task NoYolo_IsOnOnlyForTheBooleanTrue_NamesTheOrgAndVersion_AndGoesWithALaterVersionOrADetach()
+    {
+        using var p = new Rig();
+        Assert.Null(p.Policy.NoYolo());
+        await p.Apply(2, Settings(("agent.noYolo", true), ("agent.webTools", false)));
+        Assert.Equal(new Yawble.Core.Sandboxing.YawbleAgentNoYolo("Acme", 2), p.Policy.NoYolo());
+        Assert.Equal("Acme's policy for this computer (version 2) turns off yolo mode (agent.noYolo), so Yawble Agent members cannot run here. Other agents still can.",
+            p.Policy.NoYolo()!.Refusal);
+        // Read back from its file (the app started again): still on.
+        Assert.Equal(new Yawble.Core.Sandboxing.YawbleAgentNoYolo("Acme", 2), new ComputerPolicyStore(p.R.Dir, () => ActionsRig.Instance).NoYolo());
+
+        var version = 3;
+        foreach (var notTrue in new JsonNode?[] { false, "true", 1, null, new JsonObject { ["on"] = true } })
+        {
+            await p.Apply(version, Settings(("agent.noYolo", notTrue), ("agent.webTools", false)));
+            Assert.Equal(version++, p.Policy.Version);
+            Assert.Null(p.Policy.NoYolo());
+            Assert.Null(new ComputerPolicyStore(p.R.Dir, () => ActionsRig.Instance).NoYolo());
+        }
+        await p.Apply(version++, Settings(("agent.webTools", false)));
+        Assert.Null(p.Policy.NoYolo());
+        await p.Apply(version++, new JsonObject());
+        Assert.Null(p.Policy.NoYolo());
+
+        // On again, then the computer is attached under another instance id: forgotten.
+        await p.Apply(version, Settings(("agent.noYolo", true)));
+        Assert.NotNull(p.Policy.NoYolo());
+        Assert.Null(new ComputerPolicyStore(p.R.Dir, () => "inst_Other0001").NoYolo());
+    }
+
+    [Fact]
     public async Task TheHandler_ItselfNeverAppliesAnOlderOrEqualVersion_AndAnswersTheOneItHas()
     {
         using var p = new Rig();
