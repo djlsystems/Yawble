@@ -70,3 +70,5 @@ export const DocumentsDialog = dialog(() => import('./components/DocumentsDialog
 export const IntegrationDialog = dialog(() => import('./components/IntegrationDialog.vue'));
 export const ConnectionDialog = dialog(() => import('./components/ConnectionDialog.vue'));
 export const McpAddDialog = dialog(() => import('./components/McpAddDialog.vue'));
+/** A host task run's live view (the bar's runs indicator, a row). */
+export const HostRunDialog = dialog(() => import('./components/HostRunDialog.vue'));
