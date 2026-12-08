@@ -1,0 +1,215 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using static Yawble.Core.Bus.DeliverableStallRules;
+using static Yawble.Core.Bus.MessageFields;
+
+namespace Yawble.Core.Bus;
+
+/// <summary>
+/// The stall watcher: it looks at every team's open deliverables, at every run end and at most once a minute otherwise,
+/// for one at a dead end (nothing running, queued or asked, nothing due, nothing waiting on the person). One that stays
+/// there for the grace period gets a nudge for its Manager in its thread; after <see cref="DeliverableStallRules.MaxNudges"/>
+/// nudges in <see cref="DeliverableStallRules.NudgeWindow"/>, or when the Manager's run after a nudge leaves the same dead
+/// end, it is raised to the person once (a message in its thread and a Needs you entry), and nothing more is done for it
+/// until something moves. <see cref="DeliverableStallRules"/> is the decision; this class gathers the reads, keeps when
+/// each stall was first seen, and acts.
+///
+/// Called with the bus gate held, by the engine's pump pass and by its CheckStallsAsync. It never takes the gate and
+/// calls nothing of the engine but what it is given. A debug build asserts that the gate is taken.
+/// </summary>
+internal sealed class DeliverableStallWatch
+{
+    private readonly BusStore _store;
+    private readonly Func<NewMessage, Message> _publish;
+    private readonly Func<long, StallFacts> _teamFacts;
+    private readonly Action<string> _log;
+    private readonly Func<bool> _gateHeld;
+    private readonly int _depthLimit;
+
+    /// <param name="store">The bus store.</param>
+    /// <param name="publish">Appends a message to the log and wakes the pump (the engine's Publish).</param>
+    /// <param name="teamFacts">
+    /// What keeps a team in motion now (running, queued, asks, host runs, scripts, paused, slots); the per-deliverable
+    /// facts (waits on the person, a wake due, a resume due) are read here from the thread and the store.
+    /// </param>
+    /// <param name="log">The bus log (the app log).</param>
+    /// <param name="gateHeld">Whether the bus gate is taken now.</param>
+    /// <param name="depthLimit">The causation depth limit (0: none): a deliverable at it cannot take a nudge, so it is raised.</param>
+    public DeliverableStallWatch(BusStore store, Func<NewMessage, Message> publish, Func<long, StallFacts> teamFacts, Action<string> log,
+        Func<bool> gateHeld, int depthLimit)
+    {
+        _store = store;
+        _publish = publish;
+        _teamFacts = teamFacts;
+        _log = log;
+        _gateHeld = gateHeld;
+        _depthLimit = depthLimit;
+    }
+
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>Called (under the gate: it must not call back into the bus) once per raise, after it is recorded.</summary>
+    public Action<StallRaise>? Raised { get; set; }
+
+    /// <summary>The grace period in force (the kept setting, or the default 5 minutes).</summary>
+    public TimeSpan Grace => GraceOf(_store);
+
+    internal static TimeSpan GraceOf(BusStore store) =>
+        store.StallGraceMinutes() is { } m and >= MinGraceMinutes and <= MaxGraceMinutes ? TimeSpan.FromMinutes(m) : DefaultGrace;
+
+    /// <summary>The open stalls by deliverable. Lost with the process: a restart starts each grace period again.</summary>
+    private readonly Dictionary<long, StallClock> _clocks = [];
+
+    /// <summary>The raises standing now (nothing moved since), by deliverable: the Needs you entries.</summary>
+    private readonly Dictionary<long, StallRaise> _raised = [];
+
+    private DateTimeOffset _nextCheck = DateTimeOffset.MinValue;
+    private bool _runEnded;
+
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void AssertGateHeld() => System.Diagnostics.Debug.Assert(_gateHeld(), "the stall watcher runs with the bus gate held");
+
+    /// <summary>A run ended: the next pump pass checks at once, after what the run published has been delivered.</summary>
+    internal void RunEnded() => _runEnded = true;
+
+    /// <summary>Called by the pump pass (under the gate): after a run end, or at most every <see cref="CheckInterval"/>. True when it published.</summary>
+    internal bool CheckIfDue()
+    {
+        AssertGateHeld();
+        var wall = DateTimeOffset.UtcNow;
+        if (!_runEnded && wall < _nextCheck) return false;
+        _runEnded = false;
+        _nextCheck = wall + CheckInterval;
+        try { return Check(_store.Clock.GetUtcNow()) > 0; }
+        catch (Exception ex)
+        {
+            Logs.Diag.Warning("bus", $"stall check failed: {ex.GetType().Name}: {ex.Message}",
+                ("check", "deliverable stall watch"), ("exception", ex.GetType().Name));
+            return false;
+        }
+    }
+
+    /// <summary>Checks every team's open deliverables as of <paramref name="now"/>. The number of nudges and raises.</summary>
+    internal int Check(DateTimeOffset now)
+    {
+        AssertGateHeld();
+        var grace = Grace;
+        var fired = 0;
+        var open = new HashSet<long>();
+        foreach (var team in _store.Teams())
+        {
+            var members = _store.TeamMembers(team.Id);
+            if (members.Count == 0) continue;
+            var manager = members.FirstOrDefault(m => m.Role == MemberRole.Manager);
+            StallFacts teamFacts;
+            try { teamFacts = _teamFacts(team.Id); }
+            catch (Exception ex)
+            {
+                // Not knowing is not "nothing in motion": this team is left as it is until the next check.
+                Logs.Diag.Warning("bus", $"stall check of team {team.Name}: its state could not be read: {ex.GetType().Name}: {ex.Message}",
+                    ("team", team.Name), ("check", "deliverable stall watch"), ("exception", ex.GetType().Name));
+                foreach (var id in _clocks.Keys.Concat(_raised.Keys)) open.Add(id);
+                continue;
+            }
+            var teamMoving = !teamFacts.DeadEnd;
+            foreach (var id in _store.OpenDeliverablesOf(team.Name))
+            {
+                open.Add(id);
+                // A team in motion has no dead end: only its known stalls and raises are looked at again (to see them move).
+                if (teamMoving && !_clocks.ContainsKey(id) && !_raised.ContainsKey(id)) continue;
+                var thread = _store.Deliverable(id);
+                if (thread.Count == 0) continue;
+                // A deliverable a trigger started is left to the trigger's wake choice (as the idle offer leaves it).
+                if (thread[0].Source.StartsWith(BusEngine.TriggerSourcePrefix, StringComparison.Ordinal)) continue;
+                var facts = teamMoving ? teamFacts : teamFacts with
+                {
+                    WaitsOnPerson = WaitsOnPerson(thread),
+                    WakeDue = _store.NextWakeIn(id) is { } due && due <= now + grace,
+                    ResumeDue = DeliverableIdleness.ResumeDue(thread),
+                };
+                var decision = Decide(facts, thread, manager?.Qualified, _clocks.GetValueOrDefault(id), now, grace);
+                if (decision.Clock is { } clock) _clocks[id] = clock;
+                else _clocks.Remove(id);
+                switch (decision.Action)
+                {
+                    case StallAction.Nudge when manager is not null && !AtDepthLimit(thread):
+                        Nudge(team.Name, manager, id, thread, facts, decision);
+                        fired++;
+                        break;
+                    case StallAction.Nudge:
+                    case StallAction.Raise:
+                        Raise(team.Id, team.Name, id, thread, facts, decision, now);
+                        fired++;
+                        break;
+                }
+                // The Needs you entry stands while the raise does: until something moves in the deliverable.
+                if (StandingRaise(thread, manager?.Qualified) is { } raise)
+                    _raised.TryAdd(id, new StallRaise(team.Id, team.Name, id, raise.OccurredAt, RaiseTitle(team.Name, id)));
+                else if (decision.Action != StallAction.Raise) _raised.Remove(id);
+            }
+        }
+        // Ended (or gone) deliverables keep no stall.
+        foreach (var id in _clocks.Keys.Where(k => !open.Contains(k)).ToList()) _clocks.Remove(id);
+        foreach (var id in _raised.Keys.Where(k => !open.Contains(k)).ToList()) _raised.Remove(id);
+        Snapshot();
+        return fired;
+    }
+
+    private volatile IReadOnlyList<StallRaise> _raisesNow = [];
+    private volatile IReadOnlyDictionary<long, DateTimeOffset> _stalledNow = new Dictionary<long, DateTimeOffset>();
+
+    /// <summary>Publishes the raises and stalls as they stand, for the screens' reads that do not take the gate.</summary>
+    private void Snapshot()
+    {
+        _raisesNow = [.. _raised.Values.OrderBy(r => r.At)];
+        _stalledNow = _clocks.ToDictionary(kv => kv.Key, kv => kv.Value.Since);
+    }
+
+    private bool AtDepthLimit(IReadOnlyList<Message> thread) => _depthLimit > 0 && thread.Max(m => m.Depth) + 1 > _depthLimit;
+
+    private void Nudge(string team, MemberRef manager, long correlation, IReadOnlyList<Message> thread, StallFacts facts, StallDecision decision)
+    {
+        Publish(new NewMessage(MessageTypes.Instruction(manager), BatchText.InstructionPayload(NudgeText(correlation), new JsonObject { [NudgeMarker] = true }),
+            MessageTypes.HostSource, thread[^1].Seq));
+        Fired("nudged", team, correlation, $"its Manager {manager.Qualified}", facts, decision);
+    }
+
+    private void Raise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, StallFacts facts, StallDecision decision, DateTimeOffset now)
+    {
+        var title = RaiseTitle(team, correlation);
+        var m = Publish(new NewMessage(StalledType,
+            JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["team"] = team, ["text"] = title, ["why"] = decision.Why,
+                ["stalledSince"] = decision.Clock is { } c ? Iso(c.Since) : null, [RaiseMarker] = true,
+            }),
+            MessageTypes.HostSource, thread[^1].Seq));
+        var raise = new StallRaise(teamId, team, correlation, m.OccurredAt, title);
+        _raised[correlation] = raise;
+        Snapshot(); // the screens told next see it
+        Fired("raised to the person", team, correlation, "Needs you", facts, decision);
+        try { Raised?.Invoke(raise); }
+        catch (Exception ex) { Log($"deliverable {correlation}: telling the screens of the stall failed: {ex.Message}"); }
+    }
+
+    private void Fired(string what, string team, long correlation, string to, StallFacts facts, StallDecision decision)
+    {
+        var line = $"deliverable {correlation} of {team}: stalled, {what} ({to}): {decision.Why}; saw {facts.Words()}";
+        Log(line);
+        Logs.Diag.Info("bus", line, ("team", team), ("deliverable", correlation), ("check", "deliverable stall watch"), ("action", what));
+    }
+
+    private Message Publish(NewMessage message) => _publish(message);
+
+    private void Log(string line) => _log(line);
+
+    /// <summary>The stall state of one deliverable, for the screens. Under the gate.</summary>
+    internal DeliverableStall StallOf(long correlation, string? manager, DateTimeOffset now) =>
+        StateOf(correlation, _store.Deliverable(correlation), manager, _clocks.GetValueOrDefault(correlation), now);
+
+    /// <summary>The raises standing at the last check (the Needs you entries), oldest first. Safe from any thread, without the gate.</summary>
+    internal IReadOnlyList<StallRaise> Raises() => _raisesNow;
+
+    /// <summary>The deliverables stalled at the last check, with when each was first seen. Safe from any thread, without the gate.</summary>
+    internal IReadOnlyDictionary<long, DateTimeOffset> Stalled() => _stalledNow;
+}
