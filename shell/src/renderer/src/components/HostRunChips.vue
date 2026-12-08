@@ -3,7 +3,8 @@ import type { HostTask } from '../../../shared/hostTasks';
 import { hostRunChip, hostRunTitle, openHostRun } from '../hostRuns';
 import { useNow } from '../timeline/time';
 
-// The host runs going now, one chip each ("Run 59 · test-ref · 6m", "Run 60 · build · queued behind run 59"); a click
+// The host runs going now, one chip each ("Run 59 · test-ref · 6m", "Run 60 · build · queued behind run 59", "Run 61 ·
+// build · covered by run 59"); a click
 // opens the run's live view. The team page, the Monitor and the Board show the same chips (the Monitor restyles them for
 // its dark wall). `withTeam`: a page of every team names each run's team.
 defineProps<{ runs: readonly HostTask[]; withTeam?: boolean }>();
@@ -12,7 +13,8 @@ const now = useNow();
 
 <template>
   <span v-if="runs.length" class="host-runs" data-test="host-runs">
-    <button v-for="r in runs" :key="r.runId" type="button" class="host-run" :class="r.state" :data-test="`host-run-${r.runId}`" :data-state="r.state"
+    <button v-for="r in runs" :key="r.runId" type="button" class="host-run" :class="r.coveredBy ? 'covered' : r.state" :data-test="`host-run-${r.runId}`"
+      :data-state="r.coveredBy ? 'covered' : r.state"
       aria-haspopup="dialog" :title="hostRunTitle(r)" @click="openHostRun(r.runId)"><i v-if="r.state === 'running'" class="pulse" aria-hidden="true" />{{ hostRunChip(r, now, withTeam) }}</button>
   </span>
 </template>
@@ -24,6 +26,8 @@ const now = useNow();
   background: color-mix(in srgb, var(--tone) 10%, transparent); color: var(--tone); cursor: pointer; max-width: 100%;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-run.queued { --tone: var(--state-waiting); border-style: dashed; }
+/* Folded into another run: neither running nor waiting its turn. */
+.host-run.covered { --tone: var(--muted); border-style: dotted; }
 .host-run:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
 .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); flex: none; animation: run-pulse 1.6s ease-in-out infinite; }
 @keyframes run-pulse { 50% { opacity: .35; } }

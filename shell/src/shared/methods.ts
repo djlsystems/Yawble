@@ -466,7 +466,8 @@ export const CORE_METHODS = {
   'tasks.list': m<{ teamId: number }, { tasks: HostTaskInfo[]; repos: string[] }>(),
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
-  'tasks.runNow': m<{ teamId: number; name: string }, TaskRunNowAnswer>(),
+  // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
+  'tasks.runNow': m<{ teamId: number; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: number }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),

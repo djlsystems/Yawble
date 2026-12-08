@@ -226,9 +226,9 @@ describe('plain labels with an (i) on every field', () => {
 
   it('reads in plain words, without the old labels', async () => {
     const w = await open(fakeApi().api);
-    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder (optional)', 'Arguments', 'Time limit (seconds)', 'Secret from a Connection', 'Check afterwards (optional)']);
+    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder (optional)', 'Arguments', 'Time limit (seconds)', 'Runs at once', 'Secret from a Connection', 'Check afterwards (optional)']);
     await w.get('[data-test=task-repo]').setValue('main');
-    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder inside it', 'Arguments', 'Time limit (seconds)', 'Secret from a Connection', 'Check afterwards (optional)',
+    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder inside it', 'Arguments', 'Time limit (seconds)', 'Runs at once', 'Secret from a Connection', 'Check afterwards (optional)',
       'Ask me again if these files change (optional)']);
     const text = dialog(w).text();
     for (const old of ['Name (agents run it by this name)', 'Arguments, one per line', 'Time limit, in seconds', 'A secret from a Connection', 'What to check after it ran', 'Extra files whose change asks you again'])
@@ -248,7 +248,7 @@ describe('plain labels with an (i) on every field', () => {
   const tips: [string, string, RegExp, boolean][] = [
     ['tip-program', 'Program', /scripts\/deploy\.ps1/, false], ['tip-name', 'Name', /e\.g\. deploy/, false], ['tip-repo', 'Repository', /No repository/, false],
     ['tip-folder', 'Folder', /documents folder/, false], ['tip-workdir', 'Folder inside it', /e\.g\. shell/, true], ['tip-args', 'Arguments', /e\.g\./, false],
-    ['tip-timeout', 'Time limit', /600/, false], ['tip-secret', 'Secret from a Connection', /DEPLOY_TOKEN/, false],
+    ['tip-timeout', 'Time limit', /600/, false], ['tip-runs-at-once', 'Runs at once', /e\.g\. 2/, false], ['tip-secret', 'Secret from a Connection', /DEPLOY_TOKEN/, false],
     ['tip-check-after', 'Check afterwards', /answer 200/, false], ['tip-watch', 'Ask me again if these files change', /scripts\/\*\*/, true],
   ];
   for (const [test, label, example, inRepo] of tips) {
