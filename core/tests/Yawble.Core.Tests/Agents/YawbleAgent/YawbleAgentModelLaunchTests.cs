@@ -126,6 +126,67 @@ public sealed class YawbleAgentModelLaunchTests
             Assert.DoesNotContain(Key, File.ReadAllText(file));
     }
 
+    private const string CloudToken = "yat_FAKE-agent-token-for-tests-0000";
+
+    [Fact]
+    public async Task SignedInToYawbleCloud_TheRunGetsThePlaceholderOnly_AndTheTokenIsInNoFileEnvOrRecord()
+    {
+        using var creds = new TempDb();
+        var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
+        var model = new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
+        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
+        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
+        model.UseMode(YawbleAgentModel.YawbleCloud);
+        await using var kit = await KitAsync(model);
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+
+        JsonObject? request = null;
+        kit.Backend.Script = (req, p) =>
+        {
+            request = req;
+            p.Exit(0);
+            return Task.CompletedTask;
+        };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+
+        FakeGatewayFactory.FakeGateway gateway;
+        lock (kit.Gateways.Started) gateway = kit.Gateways.Started.Last(g => g.Run.Member == Member);
+        var env = LaunchKit.Env(request!);
+        Assert.Equal("http://yawble-agent.yawble.internal", env["YAWBLE_AGENT_BASE_URL"]);
+        Assert.Equal(gateway.RunToken, env["YAWBLE_AGENT_API_KEY"]);
+        Assert.DoesNotContain("yat_", request!.ToJsonString());
+        Assert.DoesNotContain("yat_", string.Join("\n", kit.Records.All().Select(r => r.ToString())));
+        Assert.DoesNotContain("yat_", outcome.Payload);
+        foreach (var file in Directory.EnumerateFiles(layout.Workspace, "*", SearchOption.AllDirectories))
+            Assert.DoesNotContain("yat_", File.ReadAllText(file));
+        foreach (var file in Directory.EnumerateFiles(kit.Root, "*.log", SearchOption.AllDirectories))
+        {
+            using var read = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Assert.DoesNotContain("yat_", new StreamReader(read).ReadToEnd());
+        }
+    }
+
+    [Fact]
+    public async Task SignedOutOfYawbleCloud_TheRunIsRefusedBeforeLaunch_WithTheSentence()
+    {
+        using var creds = new TempDb();
+        var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
+        var model = new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
+        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
+        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
+        model.UseMode(YawbleAgentModel.YawbleCloud);
+        model.CloudSignedOut();
+        await using var kit = await KitAsync(model);
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+        Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal($"Yawble Agent cannot run: {YawbleAgentModel.CloudNotSignedIn}", Payload.Field(outcome, "reason"));
+        lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
+    }
+
     [Fact]
     public async Task TheGuardrailProbe_StillRuns_WithoutAKey()
     {
