@@ -136,6 +136,13 @@ public sealed class RpcDispatcher(
             "link.removeDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Remove(parameters))),
             "link.setDeviceAccess" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetAccess(parameters))),
             "link.setSigning" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetSigning(parameters))),
+            // Org actions (Link/ActionDeliveryClient.cs): the org key this computer trusts, a re-pin's answer, the notice's
+            // OK, "Actions from my organization" and an Ask me first's answer. The window's alone, as the devices.
+            "link.orgActions" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Actions.ToJson())),
+            "link.trustActionKey" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().TrustActionKey(parameters))),
+            "link.dismissActionKey" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().DismissActionKey())),
+            "link.setOrgActions" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().SetOrgActions(parameters))),
+            "link.answerOrgAction" => AnswerOrgActionAsync(parameters),
             "runs.stop" => StopRunAsync(parameters, ct),
             // Settings > Network: the built-in certificate-check (OCSP/CRL) hosts every run reaches over plain http, read-only
             // (Gateway/CertCheckHosts.cs). Before the network asks, which take every other network. method.
@@ -207,6 +214,12 @@ public sealed class RpcDispatcher(
         if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
             throw new RpcException("person_only", "devices are approved, removed and set in the app's own window on this computer");
         return call();
+    }
+
+    private async Task<JsonNode?> AnswerOrgActionAsync(JsonObject? p)
+    {
+        WindowOnly(() => null);
+        return await Link().AnswerOrgActionAsync(p);
     }
 
     private async Task<JsonNode?> ForgetAsync(CancellationToken ct)

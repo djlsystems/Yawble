@@ -8,6 +8,7 @@ import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import LinkDevicesSection from './LinkDevicesSection.vue';
+import LinkOrgActionsSection from './LinkOrgActionsSection.vue';
 import InfoTip from './InfoTip.vue';
 import { linkTips } from '../settingsTips';
 import { CLOUD_GROUP_LABEL, CLOUD_GROUPS } from '../cloudAllows';
@@ -274,6 +275,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
           </p>
           <p class="muted small">What people change from the browser is recorded in the Cloud Link audit log in the app's data folder.</p>
           <LinkDevicesSection :api="api" />
+          <LinkOrgActionsSection :api="api" @detach="run('link.forget')" />
           <div class="row">
             <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
           </div>
