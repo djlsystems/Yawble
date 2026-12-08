@@ -41,6 +41,8 @@ public sealed class OrgRunHandler(
 
     public async Task<OrgActionOutcome> RunAsync(OrgAction action, IOrgActionRun run, CancellationToken ct)
     {
+        // A step still in flight at a detach is not journalled after it.
+        var epoch = journal.Epoch;
         var steps = new List<OrgActionStepOutcome>();
         DateTimeOffset? until = null;
         var reached = 0;
@@ -72,7 +74,7 @@ public sealed class OrgRunHandler(
             }
             entry!.Undo = undo is null ? null : (JsonObject)undo.DeepClone();
             entry.Undoable = OrgUndoMethods.Undoable(method, undo is not null, entry.Agent || entry.HasBefore);
-            journal.Add(entry);
+            journal.Add(entry, epoch);
             if (entry.Undoable && (until is null || entry.Until < until)) until = entry.Until;
             steps.Add(new OrgActionStepOutcome(n, true, Undoable: entry.Undoable));
             Note($"Step {n} ({Short(summary)}): done{(entry.Undoable ? "" : " (cannot be undone)")}", dim: true, Detail(output));

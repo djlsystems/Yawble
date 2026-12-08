@@ -117,6 +117,8 @@ export interface OrgActions {
   repin: { kid: string; fingerprint: string; trusted: string | null; since: string; hidden: boolean } | null;
   broken: { at: string; why: string } | null;
   setting: { value: OrgActionsValue; chosen: OrgActionsValue | null; default: OrgActionsValue; locked: boolean; lockedBy: string | null };
+  /** The computer policy applied here when it manages any setting (with or without the lock); null otherwise. An older core sends none. */
+  managedBy?: { org: string; version: number } | null;
   asking: OrgActionAsking[];
   activity: OrgActionActivity[];
 }

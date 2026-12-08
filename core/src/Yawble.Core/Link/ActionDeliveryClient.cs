@@ -59,6 +59,10 @@ public sealed class ActionDeliveryClient : IDisposable
     /// <summary>The computer policy version applied here (hello <c>policy.version</c>, and the policy replay check); null: none.</summary>
     public Func<int?> PolicyVersion { get; set; } = () => null;
 
+    /// <summary>The computer policy that manages this computer, for the window's "Managed by &lt;Org&gt; (version n)"
+    /// (<c>{ org, version }</c>); null when none manages anything. Shown with or without the setting's lock.</summary>
+    public Func<JsonObject?> ManagedBy { get; set; } = () => null;
+
     /// <summary>Called after every change the window shows.</summary>
     public Action? Changed { get; set; }
 
@@ -531,11 +535,12 @@ public sealed class ActionDeliveryClient : IDisposable
 
     // ---------- the window ----------
 
-    /// <summary>link.orgActions: the key (trust), the setting, the bundles asking, and the Activity lines (newest last).</summary>
+    /// <summary>link.orgActions: the key (trust), the setting, the policy managing this computer, the bundles asking, and the Activity lines (newest last).</summary>
     public JsonObject ToJson()
     {
         var json = Trust.ToJson();
         json["setting"] = _store.SettingJson();
+        json["managedBy"] = ManagedBy();
         lock (_store.Gate)
         {
             json["asking"] = new JsonArray(_store.Data.Journal.Values.Where(e => e.State == "asking").OrderBy(e => e.Issued).Select(e => (JsonNode)new JsonObject

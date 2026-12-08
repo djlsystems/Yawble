@@ -98,12 +98,26 @@ public sealed class OrgUndoJournal
 
     public static string Key(string bundleId, int n) => $"{bundleId}.{n}";
 
-    /// <summary>Keeps a step that ran (its window starts at <see cref="OrgUndoEntry.Ran"/>).</summary>
-    public void Add(OrgUndoEntry entry)
+    /// <summary>Moves on at every <see cref="Forget"/>: a run takes it when it starts and passes it to <see cref="Add"/>.</summary>
+    public long Epoch
+    {
+        get { lock (_gate) return _epoch; }
+    }
+
+    private long _epoch;
+
+    /// <summary>Keeps a step that ran (its window starts at <see cref="OrgUndoEntry.Ran"/>). With <paramref name="epoch"/>
+    /// from before a detach nothing is kept: the step belonged to the attachment that went.</summary>
+    public void Add(OrgUndoEntry entry, long? epoch = null)
     {
         entry.Until = entry.Ran + KeptFor;
         lock (_gate)
         {
+            if (epoch is { } e && e != _epoch)
+            {
+                _log?.Invoke($"Cloud Link: step {Key(entry.BundleId, entry.N)} ended after a detach; not journalled");
+                return;
+            }
             PruneLocked();
             _entries[Key(entry.BundleId, entry.N)] = entry;
             Save();
@@ -155,6 +169,7 @@ public sealed class OrgUndoJournal
         lock (_gate)
         {
             _entries = new(StringComparer.Ordinal);
+            _epoch++;
             Save();
         }
     }
