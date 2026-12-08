@@ -255,6 +255,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
   command: PowerShell install scripts for Claude Code and Grok, npm for Codex, winget for GitHub Copilot. Antigravity
   installs from its site. You sign in to each CLI in that terminal, your own way, then press **Detect again**.
+  Yawble Agent is the exception: the app installs and updates it itself, with no terminal, from Yawble Cloud's release
+  list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
 - A member's **Credential** setting picks the sign-in its runs use:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
   - Grok: the app's switch, your Grok login, or an xAI API key.

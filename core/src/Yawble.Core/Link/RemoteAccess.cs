@@ -208,7 +208,7 @@ public static class RemoteAccess
             "triggers.save", "triggers.delete", "triggers.runNow",
             "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.install",
             "guardrail.start", "guardrail.stop",
-            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install",
+            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update",
             "runs.stop",
             "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
             "concierge.notesRestore",
@@ -367,7 +367,7 @@ public static class RemoteAccess
         // Installing and updating: the app itself, git, a tool an agent asked for, an agent CLI, and Health's fixes (one installs git).
         if (method.StartsWith("updates.", StringComparison.Ordinal) && method != "updates.status")
             return CloudGroup.Installs;
-        if (method is "git.install" or "tools.install" or "agents.install" or "agents.checkForUpdates" or "ops.doctorFix")
+        if (method is "git.install" or "tools.install" or "agents.install" or "agents.update" or "agents.checkForUpdates" or "ops.doctorFix")
             return CloudGroup.Installs;
         if (method is "ops.backupNow" or "ops.restore" or "ops.setKeepDaily")
             return CloudGroup.Backups;

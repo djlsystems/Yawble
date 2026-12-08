@@ -9,11 +9,11 @@ namespace Yawble.Core.Gateway;
 /// Yawble Agent's model calls through the Yawble Cloud model proxy: a refusal from the proxy (its JSON
 /// <c>{"error":"&lt;code&gt;","message":"..."}</c>, or the OpenAI-style <c>{"error":{"code":..,"message":..}}</c>, always
 /// before the first byte of an answer) is answered to the CLI as ONE sentence the run shows, with the proxy's status, and
-/// logged where the own key's refusals go. The sign-in token is never in the sentence, the log or an exception text.
+/// logged where the gateway's credential problems go. The sign-in token is never in the sentence, the log or an exception text.
 /// </summary>
 public sealed partial class RunGateway
 {
-    /// <summary>The Kind the Yawble Cloud model source gives its upstream; how the gateway knows the upstream is the cloud's proxy.</summary>
+    /// <summary>The Kind the Yawble Cloud model source gives its upstream (the gateway log's words for it).</summary>
     internal const string YawbleCloudKind = "bearer (Yawble Cloud)";
 
     internal const string CloudSignedOutSentence =
@@ -26,8 +26,6 @@ public sealed partial class RunGateway
 
     /// <summary>How much of a refusal's body is read; the rest is left unread (a body cut there is not read as JSON).</summary>
     internal const int MaxCloudErrorBody = 1024 * 1024;
-
-    private static bool IsYawbleCloudKind(string kind) => string.Equals(kind, YawbleCloudKind, StringComparison.Ordinal);
 
     /// <summary>A Yawble Cloud sign-in token wherever it appears in a text the cloud sent.</summary>
     private static readonly Regex CloudTokenLike = new(@"yat_[A-Za-z0-9_\-\.~+/=]*", RegexOptions.CultureInvariant);
