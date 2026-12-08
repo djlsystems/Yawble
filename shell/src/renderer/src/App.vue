@@ -2,7 +2,7 @@
 // Only the Concierge (the place a start opens at), the sidebar and the bars come with the window's first script; every
 // other place and every dialog is fetched when it is first opened (lazy.ts).
 import {
-  BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, LinkDialog, LogsPage, MemberSettingsDialog,
+  BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
 } from './lazy';
 import { skillLink } from './skillLink';
@@ -30,7 +30,6 @@ import GitBanner from './components/GitBanner.vue';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
-import HostRunDialog from './components/HostRunDialog.vue';
 import { closeHostRun, openRunId, setHostRuns } from './hostRuns';
 import { hostTasksOf } from '../../shared/hostTasks';
 import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
