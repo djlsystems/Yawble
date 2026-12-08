@@ -21,6 +21,18 @@ public enum CredentialSlot
 
     /// <summary>Yawble Agent's own-key mode: the endpoint's base URL (https; not a secret, kept beside its key).</summary>
     YawbleAgentBaseUrl,
+
+    /// <summary>
+    /// Yawble Agent's Yawble Cloud sign-in: the agent token ("yat_...") the device flow gave, sent as Authorization: Bearer to
+    /// the Yawble Cloud model proxy only, by the gateway. Never in a run's files, logs, prompts, transcripts or the status.
+    /// </summary>
+    YawbleCloudAgentToken,
+
+    /// <summary>The Yawble Cloud site the agent token was given by (not a secret): the token is only ever sent there.</summary>
+    YawbleCloudAgentSite,
+
+    /// <summary>Which model source Yawble Agent's runs use: "yawbleCloud"; absent is "ownKey" (not a secret).</summary>
+    YawbleAgentMode,
 }
 
 public static class CredentialSlots
@@ -33,6 +45,9 @@ public static class CredentialSlots
         CredentialSlot.XaiApiKey => "xai.api-key",
         CredentialSlot.YawbleAgentApiKey => "yawble-agent.api-key",
         CredentialSlot.YawbleAgentBaseUrl => "yawble-agent.base-url",
+        CredentialSlot.YawbleCloudAgentToken => "yawble-agent.cloud-token",
+        CredentialSlot.YawbleCloudAgentSite => "yawble-agent.cloud-site",
+        CredentialSlot.YawbleAgentMode => "yawble-agent.mode",
         _ => throw new ArgumentOutOfRangeException(nameof(slot)),
     };
 
