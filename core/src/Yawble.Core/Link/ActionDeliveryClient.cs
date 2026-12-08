@@ -40,7 +40,6 @@ public sealed class ActionDeliveryClient : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _runs = [];
     private readonly ITimer _sweep;
-    private Func<JsonObject, Task>? _send;
 
     public ActionDeliveryClient(OrgActionsStore store, Func<string?> instanceId, Action<string>? log = null)
     {
@@ -59,6 +58,10 @@ public sealed class ActionDeliveryClient : IDisposable
 
     /// <summary>The computer policy version applied here (hello <c>policy.version</c>, and the policy replay check); null: none.</summary>
     public Func<int?> PolicyVersion { get; set; } = () => null;
+
+    /// <summary>The computer policy that manages this computer, for the window's "Managed by &lt;Org&gt; (version n)"
+    /// (<c>{ org, version }</c>); null when none manages anything. Shown with or without the setting's lock.</summary>
+    public Func<JsonObject?> ManagedBy { get; set; } = () => null;
 
     /// <summary>Called after every change the window shows.</summary>
     public Action? Changed { get; set; }
@@ -79,23 +82,61 @@ public sealed class ActionDeliveryClient : IDisposable
 
     // ---------- the connection ----------
 
-    /// <summary>The link is connected and its hello went: results not acknowledged yet are sent again, now through <paramref name="send"/>.</summary>
+    /// <summary>One connection: its send and the attachment it was made in. Nothing of another attachment goes through
+    /// it, and nothing taken for it goes through another connection.</summary>
+    private sealed class Connection(Func<JsonObject, Task> send, long epoch)
+    {
+        public Func<JsonObject, Task> Send { get; } = send;
+        public long Epoch { get; } = epoch;
+    }
+
+    /// <summary>The open connection (read and written under the store's gate); null while there is none.</summary>
+    private Connection? _link;
+
+    /// <summary>The link is connected and its hello went: results not acknowledged yet are sent again, now through <paramref name="send"/>.
+    /// Each one is checked right before it goes: still kept, and this connection still the open one of the same attachment.</summary>
     public async Task ConnectedAsync(Func<JsonObject, Task> send)
     {
-        Volatile.Write(ref _send, send);
+        Connection link;
+        lock (_store.Gate) _link = link = new Connection(send, _store.Epoch);
         Sweep();
-        JsonObject[] again;
-        lock (_store.Gate) again = [.. _store.Data.Results.Values.Select(r => (JsonObject)r.Result.DeepClone())];
-        foreach (var r in again) await SendAsync(r).ConfigureAwait(false);
+        KeyValuePair<string, UnackedResult>[] again;
+        lock (_store.Gate) again = [.. _store.Data.Results];
+        foreach (var (id, kept) in again)
+        {
+            JsonObject m;
+            lock (_store.Gate)
+            {
+                // Disconnected, detached or connected again since: the rest is not this connection's to send.
+                if (!ReferenceEquals(_link, link) || _store.Epoch != link.Epoch) return;
+                // Acknowledged meanwhile, or replaced (that one was sent when it was kept).
+                if (!ReferenceEquals(_store.Data.Results.GetValueOrDefault(id), kept)) continue;
+                m = (JsonObject)kept.Result.DeepClone();
+            }
+            await SendThroughAsync(link, m).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The link closed: what is answered from now on waits for the next hello.</summary>
-    public void Disconnected() => Volatile.Write(ref _send, null);
-
-    private async Task SendAsync(JsonObject m)
+    public void Disconnected()
     {
-        if (Volatile.Read(ref _send) is not { } send) return;
-        try { await send(m).ConfigureAwait(false); }
+        lock (_store.Gate) _link = null;
+    }
+
+    /// <summary>Sends <paramref name="m"/>, made for the attachment <paramref name="epoch"/>, through the open connection when
+    /// that connection was made in the same attachment and no detach came since; otherwise it is dropped (a result is
+    /// kept and goes after the next hello of its own attachment, or was forgotten with it).</summary>
+    private async Task SendAsync(JsonObject m, long epoch)
+    {
+        Connection? link;
+        lock (_store.Gate) link = _link is { } l && l.Epoch == epoch && _store.Epoch == epoch ? l : null;
+        if (link is null) return;
+        await SendThroughAsync(link, m).ConfigureAwait(false);
+    }
+
+    private async Task SendThroughAsync(Connection link, JsonObject m)
+    {
+        try { await link.Send(m).ConfigureAwait(false); }
         catch (Exception e) when (e is WebSocketException or ObjectDisposedException or OperationCanceledException or IOException)
         {
             _log?.Invoke($"Cloud Link: {m["type"]} not sent ({e.GetType().Name}); it goes again after the next hello");
@@ -122,7 +163,9 @@ public sealed class ActionDeliveryClient : IDisposable
                 {
                     lock (_store.Gate)
                     {
-                        if (_store.Data.Results.Remove(id)) _store.Save();
+                        // Only an ack on a connection of this attachment: one from a link made before a detach is
+                        // about that attachment's result, never a new attachment's result with the same id.
+                        if (_link is { } link && link.Epoch == _store.Epoch && _store.Data.Results.Remove(id)) _store.Save();
                     }
                 }
                 return true;
@@ -136,19 +179,23 @@ public sealed class ActionDeliveryClient : IDisposable
     private async Task ActionAsync(JsonObject m)
     {
         Sweep();
+        long epoch;
+        lock (_store.Gate) epoch = _store.Epoch;
         var check = ActionBundleVerifier.Check(m, kid => (Trust.KeyFor(kid, out var why), why), Trust.Org, _instanceId(), Now());
         if (check.Code is { } code)
         {
-            await RefuseAsync(check.BundleId, check.Run, code, check.Summary!, null).ConfigureAwait(false);
+            await RefuseAsync(check.BundleId, check.Run, code, check.Summary!, null, epoch: epoch).ConfigureAwait(false);
             return;
         }
         var action = check.Action!;
         JsonObject? answer = null;
         string? replayed = null;
         string? disabled = null;
-        var start = false;
+        OrgActionEntry? start = null;
         lock (_store.Gate)
         {
+            // Checked against the attachment before a detach: nothing of it goes into the state after.
+            if (_store.Epoch != epoch) return;
             var d = _store.Data;
             var known = d.Journal.GetValueOrDefault(action.BundleId);
             var undone = action.RollbackOfBundle is { } of && d.Journal.Values.Any(e =>
@@ -166,7 +213,7 @@ public sealed class ActionDeliveryClient : IDisposable
                 else
                 {
                     var asking = setting == OrgActionsSetting.AskFirst;
-                    d.Journal[action.BundleId] = new OrgActionEntry
+                    var entry = d.Journal[action.BundleId] = new OrgActionEntry
                     {
                         BundleId = action.BundleId, Kind = action.Kind, Same = check.Same!, Issued = action.Issued, Expires = action.Expires,
                         State = asking ? "asking" : "queued", RollbackOf = action.RollbackOfBundle, Payload = action.Payload,
@@ -174,24 +221,24 @@ public sealed class ActionDeliveryClient : IDisposable
                     _store.Note(asking ? $"{Title(action)} is waiting for your answer" : $"{Title(action)} started");
                     _store.Save();
                     answer = Ack(action.BundleId, asking ? "asking" : "running");
-                    start = !asking;
+                    if (!asking) start = entry;
                 }
             }
         }
         if (replayed is not null)
         {
-            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Replayed, replayed, null).ConfigureAwait(false);
+            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Replayed, replayed, null, epoch: epoch).ConfigureAwait(false);
             return;
         }
         if (disabled is not null)
         {
             lock (_store.Gate) _store.Note($"Refused {Title(action)} (your setting is Never)");
-            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Disabled, disabled, null, quiet: true).ConfigureAwait(false);
+            await RefuseAsync(action.BundleId, action.Run, OrgActionCode.Disabled, disabled, null, quiet: true, epoch: epoch).ConfigureAwait(false);
             return;
         }
-        await SendAsync(answer!).ConfigureAwait(false);
+        await SendAsync(answer!, epoch).ConfigureAwait(false);
         Changed?.Invoke();
-        if (start) Start(action);
+        if (start is not null) Start(action, start);
     }
 
     /// <summary>The window's answer to an asking bundle: run it (now <c>running</c>), or not (<c>declined</c>). Answered
@@ -218,17 +265,19 @@ public sealed class ActionDeliveryClient : IDisposable
             return;
         }
         OrgAction? action;
+        long epoch;
         lock (_store.Gate)
         {
-            if (entry.State != "asking") throw new RpcException("not_found", "no organization action with that id waits for your answer");
+            if (entry.State != "asking" || !Live(entry)) throw new RpcException("not_found", "no organization action with that id waits for your answer");
             action = entry.Payload is { } p ? ActionBundleVerifier.Read(p, Text(p["kid"]) ?? "") : null;
             entry.State = "queued";
             _store.Note($"You let {TitleOf(entry.Payload)} run");
             _store.Save();
+            epoch = _store.Epoch;
         }
-        await SendAsync(Ack(entry.BundleId, "running")).ConfigureAwait(false);
+        await SendAsync(Ack(entry.BundleId, "running"), epoch).ConfigureAwait(false);
         Changed?.Invoke();
-        if (action is not null) Start(action);
+        if (action is not null) Start(action, entry);
         else await EndAsync(entry, OrgActionOutcome.Failed(0, [], "The action could not be read again")).ConfigureAwait(false);
     }
 
@@ -249,9 +298,9 @@ public sealed class ActionDeliveryClient : IDisposable
 
     // ---------- running ----------
 
-    private void Start(OrgAction action)
+    private void Start(OrgAction action, OrgActionEntry entry)
     {
-        var task = Task.Run(() => RunAsync(action));
+        var task = Task.Run(() => RunAsync(action, entry));
         lock (_runs)
         {
             _runs.RemoveAll(t => t.IsCompleted);
@@ -273,7 +322,7 @@ public sealed class ActionDeliveryClient : IDisposable
         {
             lock (client._store.Gate)
             {
-                if (entry.State == "ended") return false;
+                if (entry.State == "ended" || !client.Live(entry)) return false;
                 if (!entry.Started)
                 {
                     entry.Started = true;
@@ -284,23 +333,30 @@ public sealed class ActionDeliveryClient : IDisposable
         }
     }
 
-    private async Task RunAsync(OrgAction action)
+    /// <summary>Runs the bundle of <paramref name="entry"/>, the one queued when it was started: after a detach it is not
+    /// in the journal any more and nothing runs, even when a new attachment queued the same id meanwhile.</summary>
+    private async Task RunAsync(OrgAction action, OrgActionEntry entry)
     {
         try { await _one.WaitAsync(_stop.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }
         try
         {
-            OrgActionEntry? entry;
+            // Taken before the entry's check: a detach after this cancels the run.
+            var attachment = _store.Attachment;
             lock (_store.Gate)
             {
-                entry = _store.Data.Journal.GetValueOrDefault(action.BundleId);
-                if (entry is not { State: "queued" }) return;
+                if (entry.State != "queued" || !Live(entry)) return;
                 entry.State = "running";
                 _store.Save();
             }
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, attachment);
             OrgActionOutcome outcome;
-            try { outcome = await HandlerOf(action.Kind).RunAsync(action, new RunGate(this, entry), _stop.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+            try { outcome = await HandlerOf(action.Kind).RunAsync(action, new RunGate(this, entry), cancel.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                if (attachment.IsCancellationRequested) _log?.Invoke($"Cloud Link: the action {action.BundleId} stopped at a detach");
+                return;
+            }
             catch (Exception e)
             {
                 _log?.Invoke($"Cloud Link: the {action.Kind} handler failed on {action.BundleId}: {e}");
@@ -323,8 +379,15 @@ public sealed class ActionDeliveryClient : IDisposable
     private async Task EndAsync(OrgActionEntry entry, OrgActionOutcome o, bool force = false, string? activity = null)
     {
         JsonObject result;
+        long epoch;
         lock (_store.Gate)
         {
+            epoch = _store.Epoch;
+            if (!Live(entry))
+            {
+                _log?.Invoke($"Cloud Link: the action {entry.BundleId} ended after a detach; its result is dropped");
+                return;
+            }
             if (entry.State == "ended" && !force) return;
             var count = entry.Payload?["steps"] is JsonArray a ? a.Count : 0;
             result = Result(entry.BundleId, Text(entry.Payload?["run"]), o, count);
@@ -333,13 +396,16 @@ public sealed class ActionDeliveryClient : IDisposable
                 dim: false);
             _store.Save();
         }
-        await SendAsync(result).ConfigureAwait(false);
+        // Sent only while this attachment and a connection of it last; otherwise it waits in Results, or went with them.
+        await SendAsync(result, epoch).ConfigureAwait(false);
         Changed?.Invoke();
     }
 
     /// <summary>A refusal: <c>refused</c> with its code, kept and sent like any result. With no bundle id it cannot be
-    /// answered (the site never learns of it); an Activity line is still kept for support.</summary>
-    private async Task RefuseAsync(string? bundleId, string? run, string code, string summary, OrgActionEntry? entry, string? activity = null, bool quiet = false)
+    /// answered (the site never learns of it); an Activity line is still kept for support. Nothing is kept or sent when
+    /// the attachment it came for is gone: <paramref name="entry"/> no longer in the journal, or <paramref name="epoch"/> past.</summary>
+    private async Task RefuseAsync(string? bundleId, string? run, string code, string summary, OrgActionEntry? entry, string? activity = null, bool quiet = false,
+        long? epoch = null)
     {
         if (bundleId is not { Length: ActionBundleVerifier.IdLength })
         {
@@ -353,8 +419,11 @@ public sealed class ActionDeliveryClient : IDisposable
             return;
         }
         var result = Result(bundleId, run, new OrgActionOutcome(OrgActionStatus.Refused, code, 0, [], summary), 0);
+        long now;
         lock (_store.Gate)
         {
+            if (entry is not null ? !Live(entry) : epoch is { } e && e != _store.Epoch) return;
+            now = _store.Epoch;
             if (entry is not null)
             {
                 if (entry.State == "ended") return;
@@ -368,9 +437,13 @@ public sealed class ActionDeliveryClient : IDisposable
             _store.Save();
         }
         _log?.Invoke($"Cloud Link: the action {bundleId} was refused ({code})");
-        await SendAsync(result).ConfigureAwait(false);
+        await SendAsync(result, now).ConfigureAwait(false);
         Changed?.Invoke();
     }
+
+    /// <summary>The entry is still this attachment's (under the gate): a detach replaces the journal, so an entry held
+    /// from before it is not the one there, even when the same id came again after a fresh attach.</summary>
+    private bool Live(OrgActionEntry entry) => ReferenceEquals(_store.Data.Journal.GetValueOrDefault(entry.BundleId), entry);
 
     /// <summary>The entry ends with <paramref name="result"/>, kept to answer again, and the result waits for its ack (under the gate).</summary>
     private void Finish(OrgActionEntry entry, JsonObject result, string status)
@@ -393,14 +466,13 @@ public sealed class ActionDeliveryClient : IDisposable
         ["run"] = run,
         ["ok"] = o.Status is OrgActionStatus.Done or OrgActionStatus.Undone,
         ["status"] = o.Status,
-        ["code"] = o.Code,
+        ["code"] = string.IsNullOrEmpty(o.Code) ? null : o.Code,
         ["stepReached"] = Math.Clamp(o.StepReached, 0, stepCount),
         ["steps"] = new JsonArray(o.Steps.Take(stepCount).Select(s => (JsonNode)new JsonObject
         {
             ["n"] = s.N,
             ["ok"] = s.Ok,
-            ["error"] = s.Ok && s.ErrorCode is null && s.ErrorMessage is null ? null
-                : new JsonObject { ["code"] = Cut(s.ErrorCode ?? "", MaxErrorCode), ["message"] = Cut(s.ErrorMessage ?? "", MaxText) },
+            ["error"] = StepError(s),
             ["undoable"] = s.Undoable,
         }).ToArray()),
         ["summary"] = Cut(o.Summary, MaxText),
@@ -408,6 +480,19 @@ public sealed class ActionDeliveryClient : IDisposable
         ["policyVersion"] = o.PolicyVersion,
         ["finished"] = ActionKeyTrust.Stamp(Now()),
     };
+
+    /// <summary>
+    /// A step's <c>error</c>: <c>code</c> and <c>message</c> cut, each left out when the step has none (the cloud keeps a
+    /// missing one as null, an empty string as ""); null when it has neither.
+    /// </summary>
+    internal static JsonObject? StepError(OrgActionStepOutcome s)
+    {
+        if (string.IsNullOrEmpty(s.ErrorCode) && string.IsNullOrEmpty(s.ErrorMessage)) return null;
+        var error = new JsonObject();
+        if (!string.IsNullOrEmpty(s.ErrorCode)) error["code"] = Cut(s.ErrorCode, MaxErrorCode);
+        if (!string.IsNullOrEmpty(s.ErrorMessage)) error["message"] = Cut(s.ErrorMessage, MaxText);
+        return error;
+    }
 
     /// <summary>At most <paramref name="max"/> UTF-16 units, never ending in half a surrogate pair.</summary>
     public static string Cut(string s, int max)
@@ -462,11 +547,12 @@ public sealed class ActionDeliveryClient : IDisposable
 
     // ---------- the window ----------
 
-    /// <summary>link.orgActions: the key (trust), the setting, the bundles asking, and the Activity lines (newest last).</summary>
+    /// <summary>link.orgActions: the key (trust), the setting, the policy managing this computer, the bundles asking, and the Activity lines (newest last).</summary>
     public JsonObject ToJson()
     {
         var json = Trust.ToJson();
         json["setting"] = _store.SettingJson();
+        json["managedBy"] = ManagedBy();
         lock (_store.Gate)
         {
             json["asking"] = new JsonArray(_store.Data.Journal.Values.Where(e => e.State == "asking").OrderBy(e => e.Issued).Select(e => (JsonNode)new JsonObject
@@ -476,10 +562,14 @@ public sealed class ActionDeliveryClient : IDisposable
                 ["issued"] = ActionKeyTrust.Stamp(e.Issued),
                 ["expires"] = ActionKeyTrust.Stamp(e.Expires),
                 ["payload"] = e.Payload?.DeepClone(),
+                // The steps the organization could undo, as the cloud predicts it (the prompt's "Can be undone").
+                ["undoable"] = new JsonArray((e.Payload?["steps"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Where(s => e.Kind == OrgActionKind.Run && OrgUndoMethods.Predict(s))
+                    .Select(s => (JsonNode?)OrgStepRules.Int(s["n"])).Where(n => n is not null).ToArray()),
             }).ToArray());
             json["activity"] = new JsonArray(_store.Data.Activity.Select(a => (JsonNode)new JsonObject
             {
-                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim,
+                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim, ["detail"] = a.Detail,
             }).ToArray());
         }
         return json;

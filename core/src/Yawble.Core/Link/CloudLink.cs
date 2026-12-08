@@ -63,7 +63,7 @@ public sealed record LinkSettings(
 /// <item>Every remote call that changes something is written to cloud-link-audit.log with who made it.</item>
 /// </list>
 /// </summary>
-public sealed class CloudLink : IAsyncDisposable
+public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 {
     public const string StateEvent = "link.state";
     public static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(2);
@@ -968,6 +968,44 @@ public sealed class CloudLink : IAsyncDisposable
             await stop.CancelAsync().ConfigureAwait(false);
         }
         return await held.Outcome.ConfigureAwait(false);
+    }
+
+    /// <summary>The session an org action's steps run in (an actor's <see cref="Provenance.Actor.Session"/>).</summary>
+    public const string OrgActionSession = "org-action";
+
+    /// <summary>
+    /// One step of an org action (<see cref="IOrgStepCalls"/>): the bundle's requester with full access, checked by
+    /// <see cref="RemoteAccess"/> against the groups the person allows, run through the dispatcher as that cloud viewer,
+    /// and recorded in the Cloud Link audit log with the step's id. Device enrolment is never a step.
+    /// </summary>
+    public async Task<JsonNode?> CallAsync(string method, JsonObject parameters, string user, string actionId, CancellationToken ct)
+    {
+        CloudAllows allows;
+        bool showCode;
+        lock (_lock)
+        {
+            allows = _settings?.Allows ?? CloudAllows.None;
+            showCode = _settings?.ShowCode ?? true;
+        }
+        var refusal = RemoteAccess.Refusal(method, parameters, allows, RemoteAccess.Full, IsIntegration, IsRemoteMcp, showCode);
+        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod) refusal = DeviceRefusedForSite;
+        if (refusal is not null)
+        {
+            AuditText(user, method, $"org action {actionId}: refused: {refusal}");
+            throw new RpcException("remote_refused", refusal);
+        }
+        using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, RemoteAccess.Full, OrgActionSession, allows));
+        try
+        {
+            var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
+            AuditText(user, method, $"org action {actionId}: done");
+            return result;
+        }
+        catch (RpcException e)
+        {
+            AuditText(user, method, $"org action {actionId}: {e.Code}");
+            throw;
+        }
     }
 
     private void Audit(string user, string method, string? refusal) =>

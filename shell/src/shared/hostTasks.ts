@@ -1,4 +1,45 @@
 /**
+ * A request folded into another run (the core's coveredBy): 'same' when it asked for the same task and values as run
+ * runId; 'ancestor' when its commit is an ancestor of that run's commit (all other values equal). It gets run runId's
+ * result; should that run fail, the core queues it again on its own.
+ */
+export interface CoveredBy {
+  runId: number;
+  relation: 'same' | 'ancestor';
+  commit: string | null;
+  coveringCommit: string | null;
+}
+
+/** A run record's coveredBy, or null when absent or not one (an older core sends none). */
+export function coveredByOf(v: unknown): CoveredBy | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const r = v as Record<string, unknown>;
+  const runId = r.runId;
+  if (typeof runId !== 'number' || !Number.isInteger(runId) || runId <= 0) return null;
+  if (r.relation !== 'same' && r.relation !== 'ancestor') return null;
+  const sha = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+  return { runId, relation: r.relation, commit: sha(r.commit), coveringCommit: sha(r.coveringCommit) };
+}
+
+/** A commit as a line shows it: its first 7 characters. */
+export const shortCommit = (c: string): string => c.slice(0, 7);
+
+/**
+ * How a covered request relates to the run that covers it: "abc1234 is an ancestor of def5678" or "same task and
+ * values". An ancestor relation without both commits (an older answer) says "an earlier commit".
+ */
+export function coverRelationWords(c: CoveredBy): string {
+  if (c.relation === 'same') return 'same task and values';
+  if (c.commit && c.coveringCommit) return `${shortCommit(c.commit)} is an ancestor of ${shortCommit(c.coveringCommit)}`;
+  return 'an earlier commit of the same task and values';
+}
+
+/** "covered by run 59 (abc1234 is an ancestor of def5678)", "covered by run 59 (same task and values)". */
+export function coveredWords(c: CoveredBy): string {
+  return `covered by run ${c.runId} (${coverRelationWords(c)})`;
+}
+
+/**
  * A task a team's script or agent runs on this computer itself (app.overview hostTasks), such as a release build.
  * Quitting or restarting the app stops it, so the update line and Quit name it and offer to wait for it.
  */
@@ -21,7 +62,12 @@ export interface HostTask {
   member?: string | null;
   /** The deliverable it was asked in; null for the person's own run (or an older core). */
   deliverable?: number | null;
+  /** Folded into another run: it follows that run's result and does not wait in the queue itself; null otherwise (or an older core). */
+  coveredBy?: CoveredBy | null;
 }
+
+/** A request folded into another run: it neither runs nor waits for its turn. */
+export const isCovered = (t: Pick<HostTask, 'coveredBy'>): boolean => !!t.coveredBy;
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
@@ -57,6 +103,7 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
     const r = e as Record<string, unknown>;
     const task = text(r.task);
     if (!task) continue;
+    const coveredBy = coveredByOf(r.coveredBy);
     out.push({
       task,
       team: text(r.team),
@@ -64,12 +111,14 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
       runId: typeof r.runId === 'number' ? r.runId : 0,
       startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
       script: text(r.script),
-      state: r.state === 'queued' ? 'queued' : 'running',
+      // A covered request runs nothing of its own: it is listed beside the queue, never as running.
+      state: r.state === 'queued' || coveredBy ? 'queued' : 'running',
       values: valuesOf(r.values),
       requestedBy: text(r.requestedBy),
-      waitsFor: r.state === 'queued' ? runIdOf(r.waitsFor) : null,
+      waitsFor: r.state === 'queued' && !coveredBy ? runIdOf(r.waitsFor) : null,
       member: text(r.member),
       deliverable: runIdOf(r.deliverable),
+      ...(coveredBy ? { coveredBy } : {}),
     });
   }
   return out;
@@ -101,7 +150,8 @@ export function hostRunLine(t: HostTask, now: number, kind: 'quit' | 'restart' =
   const values = t.values ? Object.entries(t.values).map(([k, v]) => `${k} ${shortValue(v)}`).join(', ') : '';
   const what = values ? `${t.task} (${values})` : t.task;
   let where: string;
-  if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
+  if (t.coveredBy) where = `covered by run ${t.coveredBy.runId}, so it ends with that run`;
+  else if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
   else {
     const took = elapsedWords(t.startedAt, now);
     where = took ? `running ${took}` : 'running';
@@ -111,15 +161,22 @@ export function hostRunLine(t: HostTask, now: number, kind: 'quit' | 'restart' =
   return `${[head, t.team, what, where].filter((x): x is string => !!x).join(', ')}: ${verb} ${t.state === 'queued' ? 'cancels' : 'stops'} it`;
 }
 
-/** "1 host run is running", "2 host runs are running and 1 is queued", "1 host run is queued". */
+/**
+ * "1 host run is running", "2 host runs are running and 1 is queued", "1 host run is queued"; a request covered by
+ * another run is counted on its own: "1 host run is running and 1 is covered by another run".
+ */
 export function hostRunsCount(tasks: HostTask[]): string {
-  const queued = tasks.filter((t) => t.state === 'queued').length;
-  const running = tasks.length - queued;
+  const covered = tasks.filter(isCovered).length;
+  const queued = tasks.filter((t) => t.state === 'queued' && !isCovered(t)).length;
+  const running = tasks.length - queued - covered;
   const runs = (n: number) => `${n} host run${n === 1 ? '' : 's'}`;
   const is = (n: number) => (n === 1 ? 'is' : 'are');
-  if (running === 0) return `${runs(queued)} ${is(queued)} queued`;
-  if (queued === 0) return `${runs(running)} ${is(running)} running`;
-  return `${runs(running)} ${is(running)} running and ${queued} ${is(queued)} queued`;
+  const parts: [number, string][] = (
+    [[running, 'running'], [queued, 'queued'], [covered, 'covered by another run']] as [number, string][]
+  ).filter(([n]) => n > 0);
+  if (parts.length === 0) return `${runs(0)} are queued`;
+  const [first, ...rest] = parts;
+  return andList([`${runs(first[0])} ${is(first[0])} ${first[1]}`, ...rest.map(([n, w]) => `${n} ${is(n)} ${w}`)]);
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -130,7 +187,8 @@ export function andList(items: string[]): string {
 
 /** One task as the person reads it: "release-mac (Deploy)", "release-mac (Deploy, started by the script release-watcher)". */
 export function hostTaskWords(t: HostTask, markQueued = false): string {
-  const about = [t.team, t.script ? `started by the script ${t.script}` : null, markQueued && t.state === 'queued' ? 'queued' : null].filter((x): x is string => !!x);
+  const mark = !markQueued || t.state !== 'queued' ? null : t.coveredBy ? `covered by run ${t.coveredBy.runId}` : 'queued';
+  const about = [t.team, t.script ? `started by the script ${t.script}` : null, mark].filter((x): x is string => !!x);
   return about.length ? `${t.task} (${about.join(', ')})` : t.task;
 }
 

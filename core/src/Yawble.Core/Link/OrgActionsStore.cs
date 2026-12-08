@@ -104,6 +104,8 @@ public sealed class OrgActionActivity
     public DateTimeOffset At { get; set; }
     public string Text { get; set; } = "";
     public bool Dim { get; set; }
+    /// <summary>A step's output, kept on this computer and shown under the line; null for most lines.</summary>
+    public string? Detail { get; set; }
 }
 
 /// <summary>Everything in org-actions.json.</summary>
@@ -193,22 +195,44 @@ public sealed class OrgActionsStore
     }
 
     /// <summary>Adds an Activity line (call under <see cref="Gate"/>); the oldest go past <see cref="MaxActivity"/>.</summary>
-    internal void Note(string text, bool dim = false)
+    internal void Note(string text, bool dim = false, string? detail = null)
     {
-        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim });
+        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim, Detail = detail });
         if (_data.Activity.Count > MaxActivity) _data.Activity.RemoveRange(0, _data.Activity.Count - MaxActivity);
     }
 
-    /// <summary>The detach: the trust record, the journal, the results and the lock go; the Activity lines stay.</summary>
+    /// <summary>The attachment the state belongs to (read under <see cref="Gate"/>): every <see cref="Forget"/> moves it
+    /// on, so work begun before a detach can tell that the state it would write to is gone.</summary>
+    internal long Epoch { get; private set; }
+
+    /// <summary>Cancelled by the next <see cref="Forget"/>: what runs for this attachment stops there.</summary>
+    internal CancellationToken Attachment
+    {
+        get { lock (Gate) return _attachment.Token; }
+    }
+
+    private CancellationTokenSource _attachment = new();
+
+    /// <summary>The detach: the trust record, the journal, the results and the lock go; the Activity lines stay. A
+    /// bundle still running for the attachment before is cancelled and its end is never written here.</summary>
     public void Forget()
     {
+        CancellationTokenSource ended;
         lock (Gate)
         {
             var activity = _data.Activity;
             _data = new OrgActionsFile { Activity = activity };
+            Epoch++;
+            ended = _attachment;
+            _attachment = new CancellationTokenSource();
             Save();
         }
+        ended.Cancel();
+        Forgotten?.Invoke();
     }
+
+    /// <summary>After a detach (<see cref="Forget"/>): what is kept beside this store goes too (the undo journal).</summary>
+    public event Action? Forgotten;
 
     // ---------- the setting ----------
 

@@ -28,17 +28,37 @@ public sealed partial class IntegrationService
     /// </summary>
     private string? CommitShapeOf(AskRow a)
     {
-        if (a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal)
-            || a.Integration.StartsWith("task:", StringComparison.Ordinal) || a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal)) return null;
-        if (Rows().FirstOrDefault(r => r.Kind == "cli" && string.Equals(r.Name, a.Integration, StringComparison.OrdinalIgnoreCase)) is not { } row) return null;
-        if (CommitRules.Shape(a.Args) is not { } shape) return null;
-        var entry = CliCatalog.Of(row.Name) ?? CliCatalog.Generic(row.Name);
-        if (CliRules.Decide(a.Args, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" }) return null;
+        if (!IsPlainCliAsk(a) || CommitRules.Shape(a.Args) is not { } shape) return null;
+        return NamesTeamRepoUnfloored(a, shape.Repo) ? shape.Shape : null;
+    }
+
+    /// <summary>
+    /// Whether "Always allow this exact line" may remember a passthrough ask: a plain CLI ask whose line can only read
+    /// (<see cref="CommitRules.ReadOnlyLine"/>) one of the team's repositories, that no floor refuses and that is a rule the person may save.
+    /// </summary>
+    private bool CanAlwaysReadOnlyLine(AskRow a)
+    {
+        if (!IsPlainCliAsk(a) || !CommitRules.ReadOnlyLine(a.Args) || CommitRules.Repo(a.Args) is not { } repo) return false;
+        if (CliRules.Problem(CliRules.Join(a.Args), Decisions.Allow) is not null) return false;
+        return NamesTeamRepoUnfloored(a, repo);
+    }
+
+    /// <summary>A CLI ask (not an MCP, API, mailbox or host task one) of a CLI row that is still enabled.</summary>
+    private bool IsPlainCliAsk(AskRow a) =>
+        !a.Integration.StartsWith("mcp:", StringComparison.Ordinal) && !a.Integration.StartsWith("api:", StringComparison.Ordinal)
+        && !a.Integration.StartsWith("task:", StringComparison.Ordinal) && !a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal)
+        && Rows().Any(r => r.Kind == "cli" && string.Equals(r.Name, a.Integration, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether no floor refuses the ask's line and the repository it names ("host/owner/repo") is one of its team's.</summary>
+    private bool NamesTeamRepoUnfloored(AskRow a, string repo)
+    {
+        var entry = CliCatalog.Of(a.Integration) ?? CliCatalog.Generic(a.Integration);
+        if (CliRules.Decide(a.Args, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" }) return false;
         try
         {
-            return TeamRepoPathOfAsync(a.TeamId, shape.Repo, CancellationToken.None).GetAwaiter().GetResult() is null ? null : shape.Shape;
+            return TeamRepoPathOfAsync(a.TeamId, repo, CancellationToken.None).GetAwaiter().GetResult() is not null;
         }
-        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return null; }
+        catch (Exception e) when (e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     /// <summary>

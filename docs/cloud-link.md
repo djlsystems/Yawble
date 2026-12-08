@@ -463,16 +463,74 @@ its state or its result, never run twice.
 - **`action.result`** (app → site), once per bundle: `{type, bundleId, run, ok, status, code, stepReached, steps: [{n,
   ok, error: {code, message} | null, undoable}], summary, undoUntil, policyVersion, finished}`. `status` is `done`,
   `failed`, `refused`, `cancelled`, `undone` or `undo_failed`; `ok` is true for `done` and `undone`. `steps` is capped at
-  the bundle's step count, `summary` and each `message` cut to 400 UTF-16 units, each error `code` to 64.
+  the bundle's step count, `summary` and each `message` cut to 400 UTF-16 units, each error `code` to 64. An error's
+  `code` or `message` the step does not have is left out, never sent as `""`; `error` is null when it has neither.
 - **Kept.** Each result is kept until the site's `action.result.ack {bundleId}` and sent again after each hello, for 30
   days. A bundle's record (the replay check) is kept until its `expires` + 1 day. A bundle queued or running when the
   app stopped ends `failed` at the next start. All of it is in `org-actions.json` in the data folder.
+
+### Running a `run` bundle
+
+The steps run in order, one at a time; the first that fails stops the bundle (`failed`, `step_failed`, `stepReached`
+the step that failed; the steps after it do not run). Before each step the app checks again what the cloud checked
+before signing, and a step that breaks one runs nothing (its error code `bad_step`): `n` is its place in the bundle;
+`method` (and an undo's) is a letter, then letters, digits or `_`, in 1 to 4 dot-separated parts, at most 80 characters;
+`params` (and an undo's) is an object of at most 64 000 characters as compact JSON (a quote, backslash or `\n` counts 2,
+another control character 6); `summary` is 1 to 500 characters. Every length counts UTF-16 units.
+
+- **A step** is a call to this computer's methods as the bundle's `requester.user` with full access: the same checks as
+  the remote view's calls (the groups the person allows under Cloud Link), the same dispatcher, and a line in the Cloud
+  Link audit log naming the step (`org action <bundleId>.<n>`). A refusal is the step's error (`remote_refused`).
+- **`agent.run`** (a yawble-agent task) launches the yawble-agent the app installed, on this computer as the person:
+  `yawble-agent --no-update-check --output-format stream-json --allow-tools <tools> --action-id <bundleId>.<n> --journal
+  -p <prompt>`, with `YAWBLE_INSTANCE_ID` set to this computer's id, at most one hour. Its params: `prompt` (required, at
+  most 20 000 characters), `allowTools` (up to 50 tool names), `folder` (an absolute path to start in). Exit 0 is done;
+  any other exit fails the step (`agent_failed`, the result line's text as the message).
+- **Undo.** A step can be undone by the organization when it is not `terminal.run` and it declared an `undo`, or its
+  method is journalled here (a yawble-agent task: the agent journals its own file edits). The result's
+  `steps[].undoable` says which, and `undoUntil` is the earliest end of their 30-day windows (null when none).
+  `settings.set` and `files.write`, which the cloud also expects a desktop to journal, are not methods of this app.
+- **The journal** (`org-action-journal.json`, never sent anywhere): per bundle and step, the method and params, the
+  declared undo, the state before and a hash of the state after (methods journalled here), when it ran and the end of
+  its 30-day window. Entries past it are dropped; a detach forgets them all.
+- **Activity.** A line per step (its output kept on this computer, shown under it), whether it can be undone and until
+  when, then the result. There is no Undo button for an organization's action: undoing it is the organization's rollback.
+
+### Undoing: a `rollback` bundle
+
+Its `steps` are the original steps in reverse order (`n` strictly falling, else nothing is undone: `undo_unavailable`),
+each with the declared `undo` or null ("restore from your journal"). For each, in that order, the app stops at the first
+that cannot be undone; the steps after it are not tried:
+
+1. Its journal entry for (`rollbackOf.bundleId`, `n`): missing, past its 30 days, already undone, or a step that could
+   not be undone → `undo_unavailable`.
+2. A yawble-agent task: `yawble-agent undo --action <bundleId>.<n>`; exit 0 undone, 3 `changed_since`, 4 (or any other
+   failure) `undo_unavailable`, its one JSON line's `summary` as the message.
+3. Otherwise, for a method journalled here, the state now is compared with the after-state hash: different →
+   `changed_since` (the undo would overwrite a later change). Then the bundle's `undo` is called as a step would be, or
+   the before-state is put back, or the undo the step declared when it ran is called. A refused or failed undo is
+   `undo_unavailable`.
+
+All undone: `undone`. Otherwise `undo_failed` with the first stop's code, `stepReached` the last step tried, `steps[]`
+what was undone, and a summary such as "Step 2 changed since the action ran: not undone. Step 3 was undone". A step
+undone is never undone again.
 
 ### "Actions from my organization"
 
 Run and tell me (`runAndTell`), Ask me first (`askFirst`) or Never (`never`). Until the person chooses, Run and tell me
 on Enterprise and Ask me first otherwise. A computer policy may lock it to Run and tell me (`locked`, `lockedBy`); the
-window cannot change it then.
+window cannot change it then: Settings › Cloud Link shows "Managed by <lockedBy>" with the choices off. A computer
+policy that manages any other setting (agent.* keys only, say) leaves the choices on, and the section still says
+"Managed by <Org> (version n)": `link.orgActions` returns `managedBy: { org, version }` whenever the policy applied here
+manages a setting, and `null` for none or `{}`.
+
+**Ask me first** opens a prompt in the window wherever the person is, oldest first ("1 of 3"), showing only the signed
+payload: the script's name ("an action" without one), who asked and who approved ("no approver needed"), each step's
+summary with its method and params under show details, which steps the organization could undo (a declared undo or
+`settings.set`, `files.write`, `agent.run`, never `terminal.run`; the cloud's prediction) and when the request ends.
+Run or Not now; closing it leaves it unanswered (Settings › Cloud Link lists it, with Review). A request that ends or
+is cancelled while shown says so. When the window is not in front, the app shows a system notification for each new
+Activity line that tells the person something (a request waiting, a start, a result).
 
 ### The window's calls
 
@@ -481,7 +539,8 @@ All window-only (refused over the Cloud Link, and to the Concierge, a companion 
 
 - `link.orgActions`: `{org, key: {kid, fingerprint, created, since, byUser, previous} | null, notice, repin: {kid,
   fingerprint, trusted, since, hidden} | null, broken: {at, why} | null, setting: {value, chosen, default, locked,
-  lockedBy}, asking: [{bundleId, kind, issued, expires, payload}], activity: [{at, text, dim}]}`.
+  lockedBy}, asking: [{bundleId, kind, issued, expires, payload, undoable: [n]}], activity: [{at, text, dim, detail}]}`
+  (`detail`: a step's output, or null).
 - `link.trustActionKey {kid}`, `link.dismissActionKey`, `link.setOrgActions {value}`, `link.answerOrgAction {bundleId, run}`.
 
 ## The org dashboard
