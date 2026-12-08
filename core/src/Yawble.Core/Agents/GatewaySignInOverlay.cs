@@ -11,7 +11,7 @@ namespace Yawble.Core.Agents;
 /// The shell reads it in the fields it already has: signIn.status ("not-signed-in") and signIn.detail (starting with
 /// <see cref="SignInCatalog.GrokNotSignedIn"/>).
 /// Yawble Agent's sign-in is its model source's status (<see cref="SignInCatalog.YawbleAgent"/>), read here from
-/// <paramref name="yawbleAgent"/> at each detection: "signed-in" when its own endpoint and key are configured.
+/// <paramref name="yawbleAgent"/> at each detection: "signed-in" when this computer is linked to Yawble Cloud and signed in there.
 /// </summary>
 public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? grok, Func<string, string?>? readFile = null,
     YawbleAgentModel? yawbleAgent = null) : ICliDetector
