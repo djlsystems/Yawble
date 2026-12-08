@@ -267,7 +267,10 @@ const deliverableChip: Record<string, (s: string) => boolean> = {
 function deliverablesList(p: any) {
   // The contract's request: only these keys; refused as the core refuses them.
   const bad = (m: string) => Object.assign(new Error(m), { code: 'bad_params' });
-  for (const k of Object.keys(p ?? {})) if (!['teamId', 'q', 'state', 'limit'].includes(k)) throw bad(`unknown parameter ${k}`);
+  // tz (the page's zone for counts.completedToday) is read as the core's StatsRoutes.ZoneOf reads it; the fake's rows
+  // are not dated by day, so the zone changes no count here.
+  for (const k of Object.keys(p ?? {})) if (!['teamId', 'q', 'state', 'limit', 'tz'].includes(k)) throw bad(`unknown parameter ${k}`);
+  if (p?.tz != null && typeof p.tz !== 'string') throw bad('tz must be an IANA time zone id, like Europe/London');
   if (p?.limit != null && !Number.isInteger(p.limit)) throw bad('limit must be a number');
   const limit = Math.min(1000, Math.max(1, p?.limit ?? 200));
   let rows = deliverableRows();
