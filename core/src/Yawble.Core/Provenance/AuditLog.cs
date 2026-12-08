@@ -140,6 +140,9 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // The Cloud Link's enrolled devices and the requests waiting, as Settings shows them (approving, denying,
         // removing and the access and mode settings are recorded).
         "link.devices",
+        // The org key this computer trusts, the setting and the actions asking, as Settings shows them (trusting a key,
+        // the notice's OK, the setting and an answer are recorded).
+        "link.orgActions",
         "scripts.breakpoints", "scripts.breakpointsSet", "scripts.debugState", "scripts.debugCommand", "scripts.debugEvaluate", "scripts.debugProperties",
     };
 

@@ -8,6 +8,7 @@ import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
 import AlertMark from './AlertMark.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
+import StallLine from './StallLine.vue';
 import { usePhone } from '../phone';
 
 /**
@@ -92,7 +93,7 @@ function pick(id: number, e: MouseEvent) {
               <AlertMark :count="teamAlerts?.[t.id] ?? 0" />
             </span>
           </td>
-          <td class="st"><TeamStateChip :team="t" data-test="teams-state" /></td>
+          <td class="st"><TeamStateChip :team="t" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" /></td>
           <td class="nowrap" data-test="teams-members">{{ memberCounts(t) }}</td>
           <td class="num" data-test="teams-running">{{ t.running }}</td>
           <td class="num" data-test="teams-queued">{{ t.queued }}</td>
@@ -134,6 +135,8 @@ th.num .sort { text-align: right; }
 .open { border: 0; background: transparent; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-align: left; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open:hover { color: var(--accent); }
 .st { white-space: nowrap; }
+/* A stalled team: its stall line under the chip. */
+.st-stall { display: block; margin-top: 2px; }
 .repo { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act { text-align: right; white-space: nowrap; }
 .act .row-btn + .row-btn { margin-left: 6px; }

@@ -47,7 +47,9 @@ public static class Lanes
 ///   stays in its lane; its trail says "stopped". New work re-queues it as usual.</item>
 /// <item>A tester's hand-back that names verdicts for other cards of the deliverable ("FAIL: card 12 ...") puts each on
 ///   its card as a "verdict" line, and that card moves as on the tester's own hand-back (see Handback).</item>
-/// <item>The deliverable declared complete sends its cards to Done, except those waiting on a person, and marks the backlog
+/// <item>The Manager's reports go only to its card of their deliverable, never to a card of another one; with none they
+///   move no card. Its run that ends without a hand-back is its normal end ("run ended", never failed).</item>
+/// <item>The deliverable declared complete sends its cards to Done, except members' cards waiting on a person, and marks the backlog
 ///   item dispatched as that deliverable "declared".</item>
 /// <item>Anything the team's Manager sends means it has seen the person's edits: the cards stop awaiting it.</item>
 /// </list>
@@ -72,7 +74,7 @@ public sealed class BoardProjector(BoardStore store)
     {
         _at = m.OccurredAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         var (team, sender) = Split(m.Source);
-        if (team is not null && string.Equals(sender, "Manager", StringComparison.OrdinalIgnoreCase)) store.SetAwaitingManager(team, false);
+        if (team is not null && IsManager(sender)) store.SetAwaitingManager(team, false);
 
         if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal))
         {
@@ -87,7 +89,9 @@ public sealed class BoardProjector(BoardStore store)
         }
         if (team is null || sender is null) return;
         var exact = store.CardOf(team, sender, m.CorrelationId);
-        var card = exact ?? store.OpenCardOf(team, sender);
+        // A member with no card in the deliverable is most likely on its newest open card. The Manager is not: it runs
+        // every deliverable, mostly without a card of its own, so its reports go only to its card in this deliverable.
+        var card = exact ?? (IsManager(sender) ? null : store.OpenCardOf(team, sender));
         var p = Payload(m);
         // A tester's hand-back goes on the card it was told (and its time marker with it), not on its newest card.
         var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;
@@ -340,7 +344,8 @@ public sealed class BoardProjector(BoardStore store)
     public const string BoardSource = "board";
 
     /// <summary>
-    /// The deliverable ended. Completed: its cards go to Done, except those waiting on a person and a tester's untested card.
+    /// The deliverable ended. Completed: its cards go to Done, except members' cards waiting on a person (the Manager's
+    /// own card goes, failed or blocked too) and a tester's untested card.
     /// Closed (by the person) or expired (by the app): every card of it goes to Done, a waiting one too: nobody works
     /// it any more. Either way every card not ended yet records the end: when, and how (completed, closed or
     /// expired); an expired deliverable's end is its last real activity, so the expiry adds no time to a card.
@@ -377,7 +382,8 @@ public sealed class BoardProjector(BoardStore store)
                 store.AddTrail(card.Id, Who(m.Source), "deliverable closed", Text(p, "reason") ?? "closed without being declared complete", _at);
                 continue;
             }
-            if (Lanes.Loudness(card.Status) > 0) continue;
+            // A member's card waiting on the person stays; the Manager's own card of the deliverable ends with it.
+            if (Lanes.Loudness(card.Status) > 0 && !IsManager(card.Member)) continue;
             // Declaring the deliverable complete leaves out a tester's card the tester has not tested, and says why.
             if (m.Type == MessageTypes.DeliverableCompleted && card.Lane != Lanes.Done
                 && TesterRule.UntestedTester(card, store.Trail(card.Id), TestersOf(card.Team)) is { } untested)
@@ -417,6 +423,8 @@ public sealed class BoardProjector(BoardStore store)
         var line = text.Split('\n').Select(l => l.Trim().TrimStart('#', '-', '*', ' ')).FirstOrDefault(l => l.Length > 0) ?? "(no text)";
         return line.Length <= 80 ? line : line[..79] + "…";
     }
+
+    private static bool IsManager(string? member) => string.Equals(member, "Manager", StringComparison.OrdinalIgnoreCase);
 
     private static (string? Team, string? Member) Split(string qualified) =>
         qualified.IndexOf('/') is > 0 and var i ? (qualified[..i], qualified[(i + 1)..]) : (null, null);

@@ -1,6 +1,7 @@
 // The shapes of the core's answers and params (Ui/Routes), the core method and push names the screens use, and small
 // helpers over those shapes.
 import type { YawbleApi } from './ipc';
+import type { CoveredBy } from './hostTasks';
 
 export interface SandboxInfo {
   sdkVersion: string;
@@ -360,7 +361,18 @@ export interface TeamSummary {
    */
   hostRunning?: number;
   hostQueued?: number;
+  /** app.overview only: the team's deliverable stalled longest, or null when none is (older cores: absent). */
+  stall?: TeamStall | null;
 }
+/**
+ * A deliverable the stall watcher nudged (its Manager, in the last 2 hours) or raised to the person, with nothing in motion.
+ * stalledSince: ISO UTC; nudges: the automatic nudges in the last 2 hours; raised: it is in Needs you.
+ */
+export interface DeliverableStall { stalledSince: string | null; nudges: number; raised: boolean }
+/** A team row's stall: its deliverable stalled longest, and how many of its deliverables are stalled. */
+export interface TeamStall extends DeliverableStall { deliverable: number; count: number }
+/** app.overview stalls: a deliverable raised to the person as stalled (a Needs you entry). */
+export interface StallRaiseRow { team: string; teamId: number; deliverable: number; at: string; title: string }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
@@ -513,6 +525,8 @@ export interface DeliverableRow extends DeliverableSummary {
   members: DeliverableMember[];
   /** The goal it is linked to, or null (Unassigned). Older cores: absent. */
   goal?: GoalRef | null;
+  /** Stalled (nudged automatically or raised, nothing in motion), or null. Older cores: absent. */
+  stall?: DeliverableStall | null;
 }
 /** The chips' numbers, over the team and text filters, before the state filter and the limit. */
 export interface DeliverableCounts {
@@ -740,6 +754,13 @@ export interface IntegrationAsk {
   team?: string | null; asker?: string | null;
   /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
   commitShape?: string | null;
+  /**
+   * How many identical calls this one ask stands for: the first and every call of the same team that asked for the same line while it
+   * waited (they joined it; one answer settles them all). 1, or missing from an older core, when only one call asked.
+   */
+  askedCount?: number;
+  /** The members whose calls make up askedCount, as "Team/Member", the first asker first. */
+  askedBy?: string[];
   /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
   args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }
@@ -756,6 +777,8 @@ export interface HostTaskDef {
   folder?: string | null;
   /** Its checked parameters, each used by one argument that is exactly "{name}". Omitted, null or empty: none. */
   params?: TaskParam[] | null;
+  /** How many of its runs may start together (1 to 8); omitted by an older core: 1, one at a time. */
+  runsAtOnce?: number;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
@@ -779,6 +802,8 @@ export interface HostRunView {
   exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
   values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: number | null;
   logPath: string | null; lines: string[]; failures: string[];
+  /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
+  coveredBy?: CoveredBy | null;
 }
 /**
  * tasks.stop's answer: stopped is true when a running run was stopped (its process tree killed, recorded 'stopped') or a
@@ -801,6 +826,8 @@ export interface TaskRun {
   waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
   /** The value of each parameter it ran with ({name: value as passed}); absent or null for a program without parameters. */
   values?: Record<string, string> | null;
+  /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
+  coveredBy?: CoveredBy | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
@@ -816,6 +843,8 @@ export interface HostTaskInfo {
   envFromConnectionsShown?: string[];
   /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
   queuedRunIds?: number[];
+  /** How many of its runs may start together, when the core sends it beside the definition (else def.runsAtOnce; neither: 1). */
+  runsAtOnce?: number;
   /** Its parameters, when the core sends them beside the definition (else def.params). */
   params?: TaskParam[] | null;
 }
@@ -855,7 +884,7 @@ export type CloudAllows = Record<CloudGroup, boolean>;
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
  */
-export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
+export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
  * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the
@@ -2025,6 +2054,8 @@ export interface TaskDefInput {
   pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
   envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
   description?: string | null; checkAfter?: string | null; folder?: string | null; params?: TaskParam[] | null;
+  /** How many of its runs may start together, 1 to 8; left out: 1. */
+  runsAtOnce?: number;
 }
 
 /**

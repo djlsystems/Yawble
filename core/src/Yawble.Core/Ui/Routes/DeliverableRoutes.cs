@@ -67,9 +67,10 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         var f = await FilterAsync(bus, p, ct);
         var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct, zone);
         var (assigned, goals) = (f.Assigned, f.Goals);
+        var stalls = bus.StallsNow();
         return new JsonObject
         {
-            ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r), r.Summary.Id, assigned, goals))]),
+            ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r, stalls), r.Summary.Id, assigned, goals))]),
             ["counts"] = new JsonObject([.. page.Counts.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))]),
             ["truncated"] = page.Truncated,
             // The window may always read the backlog; the Cloud Link sets this per viewer (RemoteAccess.ShapeResult).
@@ -126,7 +127,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
         return new JsonObject
         {
-            ["deliverable"] = WithGoal(DeliverableRowJson(row), deliverable, assigned, goals),
+            ["deliverable"] = WithGoal(DeliverableRowJson(row, bus.StallsNow()), deliverable, assigned, goals),
             ["cards"] = cards,
             ["messages"] = messages,
             ["spec"] = row.Item?.Spec,
@@ -159,7 +160,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     }
 
     /// <summary>A DeliverableRow on the wire: bus.deliverables' summary fields, then the Deliverables page's own.</summary>
-    internal static JsonObject DeliverableRowJson(DeliverableRow r)
+    internal static JsonObject DeliverableRowJson(DeliverableRow r, IReadOnlyDictionary<long, StallShown> stalls)
     {
         var node = S(r.Summary)!.AsObject();
         node["ownerId"] = r.OwnerId;
@@ -177,6 +178,8 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         {
             ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
         })]);
+        // The stall watcher nudged its Manager or raised it, and nothing is in motion: { stalledSince, nudges, raised }; null otherwise.
+        node["stall"] = StallJson.Of(stalls, r.Summary.Id);
         return node;
     }
 

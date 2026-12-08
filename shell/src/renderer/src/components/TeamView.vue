@@ -190,6 +190,8 @@ const md = (text: string) => renderMarkdown(questionMarkdown(text));
 type Scope = 'team' | 'all';
 const askScope = ref<Record<number, Scope>>({});
 const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
+// Identical calls that joined one ask: who asked, by member name, the first asker first ("Asked by Ada, Bob, Ada").
+const askedByTitle = (a: IntegrationAsk) => `Asked by ${(a.askedBy?.length ? a.askedBy : [a.member]).map((m) => m.split('/')[1] ?? m).join(', ')}`;
 // A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
 const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'always-commit' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
   const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
@@ -392,7 +394,8 @@ defineExpose({ refresh, openDocuments });
       @once="approve(a, 'once')" @always="approve(a, 'always')" @decline="(n: string) => declineTask(a, n)" />
     <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">
       <p><strong>{{ a.member.split('/')[1] }} asks to run</strong> <code>{{ a.command }}</code> <span class="muted">in {{ a.repo ?? 'the main repository' }} — {{ a.reason }}</span></p>
-      <p v-if="a.action" class="muted small" data-test="ask-action">remembers as <code>{{ a.action }}</code></p>
+      <p v-if="(a.askedCount ?? 1) > 1" class="muted small" data-test="ask-asked-count" :title="askedByTitle(a)">asked {{ a.askedCount }} times: one answer covers every run that asked</p>
+      <p v-if="a.action"class="muted small" data-test="ask-action">remembers as <code>{{ a.action }}</code></p>
       <div class="row">
         <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
         <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>
