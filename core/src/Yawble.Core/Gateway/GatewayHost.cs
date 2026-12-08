@@ -38,7 +38,7 @@ public interface IGatewayCredentials
     Task<bool> RenewCodexHostAsync() => Task.FromResult(false);
 
     /// <summary>Yawble Agent's model upstream (its base URL and credential), read now; a refusal names why there is none.</summary>
-    AgentModelResolution YawbleAgentModel() => AgentModelResolution.Refused(Credentials.YawbleAgentModel.NotConfigured);
+    AgentModelResolution YawbleAgentModel() => AgentModelResolution.Refused(Credentials.YawbleAgentModel.NoModelSource);
 
     /// <summary>The Yawble Cloud model proxy refused the sign-in (401): see <see cref="IYawbleCloudCalls.CloudSignedOut"/>.</summary>
     void YawbleCloudSignedOut() { }

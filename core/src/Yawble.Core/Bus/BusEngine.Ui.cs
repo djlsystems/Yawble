@@ -129,7 +129,7 @@ public sealed partial class BusEngine
             if (_store.Teams().Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
             var team = _store.CreateTeam(name.Trim());
-            var m = AddMember(team, managerName, MemberRole.Manager, CheckCli(managerCli));
+            var m = AddMember(team, managerName, MemberRole.Manager, CheckHireCli(managerCli));
             _store.SetTeamRepo(team, string.IsNullOrWhiteSpace(repoPath) ? null : repoPath.Trim());
             manager = _store.MemberRows(memberId: m.Id).Single();
             return team;
@@ -184,7 +184,7 @@ public sealed partial class BusEngine
             catch (ArgumentException e) { throw new BusRefusal("bad_name", e.Message); }
             if (_store.MemberRows(teamId).Any(m => string.Equals(m.Name, id, StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"the team already has a member '{id}'");
-            var m = AddMember(teamId, id, MemberRole.Member, CheckCli(cli), Teams.MemberNameList.GivenNameOf(name));
+            var m = AddMember(teamId, id, MemberRole.Member, CheckHireCli(cli), Teams.MemberNameList.GivenNameOf(name));
             return _store.MemberRows(memberId: m.Id).Single();
         }), ct);
 
@@ -229,7 +229,8 @@ public sealed partial class BusEngine
         {
             var row = _store.MemberRows(memberId: memberId).SingleOrDefault()
                 ?? throw new BusRefusal("no_such_member", $"there is no member {memberId}");
-            cli = CheckCli(cli);
+            // A member moved onto Yawble Agent is hired onto it: refused while it cannot run; one already on it keeps it.
+            cli = OnYawbleAgent(row.Cli) ? CheckCli(cli) : CheckHireCli(cli);
             credential = string.IsNullOrWhiteSpace(credential) ? "default" : credential;
             var allowed = AgentResolver.Resolve(cli).Cli.Id() switch
             {
@@ -324,6 +325,27 @@ public sealed partial class BusEngine
         ?? throw new BusRefusal("bad_cli", $"'{cli}' is not an agent ({string.Join(", ", AgentResolver?.Names() ?? AgentClis.Ids)})");
 
     /// <summary>
+    /// Why Yawble Agent cannot be hired now (this computer not linked to Yawble Cloud, or not signed in there): one sentence, or
+    /// null when it can. Set by the app; null: never refused.
+    /// </summary>
+    public Func<string?>? YawbleAgentNotReady { get; set; }
+
+    /// <summary>
+    /// <see cref="CheckCli"/> for an agent being given to a new or changed member: an agent on Yawble Agent (a custom agent
+    /// on it too) is refused "unavailable" with <see cref="YawbleAgentNotReady"/>'s sentence.
+    /// </summary>
+    private string CheckHireCli(string cli)
+    {
+        var canonical = CheckCli(cli);
+        if (YawbleAgentNotReady is { } notReady && OnYawbleAgent(canonical) && notReady() is { } sentence)
+            throw new BusRefusal("unavailable", sentence);
+        return canonical;
+    }
+
+    /// <summary>Whether an agent name (a built-in's id or a custom agent's name) runs Yawble Agent; false for one that no longer resolves.</summary>
+    private bool OnYawbleAgent(string? name) => AgentResolver.Canonical(name) is { } c && AgentResolver.Resolve(c).Cli == AgentCli.YawbleAgent;
+
+    /// <summary>
     /// The Manager hires a member into its own team: a new agent with its name, CLI and standing
     /// instructions (its job on the team). The name must be free in the team and usable as a folder name; the CLI is
     /// the Manager's own when none is given. Only a Manager may hire, and only into its own team. When the team has a hire
@@ -355,7 +377,7 @@ public sealed partial class BusEngine
             if (_store.MemberRows(run.Member.TeamId).Any(m => string.Equals(m.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"the team already has a member named '{trimmed}'; pick another name, or tell that member");
             var own = _store.MemberRows(memberId: run.Member.Id).Single().Cli;
-            var chosen = CheckCli(string.IsNullOrWhiteSpace(cli) ? own : cli.Trim());
+            var chosen = CheckHireCli(string.IsNullOrWhiteSpace(cli) ? own : cli.Trim());
             var m = AddMember(run.Member.TeamId, trimmed, MemberRole.Member, chosen, given);
             if (!string.IsNullOrWhiteSpace(instructions) || model.Length > 0) _store.UpdateMember(m.Id, chosen, (instructions ?? "").Trim(), model, "default");
             if (hireRole is not null) _store.SetHireRole(m.Id, hireRole);

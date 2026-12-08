@@ -405,23 +405,17 @@ public sealed class YawbleCloudRefusalTests : IAsyncDisposable
     [Theory]
     [InlineData(401)]
     [InlineData(402)]
-    [InlineData(429)]
-    [InlineData(500)]
-    public async Task TheOwnKeyPath_PassesTheEndpointsAnswerOnByteForByte(int httpStatus)
+    public async Task AnyUpstreamYawbleAgentsSourceNames_IsTreatedAsTheCloudProxy_ThereIsNoOtherPath(int httpStatus)
     {
-        // The same answer from an endpoint whose Kind is the own key's (its host says nothing): not mapped.
-        var raw = Flat("balance_empty", "your endpoint's own words");
+        // Whatever Kind the source gives, a refusal is the cloud's one sentence: no endpoint answer passes on raw.
+        var raw = Flat("balance_empty", "the cloud's own words");
         _cloud.Json(httpStatus, raw);
-        var own = new AgentModelUpstream(new Uri(BaseUrl), "api-key", "FAKE-own-key-0000", "api-key (own key)");
-        var (status, body, _) = await CallAsync(upstream: own);
+        var other = new AgentModelUpstream(new Uri(BaseUrl), "Authorization", "Bearer yat_FAKE-agent-token-0000", "something else");
+        var (status, body, _) = await CallAsync(upstream: other);
         Assert.Equal(httpStatus, (int)status);
-        Assert.Equal(raw, body);
-        Assert.Empty(_source.Refused);
-        Assert.Equal(0, _source.SignedOut);
-        Assert.Equal(0, _source.Ok);
-        Assert.Equal("FAKE-own-key-0000", Assert.Single(_cloud.Requests).ApiKey);
-        if (httpStatus == 401)
-            Assert.Contains(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail!.Contains("refused your key", StringComparison.Ordinal));
+        Assert.NotEqual(raw, body);
+        Assert.Equal(httpStatus == 401 ? 1 : 0, _source.SignedOut);
+        Assert.DoesNotContain(_log.Read(7), e => e.Detail is { } d && d.Contains("refused your key", StringComparison.Ordinal));
     }
 
     [Theory]
