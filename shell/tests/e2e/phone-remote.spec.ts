@@ -2,7 +2,8 @@
 // (tests/e2e/phone/fake-core.ts: canned answers over the page's socket, nothing real behind it).
 //
 // Every screen at 390 x 844 and 360 x 740: the page must not scroll sideways (scrollWidth > innerWidth), no visible
-// control may sit off the screen's edge, and none may be smaller than 44 x 44 px. Plus the on-screen keyboard (a fake
+// control may sit off the screen's edge, and none may be smaller than 44 x 44 px (a link inline in a sentence, as a URL
+// in a chat answer, is text, not held to it: phone/audit.ts). Plus the on-screen keyboard (a fake
 // visualViewport), the Visitor chip, the dark Monitor and its forces panel, the 759 / 760 px edges and rotation.
 //
 //   npx playwright test phone-remote            (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
@@ -74,6 +75,14 @@ async function check(page: Page, screen: string, size: Size, o: { allowSmall?: (
   return a;
 }
 
+/** The first chat's answer has a long URL in a sentence: the audit took it as inline text (not a 44 px control), and
+ *  nothing else on the screen was let off that way (every control there is held to 44 px). */
+function urlIsText(a: Audit, screen: string, size: Size) {
+  const url = (l: Audit['inline'][number]) => l.label.startsWith('https://example.invalid/');
+  expect.soft(a.inline.some(url), `${screen} @${tag(size)}: the chat's long URL is inline text (${JSON.stringify(a.inline)})`).toBe(true);
+  expect.soft(a.inline.filter((l) => !url(l)), `${screen} @${tag(size)}: links let off as inline text`).toEqual([]);
+}
+
 /** Taps the first chat in the open drawer; if it cannot be tapped (a fault), says so and opens it by a click event. */
 async function openFirstChat(page: Page, size: Size) {
   const chat = page.locator('[data-test=sidebar] [data-test=chat-item]').first();
@@ -101,7 +110,7 @@ for (const size of PHONES) {
       await drawer(page);
       await openFirstChat(page, size);
       await expect(page.locator('[data-test=concierge-thread]')).toBeVisible();
-      await check(page, 'concierge-chat-with-asks', size);
+      urlIsText(await check(page, 'concierge-chat-with-asks', size), 'concierge-chat-with-asks', size);
       const thread = await page.locator('[data-test=concierge-thread]').boundingBox();
       const composer = await page.locator('[data-test=composer]').boundingBox();
       expect.soft(thread && thread.height, 'the chat thread has room on screen with asks pending').toBeGreaterThan(80);
@@ -115,15 +124,24 @@ for (const size of PHONES) {
         expect.soft(bb && bb.height, `${name} @${tag(size)}: banners shown`).toBeGreaterThan(40);
       };
       await banners('concierge');
-      // The same two banners on the other screens (all but the board, which shows asks in its Needs You lane).
-      for (const [id, name, sel] of [['nav-monitor', 'monitor', '[data-test=monitor]'], ['nav-teams', 'teams', '[data-test=team-grid]'], ['nav-documents', 'documents', '[data-test=documents-view]']] as const) {
+      // The same two banners on the other screens (all but the board, which shows asks in its Needs You lane). What the
+      // banners must leave is the view's own box (.content, below them): more than a third of the screen. Inside it each
+      // screen's first item starts on screen with 88 px of it (two 44 px rows) shown, or all of it if shorter. Not the
+      // item's own px against a third: a page's heading above it (the Teams title and its tools) is the page's, and its
+      // height follows the system's fonts (Linux's put the team grid 19 px lower).
+      const shownPx = (b: { y: number; height: number } | null) => (b ? Math.max(0, Math.min(b.y + b.height, size.h) - Math.max(b.y, 0)) : 0);
+      for (const [id, name, sel, first] of [['nav-monitor', 'monitor', '[data-test=monitor]', '[data-test=monitor]'], ['nav-teams', 'teams', '[data-test=team-grid]', '[data-test=team-grid] [data-test=team-card]'],
+        ['nav-documents', 'documents', '[data-test=documents-view]', '[data-test=documents-view] [data-test^=documents-team-]']] as const) {
         await nav(page, id);
         await expect(page.locator(sel).first()).toBeVisible();
         await settled(page);
         await banners(name);
-        const b = await page.locator(sel).first().boundingBox();
-        const shown = b ? Math.max(0, Math.min(b.y + b.height, size.h) - Math.max(b.y, 0)) : 0;
-        expect.soft(shown, `${name} with asks pending: px of the screen left on screen`).toBeGreaterThan(size.h / 3);
+        const view = await page.locator('.app.phone > .main > .content').boundingBox();
+        const item = await page.locator(first).first().boundingBox();
+        results.push({ screen: `${name}-view-px`, size: tag(size), audit: { view, item } as unknown as Audit });
+        expect.soft(shownPx(view), `${name} with asks pending: px of the screen left to the view below the banners`).toBeGreaterThan(size.h / 3);
+        expect.soft(!!item && !!view && item.y >= view.y - 1 && shownPx(item) >= Math.min(item.height, 88) - 0.5,
+          `${name} with asks pending: its first item (${first}) starts in the view with 88 px of it on screen (item ${JSON.stringify(item)}, view ${JSON.stringify(view)})`).toBe(true);
       }
       expect(errors).toEqual([]);
     });
@@ -151,7 +169,7 @@ for (const size of PHONES) {
       expect.soft(sb.y + sb.height, `drawer @${tag(size)}: the run slots on screen (drawer overflows by ${room.sideOver} px, scrolls: ${room.sideScrolls})`).toBeLessThanOrEqual(size.h + 1);
       await openFirstChat(page, size);
       await expect(page.locator('[data-test=concierge-thread]')).toBeVisible();
-      await check(page, 'concierge-chat', size);
+      urlIsText(await check(page, 'concierge-chat', size), 'concierge-chat', size);
       // The composer stays above a keyboard that covers the bottom 320 px.
       const box = page.locator('[data-test=composer-text]');
       await box.click();
