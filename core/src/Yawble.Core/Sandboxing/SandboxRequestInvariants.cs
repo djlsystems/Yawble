@@ -38,7 +38,35 @@ public static class SandboxRequestInvariants
                 problems.Add($"seed {seed.Path}: the run token is never written to disk");
         }
         if (run.Layout.Cli == AgentCli.Claude) problems.AddRange(ClaudeSeedProblems(compiled.Seeds, run.Layout));
+        if (run.Layout.Cli == AgentCli.YawbleAgent) problems.AddRange(YawbleAgentPolicySeedProblems(compiled.Seeds, run));
         return problems;
+    }
+
+    /// <summary>
+    /// The computer policy's file in a Yawble Agent run: exactly the policy's content, an object whose settings are agent.*
+    /// keys only (never the desktop's own), at the app's path; no such file without a policy.
+    /// </summary>
+    public static IEnumerable<string> YawbleAgentPolicySeedProblems(IReadOnlyList<SeedFile> seeds, RunSpec run)
+    {
+        var path = AgentPresets.YawbleAgentPolicyPath(run.Layout);
+        var seed = seeds.FirstOrDefault(s => s.Path == path);
+        if (run.YawbleAgentPolicy is not { } policy)
+        {
+            if (seed is not null) yield return $"seed {path}: no computer policy file without a policy";
+            yield break;
+        }
+        if (seed is null || seed.Content != policy.Content)
+        {
+            yield return $"seed {path}: the computer policy file must be the policy's content";
+            yield break;
+        }
+        JsonObject? settings;
+        try { settings = (JsonNode.Parse(seed.Content) as JsonObject)?["settings"] as JsonObject; }
+        catch (System.Text.Json.JsonException) { settings = null; }
+        if (settings is null) yield return $"seed {path}: the computer policy file has no settings object";
+        else
+            foreach (var key in settings.Select(p => p.Key).Where(k => !k.StartsWith("agent.", StringComparison.Ordinal)))
+                yield return $"seed {path}: '{key}' is not an agent.* key";
     }
 
     /// <summary>The 4-key TUI seed: without any one of them the Claude TUI stops on a screen.</summary>
@@ -501,6 +529,9 @@ public static class SandboxRequestInvariants
                 if (Has(k)) problems.Add($"{k} is set only in host sign-in mode");
         }
         var cli = AgentPresets.CliOf(mode);
+        if (cli != AgentCli.YawbleAgent)
+            foreach (var k in new[] { AgentPresets.YawbleAgentPolicyVariable, AgentPresets.YawbleInstanceIdVariable })
+                if (Has(k)) problems.Add($"env {k} is set only on a Yawble Agent run");
         if (cli is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity or AgentCli.YawbleAgent)
         {
             if (cli == AgentCli.YawbleAgent)
@@ -518,6 +549,18 @@ public static class SandboxRequestInvariants
                     problems.Add($"{AgentPresets.YawbleAgentModelVariable} must name the run's model");
                 foreach (var k in AgentPresets.YawbleAgentNeverVariables)
                     if (Has(k)) problems.Add($"env {k} is never set on a Yawble Agent run");
+                // The computer policy: both variables with a policy (its file at the app's path, this computer's instance
+                // id), neither without one.
+                if (run.YawbleAgentPolicy is { } agentPolicy)
+                {
+                    if (env.GetValueOrDefault(AgentPresets.YawbleAgentPolicyVariable) != AgentPresets.YawbleAgentPolicyPath(run.Layout))
+                        problems.Add($"{AgentPresets.YawbleAgentPolicyVariable} must be the computer policy's file (<workspace>/.yawble/agent-policy.json)");
+                    if (!AgentPresets.IsInstanceId(agentPolicy.InstanceId) || env.GetValueOrDefault(AgentPresets.YawbleInstanceIdVariable) != agentPolicy.InstanceId)
+                        problems.Add($"{AgentPresets.YawbleInstanceIdVariable} must be this computer's instance id (1 to 32 of A-Z a-z 0-9 _ -)");
+                }
+                else
+                    foreach (var k in new[] { AgentPresets.YawbleAgentPolicyVariable, AgentPresets.YawbleInstanceIdVariable })
+                        if (Has(k)) problems.Add($"env {k} is set only while a computer policy is applied");
             }
             foreach (var k in env.Keys.Where(k => k.StartsWith("CLAUDE_", StringComparison.Ordinal) || k.StartsWith("ANTHROPIC_", StringComparison.Ordinal)
                          || k.StartsWith("GROK_", StringComparison.Ordinal) || k == "XAI_API_KEY"))
