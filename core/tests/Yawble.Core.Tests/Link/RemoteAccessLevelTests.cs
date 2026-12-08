@@ -200,7 +200,7 @@ public class RemoteAccessLevelTests
     {
         var hello = CloudLink.Hello();
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
-        Assert.Equal(["access", "summary", "logsTail"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal(["access", "summary", "logsTail", "actions"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
         Assert.NotNull(hello["name"]);
         Assert.NotNull(hello["os"]);
         Assert.NotNull(hello["version"]);
