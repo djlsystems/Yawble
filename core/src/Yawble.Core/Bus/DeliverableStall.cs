@@ -90,7 +90,23 @@ internal sealed record StallDecision(StallAction Action, StallClock? Clock, stri
 /// <paramref name="Nudges"/>: the automatic nudges to its Manager in the last two hours (the cap counts these).
 /// <paramref name="Raised"/>: it was raised to the person and nothing has moved since.
 /// </summary>
-public sealed record DeliverableStall(long Deliverable, DateTimeOffset? StalledSince, int Nudges, DateTimeOffset? LastNudgeAt, bool Raised, DateTimeOffset? RaisedAt);
+public sealed record DeliverableStall(long Deliverable, DateTimeOffset? StalledSince, int Nudges, DateTimeOffset? LastNudgeAt, bool Raised, DateTimeOffset? RaisedAt)
+{
+    /// <summary>Since when it is shown as stalled: the stall's first sight, else (after a restart) its raise or its last nudge.</summary>
+    public DateTimeOffset? Since => StalledSince ?? RaisedAt ?? LastNudgeAt;
+
+    /// <summary>
+    /// The stall in plain words for the Concierge, times in UTC: "stalled since 2026-12-08 10:02 UTC, nudged automatically
+    /// (2 times in the last 2h), raised to the person (Needs you)".
+    /// </summary>
+    public string Words() =>
+        "stalled" + (Since is { } at ? $" since {at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "")
+        + (Nudges > 0 ? $", nudged automatically ({Nudges} time{(Nudges == 1 ? "" : "s")} in the last {DeliverableStallRules.NudgeWindow.TotalHours:0}h)" : "")
+        + (Raised ? ", raised to the person (Needs you)" : "");
+}
+
+/// <summary>A deliverable shown as stalled, with its team (the gate-free read the screens and the Concierge use).</summary>
+public sealed record StallShown(long TeamId, string Team, DeliverableStall State);
 
 /// <summary>A deliverable raised to the person as stalled: one Needs you entry ("Team X: deliverable N stalled").</summary>
 public sealed record StallRaise(long TeamId, string Team, long Deliverable, DateTimeOffset At, string Title);
@@ -209,6 +225,14 @@ internal static class DeliverableStallRules
         var raise = StandingRaise(thread, manager);
         return new DeliverableStall(deliverable, clock?.Since, nudges.Count, thread.LastOrDefault(IsNudge)?.OccurredAt, raise is not null, raise?.OccurredAt);
     }
+
+    /// <summary>
+    /// Whether the screens show it as stalled: its raise stands, or its Manager was nudged in the last two hours and nothing
+    /// has moved since that nudge (a run that only reports back moves nothing). Within the grace period, before any nudge, it
+    /// is not shown; nor once the nudge (or the person) got something going.
+    /// </summary>
+    public static bool Shown(DeliverableStall state, IReadOnlyList<Message> thread, string? manager) =>
+        state.Raised || (state.Nudges > 0 && thread.LastOrDefault(IsNudge) is { } nudge && !MovedSince(thread, nudge.Seq, manager));
 
     private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 }

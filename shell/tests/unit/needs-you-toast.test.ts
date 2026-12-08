@@ -19,6 +19,12 @@ describe('the needs-you notification', () => {
       .toBe('1 thing waiting for you. Newest: a team sync conflict from web: team/web could not be brought up to main');
   });
 
+  it('names a stalled deliverable as one, not as "a request"', () => {
+    const toast = needsYouToast(1, { kind: 'stalled', title: 'Team web: deliverable 42 stalled', team: 'web', at: '2026-12-08T10:00:00Z' });
+    expect(toast).toBe('1 thing waiting for you. Newest: a stalled deliverable from web: Team web: deliverable 42 stalled');
+    expect(toast).not.toContain('a request');
+  });
+
   it('leaves the team out when there is none, and cuts a long title', () => {
     expect(needsYouToast(2, { kind: 'question', title: 'Which?', team: null })).toBe('2 things waiting for you. Newest: a question: Which?');
     const long = 'x'.repeat(200);

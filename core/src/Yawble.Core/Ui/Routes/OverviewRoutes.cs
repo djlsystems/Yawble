@@ -143,6 +143,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             // they could not be read.
             ["hostTasks"] = HostTasksRunning(),
         };
+        // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
+        var shown = bus.StallsNow();
+        foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
+            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId)) row["stall"] = StallJson.OfTeam(shown, teamId);
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;
