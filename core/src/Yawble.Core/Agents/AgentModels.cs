@@ -316,7 +316,7 @@ public static class UpdateCommands
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex@latest"],
         AgentCli.Copilot => [executable, "update"],
         AgentCli.Antigravity => [executable, "update"],
-        AgentCli.YawbleAgent => [executable, "update"],
+        // Yawble Agent is updated by the core from Yawble Cloud's release list (YawbleAgentInstaller, agents.update).
         _ => null,
     };
 }
@@ -324,7 +324,7 @@ public static class UpdateCommands
 /// <summary>
 /// The install command each CLI's maker documents for Windows, run in a visible terminal when the person asks (Settings >
 /// Agents, Install): the person sees it, answers anything it asks, and signs in afterwards. Null when the maker offers no
-/// command (Antigravity installs from its site). The app finds an installed CLI without PATH (each detector also looks
+/// command (Antigravity installs from its site) and for Yawble Agent, which the core installs itself (YawbleAgentInstaller). The app finds an installed CLI without PATH (each detector also looks
 /// in its maker's install folder); PATH matters to the person, who runs the CLI once to sign in. Claude Code's installer
 /// leaves %USERPROFILE%\.local\bin off PATH, so its command adds it to the person's PATH when missing. The PowerShell
 /// window stays open, with PATH as it is now, for that sign-in.
@@ -344,7 +344,7 @@ public static class InstallCommands
         AgentCli.Grok => PowerShell("irm https://x.ai/cli/install.ps1 | iex; Write-Host 'Next: run grok login here to sign in.'"),
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex"],
         AgentCli.Copilot => ["winget", "install", "--id", "GitHub.Copilot", "--exact", "--source", "winget"],
-        AgentCli.YawbleAgent => PowerShell("irm https://cloud.yawble.ai/agent/install.ps1 | iex; Write-Host 'Next: run yawble-agent here once to set it up.'"),
+        // Yawble Agent is installed by the core from Yawble Cloud's release list (YawbleAgentInstaller), with no terminal.
         _ => null,
     };
 
