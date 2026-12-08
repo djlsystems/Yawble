@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import { when } from '../api';
+import { errorCode, when } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { linkTips } from '../settingsTips';
 import {
-  DEVICES_CHANGED, SIGNING_LABEL, SIGNING_MODES, SIGNING_TEXT, deviceErrorText, devicesOf, review,
+  DEVICES_CHANGED, SIGNING_LABEL, SIGNING_MODES, SIGNING_TEXT, USER_MAX, capped, deviceErrorText, devicesOf, methodText,
+  review, visible, yuriErrorText, yuriStillWaiting,
   type LinkDevices, type SigningMode,
 } from '../linkDevices';
 
 // Settings › Cloud Link, signed calls (docs/cloud-link.md, "Signed calls"): the signing mode as three choices, then the
-// browsers enrolled on this computer per person, with that person's access and a Remove per device, and the requests
-// that wait (each opens the approval dialog). Everything follows the link.devicesChanged push. The window only: every
-// link.* call is refused from the site.
+// browsers enrolled on this computer per person, with that person's access and a Remove per device, the requests
+// that wait (each opens the approval dialog), and Yuri's calls from a browser not approved yet, each answered here as in
+// its prompt (YuriRequestDialog.vue). Everything follows the link.devicesChanged push. The window only: every link.*
+// call is refused from the site.
 const props = defineProps<{ api: YawbleApi }>();
 
 const state = ref<LinkDevices | null>(null);
+/** The clock the Yuri list is read against, moved on by every answer and push. */
+const now = ref(Date.now());
 const error = ref<string | null>(null);
 /** What is being changed (a mode, `access:<user>`, `remove:<kid>`): its control shows it. */
 const doing = ref<string | null>(null);
@@ -44,8 +48,22 @@ function remove(kid: string) {
   return change(`remove:${kid}`, 'device', () => props.api.call('link.removeDevice', { kid }));
 }
 
+/** The Yuri requests still waiting by the clock (each its own expiresAt; the push drops them as the core does). */
+const yuriWaiting = computed(() => (state.value?.yuriRequests ?? []).filter((r) => yuriStillWaiting(r, now.value)));
+async function answerYuri(id: string, approve: boolean) {
+  if (doing.value) return;
+  error.value = null;
+  doing.value = `${approve ? 'yuri-yes' : 'yuri-no'}:${id}`;
+  try { state.value = devicesOf(await props.api.call('link.answerYuriRequest', { id, approve })); }
+  catch (e) {
+    error.value = yuriErrorText(e);
+    // A request found gone: the list as the core has it now.
+    if (errorCode(e) === 'not_found') { try { state.value = devicesOf(await props.api.call('link.devices')); } catch { /* the push brings it */ } }
+  } finally { doing.value = null; now.value = Date.now(); }
+}
+
 onMounted(async () => {
-  off = props.api.onEvent?.((e) => { if (e.event === DEVICES_CHANGED) state.value = devicesOf(e.data); }) ?? null;
+  off = props.api.onEvent?.((e) => { if (e.event === DEVICES_CHANGED) { state.value = devicesOf(e.data); now.value = Date.now(); } }) ?? null;
   try { state.value = devicesOf(await props.api.call('link.devices')); }
   catch (e) { error.value = deviceErrorText(e, 'device'); }
 });
@@ -73,6 +91,21 @@ onBeforeUnmount(() => off?.());
           <span class="grow"><b>{{ p.user }}</b> asks to enrol <b>{{ p.name }}</b> <code>{{ p.fingerprint }}</code></span>
           <button data-test="link-pending-review" @click="review(p.kid)">Review</button>
         </p>
+      </div>
+
+      <div v-if="yuriWaiting.length" class="pending" data-test="link-yuri">
+        <div v-for="r in yuriWaiting" :key="r.id" class="row yuri-row" data-test="link-yuri-row" :data-id="r.id">
+          <span class="grow">
+            <span><b>{{ capped(visible(r.user), USER_MAX) }}</b> wants to run <code data-test="link-yuri-method">{{ methodText(r.method) }}</code> on this computer through Yuri</span>
+            <span class="muted small">From a browser with key <code>{{ r.fingerprint }}</code> · asked {{ when(r.requestedAt) }}</span>
+          </span>
+          <button :disabled="!!doing" data-test="link-yuri-decline" @click="answerYuri(r.id, false)">
+            <BusyLabel :busy="doing === `yuri-no:${r.id}`" text="Refusing…">Not now</BusyLabel>
+          </button>
+          <button class="primary" :disabled="!!doing" data-test="link-yuri-approve" @click="answerYuri(r.id, true)">
+            <BusyLabel :busy="doing === `yuri-yes:${r.id}`" text="Approving…">Approve this browser and run</BusyLabel>
+          </button>
+        </div>
       </div>
 
       <p v-if="!state.people.length" class="muted small" data-test="link-devices-none">No browser is enrolled on this computer yet.</p>
@@ -114,6 +147,8 @@ onBeforeUnmount(() => off?.());
 .grow { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .pending { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--side); }
 .pending p { margin: 4px 0; }
+.yuri-row { margin: 4px 0; }
+.yuri-row .grow { display: flex; flex-direction: column; gap: 2px; }
 .person { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
 .access { display: flex; gap: 6px; align-items: center; }
 .list { list-style: none; margin: 6px 0 0; padding: 0; }
