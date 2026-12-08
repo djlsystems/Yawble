@@ -19,6 +19,7 @@ import OverallTime from '../timeline/OverallTime.vue';
 import { formatShort, hasTime, openTimeline } from '../timeline/time';
 import ItemLink from './ItemLink.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
+import StallLine from '../components/StallLine.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
 import { statusLook, statusTip, timeBar } from './page';
 
@@ -130,6 +131,7 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
       <button v-else class="tool" title="Close (Esc)" aria-label="Close" data-test="deliverable-pane-close" @click="emit('close')"><Icon name="close" :size="16" /></button>
     </div>
     <h3 class="title" data-test="deliverable-pane-title">{{ w.title }}</h3>
+    <StallLine class="pane-stall" :stall="w.stall" />
     <div class="meta">
       <ItemLink v-if="w.item" :item="w.item" :backlog="backlog" />
       <span>{{ w.team }}</span>
@@ -211,6 +213,7 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
 .phead { display: flex; align-items: center; gap: 8px; }
 .word { font-weight: 600; font-size: 13px; }
 .title { margin: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.pane-stall { display: block; white-space: normal; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 12.5px; color: var(--ink-soft); }
 .grow { flex: 1; }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }

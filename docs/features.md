@@ -153,6 +153,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
+  (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
+  automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and
+  team_deliverables say "stalled" with the time in UTC. Within the grace period, before a nudge, nothing says stalled.
 - **Deliverable expiry.** An open deliverable with no activity for the team's **deliverableExpiryDays** (Team settings, 1 to 365,
   default 3; settable from the cloud like the other team settings) is closed by the app as **expired**, distinct from
   closed by a person and from completed. Activity is any message in it (an instruction, a run's report, a hand-back, a
