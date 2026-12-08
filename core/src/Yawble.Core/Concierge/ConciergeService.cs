@@ -210,6 +210,18 @@ public sealed class ConciergeService
         catch (BusRefusal e) { throw new RpcException(e.Code, e.Message); }
     }
 
+    /// <summary>
+    /// Why Yawble Agent cannot run now (this computer not linked to Yawble Cloud, or not signed in there): one sentence, or null.
+    /// Set by the app; a turn or Generate on Yawble Agent (or a custom agent on it) is refused "unavailable" with it.
+    /// </summary>
+    public Func<string?>? YawbleAgentNotReady { get; set; }
+
+    private void RefuseYawbleAgentNotReady(string agent)
+    {
+        if (YawbleAgentNotReady is not { } notReady || AgentResolver.Canonical(agent) is not { } name) return;
+        if (AgentResolver.Resolve(name).Cli == Policy.AgentCli.YawbleAgent && notReady() is { } sentence) throw new RpcException("unavailable", sentence);
+    }
+
     /// <summary>The agent a new conversation (and Generate) uses: the saved default when it still resolves, else the first available.</summary>
     public async Task<string> DefaultAgentAsync(CancellationToken ct)
     {
@@ -244,6 +256,7 @@ public sealed class ConciergeService
     {
         var country = Teams.MemberNameList.Country(countryCode) ?? throw new RpcException("bad_country", $"'{countryCode}' is not a country of the list");
         var cli = await DefaultAgentAsync(ct);
+        RefuseYawbleAgentNotReady(cli);
         var agent = AgentResolver.Resolve(cli);
         var name = "names-" + Guid.NewGuid().ToString("N")[..12];
         var output = new ConciergeOutput(agent.Cli);
@@ -347,11 +360,15 @@ public sealed class ConciergeService
             cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
         }
         var id = p.OptFilled("id");
+        var existing = id is null ? null : _store.Get(id) ?? throw new RpcException("no_such_conversation", "that conversation is gone");
+        // Refused before anything is kept: a turn on Yawble Agent while it cannot run.
+        if (id is null) cli ??= await DefaultAgentAsync(ct);
+        RefuseYawbleAgentNotReady(cli ?? existing!.Cli);
         ConversationRow conversation;
         if (id is null)
         {
             id = Guid.NewGuid().ToString("N");
-            conversation = _store.Create(id, ConciergePrompt.Title(text), cli ?? await DefaultAgentAsync(ct), p.Object?.ContainsKey("teamId") == true ? TeamId(p) : null);
+            conversation = _store.Create(id, ConciergePrompt.Title(text), cli!, p.Object?.ContainsKey("teamId") == true ? TeamId(p) : null);
             // Its first agent, as a new member's is (from nothing).
             _bus.AgentChanges?.RecordSubjectChange(Agents.Profiles.AgentChangeLog.KindConciergeAgent, Agents.Profiles.AgentChangeLog.ConciergeSubject(id),
                 new Agents.Profiles.AgentSetting("", ""), new Agents.Profiles.AgentSetting(conversation.Cli, ""), Agents.Profiles.AgentChangeLog.HowSettings);

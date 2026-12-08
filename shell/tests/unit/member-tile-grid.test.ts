@@ -229,6 +229,17 @@ describe('team page: the New member tile', () => {
     expect(w.get('[data-test=add-agent]').attributes('disabled')).toBeUndefined();
   });
 
+  it("a Yawble Agent hire refused because Yawble Cloud is not signed in shows the core's sentence as it is, in the dialog", async () => {
+    const sentence = 'Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.';
+    const { api } = fakeApi({ refuse: `Error invoking remote method 'core:call': CoreRpcError[unavailable]: ${sentence}` });
+    const w = await page(api);
+    await w.get('[data-test=member-card-new]').trigger('click');
+    await w.get('[data-test=add-agent-name]').setValue('Developer Priya');
+    await w.get('[data-test=add-agent-form]').trigger('submit');
+    await flushPromises();
+    expect(w.get('[role=dialog] [data-test=add-agent-error]').text()).toBe(sentence);
+  });
+
   it('Cancel, Escape and the close button close the dialog without adding and drop what was typed', async () => {
     const { api, adds } = fakeApi();
     const w = await page(api);

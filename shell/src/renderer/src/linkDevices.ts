@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { LinkDevices, LinkPendingDevice, SigningMode } from '../../shared/methods';
+import type { LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode } from '../../shared/methods';
 import { errorCode, errorText } from './api';
 
 // Signed Cloud Link calls, the window's side (docs/cloud-link.md, "Signed calls"): Settings › Cloud Link shows the
@@ -26,8 +26,69 @@ export function devicesOf(d: unknown): LinkDevices {
     signing: SIGNING_MODES.includes(o.signing as SigningMode) ? o.signing as SigningMode : 'warn',
     people: Array.isArray(o.people) ? o.people.map((p) => ({ ...p, devices: Array.isArray(p.devices) ? p.devices : [] })) : [],
     pending: Array.isArray(o.pending) ? o.pending : [],
+    yuriRequests: Array.isArray(o.yuriRequests) ? o.yuriRequests : [],
   };
 }
+
+/** Whether a Yuri request is still waiting by the clock (its expiresAt; one without a readable time is left to the core). */
+export function yuriStillWaiting(r: LinkYuriRequest, now = Date.now()): boolean {
+  const t = Date.parse(r.expiresAt);
+  return Number.isNaN(t) || now < t;
+}
+
+/** The longest params text the prompt shows; the rest is counted, not shown. */
+export const PARAMS_MAX = 4000;
+/** The longest method name shown. */
+export const METHOD_MAX = 120;
+/** The longest person's name shown. */
+export const USER_MAX = 120;
+
+// Characters that hide or reorder text: C0/C1 controls (tab and newline kept), the bidi marks, embeddings, overrides
+// and isolates, zero-width characters, the line and paragraph separators and the BOM.
+const HIDDEN_RANGES: [number, number][] = [
+  [0x00, 0x08], [0x0b, 0x1f], [0x7f, 0x9f], [0x61c, 0x61c], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff],
+];
+const hidden = (code: number) => HIDDEN_RANGES.some(([lo, hi]) => code >= lo && code <= hi);
+
+/** Text from the cloud with every hiding character shown as its \uXXXX code, so what is read is what is there. */
+export function visible(s: string): string {
+  let out = '';
+  for (const c of s) {
+    const code = c.codePointAt(0) ?? 0;
+    out += hidden(code) ? `\\u${code.toString(16).toUpperCase().padStart(4, '0')}` : c;
+  }
+  return out;
+}
+
+/** Cut to max characters, saying how many were left out. */
+export function capped(s: string, max: number): string {
+  return s.length <= max ? s : `${s.slice(0, max)}… (${s.length - max} more characters)`;
+}
+
+/** A Yuri request's params as the prompt shows them: pretty JSON when they parse, else the text as sent; visible and capped. */
+export function paramsText(params: unknown): string {
+  const raw = typeof params === 'string' ? params : JSON.stringify(params ?? null) ?? '';
+  let text = raw;
+  try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch { /* not JSON: shown as sent */ }
+  return capped(visible(text), PARAMS_MAX);
+}
+
+/** A Yuri request's method as shown: visible and capped. */
+export function methodText(method: unknown): string {
+  return capped(visible(String(method ?? '')), METHOD_MAX);
+}
+
+/** A refused answer to a Yuri request, in the person's words. */
+export function yuriErrorText(e: unknown): string {
+  const code = errorCode(e);
+  if (code === 'not_found') return 'This request is no longer waiting: it expired or was answered. Nothing was run.';
+  if (code === 'bad_params') return 'The app refused this: ' + errorText(e);
+  return errorText(e);
+}
+
+/** The Yuri requests whose prompt the person closed without answering (by id): Settings › Cloud Link still lists them. */
+export const closedYuriIds = ref<Set<string>>(new Set());
+export function closeYuri(id: string) { closedYuriIds.value = new Set([...closedYuriIds.value, id]); }
 
 /** The access a request may be given: never more than the cloud said. */
 export function accessChoices(p: LinkPendingDevice): ('full' | 'read')[] {
@@ -68,4 +129,4 @@ export function review(kid: string) {
   reviewKid.value = kid;
 }
 
-export type { LinkDevices, LinkPendingDevice, SigningMode };
+export type { LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode };
