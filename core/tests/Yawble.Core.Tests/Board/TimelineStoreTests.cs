@@ -314,9 +314,11 @@ public class TimelineStoreTests
         foreach (var c in new[] { dev, verify }) store.AddTrail(c.Id, "Manager", "planned", c.Title, TimelineCalculator.Iso(At("10:00")));
         p.Apply(Tell("DeveloperAda", "fix it", 70, At("10:01"), extra: new { card = dev.Id }));
         p.Apply(M(MessageTypes.Progress, new { status = "fixing" }, "web/DeveloperAda", 70, At("10:05")));
+        // The tester is told the first card too (to verify it), then the verify card.
+        p.Apply(Tell("TesterKofi", "verify the fix", 70, At("10:08"), extra: new { card = dev.Id }));
         p.Apply(Tell("TesterKofi", "verify it", 70, At("10:10"), extra: new { card = verify.Id }));
         p.Apply(M(MessageTypes.Progress, new { status = "testing" }, "web/TesterKofi", 70, At("10:15")));
-        // A mis-addressed FAIL on the verify card's run: the developer's card gets the verdict, the verify card is held out of Done.
+        // A FAIL naming only the other told card on the verify card's run: that card gets the verdict, the verify card is held out of Done.
         p.Apply(M(MessageTypes.Handback, new { delivered = $"FAIL: card {dev.Id} the list is empty" }, "web/TesterKofi", 70, At("10:30")));
         p.Apply(Tell("TesterKofi", "verify it again", 70, At("10:40"), extra: new { card = verify.Id }));
         p.Apply(M(MessageTypes.Handback, new { delivered = $"FAIL: card {dev.Id} still empty\nPASS: card {verify.Id} steps ran" }, "web/TesterKofi", 70, At("11:00")));
