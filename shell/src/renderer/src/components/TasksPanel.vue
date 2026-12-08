@@ -11,6 +11,7 @@ import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } fr
 import { requesterName } from '../requester';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
+import { coveredWords } from '../../../shared/hostTasks';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
@@ -185,7 +186,17 @@ const lastText = (t: HostTaskInfo) => {
 };
 /** An entry's runs that wait for another run, first to start first (from tasks.list's queuedRunIds; the run row, when listed, names what it waits for). */
 const queuedOf = (t: HostTaskInfo) => (t.queuedRunIds ?? []).map((id) => ({ id, run: runs.value.find((r) => r.id === id) ?? null }));
-const queuedText = (run: TaskRun | null) => `Allowed: waits for ${run ? waitedRun(run) : 'another run'} to finish`;
+const queuedText = (run: TaskRun | null) => (run?.coveredBy
+  ? `Allowed: ${coveredWords(run.coveredBy)}, so it gets that run's result`
+  : `Allowed: waits for ${run ? waitedRun(run) : 'another run'} to finish`);
+/** A run's state in words; one folded into another run while it waits says which run covers it, not that it is queued. */
+const runStateText = (r: TaskRun) => (r.coveredBy && r.state === 'queued' ? capital(coveredWords(r.coveredBy)) : runText(r));
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "Runs up to 3 at once" for an entry that allows more than one run at a time; '' for one at a time (or an older core). */
+const atOnceText = (t: HostTaskInfo) => {
+  const n = t.def.runsAtOnce ?? t.runsAtOnce ?? 1;
+  return Number.isInteger(n) && n > 1 ? `Runs up to ${n} at once.` : '';
+};
 /** An entry's parameters (the definition's, else beside it); none for a program without them. */
 const paramsOfTask = (t: HostTaskInfo) => paramsOf(t.def.params ?? t.params);
 /** "commit (a commit of the repository), jobs (a whole number from 1 to 8)". */
@@ -251,6 +262,7 @@ onMounted(load);
           <ul v-if="paramsOfTask(t).length && runsOf(t).length" class="small runs" data-test="task-param-runs">
             <li v-for="r in runsOf(t)" :key="r.id" :data-test="`task-param-run-${r.id}`">{{ runLine(r) }}</li>
           </ul>
+          <div v-if="atOnceText(t)" class="small" data-test="task-runs-at-once-text">{{ atOnceText(t) }}</div>
           <div v-if="t.def.checkAfter" class="small" data-test="task-check-after-text"><span class="muted">Check after:</span> {{ t.def.checkAfter }}</div>
           <div v-for="b in t.def.envFromConnections ?? []" :key="b.name" class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
           <div v-if="t.pendingAskId" class="small warn" data-test="task-waiting">A request to run it waits for your answer.</div>
@@ -288,7 +300,7 @@ onMounted(load);
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
         <td>#{{ r.id }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
-        <td :class="runTone(r)" data-test="run-state">{{ runText(r) }}</td>
+        <td :class="runTone(r)" data-test="run-state">{{ runStateText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
         <td class="muted">{{ askedByWords(r.requestedBy) }}</td>
         <td>

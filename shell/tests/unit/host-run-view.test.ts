@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import HostRunDialog from '../../src/renderer/src/components/HostRunDialog.vue';
 import { remoteAccess } from '../../src/renderer/src/remoteAccess';
+import { closeHostRun, openRunId } from '../../src/renderer/src/hostRuns';
 import { TASKS_RUN, TASKS_STOP, type HostRunView, type TaskStopAnswer } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -255,5 +256,129 @@ describe('Stop in the live view', () => {
     vi.advanceTimersByTime(2_000);
     await flushPromises();
     expect(c.reads()).toBe(2);
+  });
+});
+
+// A request folded into another run (the core's coveredBy): it says which run covers it and how (an ancestor commit, or
+// the same task and values) instead of waiting; "run N" opens run N; Run anyway asks tasks.runNow for the same task and
+// values with runAnyway: true. A run without coveredBy (null, or an older core) shows as before.
+describe('a host run covered by another run', () => {
+  const Older = '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const Newer = '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const covered = (relation: 'same' | 'ancestor', over: Partial<HostRunView> = {}) => view({
+    runId: 60, state: 'queued', text: 'queued', lines: [], values: { commit: Older },
+    coveredBy: { runId: 59, relation, commit: relation === 'ancestor' ? Older : null, coveringCommit: relation === 'ancestor' ? Newer : null }, ...over,
+  });
+  function coreWith(answer: HostRunView, runNow: (p: any) => unknown = () => ({ kind: 'started', text: 'Started run 63.', askId: null, runId: 63, precondition: null })) {
+    const calls: { method: string; params: any }[] = [];
+    const api: YawbleApi = {
+      getInfo: async () => { throw new Error('no'); },
+      getAvailableBackends: async () => [],
+      call: async (method: string, params?: Record<string, unknown>) => {
+        calls.push({ method, params });
+        if (method === TASKS_RUN) return answer as any;
+        if (method === 'tasks.runNow') return runNow(params) as any;
+        throw new Error(`unexpected ${method}`);
+      },
+      onEvent: () => () => {},
+      openTerminal: async () => {},
+      pickFolder: async () => null,
+    };
+    return { api, calls };
+  }
+  afterEach(() => closeHostRun());
+
+  it('an ancestor commit: "Covered by run 59" and "<short> is an ancestor of <short>", not waiting', async () => {
+    const c = coreWith(covered('ancestor'));
+    open(c.api, 60);
+    await flushPromises();
+    expect(q('[data-test="host-run-state"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Covered by run 59');
+    expect(q('[data-test="host-run-cover-relation"]')!.textContent).toBe('1111111 is an ancestor of 2222222');
+    expect(q('[data-test="host-run-elapsed"]')).toBeNull();
+    expect(q('[data-test="host-run-about"]')!.textContent).not.toContain('waits for run');
+    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of run 59. Should that run fail, it runs on its own for its own commit.');
+    expect(q('[data-test="host-run-log-empty"]')!.textContent).toBe('It runs nothing itself while run 59 covers it.');
+    expect(document.body.textContent).not.toMatch(/waiting|queued/);
+  });
+
+  it('the same task and values: "same task and values"', async () => {
+    const c = coreWith(covered('same'));
+    open(c.api, 60);
+    await flushPromises();
+    expect(q('[data-test="host-run-cover-relation"]')!.textContent).toBe('same task and values');
+    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of run 59.');
+  });
+
+  it('"run 59" opens run 59', async () => {
+    const c = coreWith(covered('ancestor'));
+    open(c.api, 60);
+    await flushPromises();
+    (q('[data-test="host-run-cover"]') as HTMLButtonElement).click();
+    expect(openRunId.value).toBe(59);
+  });
+
+  it('Run anyway sends tasks.runNow with the team, the task, its values and runAnyway: true, and shows the answer', async () => {
+    const c = coreWith(covered('ancestor'));
+    open(c.api, 60);
+    await flushPromises();
+    (q('[data-test="host-run-anyway"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(c.calls.find((x) => x.method === 'tasks.runNow')!.params).toEqual({ teamId: 3, name: 'test-ref', values: { commit: Older }, runAnyway: true });
+    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('Started run 63.');
+    expect(q('[data-test="host-run-anyway-error"]')).toBeNull();
+  });
+
+  it('a refused Run anyway shows the core\'s sentence as an error', async () => {
+    const c = coreWith(covered('same'), () => ({ kind: 'refused', text: 'Only the person or the Manager can run it anyway.', askId: null, runId: null, precondition: null }));
+    open(c.api, 60);
+    await flushPromises();
+    (q('[data-test="host-run-anyway"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(q('[data-test="host-run-anyway-error"]')!.textContent).toBe('Only the person or the Manager can run it anyway.');
+    expect(q('[data-test="host-run-notice"]')).toBeNull();
+  });
+
+  it('while a Run anyway is on its way, the close button does not close the view', async () => {
+    let release: (v: unknown) => void = () => {};
+    const c = coreWith(covered('same'), () => new Promise((r) => { release = r; }));
+    open(c.api, 60);
+    await flushPromises();
+    (q('[data-test="host-run-anyway"]') as HTMLButtonElement).click();
+    await flushPromises();
+    (q('[data-test="modal-close"]') as HTMLButtonElement).click();
+    expect(w!.emitted('close')).toBeUndefined();
+    release({ kind: 'queued', text: 'Queued as run 63 behind run 59.', askId: null, runId: 63, precondition: null });
+    await flushPromises();
+    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('Queued as run 63 behind run 59.');
+    (q('[data-test="modal-close"]') as HTMLButtonElement).click();
+    expect(w!.emitted('close')).toHaveLength(1);
+  });
+
+  it('a read-only remote view has no Run anyway', async () => {
+    remoteAccess.value = 'read';
+    const c = coreWith(covered('ancestor'));
+    open(c.api, 60);
+    await flushPromises();
+    expect(q('[data-test="host-run-cover"]')).not.toBeNull();
+    expect(q('[data-test="host-run-anyway"]')).toBeNull();
+  });
+
+  it('coveredBy null: a queued run shows as before, with no cover and no Run anyway', async () => {
+    const c = coreWith(view({ runId: 60, state: 'queued', text: 'queued', waitsFor: 59, lines: [], coveredBy: null }));
+    open(c.api, 60);
+    await flushPromises();
+    expect(q('[data-test="host-run-state"]')!.textContent).toBe('queued');
+    expect(q('[data-test="host-run-elapsed"]')!.textContent).toContain('waiting');
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('waits for run 59');
+    expect(q('[data-test="host-run-cover"]')).toBeNull();
+    expect(q('[data-test="host-run-anyway"]')).toBeNull();
+  });
+
+  it('a covered run that has ended shows its end as any ended run, with no Run anyway', async () => {
+    const c = coreWith(covered('ancestor', { state: 'done', text: 'exit 0', endedAt: '2026-12-05T10:06:00Z', exitCode: 0 }));
+    open(c.api, 60);
+    await flushPromises();
+    expect(q('[data-test="host-run-state"]')!.textContent).toBe('exit 0');
+    expect(q('[data-test="host-run-anyway"]')).toBeNull();
   });
 });

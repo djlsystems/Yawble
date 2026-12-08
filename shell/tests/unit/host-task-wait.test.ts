@@ -573,3 +573,65 @@ describe('host tasks in app.overview', () => {
     expect(whenTheyEnd([])).toBe('the host task ends');
   });
 });
+
+// A request folded into another run (the core's coveredBy {runId, relation, commit, coveringCommit}): read from the
+// overview, said as following run N (never as queued behind it), and waited for with that run.
+describe('a host run covered by another run', () => {
+  const Older = '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const Newer = '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const ancestor = { runId: 59, relation: 'ancestor' as const, commit: Older, coveringCommit: Newer };
+
+  it('hostTasksOf reads coveredBy, both relations; a covered entry is never running nor queued behind a run', () => {
+    const got = hostTasksOf({ hostTasks: [
+      { task: 't', runId: 60, state: 'queued', waitsFor: 59, coveredBy: ancestor },
+      { task: 't', runId: 61, state: 'running', coveredBy: { runId: 59, relation: 'same', commit: null, coveringCommit: null } },
+    ] })!;
+    expect(got[0].coveredBy).toEqual(ancestor);
+    expect(got[0].waitsFor).toBeNull();
+    expect(got[1].coveredBy).toEqual({ runId: 59, relation: 'same', commit: null, coveringCommit: null });
+    expect(got[1].state).toBe('queued');
+  });
+
+  it('coveredBy null, absent or not one: the entry reads exactly as before', () => {
+    const plain = { task: 't', runId: 60, state: 'queued', waitsFor: 59 };
+    const before = hostTasksOf({ hostTasks: [plain] })!;
+    expect(before[0]).not.toHaveProperty('coveredBy');
+    for (const coveredBy of [null, 'run 59', { runId: 0, relation: 'same' }, { runId: 59, relation: 'other' }, { runId: '59', relation: 'same' }]) {
+      expect(hostTasksOf({ hostTasks: [{ ...plain, coveredBy }] })).toEqual(before);
+    }
+  });
+
+  it('says which run covers it in the quit question, counted apart from the queue', () => {
+    const fold = task('t', { runId: 60, state: 'queued', coveredBy: ancestor });
+    expect(hostRunLine(fold, NOW)).toBe('Run 60, Deploy, t, covered by run 59, so it ends with that run: quitting cancels it');
+    expect(hostRunsCount([task('a', { runId: 59 }), fold])).toBe('1 host run is running and 1 is covered by another run');
+    expect(hostRunsCount([task('a', { runId: 59 }), task('b', { state: 'queued' }), fold])).toBe('1 host run is running, 1 is queued and 1 is covered by another run');
+    expect(hostRunsCount([fold])).toBe('1 host run is covered by another run');
+    expect(hostTasksRunning([task('a'), fold])).toBe('a (Deploy) and t (Deploy, covered by run 59) are running or queued on this computer');
+    const q = quitQuestion(0, 0, [task('a', { runId: 59 }), fold], { now: NOW })!;
+    expect(q.message).toBe('1 host run is running and 1 is covered by another run on this computer.');
+  });
+
+  it('the wait follows the covering run: it goes on while the covered request is listed, and ends once both are gone', async () => {
+    const fold = task('t', { runId: 60, state: 'queued', coveredBy: ancestor });
+    const { read } = reader([overview([task('a', { runId: 59 }), fold]), overview([fold]), overview([])]);
+    const c = fakeClock();
+    let quits = 0;
+    const wait = new HostTaskWait(read, { clock: c.clock });
+    wait.start('quit', () => { quits++; }, [task('a', { runId: 59 }), fold]);
+    await settle();
+    expect(quits).toBe(0);
+    await c.tick();
+    expect(quits).toBe(0);
+    expect(wait.state().tasks).toEqual(['t']);
+    await c.tick();
+    expect(quits).toBe(1);
+  });
+
+  it('Stop them and quit cancels a covered request before the running runs', async () => {
+    const asked: number[] = [];
+    const call = async (_m: string, p: Record<string, unknown>) => { asked.push(p.runId as number); return { stopped: true, text: 'ok' }; };
+    await stopHostRuns(call, [task('a', { runId: 59 }), task('t', { runId: 60, state: 'queued', coveredBy: ancestor })]);
+    expect(asked).toEqual([60, 59]);
+  });
+});
