@@ -50,7 +50,8 @@ public static class Lanes
 /// <item>The Manager's reports go only to its card of their deliverable, never to a card of another one; with none they
 ///   move no card. Its run that ends without a hand-back is its normal end ("run ended", never failed).</item>
 /// <item>The deliverable declared complete sends its cards to Done, except members' cards waiting on a person, and marks the backlog
-///   item dispatched as that deliverable "declared".</item>
+///   item dispatched as that deliverable "declared". A card it leaves out of Done (not one waiting on the person) is
+///   raised once in Needs you (<see cref="LeftOutCards"/>).</item>
 /// <item>Anything the team's Manager sends means it has seen the person's edits: the cards stop awaiting it.</item>
 /// </list>
 /// </summary>
@@ -404,7 +405,25 @@ public sealed class BoardProjector(BoardStore store)
                 AcceptedOverFail(other, accepted);
         var endedAt = m.Type == MessageTypes.DeliverableExpired && Text(p, "endedAt") is { } last ? last : _at!;
         store.EndCardsOf(m.CorrelationId, how, endedAt);
+        if (m.Type == MessageTypes.DeliverableCompleted) RaiseLeftOut(m.CorrelationId);
         if (m.Type == MessageTypes.DeliverableCompleted && store.ItemDispatchedAs(m.CorrelationId) is { State: "ready" } item) store.SaveItem(item with { State = "declared" });
+    }
+
+    /// <summary>How many cards were raised in Needs you as left out of Done since this projector was made.</summary>
+    public int LeftOutRaised { get; private set; }
+
+    /// <summary>
+    /// The deliverable was declared complete: each card of it still out of Done, other than one waiting on the person, is
+    /// raised once in Needs you (<see cref="LeftOutCards"/>).
+    /// </summary>
+    private void RaiseLeftOut(long deliverable)
+    {
+        foreach (var card in store.CardsOfDeliverable(deliverable).OrderBy(c => c.Id))
+        {
+            if (!LeftOutCards.Raisable(card) || LeftOutCards.AlreadyRaised(store.Trail(card.Id))) continue;
+            store.AddTrail(card.Id, BoardSource, LeftOutCards.TrailKind, LeftOutCards.TrailLine(deliverable, card), _at);
+            LeftOutRaised++;
+        }
     }
 
     /// <summary>
