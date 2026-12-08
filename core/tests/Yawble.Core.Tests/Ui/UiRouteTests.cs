@@ -259,6 +259,7 @@ public class UiRouteTests
     private const string PinnedDeviceMethods = """
         device.enroll: change, remote any viewer
         device.status: read, remote any viewer
+        link.answerYuriRequest: change, window only
         link.approveDevice: change, window only
         link.denyDevice: change, window only
         link.devices: read, window only
