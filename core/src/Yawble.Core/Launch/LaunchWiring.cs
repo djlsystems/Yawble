@@ -61,7 +61,7 @@ public sealed class LaunchWiring : IAsyncDisposable
 
     public GrokHome? GrokHome { get; private init; }
 
-    /// <summary>Yawble Agent's model source (its own endpoint and key in the credential store) the gateway and the launcher use; null when off.</summary>
+    /// <summary>Yawble Agent's model source (Yawble Cloud, its sign-in in the credential store) the gateway and the launcher use; null when off.</summary>
     public YawbleAgentModel? YawbleAgentModel { get; private init; }
 
     /// <summary>The default model per built-in agent (agent_defaults, 0033).</summary>
@@ -120,7 +120,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         // Claude's sign-in is held by the gateway: read from the person's own host sign-in at every request,
         // renewed by the person's own claude on the host when it is about to expire (macOS: from the login Keychain).
         var claudeHost = ClaudeHostSession.ForThisHost(env, () => Agents.HostCli.Path(clis, "claude"), log);
-        // Yawble Agent's model calls: the one upstream its model source names (the person's own endpoint and key).
+        // Yawble Agent's model calls: the one upstream its model source names (the linked site's Yawble Cloud model proxy).
         var yawbleAgent = new YawbleAgentModel(credentials);
         var gatewayHost = new GatewayHost(new GatewayCredentials(credentials, personsGrok, keeper, claudeHost: claudeHost,
             codexHost: new CodexHostSession(CodexHostSession.DefaultAuthFile(env), () => Agents.HostCli.Path(clis, "codex"), log),
