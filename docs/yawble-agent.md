@@ -21,6 +21,11 @@ The sign-in is kept in the app's credential store, never in a run's files, logs 
 app's gateway, which adds the sign-in to each request to the proxy; the agent never sees it. When Yawble Cloud signs the
 computer out, the sign-in is dropped and the sentence above is shown again.
 
+A run starts yawble-agent with `YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yawble.internal` (the gateway's model host,
+reached through the run's proxy) and the run's own token in `YAWBLE_AGENT_GATEWAY_TOKEN`, which it sends as its bearer.
+The variables older builds read (`YAWBLE_AGENT_BASE_URL`, `YAWBLE_AGENT_API_KEY`, `YAWBLE_AGENT_AUTH_MODE`) are never
+set, and a run that would carry one is refused.
+
 ## What is refused while not linked or not signed in
 
 Each of these is refused with the sentence above, error code `unavailable`, before anything is kept or started:
