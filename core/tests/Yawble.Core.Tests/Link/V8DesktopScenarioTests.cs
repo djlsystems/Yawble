@@ -39,6 +39,7 @@ public class V8DesktopScenarioTests
         public volatile bool Offline;
         public SiteSocket Current { get; private set; } = null!;
         public List<string> Transcript { get; } = [];
+        public FakeOrgKeys Signer { get; set; } = null!;
 
         public Task<WebSocket> Open(LinkSettings s, CancellationToken ct)
         {
@@ -115,9 +116,62 @@ public class V8DesktopScenarioTests
             var binaryField = typeof(YawbleAgentSteps).GetFields(BindingFlags.NonPublic | BindingFlags.Instance).Single(f => f.Name.Contains("binary", StringComparison.Ordinal));
             binaryField.SetValue(core.OrgAgentSteps, (Func<string?>)(() => exe));
             var undoExit = "0";
-            Assert.Null(core.OrgAgentSteps.Environment);
-            site.Say("OrgAgentSteps.Environment as composed: null (nothing adds YAWBLE_AGENT_POLICY to an org agent.run)");
-            core.OrgAgentSteps.Environment = env => { env["FAKE_RUN_EXIT"] = "0"; env["FAKE_UNDO_EXIT"] = undoExit; };
+            var runExit = "0";
+            var quiet = "";
+            var composed = core.OrgAgentSteps.Environment;
+            Assert.NotNull(composed);
+            site.Say("OrgAgentSteps.Environment as composed: set (" + composed!.Method.DeclaringType?.FullName + ")");
+            var policyPath = Path.Combine(dataDir, YawbleAgentSteps.PolicyFileName);
+            var inherited = Path.Combine(root, "inherited-policy.json");
+            // The core's own environment may carry a YAWBLE_AGENT_POLICY of its own; the composed hook runs after it.
+            core.OrgAgentSteps.Environment = env =>
+            {
+                env["YAWBLE_AGENT_POLICY"] = inherited;
+                env["FAKE_RUN_EXIT"] = runExit;
+                env["FAKE_UNDO_EXIT"] = undoExit;
+                env["FAKE_QUIET"] = quiet;
+                composed(env);
+            };
+            string Saw(string name) => File.ReadAllText(Path.Combine(agentDir, name)).Trim();
+            void ForgetSeen()
+            {
+                foreach (var f in new[] { "policy.txt", "policy-copy.json", "args.txt" }) File.Delete(Path.Combine(agentDir, f));
+            }
+            async Task<JsonObject> AgentRun(string label, string prompt, string expect = "done")
+            {
+                ForgetSeen();
+                var id = FakeOrgKeys.NewBundleId();
+                var by = site.Signer;
+                site.Push(by.Message(FakeOrgKeys.Bytes(RunDraft(by, id, "run_Pol9pol9Pol9", Step(1, "agent.run", new JsonObject { ["prompt"] = prompt }, "Agent task")))));
+                var r = await site.Next("action.result", 60);
+                Assert.Equal((id, expect), ((string)r["bundleId"]!, (string)r["status"]!));
+                Assert.Contains($"--action-id {id}.1 --journal -p", Saw("args.txt"), StringComparison.Ordinal);
+                var copy = Path.Combine(agentDir, "policy-copy.json");
+                site.Say($"{label}: org agent.run saw YAWBLE_AGENT_POLICY={Saw("policy.txt")}; file it named: "
+                    + (File.Exists(copy) ? File.ReadAllText(copy).Replace("\r", "").Replace("\n", " ") : "(none)")
+                    + $"; {YawbleAgentSteps.PolicyFileName} in the data folder: {(File.Exists(policyPath) ? "present" : "absent")}");
+                site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = id });
+                return r;
+            }
+            void NoPolicySeen()
+            {
+                Assert.Equal("[]", Saw("policy.txt"));
+                Assert.False(File.Exists(Path.Combine(agentDir, "policy-copy.json")));
+                Assert.False(File.Exists(policyPath));
+            }
+            JsonObject PolicySeen(int version)
+            {
+                Assert.Equal($"[{policyPath}]", Saw("policy.txt"));
+                var text = File.ReadAllText(Path.Combine(agentDir, "policy-copy.json"));
+                Assert.Equal(core.ComputerPolicy.AgentFile()!.Content, text);
+                Assert.DoesNotContain("desktop.", text, StringComparison.Ordinal);
+                var seen = JsonNode.Parse(text)!.AsObject();
+                Assert.True((bool)seen["managed"]!);
+                Assert.Equal(version, (int)seen["version"]!);
+                Assert.All(seen["settings"]!.AsObject(), kv => Assert.StartsWith("agent.", kv.Key, StringComparison.Ordinal));
+                return seen;
+            }
+            site.Signer = keys;
 
             // ---- 1. First pin.
             site.Offline = false;
@@ -153,6 +207,9 @@ public class V8DesktopScenarioTests
             site.Say($"2. agent.run launched with: {args}");
             Assert.Contains($"--action-id {r1}.2 --journal -p", args, StringComparison.Ordinal);
             Assert.Equal(Instance, File.ReadAllText(Path.Combine(agentDir, "instance.txt")).Trim());
+            // No computer policy yet: no variable (the inherited one removed) and no file.
+            site.Say($"2. no policy: YAWBLE_AGENT_POLICY={Saw("policy.txt")} (inherited {inherited} removed)");
+            NoPolicySeen();
             site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = r1 });
 
             // ---- 3. Offline then back: a result not acknowledged goes again after the next hello; a bundle the site
@@ -247,6 +304,10 @@ public class V8DesktopScenarioTests
             var file1 = core.ComputerPolicy.AgentFile()!;
             site.Say("6. v1 agent file: " + file1.Content.Replace("\r", "").Replace("\n", " "));
             Assert.DoesNotContain("desktop.", file1.Content, StringComparison.Ordinal);
+            site.Signer = remade;
+            await AgentRun("6. v1", "Rename the reports");
+            var seen1 = PolicySeen(1);
+            Assert.Equal(["agent.allowedModels", "agent.noYolo"], seen1["settings"]!.AsObject().Select(kv => kv.Key).Order(StringComparer.Ordinal));
             // The same version again is replayed, not applied.
             var p1again = FakeOrgKeys.NewBundleId();
             site.Push(remade.Message(FakeOrgKeys.Bytes(FakeOrgKeys.Draft("policy", p1again, Org, Instance, null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(72),
@@ -265,7 +326,11 @@ public class V8DesktopScenarioTests
             var file2 = core.ComputerPolicy.AgentFile()!;
             site.Say("6. v2 agent file: " + file2.Content.Replace("\r", "").Replace("\n", " "));
             Assert.DoesNotContain("model-a", file2.Content, StringComparison.Ordinal);
-            o = (await Window(core, "link.orgActions"))!;
+            await AgentRun("6. v2", "Rename the reports again");
+            var seen2 = PolicySeen(2);
+            Assert.Equal(["agent.allowedModels"], seen2["settings"]!.AsObject().Select(kv => kv.Key));
+            Assert.DoesNotContain("model-a", File.ReadAllText(policyPath), StringComparison.Ordinal);
+            o =(await Window(core, "link.orgActions"))!;
             site.Say("6. v2 setting " + o["setting"]!.ToJsonString() + " managedBy " + o["managedBy"]?.ToJsonString());
             Assert.False((bool)o["setting"]!["locked"]!);
             Assert.Equal("runAndTell", (string)o["setting"]!["value"]!);
@@ -294,6 +359,29 @@ public class V8DesktopScenarioTests
             Assert.NotEqual(NotBuilt, (string)rr["summary"]!);
             Assert.Equal($"undo --action {r7}.1", File.ReadAllText(Path.Combine(agentDir, "args.txt")).Trim());
             site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = rb });
+
+            // ---- 7b. Policy v3 is {}: it manages nothing, so the next org agent.run gets no variable and the file is gone.
+            var p3 = FakeOrgKeys.NewBundleId();
+            site.Push(remade.Message(FakeOrgKeys.Bytes(FakeOrgKeys.Draft("policy", p3, Org, Instance, null, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(72),
+                remade.Current.Kid, [], policy: new JsonObject { ["version"] = 3, ["settings"] = new JsonObject() }))));
+            var pr3 = await site.Next("action.result");
+            Assert.Equal(("done", 3), ((string)pr3["status"]!, (int)pr3["policyVersion"]!));
+            site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = p3 });
+            Assert.True(File.Exists(policyPath));
+            await AgentRun("7b. v3 {}", "Tidy once more");
+            NoPolicySeen();
+
+            // ---- 7c. An agent.run that fails and says nothing: the step's error carries no empty code or message.
+            runExit = "1";
+            quiet = "1";
+            var failedQuiet = await AgentRun("7c. quiet failure", "Fail quietly", expect: "failed");
+            site.Say("7c. action.result: " + failedQuiet.ToJsonString());
+            Assert.DoesNotContain("\"\"", failedQuiet.ToJsonString(), StringComparison.Ordinal);
+            var quietError = failedQuiet["steps"]![0]!["error"]!.AsObject();
+            Assert.Equal("agent_failed", (string)quietError["code"]!);
+            Assert.True(quietError["message"] is null || ((string)quietError["message"]!).Length > 0);
+            runExit = "0";
+            quiet = "";
 
             // ---- 8. Methods the cloud predicts undoable but the desktop does not journal yet, and agent.run's params, as the desktop answers them today.
             foreach (var (method, p) in new (string, JsonObject)[]
@@ -349,7 +437,9 @@ public class V8DesktopScenarioTests
             "echo %* > \"%~dp0args.txt\"",
             "echo %YAWBLE_INSTANCE_ID% > \"%~dp0instance.txt\"",
             "echo [%YAWBLE_AGENT_POLICY%] > \"%~dp0policy.txt\"",
+            "if defined YAWBLE_AGENT_POLICY copy /y \"%YAWBLE_AGENT_POLICY%\" \"%~dp0policy-copy.json\" > nul",
             "if \"%1\"==\"undo\" goto undo",
+            "if \"%FAKE_QUIET%\"==\"1\" exit /b %FAKE_RUN_EXIT%",
             "echo {\"type\":\"result\",\"result\":\"Edited 2 files\"}",
             "exit /b %FAKE_RUN_EXIT%",
             ":undo",
