@@ -142,24 +142,29 @@ public class MultiCardHandbackVerifyTests
         Assert.Equal("- FAIL: card 21 the list is empty", TesterVerdicts.FirstLine("- FAIL: card 21 the list is empty\nmore"));
 
         var cards = new HashSet<long> { 21, 22 };
-        Assert.Equal([new NamedVerdict(21, TesterVerdicts.Fail, "- FAIL: card 21 broken")], TesterVerdicts.OfHandback("- FAIL: card 21 broken", 22, cards));
-        // A bulleted FAIL naming a card outside the deliverable has no opening verdict either (Of skips the bullet): nothing.
-        Assert.Empty(TesterVerdicts.OfHandback("- FAIL: card 99 broken", 22, cards));
-        // The plain FAIL naming an outside card stays on the told card.
-        Assert.Equal([new NamedVerdict(22, TesterVerdicts.Fail, "FAIL: card 99 broken")], TesterVerdicts.OfHandback("FAIL: card 99 broken", 22, cards));
+        // Card 21 was told to the tester too: the bulleted FAIL is on it.
+        Assert.Equal([new NamedVerdict(21, TesterVerdicts.Fail, "- FAIL: card 21 broken")],
+            TesterVerdicts.OfHandback("- FAIL: card 21 broken", 22, new HashSet<long> { 21, 22 }, cards));
+        // Card 21 is the card under test, not told to the tester: the FAIL is the tester's own card's.
+        Assert.Equal([new NamedVerdict(22, TesterVerdicts.Fail, "- FAIL: card 21 broken")],
+            TesterVerdicts.OfHandback("- FAIL: card 21 broken", 22, new HashSet<long> { 22 }, cards));
+        // A FAIL naming a card outside the deliverable, bulleted or plain, stays on the told card.
+        Assert.Equal([new NamedVerdict(22, TesterVerdicts.Fail, "- FAIL: card 99 broken")],
+            TesterVerdicts.OfHandback("- FAIL: card 99 broken", 22, new HashSet<long> { 22 }, cards));
+        Assert.Equal([new NamedVerdict(22, TesterVerdicts.Fail, "FAIL: card 99 broken")],
+            TesterVerdicts.OfHandback("FAIL: card 99 broken", 22, new HashSet<long> { 22 }, cards));
     }
 
     // ---------------------------------------------------------------- one hand-back, two cards
 
     [Fact]
-    public void FailForOneCardAndPassForTheRunsCard_BoardDigestAndCompletionAgree_ALaterPassClearsIt()
+    public void ToldTwoCards_FailForOneAndPassForTheRunsCard_BoardDigestAndCompletionAgree_ALaterPassClearsIt()
     {
         using var d = Open(80);
-        var dev = Plan(d, "Fix the Save button");
-        var verify = Plan(d, "Verify the Save button");
-        d.Apply(Tell("DeveloperAda", "fix it", d.Id, At("10:00"), dev));
-        d.Apply(Handback("done: fixed", d.Id, At("10:20"), "DeveloperAda"));
-        d.Apply(Tell("TesterKofi", "verify it", d.Id, At("10:30"), verify));
+        var dev = Plan(d, "Verify the Save button");
+        var verify = Plan(d, "Verify the steps");
+        d.Apply(Tell("TesterKofi", "verify the Save button", d.Id, At("10:00"), dev));
+        d.Apply(Tell("TesterKofi", "verify the steps", d.Id, At("10:30"), verify));
         d.Apply(Handback($"Checked both.\n- FAIL: card {dev} Save does nothing\n1. PASS: card {verify} the steps ran", d.Id, At("11:00")));
         d.Apply(RunEnded(d.Id, At("11:01")));
 
@@ -177,9 +182,7 @@ public class MultiCardHandbackVerifyTests
             ],
             d.DigestVerdicts());
 
-        // Fixed and verified again on the same verify card: the PASS for the developer's card clears its FAIL.
-        d.Apply(Tell("DeveloperAda", "fix: Save does nothing", d.Id, At("11:10"), dev));
-        d.Apply(Handback("done: fixed again", d.Id, At("11:30"), "DeveloperAda"));
+        // Fixed and verified again on the same verify card: the PASS for the other told card clears its FAIL.
         d.Apply(Tell("TesterKofi", "verify again", d.Id, At("11:40"), verify));
         d.Apply(Handback($"PASS: card {dev} Save stores the row\nPASS: card {verify} the steps ran", d.Id, At("12:00")));
         d.Apply(RunEnded(d.Id, At("12:01")));
@@ -194,14 +197,14 @@ public class MultiCardHandbackVerifyTests
     }
 
     [Fact]
-    public void AllVerdictsToOtherCards_TheRunsCardGetsTheNote_IsHeldOutOfDone_AndItsRunEndDoesNotTestIt()
+    public void AllVerdictsToOtherToldCards_TheRunsCardGetsTheNote_IsHeldOutOfDone_AndItsRunEndDoesNotTestIt()
     {
         using var d = Open(81);
-        var dev = Plan(d, "Fix the list");
-        var other = Plan(d, "Fix the menu");
+        var dev = Plan(d, "Verify the list fix");
+        var other = Plan(d, "Verify the menu fix");
         var verify = Plan(d, "Verify the list");
-        d.Apply(Tell("DeveloperAda", "fix the list", d.Id, At("10:00"), dev));
-        d.Apply(Tell("DeveloperBo", "fix the menu", d.Id, At("10:01"), other));
+        d.Apply(Tell("TesterKofi", "verify the list fix", d.Id, At("10:00"), dev));
+        d.Apply(Tell("TesterKofi", "verify the menu fix", d.Id, At("10:01"), other));
         d.Apply(Tell("TesterKofi", "verify the list", d.Id, At("10:30"), verify));
         d.Apply(Handback($"FAIL: card {dev} the list is empty\n* PASS: card {other} the menu opens", d.Id, At("11:00")));
         d.Apply(RunEnded(d.Id, At("11:01")));
@@ -244,10 +247,10 @@ public class MultiCardHandbackVerifyTests
     {
         using var d = Open(83);
         var told = Plan(d, "Verify the fix");          // X: the card the run was told
-        var failing = Plan(d, "Fix the list");          // Y: the card the FAIL is about
-        var mentioned = Plan(d, "Verify the list");     // Z: named later on the same line
-        d.Apply(Tell("DeveloperAda", "fix the list", d.Id, At("10:00"), failing));
-        d.Apply(Tell("DeveloperBo", "verify the list", d.Id, At("10:01"), mentioned));
+        var failing = Plan(d, "Verify the list fix");   // Y: the card the FAIL is about, told to the tester earlier
+        var mentioned = Plan(d, "Verify the list");     // Z: named later on the same line, told to the tester too
+        d.Apply(Tell("TesterKofi", "verify the list fix", d.Id, At("10:00"), failing));
+        d.Apply(Tell("TesterKofi", "verify the list", d.Id, At("10:01"), mentioned));
         d.Apply(Tell("TesterKofi", "verify the fix", d.Id, At("10:30"), told));
         var zTrail = d.Trail(mentioned).Count;
         d.Apply(Handback($"FAIL: card {failing} the list is empty (item 1 / verify card {mentioned})", d.Id, At("11:00")));
@@ -361,11 +364,11 @@ public class MultiCardHandbackVerifyTests
     }
 
     /// <summary>
-    /// A hand-back whose only verdict line names a card outside the deliverable ("- FAIL: card 99999"): the completion check
-    /// records nothing, and the board notes that the run's card got no verdict, so it does not count as tested.
+    /// A hand-back whose only verdict line names a card outside the deliverable ("- FAIL: card 99999"): it is the tester's
+    /// verdict on its own card, on the board and in the completion check, and the run's card counts as tested.
     /// </summary>
     [Fact]
-    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_IsNoTestOfTheRunsCard_OnTheBoardOrInTheCompletionCheck()
+    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_IsTheRunsCardsVerdict_OnTheBoardAndInTheCompletionCheck()
     {
         using var d = Open(87);
         var dev = Plan(d, "Fix it");
@@ -376,28 +379,26 @@ public class MultiCardHandbackVerifyTests
         d.Apply(Handback("Checked.\n- FAIL: card 99999 the list is empty", d.Id, At("11:00")));
         d.Apply(RunEnded(d.Id, At("11:01")));
 
-        Assert.Empty(d.Recorded(d.Id));
-        Assert.Empty(d.CompletionFails());
-        Assert.Empty(d.DigestVerdicts());
-        var trail = d.Trail(verify);
-        var handed = trail.ToList().FindIndex(t => t.Kind == "handed back");
-        Assert.Equal($"{TesterRule.NoVerdictPrefix}TesterKofi's hand-back: its verdict names only card 99999, not a card of this deliverable.", trail[handed + 1].Text);
-        Assert.True(TesterRule.IsNoVerdictNote(trail[handed + 1]));
-        Assert.Equal("TesterKofi", d.Untested(verify));
-        Assert.NotEqual(Lanes.Done, d.Card(verify).Lane);
+        var recorded = Assert.Single(d.Recorded(d.Id));
+        Assert.Equal((verify, TesterVerdicts.Fail, "- FAIL: card 99999 the list is empty"), (recorded.Card, recorded.Verdict, recorded.Line));
+        Assert.Equal([verify], d.CompletionFails());
+        Assert.Equal([$"- card {verify}: FAIL, from TesterKofi's hand-back: «- FAIL: card 99999 the list is empty»"], d.DigestVerdicts());
+        Assert.DoesNotContain(d.Trail(verify), t => t.Kind == TesterRule.VerdictKind || TesterRule.IsNoVerdictNote(t));
+        Assert.Null(d.Untested(verify));
         Assert.Equal(devTrail, d.Trail(dev).Count);
 
-        // A later hand-back with a verdict for the run's card tests it, on both sides.
+        // A later PASS for the run's card clears it, on both sides.
         d.Apply(Tell("TesterKofi", "verify it again", d.Id, At("11:30"), verify));
         d.Apply(Handback("PASS\n\nthe list fills", d.Id, At("12:00")));
-        Assert.Equal((verify, TesterVerdicts.Pass), (d.Recorded(d.Id).Single().Card, d.Recorded(d.Id).Single().Verdict));
+        Assert.Equal((verify, TesterVerdicts.Pass), (d.Recorded(d.Id).Last().Card, d.Recorded(d.Id).Last().Verdict));
+        Assert.Empty(d.CompletionFails());
         Assert.Null(d.Untested(verify));
     }
 
     // ---------------------------------------------------------------- the engine: a later PASS lets the declaration through
 
     [Fact]
-    public async Task TheEngine_ANamedFailFromAnotherCardsHandBack_ThenALaterNamedPass_DeclaresWithoutACloseOverFail()
+    public async Task TheEngine_AFailNamingTheCardUnderTest_ThenALaterNamedPass_DeclaresWithoutACloseOverFail()
     {
         using var db = new TempDb();
         var runner = new ScriptedRunner();
@@ -453,8 +454,10 @@ public class MultiCardHandbackVerifyTests
         await Wait.UntilAsync(() => Volatile.Read(ref declared), "the declaration after the later PASS");
 
         var refused = Assert.Single(refusals);
-        Assert.Contains("card 72's latest test is a FAIL: TesterGary handed back \"- FAIL: card 72 the Save button does nothing\", from TesterGary's hand-back on card 71", refused);
-        Assert.DoesNotContain("card 71's latest test", refused);
+        // The FAIL names the developer's card 72, but it is the tester's verdict on its own card 71.
+        Assert.Contains("card 71's latest test is a FAIL: TesterGary handed back \"- FAIL: card 72 the Save button does nothing\"", refused);
+        Assert.DoesNotContain("hand-back on card", refused);
+        Assert.DoesNotContain("card 72's latest test", refused);
         Assert.Empty(await engine.OpenDecisionsAsync("Alpha", Ct));
         using var store = db.OpenStore();
         var completed = store.Deliverable(root).Single(m => m.Type == MessageTypes.DeliverableCompleted);
