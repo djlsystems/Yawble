@@ -476,10 +476,14 @@ public sealed class ActionDeliveryClient : IDisposable
                 ["issued"] = ActionKeyTrust.Stamp(e.Issued),
                 ["expires"] = ActionKeyTrust.Stamp(e.Expires),
                 ["payload"] = e.Payload?.DeepClone(),
+                // The steps the organization could undo, as the cloud predicts it (the prompt's "Can be undone").
+                ["undoable"] = new JsonArray((e.Payload?["steps"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Where(s => e.Kind == OrgActionKind.Run && OrgUndoMethods.Predict(s))
+                    .Select(s => (JsonNode?)OrgStepRules.Int(s["n"])).Where(n => n is not null).ToArray()),
             }).ToArray());
             json["activity"] = new JsonArray(_store.Data.Activity.Select(a => (JsonNode)new JsonObject
             {
-                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim,
+                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim, ["detail"] = a.Detail,
             }).ToArray());
         }
         return json;

@@ -104,6 +104,8 @@ public sealed class OrgActionActivity
     public DateTimeOffset At { get; set; }
     public string Text { get; set; } = "";
     public bool Dim { get; set; }
+    /// <summary>A step's output, kept on this computer and shown under the line; null for most lines.</summary>
+    public string? Detail { get; set; }
 }
 
 /// <summary>Everything in org-actions.json.</summary>
@@ -193,9 +195,9 @@ public sealed class OrgActionsStore
     }
 
     /// <summary>Adds an Activity line (call under <see cref="Gate"/>); the oldest go past <see cref="MaxActivity"/>.</summary>
-    internal void Note(string text, bool dim = false)
+    internal void Note(string text, bool dim = false, string? detail = null)
     {
-        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim });
+        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim, Detail = detail });
         if (_data.Activity.Count > MaxActivity) _data.Activity.RemoveRange(0, _data.Activity.Count - MaxActivity);
     }
 
@@ -208,7 +210,11 @@ public sealed class OrgActionsStore
             _data = new OrgActionsFile { Activity = activity };
             Save();
         }
+        Forgotten?.Invoke();
     }
+
+    /// <summary>After a detach (<see cref="Forget"/>): what is kept beside this store goes too (the undo journal).</summary>
+    public event Action? Forgotten;
 
     // ---------- the setting ----------
 

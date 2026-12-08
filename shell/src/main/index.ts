@@ -16,6 +16,7 @@ import { hostTasksLogText, hostTasksOf, whenWaitEnds, type HostTask } from '../s
 import type { Overview } from '../shared/coreTypes';
 import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, stopHostRuns, stopLogLine, type QuitQuestion, type WaitKind } from './hostTaskWait';
 import { windowMayCall } from '../shared/methods';
+import { ORG_TOAST_TITLE, OrgActionToasts } from '../shared/orgActionToasts';
 import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
@@ -54,6 +55,7 @@ let hostTasks: HostTask[] | null = [];
 /** A restart to update or a quit that waits for the host tasks to end: here, so closing the window does not drop it. */
 const hostTaskWait = new HostTaskWait(() => (client ? client.call<Overview>('app.overview') : Promise.reject(new Error('the core is not running'))));
 let needsYou: number | null = null; // the last count seen (null: not yet), for the "needs you" notification
+const orgToasts = new OrgActionToasts(); // what the organization's actions did, told when the window is not in front
 let onCoreStarting: (() => void) | null = null; // the core holds the data folder (its YAWBLE-STARTING line)
 let lifetimeDialogShown = false; // "already running" or "was removed": shown once, then the app quits
 
@@ -185,6 +187,14 @@ function startAndAttach(): Promise<CoreClient> {
     c.onEvent((event) => {
       const removed = removedDialog(event); // the core's removal watch: uninstalled, or its data removed
       if (removed) void showAndQuit(removed);
+      if (event.event === 'link.orgActionsChanged') {
+        const told = orgToasts.next(event.data);
+        if (told && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) {
+          const n = new Notification({ title: ORG_TOAST_TITLE, body: told });
+          n.on('click', showMain);
+          n.show();
+        }
+      }
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
       }
