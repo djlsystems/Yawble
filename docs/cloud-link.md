@@ -256,9 +256,11 @@ remote view uses, with that key beside it:
 
 - **Signed, with a key already approved** for the call's `user`: checked and run exactly as a viewer's call, with the
   lower of the person's recorded access and the site's.
-- **Signed, with a key not approved yet, and `deviceKey`:** `deviceKey.kid` and `sig.kid` must both be the SHA-256 of
-  `deviceKey.publicKey` (a P-256 key), otherwise `bad device key`. Then the shape, `ts`, the signature (against
-  `deviceKey.publicKey`) and the nonce are checked as for any call. Only a call that passes all of them is **held**, and
+- **Signed, with a key not approved yet, and `deviceKey`:** the shape of `sig` is checked first, as for any call (a
+  malformed `sig` is `malformed`, whatever `deviceKey` holds). Then, as `sig.kid` is not an approved key,
+  `deviceKey.kid` and `sig.kid` must both be the SHA-256 of `deviceKey.publicKey` (a P-256 key), otherwise
+  `bad device key`. Then `ts`, the signature (against `deviceKey.publicKey`) and the nonce are checked as for any call,
+  in that order. Only a call that passes all of them is **held**, and
   the window shows its request: "**Approve this browser and run**" or "**Not now**". A forged, stale or replayed call
   never makes a request. The fingerprint shown is computed from `publicKey`; `deviceKey.fingerprint` is not used. At most
   3 requests wait per user and 10 in all; over that the call is refused at once as `unknown key`.
