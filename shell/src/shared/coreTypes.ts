@@ -1,6 +1,7 @@
 // The shapes of the core's answers and params (Ui/Routes), the core method and push names the screens use, and small
 // helpers over those shapes.
 import type { YawbleApi } from './ipc';
+import type { CoveredBy } from './hostTasks';
 
 export interface SandboxInfo {
   sdkVersion: string;
@@ -756,6 +757,8 @@ export interface HostTaskDef {
   folder?: string | null;
   /** Its checked parameters, each used by one argument that is exactly "{name}". Omitted, null or empty: none. */
   params?: TaskParam[] | null;
+  /** How many of its runs may start together (1 or more); omitted by an older core: 1, one at a time. */
+  runsAtOnce?: number;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
@@ -779,6 +782,8 @@ export interface HostRunView {
   exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
   values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: number | null;
   logPath: string | null; lines: string[]; failures: string[];
+  /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
+  coveredBy?: CoveredBy | null;
 }
 /**
  * tasks.stop's answer: stopped is true when a running run was stopped (its process tree killed, recorded 'stopped') or a
@@ -801,6 +806,8 @@ export interface TaskRun {
   waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
   /** The value of each parameter it ran with ({name: value as passed}); absent or null for a program without parameters. */
   values?: Record<string, string> | null;
+  /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
+  coveredBy?: CoveredBy | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
@@ -816,6 +823,8 @@ export interface HostTaskInfo {
   envFromConnectionsShown?: string[];
   /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
   queuedRunIds?: number[];
+  /** How many of its runs may start together, when the core sends it beside the definition (else def.runsAtOnce; neither: 1). */
+  runsAtOnce?: number;
   /** Its parameters, when the core sends them beside the definition (else def.params). */
   params?: TaskParam[] | null;
 }
@@ -2025,6 +2034,8 @@ export interface TaskDefInput {
   pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
   envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
   description?: string | null; checkAfter?: string | null; folder?: string | null; params?: TaskParam[] | null;
+  /** How many of its runs may start together, 1 or more; left out: 1. */
+  runsAtOnce?: number;
 }
 
 /**

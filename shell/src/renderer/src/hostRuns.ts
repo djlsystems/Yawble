@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import type { AgentCard, TeamSummary } from '../../shared/coreTypes';
-import { elapsedWords, type HostTask } from '../../shared/hostTasks';
+import { coveredWords, elapsedWords, type HostTask } from '../../shared/hostTasks';
 import { requesterName } from './requester';
 
 // The host runs going now (programs a team runs on this computer, running or queued), as every screen shows them: the
@@ -58,13 +58,14 @@ export function hostCountChips(t: Partial<Pick<TeamSummary, 'hostRunning' | 'hos
 }
 
 /**
- * One run as a chip: "Run 59 · test-ref · 6m"; queued: "Run 60 · build · queued behind run 59". `withTeam` (a page of
- * every team): "Run 59 · Yawble Ops · test-ref · 6m".
+ * One run as a chip: "Run 59 · test-ref · 6m"; queued: "Run 60 · build · queued behind run 59"; folded into another run:
+ * "Run 61 · build · covered by run 59". `withTeam` (a page of every team): "Run 59 · Yawble Ops · test-ref · 6m".
  */
 export function hostRunChip(t: HostTask, now: number, withTeam = false): string {
   const head = t.runId > 0 ? `Run ${t.runId}` : 'A run';
   let where: string;
-  if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
+  if (t.coveredBy) where = `covered by run ${t.coveredBy.runId}`;
+  else if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
   else where = elapsedWords(t.startedAt, now) || 'running';
   return [head, withTeam ? t.team : null, t.task, where].filter((x): x is string => !!x).join(' · ');
 }
@@ -79,6 +80,7 @@ export function hostRunTitle(t: HostTask): string {
     `asked by ${who}`,
     t.deliverable ? `in deliverable ${t.deliverable}` : null,
   ].filter((x): x is string => !!x);
+  if (t.coveredBy) return `${parts.join(', ')}, ${coveredWords(t.coveredBy)}: it gets that run's result. Click to see it.`;
   return `${parts.join(', ')}. Click to see its log live.`;
 }
 
