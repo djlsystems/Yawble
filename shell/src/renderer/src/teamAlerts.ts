@@ -13,9 +13,10 @@ const KindWords: Record<string, string> = {
   folder: 'Folder access',
   action: 'Action to approve',
   sync: 'Team sync',
+  stalled: 'Stalled deliverable',
 };
 
-/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync"; anything else reads "Needs you". */
+/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
 
 /** Everything that waits for the person, newest first. */

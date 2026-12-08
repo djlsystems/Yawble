@@ -334,8 +334,10 @@ public sealed class ConciergeTools(
     {
         var list = await bus.DeliverablesAsync(team.Name, 20, ct);
         if (list.Count == 0) return $"{team.Name} has no deliverables yet.";
+        var stalls = bus.StallsNow();
         return string.Join(Environment.NewLine, list.Select(w =>
-            $"#{w.Id} [{(w.Undeclared ? "open, nobody working it" : w.State)}] {w.Title} (owner {w.Owner}; last {w.LastAt:yyyy-MM-dd HH:mm} UTC)" +
+            $"#{w.Id} [{(stalls.ContainsKey(w.Id) ? "stalled" : w.Undeclared ? "open, nobody working it" : w.State)}] {w.Title} (owner {w.Owner}; last {w.LastAt:yyyy-MM-dd HH:mm} UTC)" +
+            (stalls.TryGetValue(w.Id, out var stall) ? $" - {stall.State.Words()}" : "") +
             (w.Busy.Count > 0 ? $" - {string.Join("; ", w.Busy)}" : "") +
             (w.Ending is { } e ? $" - {w.State switch { "closed" => "closed", "expired" => "expired", _ => "delivered" }}: {e}" : "") +
             (w.State == "expired" && w.EndedAt is { } end ? $" (last activity {end:yyyy-MM-dd HH:mm} UTC; telling its team something reopens it)" : "") +
@@ -382,13 +384,27 @@ public sealed class ConciergeTools(
         var teams = await bus.TeamsAsync(ct);
         if (teams.Count == 0) return "There are no teams yet. Offer to create one (team_create).";
         var sb = new StringBuilder();
+        var stalls = bus.StallsNow();
         foreach (var t in teams)
         {
             var decisions = (await bus.OpenDecisionsAsync(t.Name, ct)).Count;
-            sb.AppendLine($"- {t.Name}: {t.MembersText}, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}");
+            sb.AppendLine($"- {t.Name}: {t.MembersText}, {t.Running} running, {t.Queued} queued, {decisions} open decision(s); repository {t.RepoPath ?? "(none)"}" + StalledText(stalls, t.Id));
         }
         return sb.ToString().TrimEnd();
     }
+
+    /// <summary>
+    /// "; stalled: #12 stalled since … UTC, nudged automatically (…)" for a team with deliverables the stall watcher nudged or
+    /// raised and still at a dead end, oldest first; "" for none.
+    /// </summary>
+    internal static string StalledText(IReadOnlyDictionary<long, StallShown> stalls, long teamId)
+    {
+        var mine = StalledOf(stalls, teamId);
+        return mine.Count == 0 ? "" : "; stalled: " + string.Join("; ", mine.Select(s => $"#{s.Deliverable} {s.Words()}"));
+    }
+
+    private static List<DeliverableStall> StalledOf(IReadOnlyDictionary<long, StallShown> stalls, long teamId) =>
+        [.. stalls.Values.Where(s => s.TeamId == teamId).Select(s => s.State).OrderBy(s => s.Since ?? DateTimeOffset.MaxValue).ThenBy(s => s.Deliverable)];
 
     private async Task<string> TeamStatusAsync(TeamSummary team, CancellationToken ct)
     {
@@ -414,6 +430,12 @@ public sealed class ConciergeTools(
                 sb.AppendLine($"Team is busy: {HostRunsCount(hostRuns)} (a restart or quit would stop them).");
             sb.AppendLine("Host runs (programs run on this computer for the team):");
             foreach (var l in BusEngine.HostRunLines(hostRuns, now)) sb.AppendLine("- " + l);
+        }
+        var stalled = StalledOf(bus.StallsNow(), team.Id);
+        if (stalled.Count > 0)
+        {
+            sb.AppendLine("Stalled deliverables (nothing running, queued or waiting on the person; the app nudges the Manager, then raises it in Needs you):");
+            foreach (var s in stalled) sb.AppendLine($"- deliverable {s.Deliverable}: {s.Words()}");
         }
         if (bus.Repos is { } repos && await repos.BehindLineAsync(team.Id, team.Name, ct) is { } behind) sb.AppendLine("Branch: " + behind + ".");
         var decisions = await bus.OpenDecisionsAsync(team.Name, ct);
