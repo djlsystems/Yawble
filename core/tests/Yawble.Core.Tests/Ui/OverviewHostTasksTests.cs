@@ -96,11 +96,13 @@ public class OverviewHostTasksTests
         Assert.Equal(run, listed["runId"]!.GetValue<long>());
         Assert.Equal("2026-12-05T09:00:00.0000000Z", listed["startedAt"]!.GetValue<string>());
         Assert.Null(listed["script"]);
-        Assert.Equal(["task", "team", "teamId", "runId", "startedAt", "script", "state", "values", "requestedBy", "member", "deliverable", "waitsFor"],
+        Assert.Equal(["task", "team", "teamId", "runId", "startedAt", "script", "state", "values", "requestedBy", "member", "deliverable", "waitsFor", "coveredBy", "coverNote"],
             listed.AsObject().Select(p => p.Key).ToArray());
         Assert.Equal("running", listed["state"]!.GetValue<string>());
         Assert.Equal("Beta/Manager", listed["requestedBy"]!.GetValue<string>());
         Assert.Equal("Manager", listed["member"]!.GetValue<string>());
+        Assert.Null(listed["coveredBy"]); // an ordinary run: nothing covers it
+        Assert.Null(listed["coverNote"]);
 
         rig.End(run);
         Assert.Equal(2, rig.RunsChanged);

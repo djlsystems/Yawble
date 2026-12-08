@@ -1220,7 +1220,32 @@ does not count as changed. One program runs at a time per entry and per checkout
 now**, or that is always allowed) while another uses the same checkout waits its turn, saying "Allowed: waits for run
 36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
 meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
-for it; if the app restarts first, a waiting run does not run and whoever asked is told. A program can take checked
+for it; if the app restarts first, a waiting run does not run and whoever asked is told.
+- **Runs at once.** An entry's **Runs at once** (1 to 8, 1 by default) lets that many of its runs start together on
+  its checkout; another entry still waits for the checkout. Changing only this keeps Always allow. A host run takes no
+  heavy-work lease or run memory, at any setting.
+- **The same run twice.** A request for the same entry, team and values as a run that is running or waiting (a commit
+  compared as its full sha, at the same checkout commit and pinned files) starts nothing: it **joins** that run, and
+  everyone who asked gets its result and is woken with it ("joined run 12 (same task and values)").
+- **An older commit.** A waiting request whose commit is an ancestor of the commit of a newer waiting or running run
+  of the same entry and team, every other value equal, is **covered** by it: checked when it is asked for and again
+  when its turn comes ("covered by run 12 (1a2b3c4d is an ancestor of 5e6f7a8b)"). When that run passes (exit 0), so
+  does the covered request; when it fails, is stopped, cancelled or never runs, the covered request goes back in the
+  queue and runs on its own for its own commit ("run 12 failed, so 1a2b3c4d runs on its own as run 10"). Nothing is
+  covered across teams or entries, by other values (only commit parameters fold), or by a commit it is not an
+  ancestor of.
+- **Run anyway.** **Run now** and `host_task_run` (the Concierge, a companion client) take `runAnyway: true`, and so
+  does a Manager's `task_run`: the run neither joins nor is covered. A member is refused ("only the person or your
+  team's Manager may run a program anyway").
+- `host_task_status`, the answers and the wake-ups say which run covered a request and, when it then ran on its own,
+  why. What the window reads (`tasks.runs`, `tasks.list`'s `lastRun`, `tasks.run`): a run's `coveredBy`
+  `{runId: number, relation: 'same' | 'ancestor', commit: string | null, coveringCommit: string | null} | null`
+  (null for a run nothing covers; kept on the record once it is over) and `coverNote` (string | null, the "runs on its
+  own" sentence); an entry's `runsAtOnce: number` (in `tasks.list`, on the entry and in its `def`, which `tasks.save`
+  takes) and `runningRunIds`; and `tasks.runNow`'s `runAnyway: boolean`. A joined or covered request answers kind
+  `queued` with its own `runId`.
+
+A program can take checked
 parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's
 name) is filled in for each run with a value that must pass its check before anything is asked or run. A commit must
 be a commit of that repository (a sha, the team's branch, a member's branch or a tag) and is passed as its full sha; a

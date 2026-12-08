@@ -169,7 +169,7 @@ public class HostTaskQueueTests
         var agent = await f.Request("build"); // the agent's request on a standing approval
         Assert.Equal(RequestKind.Queued, agent.Kind);
         Assert.StartsWith($"Allowed: waits for run {first} (long) to finish (standing approval). Run {agent.RunId} of task build starts by itself", agent.Text);
-        var again = await f.Svc.RunNowAsync(f.TeamId, "build", Ct); // the same task once more
+        var again = await f.Svc.RunNowAsync(f.TeamId, "build", Ct, runAnyway: true); // the same task once more, a run of its own (else it joins the agent's)
         var other = await f.Svc.RunNowAsync(f.TeamId, "second", Ct); // another task on the same checkout
         Assert.Equal(RequestKind.Queued, again.Kind);
         Assert.Equal(RequestKind.Queued, other.Kind);

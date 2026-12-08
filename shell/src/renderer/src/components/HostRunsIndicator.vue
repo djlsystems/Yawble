@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { elapsedWords, type HostTask } from '../../../shared/hostTasks';
+import { coverRelationWords, elapsedWords, isCovered, type HostTask } from '../../../shared/hostTasks';
 import { hostRunsNow, hostRunTitle, openHostRun } from '../hostRuns';
 import { requesterName } from '../requester';
 import { usePhone } from '../phone';
@@ -14,20 +14,23 @@ import { useNow } from '../timeline/time';
 const phone = usePhone();
 const now = useNow();
 
-const running = computed(() => hostRunsNow.value.filter((r) => r.state === 'running'));
-const queued = computed(() => hostRunsNow.value.filter((r) => r.state === 'queued'));
-const rows = computed<HostTask[]>(() => [...running.value, ...queued.value]);
+const running = computed(() => hostRunsNow.value.filter((r) => r.state === 'running' && !isCovered(r)));
+const queued = computed(() => hostRunsNow.value.filter((r) => r.state === 'queued' && !isCovered(r)));
+/** Requests folded into another run: they follow that run's result, so they are neither going nor queued. */
+const covered = computed(() => hostRunsNow.value.filter(isCovered));
+const rows = computed<HostTask[]>(() => [...running.value, ...queued.value, ...covered.value]);
 
-/** "Host runs: 1 going, 2 queued", the zero part left out. */
+/** "Host runs: 1 going, 2 queued, 1 covered", the zero parts left out. */
 const says = computed(() => {
   const parts: string[] = [];
   if (running.value.length) parts.push(`${running.value.length} going`);
   if (queued.value.length) parts.push(`${queued.value.length} queued`);
+  if (covered.value.length) parts.push(`${covered.value.length} covered`);
   return `Host runs: ${parts.join(', ')}`;
 });
-/** The badge: how many run; with none running, how many wait (shown quieter). */
+/** The badge: how many run; with none running, how many wait, else how many are covered (shown quieter). */
 const badge = computed(() => {
-  const n = running.value.length || queued.value.length;
+  const n = running.value.length || queued.value.length || covered.value.length;
   return n > 99 ? '99+' : String(n);
 });
 
@@ -43,8 +46,9 @@ const list = ref<HTMLElement | null>(null);
 /** Where the list hangs: under the mark, its right edge at the mark's, never past the window's edges. */
 const place = ref<Record<string, string>>({});
 
+/** Every choice in the list, in order: the rows, and a covered row's "covered by run N". */
 function rowEls(): HTMLElement[] {
-  return list.value ? [...list.value.querySelectorAll<HTMLElement>('[data-test="host-runs-row"]')] : [];
+  return list.value ? [...list.value.querySelectorAll<HTMLElement>('[role="menuitem"]')] : [];
 }
 function toggle() {
   open.value = !open.value;
@@ -65,6 +69,12 @@ function choose(r: HostTask) {
   close(false);
   openHostRun(r.runId);
 }
+/** A covered request's "covered by run N": opens run N, the run whose result it gets. */
+function chooseCovering(r: HostTask) {
+  if (!r.coveredBy) return;
+  close(false);
+  openHostRun(r.coveredBy.runId);
+}
 function move(step: number) {
   const els = rowEls();
   if (!els.length) return;
@@ -84,8 +94,9 @@ const SHA = /^[0-9a-f]{12,40}$/i;
 function valuesSay(r: HostTask): string {
   return r.values ? Object.entries(r.values).map(([k, v]) => `${k} ${SHA.test(v) ? v.slice(0, 7) : v}`).join(', ') : '';
 }
-/** Running: how long ("6m"); queued: "waits for run 59" (or just "queued"). */
+/** Running: how long ("6m"); queued: "waits for run 59" (or just "queued"); covered: "covered by run 59". */
 function whenSays(r: HostTask): string {
+  if (r.coveredBy) return `covered by run ${r.coveredBy.runId}`;
   if (r.state === 'queued') return r.waitsFor ? `waits for run ${r.waitsFor}` : 'queued';
   return elapsedWords(r.startedAt, now.value) || 'running';
 }
@@ -131,13 +142,20 @@ watch(() => rows.value.length, (n) => { if (n === 0) open.value = false; });
     <div v-if="open" ref="list" class="hri-list" :class="{ sheet: phone }" role="menu" :aria-label="says" data-test="host-runs-list"
       :style="phone ? undefined : place" @keydown="onListKey">
       <p class="hri-head" role="presentation">{{ says }}</p>
-      <button v-for="r in rows" :key="r.runId" class="hri-row" :class="r.state" type="button" role="menuitem" data-test="host-runs-row"
-        :data-run="r.runId" :data-state="r.state" :title="hostRunTitle(r)" @click="choose(r)">
-        <span class="hri-team" data-test="host-runs-team">{{ r.team ?? 'You' }}</span>
-        <span class="hri-when" data-test="host-runs-when"><span class="hri-state">{{ r.state }}</span> · {{ whenSays(r) }}</span>
-        <span class="hri-task" data-test="host-runs-task">Run {{ r.runId }} · {{ r.task }}<template v-if="valuesSay(r)"> · {{ valuesSay(r) }}</template></span>
-        <span class="hri-who" data-test="host-runs-who">asked by {{ whoSays(r) }}</span>
-      </button>
+      <template v-for="r in rows" :key="r.runId">
+        <button class="hri-row" :class="r.coveredBy ? 'covered' : r.state" type="button" role="menuitem" data-test="host-runs-row"
+          :data-run="r.runId" :data-state="r.coveredBy ? 'covered' : r.state" :title="hostRunTitle(r)" @click="choose(r)">
+          <span class="hri-team" data-test="host-runs-team">{{ r.team ?? 'You' }}</span>
+          <span class="hri-when" data-test="host-runs-when"><template v-if="r.coveredBy">{{ whenSays(r) }}</template><template v-else><span class="hri-state">{{ r.state }}</span> · {{ whenSays(r) }}</template></span>
+          <span class="hri-task" data-test="host-runs-task">Run {{ r.runId }} · {{ r.task }}<template v-if="valuesSay(r)"> · {{ valuesSay(r) }}</template></span>
+          <span class="hri-who" data-test="host-runs-who">asked by {{ whoSays(r) }}</span>
+        </button>
+        <!-- A covered request gets run N's result: this opens run N. -->
+        <button v-if="r.coveredBy" class="hri-cover" type="button" role="menuitem" data-test="host-runs-cover" :data-run="r.coveredBy.runId"
+          :title="`Open run ${r.coveredBy.runId}: run ${r.runId} gets its result`" @click="chooseCovering(r)">
+          Covered by run {{ r.coveredBy.runId }}: <span data-test="host-runs-cover-relation">{{ coverRelationWords(r.coveredBy) }}</span>
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -171,6 +189,12 @@ watch(() => rows.value.length, (n) => { if (n === 0) open.value = false; });
 .hri-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hri-when { font-size: 12px; color: var(--state-running); white-space: nowrap; }
 .hri-row.queued .hri-when { color: var(--state-waiting); }
+.hri-row.covered .hri-when { color: var(--muted); }
+/* A covered row's link to the run that covers it, just under the row. */
+.hri-cover { display: block; width: 100%; margin: -4px 0 4px; padding: 2px 8px 6px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--accent); font: inherit; font-size: 12px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.hri-cover:hover, .hri-cover:focus-visible { background: var(--hover); text-decoration: underline; }
+.hri-list.sheet .hri-cover { min-height: 44px; }
 .hri-task { grid-column: 1 / -1; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .hri-who { grid-column: 1 / -1; font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 /* A phone: the list is a sheet along the bottom of the screen, clear of the home bar, with 44 px rows. */
@@ -183,5 +207,6 @@ watch(() => rows.value.length, (n) => { if (n === 0) open.value = false; });
   .hri-list { top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: 70dvh; border-radius: 14px 14px 0 0; border-bottom: 0;
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
   .hri-row { min-height: 44px; padding: 10px 8px; }
+  .hri-cover { min-height: 44px; }
 }
 </style>
