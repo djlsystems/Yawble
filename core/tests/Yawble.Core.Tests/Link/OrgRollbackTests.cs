@@ -169,7 +169,7 @@ public class OrgRollbackTests
         var exe = FakeAgentBinary.Make(dir);
         var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance)
         {
-            Environment = env => { env["FAKE_RUN_EXIT"] = "0"; env["FAKE_UNDO_EXIT"] = exit.ToString(System.Globalization.CultureInfo.InvariantCulture); },
+            Environment = env => { env["FAKE_RUN_EXIT"] = "0"; env["FAKE_UNDO_EXIT"] = exit.ToString(System.Globalization.CultureInfo.InvariantCulture); return null; },
         };
         using var g = new OrgRunRig(agent: agent);
         var (_, run) = await RanAsync(g, OrgRunRig.Step(1, "agent.run", new JsonObject { ["prompt"] = "Tidy" }));
