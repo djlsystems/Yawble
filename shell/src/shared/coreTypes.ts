@@ -741,6 +741,13 @@ export interface IntegrationAsk {
   team?: string | null; asker?: string | null;
   /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
   commitShape?: string | null;
+  /**
+   * How many identical calls this one ask stands for: the first and every call of the same team that asked for the same line while it
+   * waited (they joined it; one answer settles them all). 1, or missing from an older core, when only one call asked.
+   */
+  askedCount?: number;
+  /** The members whose calls make up askedCount, as "Team/Member", the first asker first. */
+  askedBy?: string[];
   /** A request to run a program with parameters: the same as detail's, when the core sends them beside it. */
   args?: string[] | null; params?: TaskParam[] | null; paramArgs?: number[] | Record<string, number> | null;
 }

@@ -13,12 +13,18 @@ public sealed partial class IntegrationService
     public void ForgetTeam(long teamId, string teamName)
     {
         var pending = Asks(teamId, true);
+        var joins = pending.ToDictionary(a => a.Id, a => JoinsOf(a.Id));
         using var c = Open();
         using var tx = c.BeginTransaction();
         foreach (var a in pending)
+        {
             Insert(a.Integration, teamName, a.Member, a.Deliverable, a.Args, "cancelled", "team deleted", null, null, c, tx);
+            foreach (var j in joins[a.Id]) Insert(a.Integration, teamName, j.Member, j.Deliverable, a.Args, "cancelled", "team deleted", null, null, c, tx);
+        }
         foreach (var sql in new[]
         {
+            // Calls that joined an ask (0092) go with it.
+            "DELETE FROM integration_ask_joins WHERE ask_id IN (SELECT id FROM integration_asks WHERE team_id = $t);",
             "DELETE FROM integration_asks WHERE team_id = $t;",
             "DELETE FROM integration_choices WHERE team_id = $t;",
             "DELETE FROM integration_rules WHERE team_id = $t;",
@@ -62,14 +68,19 @@ public sealed partial class IntegrationService
     /// </summary>
     private void RemoveWithPendingAsks(string integration, string why, string delete, params (string, object?)[] args)
     {
-        var pending = Asks(null, true).Where(a => string.Equals(a.Integration, integration, StringComparison.OrdinalIgnoreCase)).ToList();
+        var pending = Asks(null, true).Where(a => string.Equals(a.Integration, integration, StringComparison.OrdinalIgnoreCase))
+            .Select(a => (Ask: a, Joins: JoinsOf(a.Id))).ToList();
         using var c = Open();
         c.InTransaction(tx =>
         {
-            foreach (var a in pending)
+            foreach (var (a, joins) in pending)
             {
-                var slash = a.Member.IndexOf('/');
-                Insert(a.Integration, slash > 0 ? a.Member[..slash] : null, a.Member, a.Deliverable, a.Args, "cancelled", why, null, null, c, tx);
+                foreach (var asker in joins.Select(j => (j.Member, j.Deliverable)).Prepend((a.Member, a.Deliverable)))
+                {
+                    var slash = asker.Member.IndexOf('/');
+                    Insert(a.Integration, slash > 0 ? asker.Member[..slash] : null, asker.Member, asker.Deliverable, a.Args, "cancelled", why, null, null, c, tx);
+                }
+                Exec(c, tx, "DELETE FROM integration_ask_joins WHERE ask_id = $id;", ("$id", a.Id));
                 Exec(c, tx, "DELETE FROM integration_asks WHERE id = $id AND state = 'pending';", ("$id", a.Id));
             }
             Exec(c, tx, delete, args);
