@@ -6,6 +6,39 @@ namespace Yawble.Core.Tests.Link;
 public class ActionDetachBoundaryTests
 {
     [Fact]
+    public async Task DetachDuringHelloResend_DoesNotSendTheRemainingOldResultsOnTheFreshLink()
+    {
+        using var r = new ActionsRig();
+        await r.PinAsync();
+        await r.Handle(r.Run(FakeOrgKeys.NewBundleId()));
+        await r.Client.IdleAsync();
+        await r.Handle(r.Run(FakeOrgKeys.NewBundleId()));
+        await r.Client.IdleAsync();
+        r.Client.Disconnected();
+        var freshSends = new List<System.Text.Json.Nodes.JsonObject>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resend = r.Client.ConnectedAsync(async _ =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        r.Client.Disconnected();
+        r.Store.Forget();
+        Assert.Equal(OrgActionsSetting.AskFirst, r.Store.Effective);
+        await r.Client.ConnectedAsync(m =>
+        {
+            freshSends.Add((System.Text.Json.Nodes.JsonObject)m.DeepClone());
+            return Task.CompletedTask;
+        });
+        await r.PinAsync();
+        release.SetResult();
+        await resend;
+        Assert.Empty(freshSends);
+    }
+
+    [Fact]
     public async Task DetachWhileAnActionWaits_DoesNotRestoreResultsOrStartSteps()
     {
         using var r = new ActionsRig();
