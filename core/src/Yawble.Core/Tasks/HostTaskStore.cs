@@ -17,7 +17,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params";
+    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once";
 
     private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
@@ -26,6 +26,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
             EnvFromConnections = JsonSerializer.Deserialize<EnvBinding[]>(r.GetString(14), BindingJson) ?? [],
             Description = r.StringOrNull(15), CheckAfter = r.StringOrNull(16), Folder = r.StringOrNull(17),
             Params = TaskParams.Parse(System.Text.Json.Nodes.JsonNode.Parse(r.GetString(23))),
+            RunsAtOnce = r.GetInt32(24),
         },
         r.GetString(12), r.StringOrNull(13))
     {
@@ -61,24 +62,26 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         {
             Exec("""
                 INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by,
-                    folder, origin, asked_by, reason, allowed, confirmed, params)
-                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params);
+                    folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once)
+                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params, $rao);
                 """, ("$t", teamId), ("$n", d.Name), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env),
                 ("$wa", watch), ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
                 ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder),
                 ("$origin", request is null ? TaskOrigins.Person : TaskOrigins.Request), ("$asked", request?.AskedBy), ("$reason", request is null ? null : Clip(request.Value.Reason, 500)),
-                ("$allowed", request is null ? 1 : 0), ("$params", parameters));
+                ("$allowed", request is null ? 1 : 0), ("$params", parameters), ("$rao", d.RunsAtOnce));
         }
         else
         {
             Exec("""
                 UPDATE host_tasks SET repo = $repo, program = $p, args = $a, workdir = $w, timeout_s = $s, env_names = $e, watch = $wa, pin_mode = $m,
                     command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by, folder = $folder,
-                    allowed = 1, confirmed = 1, params = $params WHERE id = $id;
+                    allowed = 1, confirmed = 1, params = $params, runs_at_once = $rao WHERE id = $id;
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters));
-            RevokeApproval(existing.Id);
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce));
+            // Changing only how many runs start together changes nothing that runs: the standing approval stays.
+            if (!(existing.Allowed && existing.Def.SameApartFromRunsAtOnce(d with { Description = HostTaskRules.Text(d.Description), CheckAfter = HostTaskRules.Text(d.CheckAfter) })))
+                RevokeApproval(existing.Id);
         }
         return Task(teamId, d.Name)!;
     }
@@ -191,7 +194,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     private const string RunColumns = "id, task_id, team_id, task_name, state, started_at, ended_at, commit_sha, head_after, definition_hash, files_hash, program_resolved, exit_code, " +
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
-        "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values";
+        "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values, " +
+        "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
@@ -199,6 +203,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     {
         WaitsForRunId = r.LongOrNull(23), WaitsForTaskName = r.StringOrNull(24), NotRunReason = r.StringOrNull(25), Deliverable = r.LongOrNull(26), CausationSeq = r.LongOrNull(27),
         ParamValues = r.StringOrNull(28),
+        CoveredByRunId = r.LongOrNull(29), CoveredRelation = r.StringOrNull(30), CoveredCommit = r.StringOrNull(31), CoveringCommit = r.StringOrNull(32),
+        CoverNote = r.StringOrNull(33),
     };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
@@ -317,15 +323,43 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
             RunsChanged?.Invoke();
     }
 
+    /// <summary>
+    /// A queued request waits on <paramref name="byRun"/> instead of running itself (it also names that run as the one it waits for).
+    /// False when it no longer waited.
+    /// </summary>
+    public bool SetCovered(long id, long byRun, string relation, string? commit, string? coveringCommit)
+    {
+        var set = Count("""
+            UPDATE host_task_runs SET covered_by_run_id = $b, covered_relation = $r, covered_commit = $c, covering_commit = $cc, waits_for_run_id = $b
+            WHERE id = $id AND state = 'queued';
+            """, ("$id", id), ("$b", byRun), ("$r", relation), ("$c", commit), ("$cc", coveringCommit)) == 1;
+        if (set) RunsChanged?.Invoke();
+        return set;
+    }
+
+    /// <summary>A covered request runs on its own after all: no cover, queued behind <paramref name="waitsFor"/> (null: nothing ahead).</summary>
+    public void ClearCovered(long id, long? waitsFor, string note)
+    {
+        if (Count("""
+                UPDATE host_task_runs SET covered_by_run_id = NULL, covered_relation = NULL, covered_commit = NULL, covering_commit = NULL, waits_for_run_id = $w, cover_note = $n
+                WHERE id = $id AND state = 'queued';
+                """, ("$id", id), ("$w", waitsFor), ("$n", note)) == 1)
+            RunsChanged?.Invoke();
+    }
+
     /// <summary>The variables a run could not be given (names, or a Connection's binding; never a value).</summary>
     public void SetMissingEnv(long id, string missing) => Exec("UPDATE host_task_runs SET missing_env = $m WHERE id = $id;", ("$id", id), ("$m", missing));
 
     /// <summary>Every queued run, in request order.</summary>
     public IReadOnlyList<TaskRunRow> QueuedRuns() => Query($"SELECT {RunColumns} FROM host_task_runs WHERE state = 'queued' ORDER BY id;", ReadRun);
 
-    /// <summary>A task's queued runs, in queue order.</summary>
+    /// <summary>A task's queued runs, in queue order (a request covered by another run waits too, and is listed).</summary>
     public IReadOnlyList<long> QueuedRunIds(long taskId) =>
         Query("SELECT id FROM host_task_runs WHERE task_id = $i AND state = 'queued' ORDER BY id;", r => r.GetInt64(0), ("$i", taskId));
+
+    /// <summary>A task's runs running now, oldest first (more than one when its runs-at-once is above 1).</summary>
+    public IReadOnlyList<long> RunningRunIds(long taskId) =>
+        Query("SELECT id FROM host_task_runs WHERE task_id = $i AND state = 'running' ORDER BY id;", r => r.GetInt64(0), ("$i", taskId));
 
     public void FinishRun(long id, string state, int? exitCode, bool timedOut, string? killedBy, long? bytes, bool truncated, string? logPath, string? logSha,
         string? headAfter, bool? dirtyAfter, string? notRunReason = null)
