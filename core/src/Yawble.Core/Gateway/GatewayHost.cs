@@ -39,6 +39,15 @@ public interface IGatewayCredentials
 
     /// <summary>Yawble Agent's model upstream (its base URL and credential), read now; a refusal names why there is none.</summary>
     AgentModelResolution YawbleAgentModel() => AgentModelResolution.Refused(Credentials.YawbleAgentModel.NotConfigured);
+
+    /// <summary>The Yawble Cloud model proxy refused the sign-in (401): see <see cref="IYawbleCloudCalls.CloudSignedOut"/>.</summary>
+    void YawbleCloudSignedOut() { }
+
+    /// <summary>The Yawble Cloud model proxy refused a call for a reason the person must fix: see <see cref="IYawbleCloudCalls.NoteCloudRefusal"/>.</summary>
+    void YawbleCloudRefused(string code, string sentence) { }
+
+    /// <summary>A call through the Yawble Cloud model proxy was answered 2xx: see <see cref="IYawbleCloudCalls.CloudCallOk"/>.</summary>
+    void YawbleCloudCallOk() { }
 }
 
 /// <summary>
@@ -52,6 +61,15 @@ public sealed class GatewayCredentials(CredentialService credentials, GrokHome g
     private readonly Credentials.YawbleAgentModel _yawbleAgent = yawbleAgent ?? new Credentials.YawbleAgentModel(credentials);
 
     public AgentModelResolution YawbleAgentModel() => _yawbleAgent.Resolve();
+
+    // The model keeps the Yawble Cloud sign-in's state when it takes these calls (IYawbleCloudCalls); until then they go nowhere.
+    private IYawbleCloudCalls? CloudCalls => (object)_yawbleAgent as IYawbleCloudCalls;
+
+    public void YawbleCloudSignedOut() => CloudCalls?.CloudSignedOut();
+
+    public void YawbleCloudRefused(string code, string sentence) => CloudCalls?.NoteCloudRefusal(code, sentence);
+
+    public void YawbleCloudCallOk() => CloudCalls?.CloudCallOk();
 
     public Task<ClaudeHostToken?> ClaudeHostTokenAsync(CancellationToken ct) =>
         claudeHost?.CurrentAsync(ct) ?? Task.FromResult<ClaudeHostToken?>(null);
