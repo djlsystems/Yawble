@@ -37,12 +37,12 @@ public sealed record CredentialStatus(string Implementation, string Storage, str
 }
 
 /// <summary>
-/// Yawble Agent: where its runs' model calls go. <c>Mode</c> is "ownKey" (the person's own endpoint and key) or "yawbleCloud"
-/// (the Yawble Cloud model proxy, signed in on the linked site). <c>Configured</c>: the own endpoint and key are both
-/// stored and usable. <c>EndpointHost</c>: the endpoint's host only (never its path, never the key). <c>Key</c>: presence only.
-/// <c>Cloud</c>: the Yawble Cloud sign-in (<see cref="YawbleCloudAgentStatus"/>).
+/// Yawble Agent: where its runs' model calls go, Yawble Cloud only. <c>Mode</c> is always "yawbleCloud" (the Yawble Cloud
+/// model proxy, signed in on the linked site). <c>Cloud</c>: the Yawble Cloud sign-in (<see cref="YawbleCloudAgentStatus"/>).
+/// <c>Message</c>: when this computer is not linked, or Yawble Agent is not signed in there, ONE sentence saying what to do
+/// (the same sentence hiring and a run are refused with); null once signed in.
 /// </summary>
-public sealed record YawbleAgentCredentials(string Mode, bool Configured, string? EndpointHost, SecretStatus Key, YawbleCloudAgentStatus Cloud);
+public sealed record YawbleAgentCredentials(string Mode, YawbleCloudAgentStatus Cloud, string? Message);
 
 /// <summary>
 /// Yawble Agent's Yawble Cloud sign-in on this computer. <c>State</c>: "notLinked" (no Cloud Link), "notSignedIn",
@@ -66,18 +66,20 @@ public interface IModelCredentials
     void SetXaiApiKey(string key);
 
     /// <summary>
-    /// Yawble Agent's own endpoint and key: <paramref name="baseUrl"/> https (its OpenAI-compatible or Azure AI Foundry base
-    /// URL, e.g. https://&lt;resource&gt;.services.ai.azure.com/openai/v1), <paramref name="key"/> its API key. Both stored;
-    /// the key is never returned.
+    /// Yawble Agent has no endpoint and key of its own any more: always refused bad_params
+    /// (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>), nothing stored.
     /// </summary>
     void SetYawbleAgentKey(string baseUrl, string key);
 
-    /// <summary>claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleAgentKey | yawbleCloud (signs Yawble Agent out of Yawble Cloud).</summary>
+    /// <summary>
+    /// claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleCloud (signs Yawble Agent out of Yawble Cloud).
+    /// yawbleAgentKey is refused bad_params (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>).
+    /// </summary>
     void Remove(string which);
 
     /// <summary>
-    /// Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey; yawble-agent → ownKey | yawbleCloud
-    /// (refused unless this computer is linked to Yawble Cloud and Yawble Agent is signed in there).
+    /// Flips a CLI's switch: claude → subscription | apiKey; grok → login | apiKey. yawble-agent has no switch: any mode is
+    /// refused bad_params (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>).
     /// </summary>
     void SetMode(string cli, string mode);
 
