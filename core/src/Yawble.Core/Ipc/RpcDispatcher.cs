@@ -132,6 +132,7 @@ public sealed class RpcDispatcher(
             "link.devices" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.ToJson())),
             "link.approveDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Approve(parameters))),
             "link.denyDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Deny(parameters))),
+            "link.answerYuriRequest" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.AnswerYuri(parameters))),
             "link.removeDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Remove(parameters))),
             "link.setDeviceAccess" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetAccess(parameters))),
             "link.setSigning" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetSigning(parameters))),
