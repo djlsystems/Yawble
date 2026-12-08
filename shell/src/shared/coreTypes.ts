@@ -757,7 +757,7 @@ export interface HostTaskDef {
   folder?: string | null;
   /** Its checked parameters, each used by one argument that is exactly "{name}". Omitted, null or empty: none. */
   params?: TaskParam[] | null;
-  /** How many of its runs may start together (1 or more); omitted by an older core: 1, one at a time. */
+  /** How many of its runs may start together (1 to 8); omitted by an older core: 1, one at a time. */
   runsAtOnce?: number;
 }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
@@ -2034,7 +2034,7 @@ export interface TaskDefInput {
   pinMode?: 'files' | 'commit'; commandLineOnly?: boolean;
   envFromConnections?: { name: string; connectionId: number | string; field: string; connectionName?: string }[] | null;
   description?: string | null; checkAfter?: string | null; folder?: string | null; params?: TaskParam[] | null;
-  /** How many of its runs may start together, 1 or more; left out: 1. */
+  /** How many of its runs may start together, 1 to 8; left out: 1. */
   runsAtOnce?: number;
 }
 
