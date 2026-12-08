@@ -85,11 +85,21 @@ export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: E
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
 export interface LinkPendingDevice { kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; requestedAt: string }
+/**
+ * A call Yuri sends through the site, signed by a browser key this computer has not approved yet: it waits for the
+ * person at the window. user is the call's user; params is the call's params as JSON text; the fingerprint is the
+ * computer's own, computed from the key. Times are ISO 8601.
+ */
+export interface LinkYuriRequest {
+  id: string; user: string; method: string; params: string; kid: string; fingerprint: string; requestedAt: string; expiresAt: string;
+}
 /** link.devices (and every link.* device call, and the link.devicesChanged push). */
 export interface LinkDevices {
   signing: SigningMode;
   people: { user: string; access: 'full' | 'read'; devices: LinkDevice[] }[];
   pending: LinkPendingDevice[];
+  /** Absent from an older core: the screens read it as []. */
+  yuriRequests: LinkYuriRequest[];
 }
 
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
@@ -316,6 +326,7 @@ export const CORE_METHODS = {
   'link.removeDevice': m<{ kid: string }, LinkDevices>(),
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
+  'link.answerYuriRequest': m<{ id: string; approve: boolean }, LinkDevices>(),
 
   'logs.prune': m<LogsCutoffParams & { confirm: true }, LogsPruneAnswer>(),
   'logs.prunePreview': m<LogsCutoffParams, LogPrunePreview>(),
