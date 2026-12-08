@@ -330,8 +330,9 @@ public sealed partial class RunGateway : IAsyncDisposable
     /// <param name="Extra">More headers the gateway sets (and does not take from the CLI), e.g. Codex's account.</param>
     /// <param name="Upstream">The upstream base URL that comes with this credential (Yawble Agent's model source); null for the fixed vendor hosts.</param>
     /// <param name="Target">Maps the request's path and query to the upstream URL (with <paramref name="Upstream"/>).</param>
+    /// <param name="Cloud">The upstream is the Yawble Cloud model proxy (by the source's Kind): its refusals become one sentence (RunGateway.YawbleCloud.cs).</param>
     private sealed record Credential(string? Header, string? Value, string? Problem, string Kind, IReadOnlyDictionary<string, string>? Extra = null,
-        Uri? Upstream = null, Func<string, Uri>? Target = null);
+        Uri? Upstream = null, Func<string, Uri>? Target = null, bool Cloud = false);
 
     /// <summary>Host sign-in: the CLI's own Authorization / x-api-key go upstream as the CLI sent them.</summary>
     private static readonly Credential PassThrough = new(null, null, null, "the CLI's own host sign-in, passed through");
@@ -344,7 +345,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             // The model source in use, read now: the person's own endpoint and key (the Yawble Cloud proxy refuses until it exists).
             var resolved = credentials.YawbleAgentModel();
             return resolved.Upstream is { } up
-                ? new(up.Header, up.Value, null, up.Kind, Upstream: up.BaseUrl, Target: up.Target)
+                ? new(up.Header, up.Value, null, up.Kind, Upstream: up.BaseUrl, Target: up.Target, Cloud: IsYawbleCloudKind(up.Kind))
                 : new(null, null, resolved.Problem ?? Credentials.YawbleAgentModel.NotConfigured, "none");
         }
         if (_spec.ClaudeFromHost && vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
@@ -455,11 +456,19 @@ public sealed partial class RunGateway : IAsyncDisposable
             var status = (int)response.StatusCode;
             Write(GatewayEventKinds.Forward, false, vhost, head.Method, pathAndQuery, status,
                 credential.Header is null ? $"credential: {credential.Kind} <redacted>" : $"credential swapped: {credential.Kind} <redacted>");
-            if (status == 401) UpstreamRefused(vhost, head.Method, pathAndQuery);
+            if (status == 401 && !credential.Cloud) UpstreamRefused(vhost, head.Method, pathAndQuery);
             else if (status is >= 200 and < 300 && IsGrok(vhost)) _host.GrokSignIn.Succeeded();
             if (status == 429)
                 Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429,
                     RetryAt(response, _host.Log.Now).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            if (credential.Cloud)
+            {
+                // The Yawble Cloud proxy refuses before the first byte of an answer: a non-2xx is answered with one sentence.
+                // A 2xx (an SSE stream included) goes on below unchanged, an error inside the stream too.
+                if (status is < 200 or >= 300)
+                    return await CloudRefusalAsync(s, head, vhost, pathAndQuery, body, response, credential, keepAlive, ct);
+                _host.Credentials.YawbleCloudCallOk();
+            }
             if (status is >= 200 and < 300 && grokList)
                 return await GrokModelListAsync(s, head, response, vhost, pathAndQuery, keepAlive, ct);
 

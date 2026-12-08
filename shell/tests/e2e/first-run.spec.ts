@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { closeApp } from './close-app';
 import { companionHome, removeCompanionHomes } from './companion-home';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -364,7 +365,8 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
     await expect(main.locator('[data-test=agent-DeveloperBen] [data-test=agent-state]')).toContainText('stopped: by the person');
     await shot(main, '14-team-after-stop');
   } finally {
-    await app.close();
+    // Ada still runs (members run until stopped): the app asks before quitting, and closeApp answers Quit.
+    await closeApp(app);
     removeCompanionHomes();
     rmSync(root, { recursive: true, force: true });
     rmSync(install, { recursive: true, force: true });

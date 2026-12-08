@@ -57,6 +57,7 @@ public sealed class CoreServices : IAsyncDisposable
     private Yawble.Core.Launch.SqliteMemberDirectory _memberDirectory = null!;
     private Yawble.Core.Credentials.GrokHome _grokHome = null!;
     private Yawble.Core.Credentials.GrokKeeper _grokKeeper = null!;
+    private Yawble.Core.Credentials.YawbleAgentModel _yawbleAgent = null!;
     private Yawble.Core.Credentials.FileIssuedKeyLedger _issuedKeys = null!;
     private Yawble.Core.Concierge.ConciergeHostTasks? _conciergeHostTasks;
     private Yawble.Core.Agents.ICliModelSettings _cliModelSettings = null!;
@@ -220,6 +221,10 @@ public sealed class CoreServices : IAsyncDisposable
             line => _log($"launch: {line}")));
         // The credential service (OS store, or the 0600 file in data/credentials/): the launcher's own when it is on.
         Credentials = Launch.Credentials ?? _host.CredentialsWithoutLauncher(Path.Combine(_dataDir, "credentials"), _database, _log);
+        // Yawble Agent's model source: ONE instance for the gateway, the launcher, the Agents tile and the screens (a Yawble Cloud
+        // sign-in in progress and the cloud's last refusal are kept in it). Its Cloud Link is bound once the link exists.
+        _yawbleAgent = Launch.YawbleAgentModel ?? new Yawble.Core.Credentials.YawbleAgentModel(Credentials);
+        _yawbleAgent.Log ??= line => _log($"credentials: {line}");
         // The teams' environment values are encrypted in the database under a key in the credential store. A value stored
         // unencrypted (a database from a version that kept them so, or a restored backup of one) is encrypted here, before
         // the bus or a run reads any.
@@ -350,7 +355,7 @@ public sealed class CoreServices : IAsyncDisposable
             : new Yawble.Core.Ui.UnavailableInteractiveSessions(Launch.Problem);
 #endif
         Window = new Yawble.Core.Ui.UiRpc(Bus, Policies, Layouts,
-            new Yawble.Core.Ui.ModelCredentials(Credentials, _grokHome, _grokKeeper),
+            new Yawble.Core.Ui.ModelCredentials(Credentials, _grokHome, _grokKeeper, yawbleAgent: _yawbleAgent),
             new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper),
             interactive,
             Terminals,
@@ -420,6 +425,15 @@ public sealed class CoreServices : IAsyncDisposable
         // The Cloud Link (optional): a remote viewer's calls go through the window's dispatcher, after RemoteAccess.
         Link = OwnAsync(new Yawble.Core.Link.CloudLink(_dataDir,
             (method, p, ct) => _dispatcherForLink.Value.DispatchAsAsync(Yawble.Core.Provenance.Actor.Current ?? Yawble.Core.Provenance.Actor.Window, method, p, ct), Events, _log));
+        // Yawble Agent signs in to Yawble Cloud on the linked site, as this computer (the link's instance id).
+        _yawbleAgent.CloudLink = () =>
+        {
+            var link = Link.Status();
+            return Yawble.Core.Credentials.YawbleCloudLink.From(Text(link["url"]), Text(link["instanceId"]),
+                Text(link["instanceName"]) ?? Environment.MachineName);
+            static string? Text(System.Text.Json.Nodes.JsonNode? node) =>
+                node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        };
         _issuedKeys = new Yawble.Core.Credentials.FileIssuedKeyLedger(_dataDir);
         Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, ledger: _issuedKeys);
         BindConnectionsToBackups();
@@ -683,7 +697,7 @@ public sealed class CoreServices : IAsyncDisposable
         Uploads = new Yawble.Core.Uploads.UploadStore(Path.Combine(_dataDir, "uploads"));
         Dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => _host.AppliedMigrations, Runs, Guardrail, Window, _host.HostChecks,
             scheduler: Bus.SchedulerSnapshotAsync, stopQueued: Bus.StopMemberAsync, agents: new Yawble.Core.Agents.GatewaySignInOverlay(Clis, Launch.GrokSignIn,
-                yawbleAgent: Launch.YawbleAgentModel ?? new Yawble.Core.Credentials.YawbleAgentModel(Credentials)), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
+                yawbleAgent: _yawbleAgent), agentTests: AgentTests, link: Link, concierge: Concierge, board: Board,
             audit: new Yawble.Core.Provenance.AuditLog(_database), integrations: Integrations,
             doctor: _doctorRpc, backups: _backupRpc, agentProfiles: _agentProfileRpc, agentInfo: _agentInfoRpc, companion: _companionRpc,
             code: new Yawble.Core.Code.CodeBrowserRpc(CodeBrowser), git: new Yawble.Core.Teams.GitRpc(Git), logs: new Yawble.Core.Logs.LogRpc(Logs, _logTail),
