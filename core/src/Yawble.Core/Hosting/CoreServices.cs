@@ -713,7 +713,9 @@ public sealed class CoreServices : IAsyncDisposable
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.
         _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults, catalog, Clis,
-            new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog);
+            new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog,
+            // yawble-agent is installed and updated here, from Yawble Cloud's release list (SHA-256 checked).
+            new Yawble.Core.Agents.YawbleAgentInstaller());
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).
         CodeBrowser = OwnAsync(new Yawble.CodeBrowser.CodeBrowserService(new Yawble.Core.Code.CodeHost(Bus, Runs, Events, Policies)));
         CodeBrowser.Start();

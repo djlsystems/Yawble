@@ -25,7 +25,7 @@ import type {
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
-import type { AgentCommandLineParams, AgentTerminalOpened, AgentTestStopped } from './coreTypes';
+import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
@@ -121,11 +121,14 @@ export const CORE_METHODS = {
   'agents.checkForUpdates': m<{ cli: string }, AgentTerminalOpened>(),
   'agents.commandLine': m<AgentCommandLineParams, CommandLines>(),
   'agents.detect': m<None, DetectedCli[]>(),
-  'agents.install': m<{ cli: string }, AgentTerminalOpened>(),
+  // A terminal running the maker's install command; yawble-agent: installed by the core itself.
+  'agents.install': m<{ cli: string }, AgentTerminalOpened | AgentInstalled>(),
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
   'agents.test': m<{ cli: string; agent?: string | null; diagnostic?: boolean }, AgentTestStarted>(),
   'agents.testSessions': m<None, AgentTestSession[]>(),
+  // yawble-agent only: the core downloads the newest release when it is newer than the one installed.
+  'agents.update': m<{ cli: 'yawble-agent' }, AgentUpdated>(),
   'agents.versionStatus': m<{ cli: string }, AgentVersionStatus>(),
 
   'app.overview': m<None, Overview>(),
@@ -201,10 +204,8 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
-  // Each answers with the status after the change; a key goes in once and never comes back.
-  'credentials.setYawbleAgentKey': m<{ baseUrl: string; key: string }, CredentialStatus>(),
-  'credentials.remove': m<{ which: 'yawbleAgentKey' | 'yawbleCloud' }, CredentialStatus>(),
-  'credentials.setMode': m<{ cli: 'yawble-agent'; mode: 'ownKey' | 'yawbleCloud' }, CredentialStatus>(),
+  // Each answers with the status after the change.
+  'credentials.remove': m<{ which: 'yawbleCloud' }, CredentialStatus>(),
   'credentials.startYawbleCloudSignIn': m<None, YawbleCloudSignInStarted>(),
   'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
