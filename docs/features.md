@@ -281,6 +281,17 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   computer (or how to sign in), and custom agents. A custom agent copies a built-in
   with its own name, default model and command-line arguments. The list is sorted A to Z by each agent's name, whatever
   its letter case.
+- **Yawble Agent's card in Settings > Agents.** Its model calls go to Yawble Cloud only; there is no own endpoint or key.
+  - The card's **Yawble Cloud** line says where the sign-in stands: not linked (with **Open Settings → Cloud Link**),
+    not signed in (with **Sign in**), the code to approve while signing in (with **Open** and **Cancel**), signed in
+    (with **Sign out**), or Yawble Cloud's refusal as it is. When the core sends its own sentence on what to do (not
+    linked, not signed in), the line is that sentence, with the same button.
+  - **Install** (not installed) and **Update** (installed) open no terminal: the app downloads Yawble Agent from Yawble
+    Cloud, checks it and puts it in place, showing **Installing…** or **Updating…** while it works. Then the card says
+    the version installed, that it was updated, or that it is up to date, and the list is detected again. A refusal
+    (a download that does not match its checksum, for one) shows as the core's own sentence.
+  - Hiring a Yawble Agent member, or a Test or Terminal on it, while Yawble Cloud is not linked or not signed in is
+    refused with that same sentence, shown as it is.
 - **Models.** The model pickers list, in this order and each model once, with where each one comes from:
   - **the CLI**: the CLI's own list, where it gives one without a prompt or a sign-in. Grok: what the app's last
     `grok models` printed (the run that keeps your Grok sign-in fresh; it is never run just for the list) and the
