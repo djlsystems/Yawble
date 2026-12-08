@@ -56,6 +56,7 @@ export const TerminalView = page(() => import('./components/TerminalView.vue'));
 // ---- the window's own watchers, never shown in a remote view: fetched when the window mounts them. Nothing shows
 // until a request comes, so neither a loading note nor a failure is drawn.
 export const DeviceApprovalDialog = defineAsyncComponent(() => import('./components/DeviceApprovalDialog.vue'));
+export const YuriRequestDialog = defineAsyncComponent(() => import('./components/YuriRequestDialog.vue'));
 
 // ---- dialogs opened by a click
 export const NewTeamDialog = dialog(() => import('./components/NewTeamDialog.vue'));
