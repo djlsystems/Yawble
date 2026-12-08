@@ -45,8 +45,10 @@ public static class CliRules
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
         {
-            // a shape with <commit> is never matched as text (a line holding "<commit>" itself must not hit it): see CommitRules
-            var best = layer.Where(r => !CommitRules.IsCommitPattern(r.Pattern) && Matches(r.Pattern, line))
+            // a shape with <commit> is never matched as text (a line holding "<commit>" itself must not hit it): see CommitRules.
+            // A read-only passthrough line ("Always allow this exact line") matches only the very same words, never a longer or reworded line.
+            var best = layer.Where(r => !CommitRules.IsCommitPattern(r.Pattern) && Matches(r.Pattern, line)
+                                        && (!CommitRules.IsReadOnlyPattern(r.Pattern) || CommitRules.SameWords(r.Pattern, args)))
                 .OrderByDescending(r => r.Pattern.Count(c => c != '*'))
                 .ThenBy(r => r.Decision switch { Decisions.Deny => 0, Decisions.Ask => 1, _ => 2 })
                 .FirstOrDefault();
@@ -349,7 +351,10 @@ public static class CliCatalog
             : null;
     }
 
-    /// <summary>Commands that pass anything through to an API (gh api, az rest, any "api", "rest" or "graphql"): remembered as the exact line only.</summary>
+    /// <summary>
+    /// Commands that pass anything through to an API (gh api, az rest, any "api", "rest" or "graphql"): remembered as the exact line only,
+    /// and offered "always" only for a line that can only read the team's own repository (CommitRules.ReadOnlyLine).
+    /// </summary>
     private static readonly HashSet<string> PassthroughWords = new(StringComparer.OrdinalIgnoreCase) { "api", "rest", "graphql" };
 
     /// <summary>Whether a row path is (or is under) a passthrough command, for any CLI (gh's api and az's rest included).</summary>

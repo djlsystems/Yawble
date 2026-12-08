@@ -40,7 +40,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
-                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]))),
+                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]), RunAnyway(p))),
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
                 "tasks.stop" => await StopAsync(Long(p, "runId")),
                 "tasks.run" => tasks.View(Long(p, "runId")),
@@ -56,6 +56,17 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             throw new RpcException("bad_params", e.Message);
         }
     }
+
+    /// <summary>
+    /// runAnyway: true runs it even when a run of the same task and values, or of a newer commit, is going (no join, no fold).
+    /// Absent, null or false: it may join or fold. Anything but a boolean is refused.
+    /// </summary>
+    public static bool RunAnyway(JsonObject? p) => p?["runAnyway"] switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        _ => throw new ArgumentException("runAnyway is true or false"),
+    };
 
     private static JsonNode Then(Action action)
     {
@@ -184,6 +195,9 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["warnings"] = new JsonArray((preview.Pins?.Warnings ?? []).Select(w => (JsonNode?)w).ToArray()),
                 ["problem"] = preview.Refusal?.Message,
                 ["runningRunId"] = store.RunningRun(t.Id)?.Id, ["pendingAskId"] = store.PendingAsk(t.Id)?.Id,
+                // Up to how many of its runs start together, and the ones running now (more than one when that is above 1).
+                ["runsAtOnce"] = t.Def.RunsAtOnce,
+                ["runningRunIds"] = new JsonArray(store.RunningRunIds(t.Id).Select(id => (JsonNode?)id).ToArray()),
                 ["queuedRunIds"] = new JsonArray(store.QueuedRunIds(t.Id).Select(id => (JsonNode?)id).ToArray()),
                 ["lastRun"] = last is null ? null : RunJson(last),
                 ["updatedAt"] = t.UpdatedAt, ["updatedBy"] = t.UpdatedBy,
@@ -198,7 +212,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
-        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params),
+        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce,
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
             ["name"] = b.Name, ["connectionId"] = b.ConnectionId, ["field"] = b.Field, ["connectionName"] = b.ConnectionName,
@@ -217,7 +231,21 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["waitsForRunId"] = r.WaitsForRunId, ["waitsForTaskName"] = r.WaitsForTaskName, ["notRunReason"] = r.NotRunReason,
         // The values the run passed to its program ({name: value}, a commit as its full sha); null for a task without parameters.
         ["values"] = ValuesNode(r.ParamValues),
+        // A request waiting on another run instead of running itself (and, once over, the run that covered it); null otherwise.
+        ["coveredBy"] = CoveredByJson(r),
+        // A request that was covered and then runs on its own: why ("run 12 failed, so 1a2b3c4 runs on its own as run 10").
+        ["coverNote"] = r.CoverNote,
     };
+
+    /// <summary>{runId, relation: "same" | "ancestor", commit, coveringCommit}, or null for a run no other run covers.</summary>
+    public static JsonObject? CoveredByJson(TaskRunRow r) => CoveredByJson(r.CoveredByRunId, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit);
+
+    /// <summary>The same for a running or queued run (app.overview's hostTasks).</summary>
+    public static JsonObject? CoveredByJson(RunningTaskRun r) => CoveredByJson(r.CoveredByRunId, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit);
+
+    private static JsonObject? CoveredByJson(long? coveredBy, string? relation, string? commit, string? coveringCommit) => coveredBy is { } by
+        ? new JsonObject { ["runId"] = by, ["relation"] = relation, ["commit"] = commit, ["coveringCommit"] = coveringCommit }
+        : null;
 
     private static string? Short(string? hash) => hash is { Length: > 12 } ? hash[..12] : hash;
 
@@ -289,6 +317,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             EnvFromConnections = Bindings(d["envFromConnections"]),
             Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"), Folder = OptText(d, "folder"),
             Params = TaskParams.Parse(d["params"]),
+            RunsAtOnce = d["runsAtOnce"] switch
+            {
+                null => 1,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out _) => int.MaxValue, // out of range: refused by the rules with the range
+                _ => throw new ArgumentException($"runs at once is a whole number from 1 to {HostTaskRules.MaxRunsAtOnce}"),
+            },
         };
     }
 
@@ -343,10 +378,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             Tool(RunTool, "Run one of the programs on your team's list (task_list) on the person's computer, by its name. You give the name, a reason and, for a program with parameters, " +
                           "a value for each (values); you cannot give other arguments or environment. " +
                           "One the person always allows runs at once, for any value that passes its check; otherwise the Manager's call asks the person, and a member is told to ask its Manager. " +
+                          "A request for the same program and values as a run already going or queued joins that run, and one for a commit that is an ancestor of a queued or running run's commit is covered by it; either way you get that run's result. " +
                           "You get a one-line answer at once and are woken with the result (exit code, duration, output tail, log path): end your turn instead of waiting.",
                 ("name", "string", "The program's name on the list (see task_list).", true),
                 ("reason", "string", "Why you need it, in one line (shown to the person, as your words).", true),
-                ValuesParam()),
+                ValuesParam(),
+                RunAnywayParam("Only the Manager may set it.")),
             request,
         ];
     }
@@ -468,6 +505,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         RequestKind.Asked => $"asked (request {r.AskId}): the person decides in the app (the bell at the top, or Needs you). Nothing runs until they allow it. {then}",
         RequestKind.AlreadyWaiting => $"asked (request {r.AskId}): the same request already waits for the person's answer. Do not ask again. {then}",
         RequestKind.Started => $"started (run {r.RunId}): the person always allows this program for the team, so it runs now. {then}",
+        RequestKind.Queued when r.Covered is not null =>
+            $"{r.Covered} (run {r.RunId} waits for it and gets its result): the person always allows this program for the team. {then}",
         RequestKind.Queued => $"queued (run {r.RunId}): {r.Message}. The person always allows this program for the team; it starts by itself when it is its turn. {then}",
         _ => r.Text,
     };
@@ -484,15 +523,26 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             var asked = await tasks.RequestProgramAsync(teamId, ReadRequest(args, RequestTool), run.Member.Qualified, "manager", run.Correlation, run.Causation, ct);
             return RequestAnswer(asked, "You are woken with their answer and, when it is allowed, the result. Tell the person in one sentence that a request waits for their answer, then end your turn.");
         }
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason" or "values")) is { } extra)
-            throw new ArgumentException($"task_run takes only 'name', 'reason' and 'values', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("name" or "reason" or "values" or "runAnyway")) is { } extra)
+            throw new ArgumentException($"task_run takes only 'name', 'reason', 'values' and 'runAnyway', not '{extra}': the program, its arguments and its environment are the ones on the team's list");
         var a = new RpcArgs(args, ArgErrors.Tool);
         var name = a.Text("name", trim: false, message: "'name' is required (see task_list)");
         var reason = a.OptStr("reason");
+        var anyway = RunAnyway(args);
+        if (anyway && !manager) return "refused: " + MemberMayNotRunAnyway;
         var result = await tasks.RequestAsync(teamId, name, reason ?? "", run.Member.Qualified, run.Correlation, run.Causation, ct, mayAsk: manager, askerKind: manager ? "manager" : "member",
-            values: TaskParams.ParseValues(args["values"]));
+            values: TaskParams.ParseValues(args["values"]), runAnyway: anyway);
         return result.Text;
     }
+
+    /// <summary>What a member that is not its team's Manager is told when it asks to run a program anyway.</summary>
+    public const string MemberMayNotRunAnyway = "only the person or your team's Manager may run a program anyway. "
+        + "Ask without runAnyway: your request then joins a run of the same program and values already going, or one of a newer commit, and gets its result.";
+
+    /// <summary>The <c>runAnyway</c> parameter of a run by name.</summary>
+    public static ToolParam RunAnywayParam(string who) => ("runAnyway", "boolean",
+        "true: start a run of its own even when a run of the same program and values, or of a newer commit (one this commit is an ancestor of), is already going or queued. "
+        + "Left out: the request joins that run and gets its result (when the newer commit's run fails, this commit runs on its own). " + who, false);
 
     private async Task<IReadOnlyList<JsonObject>> ListStatesAsync(long teamId, CancellationToken ct)
     {

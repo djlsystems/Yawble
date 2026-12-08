@@ -206,7 +206,10 @@ public static class CompanionTools
             "team_repo_remove" => $"Take repository {Text(args, "name")} away from team {team} (its folder on this computer is kept).",
             "deliverable_close" => $"Close deliverable #{Text(args, "deliverable")} of team {team} without declaring it complete" + (Text(args, "reason") is { } r ? $": {r}" : "") + ".",
             "backup_now" => "Make a backup of the app's data now.",
-            "host_task_run" => $"Ask to run the program {Text(args, "task")} of team {team} on this computer: {Text(args, "reason")}. It then waits for your Allow once / Always allow on its request like an agent's, unless you always allow it.",
+            "host_task_run" => $"Ask to run the program {Text(args, "task")} of team {team} on this computer: {Text(args, "reason")}. It then waits for your Allow once / Always allow on its request like an agent's, unless you always allow it."
+                + (args["runAnyway"] is System.Text.Json.Nodes.JsonValue anyway && anyway.TryGetValue<bool>(out var own) && own
+                    ? " It runs on its own even when a run of the same program and values is already going."
+                    : " When a run of the same program and values, or of a newer commit, is already going, it joins that run and gets its result."),
             "git_merge_team" => $"Merge team {team}'s branch into the base branch of its {repo} repository. The team's branches on origin whose work is then all in the base branch are deleted there (they stay in the team repository).",
             "backup_restore" => $"Restore the backup {Text(args, "backup")}: it is staged and replaces the app's data when the app restarts.",
             NetworkAllow => $"Let every agent and script of team {team} reach {Text(args, "host")?.ToLowerInvariant()} (the team's network allow list)" + (Text(args, "reason") is { } why ? $": {why}" : "") + ".",

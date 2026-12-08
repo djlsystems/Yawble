@@ -144,6 +144,19 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
 - After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 3 times per
   deliverable.
 - When a run ends with its deliverable still open and nothing else working on it, the Manager gets one reminder.
+- **Stalled deliverables.** At every run end, and once a minute, the app looks for an open deliverable at a dead end: no
+  member of its team running or queued, no ask, host task approval, host task run or script run of the team pending, no
+  question or blocked report waiting on the person, no wake (wake_me) or automatic resume due within the grace period,
+  the team not paused, and a run slot free. One that stays so for the grace period (5 minutes by default, kept on this
+  computer, 1 to 240) gets a nudge for its Manager in its thread: "Deliverable N has nothing in motion: ...". At most 2
+  nudges per deliverable in 2 hours. After that, or when the Manager's run after a nudge leaves the same dead end, it is
+  raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
+  something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
+  raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
+  (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
+  automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and
+  team_deliverables say "stalled" with the time in UTC. Within the grace period, before a nudge, nothing says stalled.
 - **Deliverable expiry.** An open deliverable with no activity for the team's **deliverableExpiryDays** (Team settings, 1 to 365,
   default 3; settable from the cloud like the other team settings) is closed by the app as **expired**, distinct from
   closed by a person and from completed. Activity is any message in it (an instruction, a run's report, a hand-back, a
@@ -1220,7 +1233,32 @@ does not count as changed. One program runs at a time per entry and per checkout
 now**, or that is always allowed) while another uses the same checkout waits its turn, saying "Allowed: waits for run
 36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
 meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
-for it; if the app restarts first, a waiting run does not run and whoever asked is told. A program can take checked
+for it; if the app restarts first, a waiting run does not run and whoever asked is told.
+- **Runs at once.** An entry's **Runs at once** (1 to 8, 1 by default) lets that many of its runs start together on
+  its checkout; another entry still waits for the checkout. Changing only this keeps Always allow. A host run takes no
+  heavy-work lease or run memory, at any setting.
+- **The same run twice.** A request for the same entry, team and values as a run that is running or waiting (a commit
+  compared as its full sha, at the same checkout commit and pinned files) starts nothing: it **joins** that run, and
+  everyone who asked gets its result and is woken with it ("joined run 12 (same task and values)").
+- **An older commit.** A waiting request whose commit is an ancestor of the commit of a newer waiting or running run
+  of the same entry and team, every other value equal, is **covered** by it: checked when it is asked for and again
+  when its turn comes ("covered by run 12 (1a2b3c4d is an ancestor of 5e6f7a8b)"). When that run passes (exit 0), so
+  does the covered request; when it fails, is stopped, cancelled or never runs, the covered request goes back in the
+  queue and runs on its own for its own commit ("run 12 failed, so 1a2b3c4d runs on its own as run 10"). Nothing is
+  covered across teams or entries, by other values (only commit parameters fold), or by a commit it is not an
+  ancestor of.
+- **Run anyway.** **Run now** and `host_task_run` (the Concierge, a companion client) take `runAnyway: true`, and so
+  does a Manager's `task_run`: the run neither joins nor is covered. A member is refused ("only the person or your
+  team's Manager may run a program anyway").
+- `host_task_status`, the answers and the wake-ups say which run covered a request and, when it then ran on its own,
+  why. What the window reads (`tasks.runs`, `tasks.list`'s `lastRun`, `tasks.run`): a run's `coveredBy`
+  `{runId: number, relation: 'same' | 'ancestor', commit: string | null, coveringCommit: string | null} | null`
+  (null for a run nothing covers; kept on the record once it is over) and `coverNote` (string | null, the "runs on its
+  own" sentence); an entry's `runsAtOnce: number` (in `tasks.list`, on the entry and in its `def`, which `tasks.save`
+  takes) and `runningRunIds`; and `tasks.runNow`'s `runAnyway: boolean`. A joined or covered request answers kind
+  `queued` with its own `runId`.
+
+A program can take checked
 parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's
 name) is filled in for each run with a value that must pass its check before anything is asked or run. A commit must
 be a commit of that repository (a sha, the team's branch, a member's branch or a tag) and is passed as its full sha; a

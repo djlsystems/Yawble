@@ -56,6 +56,12 @@ public sealed record RunSpec
 
     /// <summary>The team has Read the web on: the CA and bundle the run trusts (<see cref="ReadWebTrust"/>); null = off, none of it.</summary>
     public ReadWebTrust? ReadWeb { get; init; }
+
+    /// <summary>A Yawble Agent run's computer policy (its file and this computer's instance id); null = none applied. Other CLIs ignore it.</summary>
+    public YawbleAgentPolicyFile? YawbleAgentPolicy { get; init; }
+
+    /// <summary>A Yawble Agent run's computer policy turns yolo mode off; such a run is refused (the launcher refuses it first). Other CLIs ignore it.</summary>
+    public YawbleAgentNoYolo? YawbleAgentNoYolo { get; init; }
 }
 
 /// <summary>
@@ -233,7 +239,7 @@ public static partial class SandboxRequestCompiler
             ]);
 
         var env = BaseEnvironment(run, runTemp);
-        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken, run.Model)) env[k] = v;
+        foreach (var (k, v) in AgentPresets.Environment(l, run.Credential, run.RunToken, run.Model, run.YawbleAgentPolicy)) env[k] = v;
         // HOME is the canonical workspace, like cwd and the grants: an app data root reached through a symlink
         // (macOS temp folders, /var -> /private/var) must not give the sandbox a HOME outside its own grants.
         env["HOME"] = R(l.Workspace);
@@ -316,7 +322,7 @@ public static partial class SandboxRequestCompiler
             new ComputeLimits(policy.Compute.IdleTimeoutSec, policy.Compute.WallTimeoutSec, policy.Compute.DiskMb),
             new GatewayPlan(run.GatewayPort, [.. policy.AllowHosts, .. AgentPresets.PassthroughHosts(run.Credential)],
                 AgentPresets.Vhosts(run.Credential)),
-            [.. AgentPresets.Seeds(l, run.Credential, run.Model), .. ReadWebSeeds(l, run.ReadWeb)],
+            [.. AgentPresets.Seeds(l, run.Credential, run.Model, run.YawbleAgentPolicy), .. ReadWebSeeds(l, run.ReadWeb)],
             policy)
         { Argv = argv, DeniedChanges = deniedChanges };
 

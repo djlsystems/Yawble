@@ -40,7 +40,8 @@ internal static class DeliverableIdleness
         if (pending.Any(p => p.Correlation == correlation)) return null;
         if (openWakes() != 0) return null;
         if (ResumeDue(thread)) return null;
-        var activity = thread.Where(m => m.Type is not (MessageTypes.DeliverableExpired or DeliverableExpiring)).ToList();
+        // The app's own notes (the expiry warning, a stall raised to the person) are not activity.
+        var activity = thread.Where(m => m.Type is not (MessageTypes.DeliverableExpired or DeliverableExpiring or DeliverableStallRules.StalledType)).ToList();
         if (activity.Count == 0) return null;
         var last = activity.Max(m => m.OccurredAt);
         var row = expiry();

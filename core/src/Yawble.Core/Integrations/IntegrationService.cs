@@ -946,7 +946,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         catch (ArgumentException) { return null; }
     }
 
-    /// <summary>Whether the approval card may offer "always allow": the ask has a row to remember it under and the row is not a sign-in.</summary>
+    /// <summary>
+    /// Whether the approval card may offer "always allow": the ask has a row to remember it under and the row is not a sign-in;
+    /// or it is a passthrough line that can only read the team's own repository, remembered as that exact line.
+    /// </summary>
     private bool CanAlways(AskRow a)
     {
         // a mailbox send is approved once: whether sends ask is the send policy's mode
@@ -955,7 +958,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         {
             return a.Integration.StartsWith("mcp:", StringComparison.Ordinal) ? Discover.CanAlwaysMcp(a.Integration[4..], a.Action ?? a.Args[0])
                 : a.Integration.StartsWith("api:", StringComparison.Ordinal) ? CanAlwaysApi(a.Integration[4..], a.Action ?? a.Args[0])
-                : Discover.CanAlways(a.Integration, a.Args, a.Action);
+                : Discover.CanAlways(a.Integration, a.Args, a.Action) || CanAlwaysReadOnlyLine(a);
         }
         catch (ArgumentException) { return false; }
     }

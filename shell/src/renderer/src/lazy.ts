@@ -57,6 +57,7 @@ export const TerminalView = page(() => import('./components/TerminalView.vue'));
 // until a request comes, so neither a loading note nor a failure is drawn.
 export const DeviceApprovalDialog = defineAsyncComponent(() => import('./components/DeviceApprovalDialog.vue'));
 export const YuriRequestDialog = defineAsyncComponent(() => import('./components/YuriRequestDialog.vue'));
+export const OrgActionPrompt = defineAsyncComponent(() => import('./components/OrgActionPrompt.vue'));
 
 // ---- dialogs opened by a click
 export const NewTeamDialog = dialog(() => import('./components/NewTeamDialog.vue'));
