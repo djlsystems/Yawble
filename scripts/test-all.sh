@@ -23,8 +23,6 @@ node --test scripts/tests/release-platform.test.mjs
 node --test packaging/tests/nsis-include.test.mjs
 # Where the Windows signing hook finds its tools (empty files in a temp folder stand in for them; nothing is signed).
 node --test packaging/tests/windows-signing.test.mjs
-# The packaged app's Electron fuses and archive integrity record, on a copy of the Electron binary (written and read, never started).
-node --test packaging/tests/fuses.test.mjs
 
 # The code browser's unit tests (vitest).
 (
@@ -35,6 +33,14 @@ node --test packaging/tests/fuses.test.mjs
 
 cd shell
 [ -d node_modules ] || npm ci
+# The packaged app's Electron fuses and archive integrity record, on a copy of the Electron binary (written and read, never
+# started). It copies Electron from shell/node_modules, so it runs after the shell's npm ci, and needs packaging's own
+# packages (@electron/asar).
+(
+  cd "$root/packaging"
+  [ -d node_modules ] || npm ci
+  node --test tests/fuses.test.mjs
+)
 npm run typecheck
 npm run lint
 npm run build
