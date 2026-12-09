@@ -21,6 +21,12 @@ public sealed class BusOptions
     /// </summary>
     public Scheduling.RunMemoryGate MemoryGate { get; init; } = Scheduling.RunMemoryGate.Open;
 
+    /// <summary>
+    /// The kernel memory hold (Scheduling.KernelHoldGate), asked at every admission with a queued entry: while it answers
+    /// a hold, nothing queued starts. The default never holds.
+    /// </summary>
+    public Func<Ops.KernelMemoryHold?> KernelHold { get; init; } = Scheduling.KernelHoldGate.Open;
+
     /// <summary>The causation depth limit. 0 turns it off.</summary>
     public int DepthLimit { get; init; } = 200;
 
@@ -636,7 +642,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
                 _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
-                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now), MemoryWait = state == "queued" ? _memoryWait : null };
+                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now), MemoryWait = state == "queued" ? _memoryWait : null,
+                    KernelMemoryHold = state == "queued" ? _kernelHold : null };
         }).ToArray();
     }
 
@@ -798,6 +805,15 @@ public sealed partial class BusEngine : IAsyncDisposable
         // Every sandbox holds a slot: member runs, Manager runs and interactive sessions.
         // A member whose folders a reset is clearing keeps its place in the queue until they are cleared.
         IReadOnlyList<BusStore.QueueRow> eligible = [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))];
+        // The kernel memory hold: nothing queued starts, not even the one run the memory budget always lets start.
+        var hold = eligible.Count > 0 ? _options.KernelHold() : null;
+        if (hold is not null && _kernelHold is null) Log($"queued runs wait: {hold.Text}");
+        _kernelHold = hold;
+        if (hold is not null)
+        {
+            _memoryWait = null;
+            return;
+        }
         // The memory budget is read only when a slot is free for a queued entry. A null answer counts a start.
         var gate = _options.MemoryGate;
         var memory = eligible.Count > 0 && SlotsInUse < Math.Max(1, limit) ? gate.TryStart() : null;
