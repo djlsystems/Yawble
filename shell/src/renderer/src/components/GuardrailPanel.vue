@@ -5,7 +5,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi, when } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
-import { memoryWaitOf, memoryWaitText, queuedWaitText } from '../waiting';
+import { holdText, queuedWaitText } from '../waiting';
 
 // The in-app guardrail check: runs the escape battery in a sandbox under this agent's
 // effective policy (or the global policy alone when no member is given) and shows each probe as BLOCKED or ALLOWED
@@ -30,9 +30,9 @@ const progressLine = computed(() => {
   const s = state.value;
   if (s?.state !== 'running') return null;
   if (s.phase === 'running') return 'Running the probes in the sandbox…';
-  const mem = memoryWaitOf(s.memoryWait);
-  if (s.position != null) return `Queued · position ${s.position} in the global run queue · ${queuedWaitText(mem)}`;
-  return mem ? `Queued · ${memoryWaitText(mem)}` : 'Queued · waiting to start';
+  const held = holdText(s);
+  if (s.position != null) return `Queued · position ${s.position} in the global run queue · ${held ?? queuedWaitText(null)}`;
+  return held ? `Queued · ${held}` : 'Queued · waiting to start';
 });
 
 const verdictLine = computed(() => {
