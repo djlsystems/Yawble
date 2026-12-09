@@ -47,7 +47,7 @@ public static class BusHost
         string? appDataRoot = null, Skills.SkillCatalog? skills = null,
         Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? availableAgents = null,
         Func<IAgentRunner, IAgentRunner>? wrapRunner = null, Teams.TeamEnvVault? envVault = null,
-        Scheduling.RunMemoryGate? memoryGate = null)
+        Scheduling.RunMemoryGate? memoryGate = null, Func<Ops.KernelMemoryHold?>? kernelHold = null)
     {
 #if YAWBLE_TEST_RUNNERS
         var chosen = runner ?? env(RunnerVariable) switch
@@ -79,6 +79,8 @@ public static class BusHost
             HeavyWorkAtOnce = Scheduling.PolicyRunLimit.HeavyFrom(connectionString),
             // The memory budget for agent runs gates admission too (a start gate; it never stops a running run).
             MemoryGate = memoryGate ?? Scheduling.RunMemoryGate.Open,
+            // And the kernel memory watchdog's hold: while it holds, nothing queued starts.
+            KernelHold = kernelHold ?? Scheduling.KernelHoldGate.Open,
             Skills = skills,
             AvailableAgents = availableAgents,
             Repos = repos,
