@@ -98,6 +98,6 @@ public sealed class LauncherInteractiveSessions(InteractiveSessions sessions, Te
                 hub.Write(channel, $"\r\n\x1b[31m■ the interactive session did not start: {outcome.Reason}\x1b[0m\r\n");
         }, ct);
         if (!ticket.Admission.IsCompleted && await ticket.PositionAsync() is { } position)
-            hub.Write(channel, $"\r\n\x1b[33m… {Scheduling.SchedulerSnapshot.QueuedLabel(Bus.QueueKinds.Interactive, position, 0, await ticket.MemoryWaitAsync())}\x1b[0m\r\n");
+            hub.Write(channel, $"\r\n\x1b[33m… {Scheduling.SchedulerSnapshot.QueuedLabel(Bus.QueueKinds.Interactive, position, 0, await ticket.MemoryWaitAsync(), await ticket.KernelMemoryHoldAsync())}\x1b[0m\r\n");
     }
 }

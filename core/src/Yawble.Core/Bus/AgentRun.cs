@@ -40,6 +40,9 @@ public sealed record MemberStatus(string Name, string Role, string State, int? Q
 
     /// <summary>While queued: the queue waits for memory, not for a slot (null: waiting for a slot as usual).</summary>
     public Scheduling.MemoryWait? MemoryWait { get; init; }
+
+    /// <summary>While queued: the kernel memory watchdog holds every start (null: not held). On the wire as kernelMemoryHold.</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold { get; init; }
 }
 
 /// <summary>One run's view of the bus: its batch, and the tools its agent may call.</summary>
@@ -406,6 +409,9 @@ public sealed class SessionTicket
 
     /// <summary>While queued: what the queue waits for when it is memory, not a slot; null otherwise (or once admitted or withdrawn).</summary>
     public Task<Scheduling.MemoryWait?> MemoryWaitAsync() => _engine.SessionMemoryWaitAsync(this);
+
+    /// <summary>While queued: the kernel memory watchdog's hold when it holds every start; null otherwise (or once admitted or withdrawn).</summary>
+    public Task<Ops.KernelMemoryHold?> KernelMemoryHoldAsync() => _engine.SessionKernelHoldAsync(this);
 
     /// <summary>The person closes the window before the session started.</summary>
     public Task WithdrawAsync() => _engine.WithdrawSessionAsync(this);

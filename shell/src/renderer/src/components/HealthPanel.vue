@@ -7,6 +7,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import OnlyOnComputer from './OnlyOnComputer.vue';
 import InfoTip from './InfoTip.vue';
+import KernelMemoryRow from './KernelMemoryRow.vue';
 import { healthTips } from '../settingsTips';
 import { cloudAllowed } from '../cloudAllows';
 import { openDeliverablesPage } from '../deliverables/page';
@@ -15,7 +16,8 @@ import { checkedText } from '../healthTime';
 
 /**
  * Settings > Health: the doctor's last checks as the core kept them (ops.doctorLast) with when they ran, Run checks
- * (ops.doctor), and one button per fix (ops.doctorFix). Opening the tab runs nothing.
+ * (ops.doctor), and one button per fix (ops.doctorFix). Opening the tab runs nothing; it only reads the Kernel memory
+ * row's watchdog (KernelMemoryRow).
  */
 const props = defineProps<{ api: YawbleApi }>();
 /** Whether this view may apply a fix (the window always; a remote view under "Installs and updates": one installs git). */
@@ -52,9 +54,12 @@ type FixAnswer = { done: boolean; needsConfirm: boolean; message: string; target
 
 // One ops.doctor at a time; a reload asked for while one runs (Run checks, then a Fix) runs once more after it.
 let again = false;
+/** Moved on by Run checks: the Kernel memory row reads its watchdog again too. */
+const kernelRefresh = ref(0);
 async function load() {
   if (running.value) { again = true; return; }
   running.value = true;
+  kernelRefresh.value++;
   error.value = null;
   try {
     do {
@@ -152,6 +157,7 @@ onMounted(readLast);
     <p v-if="message" class="muted" data-test="health-message">{{ message }}</p>
     <LoadingNote v-if="!lastRead && !checks && !error" text="Loading health checks…" />
     <p v-if="lastRead && !checks && !error && !running" class="muted" data-test="health-never">The checks have not run since Yawble started. Run checks to see how this computer is doing.</p>
+    <KernelMemoryRow :api="api" :refresh="kernelRefresh" />
     <ul v-if="checks" class="checks">
       <li v-for="c in checks" :key="c.id" :class="c.status" data-test="health-check" :data-status="c.status">
         <span class="dot" :aria-label="c.status">{{ c.status === 'ok' ? '✓' : c.status === 'warn' ? '!' : '✕' }}</span>
