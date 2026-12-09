@@ -1755,10 +1755,24 @@ export interface BusMessage {
   payload: string;
   source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
 }
-/** bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. */
+/**
+ * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in
+ * a deliverable that has ended is answered only with reopen true (it reopens the deliverable and wakes the Manager);
+ * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
+ */
 export type BusAnswerParams =
-  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[] }
-  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[] };
+  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+/**
+ * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
+ * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
+ * Not in bus.decisions, so not counted in Needs You or the bell.
+ */
+export interface OldDecision extends Decision {
+  deliverableState: 'completed' | 'closed' | 'expired' | (string & {});
+  endedAt: string;
+  age: string;
+}
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
