@@ -841,10 +841,11 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Fetches the team repository's branches into the shared view, and rewrites its bundle only when a branch head
-    /// moved, appeared or went (or the bundle is missing, or the last update did not finish): an unchanged bundle file
-    /// is left as it is, so members reading it are not disturbed for nothing.
+    /// moved, appeared or went, when the bundle's own heads are not the shared view's (behind, missing, or unreadable),
+    /// or when the last update in this process did not finish: a bundle that matches is left as it is, so members
+    /// reading it are not disturbed for nothing.
     /// </summary>
-    private async Task UpdateSharedAtAsync(string shared, string repoPath, string baseBranch, CancellationToken ct)
+    internal async Task UpdateSharedAtAsync(string shared, string repoPath, string baseBranch, CancellationToken ct)
     {
         var key = SharedKey(shared);
         try
@@ -855,10 +856,13 @@ public sealed partial class TeamRepos
                 await Git.RunAsync(null, ct, "init", "-q", "--bare", "-b", baseBranch, shared);
             }
             var before = await SharedHeadsAsync(shared, ct);
-            await Git.FetchLocalOrThrowAsync(shared, ["fetch", "-q", "--no-tags", "--prune", "--no-write-fetch-head", "--no-recurse-submodules", "--",
+            if (SharedFetchSeam is { } seam) await seam(shared, repoPath, ct);
+            else await Git.FetchLocalOrThrowAsync(shared, ["fetch", "-q", "--no-tags", "--prune", "--no-write-fetch-head", "--no-recurse-submodules", "--",
                 repoPath, "+refs/heads/*:refs/heads/*"], ct);
             var after = await SharedHeadsAsync(shared, ct);
-            if (before != after || _staleShared.ContainsKey(key) || (after.Length > 0) != File.Exists(Path.Combine(shared, SharedBundleFile)))
+            // The bundle on disk is compared too: that is what still tells, after a restart, that an update was cut off
+            // between the fetch above and the bundle write (the stale flag lives only as long as this process).
+            if (before != after || _staleShared.ContainsKey(key) || !await BundleMatchesAsync(shared, after, ct))
                 await WriteSharedBundleAsync(shared, ct);
             _staleShared.TryRemove(key, out _);
         }
@@ -870,11 +874,43 @@ public sealed partial class TeamRepos
         }
     }
 
+    /// <summary>
+    /// Stands in for the fetch of the host repository's branches into a shared view (shared, host repository). For
+    /// tests only: git's transport between two folders cannot start inside an agent's sandbox, a bundle can.
+    /// </summary>
+    internal Func<string, string, CancellationToken, Task>? SharedFetchSeam { get; set; }
+
     /// <summary>The shared view's branch heads, "ref sha" lines (empty when it has none).</summary>
     private async Task<string> SharedHeadsAsync(string shared, CancellationToken ct) =>
         await Git.RunAsync(shared, ct, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/");
 
-    /// <summary>Shared views whose last update failed part way (the bundle may be behind their branches).</summary>
+    /// <summary>
+    /// Whether the shared view's bundle holds exactly <paramref name="heads"/> (its "ref sha" lines): no bundle when
+    /// there are no heads, else one whose branch heads are the same. A bundle git cannot read counts as different.
+    /// </summary>
+    private async Task<bool> BundleMatchesAsync(string shared, string heads, CancellationToken ct)
+    {
+        var bundle = Path.Combine(shared, SharedBundleFile);
+        if (!File.Exists(bundle)) return heads.Length == 0;
+        if (heads.Length == 0) return false;
+        var listed = await Git.TryRunAsync(shared, ["bundle", "list-heads", bundle], ct);
+        return listed.ExitCode == 0 && BundleHeads(listed.Stdout) == SortedLines(heads);
+    }
+
+    /// <summary>The branch heads of <c>git bundle list-heads</c> output ("sha ref" lines), as sorted "ref sha" lines.</summary>
+    internal static string BundleHeads(string listHeads) =>
+        SortedLines(string.Join('\n', listHeads.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split(' ', 2))
+            .Where(parts => parts.Length == 2 && parts[1].StartsWith("refs/heads/", StringComparison.Ordinal))
+            .Select(parts => parts[1] + " " + parts[0])));
+
+    private static string SortedLines(string text) =>
+        string.Join('\n', text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// Shared views whose last update failed part way (the bundle may be behind their branches): the fast path within
+    /// one process. Only the comparison of the bundle on disk with the shared view's heads survives a restart.
+    /// </summary>
     private readonly ConcurrentDictionary<string, byte> _staleShared = new(PathComparison == StringComparison.OrdinalIgnoreCase
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -998,7 +1034,11 @@ public sealed partial class TeamRepos
                 else active.Add(member);
             }
             await Parallel.ForEachAsync(StartUpGroups(active), new ParallelOptions { MaxDegreeOfParallelism = StartUpTeamsAtOnce, CancellationToken = ct },
-                async (group, groupCt) => await FetchBackEachAsync(group, tally, groupCt));
+                async (group, groupCt) =>
+                {
+                    await FetchBackEachAsync(group, tally, groupCt);
+                    await RefreshSharedViewsAtStartAsync(group, groupCt);
+                });
         }
         finally
         {
@@ -1031,6 +1071,51 @@ public sealed partial class TeamRepos
             catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
             {
                 _log?.Invoke($"{member.Qualified}: start-up fetch-back failed: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The start-up fetch-back's last step for a group of teams: each team's shared views (the main repository's, and
+    /// each writable extra's) are brought level with their host repositories once, even when every clone was left
+    /// alone as unchanged. A previous process may have died after a fetch-back recorded its commit and before the
+    /// shared view or its bundle was written; nothing in memory remembers that, so the views and bundles on disk are
+    /// compared. A view whose heads are its host repository's and whose bundle holds them costs only those reads; any
+    /// other is updated. Under each team's lock; a failure is logged, never thrown. A view never made is left alone.
+    /// </summary>
+    private async Task RefreshSharedViewsAtStartAsync(IEnumerable<MemberRef> members, CancellationToken ct)
+    {
+        foreach (var (teamId, team) in members.Select(m => (m.TeamId, m.Team)).Distinct())
+        {
+            if (RepoOf(teamId) is not { } repo) continue;
+            var views = new List<(string Shared, string RepoPath, string BaseBranch)> { (SharedRepoPath(team), repo.Path, repo.BaseBranch) };
+            views.AddRange(ExtrasOf(teamId).Where(e => e.Writable).Select(e => (ExtraSharedPath(team, e.Name), e.Path, e.BaseBranch)));
+            var gate = _teamLocks.GetOrAdd(teamId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct);
+            try
+            {
+                foreach (var (shared, repoPath, baseBranch) in views)
+                {
+                    if (!Directory.Exists(Path.Combine(shared, "objects")) || !Directory.Exists(repoPath)) continue;
+                    try
+                    {
+                        var heads = await SharedHeadsAsync(repoPath, ct);
+                        if (heads == await SharedHeadsAsync(shared, ct) && await BundleMatchesAsync(shared, heads, ct)) continue;
+                        await UpdateSharedAtAsync(shared, repoPath, baseBranch, ct);
+                        Logs.Diag.Info("teams", $"team {team}: the shared view of {repoPath} was behind it at start-up and is brought up to date",
+                            ("team", team), ("repo", repoPath));
+                    }
+                    catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+                    {
+                        Logs.Diag.Warning("teams", $"team {team}: the shared view of {repoPath} was not updated at start-up: {e.Message}",
+                            ("team", team), ("repo", repoPath));
+                        _log?.Invoke($"team {team}: the shared view of {repoPath} was not updated at start-up: {e.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                gate.Release();
             }
         }
     }
