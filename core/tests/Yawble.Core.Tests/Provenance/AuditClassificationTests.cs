@@ -146,6 +146,8 @@ public class AuditClassificationTests
         "members.update",
         "network.answer",
         "ops.backupNow",
+        // Run anyway through a kernel memory hold.
+        "ops.kernelMemoryOverride",
         "ops.restore",
         "ops.setKeepDaily",
         "policy.addTeamFolder",
