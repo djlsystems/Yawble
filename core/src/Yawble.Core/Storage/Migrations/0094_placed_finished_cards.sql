@@ -1,7 +1,6 @@
--- 0094 a one-time clean-up of the board: finished cards held in To Do or In Progress because someone had placed them
--- there. A placed card kept its lane when its run finished, so work that was done stayed on the board as still to do.
+-- 0094 a one-time clean-up of the board: finished cards stuck in To Do or In Progress, placed there or not. Work that
+-- was done stayed on the board as still to do after its deliverable had ended.
 -- A card moves to Done when all of these hold:
---   it was placed (placed = 1);
 --   it is in the To Do or In Progress lane (lane 'todo' or 'in-progress'); Done and Needs You are never touched;
 --   its status says the work finished: 'completed', 'handback' or 'done' (a queued, running, stopped, blocked, failed
 --   or needs-decision card is left alone);
@@ -19,8 +18,7 @@ SELECT c.id AS id,
        max(c.updated_at, coalesce((SELECT m.occurred_at FROM deliverable_heads h JOIN messages m ON m.seq = h.last_end
                                     WHERE h.id = c.deliverable), c.updated_at)) AS at
   FROM board_cards c
- WHERE c.placed = 1
-   AND c.lane IN ('todo', 'in-progress')
+ WHERE c.lane IN ('todo', 'in-progress')
    AND c.status IN ('completed', 'handback', 'done')
    AND (c.deliverable IS NULL
         OR NOT EXISTS (SELECT 1 FROM deliverable_heads h WHERE h.id = c.deliverable)

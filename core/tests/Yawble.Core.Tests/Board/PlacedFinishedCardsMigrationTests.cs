@@ -7,7 +7,7 @@ using Yawble.Core.Storage;
 namespace Yawble.Core.Tests.Board;
 
 /// <summary>
-/// Migration 0094: placed cards whose work finished (completed, handback, done) and whose deliverable ended, held in To
+/// Migration 0094: cards, placed or not, whose work finished (completed, handback, done) and whose deliverable ended, held in To
 /// Do or In Progress, move to Done and are no longer placed, with one trail line and a Was done timeline line; every
 /// other card is left as it was. The database is built with every migration up to 0093 (as the app left it), seeded,
 /// then brought up to date. Fakes only: a temp SQLite file.
@@ -65,12 +65,13 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
         Card(c, 3, "done", "todo", 1, "999", "2026-11-21T08:00:00.0000000+00:00", 0);             // deliverable gone: moves
         Card(c, 4, "completed", "in-progress", 1, "NULL", "2026-11-22T08:00:00.0000000+00:00", 0); // no deliverable: moves
         Card(c, 5, "handback", "todo", 1, "250", "2026-10-05T08:00:00.0000000+00:00", 1);         // expired, timeline from trail: moves
+        Card(c, 6, "handback", "todo", 0, "200", "2026-11-25T08:00:00.0000000+00:00", 0);         // not placed, closed deliverable: moves
+        Card(c, 7, "completed", "in-progress", 0, "100", "2026-12-05T08:00:00.0000000+00:00", 0); // not placed, completed deliverable: moves
 
         Card(c, 11, "completed", "in-progress", 1, "300", "2026-12-07T10:00:00.0000000+00:00", 0); // deliverable open
         Card(c, 12, "handback", "todo", 1, "400", "2026-11-06T10:00:00.0000000+00:00", 0);         // told again after its end
         Card(c, 13, "completed", "blocked", 1, "100", "2026-12-05T08:00:00.0000000+00:00", 0);     // Needs You lane
         Card(c, 14, "completed", "done", 1, "100", "2026-12-05T08:00:00.0000000+00:00", 0);        // already in Done
-        Card(c, 15, "completed", "in-progress", 0, "100", "2026-12-05T08:00:00.0000000+00:00", 0); // not placed
         Card(c, 16, "running", "in-progress", 1, "100", "2026-12-05T08:00:00.0000000+00:00", 0);   // still running
         Card(c, 17, "failed", "todo", 1, "100", "2026-12-05T08:00:00.0000000+00:00", 0);           // failed
         Card(c, 18, "queued", "todo", 1, "100", "2026-12-05T08:00:00.0000000+00:00", 0);           // queued
@@ -95,7 +96,7 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
     }
 
     [Fact]
-    public void PlacedFinishedCards_MoveToDone_Unplaced_WithATrailLineAndAWasDoneLine()
+    public void FinishedCards_PlacedOrNot_MoveToDone_Unplaced_WithATrailLineAndAWasDoneLine()
     {
         Seed();
         var before = DateTimeOffset.UtcNow.AddSeconds(-5);
@@ -110,6 +111,8 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
             [3] = ("done", "2026-11-21T08:00:00.0000000+00:00"),
             [4] = ("completed", "2026-11-22T08:00:00.0000000+00:00"),
             [5] = ("handback", "2026-10-06T09:00:00.0000000+00:00"),
+            [6] = ("handback", "2026-12-01T12:00:00.0000000+00:00"),
+            [7] = ("completed", "2026-12-05T08:00:00.0000000+00:00"),
         };
         var store = new BoardStore(Cs);
         foreach (var (id, (status, updated)) in expected)
@@ -129,7 +132,7 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
             Assert.Equal(Lanes.Done, card.Lane);
         }
         // the Was done line is at the card's new time, once, beside the line it had
-        for (var id = 1; id <= 4; id++)
+        foreach (var id in new long[] { 1, 2, 3, 4, 6, 7 })
         {
             var states = store.Timeline(id).Where(l => l.Kind == "state").ToList();
             Assert.Equal(2, states.Count);
@@ -147,7 +150,7 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
     public void OtherCards_AreLeftAsTheyWere()
     {
         Seed();
-        long[] untouched = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+        long[] untouched = [11, 12, 13, 14, 16, 17, 18, 19, 20, 21];
         var cards = untouched.ToDictionary(id => id, id => Row($"SELECT * FROM board_cards WHERE id = {id};"));
         var lines = Count("board_timeline");
 
@@ -159,9 +162,9 @@ public sealed class PlacedFinishedCardsMigrationTests : IDisposable
             Assert.Equal(1L, Scalar($"SELECT count(*) FROM board_trail WHERE card_id = {id};"));
             Assert.Equal(1L, Scalar($"SELECT count(*) FROM board_timeline WHERE card_id = {id};"));
         }
-        // only the four moved cards with a timeline got a line; card 5 gets its own from the trail
-        Assert.Equal(lines + 4, Count("board_timeline"));
-        Assert.Equal(5L, Scalar("SELECT count(*) FROM board_trail WHERE kind = 'done';"));
+        // only the six moved cards with a timeline got a line; card 5 gets its own from the trail
+        Assert.Equal(lines + 6, Count("board_timeline"));
+        Assert.Equal(7L, Scalar("SELECT count(*) FROM board_trail WHERE kind = 'done';"));
         Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_temp_master WHERE name = 'finished_0094';"));
     }
 
