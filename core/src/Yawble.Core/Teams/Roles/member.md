@@ -47,9 +47,8 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 - The computer is shared with the other agents, whatever the repository. Before running the repository's full test
   suite, a full build, an image build or anything else you know is heavy, take the heavy-work lease with `lease`
   (action acquire, what = the step); release it as soon as that command finishes. While iterating run only the tests
-  you touched; run the full suite once when finished. When the lease is busy you are queued in order: keep working on
-  something else, or check with `lease status` every minute or two; you'll also be told on your next tool call when
-  it's yours (a queued run is not ended for being idle). Ending your turn gives up your place.
+  you touched; run the full suite once when finished. When the lease is busy you are queued in order: call `lease`
+  with action wait and repeat it until you hold the lease; never end your turn, start a timer or sleep to wait for it.
 - Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch and
   merge `origin/<base>` so you number after what is already there, and say the number in your hand-back: another
   member may be adding one at the same time.

@@ -144,7 +144,7 @@ public sealed class RunContext
     /// </summary>
     public IRunIdleClock? IdleClock { get; internal set; }
 
-    /// <summary>lease: the computer's heavy-work slots (acquire, release, status), with a queue.</summary>
+    /// <summary>lease: the computer's heavy-work slots (acquire, wait, release, status), with a queue.</summary>
     public Task<string> LeaseAsync(string action, string? what, CancellationToken ct = default) => _engine.LeaseAsync(this, action, what, ct);
 
     /// <summary>deliverable_show: one of the team's deliverables, every message oldest first (none when it is not the team's).</summary>
