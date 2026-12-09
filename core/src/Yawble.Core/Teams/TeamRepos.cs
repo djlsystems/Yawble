@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -886,7 +887,8 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Whether the shared view's bundle holds exactly <paramref name="heads"/> (its "ref sha" lines): no bundle when
-    /// there are no heads, else one whose branch heads are the same. A bundle git cannot read counts as different.
+    /// there are no heads, else one whose branch heads are the same and whose pack is whole. A bundle git cannot read,
+    /// or one cut short or damaged after its header, counts as different.
     /// </summary>
     private async Task<bool> BundleMatchesAsync(string shared, string heads, CancellationToken ct)
     {
@@ -894,8 +896,58 @@ public sealed partial class TeamRepos
         if (!File.Exists(bundle)) return heads.Length == 0;
         if (heads.Length == 0) return false;
         var listed = await Git.TryRunAsync(shared, ["bundle", "list-heads", bundle], ct);
-        return listed.ExitCode == 0 && BundleHeads(listed.Stdout) == SortedLines(heads);
+        return listed.ExitCode == 0 && BundleHeads(listed.Stdout) == SortedLines(heads) && await BundlePackIntactAsync(bundle, ct);
     }
+
+    /// <summary>
+    /// Whether a bundle's pack (after its header's empty line) starts with "PACK" and ends with the checksum of its own
+    /// bytes, as every pack git writes does. git's list-heads and verify read only the header, so a file cut short
+    /// inside its pack passes both. Reads the whole file; false when it cannot be read.
+    /// </summary>
+    internal static async Task<bool> BundlePackIntactAsync(string bundle, CancellationToken ct)
+    {
+        try
+        {
+            await using var s = new FileStream(bundle, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, useAsync: true);
+            // The header: text lines up to an empty one (a capability line names a SHA-256 repository's format).
+            var header = new StringBuilder();
+            int b, previous = -1;
+            while (true)
+            {
+                if (header.Length > MaxBundleHeader || (b = s.ReadByte()) < 0) return false;
+                if (b == '\n' && previous == '\n') break;
+                header.Append((char)b);
+                previous = b;
+            }
+            var sha256 = header.ToString().Contains("@object-format=sha256", StringComparison.Ordinal);
+            var hashLength = sha256 ? 32 : 20;
+            var packLength = s.Length - s.Position;
+            if (packLength < 12 + hashLength) return false;
+            using var hash = IncrementalHash.CreateHash(sha256 ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA1);
+            var buffer = new byte[1 << 16];
+            var left = packLength - hashLength;
+            var first = true;
+            while (left > 0)
+            {
+                var read = await s.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), ct);
+                if (read <= 0) return false;
+                if (first && (read < 4 || buffer[0] != 'P' || buffer[1] != 'A' || buffer[2] != 'C' || buffer[3] != 'K')) return false;
+                first = false;
+                hash.AppendData(buffer, 0, read);
+                left -= read;
+            }
+            var trailer = new byte[hashLength];
+            await s.ReadExactlyAsync(trailer, ct);
+            return hash.GetHashAndReset().AsSpan().SequenceEqual(trailer);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The longest bundle header read before the file is taken as damaged (one line per branch).</summary>
+    private const int MaxBundleHeader = 64 << 20;
 
     /// <summary>The branch heads of <c>git bundle list-heads</c> output ("sha ref" lines), as sorted "ref sha" lines.</summary>
     internal static string BundleHeads(string listHeads) =>

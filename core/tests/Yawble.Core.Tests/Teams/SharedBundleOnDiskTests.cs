@@ -122,26 +122,37 @@ public class SharedBundleOnDiskTests
 
     [Theory]
     [InlineData("junk")]
-    [InlineData("truncated")]
     [InlineData("empty")]
-    public async Task ABundleGitCannotRead_IsRewritten(string damage)
+    [InlineData("header cut")]
+    [InlineData("pack cut")]
+    [InlineData("pack byte changed")]
+    public async Task ADamagedOrTruncatedBundle_IsRewritten(string damage)
     {
         var (f, _, repo, shared, bundle) = await TeamWithSharedView();
         using var _f = f;
         var bytes = File.ReadAllBytes(bundle);
+        Assert.True(await TeamRepos.BundlePackIntactAsync(bundle, Ct));
+        var changed = (byte[])bytes.Clone();
+        changed[^25] ^= 0xFF; // inside the pack, before its 20-byte checksum
         File.WriteAllBytes(bundle, damage switch
         {
             "junk" => "not a bundle at all\n"u8.ToArray(),
-            // Cut inside its header: the first ref line is incomplete.
-            "truncated" => bytes[..30],
-            _ => [],
+            "empty" => [],
+            // Inside the first ref line: list-heads reads no branch from it.
+            "header cut" => bytes[..30],
+            // Inside the pack: list-heads and verify still read every branch from the header.
+            "pack cut" => bytes[..^10],
+            _ => changed,
         });
         Age(bundle);
-        Assert.NotEqual(0, AgentGit.Run(shared, Path.GetTempPath(), "bundle", "list-heads", bundle).ExitCode);
+        Assert.False(await TeamRepos.BundlePackIntactAsync(bundle, Ct));
+        var calls = GitCalls(f.Repos);
 
         await f.Repos.UpdateSharedAtAsync(shared, repo.Path, repo.BaseBranch, Ct);
 
+        lock (calls) Assert.Contains(calls, c => c.StartsWith("bundle create", StringComparison.Ordinal));
         Assert.True(File.GetLastWriteTimeUtc(bundle) > DateTime.UtcNow.AddMinutes(-10));
+        Assert.True(await TeamRepos.BundlePackIntactAsync(bundle, Ct));
         Assert.Equal(SortedRefLines(Heads(shared)), BundleHeads(shared));
     }
 
@@ -174,7 +185,7 @@ public class SharedBundleOnDiskTests
         Directory.CreateDirectory(scratch);
         var file = Path.Combine(scratch, "base.bundle");
         AgentGit.Host(repo.Path, "bundle", "create", "-q", file, repo.BaseBranch);
-        AgentGit.Host(checkout.ClonePath, "fetch", "-q", file, $"+refs/heads/{repo.BaseBranch}:refs/heads/{checkout.Branch}");
+        AgentGit.Host(checkout.ClonePath, "fetch", "-q", "--update-head-ok", file,$"+refs/heads/{repo.BaseBranch}:refs/heads/{checkout.Branch}");
         var sha = CommitOn(checkout.ClonePath, checkout.Branch, "ada's work", from: "refs/heads/" + checkout.Branch);
         var back = Path.Combine(scratch, "work.bundle");
         AgentGit.Host(checkout.ClonePath, "bundle", "create", "-q", back, checkout.Branch);
