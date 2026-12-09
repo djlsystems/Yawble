@@ -47,6 +47,7 @@ public class AuditClassificationTests
         "board.restore",
         "bus.answer",
         "bus.closeDeliverable",
+        "bus.closeObsolete",
         "bus.deliverableExtend",
         "goals.save", "goals.delete", "goals.assign",
         "bus.nudgeDeliverable",
