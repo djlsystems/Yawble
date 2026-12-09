@@ -174,6 +174,88 @@ public class KernelMemoryHoldTests
     }
 
     [Fact]
+    public async Task TheDeliverablesRows_CarryTheHold_OnTheQueuedWorkerOnly_AndNotOnceTheGateOpens()
+    {
+        await using var bus = new HoldBus(limit: 4, startPercent: 10);
+        var engine = await bus.StartAsync("a1", "a2");
+        var a1Tell = await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
+
+        bus.Source.At(45);
+        bus.Dog.Sample();
+        var expected = bus.Dog.HoldReason!;
+        var a2Tell = await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").KernelMemoryHold is not null, "a2 held");
+
+        // The queued run's deliverable: its bus.deliverables item, deliverables.list row and queued worker carry the gate's
+        // values, in the shape the terminal banner already sends; memoryWait stays null (the hold is what it waits for).
+        var (item, row, worker) = await bus.WireOf("a2", a2Tell.Seq);
+        var wire = (await bus.Banner("a2"))["kernelMemoryHold"]!.ToJsonString();
+        foreach (var (node, key, value) in new[] { (item, "waitingFor", "slot"), (row, "waitingFor", "slot"), (worker, "state", "queued") })
+        {
+            Assert.Equal(value, node[key]!.GetValue<string>());
+            Assert.Equal(wire, node["kernelMemoryHold"]!.ToJsonString());
+            var hold = node["kernelMemoryHold"]!;
+            Assert.Equal((expected.PagedPoolMb, 45, 40, expected.Text), (hold["pagedPoolMb"]!.GetValue<long>(), hold["percentOfRam"]!.GetValue<int>(),
+                hold["holdPercent"]!.GetValue<int>(), hold["text"]!.GetValue<string>()));
+            Assert.True(node.ContainsKey("memoryWait"));
+            Assert.Null(node["memoryWait"]);
+        }
+        var page = (await engine.DeliverablesPageAsync(null, null, "open", 50, include: null, retros: false, Ct)).Rows.Single(r => r.Summary.Id == a2Tell.Seq);
+        Assert.Equal(expected, page.KernelMemoryHold);
+        Assert.Equal(expected, page.Members.Single(m => m.Name == "a2").KernelMemoryHold);
+
+        // The running run's deliverable never carries it: not on its worker, its row or its item (the keys are there, null).
+        var running = await bus.WireOf("a1", a1Tell.Seq);
+        Assert.Equal(("running", true, null), (running.Worker["state"]!.GetValue<string>(), running.Worker.ContainsKey("kernelMemoryHold"), running.Worker["kernelMemoryHold"]));
+        Assert.Equal((true, null), (running.Row.ContainsKey("kernelMemoryHold"), running.Row["kernelMemoryHold"]));
+        Assert.Equal((true, null), (running.Item.ContainsKey("kernelMemoryHold"), running.Item["kernelMemoryHold"]));
+
+        // Run anyway: a2 starts and nothing carries the hold any more.
+        bus.Dog.Override();
+        await Wait.UntilAsync(() => bus.AdmittedMembers().Contains("Alpha/a2"), "a2 admitted after Run anyway");
+        await Wait.UntilAsync(async () => (await bus.WireOf("a2", a2Tell.Seq)).Worker["state"]!.GetValue<string>() == "running", "a2 running");
+        var after = await bus.WireOf("a2", a2Tell.Seq);
+        Assert.Null(after.Item["kernelMemoryHold"]);
+        Assert.Null(after.Row["kernelMemoryHold"]);
+        Assert.Null(after.Worker["kernelMemoryHold"]);
+    }
+
+    [Fact]
+    public async Task WithTheGateOpen_ARunQueuedForASlot_CarriesNoHold()
+    {
+        await using var bus = new HoldBus(limit: 1, startPercent: 30); // warn, not hold
+        var engine = await bus.StartAsync("a1", "a2");
+        await engine.PersonTellAsync("Alpha", "a1", "job", ct: Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref bus.Going) == 1, "a1 running");
+        var a2Tell = await engine.PersonTellAsync("Alpha", "a2", "job", ct: Ct);
+        await Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "a2").State == "queued", "a2 queued");
+        await Task.Delay(300, Ct);
+        Assert.Null(bus.Dog.HoldReason);
+
+        var (item, row, worker) = await bus.WireOf("a2", a2Tell.Seq);
+        Assert.Equal(("slot", true, null), (item["waitingFor"]!.GetValue<string>(), item.ContainsKey("kernelMemoryHold"), item["kernelMemoryHold"]));
+        Assert.Equal(("slot", true, null), (row["waitingFor"]!.GetValue<string>(), row.ContainsKey("kernelMemoryHold"), row["kernelMemoryHold"]));
+        Assert.Equal(("queued", true, null), (worker["state"]!.GetValue<string>(), worker.ContainsKey("kernelMemoryHold"), worker["kernelMemoryHold"]));
+        var page = (await engine.DeliverablesPageAsync(null, null, "open", 50, include: null, retros: false, Ct)).Rows.Single(r => r.Summary.Id == a2Tell.Seq);
+        Assert.Null(page.KernelMemoryHold);
+        Assert.All(page.Members, m => Assert.Null(m.KernelMemoryHold));
+    }
+
+    [Fact]
+    public void ARowCarriesTheHold_OnlyWhileItWaitsForASlot_FromItsQueuedWorker()
+    {
+        var hold = new KernelMemoryHold(7372, 45, 40);
+        var summary = new DeliverableSummary(1, "t", "Ada", "open", false, [], null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, 1);
+        DeliverableRow Row(string? waitingFor, params DeliverableWorker[] members) => new(summary, "Alpha", 1, null, "Waiting", waitingFor, false, null, members);
+        var queued = new DeliverableWorker(2, "a2", WaitStates.Queued, KernelMemoryHold: hold);
+        Assert.Equal(hold, Row("slot", new DeliverableWorker(1, "a1", "running"), queued).KernelMemoryHold);
+        Assert.Null(Row("slot", new DeliverableWorker(1, "a1", "running")).KernelMemoryHold);
+        Assert.Null(Row(null, queued).KernelMemoryHold);
+        Assert.Null(Row("slot", queued with { KernelMemoryHold = null }).KernelMemoryHold);
+    }
+
+    [Fact]
     public async Task ARunQueuedAtHold_StartsWhenThePoolFallsBelowHold()
     {
         await using var bus = new HoldBus(limit: 4, startPercent: 45);
@@ -286,6 +368,24 @@ public class KernelMemoryHoldTests
         /// <summary>The member's terminal banner as the window reads it (terminal.banner over UiRpc).</summary>
         public async Task<JsonObject> Banner(string member)
         {
+            var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
+            var memberId = (await Engine.AgentCardsAsync(teamId, Ct)).Single(c => c.Member.Name == member).Member.Id;
+            return (await Call("terminal.banner", new { memberId }))!.AsObject();
+        }
+
+        /// <summary>The deliverable's bus.deliverables item and its deliverables.list row with <paramref name="member"/>'s worker on it.</summary>
+        public async Task<(JsonObject Item, JsonObject Row, JsonObject Worker)> WireOf(string member, long deliverable)
+        {
+            var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
+            var item = (await Call("bus.deliverables", new { teamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var row = (await Call("deliverables.list", new { teamId }))!["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var worker = row["members"]!.AsArray().Single(m => m!["name"]!.GetValue<string>() == member)!.AsObject();
+            return (item, row, worker);
+        }
+
+        /// <summary>A call over UiRpc, as the window makes it.</summary>
+        public async Task<JsonNode?> Call(string method, object args)
+        {
             if (_rpc is null)
             {
                 var terminals = new TerminalHub(new AppEvents());
@@ -296,10 +396,7 @@ public class KernelMemoryHoldTests
                     new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, Engine), terminals, 16_384);
                 _rpc = new RpcDispatcher(new SandboxPlatformInfo(), () => [], ui: ui);
             }
-            var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
-            var memberId = (await Engine.AgentCardsAsync(teamId, Ct)).Single(c => c.Member.Name == member).Member.Id;
-            var args = System.Text.Json.JsonSerializer.SerializeToNode(new { memberId })!.AsObject();
-            return (await _rpc.DispatchAsync("terminal.banner", args, Ct))!.AsObject();
+            return await _rpc.DispatchAsync(method, System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
         }
 
         public async ValueTask DisposeAsync()
