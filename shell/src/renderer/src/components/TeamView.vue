@@ -102,15 +102,28 @@ function refreshOld(id: number): Promise<void> {
     (r) => { if (id === props.team.id) setIfChanged(oldDecisions, Array.isArray(r) ? r : []); },
     () => { /* no list */ });
 }
+/** Old questions change rarely, so they are not read on every poll: at the first read, on a team switch, when the
+ *  core says the bus moved, and after an answer or a close (`oldStale`). A core that sends no change events gets
+ *  them at most once a minute beside that. */
+const OLD_EVERY_MS = 60_000;
+let oldStale = true;
+let oldReadAt = 0;
+function refreshOldIfDue(id: number) {
+  const now = Date.now();
+  if (!oldStale && (sendsChangeEvents(api) || now - oldReadAt < OLD_EVERY_MS)) return;
+  oldStale = false;
+  oldReadAt = now;
+  void refreshOld(id);
+}
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
-/** Closed as obsolete: off the list at once, before the next read. */
+/** Closed as obsolete: off the list at once; the "changed" that follows reads it again (act). */
 function oldClosed(seq: number) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
 /** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
 async function refresh(withBottleneck = true) {
   const id = props.team.id;
   if (withBottleneck) void refreshBottleneck(id);
-  void refreshOld(id);
+  refreshOldIfDue(id);
   try {
     const got = await Promise.all([
       (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
@@ -140,6 +153,7 @@ async function act(work: () => Promise<unknown>) {
   error.value = null;
   try {
     await work();
+    oldStale = true;
     await refresh();
     emit('changed');
   } catch (e) {
@@ -306,13 +320,18 @@ async function bottleneckOnEvent() {
 let offBottleneckEvents: (() => void) | null = null;
 onMounted(() => {
   offBottleneckEvents = api.onEvent?.((e) => {
-    if (sendsChangeEvents(api) && (e.event === TEAMS_CHANGED || e.event === OVERVIEW_CHANGED || e.event === RECONNECTED)) void bottleneckOnEvent();
+    if (sendsChangeEvents(api) && (e.event === TEAMS_CHANGED || e.event === OVERVIEW_CHANGED || e.event === RECONNECTED)) {
+      void bottleneckOnEvent();
+      oldStale = true;
+      refreshOldIfDue(props.team.id);
+    }
   }) ?? null;
 });
 onBeforeUnmount(() => { offBottleneckEvents?.(); offBottleneckEvents = null; });
 watch(() => props.team.id, () => {
   cancelAdd();
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
+  oldStale = true;
   void refresh();
 });
 // A phone: the page opens with every member on Activity, so leaving it (or its team) closes that team's terminal.

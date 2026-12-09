@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { confirmState } from '../../src/renderer/src/confirm';
+import { noteChangeEvents, TEAMS_CHANGED } from '../../src/renderer/src/usePoll';
 import { answerReopening, endedOn, reopenQuestion } from '../../src/renderer/src/oldQuestions';
 import type { Decision, OldDecision } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -85,6 +86,50 @@ describe('the Old questions list', () => {
     expect(calls.find((c) => c.method === 'bus.closeObsolete')?.params).toEqual({ teamId: 3, seq: 12 });
     expect(answersSent(calls)).toEqual([]);
     expect(w.find('[data-test=old-question]').exists()).toBe(false);
+  });
+
+  it('is read on load, on a change event and after a close, not on every poll; a core without events at most once a minute', async () => {
+    vi.useFakeTimers();
+    try {
+      const reads = (calls: { method: string }[]) => calls.filter((c) => c.method === 'bus.oldDecisions').length;
+      // A core that sends change events.
+      let listener: ((e: { event: string; data: unknown }) => void) | null = null;
+      const withEvents = fakeApi({
+        'teams.agents': () => [], 'bus.decisions': () => [open], 'integrations.asks': () => [], 'teams.bottleneck': () => ({ bottleneck: null }),
+        'bus.oldDecisions': () => [old()], 'bus.closeObsolete': (p) => ({ seq: p.seq }),
+      });
+      withEvents.api.onEvent = (l) => { listener = l; return () => { listener = null; }; };
+      noteChangeEvents(withEvents.api, { changeEvents: true });
+      const w = mount(TeamView, { props: { team, api: withEvents.api, pollMs: 1000 }, global: { stubs: { TaskAskCard: true, TeamSyncBanner: true } } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads(withEvents.calls)).toBe(1);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(withEvents.calls.filter((c) => c.method === 'bus.decisions').length).toBeGreaterThan(2);
+      expect(reads(withEvents.calls)).toBe(1);
+      listener!({ event: TEAMS_CHANGED, data: null });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads(withEvents.calls)).toBe(2);
+      await w.get('[data-test=old-question-close]').trigger('click');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads(withEvents.calls)).toBe(3);
+      w.unmount();
+
+      // A core that sends none: polled every second, the old questions once a minute.
+      const without = fakeApi({
+        'teams.agents': () => [], 'bus.decisions': () => [open], 'integrations.asks': () => [], 'teams.bottleneck': () => ({ bottleneck: null }),
+        'bus.oldDecisions': () => [old()],
+      });
+      const w2 = mount(TeamView, { props: { team, api: without.api, pollMs: 1000 }, global: { stubs: { TaskAskCard: true, TeamSyncBanner: true } } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads(without.calls)).toBe(1);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(reads(without.calls)).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(reads(without.calls)).toBe(2);
+      w2.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('answering asks to reopen first; Cancel sends nothing and keeps the words, Reopen and answer sends with reopen', async () => {
