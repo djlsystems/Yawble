@@ -303,6 +303,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
         sb.AppendLine(await RunProcessesLineAsync(ct));
+        sb.AppendLine(await KernelMemoryLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
         var decisionLines = new List<string>();
@@ -396,6 +397,27 @@ public sealed class ConciergeReadTools(
             return $"{S(o, "team")}/{S(o, "member")}{runId}: {count} process{(count == 1 ? "" : "es")}, {mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
         });
         return $"Runs' processes and memory now: {string.Join("; ", parts)}.";
+    }
+
+    /// <summary>
+    /// system_status's line on the kernel's paged pool (ops.kernelMemory): its size, its share of RAM and the watchdog's
+    /// state; said, not skipped, when it cannot be read.
+    /// </summary>
+    private async Task<string> KernelMemoryLineAsync(CancellationToken ct)
+    {
+        JsonObject? r;
+        try { r = await ui("ops.kernelMemory", null, ct) as JsonObject; }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Kernel memory: not available from here ({e.Message}); check not run.";
+        }
+        if (r?["state"] is not JsonValue sv || !sv.TryGetValue<string>(out var state)) return "Kernel memory: not available from here (check not run).";
+        if (state == Yawble.Core.Ops.KernelMemoryState.NotApplicable) return "Kernel memory: not applicable on this computer.";
+        var mb = r["pagedPoolMb"] is JsonValue m && m.TryGetValue<long>(out var v) ? v : 0;
+        var pct = r["percentOfRam"] is JsonValue p && p.TryGetValue<int>(out var n) ? n : 0;
+        var overrideOn = r["override"] is JsonValue o && o.TryGetValue<bool>(out var b) && b;
+        return $"Kernel memory: paged pool {Yawble.Core.Policy.RunMemoryBudget.Gb(mb)} GB ({pct.ToString(CultureInfo.InvariantCulture)}% of RAM), state {state}" +
+               (state == Yawble.Core.Ops.KernelMemoryState.Hold ? overrideOn ? " (Run anyway is on)" : " (new runs wait; Run anyway is in Needs you)" : "") + ".";
     }
 
     // ------------------------------------------------------------------------------------------------ integrations
