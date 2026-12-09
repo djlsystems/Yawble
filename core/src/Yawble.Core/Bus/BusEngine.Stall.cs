@@ -46,6 +46,8 @@ public sealed partial class BusEngine
                 || _store.Pending().Any(p => subscribers.Contains(p.Subscriber))
                 || _sessionWaiters.Values.Any(w => ids.Contains(w.Member.Id))
                 || _notStartedUntil.Keys.Any(ids.Contains),
+            // A member that set a wake_me comes back at it (its run's end did not wake the Manager), however far off it is.
+            MemberWakeSet = members.Any(m => m.Role == MemberRole.Member && _store.NextWake(m.Id) is not null),
             PendingAsk = asks > 0,
             HostTaskApproval = hostTaskAsks > 0,
             HostRun = _store.HostRunsNow().Any(r => r.TeamId == teamId),
