@@ -22,7 +22,7 @@ The app works fully without it. Nothing is attached until you pair.
    it is your account and your group.
 6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
 
-The computer does not connect before step 6. Everyone with full access in that group (its Workgroup Owners and Workgroup
+The computer does not connect before step 6. Everyone with full access in that group (the Workgroup Owners and Workgroup
 Members, and the Org Admins, not only you) can then do from a browser most of what you can do in the window, and whatever you allow in Settings >
 Cloud Link (see [What people may do from the browser](#what-people-may-do-from-the-browser)), so the app asks you on
 the computer itself. **Do not
@@ -117,7 +117,7 @@ policy or a setting, git actions, and terminals (opening, attaching to - even ju
 or stopping a member's terminal or a host terminal: `terminal.attach` is refused like the others, so there is no
 read-only terminal view) are all refused with:
 
-> You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member, a Workgroup Owner or an Org Admin for more.
+> You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.
 
 Each refusal is written to `cloud-link-audit.log` like other refusals. Every method the Cloud Link allows is listed in
 `RemoteAccess` as a read or a change; a method that is not listed counts as a change, so a new one is refused for
