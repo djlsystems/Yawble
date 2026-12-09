@@ -139,6 +139,68 @@ public class GuardrailServiceTests
         Assert.False((await dispatcher.DispatchAsync("guardrail.stop", (JsonObject)ada.DeepClone(), Ct))!["stopped"]!.GetValue<bool>());
     }
 
+    /// <summary>A check queued for a run slot: guardrail.get carries kernelMemoryHold { pagedPoolMb, percentOfRam,
+    /// holdPercent } beside memoryWait while the kernel memory watchdog holds every start, null while the gate is open,
+    /// and null again once the check runs.</summary>
+    [Fact]
+    public async Task GetCarriesTheKernelMemoryHold_OnlyWhileTheQueuedCheckIsHeld()
+    {
+        await using var kit = GuardrailKit.Create();
+        var (dog, source) = Yawble.Core.Tests.Scheduling.KernelMemoryHoldTests.Watchdog(10);
+        using var _ = dog;
+        await using var bus = new Yawble.Core.Bus.BusEngine(new Yawble.Core.Bus.BusStore(kit.ConnectionString),
+            new Yawble.Core.Bus.FakeAgentRunner(Yawble.Core.Bus.FakeAgentRunner.Mode.Hang),
+            new Yawble.Core.Bus.BusOptions { MaxConcurrentAgents = () => 1, KernelHold = Yawble.Core.Scheduling.KernelHoldGate.Of(dog) });
+        Yawble.Core.Scheduling.KernelHoldGate.ReadmitOnChange(dog, bus.KernelHoldChanged);
+        await bus.StartAsync(Ct);
+        var hang = new HangingBackend();
+        var service = GuardrailService.Create(kit.Launcher(hang), null, kit.ConnectionString, slot: GuardrailRunSlots.From(bus), decoyListener: kit.DecoyListener);
+        var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], guardrail: service);
+        var ada = new JsonObject { ["team"] = "payments", ["member"] = "ada" };
+        Task<JsonNode?> Get() => dispatcher.DispatchAsync("guardrail.get", (JsonObject)ada.DeepClone(), Ct);
+
+        // The one slot is taken: the check queues behind it with the gate open.
+        var release = new TaskCompletionSource();
+        var cy = await bus.RequestSessionAsync("docs", "cy", _ => release.Task, Ct);
+        Assert.True(await cy.Admission);
+        await dispatcher.DispatchAsync("guardrail.start", (JsonObject)ada.DeepClone(), Ct);
+        JsonNode? got = null;
+        await Bus.Wait.UntilAsync(async () => (got = await Get())!["position"] is not null, "the check to be queued");
+        Assert.Equal("queued", got!["phase"]!.GetValue<string>());
+        Assert.True(got.AsObject().ContainsKey("kernelMemoryHold"));
+        Assert.Null(got["kernelMemoryHold"]);
+
+        // The pool reaches hold: the queued check says why, in the same shape as every other answer.
+        source.At(45);
+        dog.Sample();
+        var expected = dog.HoldReason!;
+        await Bus.Wait.UntilAsync(async () => (got = await Get())!["kernelMemoryHold"] is not null, "the check held");
+        Assert.Equal("queued", got!["phase"]!.GetValue<string>());
+        Assert.Null(got["memoryWait"]);
+        var hold = got["kernelMemoryHold"]!.AsObject();
+        Assert.Equal(["holdPercent", "pagedPoolMb", "percentOfRam"], hold.Select(kv => kv.Key).Order());
+        Assert.Equal((expected.PagedPoolMb, 45, 40), (hold["pagedPoolMb"]!.GetValue<long>(), hold["percentOfRam"]!.GetValue<int>(), hold["holdPercent"]!.GetValue<int>()));
+
+        // The slot frees, yet nothing starts at hold.
+        release.SetResult();
+        await cy.Completion;
+        await Task.Delay(300, Ct);
+        Assert.Equal(0, hang.Spawned);
+        Assert.NotNull((await Get())!["kernelMemoryHold"]);
+
+        // Run anyway: the check starts, and running it carries no hold.
+        dog.Override();
+        await Bus.Wait.UntilAsync(() => Task.FromResult(hang.Spawned == 1), "the probe's sandbox to start");
+        got = await Get();
+        Assert.Equal("running", got!["phase"]!.GetValue<string>());
+        Assert.True(got.AsObject().ContainsKey("kernelMemoryHold"));
+        Assert.Null(got["kernelMemoryHold"]);
+        Assert.Null(got["memoryWait"]);
+
+        Assert.True((await dispatcher.DispatchAsync("guardrail.stop", (JsonObject)ada.DeepClone(), Ct))!["stopped"]!.GetValue<bool>());
+        await Bus.Wait.UntilAsync(async () => (got = await Get())!["state"]!.GetValue<string>() == "done", "the report");
+    }
+
     /// <summary>The window's Stop on a check whose sandbox is up: guardrail.get says running, guardrail.stop ends the
     /// sandbox tree through the run registry, and the saved report says the run was stopped.</summary>
     [Fact]
