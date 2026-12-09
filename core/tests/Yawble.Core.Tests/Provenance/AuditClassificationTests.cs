@@ -47,6 +47,7 @@ public class AuditClassificationTests
         "board.restore",
         "bus.answer",
         "bus.closeDeliverable",
+        "bus.closeObsolete",
         "bus.deliverableExtend",
         "goals.save", "goals.delete", "goals.assign",
         "bus.nudgeDeliverable",
@@ -146,6 +147,8 @@ public class AuditClassificationTests
         "members.update",
         "network.answer",
         "ops.backupNow",
+        // Run anyway through a kernel memory hold.
+        "ops.kernelMemoryOverride",
         "ops.restore",
         "ops.setKeepDaily",
         "policy.addTeamFolder",

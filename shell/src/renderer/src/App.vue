@@ -446,7 +446,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <!-- Embedded: the cloud page's theme is shown (yawble.theme), so there is no switch here; the gear stays. -->
         <ThemeToggle v-if="!embed" />
         <!-- The bell sits between the theme switch and the gear, only while something waits for the person. -->
-        <AlertBell :alerts="alerts" :sound="api.remote ? null : alertSoundOn" @open="openAlert" @sound="setAlertSound" />
+        <AlertBell :alerts="alerts" :api="api" :sound="api.remote ? null : alertSoundOn" @open="openAlert" @sound="setAlertSound" />
         <!-- Every team's host runs, right after the bell, only while one runs or waits; a row opens its live view. -->
         <HostRunsIndicator />
         <!-- Settings is this gear at the top right, just right of the theme switch (desktop window, remote view, phone). -->

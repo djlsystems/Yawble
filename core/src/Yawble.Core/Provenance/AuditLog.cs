@@ -69,6 +69,10 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     {
         // Settings > Health's last run as kept (running the checks, ops.doctor, is a read too).
         "ops.doctorLast",
+        // Needs you's old questions (closing one as obsolete, bus.closeObsolete, is audited).
+        "bus.oldDecisions",
+        // The kernel memory watchdog's status, polled (Run anyway, ops.kernelMemoryOverride, is audited).
+        "ops.kernelMemory",
         // The Monitor's wall and its code map, each polled about once a second.
         "monitor.snapshot", "monitor.codeEvents",
         // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).

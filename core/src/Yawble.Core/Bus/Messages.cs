@@ -42,6 +42,13 @@ public static class MessageTypes
     /// <summary>The three ways a deliverable ends; new activity (an instruction in it) reopens it after any of them.</summary>
     public static readonly IReadOnlyList<string> DeliverableEnds = [DeliverableCompleted, DeliverableClosed, DeliverableExpired];
 
+    /// <summary>
+    /// The person closed a question as obsolete without answering it (source person, causation the question). Nobody
+    /// subscribes to it: it wakes nobody and reopens nothing (it is no instruction), and it settles the question as an
+    /// answer does (<see cref="DecisionAnswers"/>).
+    /// </summary>
+    public const string DecisionObsolete = "decision.obsolete";
+
     public static string Instruction(MemberRef member) => InstructionPrefix + member.Qualified;
 
     /// <summary>

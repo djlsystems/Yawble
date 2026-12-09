@@ -29,6 +29,8 @@ public static class RemoteAccess
         "ops.backupNow", "ops.restore", "ops.restoreStatus", "ops.keepDaily", "ops.setKeepDaily",
         // Health, and its fixes under "Installs and updates" (one installs git).
         "ops.doctor", "ops.doctorLast", "ops.doctorFix",
+        // The kernel memory watchdog's status, and Run anyway through its hold (a full viewer's, as Needs you offers it).
+        "ops.kernelMemory", "ops.kernelMemoryOverride",
         // The Concierge's requests for approval, as the bell lists them; answering them under "Concierge actions" (GroupOf).
         "companion.list", "companion.actionStatus", "companion.decideAction",
         // Folder asks: exactly as the network asks, listed by any viewer and answered by a full one.
@@ -106,7 +108,8 @@ public static class RemoteAccess
             "roles.list", "teams.hireList",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
-            "bus.decisions", "bus.deliverables",
+            // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
+            "bus.decisions", "bus.oldDecisions", "bus.deliverables",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
             // Work statistics over deliverables.list's filter: under "Work statistics" (GroupOf), a read group a Visitor may read while it is on.
@@ -150,6 +153,8 @@ public static class RemoteAccess
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
             "ops.doctor", "ops.doctorLast",
+            // The kernel memory watchdog's status (Run anyway, ops.kernelMemoryOverride, is a change).
+            "ops.kernelMemory",
             // The Concierge's requests for approval, and how one ended (companion.list shows a cloud viewer only those).
             "companion.list", "companion.actionStatus",
             "network.asks", "network.certCheckHosts",
@@ -195,7 +200,7 @@ public static class RemoteAccess
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
-            "bus.tellManager", "bus.answer", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
+            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
@@ -233,6 +238,7 @@ public static class RemoteAccess
             "tools.notNow", "tools.checkAgain", "tools.install",
             "folder.answer",
             "ops.backupNow", "ops.restore", "ops.setKeepDaily", "ops.doctorFix",
+            "ops.kernelMemoryOverride",
             "companion.decideAction",
             "updates.check", "updates.download", "updates.setAuto", "updates.installer",
             "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.setDefaultModel", "agentProfiles.delete",
