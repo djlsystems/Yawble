@@ -52,6 +52,7 @@ public static class Lanes
 /// <item>The deliverable declared complete sends its cards to Done, except members' cards waiting on a person, and marks the backlog
 ///   item dispatched as that deliverable "declared". A card it leaves out of Done (not one waiting on the person) is
 ///   raised once in Needs you (<see cref="LeftOutCards"/>).</item>
+/// <item>The team's Manager is its member whose role is manager, whatever its name (<see cref="ManagerOf"/>).</item>
 /// <item>Anything the team's Manager sends means it has seen the person's edits: the cards stop awaiting it.</item>
 /// </list>
 /// </summary>
@@ -60,6 +61,12 @@ public sealed class BoardProjector(BoardStore store)
     /// <summary>The team's testers; set by the board before each page of messages. None by default.</summary>
     public Func<string, IReadOnlySet<string>> TestersOf { get; set; } = _ => NoTesters;
     private static readonly IReadOnlySet<string> NoTesters = new HashSet<string>();
+
+    /// <summary>
+    /// The team's Manager by name (the member whose role is manager); set by the board before each page of messages.
+    /// Null by default, and then a member called "Manager" is the Manager.
+    /// </summary>
+    public Func<string, string?> ManagerOf { get; set; } = _ => null;
 
     /// <summary>
     /// A deliverable's thread as the bus keeps it (its messages, any order), so a tester's hand-back is read over the same
@@ -75,7 +82,7 @@ public sealed class BoardProjector(BoardStore store)
     {
         _at = m.OccurredAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         var (team, sender) = Split(m.Source);
-        if (team is not null && IsManager(sender)) store.SetAwaitingManager(team, false);
+        if (team is not null && IsManager(team, sender)) store.SetAwaitingManager(team, false);
 
         if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal))
         {
@@ -92,7 +99,7 @@ public sealed class BoardProjector(BoardStore store)
         var exact = store.CardOf(team, sender, m.CorrelationId);
         // A member with no card in the deliverable is most likely on its newest open card. The Manager is not: it runs
         // every deliverable, mostly without a card of its own, so its reports go only to its card in this deliverable.
-        var card = exact ?? (IsManager(sender) ? null : store.OpenCardOf(team, sender));
+        var card = exact ?? (IsManager(team, sender) ? null : store.OpenCardOf(team, sender));
         var p = Payload(m);
         // A tester's hand-back goes on the card it was told (and its time marker with it), not on its newest card.
         var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;
@@ -384,7 +391,7 @@ public sealed class BoardProjector(BoardStore store)
                 continue;
             }
             // A member's card waiting on the person stays; the Manager's own card of the deliverable ends with it.
-            if (Lanes.Loudness(card.Status) > 0 && !IsManager(card.Member)) continue;
+            if (Lanes.Loudness(card.Status) > 0 && !IsManager(card.Team, card.Member)) continue;
             // Declaring the deliverable complete leaves out a tester's card the tester has not tested, and says why.
             if (m.Type == MessageTypes.DeliverableCompleted && card.Lane != Lanes.Done
                 && TesterRule.UntestedTester(card, store.Trail(card.Id), TestersOf(card.Team)) is { } untested)
@@ -443,7 +450,17 @@ public sealed class BoardProjector(BoardStore store)
         return line.Length <= 80 ? line : line[..79] + "…";
     }
 
-    private static bool IsManager(string? member) => string.Equals(member, "Manager", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Whether the member is the team's Manager: the member <see cref="ManagerOf"/> names for the team (any case), or,
+    /// only when it names none, a member called "Manager". A member called "Manager" on a team whose Manager is someone
+    /// else is an ordinary member.
+    /// </summary>
+    private bool IsManager(string? team, string? member)
+    {
+        if (member is null) return false;
+        var manager = team is null ? null : ManagerOf(team);
+        return string.Equals(member, manager ?? "Manager", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static (string? Team, string? Member) Split(string qualified) =>
         qualified.IndexOf('/') is > 0 and var i ? (qualified[..i], qualified[(i + 1)..]) : (null, null);
