@@ -22,7 +22,8 @@ namespace Yawble.Core.Tests.Link;
 /// <summary>
 /// On a core composed as Program.cs composes it (CoreServices.ComposeAsync), with the site played over the Cloud Link's
 /// socket: an org agent.run gets YAWBLE_AGENT_POLICY with the agent.* file while a managed computer policy is applied, no
-/// variable and no file without one; and a failed step's result never carries an empty error code or message.
+/// variable and no file without one; a task whose managed policy file cannot be written is refused before it starts (an
+/// undo is not); and a failed step's result never carries an empty error code or message.
 /// </summary>
 public class OrgAgentPolicyWiringTests
 {
@@ -75,6 +76,46 @@ public class OrgAgentPolicyWiringTests
         Assert.Equal("[]", rig.AgentSaw("policy.txt"));
         Assert.False(File.Exists(rig.AgentPath("policy-copy.json")));
         Assert.False(File.Exists(policyFile));
+    }
+
+    [Fact]
+    public async Task OrgAgentRun_IsRefusedBeforeLaunch_WhenTheManagedPolicyFileCannotBeWritten()
+    {
+        await using var rig = await Rig.StartAsync();
+        var policyFile = Path.Combine(rig.DataDir, YawbleAgentSteps.PolicyFileName);
+        // The policy file's temp path is a folder, so the file cannot be written there.
+        Directory.CreateDirectory(policyFile + ".tmp");
+
+        // No policy applied: the unwritable path does not matter, the launch goes ahead with no variable.
+        await rig.RunAgentAsync("Tidy the downloads folder");
+        Assert.Equal("[]", rig.AgentSaw("policy.txt"));
+
+        // A managed policy that cannot be written: the step fails as agent_failed naming the cause, nothing is started,
+        // and an earlier file is not left for a later launch.
+        await rig.ApplyPolicyAsync(1, new JsonObject { ["agent.noYolo"] = true, ["agent.allowedModels"] = new JsonArray("model-a") });
+        File.WriteAllText(policyFile, "{\"stale\":true}");
+        var failed = await rig.RunAgentAsync("Rename the reports", expect: "failed", launched: false);
+        Assert.Equal("step_failed", (string)failed["code"]!);
+        var error = failed["steps"]![0]!["error"]!.AsObject();
+        Assert.Equal(OrgRunHandler.AgentFailedCode, (string)error["code"]!);
+        const string Cause = "The computer policy could not be written to org-agent-policy.json, so Yawble Agent was not started: ";
+        var message = (string)error["message"]!;
+        Assert.StartsWith(Cause, message, StringComparison.Ordinal);
+        Assert.True(message.Length > Cause.Length, message);
+        Assert.False(File.Exists(rig.AgentPath("args.txt")));
+        Assert.False(File.Exists(rig.AgentPath("policy.txt")));
+        Assert.False(File.Exists(policyFile));
+
+        // An undo is not refused: rolling back still launches, with no variable.
+        var undo = await rig.Core.OrgAgentSteps.UndoAsync("b_Undo1undo1.1", Ct);
+        Assert.Equal(0, undo.ExitCode);
+        Assert.Contains("undo --action b_Undo1undo1.1", rig.AgentSaw("args.txt"), StringComparison.Ordinal);
+        Assert.Equal("[]", rig.AgentSaw("policy.txt"));
+
+        // Once the file can be written again, the task launches with the policy.
+        Directory.Delete(policyFile + ".tmp");
+        await rig.RunAgentAsync("Rename the reports again");
+        Assert.Equal($"[{policyFile}]", rig.AgentSaw("policy.txt"));
     }
 
     [Fact]
@@ -183,14 +224,14 @@ public class OrgAgentPolicyWiringTests
                 new JsonArray(steps.Select(s => (JsonNode)s).ToArray()));
 
         /// <summary>A one-step agent.run bundle; its result.</summary>
-        public async Task<JsonObject> RunAgentAsync(string prompt, string expect = "done")
+        public async Task<JsonObject> RunAgentAsync(string prompt, string expect = "done", bool launched = true)
         {
             foreach (var f in new[] { "policy.txt", "args.txt" }) File.Delete(AgentPath(f));
             var id = FakeOrgKeys.NewBundleId();
             Site.Push(Keys.Message(FakeOrgKeys.Bytes(RunDraft(id, Step(1, "agent.run", new JsonObject { ["prompt"] = prompt })))));
             var r = await Site.Next("action.result", 60);
             Assert.Equal((id, expect), ((string)r["bundleId"]!, (string)r["status"]!));
-            Assert.Contains($"--action-id {id}.1 --journal -p", AgentSaw("args.txt"), StringComparison.Ordinal);
+            if (launched) Assert.Contains($"--action-id {id}.1 --journal -p", AgentSaw("args.txt"), StringComparison.Ordinal);
             Site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = id });
             return r;
         }

@@ -130,7 +130,7 @@ public class V8DesktopScenarioTests
                 env["FAKE_RUN_EXIT"] = runExit;
                 env["FAKE_UNDO_EXIT"] = undoExit;
                 env["FAKE_QUIET"] = quiet;
-                composed(env);
+                return composed(env);
             };
             string Saw(string name) => File.ReadAllText(Path.Combine(agentDir, name)).Trim();
             void ForgetSeen()
