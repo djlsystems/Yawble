@@ -9,7 +9,8 @@
 import type {
   AlwaysAllowAnswer, CloudAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
-  AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardList,
+  AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardClearedPage, BoardList,
+  BoardListParams,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
   ConnectionAttention, Conversation, ConversationSummary, CredentialStatus, Decision, DeletePreview,
@@ -192,7 +193,8 @@ export const CORE_METHODS = {
   'board.clearDone': m<{ ids: number[] }, { cleared: number }>(),
   'board.comment': m<{ id: number; text: string }, BoardCardDetail>(),
   'board.edit': m<{ id: number; title?: string; status?: CardStatus; note?: string }, BoardCardDetail>(),
-  'board.list': m<{ team?: string; cleared?: boolean; includeCleared?: boolean }, BoardList>(),
+  /** The answer's shape follows the params: { cleared: true } answers a BoardClearedPage, anything else a BoardList. */
+  'board.list': m<BoardListParams, BoardList | BoardClearedPage>(),
   'board.move': m<{ id: number; lane: LaneId; note?: string }, BoardCardDetail>(),
   'board.restore': m<{ id: number }, { restored: boolean }>(),
 

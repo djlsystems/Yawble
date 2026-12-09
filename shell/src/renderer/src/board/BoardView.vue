@@ -3,14 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import HostRunChips from '../components/HostRunChips.vue';
 import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 import { usePoll } from '../usePoll';
-import type { BoardCard, ConnectionAttention } from '../../../shared/coreTypes';
+import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';
 import CardPanel from './CardPanel.vue';
 import { inLane } from './cards';
-import { ClearedPage, DonePage, listBoard, listCleared, type BoardPollList } from './boardPages';
+import { ClearedPage, DonePage, listBoard, listCleared, listClearedUpTo } from './boardPages';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import NetworkAsks from '../components/NetworkAsks.vue';
@@ -35,7 +35,7 @@ const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: number | 
 const emit = defineEmits<{ openTeam: [teamId: number]; backlog: []; connections: [] }>();
 const api = resolveApi(props.api);
 
-const board = ref<BoardPollList | null>(null);
+const board = ref<BoardList | null>(null);
 const error = ref<string | null>(null);
 const team = ref<string>('');
 const member = ref<string>('');
@@ -80,7 +80,7 @@ function showMoreDone() { doneLimit.value += DonePage; void load(); }
  */
 const showCleared = ref(false);
 const cleared = ref<BoardCard[]>([]);
-const clearedNext = ref<string | number | null>(null);
+const clearedNext = ref<string | null>(null);
 const clearedQ = ref('');
 const clearedLoading = ref(false);
 const clearedCount = computed(() => board.value?.clearedCount ?? 0);
@@ -96,11 +96,15 @@ async function loadCleared(how: 'first' | 'refresh' | 'more') {
   const read = ++clearedRead;
   const before = how === 'more' ? clearedNext.value ?? undefined : undefined;
   if (how === 'more' && (before === undefined || clearedLoading.value)) return; // a read under way decides what comes next
-  const limit = how === 'refresh' ? Math.max(ClearedPage, cleared.value.length) : ClearedPage;
   clearedLoading.value = true;
+  const current = () => read === clearedRead && showCleared.value;
   try {
-    const page = await listCleared(api, { team: team.value || undefined, limit, before, q: clearedQ.value.trim() || undefined });
-    if (read !== clearedRead || !showCleared.value) return;
+    const params = { team: team.value || undefined, q: clearedQ.value.trim() || undefined };
+    // A refresh reads page after page (the core caps each) until the list is as long as it was.
+    const page = how === 'refresh'
+      ? await listClearedUpTo(api, params, Math.max(ClearedPage, cleared.value.length), current)
+      : await listCleared(api, { ...params, limit: ClearedPage, before });
+    if (!page || !current()) return;
     cleared.value = how === 'more' ? [...cleared.value, ...page.cards.filter((c) => !cleared.value.some((o) => o.id === c.id))] : page.cards;
     clearedNext.value = page.next;
     error.value = null;
