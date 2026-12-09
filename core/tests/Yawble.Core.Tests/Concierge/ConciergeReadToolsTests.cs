@@ -166,6 +166,29 @@ public class ConciergeReadToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task BoardText_SaysWhatAFinishedCardNotInDoneWaitsOn_InPlaceOfItsStatus()
+    {
+        await _bus.CreateTeamAsync("alpha", ct: Ct);
+        await _bus.CreateTeamAsync("beta", ct: Ct);
+        var handed = _store.AddCard("alpha", null, null, "Login form", "", "handback", Lanes.InProgress, null);
+        var finished = _store.AddCard("beta", null, null, "Billing", "", "completed", Lanes.Todo, null);
+        var queued = _store.AddCard("beta", null, null, "Invoices", "", "queued", Lanes.Todo, null);
+        var passed = _store.AddCard("beta", null, null, "Receipts", "", "handback", Lanes.Done, null);
+        await _bus.PauseTeamAsync("alpha", Ct);
+        var tools = Tools();
+
+        var all = await Run(tools, "board_list");
+        Assert.Contains($"- card {handed.Id} [alpha] Login form (Handed back, waiting for the Manager (team paused))", all);
+        Assert.Contains($"- card {finished.Id} [beta] Billing (Run finished, waiting for the Manager's review)", all);
+        Assert.Contains($"- card {queued.Id} [beta] Invoices (status queued)", all);
+        Assert.Contains($"- card {passed.Id} [beta] Receipts (status handback)", all);
+
+        Assert.Contains("lane in-progress, Handed back, waiting for the Manager (team paused)", await Run(tools, "board_card", new() { ["card"] = handed.Id }));
+        Assert.Contains("lane todo, Run finished, waiting for the Manager's review", await Run(tools, "board_card", new() { ["card"] = finished.Id }));
+        Assert.Contains("lane done, status handback", await Run(tools, "board_card", new() { ["card"] = passed.Id }));
+    }
+
+    [Fact]
     public async Task BoardToolsRefuseAnUnknownTeamAndCard()
     {
         Assert.Contains("there is no team 'nope'", await Refused(Tools(), "board_list", new() { ["team"] = "nope" }));
