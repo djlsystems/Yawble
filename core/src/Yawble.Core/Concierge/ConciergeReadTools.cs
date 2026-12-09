@@ -306,6 +306,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine(await KernelMemoryLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
+        var oldQuestions = 0;
         var decisionLines = new List<string>();
         // Programs run on this computer for a team count as its activity: a team with only a host run going is busy.
         var hostRuns = await bus.HostRunsNowAsync(null, ct);
@@ -330,10 +331,13 @@ public sealed class ConciergeReadTools(
                 needsYou++;
                 decisionLines.Add($"- {t.Name}: question {d.Seq} from {(d.Source == MessageTypes.PersonSource ? "the person" : d.Source)}: {Clip(DecisionText(d), 300)}");
             }
+            oldQuestions += (await bus.OldDecisionsAsync(t.Name, ct)).Count;
         }
         var asks = bus.Integrations?.PendingCount() ?? 0;
         sb.AppendLine(decisionLines.Count == 0 ? "Open decisions: none." : "Open decisions across teams:");
         foreach (var l in decisionLines) sb.AppendLine(l);
+        // Questions left unanswered in deliverables that have ended: not open decisions and not counted as needing the person.
+        if (oldQuestions > 0) sb.AppendLine($"Old questions: {oldQuestions} (unanswered in deliverables that have ended; team_status lists them; not counted below).");
         sb.AppendLine($"Tool calls waiting for the person's approval: {asks}.");
         // Hosts agents were refused: the person answers each in Needs you (allow for the agent, the team, everywhere, or deny).
         var hostLines = bus.NetworkAsks?.PendingLines() ?? [];
