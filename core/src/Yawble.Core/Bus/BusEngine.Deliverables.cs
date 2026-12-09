@@ -173,10 +173,7 @@ public sealed partial class BusEngine
         var lastPerson = thread.LastOrDefault(m => m.Source == MessageTypes.PersonSource)?.Seq ?? 0;
         if (thread.Any(m => m.Seq > lastPerson && m.Payload.Contains($"\"{IdleOfferMarker}\":true", StringComparison.Ordinal))) return false;
         // It already waits on the person: a question nobody has answered yet. Reminding the owner only makes it ask again.
-        // (Answered: a reply to it, or anything the person told the asker later in the deliverable; BusStore.OpenDecisions.)
-        if (thread.Any(q => q.Type == MessageTypes.NeedsDecision
-                && !thread.Any(a => a.Source == MessageTypes.PersonSource
-                    && (a.CausationSeq == q.Seq || (a.Seq > q.Seq && a.Type == MessageTypes.InstructionPrefix + q.Source))))) return false;
+        if (thread.Any(q => q.Type == MessageTypes.NeedsDecision && !DecisionAnswers.IsAnswered(q, thread))) return false;
         if (Busy(run.Member, correlation, watcher: null).Count != 0) return false;
         if (_store.Pending(run.Member.Qualified).Any(p => p.Correlation == correlation && !p.Started)) return false;
         if (_store.OpenWakes(correlation) != 0) return false;

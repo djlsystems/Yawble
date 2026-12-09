@@ -469,9 +469,42 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             EnsureActive(run);
+            if (type == MessageTypes.NeedsDecision)
+            {
+                var asked = RaiseDecision(run.Member, JsonSerializer.Serialize(payload), run.Causation);
+                _statusLines[run.Member.Id] = statusLine;
+                return asked;
+            }
             _statusLines[run.Member.Id] = statusLine;
             return Publish(new NewMessage(type, JsonSerializer.Serialize(payload), run.Member.Qualified, run.Causation));
         }, ct);
+
+    /// <summary>
+    /// Called (under the gate: it must not call back into the bus) once for each question stored and open: the core posts
+    /// it as a Concierge Update unless a Concierge watch already covers it.
+    /// </summary>
+    public Action<RaisedDecision>? DecisionRaised { get; set; }
+
+    public const string NotRaised = "the question was not raised: it would not show in Needs you, so nothing was stored. Hand back blocked with the question instead";
+
+    /// <summary>
+    /// Stores a needs_decision (under the gate) and checks that it is open, as every Needs you reader sees it
+    /// (<see cref="BusStore.OpenDecisions"/>); one that would not be is rolled back and refused, so the asker is never told
+    /// ok for a question the person cannot see. Then <see cref="DecisionRaised"/> runs once.
+    /// </summary>
+    private Message RaiseDecision(MemberRef member, string payload, long? causation)
+    {
+        var row = _store.InTransaction(() =>
+        {
+            var stored = _store.Append(new NewMessage(MessageTypes.NeedsDecision, payload, member.Qualified, causation));
+            if (!_store.OpenDecisions(member.Team).Any(m => m.Seq == stored.Seq)) throw new BusRefusal("not_raised", NotRaised);
+            return stored;
+        });
+        Signal();
+        try { DecisionRaised?.Invoke(new RaisedDecision(member.TeamId, member.Team, row)); }
+        catch (Exception e) { Log($"question {row.Seq} of {member.Qualified}: posting its Concierge update failed: {e.Message}"); }
+        return row;
+    }
 
     /// <summary>
     /// The declaration rules: only the member the deliverable's root instruction addressed, or its team's Manager on its behalf, may declare;
@@ -574,8 +607,9 @@ public sealed partial class BusEngine : IAsyncDisposable
                 throw new BusRefusal("no_fail",
                     $"card {close.Card} has no tester FAIL outstanding in this deliverable, so there is nothing to close over; ask without card and kind");
             }
+            var asked = RaiseDecision(run.Member, ask.ToPayload().ToJsonString(), run.Causation);
             _statusLines[run.Member.Id] = "needs decision: " + ask.Headline;
-            return Publish(new NewMessage(MessageTypes.NeedsDecision, ask.ToPayload().ToJsonString(), run.Member.Qualified, run.Causation));
+            return asked;
         }, ct);
 
     internal Task<IReadOnlyList<MemberStatus>> TeamStatusAsync(long teamId, CancellationToken ct) =>
