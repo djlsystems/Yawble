@@ -1080,8 +1080,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   anything a member or the board has not read yet, and each member's newest report and newest run are never pruned.
   App events (messages of no deliverable) older than the age go too. One prune takes at most 500 deliverables, oldest
   first; the daily sweep takes the rest on later days. Board history loses the lines of cards in Done older than the
-  age; a card cleared from Done with nothing newer than the age goes whole, with its time accounting. A card on the
-  board keeps all of its history. A card in Done also loses its time accounting lines older than the age, all but
+  age; a card in Done, cleared or not, that has not changed and has no line newer than the age goes whole, with its
+  time accounting, retries and hosts, unless its deliverable is still open or a goal or a backlog item in the list
+  points to that deliverable. A card on the board keeps all of its history. A card in Done also loses its time accounting lines older than the age, all but
   its newest state, so its time and its deliverable's count only what is newer. Backlog items archived before the age go with Board history, with the record of
   their dispatches. Script runs lose their ended runs older than the chosen age, with each run's output and
   result; a team's newest 20 ended runs of each script and a run still going are never pruned, and a script's runs
@@ -1099,6 +1100,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   year for accountability, security, usage and work history (Team messages, Board history, Code events, Concierge
   chats, Script chats and proposals), 30 days for transcripts
   and script runs, 14 days for diagnostics. Only All activity has no retention of its own: it is read from the other logs.
+  When a day's sweep deletes many rows (10,000, or a tenth of a large file left free), the database file is made
+  smaller: at once, a few MB at a time between the app's own writes, once the file is incremental; otherwise at the
+  next start (with a recent backup), which also makes the file incremental.
 - Rows are redacted when they are read: known secrets and token-shaped text show as `[redacted]`. The Logs page, `logs.query` over the Cloud Link and the live tail all use the
   same redaction, so a row reads the same everywhere.
 - **Tool calls** keeps, for every integration (web APIs, websites, Email, MCP servers and CLIs such as gh and az), the

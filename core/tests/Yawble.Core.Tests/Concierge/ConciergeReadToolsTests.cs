@@ -129,12 +129,40 @@ public class ConciergeReadToolsTests : IDisposable
     }
 
     [Fact]
-    public async Task BoardList_StillShowsCardsThePersonClearedFromTheBoardView()
+    public async Task BoardList_ReadsTheBoardAsShown_CountingClearedCards_AndBoardCardStillReadsOne()
     {
         await _bus.CreateTeamAsync("alpha", ct: Ct);
+        await _bus.CreateTeamAsync("beta", ct: Ct);
         var shipped = _store.AddCard("alpha", null, null, "Shipped login", "", "done", Lanes.Done, null);
-        Assert.Equal(1, _store.ClearDone([shipped.Id]));
-        Assert.Contains("Shipped login", await Run(Tools(), "board_list"));
+        var hidden = _store.AddCard("beta", null, null, "Hidden billing", "", "done", Lanes.Done, null);
+        _store.AddCard("alpha", null, null, "Still on show", "", "done", Lanes.Done, null);
+        Assert.Equal(2, _store.ClearDone([shipped.Id, hidden.Id]));
+
+        var all = await Run(Tools(), "board_list");
+        Assert.DoesNotContain("Shipped login", all);
+        Assert.Contains("Still on show", all);
+        Assert.Contains("Done (1):", all);
+        Assert.Contains("2 more cards were cleared from the board view", all);
+        var alpha = await Run(Tools(), "board_list", new() { ["team"] = "alpha" });
+        Assert.Contains("1 more card was cleared from the board view", alpha);
+        Assert.Contains("Shipped login", await Run(Tools(), "board_card", new() { ["card"] = shipped.Id }));
+
+        // A board of cleared cards only still says how many there are.
+        _store.ClearDone(_store.Cards("alpha").Select(c => c.Id));
+        Assert.Equal("alpha has no cards on the board.\n2 more cards were cleared from the board view (Done cards the person hid); they are not listed.",
+            await Run(Tools(), "board_list", new() { ["team"] = "alpha" }));
+    }
+
+    [Fact]
+    public async Task BoardList_SaysHowManyDoneCardsThereAre_WhenItListsOnlyTheNewest()
+    {
+        await _bus.CreateTeamAsync("alpha", ct: Ct);
+        for (var i = 0; i < BoardStore.DefaultDoneLimit + 2; i++) _store.AddCard("alpha", null, null, $"Done {i}", "", "done", Lanes.Done, null);
+        _store.AddCard("alpha", null, null, "Open work", "", "queued", Lanes.Todo, null);
+
+        var text = await Run(Tools(), "board_list");
+        Assert.Contains("Done (202, the newest 200 listed):", text);
+        Assert.Contains("To Do (1):", text);
     }
 
     [Fact]

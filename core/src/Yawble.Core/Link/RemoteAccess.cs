@@ -108,7 +108,8 @@ public static class RemoteAccess
             "roles.list", "teams.hireList",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
-            "bus.decisions", "bus.deliverables",
+            // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
+            "bus.decisions", "bus.oldDecisions", "bus.deliverables",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
             // Work statistics over deliverables.list's filter: under "Work statistics" (GroupOf), a read group a Visitor may read while it is on.
@@ -199,7 +200,7 @@ public static class RemoteAccess
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
-            "bus.tellManager", "bus.answer", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
+            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
