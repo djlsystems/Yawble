@@ -62,7 +62,8 @@ public sealed partial record OrgAgentTask(string Prompt, IReadOnlyList<string> A
 /// the action's, and <c>yawble-agent undo</c> puts them back). A task is
 /// <c>yawble-agent --no-update-check --output-format stream-json --allow-tools &lt;tools&gt; --action-id &lt;bundleId&gt;.&lt;n&gt; --journal -p &lt;prompt&gt;</c>
 /// with <c>YAWBLE_INSTANCE_ID</c> set to this computer's instance id and, while a managed computer policy is applied,
-/// <c>YAWBLE_AGENT_POLICY</c> (<see cref="PolicyEnvironment"/>); an undo is <c>yawble-agent undo --action &lt;id&gt;</c>.
+/// <c>YAWBLE_AGENT_POLICY</c> (<see cref="PolicyEnvironment"/>); when that policy's file cannot be written the task is
+/// refused before any process starts. An undo is <c>yawble-agent undo --action &lt;id&gt;</c>, never refused for that.
 /// Both are given at most <see cref="Limit"/>; the output is kept up to <see cref="MaxOutput"/> characters.
 /// </summary>
 public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanceId) : IOrgAgentSteps
@@ -74,10 +75,13 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
     public TimeSpan Limit { get; init; } = DefaultLimit;
 
     /// <summary>
-    /// More of the launch's environment, applied after <c>YAWBLE_INSTANCE_ID</c>. The core sets it to
-    /// <see cref="PolicyEnvironment"/>, so each launch gets the computer policy's file while a managed one is applied.
+    /// More of the launch's environment, applied after <c>YAWBLE_INSTANCE_ID</c> and before the process starts. It returns
+    /// null to go ahead, or why the launch must not start: a task launch is then refused (exit -1 with that reason as its
+    /// summary, which the run handler sends as <c>agent_failed</c>) and no process starts. The core sets it to
+    /// <see cref="PolicyEnvironment"/>, so each launch gets the computer policy's file while a managed one is applied and a
+    /// task is not started without it.
     /// </summary>
-    public Action<IDictionary<string, string?>>? Environment { get; set; }
+    public Func<IDictionary<string, string?>, string?>? Environment { get; set; }
 
     /// <summary>The file an org launch's <c>YAWBLE_AGENT_POLICY</c> names, in the core's data folder.</summary>
     public const string PolicyFileName = "org-agent-policy.json";
@@ -86,11 +90,13 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
     /// The computer policy for each launch: while <paramref name="file"/> gives one (a managed policy, agent.* keys only,
     /// in the shape of the cloud's GET /api/agent/policy), it is written fresh to <paramref name="path"/> and
     /// <c>YAWBLE_AGENT_POLICY</c> names it; otherwise (none applied, or one that manages nothing) the variable is removed,
-    /// also one this process inherited, and the file from an earlier launch is deleted. When the file cannot be written
-    /// the launch gets no variable and no earlier file.
+    /// also one this process inherited, and the file from an earlier launch is deleted (a failed delete is only logged).
+    /// When a managed policy's file cannot be written the variable is removed, the earlier file deleted, and the reason
+    /// returned, so a task launch fails closed rather than run without the org's policy.
     /// </summary>
-    public static Action<IDictionary<string, string?>> PolicyEnvironment(Func<YawbleAgentPolicyFile?> file, string path, Action<string>? log = null) => env =>
+    public static Func<IDictionary<string, string?>, string?> PolicyEnvironment(Func<YawbleAgentPolicyFile?> file, string path, Action<string>? log = null) => env =>
     {
+        string? refusal = null;
         if (file() is { } policy)
         {
             try
@@ -100,11 +106,12 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
                 File.WriteAllText(temp, policy.Content);
                 File.Move(temp, path, overwrite: true);
                 env[AgentPresets.YawbleAgentPolicyVariable] = path;
-                return;
+                return null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                log?.Invoke($"Org actions: {PolicyFileName} not written, the launch gets no computer policy: {e.Message}");
+                log?.Invoke($"Org actions: {PolicyFileName} not written, an agent task is not started (an undo goes ahead without the policy): {e.Message}");
+                refusal = $"The computer policy could not be written to {PolicyFileName}, so Yawble Agent was not started: {e.Message}";
             }
         }
         env.Remove(AgentPresets.YawbleAgentPolicyVariable);
@@ -116,6 +123,7 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
         {
             log?.Invoke($"Org actions: {PolicyFileName} not deleted: {e.Message}");
         }
+        return refusal;
     };
 
     /// <summary>The arguments of a task launch.</summary>
@@ -130,12 +138,14 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
     public static IReadOnlyList<string> UndoArguments(string actionId) => ["undo", "--action", actionId];
 
     public Task<OrgAgentOutcome> RunAsync(string actionId, OrgAgentTask task, CancellationToken ct) =>
-        LaunchAsync(RunArguments(actionId, task), task.Folder, ResultLine, ct);
+        LaunchAsync(RunArguments(actionId, task), task.Folder, ResultLine, refusable: true, ct);
 
+    // An undo is never refused for an environment problem: putting an action's edits back must still work when the
+    // policy file cannot be written, so it launches with no YAWBLE_AGENT_POLICY.
     public Task<OrgAgentOutcome> UndoAsync(string actionId, CancellationToken ct) =>
-        LaunchAsync(UndoArguments(actionId), null, FirstJsonLine, ct);
+        LaunchAsync(UndoArguments(actionId), null, FirstJsonLine, refusable: false, ct);
 
-    private async Task<OrgAgentOutcome> LaunchAsync(IReadOnlyList<string> args, string? folder, Func<string, string?> summaryOf, CancellationToken ct)
+    private async Task<OrgAgentOutcome> LaunchAsync(IReadOnlyList<string> args, string? folder, Func<string, string?> summaryOf, bool refusable, CancellationToken ct)
     {
         if (binary() is not { } exe || !File.Exists(exe))
             return new OrgAgentOutcome(-1, "Yawble Agent is not installed on this computer", "");
@@ -152,7 +162,8 @@ public sealed class YawbleAgentSteps(Func<string?> binary, Func<string?> instanc
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment[InstanceVariable] = instanceId() ?? "";
-        Environment?.Invoke(psi.Environment);
+        if (Environment?.Invoke(psi.Environment) is { } refusal && refusable)
+            return new OrgAgentOutcome(-1, refusal, "");
         using var process = new Process { StartInfo = psi };
         var output = new StringBuilder();
         var errors = new StringBuilder();
