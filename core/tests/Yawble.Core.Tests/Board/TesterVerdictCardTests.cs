@@ -225,4 +225,47 @@ public class TesterVerdictCardTests
         Assert.Null(d.Untested(second));
         Assert.Equal(devTrail, d.Trail(dev).Count);
     }
+
+    [Theory]
+    [InlineData("- Failed: 0, Passed: 42")]
+    [InlineData("FAILED: 0 of 14 classes")]
+    [InlineData("- FAIL 4 ScriptDebugNodeTests (known sandbox-only, EACCES)")]
+    [InlineData("- Failed 0, Passed 42")]
+    [InlineData("FAIL 0")]
+    public void ATestCountLineInAPassHandBack_IsNoVerdict_AndThePassStaysOnTheOwnCard(string countLine)
+    {
+        var cards = new HashSet<long> { 1858, 1862 };
+        var verdicts = TesterVerdicts.OfHandback($"PASS 1862: card 1858 verified.\n{countLine}", 1862, new HashSet<long> { 1862 }, cards);
+
+        Assert.Equal([new NamedVerdict(1862, TesterVerdicts.Pass, "PASS 1862: card 1858 verified.")], verdicts);
+    }
+
+    [Theory]
+    [InlineData("Failed: 0, Passed: 42")]
+    [InlineData("FAILED: 0 of 14 classes")]
+    [InlineData("FAIL 4 ScriptDebugNodeTests (known sandbox-only, EACCES)")]
+    public void ACountLineOpeningTheHandBack_KeepsItsOpeningVerdictOnTheToldCard(string opening)
+    {
+        // No card number: the opening verdict goes to the told card, as before.
+        var verdicts = TesterVerdicts.OfHandback(opening + "\ndetails", 1862, new HashSet<long> { 1862 }, new HashSet<long> { 1862 });
+
+        Assert.Equal([new NamedVerdict(1862, TesterVerdicts.Fail, opening)], verdicts);
+    }
+
+    [Fact]
+    public void ALaterLineLedByAToldCard_OrNamingACard_StillCounts()
+    {
+        var cards = new HashSet<long> { 20, 21, 22 };
+        var told = new HashSet<long> { 21, 22 };
+
+        // A later line led by a told card.
+        Assert.Equal([new NamedVerdict(21, TesterVerdicts.Pass, "PASS 21: ok"), new NamedVerdict(22, TesterVerdicts.Fail, "- FAIL 22: broken")],
+            TesterVerdicts.OfHandback("PASS 21: ok\n- FAIL 22: broken", 22, told, cards));
+        // A later line naming "card N" of the card under test goes to the told card, and the FAIL wins.
+        Assert.Equal([new NamedVerdict(22, TesterVerdicts.Fail, "- FAIL: card 20 broken")],
+            TesterVerdicts.OfHandback("PASS 22: steps ran\n- FAIL: card 20 broken", 22, told, cards));
+        // A list after the verdict word: the first told card it names.
+        Assert.Equal([new NamedVerdict(21, TesterVerdicts.Pass, "PASS 20, 21: verified")],
+            TesterVerdicts.OfHandback("PASS 20, 21: verified", 22, told, cards));
+    }
 }
