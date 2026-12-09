@@ -135,7 +135,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
     }).ToArray());
 
     /// <summary>What a Visitor reads on an option whose action they cannot apply.</summary>
-    public const string VisitorActionReason = "Only a workgroup Member or an Owner can change this; you are a Visitor";
+    public const string VisitorActionReason = "Only a Workgroup Member, a Workgroup Owner or an Org Admin can change this; you are a Workgroup Visitor";
 
     /// <summary>What a caller that is not the person (the Concierge, a companion, an agent, a trigger) reads.</summary>
     public const string NotThePersonActionReason = "Only the person can pick this, in the app";
