@@ -103,12 +103,24 @@ internal sealed class FakeOrgKeys : IDisposable
 
     public static string NewBundleId() => "ab_" + B64(RandomNumberGenerator.GetBytes(9));
 
-    public static JsonObject RunStep(int n, string method = "files.list", JsonObject? undo = null) => new()
+    /// <summary>A run step: <c>{ n, method, params, summary, undo }</c>.</summary>
+    public static JsonObject Step(int n, string method, JsonObject? p = null, string? summary = null, JsonObject? undo = null) => new()
     {
-        ["n"] = n, ["method"] = method, ["params"] = new JsonObject { ["path"] = "C:\\" }, ["summary"] = $"Step {n}", ["undo"] = undo,
+        ["n"] = n, ["method"] = method, ["params"] = p ?? new JsonObject(), ["summary"] = summary ?? $"Step {n}", ["undo"] = undo,
     };
 
-    /// <summary>The payload of a bundle, field for field as ActionBundles.Build writes it.</summary>
+    public static JsonObject RunStep(int n, string method = "files.list", JsonObject? undo = null) =>
+        Step(n, method, new JsonObject { ["path"] = "C:\\" }, undo: undo);
+
+    /// <summary>A rollback step: <c>{ n, undo }</c>, the original step's number and its undo (or null).</summary>
+    public static JsonObject UndoStep(int n, JsonObject? undo = null) => new() { ["n"] = n, ["undo"] = undo };
+
+    /// <summary>
+    /// The payload of a bundle, field for field as ActionBundles.Build writes it: the fields in its order, each step
+    /// rebuilt in the order of its kind (run <c>{ n, method, params, summary, undo }</c>, rollback <c>{ n, undo }</c>, undo
+    /// <c>{ method, params }</c> or null), <c>rollbackOf { run, bundleId }</c> only on a rollback and
+    /// <c>policy { version, settings }</c> only on a policy, never written as null. Only a run has an approval and approvers.
+    /// </summary>
     public static JsonObject Draft(string kind, string bundleId, string org, string instance, string? run, DateTimeOffset issued, DateTimeOffset expires,
         string kid, JsonArray steps, JsonObject? rollbackOf = null, JsonObject? policy = null, string scriptName = "Clean up")
     {
@@ -120,19 +132,35 @@ internal sealed class FakeOrgKeys : IDisposable
             ["org"] = org,
             ["instance"] = instance,
             ["run"] = run,
-            ["approval"] = kind == "policy" ? null : "ap_" + B64(RandomNumberGenerator.GetBytes(9)),
+            ["approval"] = kind == "run" ? "ap_" + B64(RandomNumberGenerator.GetBytes(9)) : null,
             ["requester"] = new JsonObject { ["id"] = "u1", ["email"] = "rené@example.com", ["user"] = "rené@example.com" },
-            ["approvers"] = new JsonArray("anna@example.com"),
+            ["approvers"] = kind == "run" ? new JsonArray("anna@example.com") : new JsonArray(),
             ["issued"] = At(issued),
             ["expires"] = At(expires),
             ["nonce"] = B64(RandomNumberGenerator.GetBytes(16)),
             ["kid"] = kid,
             ["script"] = kind == "policy" ? null : new JsonObject { ["id"] = "s1", ["version"] = 3, ["name"] = scriptName, ["contentHash"] = new string('c', 64) },
-            ["steps"] = steps,
+            ["steps"] = new JsonArray(steps.Select(s => (JsonNode)CloudStep(kind, s!.AsObject())).ToArray()),
         };
-        if (kind == "rollback") payload["rollbackOf"] = rollbackOf;
-        if (kind == "policy") payload["policy"] = policy;
+        if (kind == "rollback")
+        {
+            if (rollbackOf is null) throw new ArgumentException("the cloud builds no rollback without rollbackOf", nameof(rollbackOf));
+            payload["rollbackOf"] = new JsonObject { ["run"] = (string)rollbackOf["run"]!, ["bundleId"] = (string)rollbackOf["bundleId"]! };
+        }
+        if (kind == "policy")
+        {
+            if (policy is null) throw new ArgumentException("the cloud builds no policy bundle without its policy", nameof(policy));
+            payload["policy"] = new JsonObject { ["version"] = (int)policy["version"]!, ["settings"] = policy["settings"]!.DeepClone() };
+        }
         return payload;
+    }
+
+    private static JsonObject CloudStep(string kind, JsonObject s)
+    {
+        JsonNode? Undo() => s["undo"] is JsonObject u ? new JsonObject { ["method"] = (string)u["method"]!, ["params"] = u["params"]!.DeepClone() } : null;
+        return kind == "run"
+            ? new JsonObject { ["n"] = (int)s["n"]!, ["method"] = (string)s["method"]!, ["params"] = s["params"]!.DeepClone(), ["summary"] = (string)s["summary"]!, ["undo"] = Undo() }
+            : new JsonObject { ["n"] = (int)s["n"]!, ["undo"] = Undo() };
     }
 
     public static byte[] Bytes(JsonObject payload) => JsonSerializer.SerializeToUtf8Bytes(payload, CloudJson);
@@ -265,7 +293,7 @@ internal sealed class ActionsRig : IDisposable
         Clock.Now.AddHours(72), Keys.Current.Kid, [], policy: new JsonObject { ["version"] = version, ["settings"] = new JsonObject { ["agent.noYolo"] = true } })));
 
     public JsonObject Rollback(string id, string of) => Keys.Message(FakeOrgKeys.Bytes(FakeOrgKeys.Draft("rollback", id, Org, Instance, "run_Rb1Rb2Rb3Rb4", Clock.Now,
-        Clock.Now.AddHours(24), Keys.Current.Kid, [new JsonObject { ["n"] = 1, ["undo"] = new JsonObject { ["method"] = "settings.set", ["params"] = new JsonObject() } }],
+        Clock.Now.AddHours(24), Keys.Current.Kid, [FakeOrgKeys.UndoStep(1, new JsonObject { ["method"] = "settings.set", ["params"] = new JsonObject() })],
         rollbackOf: new JsonObject { ["run"] = "run_Z9y8X7w6V5u4", ["bundleId"] = of })));
 
     public void Dispose()

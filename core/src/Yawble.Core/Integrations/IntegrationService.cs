@@ -717,6 +717,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             var started = await (HostTasks ?? throw new ArgumentException("host tasks are not running")).Service.ApproveAsync(id, remember == RememberChoice.Always, ct);
             return Tasks.HostTaskRpc.Result(started);
         }
+        // "Always allow" only for an ask that offers it (its canAlways, as the asks list shows it), whoever calls; refused before anything, so the request
+        // stays waiting. "Keep asking" only ever asks again, so it stays open to every ask. An MCP or API ask has the same test below
+        // (CanAlwaysMcp, ApiRememberProblem) with its own sentence; a mailbox send ignores what is remembered.
+        if (remember == RememberChoice.Always && !ask.Integration.StartsWith("mcp:", StringComparison.Ordinal) && !ask.Integration.StartsWith("api:", StringComparison.Ordinal)
+            && !ask.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) && !CanAlways(ask))
+            throw new ArgumentException($"request {id} cannot be always allowed: only a remembered action, or a passthrough line that can only read " +
+                                        "one of the team's repositories, can; approve it once instead");
         var decision = remember switch { RememberChoice.Always or RememberChoice.AlwaysCommit => Decisions.Allow, RememberChoice.Ask => Decisions.Ask, _ => null };
         long? scope = all ? null : ask.TeamId;
         if (ask.Integration.StartsWith("mcp:", StringComparison.Ordinal))
