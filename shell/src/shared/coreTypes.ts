@@ -30,6 +30,8 @@ export interface CoreInfo {
   os: string;
   dotnet: string;
   pid: number;
+  /** This computer's name: the Cloud Link's name for it when attached, else the machine name. Absent from an older core. */
+  computerName?: string;
   sandbox: SandboxInfo;
   schema: string[];
   hostChecks?: HostCheck[];

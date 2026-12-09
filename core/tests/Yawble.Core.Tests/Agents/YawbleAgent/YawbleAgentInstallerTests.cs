@@ -415,4 +415,85 @@ public sealed class YawbleAgentInstallerTests : IDisposable
         Assert.Null(m.For("macos", "x64"));
         Assert.Null(m.For("windows", null));
     }
+
+    /// <summary>The release list exactly as yawble-agent's first release published it (Go's names, a file, no url).</summary>
+    private const string PublishedList = """
+        { "version": "2026.12.09.4", "date": "2026-12-09",
+          "assets": [
+            { "os": "windows", "arch": "amd64", "file": "yawble-agent-2026.12.09.4-windows-amd64.exe",
+              "sha256": "7fca8a20c5e7fddb4d315051fc2b3f91d152d67106a5eb6061931d9ef040dc72", "size": 20572480 },
+            { "os": "linux", "arch": "amd64", "file": "yawble-agent-2026.12.09.4-linux-amd64",
+              "sha256": "9e7939a4be8ea4f0a51f4b71413bfdde0c58b92abb8b5620e2a198d15786ddf7", "size": 19964064 },
+            { "os": "darwin", "arch": "arm64", "file": "yawble-agent-2026.12.09.4-darwin-arm64",
+              "sha256": "aedaa6fd958143e0f453e153c18fcfd1f7573fd5d934258a7bf6c51e9477e720", "size": 19009456 }
+          ] }
+        """;
+
+    [Fact]
+    public void TheParser_ReadsThePublishedShape_GosNamesAndAFileUnderTheSitesDownloads()
+    {
+        var m = YawbleAgentManifest.Parse(PublishedList, new Uri("https://cloud.yawble.ai/"));
+        Assert.Equal("2026.12.09.4", m.Version);
+        Assert.Equal(new YawbleAgentAsset("windows", "x64", "https://cloud.yawble.ai/agent/download/yawble-agent-2026.12.09.4-windows-amd64.exe",
+            "7fca8a20c5e7fddb4d315051fc2b3f91d152d67106a5eb6061931d9ef040dc72", 20572480), m.For("windows", "x64"));
+        Assert.Equal("https://cloud.yawble.ai/agent/download/yawble-agent-2026.12.09.4-linux-amd64", m.For("linux", "x64")!.Url);
+        Assert.Equal("https://cloud.yawble.ai/agent/download/yawble-agent-2026.12.09.4-darwin-arm64", m.For("macos", "arm64")!.Url);
+        Assert.Null(m.For("windows", "arm64"));
+        // Without a site a file gives no download (the installer then refuses the asset).
+        Assert.Null(YawbleAgentManifest.Parse(PublishedList).For("windows", "x64")!.Url);
+    }
+
+    [Theory]
+    [InlineData("x86_64", "x64")]
+    [InlineData("AARCH64", "arm64")]
+    [InlineData("Amd64", "x64")]
+    public void TheParser_ReadsOtherArchitectureNames_AsTheApps(string given, string read) =>
+        Assert.Equal(read, YawbleAgentManifest.Parse($$"""{ "version": "1.2", "assets": [ { "os": "linux", "arch": "{{given}}" } ] }""").Assets.Single().Arch);
+
+    [Theory]
+    [InlineData("../evil")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("..")]
+    [InlineData("a?b=1")]
+    [InlineData("a%2fb")]
+    [InlineData("a b")]
+    [InlineData("https://elsewhere.test/x")]
+    public void TheParser_GivesNoDownload_ForAFileThatIsNotAPlainName(string file)
+    {
+        var json = new JsonObject { ["version"] = "1.2", ["assets"] = new JsonArray(new JsonObject { ["os"] = "windows", ["arch"] = "amd64", ["file"] = file }) };
+        Assert.Null(YawbleAgentManifest.Parse(json.ToJsonString(), new Uri(FakeAgentCloud.Site)).Assets.Single().Url);
+    }
+
+    [Fact]
+    public void TheParser_KeepsAnAssetsUrl_OverItsFile()
+    {
+        var m = YawbleAgentManifest.Parse("""{ "version": "1.2", "assets": [ { "os": "windows", "arch": "amd64", "url": "https://a.test/w", "file": "x.exe" } ] }""",
+            new Uri(FakeAgentCloud.Site));
+        Assert.Equal("https://a.test/w", m.For("windows", "x64")!.Url);
+    }
+
+    [Theory]
+    [InlineData("windows", "x64", "windows", "amd64", "yawble-agent-2026.12.09.4-windows-amd64.exe")]
+    [InlineData("macos", "arm64", "darwin", "arm64", "yawble-agent-2026.12.09.4-darwin-arm64")]
+    [InlineData("linux", "x64", "linux", "amd64", "yawble-agent-2026.12.09.4-linux-amd64")]
+    public async Task Install_FromThePublishedShape_DownloadsTheFileFromTheSite(string os, string arch, string goOs, string goArch, string file)
+    {
+        var body = AgentReleases.Binary(os, arch, "2026.12.09.4");
+        var download = FakeAgentCloud.Site + YawbleAgentManifest.DownloadPath + file;
+        _cloud.Bytes(download, body);
+        var list = new JsonObject
+        {
+            ["version"] = "2026.12.09.4", ["date"] = "2026-12-09",
+            ["assets"] = new JsonArray(new JsonObject { ["os"] = goOs, ["arch"] = goArch, ["file"] = file, ["sha256"] = AgentReleases.Hex(body), ["size"] = body.Length }),
+        };
+        _cloud.Json(FakeAgentCloud.ManifestUrl, list.ToJsonString());
+
+        var done = await Installer(Platform(os, arch)).InstallAsync(Ct);
+
+        var expected = os == "windows" ? WindowsTarget : Path.Combine(_root, "home", ".local", "bin", "yawble-agent");
+        Assert.Equal(new YawbleAgentInstallResult(true, "2026.12.09.4", expected), done);
+        Assert.Equal(body, File.ReadAllBytes(expected));
+        Assert.Equal([FakeAgentCloud.ManifestUrl, download], _cloud.Requested);
+    }
 }
