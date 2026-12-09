@@ -137,8 +137,8 @@ describe('the Cloud Link dialog: what people may do from the browser', () => {
     for (const g of ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals', 'workStats']) expect(box(w, g).checked, g).toBe(false);
     expect(w.get('[data-test=link-allow-credentials-text]').text()).toContain('Secret values are never written to the audit log or any other log.');
     expect(w.get('[data-test=link-allow-installs-text]').text()).toContain("Windows may ask for an administrator's permission");
-    expect(w.get('[data-test=link-allow-who]').text()).toContain("everyone with full access in this computer's workgroup (its Owners and Members), not only you");
-    expect(w.get('[data-test=link-allow-who]').text()).toContain('Visitors only look');
+    expect(w.get('[data-test=link-allow-who]').text()).toContain("everyone with full access in this computer's workgroup (its Workgroup Owners and Workgroup Members, and the Org Admins), not only you");
+    expect(w.get('[data-test=link-allow-who]').text()).toContain('Workgroup Visitors only look');
     const local = w.get('[data-test=link-always-local]').text();
     expect(local).toContain('changing these Cloud Link settings');
     expect(local).toContain('pairing, approving and revoking yawble-companion programs');
@@ -232,7 +232,7 @@ describe('the Cloud Link dialog: an attachment waits for the answer', () => {
     expect(w.get('[data-test=link-confirm-name]').text()).toBe('DESK');
     expect(w.get('[data-test=link-confirm-site]').text()).toBe('cloud.yawble.ai');
     const warning = w.get('[data-test=link-confirm-warning]').text();
-    expect(warning).toContain('Everyone with full access in Acme › Platform (its Owners and Members, not only you)');
+    expect(warning).toContain('Everyone with full access in Acme › Platform (its Workgroup Owners and Workgroup Members, and the Org Admins, not only you)');
     expect(warning).toContain('stay on this computer until you allow them in Settings › Cloud Link');
     expect(f.calls.map((c) => c.method)).toEqual(['link.status']);
 

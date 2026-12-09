@@ -124,7 +124,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - The last tile is **New member**: its **+** opens the **New member** dialog: **Job and first name**, the **CLI**, and
     **Add** (or **Cancel**, Escape or the dialog's close). Add is offered once a name is typed; a refused add keeps the
     dialog open and shows why in it.
-    The remote view has the same grid; a read-only (Visitor) viewer cannot add.
+    The remote view has the same grid; a read-only (Workgroup Visitor) viewer cannot add.
   - On a phone the tiles are one per row, full width, each as tall as its content, with no handles, New member last;
     a pane is stacked the same way, the view at its own height. The Terminal tab opens the terminal full
     screen with one header row; its **⋯** holds the state line and Stop, and **✕** goes back to the Report. The
@@ -532,7 +532,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     member, and the team still runs.
   - A member's card says **loosened** for a team folder, and the member's **Policy** tab lists it as coming from the
     team. One member's own folders are on that Policy tab.
-  - Only you add or remove a folder, in the window or as a Cloud Link viewer with full access; a Visitor sees the
+  - Only you add or remove a folder, in the window or as a Cloud Link viewer with full access; a Workgroup Visitor sees the
     list. An agent, the Concierge and a paired program cannot. Adding and removing are in the audit log.
 - **Folder requests.** An agent that needs a folder outside its own asks for it (read-only or read-write, with its
   reason); the item waits in **Needs you**. Folders that may never be granted are refused at once and you are not
@@ -553,8 +553,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - Outbound traffic still goes only through the run's gateway: the setting opens local ports and the Mac's loopback,
     never a direct connection to another host.
   - Windows and Linux runs do not read it: their sandboxes give each run a loopback of its own.
-  - Turning it on or off is in the audit log. It is a full-access change: a Cloud Link Visitor sees it read-only and
-    cannot set it, and the core refuses a Visitor's change.
+  - Turning it on or off is in the audit log. It is a full-access change: a Cloud Link Workgroup Visitor sees it read-only and
+    cannot set it, and the core refuses a Workgroup Visitor's change.
   - Classic VSTest `dotnet test` needs a local port, so on macOS it works only with the setting on.
   - xUnit v3 / Microsoft.Testing.Platform `dotnet test` does not work on macOS with the setting on or off: it opens
     its pipe as a socket file at a fixed `/tmp` path, which the sandbox refuses, and the setting opens only local
@@ -581,8 +581,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     `deliverable.closeOverFail` (the app adds a yes and a no when the agent gives no options). Only your pick of that
     option counts as the yes (typed text or the Concierge's answer does not); the declaration then goes through and
     its payload lists the card in `closedOverFail: [{ card, tester, failLine, kind: "accepted" | "wont-do", reason }]`.
-  - An option whose action you cannot apply is shown disabled with the reason: a Cloud Link Visitor ("Only a
-    workgroup Member or an Owner can change this"), anything but the app or a cloud viewer ("Only the person can pick
+  - An option whose action you cannot apply is shown disabled with the reason: a Cloud Link Workgroup Visitor ("Only a
+    Workgroup Member, a Workgroup Owner or an Org Admin can change this; you are a Workgroup Visitor"),
+    anything but the app or a cloud viewer ("Only the person can pick
     this, in the app"), a computer that is not a Mac ("Only on macOS").
   - While a member's question is open, its card and the team status say **Waiting on you** with a link to the
     question, whatever it reported after asking (a hand-back, or the deliverable declared complete). Once you answer it,
@@ -660,8 +661,8 @@ public https sites that are not on their allowlist, without a network request fo
   changed. Programs that use only the system's certificate store, .NET and PowerShell on Windows, and .NET on macOS,
   are not given the CA, so they cannot read these sites (their connection fails; it is not read).
 - **Who may change it.** Turning it on or off, and adding or removing a passthrough host, are in the audit log with
-  who did it and from where (the window or a Cloud Link viewer). They are full-access changes: a Cloud Link Visitor
-  sees the setting and the lists and cannot change them, and the core refuses a Visitor's change.
+  who did it and from where (the window or a Cloud Link viewer). They are full-access changes: a Cloud Link Workgroup Visitor
+  sees the setting and the lists and cannot change them, and the core refuses a Workgroup Visitor's change.
 - **The Monitor.** The Monitor's activity list shows each run's requests to one host as one line ("docs.example.com:
   12 reads, 1.5 MB", with how many were refused). The line's counts grow while the run reads; it is never one line
   per request.
@@ -780,7 +781,7 @@ public https sites that are not on their allowlist, without a network request fo
     TesterWren (2 h 10 m)". The line is absent when nothing waited on a teammate.
   - A card's or a deliverable's timeline (timeline.get) gives one row of category bands per card, the deliverable's summary
     row, and markers for planned, started, reopen, hand-back, question asked and answered, a run ended by the idle
-    watchdog, and expired. A Visitor can read it.
+    watchdog, and expired. A Workgroup Visitor can read it.
   - Cards with no recorded times have their timeline rebuilt from their history (planned, assigned, told,
     progress, handed back, done, moved, run ended, failed), marked "rebuilt from history"; a run the idle watchdog
     ended is Stalled from the line before it to its end.
@@ -807,7 +808,7 @@ public https sites that are not on their allowlist, without a network request fo
     readout how much of it is drawn shorter.
   - On a phone the axis scrolls sideways inside the dialog; the page does not. Bands and markers keep their size.
   - An open item's timeline is asked again every 30 seconds while the dialog is open.
-  - A Visitor sees the overall times and the same Timeline dialog.
+  - A Workgroup Visitor sees the overall times and the same Timeline dialog.
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
@@ -869,11 +870,11 @@ public https sites that are not on their allowlist, without a network request fo
     with its member, status and own time (a card opens in the board's card panel); the last messages newest first
     (commit IDs are links); the overall time with its breakdown and a **Timeline** button.
   - **Actions** in the pane, each asked in the app's confirm dialog: **Nudge** (nobody is working it), **Extend** (it
-    will expire), **Stop** (what runs in it) and **Close**. A Visitor sees none of them.
+    will expire), **Stop** (what runs in it) and **Close**. A Workgroup Visitor sees none of them.
   - A new deliverable's row eases in; a deliverable that completes turns its mark into a check. With nothing open, a short
     note and a button to the Backlog.
   - On a phone the list comes first and an opened deliverable takes the page (**← Deliverables** goes back). Through the
-    Cloud Link a Visitor sees the page read-only; the item link and the spec show only when the viewer may read the
+    Cloud Link a Workgroup Visitor sees the page read-only; the item link and the spec show only when the viewer may read the
     backlog.
   - The Deliverables dialog and a team tile's deliverables show each deliverable's item label as the same link, and a
     deliverable node's panel on the Monitor names its backlog item.
@@ -903,7 +904,7 @@ public https sites that are not on their allowlist, without a network request fo
     moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
   - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
-    group: while it is on, a Visitor reads the statistics too, as a Visitor reads the Deliverables page; off, every
+    group: while it is on, a Workgroup Visitor reads the statistics too, as a Workgroup Visitor reads the Deliverables page; off, every
     viewer is told to turn it on on the computer. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
@@ -922,7 +923,7 @@ public https sites that are not on their allowlist, without a network request fo
     (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
   - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
     item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
-    Backlog. A Visitor can't use it.
+    Backlog. A Workgroup Visitor can't use it.
 
 ## Monitor
 
@@ -1529,7 +1530,7 @@ when none is found, or with the version it found when that is older. Where the a
     - **Nothing it writes runs on a trigger until you press Save.** Read the change and how its test run went, Run it yourself if you want, then Save.
     - The chat is kept with the script and shown again when you open it; deleting the script deletes it. The **✕**
       hides the pane, and **Concierge** in the header shows it again.
-    - A full-access Cloud Link viewer uses it as you do. A Visitor reads the chat.
+    - A full-access Cloud Link viewer uses it as you do. A Workgroup Visitor reads the chat.
   - **On a phone** the designer shows one pane at a time (Files, Editor, Output, Concierge), with a switcher above.
 - **What runs a script**: a trigger aimed at its member on a team, a tell to that member, an agent of that team, or
   you from the editor. A trigger, a tell or an agent runs the last saved version, never the working files, and
@@ -1612,7 +1613,7 @@ when none is found, or with the version it found when that is older. Where the a
 - A script's files and network are plain Node.js, under the team's folders and its network allow list.
 - You change, save, enable, disable, duplicate, export, import and delete scripts, from the window or as a Cloud Link viewer with full
   access: the remote view has the same **Scripts** place, with the designer, the code concierge and the runs' output
-  live. A team's agents and a Visitor on the Cloud Link cannot; a Visitor can read scripts, their files, their
+  live. A team's agents and a Workgroup Visitor on the Cloud Link cannot; a Workgroup Visitor can read scripts, their files, their
   versions, their runs and the code concierge's chat, with every changing button turned off. The Concierge and a paired program
   change a script only through their script tools.
 - **The Concierge's script tools** work on any script. A tool takes the script (its name or key) and, where one
@@ -1807,7 +1808,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - While a viewer watches (`org.summary.watch`), the app pushes `org.summaryChanged` with the changed sections, at most
   once every 2 seconds. Nothing is built or pushed while nobody watches; unwatching or disconnecting stops it.
 - The summary holds facts only: no token counts, cost, usage or price. Titles and log lines are redacted.
-- Visitors (read-only viewers) can use the dashboard too. The hello lists `summary` and `logsTail` in its caps.
+- Workgroup Visitors (read-only viewers) can use the dashboard too. The hello lists `summary` and `logsTail` in its caps.
 
 ## Settings
 

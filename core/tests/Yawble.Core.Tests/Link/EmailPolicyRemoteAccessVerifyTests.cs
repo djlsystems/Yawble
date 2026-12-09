@@ -10,7 +10,7 @@ namespace Yawble.Core.Tests.Link;
 /// </summary>
 public class EmailPolicyRemoteAccessVerifyTests
 {
-    private const string Visitor = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";
+    private const string Visitor = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.";
 
     private static readonly CloudAllows Allows = new(HostPrograms: true);
 
