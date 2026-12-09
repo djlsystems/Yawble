@@ -96,7 +96,7 @@ onBeforeUnmount(() => off?.());
     <div v-if="state.key || state.repin || state.broken" data-test="link-org-key">
       <div v-if="state.broken" class="banner bad" role="alert" data-test="link-org-key-broken">
         <b>Actions from your organization are paused on this computer.</b>
-        <span>The organization's key changed in a way this computer could not verify. Nothing was run. Tell an admin of
+        <span>The organization's key changed in a way this computer could not verify. Nothing was run. Tell an Org Admin of
           your organization. To start again, they can detach this computer and attach it again.</span>
       </div>
 
@@ -105,7 +105,7 @@ onBeforeUnmount(() => off?.());
         <span>Actions from your organization are paused on this computer until you decide.</span>
         <span>Key this computer trusts: <code data-test="link-org-key-trusted">{{ state.repin.trusted ?? 'none' }}</code></span>
         <span>New key: <code data-test="link-org-key-new">{{ state.repin.fingerprint }}</code></span>
-        <span class="muted small">Ask an admin of your organization to confirm the new key. They can see it in Settings ›
+        <span class="muted small">Ask an Org Admin of your organization to confirm the new key. They can see it in Settings ›
           Organization › Action key on the cloud site.</span>
         <span class="row">
           <button :disabled="!!doing" data-test="link-org-key-not-now" @click="dismiss">
@@ -119,9 +119,9 @@ onBeforeUnmount(() => off?.());
 
       <div v-if="state.notice && !state.broken" class="banner" data-test="link-org-key-notice">
         <b>Your organization can now send actions to this computer.</b>
-        <span>Actions that its admins approve are checked against the organization's key before they run.</span>
+        <span>Actions that its Org Admins approve are checked against the organization's key before they run.</span>
         <span>Organization key: <code>{{ state.notice.fingerprint }}</code></span>
-        <span class="muted small">To check it, an admin can compare it with Settings › Organization › Action key on the cloud site.</span>
+        <span class="muted small">To check it, an Org Admin can compare it with Settings › Organization › Action key on the cloud site.</span>
         <span class="row">
           <button class="primary" :disabled="!!doing" data-test="link-org-key-ok" @click="dismiss">OK</button>
           <button class="danger" :disabled="!!doing" data-test="link-org-key-not-mine" @click="notMine">This is not my organization…</button>
