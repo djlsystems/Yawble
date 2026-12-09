@@ -114,6 +114,10 @@ public sealed class GuardrailService
                 ["memoryWait"] = progress?.MemoryWaitAsync().GetAwaiter().GetResult() is { } wait
                     ? new JsonObject { ["inUseMb"] = wait.InUseMb, ["budgetMb"] = wait.BudgetMb }
                     : null,
+                // { pagedPoolMb, percentOfRam, holdPercent } while the kernel memory watchdog holds every start; null otherwise.
+                ["kernelMemoryHold"] = progress?.KernelMemoryHoldAsync().GetAwaiter().GetResult() is { } hold
+                    ? Ops.KernelMemoryRpc.HoldJson(hold)
+                    : null,
             };
         }
         if (_errors.TryGetValue(key, out var error)) return new JsonObject { ["state"] = "failed", ["error"] = error };
