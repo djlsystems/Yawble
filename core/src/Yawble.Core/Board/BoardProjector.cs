@@ -42,7 +42,9 @@ public static class Lanes
 ///   <c>retryOfCards</c>): it is recorded on the cards it retries (BoardStore.AddRetry).</item>
 /// <item>A member's reports move its card: progress to In Progress, blocked / a question / a failed run to Needs You,
 ///   a finished run or a hand-back to Done. A louder status (failed, blocked, needs a decision) is not overwritten by a
-///   quieter one until new work arrives. A card a person or the Manager placed keeps its lane, except for a give-up.
+///   quieter one until new work arrives. A card a person or the Manager placed keeps its lane, except for a give-up, until a
+///   hand-back or a finished run newer than the move: then it follows its status again. A card placed in Done stays
+///   there until new work arrives.
 ///   A run the person stopped (failure class "stopped") is not a failure: the card's status is "stopped" and it
 ///   stays in its lane; its trail says "stopped". New work re-queues it as usual.</item>
 /// <item>A tester's verdict is on its own card: a verdict line naming the card under test ("PASS 1475: card 1469 ...")
@@ -202,8 +204,9 @@ public sealed class BoardProjector(BoardStore store)
         if (p?["card"] is JsonValue v && v.TryGetValue<long>(out var claimed) && store.Card(claimed) is { } planned
             && string.Equals(planned.Team, team, StringComparison.OrdinalIgnoreCase))
         {
-            var lane = planned.Placed ? planned.Lane : Lanes.Todo;
-            store.Save(planned with { Member = member, Deliverable = m.CorrelationId, Status = "queued", Lane = lane }, _at);
+            // New work takes a card placed in Done back out of it, as an unplaced card.
+            var keep = planned.Placed && planned.Lane != Lanes.Done;
+            store.Save(planned with { Member = member, Deliverable = m.CorrelationId, Status = "queued", Lane = keep ? planned.Lane : Lanes.Todo, Placed = keep }, _at);
             store.Unend(planned.Id);
             store.AddTrail(planned.Id, from, "assigned", $"Assigned to {member}: {text}", _at);
             return;
@@ -213,7 +216,8 @@ public sealed class BoardProjector(BoardStore store)
             // The person's word to a member that asked them something answers it.
             if (m.Source == MessageTypes.PersonSource && card.Status == "needs-decision")
                 store.AddMarker(card.Id, card.Deliverable, member, TimeMarkers.DecisionAnswered, _at!);
-            store.Save(card with { Status = "queued", Lane = card.Placed && card.Lane != Lanes.Done ? card.Lane : Lanes.Todo }, _at);
+            var keep = card.Placed && card.Lane != Lanes.Done;
+            store.Save(card with { Status = "queued", Lane = keep ? card.Lane : Lanes.Todo, Placed = keep }, _at);
             store.Unend(card.Id); // new work: a card its deliverable's end ended is live again
             store.AddTrail(card.Id, from, "told", text, _at);
             return;
@@ -326,7 +330,11 @@ public sealed class BoardProjector(BoardStore store)
     {
         var louder = Lanes.Loudness(status) >= Lanes.Loudness(card.Status);
         var next = louder ? status : card.Status;
-        var lane = card.Placed && !giveUp ? card.Lane : Lanes.Of(next);
+        // A member's hand-back or finished run newer than the move ends the placement: the card follows its status
+        // again. A card placed in Done stays there.
+        var unplace = card.Placed && card.Lane != Lanes.Done && (status is "completed" or "handback") && NewerThanMove(card);
+        var placed = card.Placed && !unplace;
+        var lane = placed && !giveUp ? card.Lane : Lanes.Of(next);
         store.AddTrail(card.Id, sender, kind, text ?? kind, _at);
         if (note is not null) store.AddTrail(card.Id, BoardSource, "comment", note, _at);
         // Someone else's hand-back or finished run does not put a tester's card in Done.
@@ -338,7 +346,17 @@ public sealed class BoardProjector(BoardStore store)
             store.AddTrail(card.Id, BoardSource, "comment", $"Not Done yet: {untested} has not tested it since it was last assigned. " +
                 $"Give it to {untested} with tell (card: {card.Id}), or move it to done with the reason in note.", _at);
         }
-        store.Save(card with { Status = next, Lane = lane }, _at);
+        store.Save(card with { Status = next, Lane = lane, Placed = placed }, _at);
+    }
+
+    /// <summary>
+    /// Whether the report being applied happened after the card's newest move (its newest "moved" trail line); true for a
+    /// card with no move on its trail.
+    /// </summary>
+    private bool NewerThanMove(CardRow card)
+    {
+        var moved = store.Trail(card.Id).LastOrDefault(t => t.Kind == "moved");
+        return moved is null || _at is null || BoardStore.Time(_at) > BoardStore.Time(moved.At);
     }
 
     /// <summary>
