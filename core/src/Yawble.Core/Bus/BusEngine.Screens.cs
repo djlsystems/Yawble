@@ -26,6 +26,8 @@ public sealed partial class BusEngine
 
     public Task<IReadOnlyList<Message>> OpenDecisionsForScreenAsync(string team, CancellationToken ct = default) => Screens.OpenDecisionsForScreenAsync(team, ct);
 
+    public Task<IReadOnlyList<OldDecision>> OldDecisionsForScreenAsync(string team, CancellationToken ct = default) => Screens.OldDecisionsForScreenAsync(team, ct);
+
     public Task<IReadOnlyList<Message>> RecentTeamMessagesAsync(string team, int limit, CancellationToken ct = default) =>
         Screens.RecentTeamMessagesAsync(team, limit, ct);
 

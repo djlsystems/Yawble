@@ -26,7 +26,7 @@ public static class CompanionTools
 
     public static readonly IReadOnlyList<string> Act =
     [
-        "tell", "answer", "team_pause", "team_resume", "deliverable_nudge", "backlog_add", "backlog_edit", "backlog_ready", "backlog_dispatch",
+        "tell", "answer", ConciergeTools.CloseObsoleteTool, "team_pause", "team_resume", "deliverable_nudge", "backlog_add", "backlog_edit", "backlog_ready", "backlog_dispatch",
         "backlog_archive", "backlog_restore", "board_move", "board_comment", "team_unarchive", "team_agent_change",
         GoalTools.GoalSave, GoalTools.DeliverableGoalSet,
         // Asking for a program on a team's list: it only raises a request the person answers under the bell (Allow once /

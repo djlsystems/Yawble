@@ -201,7 +201,7 @@ public sealed class HistoryRetentionTests : IDisposable
         var active = Card("in-progress", 10);
         Line(active, 700);
         Line(active, 5);
-        var rebuilding = Card("done", 600, rebuild: 1); // its timeline is still to be built from its lines
+        var rebuilding = Card("done", 10, rebuild: 1); // its timeline is still to be built from its lines
         Line(rebuilding, 600);
 
         var swept = _logs.Sweep();
@@ -239,6 +239,106 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {active}"));
         Assert.Equal(1, Lines(active));
         Assert.Equal(1, Count($"SELECT count(*) FROM board_timeline WHERE card_id = {active}"));
+    }
+
+    private void Retry(long card, long deliverable, double daysAgo) =>
+        Exec("INSERT INTO board_card_retries (card_id, deliverable, at) VALUES (@c, @d, @a);", ("@c", card), ("@d", deliverable), ("@a", Ago(daysAgo)));
+
+    private void Host(long card, string host) =>
+        Exec("INSERT INTO board_card_hosts (card_id, host, position) VALUES (@c, @h, 0);", ("@c", card), ("@h", host));
+
+    /// <summary>Every row keyed by the card's id, the card's own included.</summary>
+    private long CardRows(long card) =>
+        Count($"SELECT count(*) FROM board_cards WHERE id = {card}") + Lines(card) +
+        Count($"SELECT count(*) FROM board_timeline WHERE card_id = {card}") +
+        Count($"SELECT count(*) FROM board_card_retries WHERE card_id = {card}") +
+        Count($"SELECT count(*) FROM board_card_hosts WHERE card_id = {card}");
+
+    /// <summary>A card with a row in each table keyed by its id, its trail line and time line as old as it.</summary>
+    private long FullCard(string lane, double updatedDaysAgo, double? clearedDaysAgo = null, long? deliverable = null)
+    {
+        var card = Card(lane, updatedDaysAgo, clearedDaysAgo, deliverable: deliverable);
+        Line(card, updatedDaysAgo);
+        TimelineLine(card, updatedDaysAgo);
+        Retry(card, 99, updatedDaysAgo);
+        Host(card, "api.example");
+        return card;
+    }
+
+    [Fact]
+    public void BoardHistory_AnOldDoneCardNotCleared_GoesWithEveryRowKeyedByIt_NewerAndActiveCardsStay()
+    {
+        var ended = Deliverable(500); // ended; its messages stay (Ada's newest report)
+        ReadToEnd();
+        var withEnded = FullCard("done", 450, deliverable: ended.Root);
+        var noDeliverable = FullCard("done", 400);
+        var changedLately = FullCard("done", 20);
+        var commentedSince = FullCard("done", 400);
+        Line(commentedSince, 30);
+        var inProgress = FullCard("in-progress", 800);
+        var toDo = FullCard("todo", 800);
+        var blocked = FullCard("blocked", 800);
+
+        _logs.Sweep();
+
+        Assert.Equal(0, CardRows(withEnded));
+        Assert.Equal(0, CardRows(noDeliverable));
+        Assert.Equal(5, CardRows(changedLately));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {commentedSince}"));
+        Assert.Equal(1, Lines(commentedSince)); // its old line goes, the newer one and the card stay
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_card_retries WHERE card_id = {commentedSince}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM board_card_hosts WHERE card_id = {commentedSince}"));
+        foreach (var active in new[] { inProgress, toDo, blocked })
+            Assert.Equal(5, CardRows(active));
+        Assert.Equal(3, MessagesOf(ended.Root));
+    }
+
+    [Fact]
+    public void BoardHistory_AnOldDoneCard_OfAnOpenDeliverable_OrOneAGoalOrABacklogItemInTheListPointsTo_Stays()
+    {
+        _logs.SetRetention("messages", 0); // the deliverables themselves stay: only the board's rule decides here
+        Msg("app.started", "host", 900); // seq 1, which Item's own dispatch names: none of the cards below is of it
+        var open = Deliverable(800, ended: false);
+        var reopened = Deliverable(800);
+        Msg(MessageTypes.InstructionPrefix + "web/Ada", "web/Manager", 799, reopened.End); // told again after it ended
+        var goal = Deliverable(700);
+        var dispatched = Deliverable(690);
+        var latestDispatch = Deliverable(680);
+        var archivedDispatch = Deliverable(670);
+        var control = Deliverable(660);
+        ReadToEnd();
+        Exec("INSERT INTO goals (id, name, created_at, updated_at) VALUES (1, 'Launch', @a, @a);", ("@a", Ago(700)));
+        Exec("INSERT INTO deliverable_goals (deliverable, goal_id, set_at) VALUES (@d, 1, @a);", ("@d", goal.Root), ("@a", Ago(700)));
+        var inTheList = Item(null);
+        Exec("INSERT INTO backlog_dispatches (item_id, team, deliverable, dispatched_at) VALUES (@i, 'web', @d, @a);", ("@i", inTheList), ("@d", dispatched.Root), ("@a", Ago(690)));
+        Exec("UPDATE backlog_items SET dispatched_team = 'web', dispatched_deliverable = @d, dispatched_at = @a WHERE id = @i;", ("@i", inTheList), ("@d", latestDispatch.Root), ("@a", Ago(680)));
+        var archived = Item(10);
+        Exec("INSERT INTO backlog_dispatches (item_id, team, deliverable, dispatched_at) VALUES (@i, 'web', @d, @a);", ("@i", archived), ("@d", archivedDispatch.Root), ("@a", Ago(670)));
+        var kept = new[] { open.Root, reopened.Root, goal.Root, dispatched.Root, latestDispatch.Root }.Select(d => FullCard("done", 600, clearedDaysAgo: 500, deliverable: d)).ToList();
+        var keptNotCleared = FullCard("done", 600, deliverable: goal.Root);
+        var goneArchived = FullCard("done", 600, deliverable: archivedDispatch.Root);
+        var goneControl = FullCard("done", 600, deliverable: control.Root);
+
+        _logs.Sweep();
+
+        foreach (var card in kept.Append(keptNotCleared))
+            Assert.Equal(1, Count($"SELECT count(*) FROM board_cards WHERE id = {card}"));
+        Assert.Equal(0, CardRows(goneArchived));
+        Assert.Equal(0, CardRows(goneControl));
+    }
+
+    [Fact]
+    public void BoardHistory_PreviewCountsEveryRowOfACardThatGoes_AndMatchesThePrune()
+    {
+        var gone = FullCard("done", 500);
+        FullCard("done", 10);
+
+        var preview = _logs.PrunePreview("board", _logs.CutoffFor(365));
+
+        Assert.Equal(5, preview.Count); // its trail line, time line, retry, host and the card
+        Assert.Equal(5, CardRows(gone));
+        Assert.Equal(5, _logs.Prune("board", _logs.CutoffFor(365)));
+        Assert.Equal(0, CardRows(gone));
     }
 
     private long Item(double? archivedDaysAgo)

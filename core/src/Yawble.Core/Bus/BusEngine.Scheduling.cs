@@ -25,7 +25,8 @@ public sealed partial class BusEngine
     // the order; the waiter is the body to run once admitted. A restart drops waiters and their rows.
     private readonly Dictionary<long, SessionWaiter> _sessionWaiters = [];
     private readonly Dictionary<long, SessionRun> _sessions = [];
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, bool> _stopRequested = new(); // read outside the gate
+    // The runs asked to stop, each with the reason its end records. Read outside the gate.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _stopRequested = new();
 
     private sealed record SessionWaiter(MemberRef Member, long QueueId, Func<CancellationToken, Task> Body, SessionTicket Ticket);
 
@@ -60,6 +61,9 @@ public sealed partial class BusEngine
         _sessions.ContainsKey(memberId) || _sessionWaiters.Values.Any(w => w.Member.Id == memberId);
 
     private bool StopWasRequested(long runId) => _stopRequested.ContainsKey(runId);
+
+    /// <summary>Why a stopped run ended: the reason its stop gave (the person's Stop, or its deliverable's end).</summary>
+    private string StopReasonOf(long runId) => _stopRequested.TryGetValue(runId, out var why) ? why : StoppedReason;
 
     // ------------------------------------------------------------------ interactive sessions
 
@@ -217,7 +221,7 @@ public sealed partial class BusEngine
             var run = _active.Values.FirstOrDefault(a => a.Context.Member.Id == memberId);
             if (run is not null)
             {
-                _stopRequested[run.Context.RunId] = true;
+                _stopRequested[run.Context.RunId] = StoppedReason;
                 run.Cancel.Cancel();
                 Log($"run {run.Context.RunId} of {run.Context.Member.Qualified}: stop requested");
                 return true;

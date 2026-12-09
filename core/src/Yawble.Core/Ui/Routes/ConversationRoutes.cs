@@ -30,8 +30,61 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
         routes.Read("bus.decisions", async (p, ct) => await DecisionsAsync(p.Long("teamId"), ct));
         // optionIndex (0-based, optional) picks one of the decision's options: its reply is the answer (text, when
         // also given, follows it), and its action, if any, is applied first as Team settings would (teams.localhost).
+        // reopen (optional, default false): an old question (its deliverable has ended) is answered only with reopen true,
+        // after the person said yes to reopening it; without it the answer is refused with reopen_needed and that question.
         routes.Change("bus.answer", async (p, ct) => await AnswerAsync(p.Long("teamId"), p.Long("seq"), OptionIndex(p) is not null ? p.OptStr("text") ?? "" : p.Str("text"),
-            ct, Attachments.Read(p.Object), OptionIndex(p)));
+            ct, Attachments.Read(p.Object), OptionIndex(p), Reopen(p)));
+        routes.Read("bus.oldDecisions", async (p, ct) => await OldDecisionsAsync(p.Long("teamId"), ct));
+        routes.Change("bus.closeObsolete", async (p, ct) => await CloseObsoleteAsync(p.Long("teamId"), p.Long("seq"), ct));
+    }
+
+    /// <summary>bus.answer's reopen: absent (false) or a flag.</summary>
+    private static bool Reopen(RpcArgs p) => p["reopen"] switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue<bool>(out var b) => b,
+        _ => throw new RpcException("bad_params", "reopen must be true or false"),
+    };
+
+    /// <summary>
+    /// A team's old questions: unanswered, in deliverables that have ended (completed, closed, expired). Each row is shaped
+    /// as bus.decisions' (no expiry warning) plus deliverableState, endedAt and age ("asked 24 days ago, deliverable
+    /// expired 2026-11-20").
+    /// </summary>
+    private async Task<JsonNode?> OldDecisionsAsync(long teamId, CancellationToken ct)
+    {
+        var team = (await bus.TeamsForScreenAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+        var now = bus.UtcNow;
+        var list = new JsonArray();
+        foreach (var old in await bus.OldDecisionsForScreenAsync(team.Name, ct))
+        {
+            var m = old.Question;
+            var ask = DecisionAsk.Read(m.Payload);
+            var row = new JsonObject
+            {
+                ["seq"] = m.Seq,
+                ["from"] = m.Source[(m.Source.IndexOf('/') + 1)..],
+                ["question"] = ask.Question,
+                ["summary"] = ask.Summary,
+                ["details"] = ask.Details,
+                ["deliverable"] = m.CorrelationId,
+                ["at"] = m.OccurredAt.ToString("O"),
+                ["deliverableState"] = old.DeliverableState,
+                ["endedAt"] = old.EndedAt.ToString("O"),
+                ["age"] = old.Age(now),
+            };
+            if (ask.Options is { } options) row["options"] = OptionsJson(options);
+            list.Add(row);
+        }
+        return list;
+    }
+
+    /// <summary>Closes a question as obsolete (BusEngine.CloseDecisionObsoleteAsync): { seq } of the row recorded. Wakes nobody.</summary>
+    private async Task<JsonNode?> CloseObsoleteAsync(long teamId, long seq, CancellationToken ct)
+    {
+        var team = (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+        var row = await bus.CloseDecisionObsoleteAsync(team.Name, seq, ct);
+        return new JsonObject { ["seq"] = row.Seq };
     }
 
     private async Task<JsonNode?> DecisionsAsync(long teamId, CancellationToken ct)
@@ -124,11 +177,18 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
     /// not apply it is refused and nothing is sent; an action that fails sends nothing either.
     /// </summary>
     private async Task<JsonNode?> AnswerAsync(long teamId, long seq, string text, CancellationToken ct, IReadOnlyList<(string Name, byte[] Bytes)>? images = null,
-        int? optionIndex = null)
+        int? optionIndex = null, bool reopen = false)
     {
         var team = (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
-        var question = (await bus.OpenDecisionsAsync(team.Name, ct)).SingleOrDefault(m => m.Seq == seq)
-            ?? throw new RpcException("no_such_decision", BusEngine.AnsweredAlready);
+        var question = (await bus.OpenDecisionsAsync(team.Name, ct)).SingleOrDefault(m => m.Seq == seq);
+        if (question is null)
+        {
+            // An old question: refused before anything is saved or applied unless the person said yes to reopening it.
+            var old = (await bus.OldDecisionsAsync(team.Name, ct)).SingleOrDefault(o => o.Question.Seq == seq)
+                ?? throw new RpcException("no_such_decision", BusEngine.AnsweredAlready);
+            if (!reopen) throw new RpcException(OldDecision.ReopenNeeded, old.ReopenQuestion);
+            question = old.Question;
+        }
         var asker = question.Source[(question.Source.IndexOf('/') + 1)..];
         string? action = null;
         if (optionIndex is { } index)
@@ -151,7 +211,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
             if (repos is not null) body = Attachments.WithImages(body, Attachments.Save(Path.Combine(repos.TeamRoot(team.Name), Teams.TeamDocuments.Folder), images!));
             if (action is not null) await ApplyActionAsync(action, teamId, c);
             return body;
-        }, ct, action);
+        }, ct, action, reopen);
         var result = new JsonObject { ["seq"] = message.Seq };
         if (action is not null) result["applied"] = action;
         return result;
