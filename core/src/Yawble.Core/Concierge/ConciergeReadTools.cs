@@ -206,15 +206,31 @@ public sealed class ConciergeReadTools(
     private async Task<string> BoardListAsync(string? team, CancellationToken ct)
     {
         if (team is not null) await TeamNamedAsync(team, ct); // a wrong name is refused with the list of teams
-        var r = await BoardCall("board.list", new JsonObject { ["team"] = team, ["includeCleared"] = true }, ct) as JsonObject;
+        // The board as the person sees it: the cards they have not cleared, Done capped to its newest; the cleared ones
+        // are only counted (board_card reads any card by its number).
+        var r = await BoardCall("board.list", new JsonObject { ["team"] = team }, ct) as JsonObject;
         var cards = (r?["cards"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         var lanes = (r?["lanes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (cards.Count == 0) return team is null ? "No team has any cards on the board." : $"{team} has no cards on the board.";
+        var cleared = NumberOf(r, "clearedCount");
+        var clearedLine = cleared switch
+        {
+            0 => null,
+            1 => "1 more card was cleared from the board view (Done cards the person hid); it is not listed.",
+            _ => $"{cleared} more cards were cleared from the board view (Done cards the person hid); they are not listed.",
+        };
+        if (cards.Count == 0)
+        {
+            var none = team is null ? "No team has any cards on the board." : $"{team} has no cards on the board.";
+            return clearedLine is null ? none : none + "\n" + clearedLine;
+        }
+        var doneTotal = NumberOf(r, "doneTotal");
         var sb = new StringBuilder();
         foreach (var lane in lanes)
         {
             var inLane = cards.Where(c => S(c, "lane") == S(lane, "id")).ToList();
-            sb.AppendLine($"{S(lane, "label")} ({inLane.Count}):");
+            sb.AppendLine(S(lane, "id") == "done" && doneTotal > inLane.Count
+                ? $"{S(lane, "label")} ({doneTotal}, the newest {inLane.Count} listed):"
+                : $"{S(lane, "label")} ({inLane.Count}):");
             foreach (var c in inLane.OrderBy(c => S(c, "team")).ThenBy(c => c["id"]!.GetValue<long>()))
             {
                 sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} (status {S(c, "status")}");
@@ -223,8 +239,12 @@ public sealed class ConciergeReadTools(
                 sb.AppendLine(")");
             }
         }
+        if (clearedLine is not null) sb.AppendLine(clearedLine);
         return sb.ToString().TrimEnd();
     }
+
+    /// <summary>A whole number field of a core answer; 0 when absent or not a number.</summary>
+    private static long NumberOf(JsonObject? o, string key) => o?[key] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var n) ? n : 0;
 
     private async Task<string> BoardCardAsync(string card, CancellationToken ct)
     {
@@ -1027,7 +1047,7 @@ public sealed class ConciergeReadTools(
             ("archived", "boolean", "true for the archive instead of the live items.", false));
         yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
             ("item", "string", "The item's label, e.g. B006.", true));
-        yield return Tool("board_list", "Every team's board cards by lane (or one team's), with each card's status and its member's state.",
+        yield return Tool("board_list", "Every team's board cards by lane (or one team's) as the board shows them, with each card's status and its member's state: Done lists its newest cards, and cards the person cleared from the board are only counted.",
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("board_card", "One board card in full: its description and trail.", ("card", "integer", "The card's number.", true));
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +

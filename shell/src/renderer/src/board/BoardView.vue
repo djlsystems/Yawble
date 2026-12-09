@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import HostRunChips from '../components/HostRunChips.vue';
 import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 import { usePoll } from '../usePoll';
@@ -10,6 +10,7 @@ import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';
 import CardPanel from './CardPanel.vue';
 import { inLane } from './cards';
+import { ClearedPage, DonePage, listBoard, listCleared, listClearedUpTo } from './boardPages';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import NetworkAsks from '../components/NetworkAsks.vue';
@@ -26,8 +27,9 @@ import { openDeliverablesPage } from '../deliverables/page';
  * THE BOARD: every team's cards in four lanes - To Do, In Progress, Needs You, Done - newest change first in each.
  * A card is one member's piece of a deliverable (or a piece the Manager planned and has not given out yet). Filters by
  * team and member, a search box over what is shown, the backlog, and a card's panel on the right.
- * Done's Clear hides exactly the Done cards shown from the board; nothing is deleted, "Show cleared"
- * lists them dimmed with Restore, and a cleared card moved out of Done shows again by itself.
+ * Done shows its newest cards with "Show more". Done's Clear hides exactly the Done cards shown from the board; nothing
+ * is deleted, "Show cleared" lists them dimmed with Restore, in pages with a search, and a cleared card moved out of Done
+ * shows again by itself.
  */
 const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: number | null }>();
 const emit = defineEmits<{ openTeam: [teamId: number]; backlog: []; connections: [] }>();
@@ -56,22 +58,88 @@ function matches(c: BoardCard): boolean {
 }
 const shown = computed(() => (board.value?.cards ?? []).filter(matches));
 
+const shownDone = computed(() => inLane(shown.value, 'done'));
+const clearTitle = computed(() => `Hide the ${shownDone.value.length} card${shownDone.value.length === 1 ? '' : 's'} shown in Done from the board; nothing is deleted`);
+
 /**
- * Cleared Done cards (hidden from the board, not deleted). They come in the same board.list call as the rest
- * (includeCleared), so the count, the list and the board always agree and the core decorates the cards once. The
- * count is of the cleared cards the filters let through: exactly what Show cleared lists.
+ * Done shows its newest cards; "Show more" raises the cap by a page, kept across polls while the view is open.
+ */
+const doneLimit = ref(DonePage);
+const doneMore = computed(() => !!board.value?.doneMore);
+const doneMoreTitle = computed(() => {
+  const total = board.value?.doneTotal;
+  const n = inLane(board.value?.cards ?? [], 'done').length;
+  return total != null ? `Showing the newest ${n} of ${total} done cards; show ${DonePage} more` : `Show ${DonePage} more done cards`;
+});
+function showMoreDone() { doneLimit.value += DonePage; void load(); }
+
+/**
+ * Cleared Done cards (hidden from the board, not deleted). The poll reads only their count (for the team filter);
+ * the list itself is read in pages, newest first, when Show cleared opens, its search changes, "Show more" is pressed
+ * or the board changes - never on every poll.
  */
 const showCleared = ref(false);
 const cleared = ref<BoardCard[]>([]);
-const shownCleared = computed(() => inLane(cleared.value.filter(matches), 'done'));
-const shownDone = computed(() => inLane(shown.value, 'done'));
-const clearTitle = computed(() => `Hide the ${shownDone.value.length} card${shownDone.value.length === 1 ? '' : 's'} shown in Done from the board; nothing is deleted`);
-function toggleCleared() { showCleared.value = !showCleared.value; }
+const clearedNext = ref<string | null>(null);
+const clearedQ = ref('');
+const clearedLoading = ref(false);
+const clearedCount = computed(() => board.value?.clearedCount ?? 0);
+const clearedLabel = computed(() => `${showCleared.value ? 'Hide' : 'Show'} cleared (${clearedCount.value})`);
+/** Each read of the cleared list gets a number; an answer that is not the latest one is dropped. */
+let clearedRead = 0;
+/**
+ * Reads the cleared list again: from page one (a new search or team), or as many as it shows now (after the board
+ * changed, so pages already read stay), or the next page after what it shows (more).
+ */
+async function loadCleared(how: 'first' | 'refresh' | 'more') {
+  if (!showCleared.value) return;
+  const read = ++clearedRead;
+  const before = how === 'more' ? clearedNext.value ?? undefined : undefined;
+  if (how === 'more' && (before === undefined || clearedLoading.value)) return; // a read under way decides what comes next
+  clearedLoading.value = true;
+  const current = () => read === clearedRead && showCleared.value;
+  try {
+    const params = { team: team.value || undefined, q: clearedQ.value.trim() || undefined };
+    // A refresh reads page after page (the core caps each) until the list is as long as it was.
+    const page = how === 'refresh'
+      ? await listClearedUpTo(api, params, Math.max(ClearedPage, cleared.value.length), current)
+      : await listCleared(api, { ...params, limit: ClearedPage, before });
+    if (!page || !current()) return;
+    cleared.value = how === 'more' ? [...cleared.value, ...page.cards.filter((c) => !cleared.value.some((o) => o.id === c.id))] : page.cards;
+    clearedNext.value = page.next;
+    error.value = null;
+  } catch (e) {
+    if (read === clearedRead) error.value = errorText(e);
+  } finally {
+    if (read === clearedRead) clearedLoading.value = false;
+  }
+}
+function toggleCleared() {
+  showCleared.value = !showCleared.value;
+  clearedRead++; // an answer still on its way is for the list as it was
+  clearedLoading.value = false;
+  cleared.value = [];
+  clearedNext.value = null;
+  clearedQ.value = '';
+  if (showCleared.value) void loadCleared('first');
+}
+/** The search box sends its words to the core once typing pauses, and the list starts again from page one. */
+const ClearedSearchMs = 300;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+function onClearedSearch() {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { searchTimer = null; void loadCleared('first'); }, ClearedSearchMs);
+}
+watch(team, () => { void load(); void loadCleared('first'); });
+// The last cleared card restored (here or elsewhere): nothing is left to list, so the list closes.
+watch(clearedCount, (n) => { if (n === 0 && showCleared.value) toggleCleared(); });
 
 // Clear (Done) and Restore await the core: held with a spinner until it answers.
 const work = useBusy();
 /** After an action: the core's board.changed reloads the view; without events (an older bridge) reload here. */
-function afterAction() { if (!api.onEvent) void load(); }
+function afterAction() { if (!api.onEvent) boardChanged(); }
+/** The board changed (a clear, a restore, a card moved): the board and, when it is open, the cleared list. */
+function boardChanged() { void load(); void loadCleared('refresh'); }
 const clearDone = () => work.run('clear', doClearDone);
 async function doClearDone() {
   // Exactly the Done cards on screen: never ones the filters hide, nor ones that arrived since the last load.
@@ -100,9 +168,9 @@ function load(): Promise<void> {
     do {
       again = false;
       try {
-        const list = await api.call('board.list', { includeCleared: true });
+        const list = await listBoard(api, { team: team.value || undefined, doneLimit: doneLimit.value > DonePage ? doneLimit.value : undefined });
+        // An older core may still send cleared cards with the rest: they never show on the board.
         board.value = { ...list, cards: list.cards.filter((c) => !c.clearedAt) };
-        cleared.value = list.cards.filter((c) => !!c.clearedAt);
         error.value = null;
         if (props.teamId != null && team.value === '' && !loadedOnce) team.value = board.value.teams.find((t) => t.id === props.teamId)?.name ?? '';
         loadedOnce = true;
@@ -174,11 +242,11 @@ onMounted(() => {
   void loadLimit();
   off = api.onEvent?.((e) => {
     if (e.event === 'connections.changed') void loadReconnect();
-    else if (e.event === 'board.changed') void load(); // cleared or restored (here or in another view)
+    else if (e.event === 'board.changed') boardChanged(); // cleared or restored (here or in another view)
   }) ?? null;
   poll.start();
 });
-onBeforeUnmount(() => { off?.(); });
+onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
 </script>
 
 <template>
@@ -233,15 +301,24 @@ onBeforeUnmount(() => { off?.(); });
             <BoardCardItem v-for="c in inLane(shown, l.id)" :key="c.id" :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
           </TransitionGroup>
           <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
-          <template v-if="l.id === 'done' && shownCleared.length > 0">
-            <button class="link small show-cleared" data-test="board-show-cleared" @click="toggleCleared">
-              {{ showCleared ? `Hide cleared (${shownCleared.length})` : `Show cleared (${shownCleared.length})` }}</button>
-            <div v-if="showCleared" class="cards cleared" data-test="board-cleared">
-              <div v-for="c in shownCleared" :key="c.id" class="cleared-card" :data-test="`cleared-card-${c.id}`">
-                <BoardCardItem :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
-                <button class="link small" :data-test="`board-restore-${c.id}`" title="Show this card on the board again"
-                  :disabled="work.is(`restore-${c.id}`)" :aria-busy="work.is(`restore-${c.id}`)" @click="restore(c.id)"><BusyLabel :busy="work.is(`restore-${c.id}`)" text="Restoring…">Restore</BusyLabel></button>
+          <button v-if="l.id === 'done' && doneMore" type="button" class="link small show-more" data-test="board-done-more"
+            :title="doneMoreTitle" @click="showMoreDone">Show more</button>
+          <template v-if="l.id === 'done' && clearedCount > 0">
+            <button type="button" class="link small show-cleared" data-test="board-show-cleared" :aria-expanded="showCleared" @click="toggleCleared">{{ clearedLabel }}</button>
+            <div v-if="showCleared" class="cleared-box" data-test="board-cleared">
+              <input v-model="clearedQ" type="search" class="cleared-search" placeholder="Search cleared cards" aria-label="Search cleared cards"
+                data-test="board-cleared-search" @input="onClearedSearch" />
+              <div class="cards cleared">
+                <div v-for="c in cleared" :key="c.id" class="cleared-card" :data-test="`cleared-card-${c.id}`">
+                  <BoardCardItem :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
+                  <button type="button" class="link small" :data-test="`board-restore-${c.id}`" title="Show this card on the board again"
+                    :disabled="work.is(`restore-${c.id}`)" :aria-busy="work.is(`restore-${c.id}`)" @click="restore(c.id)"><BusyLabel :busy="work.is(`restore-${c.id}`)" text="Restoring…">Restore</BusyLabel></button>
+                </div>
               </div>
+              <LoadingNote v-if="clearedLoading && !cleared.length" text="Loading cleared cards…" />
+              <p v-else-if="!clearedLoading && !cleared.length" class="none" data-test="board-cleared-none">{{ clearedQ.trim() ? 'No cleared cards match.' : 'No cleared cards.' }}</p>
+              <button v-if="clearedNext !== null" type="button" class="link small show-more" data-test="board-cleared-more"
+                :disabled="clearedLoading" :aria-busy="clearedLoading" @click="loadCleared('more')"><BusyLabel :busy="clearedLoading" text="Loading…">Show more</BusyLabel></button>
             </div>
           </template>
         </section>
@@ -278,6 +355,9 @@ onBeforeUnmount(() => { off?.(); });
 .clear-done:hover { color: var(--accent); }
 .show-cleared { align-self: flex-start; padding: 0 12px 10px; color: var(--muted); }
 .show-cleared:hover { color: var(--accent); }
+.show-more { align-self: flex-start; padding: 0 12px 10px; }
+.cleared-box { display: flex; flex-direction: column; min-height: 0; }
+.cleared-search { font: inherit; font-size: 12.5px; margin: 0 10px 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .cleared-card { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .cleared-card > :first-child { opacity: .55; align-self: stretch; }
 .cleared-card > :first-child:hover { opacity: .85; }
@@ -314,7 +394,7 @@ onBeforeUnmount(() => { off?.(); });
   .lane-done header { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
   .lane-done header .lname, .lane-done header .count { display: none; }
   .cards { padding-top: 10px; }
-  .clear-done, .show-cleared, .cleared-card .link { min-height: 44px; }
+  .clear-done, .show-cleared, .show-more, .cleared-card .link, .cleared-search { min-height: 44px; box-sizing: border-box; }
   .board-place.card-open > .board-main { display: none; }
 }
 </style>
