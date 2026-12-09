@@ -395,7 +395,7 @@ defineExpose({ refresh, openDocuments });
     <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">
       <p><strong>{{ a.member.split('/')[1] }} asks to run</strong> <code>{{ a.command }}</code> <span class="muted">in {{ a.repo ?? 'the main repository' }} — {{ a.reason }}</span></p>
       <p v-if="(a.askedCount ?? 1) > 1" class="muted small" data-test="ask-asked-count" :title="askedByTitle(a)">asked {{ a.askedCount }} times: one answer covers every run that asked</p>
-      <p v-if="a.action"class="muted small" data-test="ask-action">remembers as <code>{{ a.action }}</code></p>
+      <p v-if="a.action" class="muted small" data-test="ask-action">remembers as <code>{{ a.action }}</code></p>
       <div class="row">
         <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
         <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>

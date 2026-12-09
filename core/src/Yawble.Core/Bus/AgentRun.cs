@@ -203,6 +203,12 @@ public sealed class RunContext
 
     /// <summary>The team's bottleneck line (Teams.Bottleneck) when this Manager's run was admitted; null for a member or when there is none.</summary>
     public string? Bottleneck { get; internal set; }
+
+    /// <summary>
+    /// For a run of work an earlier run put back to wait for the heavy-work lease (it ended still queued for it): that wait,
+    /// from the earlier run's end to this run's start. It is part of this run's lease waits. Null otherwise.
+    /// </summary>
+    public ActivitySpan? PutBackWait { get; internal set; }
 }
 
 /// <summary>A run's idle watchdog as the bus sees it: held while the run waits for the heavy-work lease.</summary>

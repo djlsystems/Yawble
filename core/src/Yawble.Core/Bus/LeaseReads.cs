@@ -42,10 +42,12 @@ internal static class LeaseReads
 
     /// <summary>
     /// A run's stalls and lease waits for the board's time: what its idle clock keeps, with its waits in the lease's
-    /// queue (<paramref name="waits"/>) added to the holds and overlapping holds joined into one.
+    /// queue (<paramref name="waits"/>) and the wait of work put back for the lease before the run (RunContext.PutBackWait)
+    /// added to the holds, and overlapping or touching holds joined into one.
     /// </summary>
     internal static RunActivitySpans ActivityOf(RunContext run, List<ActivitySpan> waits, DateTimeOffset now)
     {
+        if (run.PutBackWait is { } putBack && putBack.End > putBack.Start) waits = [putBack, .. waits];
         var spans = run.IdleClock?.Spans(now) ?? RunActivitySpans.None;
         return waits.Count == 0 ? spans : new RunActivitySpans(spans.Stalls, JoinSpans([.. spans.Holds, .. waits]));
     }
