@@ -31,7 +31,7 @@ const TaskAskCard = (await import('../../src/renderer/src/components/TaskAskCard
 const TerminalView = (await import('../../src/renderer/src/components/TerminalView.vue')).default;
 
 // The core's sentence (core/src/Yawble.Core/Link/RemoteAccess.cs ReadOnlyRefusal), copied here on purpose.
-const CORE_REFUSAL = 'You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.';
+const CORE_REFUSAL = 'You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.';
 const chip = () => document.querySelector('[data-test="remote-access-chip"]') as HTMLElement | null;
 const composerProps = { teams: [], agents: [], cli: 'claude', teamId: null, running: false };
 
@@ -56,7 +56,7 @@ describe('accessOf: only exact "read" is read', () => {
     applyRemoteAccess('read');
     expect(chip()!.title).toBe(CORE_REFUSAL);
     expect(chip()!.getAttribute('role')).toBe('status');
-    expect(chip()!.textContent).toBe('Read-only (Visitor)');
+    expect(chip()!.textContent).toBe('Read-only (Workgroup Visitor)');
   });
 });
 
