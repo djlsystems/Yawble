@@ -86,6 +86,9 @@ describe('calls in a minute at rest', () => {
         expect(after.get('teams.agents')).toBe(4);
         expect(before.get('monitor.steps')).toBe(40);
         expect(after.get('monitor.steps')).toBe(4);
+        // Old questions change rarely: once a minute without events, not at all at rest with them.
+        expect(before.get('bus.oldDecisions')).toBe(1);
+        expect(after.get('bus.oldDecisions') ?? 0).toBe(0);
       }
       if (place === 'monitor') {
         expect(before.get('monitor.snapshot')).toBe(50);

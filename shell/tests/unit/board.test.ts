@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
 import type { BoardCard } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -177,16 +177,19 @@ describe('the Board: Needs You', () => {
 
 describe('the Board: Clear done', () => {
   /**
-   * A fake core with Done cards in two teams. board.list with includeCleared returns every card with its clearedAt;
+   * A fake core with Done cards in two teams, answering board.list as the core does: the poll ({team?, doneLimit?})
+   * gives the uncleared cards with Done capped to its newest doneLimit (200), and clearedCount, doneTotal, doneMore;
+   * {cleared: true, limit?, before?, q?} gives a page of cleared cards, newest (highest id) first, and next.
    * clearDone hides the ids given that are in Done; restore brings one back; both push board.changed, as the core does.
    */
-  function clearingApi() {
+  function clearingApi(extra: BoardCard[] = []) {
     const calls: { method: string; params: any }[] = [];
     const cards = [
       card(1, 'in-progress', 'running', 'DeveloperPriya', 'Write the README'),
       card(4, 'done', 'handback', 'DeveloperKofi', 'Greet in French', 'i18n'),
       card(5, 'done', 'done', 'DeveloperPriya', 'Ship the README'),
       card(6, 'done', 'done', 'TesterWren', 'Test the README'),
+      ...extra,
     ];
     const hidden = new Set<number>();
     const listeners = new Set<(e: { event: string; data: unknown }) => void>();
@@ -196,10 +199,22 @@ describe('the Board: Clear done', () => {
       call: async (method: string, params?: any) => {
         calls.push({ method, params });
         if (method === 'board.list') {
-          const all = cards.map((c) => ({ ...c, clearedAt: hidden.has(c.id) ? '2026-11-12T09:00:00Z' : null }));
+          const ofTeam = cards.filter((c) => !params?.team || c.team === params.team);
+          const clearedCount = ofTeam.filter((c) => hidden.has(c.id)).length;
+          if (params?.cleared) {
+            const q = (params.q ?? '').toLowerCase();
+            const all = ofTeam.filter((c) => hidden.has(c.id) && c.title.toLowerCase().includes(q) && (params.before === undefined || c.id < params.before))
+              .sort((a, b) => b.id - a.id).map((c) => ({ ...c, clearedAt: '2026-11-12T09:00:00Z' }));
+            const page = all.slice(0, Math.min(params.limit ?? 50, 200)); // the core caps a page at 200
+            return { cards: page, clearedCount, next: all.length > page.length ? page[page.length - 1]!.id : null };
+          }
+          const open = ofTeam.filter((c) => !hidden.has(c.id));
+          const done = open.filter((c) => c.lane === 'done').sort((a, b) => b.id - a.id);
+          const kept = new Set(done.slice(0, params?.doneLimit ?? 200).map((c) => c.id));
           return {
             lanes, teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'i18n' }],
-            cards: params?.includeCleared ? all : all.filter((c) => !c.clearedAt), clearedCount: hidden.size,
+            cards: open.filter((c) => c.lane !== 'done' || kept.has(c.id)).map((c) => ({ ...c, clearedAt: null })),
+            clearedCount, doneTotal: done.length, doneMore: done.length > kept.size,
           };
         }
         if (method === 'board.clearDone') {
@@ -225,7 +240,7 @@ describe('the Board: Clear done', () => {
     const { api, calls } = clearingApi();
     const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
     await flushPromises();
-    expect(calls[0]).toEqual({ method: 'board.list', params: { includeCleared: true } }); // one call serves board and cleared
+    expect(calls[0]).toEqual({ method: 'board.list', params: {} }); // the poll: no cleared cards, the core's Done cap
     const clear = w.get('[data-test=board-clear-done]');
     expect(clear.text()).toBe('Clear');
     expect(clear.attributes('title')).toBe('Hide the 3 cards shown in Done from the board; nothing is deleted');
@@ -233,6 +248,8 @@ describe('the Board: Clear done', () => {
 
     // payments, and only Priya's: Tessa's Done card is filtered out of sight and is not cleared.
     await w.get('[data-test=board-team]').setValue('payments');
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'board.list').at(-1)!.params).toEqual({ team: 'payments' }); // the count is the team's
     await w.get('[data-test=board-member]').setValue('DeveloperPriya');
     expect(w.get('[data-test=board-clear-done]').attributes('title')).toBe('Hide the 1 card shown in Done from the board; nothing is deleted');
     const before = lists(calls);
@@ -252,7 +269,10 @@ describe('the Board: Clear done', () => {
     expect(calls.filter((c) => c.method === 'board.clearDone')[1].params).toEqual({ ids: [6] });
     expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (2)');
     await w.get('[data-test=board-team]').setValue('');
+    await flushPromises();
     expect(w.get('[data-test=lane-done]').text()).toContain('Greet in French'); // i18n was never touched
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (2)');
+    expect(calls.some((c) => c.method === 'board.list' && ('includeCleared' in (c.params ?? {}) || c.params?.cleared))).toBe(false);
   });
 
   it('without events (an older bridge) an action reloads by itself', async () => {
@@ -267,45 +287,52 @@ describe('the Board: Clear done', () => {
     expect(w.find('[data-test=board-clear-done]').exists()).toBe(false);
   });
 
-  it('Show cleared lists them dimmed with Restore, which calls board.restore', async () => {
+  it('Show cleared reads the first page and lists them dimmed with Restore, which refreshes the board and the list', async () => {
     const { api, calls, hidden } = clearingApi();
-    hidden.add(5);
+    hidden.add(5); hidden.add(6);
     const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
     await flushPromises();
     expect(w.find('[data-test=board-cleared]').exists()).toBe(false);
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (2)'); // the poll's clearedCount
     const before = lists(calls);
     await w.get('[data-test=board-show-cleared]').trigger('click');
     await flushPromises();
-    expect(lists(calls)).toBe(before); // the cleared cards came with the board
-    expect(w.get('[data-test=cleared-card-5]').text()).toContain('Ship the README');
-    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (1)');
+    expect(lists(calls)).toBe(before + 1);
+    expect(calls.at(-1)).toEqual({ method: 'board.list', params: { cleared: true, limit: 50 } });
+    expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-6', 'cleared-card-5']);
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (2)');
+    expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false); // one page holds them
 
     await w.get('[data-test=board-restore-5]').trigger('click');
     await flushPromises();
     expect(calls.find((c) => c.method === 'board.restore')!.params).toEqual({ id: 5 });
-    expect(lists(calls)).toBe(before + 1);
+    const after = calls.slice(calls.findIndex((c) => c.method === 'board.restore') + 1).filter((c) => c.method === 'board.list').map((c) => c.params);
+    expect(after).toEqual([{}, { cleared: true, limit: 50 }]); // board.changed: the board, and the list as long as it shows
     expect(w.get('[data-test=lane-done]').text()).toContain('Ship the README');
     expect(w.find('[data-test=cleared-card-5]').exists()).toBe(false);
+    expect(w.find('[data-test=cleared-card-6]').exists()).toBe(true);
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (1)');
+
+    await w.get('[data-test=board-restore-6]').trigger('click');
+    await flushPromises();
     expect(w.find('[data-test=board-show-cleared]').exists()).toBe(false); // nothing cleared any more
+    expect(w.find('[data-test=board-cleared]').exists()).toBe(false);
   });
 
-  it('the cleared count follows the team, member and search filters, so the list it opens is never empty', async () => {
-    const { api, hidden } = clearingApi();
+  it('the cleared count and list follow the team filter: the poll and the page read send the team', async () => {
+    const { api, calls, hidden } = clearingApi();
     hidden.add(4); hidden.add(5); hidden.add(6);
     const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
     await flushPromises();
     expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (3)');
+    await w.get('[data-test=board-show-cleared]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(3);
     await w.get('[data-test=board-team]').setValue('payments');
-    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (2)');
-    await w.get('[data-test=board-member]').setValue('DeveloperPriya');
-    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (1)');
-    await w.get('[data-test=board-show-cleared]').trigger('click');
-    expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-5']);
-    await w.get('[data-test=board-search]').setValue('nothing like it');
-    expect(w.find('[data-test=board-show-cleared]').exists()).toBe(false);
-    await w.get('[data-test=board-search]').setValue('');
-    await w.get('[data-test=board-show-cleared]').trigger('click');
-    expect(w.find('[data-test=board-cleared]').exists()).toBe(false);
+    await flushPromises();
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (2)');
+    expect(calls.filter((c) => c.method === 'board.list' && c.params?.cleared).at(-1)!.params).toEqual({ cleared: true, limit: 50, team: 'payments' });
+    expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-6', 'cleared-card-5']);
   });
 
   it('refreshes on board.changed (a card un-cleared by a move, or a clear made elsewhere), one load at a time', async () => {
@@ -320,6 +347,243 @@ describe('the Board: Clear done', () => {
     await flushPromises();
     expect(lists(calls)).toBe(before + 2); // the first, then one more for the rest
     expect(w.get('[data-test=lane-done]').text()).toContain('Ship the README');
+  });
+
+  const many = (from: number, n: number, title = 'Old work') =>
+    Array.from({ length: n }, (_, i) => card(from + i, 'done', 'done', 'DeveloperPriya', `${title} ${from + i}`));
+
+  it('Done shows "Show more" while the core left cards out; it raises doneLimit by 200, kept across polls', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { api, calls, changed } = clearingApi(many(100, 250));
+      const w = mount(BoardView, { props: { api, pollMs: 1000 } });
+      await flushPromises();
+      expect(w.get('[data-test=lane-done]').findAll('[data-card]')).toHaveLength(200);
+      const more = w.get('[data-test=board-done-more]');
+      expect(more.text()).toBe('Show more');
+      expect(more.attributes('title')).toBe('Showing the newest 200 of 253 done cards; show 200 more');
+      await more.trigger('click');
+      await flushPromises();
+      expect(calls.filter((c) => c.method === 'board.list').at(-1)!.params).toEqual({ doneLimit: 400 });
+      expect(w.get('[data-test=lane-done]').findAll('[data-card]')).toHaveLength(253);
+      expect(w.find('[data-test=board-done-more]').exists()).toBe(false);
+
+      // The next poll and a board.changed keep the raised cap.
+      vi.advanceTimersByTime(1000);
+      await flushPromises();
+      changed();
+      await flushPromises();
+      const polls = calls.filter((c) => c.method === 'board.list').slice(-2).map((c) => c.params);
+      expect(polls).toEqual([{ doneLimit: 400 }, { doneLimit: 400 }]);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the poll never reads the cleared cards, even while Show cleared is open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { api, calls, hidden } = clearingApi();
+      hidden.add(5);
+      const w = mount(BoardView, { props: { api, pollMs: 1000 } });
+      await flushPromises();
+      await w.get('[data-test=board-show-cleared]').trigger('click');
+      await flushPromises();
+      const reads = () => calls.filter((c) => c.method === 'board.list' && c.params?.cleared).length;
+      expect(reads()).toBe(1);
+      const polls = lists(calls);
+      for (let i = 0; i < 3; i++) { vi.advanceTimersByTime(1000); await flushPromises(); }
+      expect(lists(calls)).toBe(polls + 3);
+      expect(reads()).toBe(1);
+      expect(w.find('[data-test=cleared-card-5]').exists()).toBe(true);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('Show more under the cleared list reads the next page with before, until next is null', async () => {
+    const { api, calls, hidden } = clearingApi(many(100, 120));
+    for (let id = 100; id < 220; id++) hidden.add(id);
+    const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Show cleared (120)');
+    await w.get('[data-test=board-show-cleared]').trigger('click');
+    await flushPromises();
+    const shownIds = () => w.findAll('[data-test^=cleared-card-]').map((c) => Number(c.attributes('data-test')!.slice('cleared-card-'.length)));
+    expect(shownIds()).toHaveLength(50);
+    expect(shownIds()[0]).toBe(219);
+    await w.get('[data-test=board-cleared-more]').trigger('click');
+    await flushPromises();
+    expect(calls.at(-1)!.params).toEqual({ cleared: true, limit: 50, before: 170 });
+    expect(shownIds()).toHaveLength(100);
+    await w.get('[data-test=board-cleared-more]').trigger('click');
+    await flushPromises();
+    expect(calls.at(-1)!.params).toEqual({ cleared: true, limit: 50, before: 120 });
+    expect(shownIds()).toHaveLength(120);
+    expect(shownIds().at(-1)).toBe(100);
+    expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false); // next: null
+  });
+
+  it('the search box sends q once typing pauses and starts again from page one; an older answer is dropped', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { api, calls, hidden } = clearingApi([...many(100, 60), card(9000, 'done', 'done', 'DeveloperKofi', 'Greet in German', 'i18n')]);
+      for (let id = 100; id < 160; id++) hidden.add(id);
+      hidden.add(4); hidden.add(9000);
+      const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+      await flushPromises();
+      await w.get('[data-test=board-show-cleared]').trigger('click');
+      await flushPromises();
+      await w.get('[data-test=board-cleared-more]').trigger('click');
+      await flushPromises();
+      expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(62);
+
+      const reads = () => calls.filter((c) => c.method === 'board.list' && c.params?.cleared);
+      const n = reads().length;
+      await w.get('[data-test=board-cleared-search]').setValue('gree');
+      vi.advanceTimersByTime(200);
+      await w.get('[data-test=board-cleared-search]').setValue('greet');
+      vi.advanceTimersByTime(299);
+      expect(reads()).toHaveLength(n); // still typing
+      vi.advanceTimersByTime(1);
+      await flushPromises();
+      expect(reads()).toHaveLength(n + 1);
+      expect(reads().at(-1)!.params).toEqual({ cleared: true, limit: 50, q: 'greet' }); // page one: no before
+      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-9000', 'cleared-card-4']);
+      expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false);
+
+      await w.get('[data-test=board-cleared-search]').setValue('nothing like it');
+      vi.advanceTimersByTime(300);
+      await flushPromises();
+      expect(w.get('[data-test=board-cleared-none]').text()).toBe('No cleared cards match.');
+      expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (62)'); // the count is not the search's
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a slow answer for an older search never replaces the newer one', async () => {
+    const { api, hidden } = clearingApi();
+    hidden.add(4); hidden.add(5);
+    const real = asLoose(api.call.bind(api));
+    const held: (() => void)[] = [];
+    (api as any).call = async (method: string, params?: any) => {
+      const answer = await real(method, params);
+      if (method === 'board.list' && params?.q === 'french') await new Promise<void>((r) => held.push(r));
+      return answer;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+      await flushPromises();
+      await w.get('[data-test=board-show-cleared]').trigger('click');
+      await flushPromises();
+      await w.get('[data-test=board-cleared-search]').setValue('french');
+      vi.advanceTimersByTime(300);
+      await flushPromises();
+      await w.get('[data-test=board-cleared-search]').setValue('ship');
+      vi.advanceTimersByTime(300);
+      await flushPromises();
+      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-5']);
+      held.forEach((r) => r());
+      await flushPromises();
+      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-5']);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a board.changed while the list shows reads it again with as many cards as it shows', async () => {
+    const { api, calls, hidden, changed } = clearingApi(many(100, 70));
+    for (let id = 100; id < 170; id++) hidden.add(id);
+    const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    await w.get('[data-test=board-show-cleared]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=board-cleared-more]').trigger('click');
+    await flushPromises();
+    expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(70);
+    hidden.add(5); // cleared in another view
+    changed();
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'board.list' && c.params?.cleared).at(-1)!.params).toEqual({ cleared: true, limit: 70 });
+    expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(70); // the newest 70 now, card 5 being older than them
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (71)');
+    expect(w.find('[data-test=board-cleared-more]').exists()).toBe(true);
+  });
+
+  /** Show cleared, then Show more until `n` cards show. */
+  async function showClearedTo(w: ReturnType<typeof mount>, n: number) {
+    await w.get('[data-test=board-show-cleared]').trigger('click');
+    await flushPromises();
+    while (w.findAll('[data-test^=cleared-card-]').length < n) {
+      await w.get('[data-test=board-cleared-more]').trigger('click');
+      await flushPromises();
+    }
+  }
+  const clearedReads = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'board.list' && c.params?.cleared).map((c) => c.params);
+
+  it('a board.changed with more cleared cards shown than one page holds reads pages until as many show again', async () => {
+    const { api, calls, hidden, changed } = clearingApi(many(100, 260));
+    for (let id = 100; id < 360; id++) hidden.add(id);
+    const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    await showClearedTo(w, 250);
+    expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(250);
+    const n = clearedReads(calls).length;
+    changed();
+    await flushPromises();
+    expect(clearedReads(calls).slice(n)).toEqual([{ cleared: true, limit: 200 }, { cleared: true, limit: 50, before: 160 }]);
+    const ids = w.findAll('[data-test^=cleared-card-]').map((c) => Number(c.attributes('data-test')!.slice('cleared-card-'.length)));
+    expect(ids).toHaveLength(250);
+    expect(ids[0]).toBe(359);
+    expect(ids.at(-1)).toBe(110);
+    expect(new Set(ids).size).toBe(250);
+    expect(w.find('[data-test=board-cleared-more]').exists()).toBe(true); // 10 more left
+  });
+
+  it('a board.changed when fewer cleared cards are left than were shown shows all that are left', async () => {
+    const { api, calls, hidden, changed } = clearingApi(many(100, 260));
+    for (let id = 100; id < 360; id++) hidden.add(id);
+    const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    await showClearedTo(w, 250);
+    for (let id = 100; id < 140; id++) hidden.delete(id); // restored elsewhere: 220 left
+    const n = clearedReads(calls).length;
+    changed();
+    await flushPromises();
+    expect(clearedReads(calls).slice(n)).toEqual([{ cleared: true, limit: 200 }, { cleared: true, limit: 50, before: 160 }]);
+    expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(220);
+    expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (220)');
+    expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false); // next: null
+  });
+
+  it('a refresh read over several pages is dropped when a newer read starts between its pages', async () => {
+    const { api, hidden, changed } = clearingApi(many(100, 260));
+    for (let id = 100; id < 360; id++) hidden.add(id);
+    const real = asLoose(api.call.bind(api));
+    const held: (() => void)[] = [];
+    let hold = false;
+    (api as any).call = async (method: string, params?: any) => {
+      const answer = await real(method, params);
+      if (hold && method === 'board.list' && params?.cleared && params.before !== undefined) await new Promise<void>((r) => held.push(r));
+      return answer;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+      await flushPromises();
+      await showClearedTo(w, 250);
+      hold = true;
+      changed(); // its second page is held
+      await flushPromises();
+      expect(held).toHaveLength(1);
+      await w.get('[data-test=board-cleared-search]').setValue('old work 35'); // a newer read: page one of a search
+      vi.advanceTimersByTime(300);
+      await flushPromises();
+      const searched = w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'));
+      expect(searched).toEqual(Array.from({ length: 10 }, (_, i) => `cleared-card-${359 - i}`));
+      held.forEach((r) => r());
+      await flushPromises();
+      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(searched);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
   });
 });
 
