@@ -937,8 +937,9 @@ public sealed partial class BusEngine : IAsyncDisposable
             {
                 _store.EndRun(run.RunId, result.Succeeded ? "completed" : "failed", result.Reason);
                 var wakeManager = WakeManagerPolicy.OfRun(run.Items);
-                // A member that ends without handing back but asked to be woken is not stuck: say when it comes back.
-                var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWake(run.Member.Id) : null;
+                // A member that ends without handing back but asked to be woken in this deliverable is not stuck: say when
+                // it comes back. A wake in another deliverable brings it back there, not here.
+                var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWakeOf(run.Member.Id, run.Correlation) : null;
                 // The run's stalls and lease waits, for the board's time accounting. The lease waits come from the
                 // lease's own queue too (ReleaseLeaseOf above ended a wait still queued), so a run without an idle clock has them.
                 var spans = _lease.ActivityOf(run, _store.Clock.GetUtcNow());

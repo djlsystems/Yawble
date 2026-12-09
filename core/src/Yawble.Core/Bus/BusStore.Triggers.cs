@@ -118,6 +118,16 @@ public sealed partial class BusStore
         return r.Read() ? new WakeRow(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), Parse(r.GetString(3))!.Value, r.GetString(4)) : null;
     }
 
+    /// <summary>The member's next wake asked for in this deliverable that has not fired, or null (a wake in another deliverable is not counted).</summary>
+    public WakeRow? NextWakeOf(long memberId, long correlation)
+    {
+        using var cmd = Command("SELECT w.id, w.member_id, w.causation_seq, w.due_at, w.note FROM wakes w JOIN messages m ON m.seq = w.causation_seq " +
+            "WHERE w.fired_seq IS NULL AND w.member_id = $m AND m.correlation_id = $c ORDER BY w.due_at, w.id LIMIT 1;",
+            ("$m", memberId), ("$c", correlation));
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? new WakeRow(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), Parse(r.GetString(3))!.Value, r.GetString(4)) : null;
+    }
+
     public void MarkWakeFired(long id, long seq) => Exec("UPDATE wakes SET fired_seq = $s WHERE id = $id;", ("$s", seq), ("$id", id));
 
     /// <summary>When the earliest wake asked for in this deliverable that has not fired is due; null when there is none.</summary>
