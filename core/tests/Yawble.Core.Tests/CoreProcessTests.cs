@@ -44,6 +44,8 @@ public class CoreProcessTests
             var backends = (await client.CallAsync("sandbox.getAvailableBackends", null, Ct))!["result"]!;
 
             Assert.Equal(CoreInfo.Version, info["version"]!.GetValue<string>());
+            // Not attached to a cloud site: the computer is named by its machine name (the Concierge's new chat line).
+            Assert.Equal(Environment.MachineName, info["computerName"]!.GetValue<string>());
             // The startup probe reaches the shell: on Linux the AppArmor/bwrap checks, elsewhere none.
             var checks = info["hostChecks"]!.AsArray().Select(c => c!["id"]!.GetValue<string>());
             Assert.Equal(Yawble.Core.Sandboxing.HostChecks.ForThisHost().Run().Select(c => c.Id), checks);
