@@ -164,8 +164,7 @@ public sealed partial class BusStore
             """
             WHERE type = $type AND source LIKE $prefix ESCAPE '\'
             """ + Unanswered,
-            ("$type", MessageTypes.NeedsDecision), ("$prefix", team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%"),
-            ("$person", MessageTypes.PersonSource));
+            ("$type", MessageTypes.NeedsDecision), ("$prefix", team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%"));
 
     /// <summary>
     /// Every team's open questions (<see cref="OpenDecisions(string)"/>'s rule) from one statement, by team name, oldest
@@ -173,19 +172,12 @@ public sealed partial class BusStore
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisionsByTeam() =>
         Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered,
-                ("$type", MessageTypes.NeedsDecision), ("$person", MessageTypes.PersonSource))
+                ("$type", MessageTypes.NeedsDecision))
             .GroupBy(m => m.Source[..m.Source.IndexOf('/')], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<Message>)[.. g], StringComparer.OrdinalIgnoreCase);
 
     // Not answered: no reply to the question, and no later reply to another question of the same asker in the deliverable.
-    private const string Unanswered =
-        """
-
-          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = messages.seq AND a.source = $person)
-          AND NOT EXISTS (SELECT 1 FROM messages a JOIN messages o ON o.seq = a.causation_seq
-                          WHERE a.source = $person AND a.correlation_id = messages.correlation_id AND a.seq > messages.seq
-                            AND o.type = $type AND o.source = messages.source)
-        """;
+    private static readonly string Unanswered = "\n  AND " + DecisionAnswers.UnansweredSql("messages");
 
     /// <summary>A member's newest run (its card shows the reason: completed, failed, stopped...), found through ix_runs_member.</summary>
     public RunRow? LastRun(long memberId) =>

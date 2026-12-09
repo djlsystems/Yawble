@@ -553,6 +553,41 @@ public sealed class HistoryRetentionTests : IDisposable
     }
 
     [Fact]
+    public void TeamMessages_AQuestionFollowedOnlyByANudge_IsStillOpen_AndKeepsItsDeliverable()
+    {
+        // Asked; the person later told the asker something that is no reply to the question (a nudge), and it ended.
+        var nudged = Deliverable(800, ended: false);
+        Msg(MessageTypes.NeedsDecision, "web/Ada", 799.85, nudged.Handback);
+        var nudge = Msg(MessageTypes.InstructionPrefix + "web/Ada", MessageTypes.PersonSource, 799.8, nudged.Handback);
+        var back = Msg(MessageTypes.Handback, "web/Ada", 799.7, nudge);
+        Msg(MessageTypes.DeliverableCompleted, "web/Manager", 799.6, back);
+        Deliverable(1); // newer reports by Ada, so no old one is her newest
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(6, MessagesOf(nudged.Root));
+    }
+
+    [Fact]
+    public void TeamMessages_AQuestionSettledByTheAnswerToALaterQuestionOfTheSameAsker_Goes()
+    {
+        // Ada asked twice (a second run asking the same thing); the person answered the second question only.
+        var settled = Deliverable(800, ended: false);
+        Msg(MessageTypes.NeedsDecision, "web/Ada", 799.9, settled.Handback);
+        var again = Msg(MessageTypes.NeedsDecision, "web/Ada", 799.85, settled.Handback);
+        var answer = Msg(MessageTypes.InstructionPrefix + "web/Ada", MessageTypes.PersonSource, 799.8, again);
+        var back = Msg(MessageTypes.Handback, "web/Ada", 799.7, answer);
+        Msg(MessageTypes.DeliverableCompleted, "web/Manager", 799.6, back);
+        Deliverable(1);
+        ReadToEnd();
+
+        _logs.Sweep();
+
+        Assert.Equal(0, MessagesOf(settled.Root));
+    }
+
+    [Fact]
     public void TeamMessages_AtOrAfterASubscribersCursor_AreKept()
     {
         var read = Deliverable(800);
