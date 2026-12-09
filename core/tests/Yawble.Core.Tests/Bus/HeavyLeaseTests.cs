@@ -31,13 +31,63 @@ public class HeavyLeaseTests
         public void Resume() { Held = false; Resumes++; }
     }
 
+    /// <summary>
+    /// A clock the test moves by hand, timers included: <see cref="Advance"/> fires every timer that has come due (a
+    /// lease wait's limit is a timer on this clock). <see cref="Armed"/>: a timer is waiting.
+    /// </summary>
+    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        private readonly Lock _lock = new();
+        private readonly List<Timer> _timers = [];
+        private DateTimeOffset _now = now;
+
+        public override DateTimeOffset GetUtcNow() { lock (_lock) return _now; }
+
+        public bool Armed { get { lock (_lock) return _timers.Any(t => t.Due is not null); } }
+
+        public void Advance(TimeSpan by)
+        {
+            List<Timer> due;
+            lock (_lock)
+            {
+                _now += by;
+                due = _timers.Where(t => t.Due is { } d && d <= _now).ToList();
+                foreach (var t in due) t.Due = null; // one-shot; Change re-arms
+            }
+            foreach (var t in due) t.Fire();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var t = new Timer(this, callback, state);
+            lock (_lock) _timers.Add(t);
+            t.Change(dueTime, period);
+            return t;
+        }
+
+        private sealed class Timer(ManualClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            public DateTimeOffset? Due;
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (clock._lock) Due = dueTime == Timeout.InfiniteTimeSpan ? null : clock._now + dueTime;
+                return true;
+            }
+
+            public void Dispose() { lock (clock._lock) { Due = null; clock._timers.Remove(this); } }
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
     /// <summary>A team Alpha with members Ada, Ben, Cy, Dee whose runs wait until the test ends them.</summary>
     private sealed class Kit : IAsyncDisposable
     {
         private readonly TempDb _db = new();
         private readonly Dictionary<string, TaskCompletionSource<RunContext>> _started = [];
         private readonly Dictionary<string, TaskCompletionSource> _end = [];
-        public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 11, 12, 9, 0, 0, TimeSpan.Zero));
+        public ManualClock Clock { get; } = new(new DateTimeOffset(2026, 11, 12, 9, 0, 0, TimeSpan.Zero));
         public string ConnectionString => _db.ConnectionString;
         public BusEngine Engine { get; private set; } = null!;
         public Dictionary<string, FakeIdle> Idle { get; } = [];
@@ -154,7 +204,8 @@ public class HeavyLeaseTests
         var ben = await kit.RunAsync("Ben");
         var cy = await kit.RunAsync("Cy");
         Assert.StartsWith("ok: you hold the heavy-work lease for \"full test suite\"", await Lease(ada, "acquire", "full test suite"));
-        Assert.StartsWith("queued, position 1; Alpha/Ada holds it for \"full test suite\" since 09:00 UTC (0 min). Keep working on something else, or check with lease status",
+        Assert.Equal("queued, position 1; Alpha/Ada holds it for \"full test suite\" since 09:00 UTC (0 min). " +
+                     "Call lease with action wait (repeat it until you hold the lease); do not end your turn or start a timer.",
             await Lease(ben, "acquire", "build"));
         Assert.StartsWith("queued, position 2; ", await Lease(cy, "acquire", "image build"));
         Assert.StartsWith("queued, position 1; ", await Lease(ben, "acquire", "build again")); // keeps its place
@@ -386,6 +437,158 @@ public class HeavyLeaseTests
         Assert.Equal("Use our tools.", offered.Single(s => s.Name == "dev-tools").Body);
         Assert.Contains("heavy-work lease", offered.Single(s => s.Name == "member").Body);
         Assert.Contains("heavy-work lease", offered.Single(s => s.Name == "testing-a-web-app").Body);
+    }
+
+    // ------------------------------------------------------------------ an agent run's lease wait
+
+    [Fact]
+    public async Task Wait_IsHeldAtOnce_WhenTheLeaseIsFree_AndWhenTheRunAlreadyHoldsIt()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"full test suite\"", await Lease(ada, "wait", "  full test\n suite "));
+        Assert.Equal(["Ada"], await Holders(kit.Engine));
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"full test suite\"", await Lease(ada, "wait"));
+        await Lease(ada, "release");
+        var ben = await kit.RunAsync("Ben");
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"a heavy step\"", await Lease(ben, "wait")); // no step named: as acquire
+        Assert.False(kit.Clock.Armed); // answered at once, no wait
+    }
+
+    [Fact]
+    public async Task Wait_ReturnsHeld_WhenTheHolderReleasesMidWait_AndTheNoticeIsNotSaidAgain()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "full test suite");
+
+        var waiting = Lease(ben, "wait", "build");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Ben's wait to block");
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal(["Ben"], await Queue(kit.Engine));
+        Assert.True(kit.Idle["Ben"].Held);
+        await Lease(ada, "acquire", "x"); // the gate is free while Ben waits: other lease calls go on
+
+        await Lease(ada, "release");
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"build\"", await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.False(kit.Idle["Ben"].Held);
+        await Wait.UntilAsync(() => !kit.Clock.Armed, "the limit's timer to go with the wait");
+        // The wait's answer was the news: no "You now hold" banner on the next tool call.
+        Assert.DoesNotContain("heavy-work lease]", (await Call(ben, "progress", new { status = "running it" })).Text);
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"build\"", await Lease(ben, "status"));
+    }
+
+    [Fact]
+    public async Task Wait_TimesOutStillQueued_AtTheSamePosition_WithTheIdleClockStillHeld()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        var cy = await kit.RunAsync("Cy");
+        await Lease(ada, "acquire", "suite");
+        await Lease(ben, "acquire", "build");
+
+        var waiting = Lease(cy, "wait", "image");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Cy's wait to block");
+        kit.Clock.Advance(TimeSpan.FromMinutes(4));
+        await Task.Delay(100, Ct);
+        Assert.False(waiting.IsCompleted); // under the limit
+        kit.Clock.Advance(TimeSpan.FromSeconds(30)); // 4.5 minutes
+        Assert.Equal("still queued, position 2; Alpha/Ada holds it for \"suite\" since 09:00 UTC (4 min). " +
+                     "Call lease with action wait again; do not end your turn or start a timer.",
+            await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Equal(["Ben", "Cy"], await Queue(kit.Engine));
+        Assert.True(kit.Idle["Cy"].Held);
+        Assert.Equal(0, kit.Idle["Cy"].Resumes);
+
+        // Waiting again keeps the place and its first step; the lease comes in order.
+        var again = Lease(cy, "wait", "other");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Cy's second wait to block");
+        await Lease(ada, "release");
+        await Lease(ben, "release");
+        Assert.StartsWith("ok: you hold the heavy-work lease for \"image\"", await again.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+    }
+
+    [Fact]
+    public async Task AWaitingRunThatEnds_LeavesTheQueue_ItsCallEnds_AndTheNextInLineGetsTheLease()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        var cy = await kit.RunAsync("Cy");
+        await Lease(ada, "acquire", "suite");
+        var waiting = Lease(ben, "wait", "build");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Ben's wait to block");
+        await Lease(cy, "acquire", "image");
+        Assert.Equal(["Ben", "Cy"], await Queue(kit.Engine));
+
+        await kit.EndAsync("Ben", ben);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Equal(["Cy"], await Queue(kit.Engine));
+        await Wait.UntilAsync(() => !kit.Clock.Armed, "the limit's timer to go with the wait");
+        await Lease(ada, "release");
+        Assert.Equal(["Cy"], await Holders(kit.Engine));
+    }
+
+    [Fact]
+    public async Task AWaitCutOff_KeepsThePlace_AndALeaseGivenLaterIsToldOnTheNextToolCall()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "suite");
+        using var cut = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var waiting = ben.LeaseAsync("wait", "build", cut.Token);
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Ben's wait to block");
+        cut.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.Equal(["Ben"], await Queue(kit.Engine));
+
+        await Lease(ada, "release");
+        Assert.StartsWith("[heavy-work lease] You now hold the heavy-work lease for \"build\"", (await Call(ben, "progress", new { status = "s" })).Text);
+    }
+
+    [Fact]
+    public async Task AReleaseWhileTheSameRunWaits_AnswersTheWait()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "suite");
+        var waiting = Lease(ben, "wait", "build");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "Ben's wait to block");
+        Assert.Equal("ok: you left the queue.", await Lease(ben, "release"));
+        Assert.StartsWith("you are not in the queue: Alpha/Ada holds it", await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Empty(await Queue(kit.Engine));
+    }
+
+    [Fact]
+    public async Task TheToolAndTheRoleText_SayToCallWait_NotToPollOrEndTheTurn()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var body = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/list" };
+        var reply = await new McpBusServer(ada).HandleAsync(Encoding.UTF8.GetBytes(body.ToJsonString()), Ct);
+        var lease = JsonNode.Parse(reply.Json!)!["result"]!["tools"]!.AsArray().Single(t => t!["name"]!.GetValue<string>() == "lease")!;
+        Assert.Contains("call wait and repeat it until you hold the lease", lease["description"]!.GetValue<string>());
+        Assert.DoesNotContain("Never blocks", lease["description"]!.GetValue<string>());
+        Assert.Equal("acquire, wait (blocks until you hold it, up to 5 minutes; repeat while queued), release (also leaves the queue) or status (default).",
+            lease["inputSchema"]!["properties"]!["action"]!["description"]!.GetValue<string>());
+        var (refused, error) = await Call(ada, "lease", new { action = "poll" });
+        Assert.True(error);
+        Assert.Contains("action is acquire, wait, release or status", refused);
+
+        var member = string.Join(' ', SkillCatalog.BuiltIns.Single(s => s.Name == "member").Body.Split((char[])['\n', ' '], StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("When the lease is busy you are queued in order: call `lease` with action wait and repeat it until you hold the lease; " +
+                        "never end your turn, start a timer or sleep to wait for it.", member);
+        foreach (var name in new[] { "member", "manager", "dev-tools", "testing-a-web-app", "testing-console-apps", "scripts" })
+        {
+            var text = SkillCatalog.BuiltIns.Single(s => s.Name == name).Body;
+            Assert.DoesNotContain("every minute or two", text);
+            Assert.DoesNotContain("gives up your place", text);
+        }
     }
 
     // ------------------------------------------------------------------ a script run's lease

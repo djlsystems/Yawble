@@ -17,11 +17,42 @@ public sealed partial class BusEngine
     }
 
     internal Task<string> LeaseAsync(RunContext run, string action, string? what, CancellationToken ct) =>
-        WithGate(() =>
+        action == "wait"
+            ? LeaseWaitAsync(run, what, ct)
+            : WithGate(() =>
+            {
+                EnsureActive(run);
+                return _lease.Lease(run, action, what);
+            }, ct);
+
+    /// <summary>
+    /// lease wait: joins as acquire does, then waits for the run's turn without the gate, at most
+    /// <see cref="HeavyLease.WaitLimit"/> on the bus clock, and answers held or still queued. Cancelled with the call, or
+    /// when the run ends (its turn is cancelled as it leaves the queue).
+    /// </summary>
+    private async Task<string> LeaseWaitAsync(RunContext run, string? what, CancellationToken ct)
+    {
+        var start = await WithGate(() =>
         {
             EnsureActive(run);
-            return _lease.Lease(run, action, what);
+            return _lease.WaitBegin(run, what);
         }, ct);
+        if (start.Answer is { } now) return now;
+        try
+        {
+            await start.Turn!.WaitAsync(HeavyLease.WaitLimit, _store.Clock, ct);
+        }
+        catch (TimeoutException)
+        {
+            // still queued: the answer says so, and the run calls wait again
+        }
+        catch (OperationCanceledException)
+        {
+            await WithGate(() => _lease.WaitAnswer(run, cutOff: true), CancellationToken.None);
+            throw;
+        }
+        return await WithGate(() => _lease.WaitAnswer(run, cutOff: false), CancellationToken.None);
+    }
 
     /// <summary>
     /// A script run takes the heavy-work lease (<see cref="HeavyLease.ScriptLeaseAcquire"/>). The lease is given back with
