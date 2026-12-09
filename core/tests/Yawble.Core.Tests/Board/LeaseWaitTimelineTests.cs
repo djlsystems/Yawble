@@ -9,6 +9,7 @@ using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Gateway;
+using Yawble.Core.Triggers;
 using Yawble.Core.Ui;
 using Xunit;
 
@@ -229,11 +230,10 @@ public class LeaseWaitTimelineTests
         TaskCompletionSource managerRelease = new(TaskCreationOptions.RunContinuationsAsynchronously),
             benEnd = new(TaskCreationOptions.RunContinuationsAsynchronously),
             cyEnd = new(TaskCreationOptions.RunContinuationsAsynchronously),
-            manager2End = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            cy2End = new(TaskCreationOptions.RunContinuationsAsynchronously),
             all = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? benLease = null, cyLease = null, managerLease2 = null;
-        long? cyDeliverable = null, manager2Deliverable = null;
-        var manager2Runs = 0;
+        string? benLease = null, cyLease = null, cyLease2 = null;
+        var cyRuns = 0;
         runner.On("Web/Manager", async (run, ct) =>
         {
             if (run.Prompt.Contains("lead it", StringComparison.Ordinal))
@@ -243,14 +243,6 @@ public class LeaseWaitTimelineTests
                 await ToolResult(run, "progress", new { status = "Card 1 sent to Ben; running the suite" });
                 await managerRelease.Task.WaitAsync(ct);
                 await ToolResult(run, "lease", new { action = "release" });
-                return RunResult.Ok;
-            }
-            // Woken card-less in Cy's deliverable (her run ended without a hand-back): it asks for the lease and waits.
-            if (run.Correlation == cyDeliverable && Interlocked.Increment(ref manager2Runs) == 1)
-            {
-                manager2Deliverable = run.Correlation;
-                managerLease2 = (await ToolResult(run, "lease", new { action = "acquire", what = "merge build" })).Text;
-                await manager2End.Task.WaitAsync(ct);
                 return RunResult.Ok;
             }
             await all.Task.WaitAsync(ct);
@@ -264,8 +256,17 @@ public class LeaseWaitTimelineTests
         })
         .On("Web/Cy", async (run, ct) =>
         {
-            cyLease = (await ToolResult(run, "lease", new { action = "acquire", what = "image build" })).Text;
-            await cyEnd.Task.WaitAsync(ct); // ends while still queued, without a hand-back: that wakes the Manager
+            if (Interlocked.Increment(ref cyRuns) == 1)
+            {
+                cyLease = (await ToolResult(run, "lease", new { action = "acquire", what = "image build" })).Text;
+                await cyEnd.Task.WaitAsync(ct); // ends while still queued, without a hand-back: her work goes back on her queue
+                return RunResult.Ok;
+            }
+            // Her put-back work, run once the lease is free.
+            cyLease2 = (await ToolResult(run, "lease", new { action = "acquire", what = "image build" })).Text;
+            await cy2End.Task.WaitAsync(ct);
+            await ToolResult(run, "lease", new { action = "release" });
+            await ToolResult(run, "handback", new { delivered = "image built" });
             return RunResult.Ok;
         });
 
@@ -323,7 +324,6 @@ public class LeaseWaitTimelineTests
         var lead = (await engine.PersonTellAsync("Web", "Manager", "lead it", ct: Ct)).Seq;
         await Wait.UntilAsync(() => benLease is not null, "Ben asks for the lease");
         var cy = (await engine.PersonTellAsync("Web", "Cy", "build the image", ct: Ct)).Seq;
-        cyDeliverable = cy;
         await Wait.UntilAsync(() => cyLease is not null, "Cy asks for the lease");
         Assert.StartsWith("queued, position 1", benLease);
         Assert.StartsWith("queued, position 2", cyLease);
@@ -351,37 +351,48 @@ public class LeaseWaitTimelineTests
         await PageBarIs(cy, Expect((Slot, 8 * Min)), "09:08 live");
         await PageBarIs(lead, null, "09:08");
 
-        // 09:08 Cy's run ends while still queued, without a hand-back: her wait is ended by the run end (stored), and the
-        // Manager is woken card-less in her deliverable; its run asks for the lease and waits behind Ben.
+        // 09:08 Cy's run ends while still queued, without a hand-back: the Manager is not woken; her work goes back on her
+        // queue once and waits there while Ben holds the lease.
+        int ManagerRunsIn(long w) { lock (runner.Admitted) return runner.Admitted.Count(r => r.Member.Name == "Manager" && r.Correlation == w); }
+        int CyRuns() { lock (runner.Admitted) return runner.Admitted.Count(r => r.Member.Name == "Cy"); }
+        async Task<Message[]> CyEnds() => [.. (await engine.DeliverableThreadAsync(cy, Ct)).Where(m => m.Type == MessageTypes.Completed && m.Source == "Web/Cy")];
         cyEnd.SetResult();
-        await Wait.UntilAsync(() => managerLease2 is not null, "the Manager asks for the lease in Cy's deliverable");
-        Assert.Equal(cy, manager2Deliverable);
-        Assert.StartsWith("queued, position 1", managerLease2);
+        await Wait.UntilAsync(async () => (await CyEnds()).Length == 1, "Cy's run end is published");
+        for (var i = 0; i < 3; i++) await engine.PumpPassAsync(Ct);
+        var cyFirstEnd = (await CyEnds()).Single();
+        Assert.Equal(WakeManagerPolicy.QueuedForLease, WakeManagerPolicy.NotWokenOf(cyFirstEnd));
+        Assert.Equal([cy], WakeManagerPolicy.RequeuedOf(cyFirstEnd));
+        Assert.Equal(0, ManagerRunsIn(cy));
+        Assert.Equal(1, CyRuns());
+        Assert.Equal(["Ben"], await Holders());
         clock.Advance(4 * Min);
-        await CardIs(cy, "Cy", Expect((Slot, 8 * Min)), "09:12 Cy's run ended while queued");
+        await CardIs(cy, "Cy", Expect((Slot, 12 * Min)), "09:12 Cy's work put back, waiting for the lease");
         var cyTimeline = await DeliverableTimeline(cy);
-        Assert.DoesNotContain(cyTimeline["rows"]!.AsArray(), r => r!["member"]?.GetValue<string>() == "Manager" && r["card"] is not null);
-        Same(Expect((Slot, 4 * Min)), Bands(MemberRow(cyTimeline, "Manager", cardLess: true)), "09:12 live: the Manager's card-less row");
-        await PageBarIs(cy, Expect((Slot, 12 * Min)), "09:12 live");
+        Assert.DoesNotContain(cyTimeline["rows"]!.AsArray(), r => r!["member"]?.GetValue<string>() == "Manager");
+        await PageBarIs(cy, Expect((Slot, 12 * Min)), "09:12");
 
-        // 09:12 Ben's run ends (gives the lease back): the Manager is given it. 09:14: its wait stays Waiting for a slot.
+        // 09:12 Ben's run ends (gives the lease back): Cy's put-back work runs and is given the lease at once.
+        // 09:14: her wait stays Waiting for a slot, the time since is Agent working.
         benEnd.SetResult();
-        await Wait.UntilAsync(async () => (await Holders()).SequenceEqual(["Manager"]), "the Manager is given the lease");
+        await Wait.UntilAsync(() => cyLease2 is not null, "Cy's put-back work asks for the lease");
+        Assert.StartsWith("ok: you hold the heavy-work lease", cyLease2);
+        Assert.Equal(["Cy"], await Holders());
+        Assert.Equal(2, CyRuns());
+        Assert.Equal(0, ManagerRunsIn(cy));
         clock.Advance(2 * Min);
-        Same(Expect((Slot, 4 * Min), (Working, 2 * Min)), Bands(MemberRow(await DeliverableTimeline(cy), "Manager", cardLess: true)), "09:14 the card-less row after the grant");
+        await CardIs(cy, "Cy", Expect((Slot, 12 * Min), (Working, 2 * Min)), "09:14 after the grant");
         await PageBarIs(cy, Expect((Slot, 12 * Min), (Working, 2 * Min)), "09:14");
 
-        // 09:14 the Manager's run ends: what its run end stored (no live run now) says the same; so does the page bar.
-        manager2End.SetResult();
-        await Wait.UntilAsync(async () => (await Holders()).Length == 0, "the Manager gives the lease back");
-        await Wait.UntilAsync(async () => (await engine.DeliverableThreadAsync(cy, Ct))
-            .Any(m => m.Type == MessageTypes.Completed && m.Source == "Web/Manager"), "the Manager's run end is published");
-        var stored = (await engine.DeliverableThreadAsync(cy, Ct)).Last(m => m.Type == MessageTypes.Completed && m.Source == "Web/Manager");
-        var holds = JsonNode.Parse(stored.Payload)!["activity"]!["holds"]!.AsArray();
-        Assert.Single(holds);
+        // 09:14 Cy gives the lease back and hands back: what her run end stored (no live run now) says the same.
+        cy2End.SetResult();
+        await Wait.UntilAsync(async () => (await Holders()).Length == 0, "Cy gives the lease back");
+        await Wait.UntilAsync(async () => (await CyEnds()).Length == 2, "Cy's second run end is published");
+        var stored = (await CyEnds())[1];
+        Assert.Null(WakeManagerPolicy.NotWokenOf(stored));
+        Assert.Single(JsonNode.Parse(stored.Payload)!["activity"]!["holds"]!.AsArray());
+        Assert.Equal(2, CyRuns()); // put back once: never a third run
         clock.Advance(Min);
-        Same(Expect((Slot, 4 * Min), (Working, 2 * Min)), Bands(MemberRow(await DeliverableTimeline(cy), "Manager", cardLess: true)), "09:15 from the stored run end");
-        await CardIs(cy, "Cy", Expect((Slot, 8 * Min)), "09:15 stored");
+        await CardIs(cy, "Cy", Expect((Slot, 12 * Min), (Working, 2 * Min)), "09:15 stored");
         await PageBarIs(cy, null, "09:15 stored");
         all.SetResult();
     }
