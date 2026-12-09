@@ -204,7 +204,7 @@ function finishRename(id: string) {
 .rail-btn.on { background: var(--selected); }
 .logo-btn { height: 44px; margin-bottom: 4px; }
 .logo-btn img { width: 28px; height: 28px; object-fit: contain; }
-.rail-badge { position: absolute; top: 2px; right: 1px; font-size: 10px; background: var(--brand); color: var(--on-accent); border-radius: 8px; padding: 0 5px; line-height: 15px; }
+.rail-badge { position: absolute; top: 2px; right: 1px; font-size: 10px; background: var(--hover-strong); color: var(--ink-soft); border-radius: 8px; padding: 0 5px; line-height: 15px; }
 /* overflow-y: a window shorter than the sidebar's fixed rows (a phone in landscape at a desktop width) scrolls
    the sidebar, its run slots reachable; a taller one shows no scrollbar (the Teams and Chats lists scroll). */
 .side { background: var(--side); border-right: 1px solid var(--line-soft); display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 8px 8px 6px; }
@@ -222,11 +222,11 @@ function finishRename(id: string) {
 .item.new { font-weight: 500; }
 .places { margin: 4px 0 6px; }
 .soon { margin-left: auto; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--chip); padding: 1px 6px; border-radius: 6px; }
-/* Teams and Deliverables: green and pulsing while any team has work running; the usual blue when every team is idle. */
-.badge.live, .rail-badge.live { background: var(--ok); animation: badge-live 1.6s ease-in-out infinite; }
+/* Teams and Deliverables: green and pulsing while any team has work running; a quiet gray when every team is idle. */
+.badge.live, .rail-badge.live { background: var(--ok); color: var(--on-accent); animation: badge-live 1.6s ease-in-out infinite; }
 @keyframes badge-live { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .badge.live, .rail-badge.live { animation: none; } }
-.badge { margin-left: auto; font-size: 11px; background: var(--brand); color: var(--on-accent); border-radius: 9px; padding: 0 7px; }
+.badge { margin-left: auto; font-size: 11px; background: var(--hover-strong); color: var(--ink-soft); border-radius: 9px; padding: 0 7px; }
 .lists { flex: 1; overflow: auto; min-height: min(96px, 100%); }
 h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 14px 10px 4px; }
 .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
