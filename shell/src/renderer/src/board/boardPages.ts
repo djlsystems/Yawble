@@ -1,4 +1,4 @@
-import type { BoardCard, BoardList } from '../../../shared/coreTypes';
+import type { BoardClearedPage, BoardList, BoardListParams } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
 /**
@@ -11,36 +11,25 @@ export const DonePage = 200;
 /** How many cleared cards one page of "Show cleared" reads. */
 export const ClearedPage = 50;
 
-/** The poll's answer: the board, how many Done cards there are in all and whether some are left out. */
-export interface BoardPollList extends BoardList {
-  doneTotal?: number;
-  doneMore?: boolean;
-}
-/** One page of cleared cards; next is the cursor for the page after it (null: none left). */
-export interface ClearedCardsPage {
-  cards: BoardCard[];
-  clearedCount?: number;
-  next: string | number | null;
-}
-
-export interface BoardPollParams { team?: string; doneLimit?: number }
-export interface ClearedParams { team?: string; limit?: number; before?: string | number; q?: string }
-
-type ListCall = (method: 'board.list', params: Record<string, unknown>) => Promise<unknown>;
-const listCall = (api: YawbleApi): ListCall => api.call.bind(api) as unknown as ListCall;
+/** The poll's params: a team's cards only, Done capped to doneLimit. */
+export type BoardPollParams = Pick<BoardListParams, 'team' | 'doneLimit'>;
+/** One page of cleared cards: the first, or the one after `before` (the previous page's next); q searches them. */
+export type ClearedParams = Pick<BoardListParams, 'team' | 'limit' | 'q'> & { before?: string };
 
 /** Drops the params left unset, so the core sees only what was chosen. */
-function given<T extends object>(params: T): Record<string, unknown> {
+function given(params: BoardListParams): BoardListParams {
   return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
 }
 
 /** The poll: the uncleared cards (team: that team's only), Done capped to doneLimit (the core's own cap when unset). */
-export async function listBoard(api: YawbleApi, params: BoardPollParams): Promise<BoardPollList> {
-  return await listCall(api)('board.list', given(params)) as BoardPollList;
+export async function listBoard(api: YawbleApi, params: BoardPollParams): Promise<BoardList> {
+  const list = await api.call('board.list', given(params));
+  if (!('lanes' in list)) throw new Error('The core answered the board with a page of cleared cards.');
+  return list;
 }
 
 /** A page of cleared cards, newest first: the first page, or the one after `before`; q searches them. */
-export async function listCleared(api: YawbleApi, params: ClearedParams): Promise<ClearedCardsPage> {
-  const page = await listCall(api)('board.list', { cleared: true, ...given(params) }) as Partial<ClearedCardsPage>;
-  return { cards: page.cards ?? [], clearedCount: page.clearedCount, next: page.next ?? null };
+export async function listCleared(api: YawbleApi, params: ClearedParams): Promise<BoardClearedPage> {
+  const page: Partial<BoardList & BoardClearedPage> = await api.call('board.list', { cleared: true, ...given(params) });
+  return { cards: page.cards ?? [], clearedCount: page.clearedCount ?? 0, next: page.next ?? null };
 }

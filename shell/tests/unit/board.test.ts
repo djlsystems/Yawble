@@ -425,9 +425,9 @@ describe('the Board: Clear done', () => {
   it('the search box sends q once typing pauses and starts again from page one; an older answer is dropped', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const { api, calls, hidden } = clearingApi([...many(100, 60), card(300, 'done', 'done', 'DeveloperKofi', 'Greet in German', 'i18n')]);
+      const { api, calls, hidden } = clearingApi([...many(100, 60), card(9000, 'done', 'done', 'DeveloperKofi', 'Greet in German', 'i18n')]);
       for (let id = 100; id < 160; id++) hidden.add(id);
-      hidden.add(4); hidden.add(300);
+      hidden.add(4); hidden.add(9000);
       const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
       await flushPromises();
       await w.get('[data-test=board-show-cleared]').trigger('click');
@@ -447,7 +447,7 @@ describe('the Board: Clear done', () => {
       await flushPromises();
       expect(reads()).toHaveLength(n + 1);
       expect(reads().at(-1)!.params).toEqual({ cleared: true, limit: 50, q: 'greet' }); // page one: no before
-      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-300', 'cleared-card-4']);
+      expect(w.findAll('[data-test^=cleared-card-]').map((c) => c.attributes('data-test'))).toEqual(['cleared-card-9000', 'cleared-card-4']);
       expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false);
 
       await w.get('[data-test=board-cleared-search]').setValue('nothing like it');

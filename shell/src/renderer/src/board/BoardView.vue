@@ -3,14 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import HostRunChips from '../components/HostRunChips.vue';
 import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 import { usePoll } from '../usePoll';
-import type { BoardCard, ConnectionAttention } from '../../../shared/coreTypes';
+import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';
 import CardPanel from './CardPanel.vue';
 import { inLane } from './cards';
-import { ClearedPage, DonePage, listBoard, listCleared, type BoardPollList } from './boardPages';
+import { ClearedPage, DonePage, listBoard, listCleared } from './boardPages';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import NetworkAsks from '../components/NetworkAsks.vue';
@@ -35,7 +35,7 @@ const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: number | 
 const emit = defineEmits<{ openTeam: [teamId: number]; backlog: []; connections: [] }>();
 const api = resolveApi(props.api);
 
-const board = ref<BoardPollList | null>(null);
+const board = ref<BoardList | null>(null);
 const error = ref<string | null>(null);
 const team = ref<string>('');
 const member = ref<string>('');
@@ -80,7 +80,7 @@ function showMoreDone() { doneLimit.value += DonePage; void load(); }
  */
 const showCleared = ref(false);
 const cleared = ref<BoardCard[]>([]);
-const clearedNext = ref<string | number | null>(null);
+const clearedNext = ref<string | null>(null);
 const clearedQ = ref('');
 const clearedLoading = ref(false);
 const clearedCount = computed(() => board.value?.clearedCount ?? 0);

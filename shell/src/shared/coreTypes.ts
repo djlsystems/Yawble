@@ -1681,12 +1681,13 @@ export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; it
  * - { team?, cleared: true, limit?, before?, q? }: a page of cleared cards (BoardClearedPage); limit default 50, at most 200;
  *   before is the previous page's `next`; q matches title or body, any letter case.
  * - { team?, includeCleared: true }: every card, cleared ones too (older callers; the app no longer sends it).
+ * A type, not an interface: a call's params must fit Record<string, unknown>, which an interface never does.
  */
-export interface BoardListParams {
+export type BoardListParams = {
   team?: string; doneLimit?: number;
   cleared?: boolean; limit?: number; before?: string | null; q?: string;
   includeCleared?: boolean;
-}
+};
 export interface BoardList {
   lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: number; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
