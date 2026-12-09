@@ -117,7 +117,8 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var member = _store.Member(memberId) ?? throw new BusRefusal("no_such_member", $"there is no member {memberId}");
+            var asked = RaiseDecision(member, ask.ToPayload().ToJsonString(), null);
             _statusLines[member.Id] = "needs decision: " + ask.Headline;
-            return Publish(new NewMessage(MessageTypes.NeedsDecision, ask.ToPayload().ToJsonString(), member.Qualified)).Seq;
+            return asked.Seq;
         }, ct);
 }

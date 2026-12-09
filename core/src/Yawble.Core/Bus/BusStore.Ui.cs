@@ -155,10 +155,9 @@ public sealed partial class BusStore
     }
 
     /// <summary>
-    /// needs_decision messages from a team's members that the person has not answered yet. A question is answered by a
-    /// reply to it, or by anything the person told that member later in the same deliverable: an answer to one question
-    /// also settles the same question asked again earlier (a second run asking twice), and so does a reply sent with
-    /// Tell instead of Answer.
+    /// needs_decision messages from a team's members that the person has not answered yet (<see cref="DecisionAnswers"/>):
+    /// a question is answered by a reply to it, or by a later reply to another question of the same member in the same
+    /// deliverable (a second run asking twice). A nudge or any other later tell in the person's name answers nothing.
     /// </summary>
     public IReadOnlyList<Message> OpenDecisions(string team) =>
         Messages(
@@ -166,7 +165,7 @@ public sealed partial class BusStore
             WHERE type = $type AND source LIKE $prefix ESCAPE '\'
             """ + Unanswered,
             ("$type", MessageTypes.NeedsDecision), ("$prefix", team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%"),
-            ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix));
+            ("$person", MessageTypes.PersonSource));
 
     /// <summary>
     /// Every team's open questions (<see cref="OpenDecisions(string)"/>'s rule) from one statement, by team name, oldest
@@ -174,17 +173,18 @@ public sealed partial class BusStore
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisionsByTeam() =>
         Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered,
-                ("$type", MessageTypes.NeedsDecision), ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix))
+                ("$type", MessageTypes.NeedsDecision), ("$person", MessageTypes.PersonSource))
             .GroupBy(m => m.Source[..m.Source.IndexOf('/')], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<Message>)[.. g], StringComparer.OrdinalIgnoreCase);
 
-    // Not answered: no reply to the question, and nothing the person told the asker later in the same deliverable.
+    // Not answered: no reply to the question, and no later reply to another question of the same asker in the deliverable.
     private const string Unanswered =
         """
 
           AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = messages.seq AND a.source = $person)
-          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = $person AND a.correlation_id = messages.correlation_id
-                          AND a.seq > messages.seq AND a.type = $instr || messages.source)
+          AND NOT EXISTS (SELECT 1 FROM messages a JOIN messages o ON o.seq = a.causation_seq
+                          WHERE a.source = $person AND a.correlation_id = messages.correlation_id AND a.seq > messages.seq
+                            AND o.type = $type AND o.source = messages.source)
         """;
 
     /// <summary>A member's newest run (its card shows the reason: completed, failed, stopped...), found through ix_runs_member.</summary>
