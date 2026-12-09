@@ -124,7 +124,10 @@ internal sealed class DeliverableStallWatch
                 var facts = teamMoving ? teamFacts : teamFacts with
                 {
                     WaitsOnPerson = WaitsOnPerson(thread),
-                    WakeDue = _store.NextWakeIn(id) is { } due && due <= now + grace,
+                    // A wake counts only until its due time plus the grace period: one that has not fired by then is no motion.
+                    WakeDue = _store.NextWakeIn(id) is { } due && due <= now + grace && now <= due + grace,
+                    MemberWakeSet = members.Any(m => m.Role == MemberRole.Member
+                        && _store.NextWakeOf(m.Id, id) is { } wake && now <= wake.DueAt + grace),
                     ResumeDue = DeliverableIdleness.ResumeDue(thread),
                 };
                 var decision = Decide(facts, thread, manager?.Qualified, _clocks.GetValueOrDefault(id), now, grace);
