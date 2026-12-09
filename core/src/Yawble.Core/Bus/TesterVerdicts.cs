@@ -126,28 +126,42 @@ public static class TesterVerdicts
 
     private static string StripLead(string? s) => (s ?? "").TrimStart().TrimStart('*', '_', '#', '`', '>', ' ', '\t');
 
-    /// <summary>A card number right after the verdict word: "PASS 1475: ...", "FAIL #12", "PASS - 7".</summary>
-    private static readonly Regex LeadNumber = new(@"^(?:PASSED|FAILED|PASS|FAIL)[\s:*_`\-]*#?\s*(\d+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    /// <summary>
+    /// The card numbers right after the verdict word, ended by ":" or "," or the end of the line: "PASS 1475: ...",
+    /// "PASS 1325, 1326: ...", "FAIL #12", "PASS - 7". A count is not a card: "Failed: 0, Passed: 42" (a ":" before the
+    /// number), "FAILED: 0 of 14" and "FAIL 4 ScriptDebugNodeTests" (a word after the number) name none.
+    /// </summary>
+    private static readonly Regex LeadNumber = new(@"^(?:PASSED|FAILED|PASS|FAIL)[\s*_`\-]*#?\s*(\d+(?:\s*,\s*#?\d+)*)[\s*_`]*(?::|,|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Digits = new(@"\d+", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Each verdict line of <paramref name="delivered"/> that names a card number, in order: its verdict, the line (cut like
-    /// <see cref="FirstLine"/>) and the card numbers it names, the number right after the verdict word first, then each
-    /// "card N" in order.
+    /// <see cref="FirstLine"/>), the card numbers it names (the numbers right after the verdict word first, then each
+    /// "card N" in order), whether it names "card N", and whether it is the hand-back's first verdict line.
     /// </summary>
-    private static IEnumerable<(string Verdict, string Line, List<long> Cards)> VerdictLines(string? delivered)
+    private static IEnumerable<(string Verdict, string Line, List<long> Cards, bool NamesCard, bool First)> VerdictLines(string? delivered)
     {
+        var first = true;
         foreach (var raw in (delivered ?? "").Split('\n'))
         {
             var line = raw.TrimEnd('\r');
             var body = StripLead(ListMarker.Replace(line, "", 1));
             if (Opening(body) is not { } verdict) continue;
             var numbers = new List<long>();
-            if (LeadNumber.Match(body) is { Success: true } lead && long.TryParse(lead.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var first))
-                numbers.Add(first);
+            if (LeadNumber.Match(body) is { Success: true } lead)
+                foreach (Match digits in Digits.Matches(lead.Groups[1].Value))
+                    if (long.TryParse(digits.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
+                        numbers.Add(n);
+            var namesCard = false;
             foreach (Match match in CardNumber.Matches(line))
-                if (long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card) && !numbers.Contains(card))
-                    numbers.Add(card);
-            if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers);
+                if (long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card))
+                {
+                    namesCard = true;
+                    if (!numbers.Contains(card)) numbers.Add(card);
+                }
+            if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers, namesCard, first);
+            first = false;
         }
     }
 
@@ -156,7 +170,8 @@ public static class TesterVerdicts
     /// names a card number goes to the first card it names that the tester was told in the deliverable
     /// (<paramref name="toldCards"/>, which holds <paramref name="told"/>) and that is one of the deliverable's
     /// <paramref name="cards"/>; a line naming none of those (the card under test, a card of another deliverable) goes to
-    /// <paramref name="told"/>, the card of the tester's latest instruction. With no such line, the opening verdict goes to
+    /// <paramref name="told"/>, the card of the tester's latest instruction. A line after the first verdict line that names
+    /// no "card N" and leads only with numbers the tester was not told (a test count) gives no verdict. With no such line, the opening verdict goes to
     /// the told card (Line is the first line); otherwise none. One verdict per card, in the order the cards first get one:
     /// a FAIL on a card outweighs a PASS on it in the same hand-back (Line is its first FAIL line). The completion check and
     /// the board both read a hand-back through this.
@@ -164,8 +179,10 @@ public static class TesterVerdicts
     public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> toldCards, IReadOnlySet<long> cards)
     {
         var byCard = new List<NamedVerdict>();
-        foreach (var (verdict, line, numbers) in VerdictLines(delivered))
+        foreach (var (verdict, line, numbers, namesCard, first) in VerdictLines(delivered))
         {
+            // A later line led by a number that is no card the tester was told ("- Failed 0, Passed 42") is a count, not a verdict.
+            if (!first && !namesCard && !numbers.Any(n => n == told || toldCards.Contains(n))) continue;
             var card = numbers.Where(n => n == told || (toldCards.Contains(n) && cards.Contains(n))).Cast<long?>().FirstOrDefault() ?? told;
             var at = byCard.FindIndex(v => v.Card == card);
             if (at < 0) byCard.Add(new NamedVerdict(card, verdict, line));
