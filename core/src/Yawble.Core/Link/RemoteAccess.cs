@@ -61,7 +61,7 @@ public static class RemoteAccess
     public const string Read = "read";
 
     /// <summary>What a read-only viewer reads when a call would change something.</summary>
-    public const string ReadOnlyRefusal = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";
+    public const string ReadOnlyRefusal = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member, a Workgroup Owner or an Org Admin for more.";
 
     /// <summary>What a caller reads when its call does not say "full" or "read".</summary>
     public const string NoAccessRefusal = "This call does not say what access its viewer has (full or read), so the computer refuses it. The cloud site sends it with every call.";

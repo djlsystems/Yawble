@@ -334,7 +334,7 @@ command, where it runs, the script and its commit, the extra files, and each sec
 and field). **Turn on Always allow** confirms that, without a run, and is recorded like an **Always allow** answer on a
 request. A later change to the command, the script, the extra files or a secret's place asks you again; replacing a
 value inside a Connection does not. Turning the switch off is **Ask me each time**. On cloud.yawble.ai only a
-full-access viewer sees the switch; the computer refuses a Visitor's call.
+full-access viewer sees the switch; the computer refuses a Workgroup Visitor's call.
 **Revoke** takes an entry off the list. Requests that still wait are shown above the list with the same three
 answers. **Advanced** on an entry opens its options: its name (agents and scripts run it by this name), the time
 limit, a secret from a Connection, what to check after it ran, and extra files whose change asks you again; an entry
