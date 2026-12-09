@@ -187,7 +187,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         await ProjectAsync(ct); // what the person sees includes everything said so far
         return method switch
         {
-            "board.list" => await ListAsync(p.OptText("team", trim: false), p.Flag("cleared"), p.Flag("includeCleared"), ct),
+            "board.list" => await ListAsync(p, ct),
             "board.clearDone" => ClearDone(Ids(p, "ids")),
             "board.restore" => Restore(p.Long("id")),
             "board.card" => await CardAsync(p.Long("id"), ct),
@@ -238,55 +238,118 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     // ---------------------------------------------------------------- the board
 
     /// <summary>
-    /// The board's cards. Cleared cards (the person's "Clear done", 0037) are left out unless <paramref name="cleared"/>
-    /// (only those) or <paramref name="includeCleared"/> (everything, each with its clearedAt: the Concierge reads the
-    /// board as it is, and the board view splits them itself so one call serves both). <c>clearedCount</c> is how many
-    /// the team filter has cleared.
+    /// board.list, in three shapes; <c>clearedCount</c> is always how many cards the team filter has cleared ("Clear
+    /// done", 0037). Which cards, their order and the caps are decided in SQL (<see cref="BoardStore.ShownCards"/>,
+    /// <see cref="BoardStore.ClearedPage"/>); only the cards answered are read.
+    /// <list type="bullet">
+    /// <item>{ team?, doneLimit? } (the board view's poll): the uncleared cards, Done capped to the newest doneLimit
+    ///   (default 200, by updated_at), with <c>doneTotal</c> (uncleared Done cards) and <c>doneMore</c>.</item>
+    /// <item>{ team?, cleared: true, limit?, before?, q? }: a page of cleared cards, newest cleared first, as
+    ///   { cards, clearedCount, next }; next is the cursor for the following page (null at the end).</item>
+    /// <item>{ team?, includeCleared: true } (older callers): every card, cleared ones with their clearedAt.</item>
+    /// </list>
     /// </summary>
-    private async Task<JsonNode> ListAsync(string? team, bool cleared, bool includeCleared, CancellationToken ct)
+    private async Task<JsonNode> ListAsync(RpcArgs p, CancellationToken ct)
+    {
+        var team = p.OptText("team", trim: false);
+        if (p.Flag("cleared"))
+        {
+            var limit = (int)Math.Min(WholeArg(p, "limit", min: 1) ?? BoardStore.DefaultClearedPage, BoardStore.MaxClearedPage);
+            const string notCursor = "before must be the next cursor of an earlier board.list page";
+            if (p.Object?["before"] is JsonValue bv && !bv.TryGetValue<string>(out _)) throw p.Bad(notCursor);
+            var before = p.OptText("before") is { } b ? ClearedCursor.Parse(b) ?? throw p.Bad(notCursor) : null;
+            var (page, next) = store.ClearedPage(team, limit, before, p.OptText("q", trim: false)?.Trim());
+            var cleared = await DecorateAsync(team, page, ct);
+            return new JsonObject
+            {
+                ["cards"] = cleared.Cards,
+                ["clearedCount"] = store.ClearedCount(team),
+                ["next"] = next?.ToText(),
+            };
+        }
+        if (p.Flag("includeCleared"))
+        {
+            var all = await DecorateAsync(team, store.Cards(team), ct);
+            return ListJson(all.Cards, all.Teams, team);
+        }
+        var doneLimit = (int)Math.Min(WholeArg(p, "doneLimit", min: 0) ?? BoardStore.DefaultDoneLimit, int.MaxValue);
+        var shown = await DecorateAsync(team, store.ShownCards(team, doneLimit), ct);
+        var doneTotal = store.DoneTotal(team);
+        var json = ListJson(shown.Cards, shown.Teams, team);
+        json["doneTotal"] = doneTotal;
+        json["doneMore"] = doneTotal > doneLimit;
+        return json;
+    }
+
+    /// <summary>
+    /// An optional whole number argument of at least <paramref name="min"/>: absent or null is unset; text, a fraction or
+    /// a number below the floor is refused. Larger than a long can hold reads as long's largest (the callers cap it).
+    /// </summary>
+    private static long? WholeArg(RpcArgs p, string key, long min)
+    {
+        if (p.Object?[key] is not JsonValue v) return null;
+        if (RpcArgs.WholeNumber(v, out var n)) return n >= min ? n : throw p.Bad($"{key} must be a whole number of at least {min}");
+        if (v.TryGetValue<double>(out var d) && d == Math.Floor(d) && d > 0) return long.MaxValue; // too large to be exact
+        throw p.Bad($"{key} must be a whole number of at least {min}");
+    }
+
+    private JsonObject ListJson(JsonArray cards, IReadOnlyList<TeamSummary> teams, string? team) => new()
+    {
+        ["lanes"] = new JsonArray(Lanes.All.Select(l => (JsonNode)new JsonObject { ["id"] = l.Id, ["label"] = l.Label }).ToArray()),
+        ["cards"] = cards,
+        ["teams"] = new JsonArray(teams.Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name }).ToArray()),
+        ["clearedCount"] = store.ClearedCount(team),
+    };
+
+    /// <summary>The given cards as the board shows them: each with its time, and its member's state and lease.</summary>
+    private async Task<(JsonArray Cards, IReadOnlyList<TeamSummary> Teams)> DecorateAsync(string? team, IReadOnlyList<CardRow> cards, CancellationToken ct)
     {
         // A screen's read (the board is polled while it is open): the teams, cards and questions are read without the bus gate.
         var teams = await bus.TeamsForScreenAsync(ct);
         var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId)>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in teams.Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
         {
-            var cards = await bus.AgentCardsForScreenAsync(t.Id, ct);
+            var agents = await bus.AgentCardsForScreenAsync(t.Id, ct);
             var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var reports = await bus.LatestReportsAsync(t.Name, ct);
-            foreach (var c in cards) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.Routes.MonitorRoutes.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
+            foreach (var c in agents) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.Routes.MonitorRoutes.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId);
         }
         var list = new JsonArray();
-        var open = new HashSet<long>();
         var live = await bus.LiveActivityAsync(ct);
         var now = store.UtcNow();
-        var runs = new Dictionary<long, IReadOnlyList<RunSpan>>();
-        foreach (var card in store.Cards(team).Where(c => includeCleared || (c.ClearedAt is not null) == cleared))
+        // What each card shows beside itself, read for all of them at once (a fixed number of statements, not a few per card).
+        var extras = store.ExtrasOf([.. cards.Select(c => c.Id)]);
+        if (extras.Rebuilt.Count > 0) cards = [.. cards.Select(c => extras.Rebuilt.Contains(c.Id) ? store.Card(c.Id) ?? c : c)];
+        var runs = store.RunsOfDeliverables([.. cards.Select(c => c.Deliverable).OfType<long>().Distinct()]);
+        // Each member's newest open card (not in Done; never cleared). Every list holds all of them for its team filter (a
+        // page of cleared cards holds none, and none of its cards can be one), so they are found here, not by a read per card.
+        var openOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in cards.Where(c => c.Member is not null && c.Lane != Lanes.Done)
+                     .OrderByDescending(c => c.UpdatedAt, StringComparer.Ordinal).ThenByDescending(c => c.Id))
+            openOf.TryAdd($"{c.Team}/{c.Member}", c.Id);
+        foreach (var card in cards)
         {
+            var key = $"{card.Team}/{card.Member}";
+            var isOpen = card.Member is not null && openOf.TryGetValue(key, out var openId) && openId == card.Id;
             // A member running right now is working on its newest open card, though no message has said so yet. Only a
             // queued card: a "stopped" one stays stopped until new work re-queues it.
             var shown = card;
-            if (card.Member is { } m && running.TryGetValue($"{card.Team}/{m}", out var state) && state.State == "running"
-                && card.Status == "queued" && open.Add(card.Id) && store.OpenCardOf(card.Team, m)?.Id == card.Id)
+            if (card.Member is not null && running.TryGetValue(key, out var state) && state.State == "running" && card.Status == "queued" && isOpen)
                 shown = card with { Status = "running", Lane = card.Placed ? card.Lane : Lanes.InProgress };
-            var node = CardJson(shown, teams);
-            node["time"] = TimeOf(card, live, now, runs);
-            if (card.Member is { } who && running.TryGetValue($"{card.Team}/{who}", out var s))
+            var node = CardJson(shown, teams, extras);
+            node["time"] = BoardTimeline.OfCardRead(card, extras.Lines.GetValueOrDefault(card.Id) ?? [], live, now,
+                card.Deliverable is { } w ? runs.GetValueOrDefault(w) ?? [] : []).Time.ToJson();
+            if (card.Member is not null && running.TryGetValue(key, out var s))
             {
                 node["memberState"] = new JsonObject { ["state"] = s.State, ["attention"] = s.Attention, ["decisionId"] = s.DecisionId };
                 // The heavy-work lease is the member's, for one run: it shows on the card that member is working on (its
                 // newest open card), not on its other cards.
-                if (s.Lease is "holding" or "waiting" && store.OpenCardOf(card.Team, who)?.Id == card.Id)
+                if (s.Lease is "holding" or "waiting" && isOpen)
                     node["lease"] = new JsonObject { ["state"] = s.Lease, ["what"] = s.LeaseWhat, ["position"] = s.LeasePosition };
             }
             list.Add(node);
         }
-        return new JsonObject
-        {
-            ["lanes"] = new JsonArray(Lanes.All.Select(l => (JsonNode)new JsonObject { ["id"] = l.Id, ["label"] = l.Label }).ToArray()),
-            ["cards"] = list,
-            ["teams"] = new JsonArray(teams.Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name }).ToArray()),
-            ["clearedCount"] = store.ClearedCount(team),
-        };
+        return (list, teams);
     }
 
     /// <summary>Hides the Done cards the person saw (their ids) from the board; nothing is deleted.</summary>
@@ -808,17 +871,20 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         };
     }
 
-    private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams) => new()
+    /// <summary>A card as the wire has it. <paramref name="extras"/>: its trail count, retries and hosts as read for a whole list; null: read for this card.</summary>
+    private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams, CardExtras? extras = null) => new()
     {
         ["id"] = c.Id, ["team"] = c.Team, ["teamId"] = teams.FirstOrDefault(t => string.Equals(t.Name, c.Team, StringComparison.OrdinalIgnoreCase))?.Id,
         ["member"] = c.Member, ["item"] = c.Item, ["title"] = c.Title, ["body"] = c.Body, ["status"] = c.Status, ["lane"] = c.Lane,
         ["placed"] = c.Placed, ["awaitingManager"] = c.AwaitingManager, ["deliverable"] = c.Deliverable,
-        ["createdAt"] = c.CreatedAt, ["updatedAt"] = c.UpdatedAt, ["trailCount"] = store.TrailCount(c.Id), ["clearedAt"] = c.ClearedAt,
+        ["createdAt"] = c.CreatedAt, ["updatedAt"] = c.UpdatedAt,
+        ["trailCount"] = extras is null ? store.TrailCount(c.Id) : extras.TrailCounts.GetValueOrDefault(c.Id), ["clearedAt"] = c.ClearedAt,
         ["endedAt"] = c.EndedAt, ["endedHow"] = c.EndedHow,
         // The deliverables that retry this card's blocked work (0079): [{ deliverable, at }], oldest first; none: [].
-        ["retries"] = new JsonArray([.. store.Retries(c.Id).Select(r => (JsonNode)new JsonObject { ["deliverable"] = r.Deliverable, ["at"] = r.At })]),
+        ["retries"] = new JsonArray([.. (extras is null ? store.Retries(c.Id) : extras.Retries.GetValueOrDefault(c.Id) ?? [])
+            .Select(r => (JsonNode)new JsonObject { ["deliverable"] = r.Deliverable, ["at"] = r.At })]),
         // The hosts the Manager named on the card (0080), asked in one Needs you entry when a member is told it; none: [].
-        ["hosts"] = new JsonArray([.. store.Hosts(c.Id).Select(h => (JsonNode)h)]),
+        ["hosts"] = new JsonArray([.. (extras is null ? store.Hosts(c.Id) : extras.Hosts.GetValueOrDefault(c.Id) ?? []).Select(h => (JsonNode)h)]),
     };
 
     private JsonNode Items(IEnumerable<ItemRow> items) => new JsonArray(items.Select(i => (JsonNode)ItemJson(i)).ToArray());
