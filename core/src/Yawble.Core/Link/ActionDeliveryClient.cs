@@ -59,6 +59,10 @@ public sealed class ActionDeliveryClient : IDisposable
     /// <summary>The computer policy version applied here (hello <c>policy.version</c>, and the policy replay check); null: none.</summary>
     public Func<int?> PolicyVersion { get; set; } = () => null;
 
+    /// <summary>The computer policy that manages this computer, for the window's "Managed by &lt;Org&gt; (version n)"
+    /// (<c>{ org, version }</c>); null when none manages anything. Shown with or without the setting's lock.</summary>
+    public Func<JsonObject?> ManagedBy { get; set; } = () => null;
+
     /// <summary>Called after every change the window shows.</summary>
     public Action? Changed { get; set; }
 
@@ -462,14 +466,13 @@ public sealed class ActionDeliveryClient : IDisposable
         ["run"] = run,
         ["ok"] = o.Status is OrgActionStatus.Done or OrgActionStatus.Undone,
         ["status"] = o.Status,
-        ["code"] = o.Code,
+        ["code"] = string.IsNullOrEmpty(o.Code) ? null : o.Code,
         ["stepReached"] = Math.Clamp(o.StepReached, 0, stepCount),
         ["steps"] = new JsonArray(o.Steps.Take(stepCount).Select(s => (JsonNode)new JsonObject
         {
             ["n"] = s.N,
             ["ok"] = s.Ok,
-            ["error"] = s.Ok && s.ErrorCode is null && s.ErrorMessage is null ? null
-                : new JsonObject { ["code"] = Cut(s.ErrorCode ?? "", MaxErrorCode), ["message"] = Cut(s.ErrorMessage ?? "", MaxText) },
+            ["error"] = StepError(s),
             ["undoable"] = s.Undoable,
         }).ToArray()),
         ["summary"] = Cut(o.Summary, MaxText),
@@ -477,6 +480,19 @@ public sealed class ActionDeliveryClient : IDisposable
         ["policyVersion"] = o.PolicyVersion,
         ["finished"] = ActionKeyTrust.Stamp(Now()),
     };
+
+    /// <summary>
+    /// A step's <c>error</c>: <c>code</c> and <c>message</c> cut, each left out when the step has none (the cloud keeps a
+    /// missing one as null, an empty string as ""); null when it has neither.
+    /// </summary>
+    internal static JsonObject? StepError(OrgActionStepOutcome s)
+    {
+        if (string.IsNullOrEmpty(s.ErrorCode) && string.IsNullOrEmpty(s.ErrorMessage)) return null;
+        var error = new JsonObject();
+        if (!string.IsNullOrEmpty(s.ErrorCode)) error["code"] = Cut(s.ErrorCode, MaxErrorCode);
+        if (!string.IsNullOrEmpty(s.ErrorMessage)) error["message"] = Cut(s.ErrorMessage, MaxText);
+        return error;
+    }
 
     /// <summary>At most <paramref name="max"/> UTF-16 units, never ending in half a surrogate pair.</summary>
     public static string Cut(string s, int max)
@@ -531,11 +547,12 @@ public sealed class ActionDeliveryClient : IDisposable
 
     // ---------- the window ----------
 
-    /// <summary>link.orgActions: the key (trust), the setting, the bundles asking, and the Activity lines (newest last).</summary>
+    /// <summary>link.orgActions: the key (trust), the setting, the policy managing this computer, the bundles asking, and the Activity lines (newest last).</summary>
     public JsonObject ToJson()
     {
         var json = Trust.ToJson();
         json["setting"] = _store.SettingJson();
+        json["managedBy"] = ManagedBy();
         lock (_store.Gate)
         {
             json["asking"] = new JsonArray(_store.Data.Journal.Values.Where(e => e.State == "asking").OrderBy(e => e.Issued).Select(e => (JsonNode)new JsonObject
@@ -545,10 +562,14 @@ public sealed class ActionDeliveryClient : IDisposable
                 ["issued"] = ActionKeyTrust.Stamp(e.Issued),
                 ["expires"] = ActionKeyTrust.Stamp(e.Expires),
                 ["payload"] = e.Payload?.DeepClone(),
+                // The steps the organization could undo, as the cloud predicts it (the prompt's "Can be undone").
+                ["undoable"] = new JsonArray((e.Payload?["steps"] as JsonArray ?? []).OfType<JsonObject>()
+                    .Where(s => e.Kind == OrgActionKind.Run && OrgUndoMethods.Predict(s))
+                    .Select(s => (JsonNode?)OrgStepRules.Int(s["n"])).Where(n => n is not null).ToArray()),
             }).ToArray());
             json["activity"] = new JsonArray(_store.Data.Activity.Select(a => (JsonNode)new JsonObject
             {
-                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim,
+                ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim, ["detail"] = a.Detail,
             }).ToArray());
         }
         return json;

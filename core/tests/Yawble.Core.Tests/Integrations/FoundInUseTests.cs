@@ -261,8 +261,13 @@ public class FoundInUseTests
         var ask = rig.PendingAsk(rig.Alpha);
         Assert.Null(ask["action"]);
         Assert.False(ask["canAlways"]!.GetValue<bool>());
-        var r = await rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" });
-        Assert.Null(r!["remembered"]);
+        // the ask does not offer "always", so the approval refuses it and saves nothing
+        await Assert.ThrowsAsync<RpcException>(() => rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" }));
+        Assert.Equal(1, rig.Integrations.PendingCount());
+        Assert.Empty(rig.Integrations.Discover.GetChecklist("fk", rig.Alpha).OtherRules);
+        await rig.Rpc("integrations.decline", new JsonObject { ["id"] = ask["id"]!.GetValue<long>() });
+        // remembering it directly still falls back to the exact line
+        Assert.Null(rig.Integrations.Discover.Remember("fk", rig.Alpha, ["--repo", "x", "pr", "lock", "3"], null, Decisions.Allow));
         var list = rig.Integrations.Discover.GetChecklist("fk", rig.Alpha);
         Assert.Empty(list.Nodes);
         Assert.Contains(list.OtherRules, o => o.Pattern == "--repo x pr lock 3" && o.TeamId == rig.Alpha && o.Decision == Decisions.Allow);
@@ -283,7 +288,7 @@ public class FoundInUseTests
         Assert.Equal("pr peek", ask["action"]!.GetValue<string>());
         Assert.False(ask["canAlways"]!.GetValue<bool>());
         var e = await Assert.ThrowsAsync<RpcException>(() => rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" }));
-        Assert.Contains("never allowed", e.Message);
+        Assert.Contains("cannot be always allowed", e.Message); // the ask does not offer it (a sign-in row)
         Assert.Equal(1, rig.Integrations.PendingCount());
         Assert.Null(rig.Node("fk", rig.Alpha, "pr peek").TeamDecision);
         await rig.Rpc("integrations.decline", new JsonObject { ["id"] = ask["id"]!.GetValue<long>() });
@@ -474,8 +479,11 @@ public class FoundInUseTests
         var ask = rig.PendingAsk(rig.Alpha);
         Assert.Null(ask["action"]);
         Assert.False(ask["canAlways"]!.GetValue<bool>());
-        var r = await rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" });
-        Assert.Null(r!["remembered"]);
+        // the ask does not offer "always": refused, nothing saved; remembering it directly still falls back to the exact line
+        await Assert.ThrowsAsync<RpcException>(() => rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" }));
+        Assert.Empty(rig.Integrations.Discover.GetChecklist("fk", rig.Alpha).OtherRules);
+        await rig.Rpc("integrations.decline", new JsonObject { ["id"] = ask["id"]!.GetValue<long>() });
+        Assert.Null(rig.Integrations.Discover.Remember("fk", rig.Alpha, ["frob", "1"], null, Decisions.Allow));
         var list = rig.Integrations.Discover.GetChecklist("fk", rig.Alpha);
         Assert.Empty(list.Nodes);
         Assert.Contains(list.OtherRules, o => o.Pattern == "frob 1" && o.TeamId == rig.Alpha);
@@ -567,10 +575,14 @@ public class FoundInUseTests
         var ask = rig.PendingAsk(rig.Alpha);
         Assert.Null(ask["action"]);
         Assert.False(ask["canAlways"]!.GetValue<bool>());
-        var r = await rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" });
+        // the ask does not offer "always": the approval refuses it and the request stays waiting; once still runs it, remembering nothing
+        await Assert.ThrowsAsync<RpcException>(() => rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "always" }));
+        Assert.Equal(1, rig.Integrations.PendingCount());
+        Assert.DoesNotContain(d.GetChecklist("gh", rig.Alpha).OtherRules, o => o.Pattern == "api repos/o/r/pulls");
+        var r = await rig.Rpc("integrations.approve", new JsonObject { ["id"] = ask["id"]!.GetValue<long>(), ["remember"] = "once" });
         Assert.Null(r!["remembered"]);
         await Wait.UntilAsync(() => rig.Integrations.PendingCount() == 0 && rig.Scalar("SELECT count(*) FROM integration_calls WHERE decision = 'approved'") == 1, "the approved call ran");
-        Assert.Contains("ran api repos/o/r/pulls", await Call(rig, "gh", "api", "repos/o/r/pulls"));
+        Assert.StartsWith("asked:", await Call(rig, "gh", "api", "repos/o/r/pulls"));
         Assert.StartsWith("asked:", await Call(rig, "gh", "api", "-X", "DELETE", "repos/o/r"));
     }
 
