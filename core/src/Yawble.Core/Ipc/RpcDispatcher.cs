@@ -260,6 +260,8 @@ public sealed class RpcDispatcher(
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["dotnet"] = Environment.Version.ToString(),
         ["pid"] = Environment.ProcessId,
+        // This computer's name as the person knows it: the name the Cloud Link attached it under, else the machine's.
+        ["computerName"] = link?.InstanceName is { } n && !string.IsNullOrWhiteSpace(n) ? n.Trim() : Environment.MachineName,
         ["sandbox"] = new JsonObject
         {
             ["sdkVersion"] = sandbox.SdkVersion,

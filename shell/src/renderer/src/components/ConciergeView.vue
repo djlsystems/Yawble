@@ -201,7 +201,10 @@ function onTurn(e: ConciergeTurnEvent) {
   }
 }
 
+// The hero names this computer, so a cloud viewer of several computers knows whose teams it asks (an older core: no name).
+const computerName = ref<string | null>(null);
 onMounted(() => {
+  api.getInfo().then((i) => { computerName.value = i.computerName?.trim() || null; }).catch(() => {});
   off = api.onEvent((e) => {
     if (e.event === 'concierge.turn') onTurn(e.data as ConciergeTurnEvent);
     else if (e.event === 'concierge.update') onUpdate(e.data as ConciergeUpdateEvent);
@@ -221,7 +224,7 @@ watch(() => props.defaultCli, (c) => { if (!props.conversationId) cli.value = c;
     <!-- A new chat -->
     <div v-if="!conversationId && !pending" class="hero" data-test="concierge-hero">
       <h1><img class="mark" :src="mark" alt="" data-test="concierge-mark" />{{ greeting }}</h1>
-      <p class="sub">What should your teams work on?</p>
+      <p class="sub" data-test="concierge-sub">{{ computerName ? `What should your teams on ${computerName} work on?` : 'What should your teams work on?' }}</p>
       <Composer ref="composer" v-model:cli="cli" :team-id="teamId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" :running="false" autofocus
         :draft-key="NEW_CHAT_DRAFT" @update:team-id="changeTeam" @send="send" />
       <div class="suggest">
