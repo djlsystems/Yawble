@@ -402,6 +402,67 @@ public sealed class ScriptRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task AtTheKernelMemoryHold_AScriptRunWaitsWithTheReason_EvenWithNoRunGoing_AndStartsAfterRunAnywayOrBelowHold()
+    {
+        _limit = 4;
+        var scripts = new[] { await Script("a"), await Script("b"), await Script("c") };
+        var gates = scripts.ToDictionary(s => s.Member, _ => new TaskCompletionSource());
+        var launched = new List<string>();
+        _launcher.Run = async (request, _) =>
+        {
+            lock (launched) launched.Add(request.Member);
+            await gates[request.Member].Task;
+            return FakeLauncher.Done(RunEnd.Completed);
+        };
+        // A watchdog over a fake source at 10% of RAM (ok), wired as the core wires it; the memory gate is counted.
+        var (dog, source) = Yawble.Core.Tests.Scheduling.KernelMemoryHoldTests.Watchdog(10);
+        using var dogScope = dog;
+        var memoryAsks = 0;
+        var runner = Runner();
+        runner.KernelHold = Yawble.Core.Scheduling.KernelHoldGate.Of(dog);
+        runner.MemoryGate = () => { Interlocked.Increment(ref memoryAsks); return null; };
+        Yawble.Core.Scheduling.KernelHoldGate.ReadmitOnChange(dog, runner.LimitChanged);
+        var runs = new List<long> { runner.Start(scripts[0].Id, "person", null).RunId!.Value };
+        await Wait.UntilAsync(() => launched.Count == 1, "a to go");
+
+        // Hold: a keeps going; b waits with the hold's reason although three slots are free, and the memory gate is not asked.
+        source.At(45);
+        dog.Sample();
+        var asked = Volatile.Read(ref memoryAsks);
+        runs.Add(runner.Start(scripts[1].Id, "person", null).RunId!.Value);
+        await Wait.UntilAsync(() => _store.Run(runs[1])!.Log.Contains("held: the kernel paged pool"), "b to be held");
+        Assert.StartsWith(dog.HoldReason!.Text + "\n", _store.Run(runs[1])!.Log);
+        Assert.Equal(asked, Volatile.Read(ref memoryAsks));
+
+        // a ends: no run goes, and still nothing starts at hold.
+        gates["a"].SetResult();
+        await Wait.UntilAsync(() => _store.Run(runs[0])!.Status == ScriptRunStatus.Succeeded, "a to end");
+        await Task.Delay(100, Ct);
+        lock (launched) Assert.Equal(["a"], launched);
+
+        // Run anyway starts b at once.
+        dog.Override();
+        await Wait.UntilAsync(() => launched.Count == 2, "b after Run anyway");
+
+        // A new hold holds c; the pool falling below hold starts it.
+        source.At(20);
+        dog.Sample();
+        source.At(50);
+        dog.Sample();
+        runs.Add(runner.Start(scripts[2].Id, "person", null).RunId!.Value);
+        await Wait.UntilAsync(() => _store.Run(runs[2])!.Log.Contains("held: the kernel paged pool"), "c to be held");
+        await Task.Delay(100, Ct);
+        lock (launched) Assert.Equal(2, launched.Count);
+        source.At(30);
+        dog.Sample();
+        await Wait.UntilAsync(() => launched.Count == 3, "c below hold");
+        gates["b"].SetResult();
+        gates["c"].SetResult();
+        await runner.WhenIdleAsync();
+        Assert.All(runs, r => Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(r)!.Status));
+    }
+
+    [Fact]
     public async Task WhileAMemoryBudgetIsSet_ABurstFarBelowItStartsAtOnce_AndOneNearItStopsAtTheEstimates()
     {
         _limit = 4;

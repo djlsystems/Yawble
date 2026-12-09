@@ -16,14 +16,22 @@ public sealed record SchedulerSnapshot(
     /// <summary>The queue waits for memory, not for a slot: the live runs' memory has reached the budget. Null: waiting for a slot as usual.</summary>
     public MemoryWait? MemoryWait { get; init; }
 
+    /// <summary>The queue is held by the kernel memory watchdog: nothing queued starts. Null: not held.</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold { get; init; }
+
     /// <summary>
     /// The card text for a queued entry: a run shows "Queued · position N of M"; an interactive
     /// session's window shows "waiting for a run slot (position N)". Over the memory budget the run adds
     /// " · waiting for memory (X GB of Y GB in use)" and the session says "waiting for memory (...) (position N)".
+    /// Under the kernel memory hold the hold's text takes the place of the memory wait's.
     /// </summary>
-    public static string QueuedLabel(string kind, int position, int of, MemoryWait? memory = null) => kind == "interactive"
-        ? $"{memory?.Text ?? "waiting for a run slot"} (position {position})"
-        : $"Queued · position {position} of {of}{(memory is null ? "" : " · " + memory.Text)}";
+    public static string QueuedLabel(string kind, int position, int of, MemoryWait? memory = null, Ops.KernelMemoryHold? hold = null)
+    {
+        var why = hold?.Text ?? memory?.Text;
+        return kind == "interactive"
+            ? $"{why ?? "waiting for a run slot"} (position {position})"
+            : $"Queued · position {position} of {of}{(why is null ? "" : " · " + why)}";
+    }
 }
 
 /// <summary>A live sandbox: a run (RunId) or an interactive session (SessionId), and how long it waited for its slot.</summary>
@@ -34,6 +42,9 @@ public sealed record QueuedEntry(int Position, int Of, string Team, string Membe
 {
     /// <summary>The entry waits for memory, not for a slot; null: waiting for a slot as usual.</summary>
     public MemoryWait? MemoryWait { get; init; }
+
+    /// <summary>The entry is held by the kernel memory watchdog; null: not held.</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold { get; init; }
 }
 
 /// <summary>
