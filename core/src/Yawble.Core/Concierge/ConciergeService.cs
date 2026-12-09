@@ -645,6 +645,21 @@ public sealed class ConciergeService
         return true;
     }
 
+    /// <summary>
+    /// A question an agent just raised: posted once as an Update. When an active watch covers it (its deliverable, or its
+    /// team) the watcher posts it at its next poll, so nothing is posted here; otherwise it goes in the newest chat about
+    /// the team, else the newest chat (<see cref="PostAppUpdate"/>). False when nothing was posted here.
+    /// </summary>
+    public bool PostDecisionUpdate(Yawble.Core.Bus.RaisedDecision d)
+    {
+        var q = d.Question;
+        if (_store.ActiveWatches().Any(w => w.SinceSeq < q.Seq && (w.Deliverable is { } wf
+                ? wf == q.CorrelationId
+                : string.Equals(w.Team, d.Team, StringComparison.OrdinalIgnoreCase))))
+            return false;
+        return ConciergeWatcher.Describe(q, d.Team) is { } update && PostAppUpdate(d.TeamId, d.Team, update.Text, update.Kind);
+    }
+
     private JsonNode Read(string id)
     {
         _store.MarkRead(id);

@@ -168,9 +168,8 @@ public sealed class BoardTimeline(BoardStore store)
         var asks = new List<ActivitySpan>();
         foreach (var q in thread.Where(m => m.Type == MessageTypes.NeedsDecision && Same(MemberOf(m.Source), member)))
         {
-            // Answered: a reply to it, or anything the person told the asker later (as BusStore.OpenDecisions reads it).
-            var answer = thread.FirstOrDefault(a => a.Source == MessageTypes.PersonSource
-                && (a.CausationSeq == q.Seq || (a.Seq > q.Seq && a.Type == MessageTypes.InstructionPrefix + q.Source)));
+            // Answered as BusStore.OpenDecisions reads it.
+            var answer = DecisionAnswers.Answer(q, thread);
             asks.Add(new ActivitySpan(q.OccurredAt, answer?.OccurredAt ?? now));
             if (answer is not null) markers.Add(new TimeMarker(TimeMarkers.DecisionAnswered, answer.OccurredAt));
         }
