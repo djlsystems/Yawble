@@ -5,7 +5,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, Decision, IntegrationAsk, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, TeamSummary } from '../../../shared/coreTypes';
+import OldQuestions from './OldQuestions.vue';
+import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
@@ -92,10 +94,23 @@ function refreshBottleneck(id: number): Promise<void> {
       () => { /* no banner */ });
   } catch { return Promise.resolve(); /* no banner */ }
 }
+/** Questions left in ended deliverables, read beside the cards, never holding them up: a core without
+ *  bus.oldDecisions (or one that fails) shows no Old questions list. */
+const oldDecisions = ref<OldDecision[]>([]);
+function refreshOld(id: number): Promise<void> {
+  return Promise.resolve().then(() => api.call('bus.oldDecisions', { teamId: id })).then(
+    (r) => { if (id === props.team.id) setIfChanged(oldDecisions, Array.isArray(r) ? r : []); },
+    () => { /* no list */ });
+}
+/** An old question answered (its deliverable reopened): read the team again, as after any answer. */
+const oldAnswered = () => act(() => Promise.resolve());
+/** Closed as obsolete: off the list at once, before the next read. */
+function oldClosed(seq: number) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
 /** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
 async function refresh(withBottleneck = true) {
   const id = props.team.id;
   if (withBottleneck) void refreshBottleneck(id);
+  void refreshOld(id);
   try {
     const got = await Promise.all([
       (api.call('teams.agents', { teamId: props.team.id }) as Promise<Card[]>),
@@ -142,27 +157,29 @@ const sendTell = busyFor('tell', async () => {
   tellImages.clear();
 });
 const resume = busyFor('resume', () => api.call('teams.resume', { teamId: props.team.id }));
+// Every answer goes through answerReopening: a question whose deliverable ended meanwhile (the core says
+// "reopen_needed") asks the person whether to reopen it, and sends again only on yes (no: the typed words stay).
+const send = (params: BusAnswerParams) => answerReopening(api, params);
 const answer = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
-  await api.call('bus.answer', { teamId: props.team.id, seq: d.seq, text: answers.value[d.seq] ?? '' });
-  delete answers.value[d.seq];
+  if (await send({ teamId: props.team.id, seq: d.seq, text: answers.value[d.seq] ?? '' })) delete answers.value[d.seq];
 }, 'answer')();
 // A question's quick answers: Approve, or Approve and remember it for the team (a standing approval the Manager is
 // told in every run), or take it to the Concierge to talk it through first.
 const remembering = ref<Record<number, string>>({});
-const approveDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => api.call('bus.answer', { teamId: props.team.id, seq: d.seq, text: 'Approved.' }), 'approve')();
+const approveDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Approved.' }), 'approve')();
 // A question that offers numbered options gets a button per option instead of Approve (an "Approved." to a choice
 // says nothing about which one). The answer names the option and repeats it, so the agent cannot misread it.
-const chooseOption = (d: Decision, o: { n: number; label: string; text: string }) => busyFor(`decision-${d.seq}`, () => api.call('bus.answer', {
+const chooseOption = (d: Decision, o: { n: number; label: string; text: string }) => busyFor(`decision-${d.seq}`, () => send({
   teamId: props.team.id, seq: d.seq,
   text: `Option ${o.n}: ${o.label}.${(answers.value[d.seq] ?? '').trim() ? ` ${answers.value[d.seq].trim()}` : ''}\n\n(You offered: ${o.text.replace(/\*\*/g, '')})`,
-}).then(() => { delete answers.value[d.seq]; }), `option-${o.n}`)();
+}).then((sent) => { if (sent) delete answers.value[d.seq]; }), `option-${o.n}`)();
 // An option the asker gave (needs_decision options): its reply is the answer, with its index so core applies the
 // option's action (if any) first. The text is only the words typed in the box; the core puts the option's
 // reply before them, once (sending the reply too made the agent read it twice).
-const answerWith = (d: Decision, b: DecisionButton) => busyFor(`decision-${d.seq}`, () => api.call('bus.answer', {
+const answerWith = (d: Decision, b: DecisionButton) => busyFor(`decision-${d.seq}`, () => send({
   teamId: props.team.id, seq: d.seq, optionIndex: b.optionIndex, text: (answers.value[d.seq] ?? '').trim(),
-}).then(() => { delete answers.value[d.seq]; }), `option-${b.optionIndex}`)();
-const skipDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => api.call('bus.answer', { teamId: props.team.id, seq: d.seq, text: 'Skip it.' }), 'skip')();
+}).then((sent) => { if (sent) delete answers.value[d.seq]; }), `option-${b.optionIndex}`)();
+const skipDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Skip it.' }), 'skip')();
 function clickButton(d: Decision, b: DecisionButton) {
   if (b.kind === 'option') return answerWith(d, b);
   if (b.kind === 'numbered') return chooseOption(d, { n: b.n!, label: b.label.replace(/^\d+\.\s*/, ''), text: b.text ?? b.reply });
@@ -179,11 +196,11 @@ function startRemember(d: Decision) {
 const approveAlways = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
   const text = (remembering.value[d.seq] ?? '').trim();
   await api.call('teams.addApproval', { teamId: props.team.id, text });
-  await api.call('bus.answer', {
+  const sent = await send({
     teamId: props.team.id, seq: d.seq,
     text: `Approved. I have also approved this for the team once and for all: "${text}". Do not ask me about it again; go ahead and tell me what you did.`,
   });
-  delete remembering.value[d.seq];
+  if (sent) delete remembering.value[d.seq];
 }, 'remember')();
 const md = (text: string) => renderMarkdown(questionMarkdown(text));
 // An ask's remember choice: once, or always / ask (a choice saved on the row) scoped to this team or every team; declining may be "never".
@@ -295,7 +312,7 @@ onMounted(() => {
 onBeforeUnmount(() => { offBottleneckEvents?.(); offBottleneckEvents = null; });
 watch(() => props.team.id, () => {
   cancelAdd();
-  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; asks.value = []; bottleneck.value = null;
+  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   void refresh();
 });
 // A phone: the page opens with every member on Activity, so leaving it (or its team) closes that team's terminal.
@@ -442,6 +459,8 @@ defineExpose({ refresh, openDocuments });
         <div class="question md" data-test="decision-details-body" v-html="md(layout(d).details)"></div>
       </details>
     </div>
+    <!-- Questions left in deliverables that have ended: collapsed, apart from the open ones (not in Needs You). -->
+    <OldQuestions :decisions="oldDecisions" :team-id="team.id" :api="api" @changed="oldAnswered" @closed="oldClosed" />
 
     <!-- The members: equal tiles in a wrapping grid, like the Teams list; the 14px gaps right of and below each
          tile are the width and height handles for every tile (memberTileSize.ts). The last tile is New member. A phone:
