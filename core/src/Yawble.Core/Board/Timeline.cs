@@ -141,9 +141,12 @@ public sealed record CardTimelineInput(
 public sealed record CardTimeline(long Id, string? Member, string Title, TimeSummary Time, IReadOnlyList<TimeBand> Bands,
     IReadOnlyList<TimeMarker> Markers, IReadOnlyList<TimeBand> Live);
 
-/// <summary>A member's work in a deliverable that is on none of its cards (the Manager's own runs, its questions).</summary>
+/// <summary>
+/// A member's work in a deliverable that is on none of its cards (the Manager's own runs, its questions).
+/// <see cref="PutBack"/>: its work put back on its queue to wait for the heavy-work lease, until its next run started.
+/// </summary>
 public sealed record LooseInput(string Member, IReadOnlyList<RunSpan> Runs, IReadOnlyList<ActivitySpan> Stalls, IReadOnlyList<ActivitySpan> Holds,
-    IReadOnlyList<ActivitySpan> Asks, IReadOnlyList<ActivitySpan> Wakes, IReadOnlyList<TimeMarker> Markers);
+    IReadOnlyList<ActivitySpan> Asks, IReadOnlyList<ActivitySpan> Wakes, IReadOnlyList<TimeMarker> Markers, IReadOnlyList<ActivitySpan>? PutBack = null);
 
 /// <summary>One end of a deliverable: when (an expired one's last activity), how, and when new work reopened it (null: it still is ended).</summary>
 public sealed record DeliverableEnd(DateTimeOffset EndAt, string How, DateTimeOffset? ReopenAt = null, DateTimeOffset? ExpiredAt = null);
@@ -268,7 +271,8 @@ public static class TimelineCalculator
             if (t is { } x && Ms(x) <= last) cuts.Add(Ms(x));
         }
         foreach (var r in l.Runs) { Cut(r.Queued); Cut(r.Started); Cut(r.Ended ?? now); }
-        foreach (var s in l.Stalls.Concat(l.Holds).Concat(l.Asks).Concat(l.Wakes)) { Cut(s.Start); Cut(s.End); }
+        var putBack = l.PutBack ?? [];
+        foreach (var s in l.Stalls.Concat(l.Holds).Concat(l.Asks).Concat(l.Wakes).Concat(putBack)) { Cut(s.Start); Cut(s.End); }
         var points = cuts.ToList();
         var segs = new List<Seg>();
         for (var i = 0; i + 1 < points.Count; i++)
@@ -280,7 +284,7 @@ public static class TimelineCalculator
                 : running && In(l.Stalls, a) ? TimeCategories.Stalled
                 : running ? TimeCategories.AgentWorking
                 : In(l.Asks, a) ? TimeCategories.WaitingOnYou
-                : l.Runs.Any(r => Ms(r.Queued) <= a && a < Ms(r.Started)) ? TimeCategories.WaitingForSlot
+                : l.Runs.Any(r => Ms(r.Queued) <= a && a < Ms(r.Started)) || In(putBack, a) ? TimeCategories.WaitingForSlot
                 : In(l.Wakes, a) ? TimeCategories.Scheduled
                 : null;
             if (category is not null) Add(segs, new Seg(category, false, a, points[i + 1]));

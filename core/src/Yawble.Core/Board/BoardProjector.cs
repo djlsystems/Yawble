@@ -41,7 +41,8 @@ public static class Lanes
 ///   card or a backlog item (payload <c>about</c> / <c>item</c>) makes no card. Nor does a retry (payload
 ///   <c>retryOfCards</c>): it is recorded on the cards it retries (BoardStore.AddRetry).</item>
 /// <item>A member's reports move its card: progress to In Progress, blocked / a question / a failed run to Needs You,
-///   a finished run or a hand-back to Done. A louder status (failed, blocked, needs a decision) is not overwritten by a
+///   a finished run or a hand-back to Done; a run that ended queued for the heavy-work lease with its work put back leaves
+///   the card queued (its wait for the lease goes on). A louder status (failed, blocked, needs a decision) is not overwritten by a
 ///   quieter one until new work arrives. A card a person or the Manager placed keeps its lane, except for a give-up, until a
 ///   hand-back or a finished run newer than the move: then it follows its status again. A card placed in Done stays
 ///   there until new work arrives.
@@ -133,6 +134,9 @@ public sealed class BoardProjector(BoardStore store)
                 case MessageTypes.Failed:
                     Report(card, sender, "failed", Text(p, "reason"), "failed", giveUp: true);
                     break;
+                case MessageTypes.Completed when PutBack(m):
+                    PutBack(card, sender, TesterRule.RunEndedText(p));
+                    break;
                 case MessageTypes.Completed:
                     Report(card, sender, "completed", TesterRule.RunEndedText(p), "run ended", giveUp: false);
                     break;
@@ -171,6 +175,9 @@ public sealed class BoardProjector(BoardStore store)
         var stalls = Spans(p?["activity"]?["stalls"]);
         foreach (var (start, end) in stalls) store.AddSpan(cardId, deliverable, sender, "stall", start, end);
         foreach (var (start, end) in Spans(p?["activity"]?["holds"])) store.AddSpan(cardId, deliverable, sender, "hold", start, end);
+        // Work put back to wait for the lease: an open lease wait from the run's end until the member's next run in the
+        // deliverable starts (BoardTimeline ends it there).
+        if (PutBack(m)) store.AddSpan(cardId, deliverable, sender, "hold", _at!, null);
         if (m.Type == MessageTypes.Failed && Text(p, "failureClass") == FailureClasses.Idle)
         {
             if (stalls.Count == 0 && TimelineRebuild.IdleSeconds(Text(p, "reason")) is { } n)
@@ -369,6 +376,26 @@ public sealed class BoardProjector(BoardStore store)
         store.AddTrail(card.Id, sender, "stopped", reason ?? "stopped", _at);
         if (Lanes.StopKeeps(card.Status, card.Lane)) return;
         store.Save(card with { Status = Lanes.Stopped }, _at);
+    }
+
+    /// <summary>
+    /// Whether a run's end put its work back on the member's queue to wait for the heavy-work lease (it ended still queued
+    /// for it, without a hand-back): the work is not finished, it goes again when the lease frees.
+    /// </summary>
+    private static bool PutBack(Message m) =>
+        m.Type == MessageTypes.Completed && Triggers.WakeManagerPolicy.RequeuedOf(m).Count > 0;
+
+    /// <summary>
+    /// A run that ended queued for the lease with its work put back: the card stays queued in its working lane (To Do, or
+    /// In Progress when it was there; a placed card keeps its lane), never Done. A louder status (a question, a block, a
+    /// failure) is kept. The trail says the run ended and its work waits for the lease.
+    /// </summary>
+    private void PutBack(CardRow card, string sender, string? text)
+    {
+        store.AddTrail(card.Id, sender, "run ended", $"{text ?? "run ended"}; its work waits for the heavy-work lease and goes again when it is free", _at);
+        if (Lanes.Loudness(card.Status) > 0) return;
+        var lane = card.Placed ? card.Lane : card.Lane == Lanes.InProgress ? Lanes.InProgress : Lanes.Todo;
+        store.Save(card with { Status = "queued", Lane = lane }, _at);
     }
 
     /// <summary>Who the board's own comments are from.</summary>
