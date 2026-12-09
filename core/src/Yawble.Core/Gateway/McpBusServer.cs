@@ -367,8 +367,10 @@ public sealed class McpBusServer : IBusEndpoint
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
             ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false)),
         Tool("lease", "The computer's heavy-work lease: take it (acquire) before the repository's full test suite, a full build, an image build or anything else heavy, " +
-                      "and release it as soon as that command finishes. Never blocks: when busy you are queued in order and told when it is your turn.",
-            ("action", "string", "acquire, release (also leaves the queue) or status (default).", false), ("what", "string", "acquire: the step, e.g. 'full test suite'.", false)),
+                      "and release it as soon as that command finishes. When busy you are queued in order: call wait and repeat it until you hold the lease; " +
+                      "never end your turn or start a timer to wait for it.",
+            ("action", "string", "acquire, wait (blocks until you hold it, up to 5 minutes; repeat while queued), release (also leaves the queue) or status (default).", false),
+            ("what", "string", "acquire or wait: the step, e.g. 'full test suite'.", false)),
         Tool("repo", "The team repository's branches: the team branch against the base, each member's branch (ahead of the base, merged into the team branch or not), and the origin if any."),
         Tool("progress", "Say what you are doing right now. Shown on your card; resets your idle clock.",
             ("status", "string", "One short line of current state.", true)),

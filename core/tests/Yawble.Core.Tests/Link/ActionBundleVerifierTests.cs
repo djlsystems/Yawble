@@ -51,6 +51,64 @@ public class ActionBundleVerifierTests
     }
 
     [Fact]
+    public async Task TheTestBundles_HaveTheCloudsShapes_AndRollbackAndPolicyVerify()
+    {
+        string[] Keys(JsonNode? n) => [.. n!.AsObject().Select(x => x.Key)];
+        string[] top = ["v", "kind", "bundleId", "org", "instance", "run", "approval", "requester", "approvers", "issued", "expires", "nonce", "kid", "script", "steps"];
+        using var r = new ActionsRig();
+        await r.PinAsync();
+
+        // A run: its steps in the cloud's order whatever order they were given in, no rollbackOf or policy at all.
+        var given = new JsonObject { ["summary"] = "List C:", ["undo"] = new JsonObject { ["params"] = new JsonObject(), ["method"] = "settings.set" }, ["params"] = new JsonObject(), ["method"] = "files.list", ["n"] = 1 };
+        var run = FakeOrgKeys.Draft("run", FakeOrgKeys.NewBundleId(), ActionsRig.Org, ActionsRig.Instance, "run_Z9y8X7w6V5u4", r.Clock.Now, r.Clock.Now.AddHours(72),
+            r.Keys.Current.Kid, [given]);
+        var p = JsonNode.Parse(FakeOrgKeys.Bytes(run))!.AsObject();
+        Assert.Equal(top, Keys(p));
+        Assert.Equal(["id", "email", "user"], Keys(p["requester"]));
+        Assert.Equal(["id", "version", "name", "contentHash"], Keys(p["script"]));
+        Assert.Equal(["n", "method", "params", "summary", "undo"], Keys(p["steps"]![0]));
+        Assert.Equal(["method", "params"], Keys(p["steps"]![0]!["undo"]));
+
+        // A rollback: steps { n, undo } in reverse, a step given in the run's shape loses its run fields, rollbackOf { run, bundleId }, no approval.
+        var of = FakeOrgKeys.NewBundleId();
+        var rb = FakeOrgKeys.NewBundleId();
+        var rollback = FakeOrgKeys.Draft("rollback", rb, ActionsRig.Org, ActionsRig.Instance, "run_Rb1Rb2Rb3Rb4", r.Clock.Now, r.Clock.Now.AddHours(24), r.Keys.Current.Kid,
+            [FakeOrgKeys.UndoStep(3), FakeOrgKeys.RunStep(1, "settings.set", new JsonObject { ["method"] = "settings.set", ["params"] = new JsonObject() })],
+            rollbackOf: new JsonObject { ["bundleId"] = of, ["run"] = "run_Z9y8X7w6V5u4" });
+        var rbBytes = FakeOrgKeys.Bytes(rollback);
+        p = JsonNode.Parse(rbBytes)!.AsObject();
+        Assert.Equal([.. top, "rollbackOf"], Keys(p));
+        Assert.All(p["steps"]!.AsArray(), s => Assert.Equal(["n", "undo"], Keys(s)));
+        Assert.Equal([3, 1], p["steps"]!.AsArray().Select(s => (int)s!["n"]!));
+        Assert.Null(p["steps"]![0]!["undo"]);
+        Assert.Equal(["run", "bundleId"], Keys(p["rollbackOf"]));
+        Assert.Null(p["approval"]);
+        Assert.Empty(p["approvers"]!.AsArray());
+        Assert.Contains("\"undo\":null", Encoding.UTF8.GetString(rbBytes), StringComparison.Ordinal);
+
+        // A policy: no run, script or steps, policy { version, settings }, no rollbackOf.
+        var pol = FakeOrgKeys.NewBundleId();
+        var policy = FakeOrgKeys.Draft("policy", pol, ActionsRig.Org, ActionsRig.Instance, null, r.Clock.Now, r.Clock.Now.AddHours(72), r.Keys.Current.Kid, [],
+            policy: new JsonObject { ["settings"] = new JsonObject { ["agent.noYolo"] = true }, ["version"] = 4 });
+        var polBytes = FakeOrgKeys.Bytes(policy);
+        p = JsonNode.Parse(polBytes)!.AsObject();
+        Assert.Equal([.. top, "policy"], Keys(p));
+        Assert.Equal(["version", "settings"], Keys(p["policy"]));
+        Assert.Null(p["run"]);
+        Assert.Null(p["script"]);
+        Assert.DoesNotContain("rollbackOf", Encoding.UTF8.GetString(polBytes), StringComparison.Ordinal);
+
+        // The desktop takes both as the cloud signs them.
+        await r.Handle(r.Keys.Message(polBytes));
+        await r.Client.IdleAsync();
+        Assert.Equal("done", (string)r.Result(pol)["status"]!);
+        await r.Handle(r.Keys.Message(rbBytes));
+        await r.Client.IdleAsync();
+        Assert.NotEqual("bad_bundle", r.Code(rb));
+        Assert.Contains("running", r.Acks(rb));
+    }
+
+    [Fact]
     public async Task NotBase64url_IsBadBundle_AndWithNoIdNothingIsSent()
     {
         using var r = new ActionsRig();

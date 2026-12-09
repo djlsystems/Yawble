@@ -60,10 +60,13 @@ public sealed record FailClosure(long Card, string Tester, string FailLine, stri
 ///   number on that line. One hand-back can name several cards.</item>
 /// <item>A hand-back counts only when its tester has a told card: the card of the tester's latest instruction in the
 ///   deliverable (before the hand-back) that carries <c>card</c> (tell's card). With no such instruction it belongs to no card.</item>
-/// <item>The deliverable's cards are the set the caller passes: the board's cards of the deliverable and the cards told in
-///   its thread. A named verdict about one of them is recorded on that card. When a hand-back names one or more of them,
-///   only those cards get its verdicts; the told card gets nothing unless it is named.</item>
-/// <item>A hand-back that names none of the deliverable's cards gives its opening verdict to the told card.</item>
+/// <item>A tester's verdict belongs to a card that tester was told (<see cref="OfHandback"/>). A verdict line naming a
+///   card number ("PASS 1475: ...", "FAIL: card 12 ...") is recorded on the first card it names that the tester was told
+///   in the deliverable and that is one of the deliverable's cards (the set the caller passes: the board's cards of the
+///   deliverable and the cards told in its thread); a line naming only other cards (the developer's card under test, a
+///   card of another deliverable) is recorded on the told card. A tester told several cards that names each gives each
+///   its own verdict; a told card the hand-back's lines all give to other told cards gets nothing.</item>
+/// <item>A hand-back with no verdict line naming a card number gives its opening verdict to the told card.</item>
 /// <item>Testers are the members <see cref="Board.TesterRule.IsTester(MemberRow)"/> says are (as BoardProjector.TestersOf).</item>
 /// <item>A card's latest verdict counts: a later PASS (from any tester) clears an earlier FAIL.</item>
 /// <item>The person's yes (the answer that picked the decision's <see cref="DecisionActions.CloseOverFail"/> option) counts for a FAIL
@@ -124,15 +127,69 @@ public static class TesterVerdicts
     private static string StripLead(string? s) => (s ?? "").TrimStart().TrimStart('*', '_', '#', '`', '>', ' ', '\t');
 
     /// <summary>
-    /// The verdicts one tester's hand-back gives, told card <paramref name="told"/>: its named verdicts about the
-    /// deliverable's <paramref name="cards"/> when it names any, otherwise its opening verdict on the told card (Line is
-    /// its first line), otherwise none. The completion check and the board both read a hand-back through this.
+    /// The card numbers right after the verdict word, ended by ":" or "," or the end of the line: "PASS 1475: ...",
+    /// "PASS 1325, 1326: ...", "FAIL #12", "PASS - 7". A count is not a card: "Failed: 0, Passed: 42" (a ":" before the
+    /// number), "FAILED: 0 of 14" and "FAIL 4 ScriptDebugNodeTests" (a word after the number) name none.
     /// </summary>
-    public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> cards)
+    private static readonly Regex LeadNumber = new(@"^(?:PASSED|FAILED|PASS|FAIL)[\s*_`\-]*#?\s*(\d+(?:\s*,\s*#?\d+)*)[\s*_`]*(?::|,|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Digits = new(@"\d+", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Each verdict line of <paramref name="delivered"/> that names a card number, in order: its verdict, the line (cut like
+    /// <see cref="FirstLine"/>), the card numbers it names (the numbers right after the verdict word first, then each
+    /// "card N" in order), whether it names "card N", and whether it is the hand-back's first verdict line.
+    /// </summary>
+    private static IEnumerable<(string Verdict, string Line, List<long> Cards, bool NamesCard, bool First)> VerdictLines(string? delivered)
     {
-        var named = Named(delivered).Where(n => cards.Contains(n.Card)).ToList();
-        if (named.Count != 0) return named;
-        return Of(delivered) is { } verdict ? [new NamedVerdict(told, verdict, FirstLine(delivered!))] : [];
+        var first = true;
+        foreach (var raw in (delivered ?? "").Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            var body = StripLead(ListMarker.Replace(line, "", 1));
+            if (Opening(body) is not { } verdict) continue;
+            var numbers = new List<long>();
+            if (LeadNumber.Match(body) is { Success: true } lead)
+                foreach (Match digits in Digits.Matches(lead.Groups[1].Value))
+                    if (long.TryParse(digits.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
+                        numbers.Add(n);
+            var namesCard = false;
+            foreach (Match match in CardNumber.Matches(line))
+                if (long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card))
+                {
+                    namesCard = true;
+                    if (!numbers.Contains(card)) numbers.Add(card);
+                }
+            if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers, namesCard, first);
+            first = false;
+        }
+    }
+
+    /// <summary>
+    /// The verdicts one tester's hand-back gives. A tester's verdict belongs to a card it was told: each verdict line that
+    /// names a card number goes to the first card it names that the tester was told in the deliverable
+    /// (<paramref name="toldCards"/>, which holds <paramref name="told"/>) and that is one of the deliverable's
+    /// <paramref name="cards"/>; a line naming none of those (the card under test, a card of another deliverable) goes to
+    /// <paramref name="told"/>, the card of the tester's latest instruction. A line after the first verdict line that names
+    /// no "card N" and leads only with numbers the tester was not told (a test count) gives no verdict. With no such line, the opening verdict goes to
+    /// the told card (Line is the first line); otherwise none. One verdict per card, in the order the cards first get one:
+    /// a FAIL on a card outweighs a PASS on it in the same hand-back (Line is its first FAIL line). The completion check and
+    /// the board both read a hand-back through this.
+    /// </summary>
+    public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> toldCards, IReadOnlySet<long> cards)
+    {
+        var byCard = new List<NamedVerdict>();
+        foreach (var (verdict, line, numbers, namesCard, first) in VerdictLines(delivered))
+        {
+            // A later line led by a number that is no card the tester was told ("- Failed 0, Passed 42") is a count, not a verdict.
+            if (!first && !namesCard && !numbers.Any(n => n == told || toldCards.Contains(n))) continue;
+            var card = numbers.Where(n => n == told || (toldCards.Contains(n) && cards.Contains(n))).Cast<long?>().FirstOrDefault() ?? told;
+            var at = byCard.FindIndex(v => v.Card == card);
+            if (at < 0) byCard.Add(new NamedVerdict(card, verdict, line));
+            else if (verdict == Fail && byCard[at].Verdict != Fail) byCard[at] = new NamedVerdict(card, verdict, line);
+        }
+        if (byCard.Count != 0) return byCard;
+        return Of(delivered) is { } opening ? [new NamedVerdict(told, opening, FirstLine(delivered!))] : [];
     }
 
     /// <summary>
@@ -162,6 +219,17 @@ public static class TesterVerdicts
         return told;
     }
 
+    /// <summary>Every card <paramref name="member"/> of <paramref name="team"/> is told in <paramref name="thread"/> (its instructions that carry <c>card</c>).</summary>
+    public static IReadOnlySet<long> ToldCards(IReadOnlyList<Message> thread, string team, string member)
+    {
+        var type = MessageTypes.InstructionPrefix + team + "/" + member;
+        var told = new HashSet<long>();
+        foreach (var m in thread)
+            if (string.Equals(m.Type, type, StringComparison.OrdinalIgnoreCase) && ToldCardOf(m) is { } card)
+                told.Add(card);
+        return told;
+    }
+
     /// <summary>The card an instruction carries (tell's <c>card</c>); null for any other message.</summary>
     private static long? ToldCardOf(Message m) =>
         m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
@@ -178,19 +246,24 @@ public static class TesterVerdicts
         var found = new List<RecordedVerdict>();
         if (testers.Count == 0) return found;
         var cardOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); // tester -> card of its latest instruction with card
+        var toldOf = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase); // tester -> every card it was told
         foreach (var m in thread.OrderBy(m => m.Seq))
         {
             if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal))
             {
                 var to = m.Type[MessageTypes.InstructionPrefix.Length..];
                 if (TesterOf(to, team, testers) is { } tester && Field(m.Payload, "card") is JsonValue c && c.TryGetValue<long>(out var card))
+                {
                     cardOf[tester] = card;
+                    if (!toldOf.TryGetValue(tester, out var set)) toldOf[tester] = set = [];
+                    set.Add(card);
+                }
             }
             else if (m.Type == MessageTypes.Handback && TesterOf(m.Source, team, testers) is { } tester
                      && cardOf.TryGetValue(tester, out var told) && Field(m.Payload, "delivered") is JsonValue d
                      && d.TryGetValue<string>(out var delivered))
             {
-                foreach (var v in OfHandback(delivered, told, cards))
+                foreach (var v in OfHandback(delivered, told, toldOf[tester], cards))
                     found.Add(new RecordedVerdict(v.Card, v.Verdict, m.Source, v.Line, m.Seq, told));
             }
         }
