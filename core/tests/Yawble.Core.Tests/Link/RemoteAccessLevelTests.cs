@@ -28,7 +28,7 @@ public class RemoteAccessLevelTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string Visitor = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member, a Workgroup Owner or an Org Admin for more.";
+    private const string Visitor = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.";
 
     [Fact]
     public void TheRefusalIsTheVisitorsSentence() => Assert.Equal(Visitor, RemoteAccess.ReadOnlyRefusal);
