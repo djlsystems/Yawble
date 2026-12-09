@@ -312,9 +312,7 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
         Exec("UPDATE board_cards SET cleared_at = NULL WHERE id = $id AND cleared_at IS NOT NULL;", ("$id", id)) > 0;
 
     /// <summary>How many cards the team (or every team) has cleared from the board.</summary>
-    public int ClearedCount(string? team = null) =>
-        (int)Scalar($"SELECT count(*) FROM board_cards WHERE cleared_at IS NOT NULL {(team is null ? "" : "AND team = $t COLLATE NOCASE")};",
-            team is null ? [] : [("$t", team)]);
+    public int ClearedCount(string? team = null) => (int)Scalar(ClearedCountSql(team), TeamArg(team));
 
     /// <summary>The team's cards wait on its Manager, or no longer do.</summary>
     public void SetAwaitingManager(string team, bool awaiting, long? cardId = null) =>

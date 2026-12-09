@@ -1675,10 +1675,35 @@ export interface BoardCard {
 }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
+/**
+ * board.list's parameters, in three shapes:
+ * - { team?, doneLimit? } (the board's poll): the uncleared cards; Done capped to its newest doneLimit (default 200, by updated_at).
+ * - { team?, cleared: true, limit?, before?, q? }: a page of cleared cards (BoardClearedPage); limit default 50, at most 200;
+ *   before is the previous page's `next`; q matches title or body, any letter case.
+ * - { team?, includeCleared: true }: every card, cleared ones too (older callers; the app no longer sends it).
+ * A type, not an interface: a call's params must fit Record<string, unknown>, which an interface never does.
+ */
+export type BoardListParams = {
+  team?: string; doneLimit?: number;
+  cleared?: boolean; limit?: number; before?: string | null; q?: string;
+  includeCleared?: boolean;
+};
 export interface BoardList {
   lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: number; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
   clearedCount?: number;
+  /** The default list: uncleared Done cards in all (cards holds the newest doneLimit of them). An older core sends none. */
+  doneTotal?: number;
+  /** The default list: there are more uncleared Done cards than it holds (Show more raises doneLimit). An older core sends none. */
+  doneMore?: boolean;
+}
+/** board.list { cleared: true }: one page of cleared cards, newest cleared first (then by id). */
+export interface BoardClearedPage {
+  cards: BoardCard[];
+  /** Cards cleared from the board for the team filter (all of them, not only this page's or the search's). */
+  clearedCount: number;
+  /** The opaque cursor for the following page (board.list's `before`); null at the end. */
+  next: string | null;
 }
 export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
@@ -1755,10 +1780,24 @@ export interface BusMessage {
   payload: string;
   source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
 }
-/** bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. */
+/**
+ * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in
+ * a deliverable that has ended is answered only with reopen true (it reopens the deliverable and wakes the Manager);
+ * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
+ */
 export type BusAnswerParams =
-  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[] }
-  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[] };
+  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+/**
+ * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
+ * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
+ * Not in bus.decisions, so not counted in Needs You or the bell.
+ */
+export interface OldDecision extends Decision {
+  deliverableState: 'completed' | 'closed' | 'expired' | (string & {});
+  endedAt: string;
+  age: string;
+}
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
