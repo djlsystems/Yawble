@@ -869,6 +869,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.NameGenerator = Concierge.GenerateNamesAsync;
         // A deliverable that waits on the person's answer and will expire tomorrow is posted once as a Concierge Update.
         Bus.ExpiryWarned = w => Concierge.PostAppUpdate(w.TeamId, w.Team, w.Text, "expiring");
+        // Every question an agent raises is posted once as a Concierge Update: by a watch that covers it, else here.
+        Bus.DecisionRaised = d => Concierge.PostDecisionUpdate(d);
     }
 
     /// <summary>The integrations call and ask through the bus; the bus's tools reach the integrations.</summary>
@@ -1086,6 +1088,7 @@ public sealed class CoreServices : IAsyncDisposable
             .Required("ScriptsRpc.Code", Window.Scripts?.Code, nameof(BindCodeConciergeToScripts))
             .Required("BusEngine.NameGenerator", Bus.NameGenerator, nameof(BindConciergeToBus))
             .Required("BusEngine.ExpiryWarned", Bus.ExpiryWarned, nameof(BindConciergeToBus))
+            .Required("BusEngine.DecisionRaised", Bus.DecisionRaised, nameof(BindConciergeToBus))
             .Required(_host.ConnectionsForBackups)
             .Required("BusEngine.Integrations", Bus.Integrations, nameof(BindIntegrationsToBus))
             .Required("ScriptCalls' integrations", _integrationsReady.Task.IsCompleted ? Integrations : null, nameof(BindIntegrationsToScripts))
