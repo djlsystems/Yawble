@@ -67,10 +67,10 @@ describe('remote access from core.getInfo', () => {
     expect(accessOf(null)).toBe('full');
   });
 
-  it('shows the "Read-only (Visitor)" chip for read, and none for full or a missing value', async () => {
+  it('shows the "Read-only (Workgroup Visitor)" chip for read, and none for full or a missing value', async () => {
     await loadRemoteAccess(async () => info({ remoteAccess: 'read' }));
     expect(chip()?.textContent).toBe(READ_ONLY_LABEL);
-    expect(chip()?.textContent).toBe('Read-only (Visitor)');
+    expect(chip()?.textContent).toBe('Read-only (Workgroup Visitor)');
     expect(document.documentElement.dataset.remoteAccess).toBe('read');
 
     await loadRemoteAccess(async () => info());
@@ -212,7 +212,7 @@ describe('over the remote socket', () => {
       expect(ask).toBeTruthy();
       ws.answer({ id: ask.id, result: info({ remoteAccess: 'read' }) });
       await flushPromises();
-      expect(chip()?.textContent).toBe('Read-only (Visitor)');
+      expect(chip()?.textContent).toBe('Read-only (Workgroup Visitor)');
     } finally {
       vi.unstubAllGlobals();
     }

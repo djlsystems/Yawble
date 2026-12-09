@@ -185,7 +185,7 @@ const phase = computed((): { key: string; text: string; detail: string } => {
           <dt>Site</dt><dd data-test="link-confirm-site">{{ host }}</dd>
         </dl>
         <p class="warn" data-test="link-confirm-warning">
-          Everyone with full access in {{ attachedWhere }} (its Owners and Members, not only you) can then do from a browser
+          Everyone with full access in {{ attachedWhere }} (its Workgroup Owners and Workgroup Members, and the Org Admins, not only you) can then do from a browser
           most of what you can do in this window: tell your teams what to do, answer their questions and requests, and merge
           their work. Host terminals and programs, Concierge actions, installs, credentials and sign-ins, backups, logs
           clean-up and agent terminals stay on this computer until you allow them in Settings › Cloud Link. Connect only if
@@ -253,8 +253,8 @@ const phase = computed((): { key: string; text: string; detail: string } => {
           </label>
           <h4 class="allow-head">What people may do here from the browser <InfoTip :text="linkTips.allows" label="What people may do here from the browser" test="tip-link-allows" /></h4>
           <p class="muted small" data-test="link-allow-who">
-            Everything you allow below is allowed for everyone with full access in this computer's workgroup (its Owners and
-            Members), not only you. Visitors only look, whatever is allowed. Without these, people with full access can still
+            Everything you allow below is allowed for everyone with full access in this computer's workgroup (its Workgroup
+            Owners and Workgroup Members, and the Org Admins), not only you. Workgroup Visitors only look, whatever is allowed. Without these, people with full access can still
             do most of what you can do in this window: tell your teams what to do, answer their questions and requests, and
             merge their work.
           </p>
