@@ -120,9 +120,16 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>
     /// Members whose run ended while queued for the heavy-work lease, with the instructions (seqs) put back on their queue:
     /// those wait until a lease place is free (none queued, a place not held), oldest first, one member per free place.
-    /// Other work for the member goes at once. Under the gate; in memory (a restart lets them go).
+    /// Other work for the member goes at once. Since: when the run ended; Deliverable: the run's. Under the gate; in memory
+    /// (a restart lets them go).
     /// </summary>
-    private readonly List<(long MemberId, string Subscriber, HashSet<long> Seqs)> _leaseWaiters = [];
+    private readonly List<(long MemberId, string Subscriber, HashSet<long> Seqs, DateTimeOffset Since, long Deliverable)> _leaseWaiters = [];
+
+    /// <summary>
+    /// Members let go from <see cref="_leaseWaiters"/> into the run queue: since when their put-back work waited and in which
+    /// deliverable, for their next run there (RunContext.PutBackWait). Taken by that member's next admission. Under the gate.
+    /// </summary>
+    private readonly Dictionary<long, (DateTimeOffset Since, long Deliverable)> _putBackWaits = [];
 
     /// <summary>The lease places an acquire would be given at once now: none while anyone waits in its queue.</summary>
     private int LeasePlacesFree() =>
@@ -830,6 +837,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 var onlyPutBack = group.All(p => _leaseWaiters[waiter].Seqs.Contains(p.Seq));
                 if (onlyPutBack && leasePlaces <= 0) continue;
                 if (onlyPutBack) leasePlaces--;
+                _putBackWaits[member.Id] = (_leaseWaiters[waiter].Since, _leaseWaiters[waiter].Deliverable);
                 _leaseWaiters.RemoveAt(waiter);
             }
             if (!queued.Add(member.Id)) continue; // a queued member keeps its place
@@ -875,6 +883,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             foreach (var row in batch) _store.StartPending(member.Qualified, row.Seq, runId);
             return (runId, batch);
         });
+        var putBack = _putBackWaits.Remove(entry.MemberId, out var pb) ? pb : ((DateTimeOffset Since, long Deliverable)?)null;
         if (admitted is not var (runId, rows)) return;
         var items = rows.Select(r => _store.Find(r.Seq)!).ToArray();
         var context = new RunContext(this, runId, member!, items)
@@ -889,6 +898,9 @@ public sealed partial class BusEngine : IAsyncDisposable
             // The Manager is told where work piles up (a tester holding cards while developers sit idle), only when it does.
             Bottleneck = member.Role == MemberRole.Manager ? Teams.Bottleneck.Line(TeamStatus(member.TeamId)) : null,
         };
+        // Work put back for the lease that runs again in its deliverable: its wait since the earlier run ended is a lease wait.
+        if (putBack is { } waited && waited.Deliverable == context.Correlation)
+            context.PutBackWait = new ActivitySpan(waited.Since, _store.Clock.GetUtcNow());
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = Task.Run(async () =>
@@ -970,7 +982,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                     // Back on the member's own queue, held until a lease place frees (EnqueueEligible).
                     _store.UnstartPendingOfRun(run.RunId);
                     _leaseWaiters.RemoveAll(w => w.MemberId == run.Member.Id);
-                    _leaseWaiters.Add((run.Member.Id, run.Member.Qualified, [.. requeued]));
+                    _leaseWaiters.Add((run.Member.Id, run.Member.Qualified, [.. requeued], _store.Clock.GetUtcNow(), run.Correlation));
                     Log($"run {run.RunId} of {run.Member.Qualified} ended queued for the heavy-work lease: its {requeued.Length} item(s) " +
                         "go again when a lease place frees; the Manager is not woken");
                 }

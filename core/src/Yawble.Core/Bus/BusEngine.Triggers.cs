@@ -115,7 +115,7 @@ public sealed partial class BusEngine
             if (string.IsNullOrWhiteSpace(note)) throw new BusRefusal("empty", "say what to look at when you are woken");
             if (minutes < 1 || TimeSpan.FromMinutes(minutes) > MaxWakeDelay)
                 throw new BusRefusal("out_of_range", $"minutes must be between 1 and {(int)MaxWakeDelay.TotalMinutes}");
-            var due = DateTimeOffset.UtcNow.AddMinutes(minutes);
+            var due = TriggerClock().AddMinutes(minutes); // the clock the trigger sweep fires wakes by
             _store.AddWake(run.Member.Id, run.Causation, due, note.Trim());
             return due;
         }, ct);

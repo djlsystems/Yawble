@@ -30,6 +30,7 @@ public sealed class BoardTimeline(BoardStore store)
         var states = new List<TimelineState>();
         var stalls = new List<ActivitySpan>();
         var holds = new List<ActivitySpan>();
+        var putBack = new List<DateTimeOffset>();
         var markers = new List<TimeMarker>();
         foreach (var l in lines)
         {
@@ -44,10 +45,22 @@ public sealed class BoardTimeline(BoardStore store)
                 case "hold" when l.Until is not null:
                     holds.Add(new ActivitySpan(T(l.At), T(l.Until)));
                     break;
+                case "hold":
+                    putBack.Add(T(l.At));
+                    break;
                 case "marker" when l.Marker is not null:
                     markers.Add(new TimeMarker(l.Marker, T(l.At)));
                     break;
             }
+        }
+        // Work put back to wait for the lease waits until the member's next run in the deliverable starts (a run still in
+        // the run queue starts now), or until the card's next state (new work, the deliverable's end), or now.
+        foreach (var at in putBack)
+        {
+            var next = deliverableRuns.Where(r => Same(r.Member, fresh.Member) && r.Started >= at).Select(r => (DateTimeOffset?)r.Started).Min();
+            var changed = states.Where(s => s.At > at).Select(s => (DateTimeOffset?)s.At).Min();
+            var end = new[] { next, changed, now }.Where(t => t is not null).Min()!.Value;
+            if (end > at) holds.Add(new ActivitySpan(at, end));
         }
         if (fresh.Deliverable is { } w && fresh.Member is { } member)
             foreach (var a in live.Where(a => a.Deliverable == w && Same(a.Member, member) && Same(a.Team, fresh.Team)))
@@ -138,6 +151,14 @@ public sealed class BoardTimeline(BoardStore store)
         var mine = lines.Where(l => Same(l.Member, member)).ToList();
         var stalls = mine.Where(l => l.Kind == "stall" && l.Until is not null).Select(l => new ActivitySpan(T(l.At), T(l.Until!))).ToList();
         var holds = mine.Where(l => l.Kind == "hold" && l.Until is not null).Select(l => new ActivitySpan(T(l.At), T(l.Until!))).ToList();
+        // Work put back to wait for the lease waits until the member's next run in the deliverable starts, or now.
+        var putBack = new List<ActivitySpan>();
+        foreach (var at in mine.Where(l => l.Kind == "hold" && l.Until is null).Select(l => T(l.At)))
+        {
+            var end = runs.Where(r => Same(r.Member, member) && r.Started >= at).Select(r => r.Started).DefaultIfEmpty(now).Min();
+            if (end > now) end = now;
+            if (end > at) putBack.Add(new ActivitySpan(at, end));
+        }
         foreach (var a in live.Where(a => a.Deliverable == deliverable && Same(a.Member, member)))
         {
             stalls.AddRange(a.Spans.Stalls);
@@ -159,7 +180,7 @@ public sealed class BoardTimeline(BoardStore store)
                 && DateTimeOffset.TryParseExact(text, "yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) && at > c.OccurredAt)
                 wakes.Add(new ActivitySpan(c.OccurredAt, at));
-        return new LooseInput(member, [.. runs.Where(r => Same(r.Member, member))], stalls, holds, asks, wakes, markers);
+        return new LooseInput(member, [.. runs.Where(r => Same(r.Member, member))], stalls, holds, asks, wakes, markers, putBack);
     }
 
     // ---------------------------------------------------------------- the wire
