@@ -61,9 +61,9 @@ export const WaitingForSays: Record<string, string> = {
 };
 
 /** What a pending deliverable waits for: a slot wait the core says is for memory reads "waiting for memory (X GB of Y GB in use)". */
-export function waitingForSays(w: Pick<DeliverableSummary, 'waitingFor' | 'memoryWait'>): string {
+export function waitingForSays(w: Pick<DeliverableSummary, 'waitingFor' | 'memoryWait'> & Partial<Pick<DeliverableSummary, 'kernelMemoryHold'>>): string {
   const key = w.waitingFor ?? 'pending';
-  if (key === 'slot') return queuedWaitText(w.memoryWait, WaitingForSays.slot);
+  if (key === 'slot') return queuedWaitText(w.memoryWait, WaitingForSays.slot, w.kernelMemoryHold);
   return WaitingForSays[key] ?? WaitingForSays.pending;
 }
 

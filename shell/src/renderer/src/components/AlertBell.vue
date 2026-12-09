@@ -1,15 +1,30 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { TeamAlert } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { errorText } from '../api';
 import AlertMark from './AlertMark.vue';
-import { alertKindSays, alertsSay } from '../teamAlerts';
+import BusyLabel from './BusyLabel.vue';
+import { alertKindSays, alertsSay, offersRunAnyway } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
 // person. A click lists what waits, newest first, each with its team; choosing one opens that team's page (one with
 // no team opens Needs you on the board). In the app's window the list has a Sound switch: whether something new that
-// waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view).
-const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null }>();
+// waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view). The kernel memory
+// hold has Run anyway under it (ops.kernelMemoryOverride, when an api is given); it goes away with the next overview.
+const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null; api?: YawbleApi | null }>();
 const emit = defineEmits<{ open: [alert: TeamAlert]; sound: [on: boolean] }>();
+
+const overriding = ref(false);
+const overrideError = ref<string | null>(null);
+async function runAnyway() {
+  if (overriding.value || !props.api) return;
+  overriding.value = true;
+  overrideError.value = null;
+  try {
+    await props.api.call('ops.kernelMemoryOverride', {});
+  } catch (e) { overrideError.value = errorText(e); } finally { overriding.value = false; }
+}
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -44,6 +59,8 @@ onMounted(() => { document.addEventListener('pointerdown', outside, true); docum
 onBeforeUnmount(() => { document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', esc, true); });
 // Nothing waits any more: the list closes with the bell.
 watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
+// The hold went away: a refusal from before no longer belongs under a later one.
+watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideError.value = null; });
 </script>
 
 <template>
@@ -59,11 +76,19 @@ watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
           :title="sound ? 'A sound plays when something new needs you. Click to turn it off.' : 'No sound plays when something new needs you. Click to turn it on.'"
           @click="emit('sound', !sound)">Sound {{ sound ? 'on' : 'off' }}</button>
       </p>
-      <button v-for="(a, i) in alerts" :key="i" class="bell-row" type="button" role="menuitem" data-test="alert-row" @click="choose(a)">
-        <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
-        <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
-        <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
-      </button>
+      <template v-for="(a, i) in alerts" :key="i">
+        <button class="bell-row" type="button" role="menuitem" data-test="alert-row" :data-kind="a.kind" @click="choose(a)">
+          <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
+          <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
+          <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
+        </button>
+        <div v-if="api && offersRunAnyway(a)" class="bell-act">
+          <button type="button" class="bell-run" data-test="alert-run-anyway" :disabled="overriding" :aria-busy="overriding"
+            title="Let new runs start even though the kernel paged pool is above the hold, until it falls below the hold or Yawble restarts."
+            @click="runAnyway"><BusyLabel :busy="overriding" text="Starting…">Run anyway</BusyLabel></button>
+          <span v-if="overrideError" class="bell-error" data-test="alert-run-anyway-error">{{ overrideError }}</span>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -85,5 +110,10 @@ watch(() => props.alerts.length, (n) => { if (n === 0) open.value = false; });
 .bell-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bell-kind { font-size: 12px; color: var(--state-decision); white-space: nowrap; }
 .bell-title { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bell-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; }
+.bell-run { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font-size: 12px; cursor: pointer; }
+.bell-run:hover:not(:disabled) { background: var(--hover); }
+.bell-run:disabled { cursor: default; opacity: 0.7; }
+.bell-error { font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .bell-row { padding: 12px 8px; } }
 </style>

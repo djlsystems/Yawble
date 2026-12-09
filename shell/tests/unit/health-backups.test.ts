@@ -66,7 +66,8 @@ describe('HealthPanel', () => {
     const w = await opened(api);
     await w.find('[data-test=health-fix]').trigger('click');
     expect(w.emitted('open')?.[0]).toEqual([open]);
-    expect(calls.map(c => c.method)).toEqual(['ops.doctor']);
+    // The Kernel memory row reads ops.kernelMemory on its own (read-only); the fix itself called nothing.
+    expect(calls.map(c => c.method).filter(m => m !== 'ops.kernelMemory')).toEqual(['ops.doctor']);
   });
 
   it('ARunFixCallsDoctorFixAndShowsItsMessage_ThenChecksAgain', async () => {
