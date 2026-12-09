@@ -240,6 +240,13 @@ public static class PolicyMerger
         if (g.App.HeavyWorkAtOnce is < 1 or > Bus.HeavyLease.MaxHeavyAtOnce)
             errors.Add($"global app.heavyWorkAtOnce must be 1..{Bus.HeavyLease.MaxHeavyAtOnce}");
         if (g.App.RunMemoryMb is < RunMemoryBudget.MinMb) errors.Add("global app.runMemoryMb: " + RunMemoryBudget.TooSmall);
+        const int kMin = AppPolicy.MinKernelPoolPercent, kMax = AppPolicy.MaxKernelPoolPercent;
+        var warnOk = g.App.KernelPoolWarn is >= kMin and <= kMax;
+        var holdOk = g.App.KernelPoolHold is >= kMin and <= kMax;
+        if (!warnOk) errors.Add($"global app.kernelPoolWarnPercent must be {kMin}..{kMax}");
+        if (!holdOk) errors.Add($"global app.kernelPoolHoldPercent must be {kMin}..{kMax}");
+        if (warnOk && holdOk && g.App.KernelPoolWarn >= g.App.KernelPoolHold)
+            errors.Add("global app.kernelPoolWarnPercent must be below app.kernelPoolHoldPercent");
         if (g.App.Backend != "default") errors.Add("global app.backend: only 'default' is supported (the OS's default sandbox backend)");
         return errors;
     }

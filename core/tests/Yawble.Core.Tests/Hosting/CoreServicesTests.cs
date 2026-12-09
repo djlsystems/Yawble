@@ -33,7 +33,9 @@ public class CoreServicesTests
         }
 
         /// <param name="seed">Runs on the data folder and the database before the core starts (what an older app left there).</param>
-        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null, Action<string, string>? seed = null)
+        /// <param name="kernelPool">The kernel memory watchdog's source; none (not applicable) unless given, so no real counter is read.</param>
+        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null, Action<string, string>? seed = null,
+            Yawble.Core.Ops.IKernelPoolSource? kernelPool = null)
         {
             var root = Directory.CreateTempSubdirectory("yawble-core-").FullName;
             var dataDir = Path.Combine(root, appRoot ? "data" : "elsewhere");
@@ -66,6 +68,7 @@ public class CoreServicesTests
                 EnsureGitOnPath = () => { },
                 CredentialsWithoutLauncher = CredentialService.FileFallback,
                 PeriodicDoctor = false,
+                KernelPool = kernelPool ?? Yawble.Core.Ops.NotApplicableKernelPoolSource.Instance,
             }, lines);
             try
             {
@@ -248,6 +251,39 @@ public class CoreServicesTests
         composed.Core.Wiring().Verify();
     }
 
+    private sealed class HeldPool : Yawble.Core.Ops.IKernelPoolSource
+    {
+        public Yawble.Core.Ops.KernelPoolSample? Read() => new(45L << 30, null, 100L << 30, TimeSpan.FromDays(2));
+    }
+
+    [Fact]
+    public async Task TheKernelMemoryWatchdog_IsWiredToTheDispatcher_TheConcierge_TheDoctor_AndNeedsYou()
+    {
+        await using var composed = await Composed.StartAsync(kernelPool: new HeldPool());
+        var core = composed.Core;
+        core.KernelMemory.Sample();
+
+        var status = (System.Text.Json.Nodes.JsonObject)(await core.Dispatcher.DispatchAsync("ops.kernelMemory", null, Ct))!;
+        Assert.Equal("hold", status["state"]!.GetValue<string>());
+        Assert.Equal(45, status["percentOfRam"]!.GetValue<int>());
+        var viaConcierge = (System.Text.Json.Nodes.JsonObject)(await core.ConciergeRoute("ops.kernelMemory", null, Ct))!;
+        Assert.Equal("hold", viaConcierge["state"]!.GetValue<string>());
+        Assert.Contains(await core.Doctor.RunAsync(Ct), c => c.Id == "kernelMemory" && c.Detail.StartsWith("hold, new runs wait", StringComparison.Ordinal));
+
+        string[] Kinds(System.Text.Json.Nodes.JsonNode? overview) =>
+            [.. overview!["alerts"]!.AsArray().Select(a => a!["kind"]!.GetValue<string>())];
+        var before = await core.Window.DispatchAsync("app.overview", null, Ct);
+        Assert.Contains("kernelMemoryHold", Kinds(before));
+        Assert.True(before!["needsYou"]!.GetValue<int>() >= 1);
+
+        var after = (System.Text.Json.Nodes.JsonObject)(await core.Dispatcher.DispatchAsync("ops.kernelMemoryOverride", null, Ct))!;
+        Assert.True(after["override"]!.GetValue<bool>());
+        Assert.False(core.KernelMemory.Holds);
+        var overview = await core.Window.DispatchAsync("app.overview", null, Ct);
+        Assert.DoesNotContain("kernelMemoryHold", Kinds(overview));
+        Assert.Equal(before!["needsYou"]!.GetValue<int>() - 1, overview!["needsYou"]!.GetValue<int>());
+    }
+
     [Fact]
     public async Task DisposingGivesTheServicesBack_TheLastMadeFirst()
     {
@@ -257,7 +293,8 @@ public class CoreServicesTests
             [
                 "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "IntegrationService", "CloudLink",
                 // The run process keeper goes after the launcher and the bus: at quit it ends what their runs left.
-                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "RunProcessKeeper", "ChangeEvents",
+                // The kernel memory watchdog's timer stops before the run process keeper.
+                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "KernelMemoryWatchdog", "RunProcessKeeper", "ChangeEvents",
             ],
             composed.Core.DisposalOrder);
 

@@ -9,6 +9,7 @@ namespace Yawble.Core.Bus;
 /// <param name="LeaseWaits">Each active run's waits in the lease's queue, by run id (a run that never waited has no entry).</param>
 /// <param name="HeavyAtOnce">app.heavyWorkAtOnce as the lease last read it.</param>
 /// <param name="MemoryWait">The queue waits for memory, not a slot (the scheduler's last admission); null otherwise.</param>
+/// <param name="KernelMemoryHold">The kernel memory watchdog held the queue at the scheduler's last admission; null otherwise.</param>
 internal sealed record EngineView(
     IReadOnlyList<RunContext> Runs,
     IReadOnlySet<long> Sessions,
@@ -17,7 +18,8 @@ internal sealed record EngineView(
     IReadOnlyList<LeaseHold> LeaseQueue,
     IReadOnlyDictionary<long, LeaseWait[]> LeaseWaits,
     int HeavyAtOnce,
-    Scheduling.MemoryWait? MemoryWait = null)
+    Scheduling.MemoryWait? MemoryWait = null,
+    Ops.KernelMemoryHold? KernelMemoryHold = null)
 {
     public static readonly EngineView Empty = new([], new HashSet<long>(), new HashSet<long>(), [], [], new Dictionary<long, LeaseWait[]>(), 1);
 

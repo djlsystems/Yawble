@@ -64,8 +64,10 @@ public sealed class DoctorOptions
 public sealed class DoctorService(
     IDoctorSystem system, IBackupLister? backups, ICliDetector? agents, IConnectionSource? connections,
     ICredentialIndex? credentials, IDoctorTeams? teams, TimeProvider? clock = null, DoctorOptions? options = null,
-    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null)
+    IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null,
+    KernelMemoryWatchdog? kernelMemory = null)
 {
+    public const string KernelMemoryCheck = "kernelMemory";
     public const string ConnectionPrefix = "connection/";
     public const string RemoveOrphansFix = "remove-orphan-credentials";
     public const string LeftoverRunProcessesCheck = "leftover-run-processes";
@@ -100,6 +102,7 @@ public sealed class DoctorService(
             Guard("logs", "Logs", Logs),
         };
         if (runLeftovers is not null) list.Add(Guard(LeftoverRunProcessesCheck, "Leftover run processes", LeftoverRunProcesses));
+        if (kernelMemory is { } watchdog) list.Add(Guard(KernelMemoryCheck, "Kernel memory", () => KernelMemory(watchdog.Current)));
         var fails = list.Count(c => c.Status == DoctorStatus.Fail);
         var result = new DoctorResult(list, _clock.GetUtcNow());
         Volatile.Write(ref _last, result);
@@ -146,6 +149,28 @@ public sealed class DoctorService(
         {
             return new DoctorCheck(id, title, DoctorStatus.Fail, $"the check itself failed: {e.GetType().Name}");
         }
+    }
+
+    // ------------------------------------------------------------------ kernel memory
+
+    /// <summary>
+    /// The kernel memory watchdog's state as one check. Warn and hold are WARN (a hold has its own Needs You item with Run
+    /// anyway, so it is not counted again as a failing check); ok and not applicable are ok.
+    /// </summary>
+    public static DoctorCheck KernelMemory(KernelMemoryStatus s)
+    {
+        const string id = KernelMemoryCheck, title = "Kernel memory";
+        var up = $"up {KernelMemoryWatchdog.Uptime(s.UptimeSeconds)}";
+        return s.State switch
+        {
+            KernelMemoryState.NotApplicable => new DoctorCheck(id, title, DoctorStatus.Ok, "not applicable on this computer"),
+            KernelMemoryState.Ok => new DoctorCheck(id, title, DoctorStatus.Ok, $"{KernelMemoryWatchdog.Describe(s)}; {up}"),
+            KernelMemoryState.Warn => new DoctorCheck(id, title, DoctorStatus.Warn,
+                $"{KernelMemoryWatchdog.Describe(s)}; {up}; a reboot clears it"),
+            _ => new DoctorCheck(id, title, DoctorStatus.Warn, s.OverrideActive
+                ? $"hold, Run anyway is on until it falls below {s.HoldPercent}%: {KernelMemoryWatchdog.Describe(s)}; {up}; a reboot clears it"
+                : $"hold, new runs wait: {KernelMemoryWatchdog.Describe(s)}; {up}; a reboot clears it, or Run anyway in Needs You"),
+        };
     }
 
     // ------------------------------------------------------------------ database
