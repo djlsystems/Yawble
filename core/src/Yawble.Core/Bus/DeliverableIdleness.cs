@@ -59,9 +59,7 @@ internal static class DeliverableIdleness
 
     /// <summary>The newest question in the thread that waits on the person's answer (as BusStore.OpenDecisions reads it).</summary>
     internal static Message? OpenQuestion(IReadOnlyList<Message> thread) =>
-        thread.LastOrDefault(q => q.Type == MessageTypes.NeedsDecision
-            && !thread.Any(a => a.Source == MessageTypes.PersonSource
-                && (a.CausationSeq == q.Seq || (a.Seq > q.Seq && a.Type == MessageTypes.InstructionPrefix + q.Source))));
+        thread.LastOrDefault(q => q.Type == MessageTypes.NeedsDecision && !DecisionAnswers.IsAnswered(q, thread));
 
     /// <summary>An automatic resume after a usage limit is still to come in this deliverable (BusEngine.Resume).</summary>
     internal static bool ResumeDue(IReadOnlyList<Message> thread)
