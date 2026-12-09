@@ -442,7 +442,7 @@ public class HeavyLeaseTests
     // ------------------------------------------------------------------ an agent run's lease wait
 
     [Fact]
-    public async Task CancelledWait_LeavesTheQueue_AndResumesTheIdleClock()
+    public async Task CancelledWait_KeepsThePlaceAndIdleClockHeld_UntilTheRunEnds()
     {
         await using var kit = await Kit.StartAsync();
         var ada = await kit.RunAsync("Ada");
@@ -453,8 +453,12 @@ public class HeavyLeaseTests
         await Wait.UntilAsync(() => kit.Clock.Armed, "wait to block");
         cut.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.Equal(["Ben"], await Queue(kit.Engine));
+        Assert.StartsWith("queued, position 1;", await Lease(ben, "status"));
+        Assert.True(kit.Idle["Ben"].Held);
+
+        await kit.EndAsync("Ben", ben);
         Assert.Empty(await Queue(kit.Engine));
-        Assert.False(kit.Idle["Ben"].Held);
     }
 
     [Fact]
