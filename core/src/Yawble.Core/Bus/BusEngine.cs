@@ -154,7 +154,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _runner = runner;
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
-        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
+        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded);
         _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit);
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
@@ -685,6 +685,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     private void EnsureActive(RunContext run)
     {
         if (!_active.ContainsKey(run.RunId)) throw new BusRefusal("run_ended", "this run has ended; its tools no longer act");
+        EnsureDeliverableNotEnded(run);
     }
 
     private void CheckDepth(long cause)
@@ -950,7 +951,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             _store.Dequeue(entry.Id);
             if (member is null) return ((long, List<BusStore.PendingRow>)?)null;
-            var unstarted = _store.Pending(member.Qualified, started: false).Where(Ripe).ToList();
+            var unstarted = DropEndedWork(_store.Pending(member.Qualified, started: false)).Where(Ripe).ToList();
             if (unstarted.Count == 0) return null;
             var first = unstarted.FirstOrDefault(p => !IsRetro(p)) ?? unstarted[0]; // a retro item after any other work
             var batch = unstarted.Where(p => p.Correlation == first.Correlation).Take(Math.Max(1, _options.BatchLimit)).ToList();
@@ -1003,12 +1004,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         catch (OperationCanceledException) when (StopWasRequested(run.RunId))
         {
-            result = new RunResult(false, StoppedReason, FailureClasses.Stopped);
+            result = new RunResult(false, StopReasonOf(run.RunId), FailureClasses.Stopped);
         }
         catch (Exception ex)
         {
             result = RunResult.Fail("the runner failed: " + ex.Message);
         }
+        result = EndedDeliverableResult(run, result);
         await _gate.WaitAsync();
         var taken = System.Diagnostics.Stopwatch.GetTimestamp();
         try
