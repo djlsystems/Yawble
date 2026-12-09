@@ -32,6 +32,7 @@ public sealed partial class YawbleAgentInstaller
     public static readonly TimeSpan LatestCacheFor = TimeSpan.FromMinutes(10);
 
     private readonly HttpClient _http;
+    private readonly Uri _site;
     private readonly Uri _manifestUrl;
     private readonly YawbleAgentPlatform _platform;
     private readonly IYawbleAgentFiles _files;
@@ -50,7 +51,8 @@ public sealed partial class YawbleAgentInstaller
             ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan }
             : new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Yawble-AgentInstaller/1");
-        _manifestUrl = new Uri(baseUrl ?? new Uri(DefaultBaseUrl), ManifestPath);
+        _site = baseUrl ?? new Uri(DefaultBaseUrl);
+        _manifestUrl = new Uri(_site, ManifestPath);
         _platform = platform ?? YawbleAgentPlatform.Current();
         _files = files ?? new YawbleAgentFiles();
         _clock = clock ?? TimeProvider.System;
@@ -78,7 +80,7 @@ public sealed partial class YawbleAgentInstaller
                 if (buffer.Length + n > YawbleAgentManifest.MaxBytes) throw new FormatException("too large");
                 buffer.Write(chunk, 0, n);
             }
-            var manifest = YawbleAgentManifest.Parse(System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length));
+            var manifest = YawbleAgentManifest.Parse(System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length), _site);
             _latest = (manifest.Version, _clock.GetUtcNow());
             return manifest;
         }

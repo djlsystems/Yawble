@@ -13,19 +13,16 @@ The RPCs are in `core/src/Yawble.Core/Agents/AgentInfoRpc.cs`.
 `GET https://cloud.yawble.ai/api/agent/releases/latest` (the site is injectable; tests use a fake handler and never
 reach the network).
 
-**Assumed shape.** Yawble-agent Engineering is still building this endpoint, so the shape below is an assumption. All
-reading of it is in `YawbleAgentManifest.Parse`; when the real shape is published, that one parser changes.
+**Shape.** This is the list yawble-agent's release publishes. All reading of it is in `YawbleAgentManifest.Parse`.
 
 ```json
 {
-  "version": "2026.12.09.1",
+  "version": "2026.12.09.4",
+  "date": "2026-12-09",
   "assets": [
-    { "os": "windows", "arch": "x64",   "url": "https://...", "sha256": "<64 hex>", "size": 12345678 },
-    { "os": "windows", "arch": "arm64", "url": "https://...", "sha256": "<64 hex>", "size": 12345678 },
-    { "os": "macos",   "arch": "arm64", "url": "https://...", "sha256": "<64 hex>", "size": 12345678 },
-    { "os": "macos",   "arch": "x64",   "url": "https://...", "sha256": "<64 hex>", "size": 12345678 },
-    { "os": "linux",   "arch": "x64",   "url": "https://...", "sha256": "<64 hex>", "size": 12345678 },
-    { "os": "linux",   "arch": "arm64", "url": "https://...", "sha256": "<64 hex>", "size": 12345678 }
+    { "os": "windows", "arch": "amd64", "file": "yawble-agent-2026.12.09.4-windows-amd64.exe", "sha256": "<64 hex>", "size": 20572480 },
+    { "os": "linux",   "arch": "amd64", "file": "yawble-agent-2026.12.09.4-linux-amd64",       "sha256": "<64 hex>", "size": 19964064 },
+    { "os": "darwin",  "arch": "arm64", "file": "yawble-agent-2026.12.09.4-darwin-arm64",      "sha256": "<64 hex>", "size": 19009456 }
   ]
 }
 ```
@@ -35,6 +32,11 @@ reading of it is in `YawbleAgentManifest.Parse`; when the real shape is publishe
 - `assets` is required (an array). An entry needs `os` and `arch` (read trimmed, any letter case); an entry without
   them, or not an object, is skipped. Unknown fields are ignored. The first entry for this computer's OS and
   architecture is used.
+- `os` and `arch` use Go's names and are read as the app's: `darwin` is macOS, `amd64` (or `x86_64`) is x64,
+  `aarch64` is arm64. `windows`, `linux` and `arm64` are read as they are.
+- The download is the entry's `url` when it has one, otherwise its `file` under the site's `/agent/download/`, for
+  example `https://cloud.yawble.ai/agent/download/yawble-agent-2026.12.09.4-windows-amd64.exe`. A `file` that is not a
+  plain file name (a path, `..`, a query, a space) gives no download, and the installer refuses that entry.
 - The list is read with a 30 s limit and at most 1 MB.
 
 ## What an install or update does
