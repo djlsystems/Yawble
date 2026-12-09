@@ -55,6 +55,8 @@ internal sealed class TerminalRoutes(
             ["queueLength"] = card.QueueLength,
             // Queued only: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
             ["memoryWait"] = S(card.MemoryWait),
+            // Queued only: {pagedPoolMb, percentOfRam, holdPercent, text} while the kernel memory watchdog holds every start.
+            ["kernelMemoryHold"] = S(card.KernelMemoryHold),
             ["runId"] = card.RunId,
             ["interactive"] = card.Interactive,
             ["lastRunState"] = card.LastRunState,

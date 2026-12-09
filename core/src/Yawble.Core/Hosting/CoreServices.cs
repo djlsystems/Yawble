@@ -283,7 +283,8 @@ public sealed class CoreServices : IAsyncDisposable
             // A script's member's runs go to the script runner, agents' to the launcher.
             wrapRunner: r => new Yawble.Core.Launch.ScriptDispatchRunner(r, () => _scriptRunnerForBus.OrNull),
             envVault: TeamEnv,
-            memoryGate: RunMemory));
+            memoryGate: RunMemory,
+            kernelHold: Yawble.Core.Scheduling.KernelHoldGate.Of(KernelMemory)));
         // The runs' memory measured again (after the gate has counted it): a run waiting for memory may start.
         RunProcesses.Measured += Bus.MemoryMeasured;
 #if YAWBLE_TEST_RUNNERS
@@ -313,6 +314,8 @@ public sealed class CoreServices : IAsyncDisposable
             Decisions = new BusScriptDecisions(Bus),
             // Script runs wait for the memory budget as the bus's runs do.
             MemoryGate = RunMemory.TryStart,
+            // And the kernel memory watchdog's hold, as the bus's runs do.
+            KernelHold = Yawble.Core.Scheduling.KernelHoldGate.Of(KernelMemory),
             // A script's member has a clone of its team's repositories, like an agent member.
             Repos = Bus.Repos is { } scriptRepos ? new TeamScriptRepos(scriptRepos) : null,
             Calls = new ScriptCalls(new BusScriptTells(Bus), ScriptStore,
@@ -334,6 +337,8 @@ public sealed class CoreServices : IAsyncDisposable
         BindScriptRunnerToBus();
         // The runs' memory measured again: a script run waiting for memory starts once it has freed.
         RunProcesses.Measured += ScriptRunner.LimitChanged;
+        // The kernel memory watchdog leaves hold, or Run anyway turns on: held agent and script runs start at once.
+        Yawble.Core.Scheduling.KernelHoldGate.ReadmitOnChange(KernelMemory, Bus.KernelHoldChanged, ScriptRunner.LimitChanged);
         // A team's agents list and run the saved scripts enabled on it, and its Manager proposes one, through the bus tools.
         ScriptProposals = new ScriptProposals(_database);
         ScriptTools = new ScriptTools(ScriptStore, ScriptFolders, ScriptRunner, ScriptProposals);
