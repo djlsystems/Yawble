@@ -160,10 +160,7 @@ public class OrgAgentPolicyWiringTests
         rig.Site.Push(new JsonObject { ["type"] = "action.result.ack", ["bundleId"] = id });
     }
 
-    private static JsonObject Step(int n, string method, JsonObject p) => new()
-    {
-        ["n"] = n, ["method"] = method, ["params"] = p, ["summary"] = "Step " + n, ["undo"] = null,
-    };
+    private static JsonObject Step(int n, string method, JsonObject p) => FakeOrgKeys.Step(n, method, p);
 
     private sealed class Rig : IAsyncDisposable
     {
