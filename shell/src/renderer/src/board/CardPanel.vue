@@ -110,7 +110,10 @@ defineExpose({ load });
     <LoadingNote v-if="!card && !error" text="Loading the card…" />
     <template v-if="card">
       <div class="chips">
-        <span class="chip" data-test="card-status-chip" :data-stopped="look?.stopped || undefined" :style="{ color: look?.color, borderColor: look?.color }">{{ look?.label }}</span>
+        <span class="chip" data-test="card-status-chip" :data-stopped="look?.stopped || undefined" :style="{ color: look?.color, borderColor: look?.color }"
+          :title="look?.hint || undefined">{{ look?.label }}</span>
+        <!-- The hover, read by a screen reader too. -->
+        <span v-if="look?.hint" class="sr-only" data-test="card-status-hint">{{ look.hint }}</span>
         <span class="chip">{{ lanes.find((l) => l.id === card!.lane)?.label }}</span>
         <span v-if="card.item" class="chip item" :title="card.itemTitle">{{ card.item }}<template v-if="card.itemTitle">: {{ card.itemTitle }}</template></span>
         <span v-if="card.awaitingManager" class="chip waiting">awaiting Manager</span>
@@ -164,6 +167,7 @@ header { display: flex; gap: 8px; align-items: flex-start; }
 .icon { border: 0; background: transparent; font-size: 14px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 11.5px; border: 1px solid var(--line); border-radius: 12px; padding: 1px 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .chip.item { font-family: ui-monospace, Consolas, monospace; color: var(--accent); }
 .chip.waiting { color: var(--bad-ink); border-color: var(--bad-line-soft); background: var(--bad-bg-soft); }
 .body { font-size: 13px; border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); max-height: 240px; overflow: auto; }

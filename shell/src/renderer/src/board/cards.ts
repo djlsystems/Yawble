@@ -1,4 +1,4 @@
-import type { BoardCard, CardStatus } from '../../../shared/coreTypes';
+import type { BoardCard, CardStatus, CardWaiting } from '../../../shared/coreTypes';
 import { memberStateOf, type MemberState } from '../faces/faces';
 
 /** How each status reads and its colour token (the lane comes from the core). */
@@ -34,9 +34,29 @@ export function cardStopped(card: Pick<BoardCard, 'status' | 'memberState'>): bo
 /** The neutral look of a stopped run: the member state's own colour, never the failure red. */
 export const StoppedLook = { label: 'Stopped', color: 'var(--state-stopped)' } as const;
 
-/** How a card's status reads and its colour: a stopped run reads "Stopped" in the neutral colour. */
-export function cardStatusLook(card: Pick<BoardCard, 'status' | 'memberState'>): { label: string; color: string; stopped: boolean } {
+/**
+ * What the card waits for, from the core's `waiting` (a handed-back or finished card outside Done): its label and
+ * hover. Anything else (absent, null, malformed, a Done card, another status) is none, so an older core reads as before.
+ */
+export function cardWaiting(card: Pick<BoardCard, 'status'> & Partial<Pick<BoardCard, 'lane' | 'waiting'>>): CardWaiting | null {
+  if (card.lane === 'done' || (card.status !== 'handback' && card.status !== 'completed')) return null;
+  const w: unknown = card.waiting;
+  if (!w || typeof w !== 'object') return null;
+  const { kind, label, hint } = w as Record<string, unknown>;
+  if ((kind !== 'review' && kind !== 'review-paused') || typeof label !== 'string' || !label.trim()) return null;
+  return { kind, label, hint: typeof hint === 'string' ? hint : '' };
+}
+
+export interface CardStatusLook { label: string; color: string; stopped: boolean; hint?: string }
+
+/**
+ * How a card's status reads and its colour: a stopped run reads "Stopped" in the neutral colour; a card waiting for
+ * the Manager reads the core's label with its hint (the hover), in its status colour.
+ */
+export function cardStatusLook(card: Pick<BoardCard, 'status' | 'memberState'> & Partial<Pick<BoardCard, 'lane' | 'waiting'>>): CardStatusLook {
   if (cardStopped(card)) return { ...StoppedLook, stopped: true };
+  const w = cardWaiting(card);
+  if (w) return { label: w.label, color: StatusColor[card.status], stopped: false, hint: w.hint };
   return { label: StatusLabel[card.status], color: StatusColor[card.status], stopped: false };
 }
 
