@@ -51,7 +51,7 @@ public sealed class ConciergeTools(
     /// may ask for the next program (<see cref="CarryOn"/>), which the person allows as they allow any other.
     /// </summary>
     public static readonly IReadOnlyList<string> Acting =
-        ["tell", "answer", "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
+        ["tell", "answer", CloseObsoleteTool, "team_create", "team_pause", "team_resume", "deliverable_nudge", "deliverable_close", "deliverable_extend", "backlog_add", "team_repo_add", "team_repo_remove", "backup_now",
          ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. GoalTools.Acting, .. ScriptChatTools.Acting];
 
     /// <summary>What a turn that carries on after a program's result may do besides reading: ask for or run a program.</summary>
@@ -67,7 +67,7 @@ public sealed class ConciergeTools(
         ["team_create", "team_repo_add", "team_repo_remove", "deliverable_close", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool, .. ScriptChatTools.Acting];
 
     public static readonly IReadOnlyList<string> ToolNames =
-        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
+        ["team_list", "team_current", "team_status", "team_activity", "tell", "answer", CloseObsoleteTool, "team_create", "notes_read", "notes_write", LessonsWriteTool, TeamLessonsTool,
          "watch", "watch_list", "unwatch", "team_deliverables", "deliverable_nudge", "deliverable_close", "deliverable_extend", "team_pause", "team_resume",
          "documents_list", "documents_read", "backlog_add", "team_repos", "team_repo_add", "team_repo_remove",
          .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
@@ -101,6 +101,9 @@ public sealed class ConciergeTools(
         "person and everything still open or waiting.";
 
     public const string LessonsWriteTool = "concierge_retros_write", TeamLessonsTool = "team_lessons";
+
+    /// <summary>Closes an old (or open) question as obsolete without answering it: wakes nobody, reopens nothing.</summary>
+    public const string CloseObsoleteTool = "question_close_obsolete";
 
     /// <summary>The version of the Concierge's lessons this turn's prompt carried (a write is refused when they changed since); null: none read.</summary>
     public int? LessonsSeen { get; set; }
@@ -196,7 +199,9 @@ public sealed class ConciergeTools(
                 "team_status" => await TeamStatusAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
                 "team_activity" => await ActivityAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "limit") ?? 25, ct),
                 "tell" => await TellAsync(await TeamAsync(a.Text("team", trim: false), ct), a.Text("instruction", trim: false), a.Flag("follow_up", fromText: true), ct, a.OptText("images", trim: false)),
-                "answer" => await AnswerAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "question") ?? throw new ArgumentException("'question' is required"), a.Text("answer", trim: false), ct, a.OptText("images", trim: false)),
+                "answer" => await AnswerAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "question") ?? throw new ArgumentException("'question' is required"), a.Text("answer", trim: false), ct, a.OptText("images", trim: false),
+                    a.Flag("reopen", fromText: true)),
+                CloseObsoleteTool => await CloseObsoleteAsync(await TeamAsync(a.Text("team", trim: false), ct), Long(a, "question") ?? throw new ArgumentException("'question' is required"), ct),
                 "team_create" => await CreateAsync(a, ct),
                 "notes_read" => ReadNotes(),
                 "notes_write" => WriteNotes(a.Text("text", trim: false), a.Flag("compact", fromText: true)),
@@ -444,6 +449,13 @@ public sealed class ConciergeTools(
             sb.AppendLine("Open decisions (answer with the answer tool):");
             foreach (var d in decisions) sb.AppendLine($"- question {d.Seq} from {From(d)}: {Field(d, "question")}");
         }
+        var old = await bus.OldDecisionsAsync(team.Name, ct);
+        if (old.Count > 0)
+        {
+            // Not open decisions: their deliverables have ended. Answering one reopens it (answer with reopen, after the person's yes).
+            sb.AppendLine($"Old questions (not answered when their deliverable ended; not open decisions; answer with reopen only after the person says yes, or {CloseObsoleteTool}):");
+            foreach (var o in old) sb.AppendLine($"- question {o.Question.Seq} from {From(o.Question)} ({o.Age(now)}): {Field(o.Question, "question")}");
+        }
         if (bus.FolderAsks is { } folders)
         {
             // What the team's Settings > Folders lists, and the folder requests still waiting for the person.
@@ -554,12 +566,32 @@ public sealed class ConciergeTools(
 
     private static string FirstLine(string s) => s.Trim().Split('\n', 2)[0].Trim();
 
-    private async Task<string> AnswerAsync(TeamSummary team, int question, string answer, CancellationToken ct, string? images = null)
+    /// <summary>
+    /// The answer tool: bus.answer. An old question (its deliverable has ended) is refused with reopen_needed and the
+    /// question to put to the person, unless <paramref name="reopen"/> says they already said yes to reopening it.
+    /// </summary>
+    private async Task<string> AnswerAsync(TeamSummary team, int question, string answer, CancellationToken ct, string? images = null, bool reopen = false)
     {
         var request = new JsonObject { ["teamId"] = team.Id, ["seq"] = (long)question, ["text"] = answer };
+        if (reopen) request["reopen"] = true;
         if (ForwardedImages(images) is { } forwarded) request["images"] = forwarded;
-        var r = await ui("bus.answer", request, ct);
-        return $"ok: answered question {question} in {team.Name} (message {r?["seq"]}).";
+        try
+        {
+            var r = await ui("bus.answer", request, ct);
+            return $"ok: answered question {question} in {team.Name} (message {r?["seq"]})" + (reopen ? "; its deliverable is open again and the asker is woken." : ".");
+        }
+        catch (RpcException e) when (e.Code == OldDecision.ReopenNeeded)
+        {
+            throw new RpcException(e.Code, $"{e.Message} Nothing was sent. Ask the person exactly that; only if they say yes, call answer again with reopen true. " +
+                "Otherwise offer to close it as obsolete (question_close_obsolete).");
+        }
+    }
+
+    /// <summary>The question_close_obsolete tool: bus.closeObsolete. Wakes nobody and reopens nothing.</summary>
+    private async Task<string> CloseObsoleteAsync(TeamSummary team, long question, CancellationToken ct)
+    {
+        var r = await ui("bus.closeObsolete", new JsonObject { ["teamId"] = team.Id, ["seq"] = question }, ct);
+        return $"ok: closed question {question} in {team.Name} as obsolete (message {r?["seq"]}); nobody was woken and its deliverable stays as it was.";
     }
 
     private async Task<string> CreateAsync(RpcArgs args, CancellationToken ct)
@@ -723,7 +755,7 @@ public sealed class ConciergeTools(
     [
         Tool("team_list", "Every team on this computer: agents, running, queued, open decisions, repository."),
         Tool("team_current", "The team the person has in focus in this conversation, if any (a hint, not a limit)."),
-        Tool("team_status", "One team: each agent's state and what it says, its queue, the open decisions waiting for the person, the team's folders (Settings > Folders) and its waiting folder requests.",
+        Tool("team_status", "One team: each agent's state and what it says, its queue, the open decisions waiting for the person, its old questions (unanswered in deliverables that have ended, with their age), the team's folders (Settings > Folders) and its waiting folder requests.",
             ("team", "string", "The team's name.", true)),
         Tool("team_activity", "One team's latest messages: who was told what, progress, hand-backs, completions, failures.",
             ("team", "string", "The team's name.", true), ("limit", "integer", "How many messages (default 25, at most 100).", false)),
@@ -732,10 +764,15 @@ public sealed class ConciergeTools(
             ("team", "string", "The team's name.", true), ("instruction", "string", "The complete instruction, as the person would give it.", true),
             ("follow_up", "boolean", "true to be woken to review the outcome when an update arrives (an extra agent turn); default false: the person just sees the update.", false),
             ("images", "string", ImagesParameter, false)),
-        Tool("answer", "Answer an open decision of a team (question number from team_status) for the person, once they have told you the answer.",
+        Tool("answer", "Answer an open decision of a team (question number from team_status) for the person, once they have told you the answer. " +
+                       "An old question (its deliverable has ended) is refused with reopen_needed and a question: ask the person exactly that, and only after their yes call again with reopen true.",
             ("team", "string", "The team's name.", true), ("question", "integer", "The question's number.", true),
             ("answer", "string", "The answer, as the person gave it.", true),
-            ("images", "string", ImagesParameter, false)),
+            ("images", "string", ImagesParameter, false),
+            ("reopen", "boolean", "Only for an old question, and only after the person said yes to reopening its deliverable: the answer reopens it and wakes the asker.", false)),
+        Tool(CloseObsoleteTool, "Close a team's question as obsolete without answering it (an old question from team_status, usually), when the person says so. " +
+                                "Nobody is woken, no run starts and its deliverable stays as it is.",
+            ("team", "string", "The team's name.", true), ("question", "integer", "The question's number.", true)),
         Tool("team_create", "Create a team with a Manager, when the person asks for one. It starts with the person's default Manager and default " +
                             "members (Settings > Teams). Give its repositories in repos (the first is its main one, the others are added, writable), " +
                             "or no_repo when the person says the team does not work on code; with neither it is refused, so ask the person which. " +
