@@ -21,19 +21,23 @@ internal sealed class DeliverableExpirySweep
     private readonly Func<IEnumerable<RunContext>> _liveRuns;
     private readonly Action<string> _log;
     private readonly Func<bool> _gateHeld;
+    private readonly Func<long, string, int>? _stopRuns;
 
     /// <param name="store">The bus store.</param>
     /// <param name="publish">Appends a message to the log and wakes the pump (the engine's Publish).</param>
     /// <param name="liveRuns">The active runs as they are now.</param>
     /// <param name="log">The bus log.</param>
     /// <param name="gateHeld">Whether the bus gate is taken now.</param>
-    public DeliverableExpirySweep(BusStore store, Func<NewMessage, Message> publish, Func<IEnumerable<RunContext>> liveRuns, Action<string> log, Func<bool> gateHeld)
+    /// <param name="stopRuns">Stops the runs working a deliverable (its id) with a reason: the number stopped. Null stops none.</param>
+    public DeliverableExpirySweep(BusStore store, Func<NewMessage, Message> publish, Func<IEnumerable<RunContext>> liveRuns, Action<string> log, Func<bool> gateHeld,
+        Func<long, string, int>? stopRuns = null)
     {
         _store = store;
         _publish = publish;
         _liveRuns = liveRuns;
         _log = log;
         _gateHeld = gateHeld;
+        _stopRuns = stopRuns;
     }
 
     private IEnumerable<RunContext> LiveRuns => _liveRuns();
@@ -117,9 +121,13 @@ internal sealed class DeliverableExpirySweep
 
     private void Expire(string team, long correlation, IReadOnlyList<Message> thread, IdleDeliverable idle, DateTimeOffset now)
     {
+        // Like a close: its queued work is dropped and its runs are stopped, and nothing queued before the end starts
+        // (the engine's admission). An idle deliverable normally has neither; the counts say so.
+        var stopped = 0;
         _store.InTransaction(() =>
         {
             var cancelled = _store.CancelWakes(correlation);
+            var dropped = _store.DropQueuedWorkOf(correlation);
             Publish(new NewMessage(MessageTypes.DeliverableExpired,
                 JsonSerializer.Serialize(new
                 {
@@ -127,10 +135,13 @@ internal sealed class DeliverableExpirySweep
                     // The recorded end is the last real activity, not the expiry: expiry adds no time to the deliverable.
                     endedAt = Iso(idle.LastActivity), expiredAt = Iso(now), expiryDays = idle.Days,
                     question = idle.Question?.Seq, wakesCancelled = cancelled,
+                    queuedDropped = dropped, runsStopped = stopped = _stopRuns is null ? 0 : LiveRuns.Count(r => r.Correlation == correlation),
                 }),
                 MessageTypes.HostSource, thread[^1].Seq));
         });
-        Log($"deliverable {correlation} of {team}: expired (no activity since {Iso(idle.IdleSince)})");
+        // Each run is cancelled once the end is recorded: its tool calls are refused from now on.
+        if (stopped > 0) _stopRuns?.Invoke(correlation, ExpiredReason);
+        Log($"deliverable {correlation} of {team}: expired (no activity since {Iso(idle.IdleSince)}); {stopped} run(s) stopped");
     }
 
     /// <summary>
