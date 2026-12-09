@@ -6,7 +6,7 @@ import {
 import type { YawbleApi } from '../../../shared/ipc';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
-import { capitalized, memoryWaitOf, memoryWaitText, waitSays } from '../waiting';
+import { capitalized, holdText, waitSays } from '../waiting';
 
 // The Deliverables page's pure parts - the status looks, the text filter and its highlight, the chips, the default
 // order and the column sorts, the time bar, the summary line, the filters in the hash and in localStorage, and the
@@ -47,15 +47,15 @@ function waitsForRunSays(members: DeliverableRow['members'] | undefined): string
 function workersWait(members: DeliverableRow['members'] | undefined): string | null {
   const ws = members ?? [];
   if (!ws.length || ws.some((m) => m.state === 'queued' || m.state === 'running' || m.state === 'lease')) return null;
-  return `Waiting: ${ws.map((m) => `${displayName(m.name)} ${waitSays(m.state, m.waitsFor, m.memoryWait)}`).join('; ')}`;
+  return `Waiting: ${ws.map((m) => `${displayName(m.name)} ${waitSays(m.state, m.waitsFor, m.memoryWait, m.kernelMemoryHold)}`).join('; ')}`;
 }
-/** A row waiting for a slot: "Waiting for memory (…)" when the core says the row's (or a queued worker's) run waits for memory. */
-function slotSays(w: Partial<Pick<DeliverableRow, 'members' | 'memoryWait'>>): string {
-  const mem = memoryWaitOf(w.memoryWait) ?? (w.members ?? []).map((m) => (m.state === 'queued' ? memoryWaitOf(m.memoryWait) : null)).find((x) => x) ?? null;
-  return mem ? capitalized(memoryWaitText(mem)) : WaitingFor.slot;
+/** A row waiting for a slot: "Waiting for memory (…)" or "Held: the kernel paged pool …" when the core says the row's (or a queued worker's) run is held so. */
+function slotSays(w: Partial<Pick<DeliverableRow, 'members' | 'memoryWait' | 'kernelMemoryHold'>>): string {
+  const held = holdText(w) ?? (w.members ?? []).map((m) => (m.state === 'queued' ? holdText(m) : null)).find((x) => x) ?? null;
+  return held ? capitalized(held) : WaitingFor.slot;
 }
 /** The Status cell's tooltip: what it waits for, or the expiry countdown of an idle one. */
-export function statusTip(w: Pick<DeliverableRow, 'status' | 'state' | 'waitingFor' | 'expiresAt' | 'working'> & Partial<Pick<DeliverableRow, 'members' | 'memoryWait'>>, now = Date.now()): string {
+export function statusTip(w: Pick<DeliverableRow, 'status' | 'state' | 'waitingFor' | 'expiresAt' | 'working'> & Partial<Pick<DeliverableRow, 'members' | 'memoryWait' | 'kernelMemoryHold'>>, now = Date.now()): string {
   const look = statusLook(w);
   if (w.status === 'waiting') return (w.waitingFor !== 'lease' && w.waitingFor !== 'wake' ? workersWait(w.members) : null)
     ?? (w.waitingFor === 'waits-for-run' ? waitsForRunSays(w.members)

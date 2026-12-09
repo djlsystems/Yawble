@@ -151,6 +151,13 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     /// </summary>
     public Func<Scheduling.MemoryWait?>? MemoryGate { get; set; }
 
+    /// <summary>
+    /// The kernel memory hold (Scheduling.KernelHoldGate): while it answers a hold no run starts, whatever the slots and the
+    /// memory budget; it is asked before <see cref="MemoryGate"/>, so a held start counts nothing there. Asked when
+    /// <see cref="MemoryGate"/> is. Null: never held.
+    /// </summary>
+    public Func<Ops.KernelMemoryHold?>? KernelHold { get; set; }
+
     /// <summary>How long a paused Debug run may sit with nothing done before it is stopped (30 minutes; tests shorten it).</summary>
     public TimeSpan DebugIdleLimit { get; init; } = ScriptDebugSession.IdleLimit;
 
@@ -525,13 +532,15 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     {
         TaskCompletionSource? turn = null;
         Scheduling.MemoryWait? memory = null;
+        Ops.KernelMemoryHold? hold;
         lock (_lock)
         {
-            if (_slotsInUse < Math.Max(1, _limit()) && (memory = MemoryGate?.Invoke()) is null) { _slotsInUse++; return true; }
+            hold = KernelHold?.Invoke();
+            if (hold is null && _slotsInUse < Math.Max(1, _limit()) && (memory = MemoryGate?.Invoke()) is null) { _slotsInUse++; return true; }
             turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _waitingForSlot.AddLast(turn);
         }
-        OnText(live, memory is null ? "waiting for a script slot\n" : memory.Text + "\n");
+        OnText(live, (hold?.Text ?? memory?.Text ?? "waiting for a script slot") + "\n");
         try { await turn.Task.WaitAsync(live.Token); }
         catch (OperationCanceledException)
         {
@@ -552,7 +561,8 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         {
             // Over a lowered limit the slot is not passed on: the runs going finish, and the queue moves once fewer go than the limit.
             // Over the memory budget it is not passed on either: the next run starts once memory frees (LimitChanged).
-            if (_slotsInUse <= Math.Max(1, _limit()) && _waitingForSlot.First is { } next && MemoryGate?.Invoke() is null)
+            // Under the kernel memory hold it is not passed on: the next run starts when the hold ends (LimitChanged).
+            if (_slotsInUse <= Math.Max(1, _limit()) && _waitingForSlot.First is { } next && MayStart())
             {
                 _waitingForSlot.RemoveFirst();
                 next.Value.TrySetResult(); // the slot passes to the next run
@@ -570,7 +580,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         lock (_lock)
         {
             var limit = Math.Max(1, _limit());
-            while (_slotsInUse < limit && _waitingForSlot.First is { } next && MemoryGate?.Invoke() is null)
+            while (_slotsInUse < limit && _waitingForSlot.First is { } next && MayStart())
             {
                 _waitingForSlot.RemoveFirst();
                 _slotsInUse++;
@@ -578,6 +588,9 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
             }
         }
     }
+
+    /// <summary>Under the lock. Neither the kernel memory hold nor the memory budget holds a start (a true answer counts it at the memory gate).</summary>
+    private bool MayStart() => KernelHold?.Invoke() is null && MemoryGate?.Invoke() is null;
 
     // ------------------------------------------------------------------ output and the timeout
 

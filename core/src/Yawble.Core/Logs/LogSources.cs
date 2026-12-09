@@ -429,7 +429,9 @@ public static class LogSources
     /// <item>every subscriber's cursor, the board's projector and every active Concierge watch have read past its newest
     /// message, and no subscription lacks a cursor (one without reads from the start);</item>
     /// <item>none of its messages waits for delivery, and no wake of it is still to fire;</item>
-    /// <item>it has no question not answered (BusStore.OpenDecisions' rule) and no script's open decision;</item>
+    /// <item>it has no question not answered (DecisionAnswers.UnansweredSql, the rule BusStore.OpenDecisions uses: answered
+    /// only by a reply to it, or a later reply to another question of the same asker in the deliverable; a nudge or any
+    /// other later tell in the person's name answers nothing) and no script's open decision;</item>
     /// <item>no run of it is going, started or ended after the cutoff, or is a member's newest run (the member card shows it);</item>
     /// <item>no ask of it waits for an answer, no card of it is on the board out of Done, no backlog item in the list was
     /// dispatched to it, no script run going waits on it, and no active Concierge watch is about it;</item>
@@ -454,9 +456,7 @@ public static class LogSources
           AND NOT EXISTS (SELECT 1 FROM pending_deliveries p JOIN messages m ON m.seq = p.seq WHERE m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.correlation_id = h.id AND q.type = '{Bus.MessageTypes.NeedsDecision}'
-                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = q.seq AND a.source = '{Bus.MessageTypes.PersonSource}')
-                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = '{Bus.MessageTypes.PersonSource}' AND a.correlation_id = q.correlation_id
-                                AND a.seq > q.seq AND a.type = '{Bus.MessageTypes.InstructionPrefix}' || q.source))
+                AND {Bus.DecisionAnswers.UnansweredSql("q")})
           AND NOT EXISTS (SELECT 1 FROM script_uses u JOIN messages m ON m.seq = u.failure_decision_seq WHERE m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM runs r JOIN messages m ON m.seq = r.causation_seq WHERE m.correlation_id = h.id
                 AND (r.state = 'running' OR r.started_at >= @cutoff OR coalesce(r.ended_at, '') >= @cutoff
