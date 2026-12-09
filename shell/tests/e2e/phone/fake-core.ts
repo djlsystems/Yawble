@@ -357,7 +357,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   },
   'teams.deliverableExpiry': (p, access) => {
     if (p?.days != null) {
-      if (access === 'read') throw Object.assign(new Error('Read-only (Visitor): refused by the fake'), { code: 'remote_refused' });
+      if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (!Number.isInteger(p.days) || p.days < 1 || p.days > 365) throw Object.assign(new Error('days: a whole number from 1 to 365'), { code: 'bad_request' });
       expiry.days.set(Number(p.teamId), p.days);
     }
@@ -367,7 +367,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'teams.localhost': (p, access) => {
     const id = Number(p?.teamId);
     if (p?.on !== undefined) {
-      if (access === 'read') throw Object.assign(new Error('Read-only (Visitor): refused by the fake'), { code: 'remote_refused' });
+      if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (typeof p.on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { code: 'bad_request' });
       if (p.on) localhostOn.add(id); else localhostOn.delete(id);
     }
@@ -693,7 +693,7 @@ export function createFakeCore() {
     answer(text: string): string | null {
       const msg = JSON.parse(text) as { id: number; method: string; params: any };
       calls.push(msg.method);
-      if (access === 'read' && isChange(msg.method)) return JSON.stringify({ id: msg.id, error: { code: 'remote_refused', message: 'Read-only (Visitor): refused by the fake' } });
+      if (access === 'read' && isChange(msg.method)) return JSON.stringify({ id: msg.id, error: { code: 'remote_refused', message: 'Read-only (Workgroup Visitor): refused by the fake' } });
       if (!asks && (msg.method === 'network.asks' || msg.method === 'tools.asks')) return JSON.stringify({ id: msg.id, result: [] });
       const a = answers[msg.method];
       if (!a) { unknown.add(msg.method); return JSON.stringify({ id: msg.id, error: { code: 'method_not_found', message: `fake core: ${msg.method} is not faked` } }); }
