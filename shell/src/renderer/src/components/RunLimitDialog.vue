@@ -33,8 +33,10 @@ async function save() {
   saving.value = true;
   try {
     // The core's computed figures (the memory default, this computer's memory) are answers only, never sent back.
-    const { runMemoryDefaultMb: _d, machineMemoryMb: _m, ...app } = doc.value.app;
-    const policy = { ...doc.value, app: { ...app, maxConcurrentAgents: n } };
+    // A plain copy: doc is reactive, and its nested proxies cannot cross the IPC bridge ("An object could not be cloned").
+    const plain = JSON.parse(JSON.stringify(doc.value)) as GlobalPolicyDoc;
+    const { runMemoryDefaultMb: _d, machineMemoryMb: _m, ...app } = plain.app;
+    const policy = { ...plain, app: { ...app, maxConcurrentAgents: n } };
     const back = await props.api.call('policy.saveGlobal', { policy });
     emit('changed', back?.app?.maxConcurrentAgents ?? n);
     emit('close');
