@@ -50,8 +50,14 @@ public sealed record CoreHost
     public Func<string, string, Action<string>?, Credentials.CredentialService> CredentialsWithoutLauncher { get; init; } =
         Credentials.CredentialService.ForThisMachine;
 
-    /// <summary>Whether the health checks run at the start and then every 15 minutes.</summary>
+    /// <summary>
+    /// Whether the health checks run at the start and then every 15 minutes, and the kernel memory watchdog samples at the
+    /// start and then every minute.
+    /// </summary>
     public bool PeriodicDoctor { get; init; } = true;
+
+    /// <summary>Where the kernel memory watchdog reads the paged pool (this OS's source).</summary>
+    public Ops.IKernelPoolSource KernelPool { get; init; } = Ops.KernelPoolSources.ForThisOs();
 
     /// <summary>The app database's file in a data folder.</summary>
     public static string DatabasePath(string dataDir) => Path.Combine(dataDir, "yawble.db");

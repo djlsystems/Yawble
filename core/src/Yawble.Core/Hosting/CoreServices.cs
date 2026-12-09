@@ -104,6 +104,10 @@ public sealed class CoreServices : IAsyncDisposable
 
     /// <summary>The memory budget's start gate over the going runs' measured memory.</summary>
     public Yawble.Core.Scheduling.RunMemoryGate RunMemory { get; private set; } = Yawble.Core.Scheduling.RunMemoryGate.Open;
+
+    /// <summary>The kernel paged pool against the thresholds of the global policy (ok, warn, hold, not applicable).</summary>
+    public Yawble.Core.Ops.KernelMemoryWatchdog KernelMemory { get; private set; } = null!;
+    private Yawble.Core.Ops.KernelMemoryRpc _kernelMemoryRpc = null!;
     public Yawble.Core.Teams.GitService Git { get; private set; } = null!;
     public Yawble.Core.Launch.LaunchWiring Launch { get; private set; } = null!;
     public Yawble.Core.Credentials.CredentialService Credentials { get; private set; } = null!;
@@ -169,7 +173,11 @@ public sealed class CoreServices : IAsyncDisposable
             core.MakeAgentProfiles();
             core.MakeUpkeep();
             core.MakeCompanion();
-            if (host.PeriodicDoctor) core.StartPeriodicDoctor();
+            if (host.PeriodicDoctor)
+            {
+                core.StartPeriodicDoctor();
+                core.KernelMemory.Start();
+            }
             core.MakeDispatcher();
             core.SubscribeDispatcherChanges();
             core.BindDispatcherToWindow();
@@ -219,6 +227,10 @@ public sealed class CoreServices : IAsyncDisposable
         RunMemory = new Yawble.Core.Scheduling.RunMemoryGate(
             Yawble.Core.Scheduling.PolicyRunMemoryBudget.From(_database, line => _log($"bus: {line}")), RunProcesses.MeasuredMemory);
         RunProcesses.Measured += RunMemory.Measured;
+        // The kernel memory watchdog: the paged pool as a share of RAM against app.kernelPoolWarnPercent and
+        // app.kernelPoolHoldPercent (read at each sample); sampling starts with the periodic checks.
+        KernelMemory = Own(Yawble.Core.Ops.KernelMemoryWatchdog.From(_database, _host.KernelPool, _log));
+        _kernelMemoryRpc = new Yawble.Core.Ops.KernelMemoryRpc(KernelMemory);
         // git, found where it is installed even when this process's PATH predates the install (its folder goes first on PATH).
         Git = new Yawble.Core.Teams.GitService(new Yawble.Core.Teams.SystemGitHost());
         _host.EnsureGitOnPath();
@@ -428,10 +440,13 @@ public sealed class CoreServices : IAsyncDisposable
     /// </summary>
     private void MakeConcierge()
     {
-        // The Concierge's tools reach the window's operations; of ops.* only the doctor's list and fixes and a backup now (never a
-        // restore). board.* and backlog.* go to the Board (ConciergeService.Route), everything else to the window's UiRpc.
+        // The Concierge's tools reach the window's operations; of ops.* only the doctor's list and fixes, a backup now (never a
+        // restore) and the kernel memory status (never Run anyway). board.* and backlog.* go to the Board
+        // (ConciergeService.Route), everything else to the window's UiRpc.
+        var kernelMemoryRpc = _kernelMemoryRpc;
         ConciergeRoute = Yawble.Core.Concierge.ConciergeService.Route(
-            (method, p, ct) => method is "ops.doctor" or "ops.doctorFix" or "ops.backupNow"
+            (method, p, ct) => method == "ops.kernelMemory" ? kernelMemoryRpc.DispatchAsync(method, p, ct)
+                : method is "ops.doctor" or "ops.doctorFix" or "ops.backupNow"
                 ? (method == "ops.backupNow"
                     ? (_backupsForConcierge.OrNull ?? throw new RpcException("not_ready", "backups are still starting")).DispatchAsync(method, p, ct)
                     : (_doctorForConcierge.OrNull ?? throw new RpcException("not_ready", "the health check is still starting")).DispatchAsync(method, p, ct))
@@ -691,7 +706,7 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory);
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();
@@ -760,7 +775,7 @@ public sealed class CoreServices : IAsyncDisposable
             doctor: _doctorRpc, backups: _backupRpc, agentProfiles: _agentProfileRpc, agentInfo: _agentInfoRpc, companion: _companionRpc,
             code: new Yawble.Core.Code.CodeBrowserRpc(CodeBrowser), git: new Yawble.Core.Teams.GitRpc(Git), logs: new Yawble.Core.Logs.LogRpc(Logs, _logTail),
             updates: new Yawble.Core.Updates.UpdateRpc(Updates), networkAsks: NetworkAsks, toolAsks: ToolAsks, orgSummary: OrgSummary,
-            folderAsks: FolderAsks, uploads: new Yawble.Core.Uploads.UploadRpc(Uploads));
+            folderAsks: FolderAsks, uploads: new Yawble.Core.Uploads.UploadRpc(Uploads), kernelMemory: _kernelMemoryRpc);
         BindDispatcherToLink();
     }
 
@@ -932,11 +947,20 @@ public sealed class CoreServices : IAsyncDisposable
     {
         var doctorService = Doctor;
         var conciergeApprovals = Approvals;
+        var kernelMemory = KernelMemory;
+        // The kernel memory watchdog's items (warn once per core process; hold with Run anyway) for every viewer.
         Window.ExtraNeedsYou = Yawble.Core.Companion.CompanionHost.NeedsYou(
-            () => doctorService.LastFailCount + (SeesConciergeActions() ? conciergeApprovals.PendingCount : 0), Companion);
-        Window.ExtraAlerts = () => SeesConciergeActions()
-            ? conciergeApprovals.Pending().Select(e => (e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team))
-            : [];
+            () => doctorService.LastFailCount + kernelMemory.NeedsYou().Count + (SeesConciergeActions() ? conciergeApprovals.PendingCount : 0), Companion);
+        Window.ExtraAlerts = () =>
+        {
+            var alerts = new List<(DateTimeOffset At, string Kind, string Title, string? Team)>();
+            foreach (var k in kernelMemory.NeedsYou()) alerts.Add((k.At, k.Kind, k.Title, null));
+            if (SeesConciergeActions())
+                foreach (var e in conciergeApprovals.Pending()) alerts.Add((e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team));
+            return alerts;
+        };
+        // A state change or Run anyway: the screens read the overview again.
+        kernelMemory.StateChanged += _ => Changes.Overview();
     }
 
     /// <summary>Whether the caller sees the Concierge's requests for approval in Needs you: the window and Cloud Link viewers.</summary>
