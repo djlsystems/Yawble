@@ -265,4 +265,105 @@ public sealed class LogPruneTests : IDisposable
         Assert.Equal(1, Count("SELECT count(*) FROM integration_asks WHERE state = 'pending'"));
         Assert.Equal(1, Count("SELECT count(*) FROM integration_asks"));
     }
+
+    // ------------------------------------------------------------------ giving the space back
+
+    /// <summary>Old model requests, past the year Model usage is kept, each with a little text so their pages add up.</summary>
+    private void OldUsage(long rows) =>
+        Exec($"""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows})
+            INSERT INTO usage_events (at, run_key, member, vhost, path, status) SELECT @old, 'r-' || i || '-' || hex(randomblob(32)), 'web/Ada', 'model.yawble.internal', '/v1/messages', 200 FROM n;
+            """, ("@old", Ago(400)));
+
+    private void MakeIncremental()
+    {
+        Exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;"); // one connection: the mode takes effect at its own VACUUM
+        Assert.Equal(2, Count("PRAGMA auto_vacuum;"));
+    }
+
+    private bool CompactAsked() => Count($"SELECT count(*) FROM app_meta WHERE key = '{Yawble.Core.Storage.DbCompaction.RequestedKey}'") > 0;
+
+    [Fact]
+    public void A_large_prune_of_an_incremental_file_gives_its_pages_back_at_once()
+    {
+        MakeIncremental();
+        OldUsage(LogService.ReclaimRows + 500);
+
+        var swept = _logs.Sweep();
+
+        Assert.Equal(LogService.ReclaimRows + 500, swept["usage"]);
+        Assert.Equal(ReclaimOutcome.Now, _logs.LastReclaim);
+        Assert.Equal(0, Count("PRAGMA freelist_count;"));
+        Assert.False(CompactAsked());
+        Assert.Equal("ok", Scalar("PRAGMA integrity_check;"));
+    }
+
+    [Fact]
+    public void A_small_prune_gives_nothing_back_and_asks_for_no_rewrite()
+    {
+        MakeIncremental();
+        OldUsage(2000);
+
+        Assert.Equal(2000, _logs.Sweep()["usage"]);
+
+        Assert.Equal(ReclaimOutcome.None, _logs.LastReclaim);
+        Assert.True(Count("PRAGMA freelist_count;") > 0); // the freed pages stay free inside the file, for new rows
+        Assert.False(CompactAsked());
+    }
+
+    [Fact]
+    public void A_large_prune_of_a_file_that_is_not_incremental_asks_the_next_start_to_rewrite_it_which_makes_it_incremental()
+    {
+        Assert.Equal(0, Count("PRAGMA auto_vacuum;"));
+        OldUsage(LogService.ReclaimRows + 500);
+
+        _logs.Sweep();
+
+        Assert.Equal(ReclaimOutcome.AtNextStart, _logs.LastReclaim);
+        Assert.True(CompactAsked());
+        Assert.True(Count("PRAGMA freelist_count;") > 0); // nothing was rewritten while the app runs
+
+        // The next start: the file is far under the size and free share a rewrite otherwise needs, but it was asked for.
+        Assert.True(Yawble.Core.Storage.DbCompaction.CompactIfDue(_db.Path, () => true));
+
+        Assert.Equal(2, Count("PRAGMA auto_vacuum;"));
+        Assert.Equal(0, Count("PRAGMA freelist_count;"));
+        Assert.False(CompactAsked());
+        Assert.Equal("ok", Scalar("PRAGMA integrity_check;"));
+        // Done: the start after that rewrites nothing.
+        Assert.False(Yawble.Core.Storage.DbCompaction.CompactIfDue(_db.Path, () => true));
+    }
+
+    [Fact]
+    public void A_small_prune_of_a_file_that_is_not_incremental_asks_for_nothing()
+    {
+        OldUsage(2000);
+
+        _logs.Sweep();
+
+        Assert.Equal(ReclaimOutcome.None, _logs.LastReclaim);
+        Assert.False(CompactAsked());
+        Assert.False(Yawble.Core.Storage.DbCompaction.CompactIfDue(_db.Path, () => true)); // small, and not asked
+    }
+
+    [Fact]
+    public void A_rewrite_asked_for_waits_for_a_recent_backup_and_stays_asked()
+    {
+        OldUsage(LogService.ReclaimRows + 500);
+        _logs.Sweep();
+
+        Assert.False(Yawble.Core.Storage.DbCompaction.CompactIfDue(_db.Path, () => false));
+
+        Assert.True(CompactAsked());
+        Assert.Equal(0, Count("PRAGMA auto_vacuum;"));
+    }
+
+    private string? Scalar(string sql)
+    {
+        using var c = new SqliteConnection(_db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar()?.ToString();
+    }
 }

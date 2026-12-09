@@ -52,6 +52,10 @@ public sealed record LogCursor(string At, object Id)
     public override string ToString() => new JsonArray(At, Id is long number ? JsonValue.Create(number) : JsonValue.Create(Convert.ToString(Id, CultureInfo.InvariantCulture))).ToJsonString();
 }
 
+/// <summary>What a sweep did to give the space of its pruned rows back: nothing (a small prune), the free pages given back
+/// now (auto_vacuum incremental), or the file's rewrite asked of the next start.</summary>
+public enum ReclaimOutcome { None, Now, AtNextStart }
+
 /// <summary>What pruning a source before a cutoff would delete.</summary>
 public sealed record LogPrunePreview(string Source, string Title, string Cutoff, long Count, string? Oldest, string? Newest, string Loss, long Files);
 
@@ -691,9 +695,13 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     /// Applies every retention: each prunable log loses what is older than its days. Also forgets transcripts whose
     /// file is gone. Returns how many entries went, by source.
     /// </summary>
-    public IReadOnlyDictionary<string, long> Sweep()
+    public IReadOnlyDictionary<string, long> Sweep() => SweepUntil(CancellationToken.None);
+
+    /// <summary><see cref="Sweep"/>, whose giving back of space stops between two steps when <paramref name="ct"/> ends.</summary>
+    private IReadOnlyDictionary<string, long> SweepUntil(CancellationToken ct)
     {
         var done = new Dictionary<string, long>();
+        long rows = 0;
         foreach (var id in LogSources.All.Where(s => s.Prune is not null).Select(s => s.Id).Concat(FileLogs.All.Select(f => f.Id)))
         {
             var days = RetentionDays(id);
@@ -702,6 +710,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
             {
                 var n = Prune(id, CutoffFor(days));
                 if (n > 0) done[id] = n;
+                if (LogSources.Find(id) is not null) rows += n;
             }
             catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
             {
@@ -710,11 +719,81 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         }
         var orphans = ForgetMissingTranscripts();
         if (orphans > 0) done["transcripts"] = done.GetValueOrDefault("transcripts") + orphans;
+        rows += orphans;
         // One line per sweep, at debug (routine).
         if (done.Count > 0)
             Diag.Debug("logs", "Logs: pruned " + string.Join(", ", done.Select(d => $"{d.Value} {d.Key} entr{(d.Value == 1 ? "y" : "ies")}")) + " past their retention",
                 [.. done.Select(d => (d.Key, (object?)d.Value))]);
+        // Every prune has committed: the space its rows held is given back outside any of their transactions.
+        LastReclaim = Reclaim(rows, ct);
         return done;
+    }
+
+    // ------------------------------------------------------------------ giving the space back
+
+    /// <summary>A sweep that deletes at least this many database rows gives their space back.</summary>
+    public const long ReclaimRows = 10_000;
+
+    /// <summary>A sweep after which at least this share of the file's pages is free also gives it back, when that is at
+    /// least <see cref="ReclaimMinPages"/> pages (a small file's few free pages are not worth it).</summary>
+    public const double ReclaimFreeShare = 0.10;
+
+    /// <summary>The fewest free pages a sweep gives back by share alone (40 MB at the usual 4 KB page).</summary>
+    public const long ReclaimMinPages = 10_240;
+
+    /// <summary>
+    /// How many free pages one step of an incremental vacuum gives back. Each step is its own short write transaction, so a
+    /// bus write waits for one step at most (far inside its 5-second busy wait), never for the whole file.
+    /// </summary>
+    public const int ReclaimStepPages = 2048;
+
+    /// <summary>What the last <see cref="Sweep"/> did to give space back.</summary>
+    public ReclaimOutcome LastReclaim { get; private set; } = ReclaimOutcome.None;
+
+    /// <summary>
+    /// Gives back the space of a large prune (<paramref name="rows"/> deleted, or <see cref="ReclaimFreeShare"/> of the file
+    /// free): with auto_vacuum incremental, the free pages go now, <see cref="ReclaimStepPages"/> at a time, between which the
+    /// bus writes as usual; otherwise a full VACUUM would hold the database's write lock for the whole rewrite (the bus would
+    /// wait past its busy timeout and fail its writes), and on Windows the file another connection maps cannot be cut, so the
+    /// rewrite is asked of the next start (<see cref="Storage.DbCompaction"/>, before anything else connects), which also
+    /// makes the file incremental from then on. Never throws; never runs inside a prune's transaction.
+    /// </summary>
+    private ReclaimOutcome Reclaim(long rows, CancellationToken ct)
+    {
+        try
+        {
+            using var c = Open();
+            var pages = c.ScalarLong("PRAGMA page_count;");
+            var free = c.ScalarLong("PRAGMA freelist_count;");
+            if (free <= 0) return ReclaimOutcome.None;
+            if (rows < ReclaimRows && (free < ReclaimMinPages || free < pages * ReclaimFreeShare)) return ReclaimOutcome.None;
+            if (c.ScalarLong("PRAGMA auto_vacuum;") != 2)
+            {
+                c.Exec("INSERT INTO app_meta (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = @v;",
+                    ("@k", Storage.DbCompaction.RequestedKey), ("@v", _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)));
+                Diag.Info("logs", $"Logs: {rows} rows pruned, {free} of {pages} pages free; the database file is made smaller at the next start",
+                    [("rows", rows), ("free", free), ("pages", pages)]);
+                return ReclaimOutcome.AtNextStart;
+            }
+            var before = free;
+            while (free > 0 && !ct.IsCancellationRequested)
+            {
+                c.Exec($"PRAGMA incremental_vacuum({ReclaimStepPages});");
+                var left = c.ScalarLong("PRAGMA freelist_count;");
+                if (left >= free) break; // no progress: leave the rest for the next sweep
+                free = left;
+            }
+            // The shorter file reaches the disk at a checkpoint: one now that waits for no reader or writer.
+            c.Exec("PRAGMA wal_checkpoint(PASSIVE);");
+            Diag.Info("logs", $"Logs: {rows} rows pruned; {before - free} free pages given back",
+                [("rows", rows), ("reclaimed", before - free), ("pages", pages)]);
+            return ReclaimOutcome.Now;
+        }
+        catch (SqliteException e)
+        {
+            log?.Invoke($"Logs: giving back the space of pruned rows failed: {e.Message}");
+            return ReclaimOutcome.None;
+        }
     }
 
     /// <summary>Removes the rows of finished transcripts whose file no longer exists.</summary>
@@ -748,7 +827,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     {
         while (!ct.IsCancellationRequested)
         {
-            try { Sweep(); }
+            try { SweepUntil(ct); }
             catch (Exception e) when (e is SqliteException or IOException) { log?.Invoke($"Logs: the daily sweep failed: {e.Message}"); }
             Storage.Db.Optimize(connectionString, log);
             try { await Task.Delay(TimeSpan.FromDays(1), _clock, ct).ConfigureAwait(false); }

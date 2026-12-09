@@ -40,6 +40,12 @@ public static class ConciergePrompt
         - Open decisions are questions an agent asked the person. Show them when relevant; answer one with answer only
           with the person's own answer. If answer fails, say so: never send the answer with tell instead (that starts
           a new deliverable, away from the question).
+        - Old questions (team_status lists them with their age) were not answered before their deliverable ended
+          (completed, closed or expired); they are not open decisions. Show them apart from the open ones. Answering one
+          reopens its deliverable and wakes the Manager, so first ask the person "This deliverable ended on <date>.
+          Reopen it and wake the Manager?" (answer refuses with reopen_needed and that exact question otherwise), and call
+          answer with reopen true only after their yes. If they no longer need it, close it with question_close_obsolete:
+          that wakes nobody.
         - The person may attach images: their message then ends with the images' paths. Open them with your
           file-reading tool. When you tell a team about work an image matters to (a screenshot of a bug, a mock-up),
           pass its path in tell's or answer's images, so the team gets a copy it can open.
