@@ -12,6 +12,7 @@ import { hasTime, openTimeline } from '../timeline/time';
 import ItemLink from './ItemLink.vue';
 import TimeBar from './TimeBar.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
+import StallLine from '../components/StallLine.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
 import { highlight, statusLook, statusTip, type Chip, type Filters, type SortKey } from './page';
 
@@ -69,6 +70,7 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
           data-test="deliverables-pick" @click="emit('pick', w, $event)" /></label></td>
         <td class="st" :title="statusTip(w)">
           <span class="st-in"><DeliverableStatusIcon :deliverable="w" /><span class="st-word" data-test="deliverables-status">{{ statusLook(w).label }}</span></span>
+          <StallLine class="st-stall" :stall="w.stall" />
         </td>
         <td class="ttl">
           <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
@@ -140,6 +142,8 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
 .st { white-space: nowrap; }
 .st-in { display: inline-flex; align-items: center; gap: 6px; }
 .st-word { font-size: 12.5px; font-weight: 500; }
+/* A stalled deliverable: its stall line under the status. */
+.st-stall { display: block; margin-top: 2px; }
 tr.needs-you .st-word { color: var(--state-decision); font-weight: 600; }
 tr.closed .st-word, tr.expired .st-word { color: var(--muted); }
 .ttl { min-width: 220px; }

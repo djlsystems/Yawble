@@ -802,6 +802,9 @@ public sealed class CoreServices : IAsyncDisposable
     {
         _scriptRunnerForBus.Bind(ScriptRunner);
         Bus.ScriptMembers = ScriptRunner;
+        // A script run of a team in progress keeps its deliverables from counting as stalled.
+        var scriptStore = ScriptStore;
+        Bus.ScriptRunGoing = teamId => scriptStore.RunningRuns().Any(r => r.TeamId == teamId);
     }
 
     /// <summary>The agents' script tools run scripts through the script runner, which works through the bus.</summary>
@@ -1010,6 +1013,8 @@ public sealed class CoreServices : IAsyncDisposable
             notedRepos.BusyMembers = async (teamId, ct) => Yawble.Core.Teams.TeamRepos.BusyMemberNames(await bus.AgentCardsForScreenAsync(teamId, ct));
         }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
+        Bus.StallRaised = _ => Changes.Overview(); // a deliverable raised as stalled: Needs you and the OS notification
+        Board.LeftOutChanged = Changes.Overview; // a completed deliverable's card left out of Done raised or settled: Needs you
     }
 
     /// <summary>
