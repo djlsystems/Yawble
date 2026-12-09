@@ -17,7 +17,9 @@ import { holdText, kernelHoldOf, kernelHoldText, queuedWaitText, waitSays, worke
 import { statusTip } from '../../src/renderer/src/deliverables/page';
 import { waitingForSays } from '../../src/renderer/src/monitor/deliverables';
 import { membersReader } from '../../src/renderer/src/monitor/readMembers';
-import type { AgentCard, DeliverableRow, GlobalPolicyDoc, GuardrailState, KernelMemory, KernelMemoryHold, TerminalBanner } from '../../src/shared/coreTypes';
+import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
+import { alertKindSays } from '../../src/renderer/src/teamAlerts';
+import type { AgentCard, DeliverableRow, GlobalPolicyDoc, GuardrailState, KernelMemory, KernelMemoryHold, TeamAlert, TerminalBanner } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 enableAutoUnmount(afterEach);
@@ -319,5 +321,82 @@ describe('the hold reason where a memory wait shows', () => {
     };
     expect(await line({ state: 'running', phase: 'queued', position: 2, kernelMemoryHold: HELD })).toBe(`Queued · position 2 in the global run queue · ${SAYS}`);
     expect(await line({ state: 'running', phase: 'queued', position: null, kernelMemoryHold: HELD })).toBe(`Queued · ${SAYS}`);
+  });
+});
+
+describe('Needs you (the title bar bell): the kernel memory alerts', () => {
+  // As app.overview's alerts carry them: no team, no option field; the hold's title is the hold reason's text.
+  const WARN_ALERT: TeamAlert = { kind: 'kernelMemoryWarn', team: null, teamId: null, at: null,
+    title: 'The kernel paged pool is 8.5 GB (27% of RAM) after 3 d 4 h up; a reboot clears it' };
+  const HOLD_ALERT: TeamAlert = { kind: 'kernelMemoryHold', team: null, teamId: null, at: null,
+    title: 'held: the kernel paged pool is 13 GB (41% of RAM, hold at 40%); a reboot clears it, or Run anyway in Needs You' };
+
+  async function openBell(alerts: TeamAlert[], answers: Record<string, (params: any) => unknown> = {}, withApi = true) {
+    const f = fakeApi(answers);
+    const w = mount(AlertBell, { props: { alerts, api: withApi ? f.api : undefined }, attachTo: document.body });
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    return { w, calls: f.calls };
+  }
+  const rowOf = (w: VueWrapper, kind: string) => w.get(`[data-test=alert-row][data-kind=${kind}]`);
+
+  it('both kinds show with their title and kind words; only the hold has Run anyway', async () => {
+    const { w, calls } = await openBell([HOLD_ALERT, WARN_ALERT]);
+    expect(rowOf(w, 'kernelMemoryHold').get('[data-test=alert-title]').text()).toBe(HOLD_ALERT.title);
+    expect(rowOf(w, 'kernelMemoryHold').text()).toContain('Runs held');
+    expect(rowOf(w, 'kernelMemoryWarn').get('[data-test=alert-title]').text()).toBe(WARN_ALERT.title);
+    expect(rowOf(w, 'kernelMemoryWarn').text()).toContain('Kernel memory');
+    expect(w.findAll('[data-test=alert-run-anyway]')).toHaveLength(1);
+    expect(w.get('[data-test=alert-run-anyway]').text()).toBe('Run anyway');
+    expect(calls).toEqual([]);
+  });
+
+  it('warn alone: no Run anyway', async () => {
+    const { w } = await openBell([WARN_ALERT]);
+    expect(w.find('[data-test=alert-run-anyway]').exists()).toBe(false);
+  });
+
+  it('Run anyway calls ops.kernelMemoryOverride once with {}, busy while it runs, and leaves the list open', async () => {
+    let answer!: (k: KernelMemory) => void;
+    const { w, calls } = await openBell([HOLD_ALERT], { 'ops.kernelMemoryOverride': () => new Promise((r) => { answer = r; }) });
+    await w.get('[data-test=alert-run-anyway]').trigger('click');
+    await w.get('[data-test=alert-run-anyway]').trigger('click');
+    expect(calls).toEqual([{ method: 'ops.kernelMemoryOverride', params: {} }]);
+    expect(w.get('[data-test=alert-run-anyway]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=alert-run-anyway]').attributes('aria-busy')).toBe('true');
+    answer({ ...HOLD, override: true });
+    await flushPromises();
+    expect(w.get('[data-test=alert-run-anyway]').attributes('disabled')).toBeUndefined();
+    expect(w.find('[data-test=alert-run-anyway-error]').exists()).toBe(false);
+    expect(w.find('[data-test=alert-list]').exists()).toBe(true);
+    expect(w.emitted('open')).toBeUndefined();
+    // The core's next overview no longer has the hold: the item and its button go.
+    await w.setProps({ alerts: [WARN_ALERT] });
+    expect(w.find('[data-test=alert-run-anyway]').exists()).toBe(false);
+  });
+
+  it('a refusal shows under the button, with the button back; the next hold starts clean', async () => {
+    const { w, calls } = await openBell([HOLD_ALERT], { 'ops.kernelMemoryOverride': () => Promise.reject(new Error('the watchdog is not holding')) });
+    await w.get('[data-test=alert-run-anyway]').trigger('click');
+    await flushPromises();
+    expect(calls).toHaveLength(1);
+    expect(w.get('[data-test=alert-run-anyway-error]').text()).toContain('the watchdog is not holding');
+    expect(w.get('[data-test=alert-run-anyway]').attributes('disabled')).toBeUndefined();
+    await w.setProps({ alerts: [WARN_ALERT] });
+    await w.setProps({ alerts: [HOLD_ALERT] });
+    expect(w.find('[data-test=alert-run-anyway-error]').exists()).toBe(false);
+  });
+
+  it('without an api (nothing to call): the hold shows, with no button', async () => {
+    const { w } = await openBell([HOLD_ALERT], {}, false);
+    expect(rowOf(w, 'kernelMemoryHold').get('[data-test=alert-title]').text()).toBe(HOLD_ALERT.title);
+    expect(w.find('[data-test=alert-run-anyway]').exists()).toBe(false);
+  });
+
+  it('other kinds are unchanged: no Run anyway, and an unknown kind still reads "Needs you"', async () => {
+    const { w } = await openBell([{ kind: 'question', team: 'payments', teamId: 1, at: null, title: 'A member waits for your answer' },
+      { kind: 'somethingNew', team: null, teamId: null, at: null, title: 'x' }]);
+    expect(w.find('[data-test=alert-run-anyway]').exists()).toBe(false);
+    expect(alertKindSays('somethingNew')).toBe('Needs you');
+    expect(alertKindSays('kernelMemoryHold')).toBe('Runs held');
   });
 });
