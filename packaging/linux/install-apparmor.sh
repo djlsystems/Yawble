@@ -34,7 +34,7 @@ fi
 
 tmp="$profile.tmp.$$"
 cat > "$tmp" <<EOF
-# Yawble (unsigned dev build) - written by $here/install-apparmor.sh
+# Yawble - written by $here/install-apparmor.sh
 # Lets this install's app and core create unprivileged user namespaces on hosts that restrict them.
 abi <abi/4.0>,
 include <tunables/global>
