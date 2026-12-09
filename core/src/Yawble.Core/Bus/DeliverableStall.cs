@@ -17,6 +17,12 @@ public sealed record StallFacts
     /// <summary>A member of the team is queued, has work not yet delivered or started, or waits to try a run again.</summary>
     public bool RunQueued { get; init; }
 
+    /// <summary>
+    /// A member of the team set a wake_me that has not fired: its wake brings it back, however far off (a member's run
+    /// that ends so does not wake the Manager either).
+    /// </summary>
+    public bool MemberWakeSet { get; init; }
+
     /// <summary>An integration, network, tool or folder ask of the team waits for the person.</summary>
     public bool PendingAsk { get; init; }
 
@@ -48,6 +54,7 @@ public sealed record StallFacts
         if (WaitsOnPerson) list.Add("waitsOnPerson");
         if (MemberRunning) list.Add("memberRunning");
         if (RunQueued) list.Add("runQueued");
+        if (MemberWakeSet) list.Add("memberWakeSet");
         if (PendingAsk) list.Add("pendingAsk");
         if (HostTaskApproval) list.Add("hostTaskApproval");
         if (HostRun) list.Add("hostRun");
@@ -63,7 +70,7 @@ public sealed record StallFacts
 
     /// <summary>Every condition with what was seen, for the app log.</summary>
     public string Words() =>
-        $"waitsOnPerson={B(WaitsOnPerson)} memberRunning={B(MemberRunning)} runQueued={B(RunQueued)} pendingAsk={B(PendingAsk)} " +
+        $"waitsOnPerson={B(WaitsOnPerson)} memberRunning={B(MemberRunning)} runQueued={B(RunQueued)} memberWakeSet={B(MemberWakeSet)} pendingAsk={B(PendingAsk)} " +
         $"hostTaskApproval={B(HostTaskApproval)} hostRun={B(HostRun)} scriptRun={B(ScriptRun)} wakeDue={B(WakeDue)} resumeDue={B(ResumeDue)} " +
         $"teamPaused={B(TeamPaused)} noFreeSlot={B(NoFreeSlot)}";
 
