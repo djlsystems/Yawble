@@ -296,6 +296,10 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<Message>> OpenDecisionsAsync(string team, CancellationToken ct = default) =>
         WithGate(() => _store.OpenDecisions(team), ct);
 
+    /// <summary>A team's old questions (unanswered, in ended deliverables), under the gate.</summary>
+    public Task<IReadOnlyList<OldDecision>> OldDecisionsAsync(string team, CancellationToken ct = default) =>
+        WithGate(() => _store.OldDecisions(team), ct);
+
     /// <summary>The newest message's seq (0 when the log is empty): where a new Concierge watch starts.</summary>
     public Task<long> MaxSeqAsync(CancellationToken ct = default) => WithGate(() => _store.MaxSeq(), ct);
 

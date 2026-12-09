@@ -156,6 +156,10 @@ public sealed partial class BusScreens
     public Task<IReadOnlyList<Message>> OpenDecisionsForScreenAsync(string team, CancellationToken ct = default) =>
         ReadRowsAsync(store => store.OpenDecisions(team), ct);
 
+    /// <summary>A team's old questions for a screen (bus.oldDecisions): read without the gate.</summary>
+    public Task<IReadOnlyList<OldDecision>> OldDecisionsForScreenAsync(string team, CancellationToken ct = default) =>
+        ReadRowsAsync(store => store.OldDecisions(team), ct);
+
     /// <summary>A team's latest messages, oldest first (the Concierge's team_activity, the doctor): read without the gate.</summary>
     public Task<IReadOnlyList<Message>> RecentTeamMessagesAsync(string team, int limit, CancellationToken ct = default) =>
         ReadRowsAsync(store => store.RecentTeamMessages(team, limit), ct);

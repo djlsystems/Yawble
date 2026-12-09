@@ -29,8 +29,10 @@ public static class DecisionActions
 /// question of the same asker in the same deliverable sent after it (a second run asking the same thing twice is settled
 /// by one answer). Nothing else the person (or the app in the person's name) tells the asker later settles it: a nudge,
 /// a host or tool ask's outcome, a host task's result all carry the person's source but answer nothing, and a question
-/// they settled vanished from Needs you while still unanswered. One rule for every reader: <see cref="BusStore.OpenDecisions"/>
-/// in SQL, the rest through <see cref="Answer"/>.
+/// they settled vanished from Needs you while still unanswered. A question the person closed as obsolete
+/// (<see cref="MessageTypes.DecisionObsolete"/>, a person row caused by it) is settled the same way. One rule for every
+/// reader: <see cref="BusStore.OpenDecisions"/> and <see cref="BusStore.OldDecisions"/> in SQL, the rest through <see cref="Answer"/>.
+/// Whether a question is open or old (its deliverable has ended) is the deliverable's state, not this rule.
 /// </summary>
 public static class DecisionAnswers
 {
@@ -68,6 +70,39 @@ public static class DecisionAnswers
 
 /// <summary>A needs_decision just stored and open in Needs you: its team and the question's message.</summary>
 public sealed record RaisedDecision(long TeamId, string Team, Message Question);
+
+/// <summary>
+/// An old question: unanswered, in a deliverable that has ended. <paramref name="DeliverableState"/> is how it ended
+/// ("completed", "closed" or "expired"), <paramref name="EndedAt"/> when (as the Deliverables page's endedAt: its newest
+/// end, or for an expiry the last activity before it).
+/// </summary>
+public sealed record OldDecision(Message Question, string DeliverableState, DateTimeOffset EndedAt)
+{
+    /// <summary>The refusal code of an answer to an old question given without reopen.</summary>
+    public const string ReopenNeeded = "reopen_needed";
+
+    /// <summary>The state word of a deliverable end message type.</summary>
+    public static string StateOf(string endType) => endType switch
+    {
+        MessageTypes.DeliverableCompleted => "completed",
+        MessageTypes.DeliverableClosed => "closed",
+        _ => "expired",
+    };
+
+    /// <summary>What the person is asked before an answer reopens the deliverable (and the refusal's text without reopen).</summary>
+    public string ReopenQuestion => ReopenText(EndedAt);
+
+    public static string ReopenText(DateTimeOffset endedAt) =>
+        $"This deliverable ended on {endedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}. Reopen it and wake the Manager?";
+
+    /// <summary>"asked 24 days ago, deliverable expired 2026-11-20".</summary>
+    public string Age(DateTimeOffset now)
+    {
+        var days = (int)Math.Floor((now - Question.OccurredAt).TotalDays);
+        var asked = days switch { <= 0 => "asked today", 1 => "asked 1 day ago", _ => $"asked {days} days ago" };
+        return $"{asked}, deliverable {DeliverableState} {EndedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+}
 
 /// <summary>One answer the person can pick: the button's label, the reply sent as the answer, and the allowlisted action (if any).</summary>
 public sealed record DecisionOption(string Label, string Reply, string? Action = null);
