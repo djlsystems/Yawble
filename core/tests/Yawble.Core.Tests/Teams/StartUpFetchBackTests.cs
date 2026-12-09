@@ -171,9 +171,11 @@ public class StartUpFetchBackTests
         Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
         var calls = GitCalls(f.Repos);
 
-        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        // Git is asked for the clone's tip; that commit is the one already fetched, so nothing more is done.
+        Assert.Equal(FetchResult.Nothing, await f.Repos.FetchBackAsync(ada, Ct));
 
         lock (calls) Assert.Contains(calls, c => c.StartsWith("ls-remote", StringComparison.Ordinal));
+        lock (calls) Assert.DoesNotContain(calls, c => c.StartsWith("fetch ", StringComparison.Ordinal));
     }
 
     [Fact]
