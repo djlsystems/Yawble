@@ -130,7 +130,7 @@ public class V8DesktopScenarioTests
                 env["FAKE_RUN_EXIT"] = runExit;
                 env["FAKE_UNDO_EXIT"] = undoExit;
                 env["FAKE_QUIET"] = quiet;
-                composed(env);
+                return composed(env);
             };
             string Saw(string name) => File.ReadAllText(Path.Combine(agentDir, name)).Trim();
             void ForgetSeen()
@@ -350,8 +350,8 @@ public class V8DesktopScenarioTests
             site.Push(remade.Message(FakeOrgKeys.Bytes(FakeOrgKeys.Draft("rollback", rb, Org, Instance, "run_Back7back7Ba", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(24),
                 remade.Current.Kid,
                 [
-                    new JsonObject { ["n"] = 2, ["undo"] = new JsonObject { ["method"] = "core.getInfo", ["params"] = new JsonObject() } },
-                    new JsonObject { ["n"] = 1, ["undo"] = null },
+                    FakeOrgKeys.UndoStep(2, new JsonObject { ["method"] = "core.getInfo", ["params"] = new JsonObject() }),
+                    FakeOrgKeys.UndoStep(1),
                 ],
                 rollbackOf: new JsonObject { ["run"] = "run_Rb7rb7Rb7rb7", ["bundleId"] = r7 }))));
             var rr = await site.Next("action.result");
@@ -413,10 +413,7 @@ public class V8DesktopScenarioTests
         }
     }
 
-    private static JsonObject Step(int n, string method, JsonObject p, string summary, JsonObject? undo = null) => new()
-    {
-        ["n"] = n, ["method"] = method, ["params"] = p, ["summary"] = summary, ["undo"] = undo,
-    };
+    private static JsonObject Step(int n, string method, JsonObject p, string summary, JsonObject? undo = null) => FakeOrgKeys.Step(n, method, p, summary, undo);
 
     private static JsonObject RunDraft(FakeOrgKeys keys, string id, string run, params JsonObject[] steps) => RunDraft(keys, id, run, steps, null);
 
