@@ -52,6 +52,18 @@ public static class DecisionAnswers
     }
 
     public static bool IsAnswered(Message question, IReadOnlyList<Message> thread) => Answer(question, thread) is not null;
+
+    /// <summary>
+    /// The same rule in SQL: a condition that holds while the needs_decision row named <paramref name="question"/> (a table
+    /// or alias of messages) is not answered. Every SQL reader uses it, so none keeps its own copy.
+    /// </summary>
+    public static string UnansweredSql(string question) =>
+        $"""
+        NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = {question}.seq AND a.source = '{MessageTypes.PersonSource}')
+                  AND NOT EXISTS (SELECT 1 FROM messages a JOIN messages o ON o.seq = a.causation_seq
+                                  WHERE a.source = '{MessageTypes.PersonSource}' AND a.correlation_id = {question}.correlation_id
+                                    AND a.seq > {question}.seq AND o.type = '{MessageTypes.NeedsDecision}' AND o.source = {question}.source)
+        """;
 }
 
 /// <summary>A needs_decision just stored and open in Needs you: its team and the question's message.</summary>
