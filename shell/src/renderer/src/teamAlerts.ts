@@ -14,10 +14,16 @@ const KindWords: Record<string, string> = {
   action: 'Action to approve',
   sync: 'Team sync',
   stalled: 'Stalled deliverable',
+  kernelMemoryWarn: 'Kernel memory',
+  kernelMemoryHold: 'Runs held',
 };
 
-/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable"; anything else reads "Needs you". */
+/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
+
+/** The kernel memory watchdog's hold: the one alert that offers Run anyway (ops.kernelMemoryOverride) on itself. */
+export const KernelMemoryHoldKind = 'kernelMemoryHold';
+export const offersRunAnyway = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === KernelMemoryHoldKind;
 
 /** Everything that waits for the person, newest first. */
 export function alertsOf(overview: Overview | null | undefined): TeamAlert[] {

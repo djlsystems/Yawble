@@ -96,8 +96,17 @@ Nothing a run starts outlives it. Each run's processes are found and ended this 
   a hidden desktop of its own.
 - Linux with a systemd user manager: each run gets a transient user scope (`yawble-run-<core pid>-<n>.scope`, no
   resource properties). Right after the spawn, the sandbox's process and everything it started are moved into it; the
-  scope's `cgroup.procs` lists the run's processes, and stopping the scope at the end takes anything left. A run whose
-  processes cannot be moved into its scope is not started.
+  scope's `cgroup.procs` lists the run's processes, and stopping the scope at the end takes anything left.
+  - The scope is made and the processes are moved through systemd's own user manager, the one `systemd-run --user`
+    talks to: its private socket `$XDG_RUNTIME_DIR/systemd/private`, else the user bus `$XDG_RUNTIME_DIR/bus`
+    (`/run/user/<uid>` when `XDG_RUNTIME_DIR` is not set). `DBUS_SESSION_BUS_ADDRESS` is never used, so starting the
+    app under `dbus-run-session`, `dbus-launch` or with a stale address does not matter.
+  - When the core starts, it makes a probe scope and moves a short-lived process into it (trying the private socket,
+    then the user bus). When scopes can be made but nothing can be moved into them, the host counts as having no systemd
+    user manager and runs take the path below instead of being refused.
+  - A run whose processes still cannot be moved into its scope later is not started; its reason says busctl's words,
+    which user manager refused, and the fix: start the app from the desktop login's session, or unset a stale
+    `DBUS_SESSION_BUS_ADDRESS`, then start the app again.
 - Linux without one, and macOS: the run's processes are the sandbox's process tree. On Linux the sandbox (bwrap) runs in
   its own PID namespace with `--die-with-parent`, so ending it ends everything in it.
 
