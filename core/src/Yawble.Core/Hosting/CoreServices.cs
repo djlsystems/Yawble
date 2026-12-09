@@ -1014,6 +1014,7 @@ public sealed class CoreServices : IAsyncDisposable
         }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
         Bus.StallRaised = _ => Changes.Overview(); // a deliverable raised as stalled: Needs you and the OS notification
+        Board.LeftOutChanged = Changes.Overview; // a completed deliverable's card left out of Done raised or settled: Needs you
     }
 
     /// <summary>
