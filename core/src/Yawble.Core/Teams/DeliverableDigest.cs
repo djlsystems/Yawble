@@ -202,8 +202,7 @@ public static partial class DeliverableDigest
                 lines.Add($"- blocked: {Quote(Field(b, "reason"))}");
             foreach (var q in questions.Where(m => NameOf(m.Source) == member))
             {
-                var answer = thread.FirstOrDefault(a => a.Source == MessageTypes.PersonSource && a.Seq > q.Seq
-                    && (a.CausationSeq == q.Seq || a.Type == MessageTypes.InstructionPrefix + q.Source));
+                var answer = DecisionAnswers.Answer(q, thread);
                 lines.Add($"- asked the person: {Quote(Field(q, "question"))} ({(answer is null ? "not answered" : $"answered after {Duration(answer.OccurredAt - q.OccurredAt)}")})");
             }
             foreach (var a in input.Asks.Where(a => a.Member == member))
