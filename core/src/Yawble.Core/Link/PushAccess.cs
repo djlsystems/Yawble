@@ -65,6 +65,9 @@ public static class PushAccess
             // The enrolled devices (fingerprints per person) and the enrol requests waiting: approving a device is the
             // person's own, in the window. It never goes up (CloudLink.Forwards); full should that ever change.
             DeviceKeys.ChangedEvent,
+            // The org actions asking this computer and their Activity: answering one is the person's own, in the window.
+            // It never goes up (CloudLink.Forwards); full should that ever change.
+            ActionDeliveryClient.ChangedEvent,
             // Connections hold sign-ins: their calls are the computer's alone.
             Connections.ConnectionService.ChangedEvent,
             // An installer's progress on this computer (tools.install is the window's alone).
