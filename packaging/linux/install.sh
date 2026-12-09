@@ -1,5 +1,5 @@
 #!/bin/sh
-# Yawble, unsigned dev build: install from this unpacked tarball. No root needed.
+# Yawble: install from this unpacked release. No root needed.
 #
 #   ./install.sh [--prefix DIR]
 #
