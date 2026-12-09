@@ -124,7 +124,7 @@ export type GuardrailState =
   // phase 'queued': waiting for another check or a global run slot (position in the run queue, or null);
   // phase 'running': the probe's sandbox is up.
   // memoryWait: queued for memory rather than a run slot (absent from an older core).
-  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null }
+  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null; kernelMemoryHold?: KernelMemoryHold | null }
   | { state: 'failed'; error: string }
   | { state: 'done'; report: GuardrailReport };
 
@@ -405,6 +405,8 @@ export interface DeliverableSummary {
   waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
   /** waitingFor slot: the queued run waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** waitingFor slot: the kernel memory watchdog holds the queued run. */
+  kernelMemoryHold?: KernelMemoryHold | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -504,6 +506,20 @@ export type WorkerWaitState = 'queued' | 'waits-for-run' | 'held' | 'pending';
  * runs". Null or absent (or an older core): it waits for a run slot.
  */
 export interface MemoryWait { inUseMb: number; budgetMb: number }
+/**
+ * A run the kernel memory watchdog holds: the kernel paged pool is pagedPoolMb, percentOfRam of this computer's memory,
+ * at or over holdPercent (app.kernelPoolHoldPercent). Null or absent (or an older core): no such hold.
+ */
+export interface KernelMemoryHold { pagedPoolMb: number; percentOfRam: number; holdPercent: number }
+/** The kernel memory watchdog's reading (ops.kernelMemory, ops.kernelMemoryOverride). */
+export interface KernelMemory {
+  /** not-applicable: the system has no paged pool to read (no numbers are meaningful). */
+  state: 'ok' | 'warn' | 'hold' | 'not-applicable';
+  pagedPoolMb: number; fmfnMb: number | null; percentOfRam: number; uptimeSeconds: number;
+  warnPercent: number; holdPercent: number;
+  /** The person chose Run anyway: held runs start while this is true. */
+  override: boolean;
+}
 /** Who works a deliverable now: its run is active, waits for the heavy-work lease, or a delivery waits (WorkerWaitState). */
 export interface DeliverableMember {
   id: number; name: string; state: 'running' | 'lease' | WorkerWaitState;
@@ -511,6 +527,8 @@ export interface DeliverableMember {
   waitsFor?: string | null;
   /** queued: it waits for memory rather than a run slot. */
   memoryWait?: MemoryWait | null;
+  /** queued: the kernel memory watchdog holds it. */
+  kernelMemoryHold?: KernelMemoryHold | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
 export interface DeliverableRow extends DeliverableSummary {
@@ -865,7 +883,8 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 /**
  * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
- * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder. team / teamId: whose it is (null
+ * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder; with no team, also
+ * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
@@ -1376,6 +1395,8 @@ export interface AgentCard {
   waitsFor?: string | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /**
    * A host run this member asked for that is running or queued while the member does not run (state stays as it is).
    * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
@@ -1485,6 +1506,9 @@ export interface GlobalPolicyDoc {
     /** Read-only, computed by the core: the default budget (60% of this computer's memory) and this computer's memory. */
     runMemoryDefaultMb?: number | null;
     machineMemoryMb?: number | null;
+    /** The kernel memory watchdog's thresholds, % of this computer's memory (5..95, warn below hold). Older cores: absent. */
+    kernelPoolWarnPercent?: number;
+    kernelPoolHoldPercent?: number;
   };
 }
 export type PolicyPatchDoc = {
@@ -1528,6 +1552,8 @@ export interface TerminalBanner {
   state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /** The member holds or waits for an INTERACTIVE session (never a headless run). */
   interactive?: boolean;
   lastRunState: string | null; lastRunReason: string | null;
@@ -1946,6 +1972,8 @@ export interface MonitorMemberCard {
   waitState: WorkerWaitState | null; waitsFor: string | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
   runDeliverables: number[];
   attention: MonitorAttention | null;
@@ -2033,7 +2061,11 @@ export interface PolicyGlobalInput {
   compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; diskMb?: number | null } | null;
   ui?: { clipboard?: string | null } | null;
   /** runMemoryMb: null clears it to the default. Sent only to a core whose policy.getGlobal answers runMemoryDefaultMb. */
-  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null } | null;
+  /** kernelPool*Percent: sent only to a core whose policy.getGlobal answers them. */
+  app?: {
+    maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null;
+    kernelPoolWarnPercent?: number | null; kernelPoolHoldPercent?: number | null;
+  } | null;
 }
 
 // ---- skills ----

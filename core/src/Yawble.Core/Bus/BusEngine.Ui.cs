@@ -54,9 +54,14 @@ public sealed record RunSlots(int Running, int Limit, int Queued, int Scripts = 
     /// <summary>The queued runs wait for memory, not for a slot: the live runs' memory has reached the budget. Null: waiting for a slot as usual.</summary>
     public Scheduling.MemoryWait? MemoryWait { get; init; }
 
-    /// <summary>"N run(s) queued for a slot." or, over the memory budget, "N run(s) queued, waiting for memory (X GB of Y GB in use)."</summary>
+    /// <summary>The queued runs are held by the kernel memory watchdog. Null: not held.</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold { get; init; }
+
+    /// <summary>"N run(s) queued for a slot.", over the memory budget "N run(s) queued, waiting for memory (X GB of Y GB in use).",
+    /// and under the kernel memory hold "N run(s) queued, held: the kernel paged pool is ...".</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public string QueuedText => MemoryWait is { } wait && Queued > 0 ? $"{Queued} run(s) queued, {wait.Text}." : $"{Queued} run(s) queued for a slot.";
+    public string QueuedText =>
+        Queued > 0 && (KernelMemoryHold?.Text ?? MemoryWait?.Text) is { } why ? $"{Queued} run(s) queued, {why}." : $"{Queued} run(s) queued for a slot.";
 }
 
 /// <summary>One agent card: the member, its state, queue position and the last run's outcome. Interactive: the
@@ -92,6 +97,9 @@ public sealed record AgentCard(
 
     /// <summary>While queued: the queue waits for memory, not for a slot (null: waiting for a slot as usual).</summary>
     public Scheduling.MemoryWait? MemoryWait { get; init; }
+
+    /// <summary>While queued: the kernel memory watchdog holds every start (null: not held).</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold { get; init; }
 
     /// <summary>The distinct deliverables of a run's items, in the order they first appear (items are oldest first).</summary>
     internal static IReadOnlyList<long> DeliverablesOf(IReadOnlyList<Message>? items) =>

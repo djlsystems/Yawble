@@ -62,6 +62,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         return new RunSlots(view.Runs.Count + view.Sessions.Count, _options.MaxConcurrentAgents(), queued, scripts)
         {
             MemoryWait = queued > 0 ? view.MemoryWait : null,
+            KernelMemoryHold = queued > 0 ? view.KernelMemoryHold : null,
         };
     }
 
@@ -104,6 +105,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
                 // A run of its own going on this computer while the member does not run: it waits on it, it is not idle.
                 WaitingOnHostRun = running ? null : HostRunWait.Of(hostRuns, qualified),
                 MemoryWait = !running && position is not null ? view.MemoryWait : null,
+                KernelMemoryHold = !running && position is not null ? view.KernelMemoryHold : null,
             };
         }).ToArray();
     }

@@ -8,6 +8,7 @@ import { fromSeconds, toSeconds, UNIT_SECONDS, type TimeUnit } from '../timeUnit
 import {
   fieldToMb, memoryToField, MemoryUnits, runMemoryPlaceholder, runMemoryProblem, switchUnit, type MemoryUnit,
 } from '../runMemory';
+import { kernelPoolProblem, KernelPoolHoldDefault, KernelPoolWarnDefault } from '../kernelMemory';
 import { addEntries, hasEntries } from '../listEntries';
 import { useHostProblems } from '../hostChecks';
 import GuardrailPanel from './GuardrailPanel.vue';
@@ -33,6 +34,7 @@ const saving = ref(false);
 const doc = ref<GlobalPolicyDoc | null>(null);
 const f = reactive({
   maxConcurrentAgents: '', heavyWorkAtOnce: '1', runMemory: '', runMemoryUnit: 'GB' as MemoryUnit,
+  kernelPoolWarn: '', kernelPoolHold: '',
   allowHosts: [] as string[], grantableRoots: [] as string[], readonly: [] as string[], readwrite: [] as string[], denied: [] as string[],
   wallTimeout: '', wallUnit: 'minutes' as TimeUnit, idleTimeout: '', idleUnit: 'minutes' as TimeUnit,
   clipboard: 'none',
@@ -62,6 +64,8 @@ const snapshot = () => JSON.stringify({
 /** The core keeps Memory for agent runs: it answers the default (an older core does not, and refuses the key on save). */
 const hasRunMemory = computed(() => typeof doc.value?.app.runMemoryDefaultMb === 'number');
 const runMemoryHint = computed(() => runMemoryPlaceholder(doc.value?.app.runMemoryDefaultMb));
+/** The core keeps the kernel memory watchdog's thresholds: it answers both (an older core does not, and refuses the keys). */
+const hasKernelPool = computed(() => typeof doc.value?.app.kernelPoolWarnPercent === 'number' && typeof doc.value?.app.kernelPoolHoldPercent === 'number');
 function changeMemoryUnit(unit: MemoryUnit) {
   f.runMemory = switchUnit(f.runMemory, f.runMemoryUnit, unit);
   f.runMemoryUnit = unit;
@@ -110,6 +114,7 @@ function fill(d: GlobalPolicyDoc) {
   Object.assign(f, {
     maxConcurrentAgents: String(d.app.maxConcurrentAgents), heavyWorkAtOnce: String(d.app.heavyWorkAtOnce ?? 1),
     runMemory: mem.value, runMemoryUnit: mem.unit,
+    kernelPoolWarn: String(d.app.kernelPoolWarnPercent ?? ''), kernelPoolHold: String(d.app.kernelPoolHoldPercent ?? ''),
     allowHosts: [...d.network.allowHosts], grantableRoots: [...d.filesystem.grantableRoots],
     readonly: [...d.filesystem.readonly], readwrite: [...d.filesystem.readwrite], denied: [...d.filesystem.denied],
     wallTimeout: String(wall.value), wallUnit: wall.unit, idleTimeout: String(idle.value), idleUnit: idle.unit,
@@ -152,6 +157,12 @@ async function save() {
       const problem = runMemoryProblem(mb, doc.value?.app.machineMemoryMb);
       if (problem) throw new Error(problem);
       app.runMemoryMb = mb;
+    }
+    if (hasKernelPool.value) {
+      const problem = kernelPoolProblem(f.kernelPoolWarn, f.kernelPoolHold);
+      if (problem) throw new Error(problem);
+      app.kernelPoolWarnPercent = Number(f.kernelPoolWarn);
+      app.kernelPoolHoldPercent = Number(f.kernelPoolHold);
     }
     const policy: PolicyGlobalInput = {
       filesystem: { grantableRoots: [...f.grantableRoots], readonly: [...f.readonly], readwrite: [...f.readwrite], denied: [...f.denied] },
@@ -201,6 +212,16 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
               <option v-for="u in MemoryUnits" :key="u" :value="u">{{ u }}</option>
             </select>
           </div>
+        </div>
+        <div v-if="hasKernelPool" class="prow" data-test="global-kernelPoolWarn-row">
+          <label class="plabel" for="gp-kernel-warn"><span class="ptitle">Kernel memory warning <InfoTip :text="guardrailsTips.kernelPoolWarn" label="Kernel memory warning" test="tip-guardrails-kernel-pool-warn" /></span>
+            <span class="hint">Health warns when the kernel paged pool reaches this share of the computer's memory</span></label>
+          <div class="pctl"><input id="gp-kernel-warn" v-model="f.kernelPoolWarn" class="num" inputmode="numeric" :placeholder="`default: ${KernelPoolWarnDefault}`" data-test="global-kernelPoolWarnPercent" /><span>% of RAM</span></div>
+        </div>
+        <div v-if="hasKernelPool" class="prow" data-test="global-kernelPoolHold-row">
+          <label class="plabel" for="gp-kernel-hold"><span class="ptitle">Kernel memory hold <InfoTip :text="guardrailsTips.kernelPoolHold" label="Kernel memory hold" test="tip-guardrails-kernel-pool-hold" /></span>
+            <span class="hint">new runs are held while the kernel paged pool reaches this share of the computer's memory</span></label>
+          <div class="pctl"><input id="gp-kernel-hold" v-model="f.kernelPoolHold" class="num" inputmode="numeric" :placeholder="`default: ${KernelPoolHoldDefault}`" data-test="global-kernelPoolHoldPercent" /><span>% of RAM</span></div>
         </div>
         <div class="prow">
           <label class="plabel" for="gp-wall"><span class="ptitle">Wall-clock timeout <InfoTip :text="guardrailsTips.wallTimeout" label="Wall-clock timeout" test="tip-guardrails-wall-timeout" /></span>
