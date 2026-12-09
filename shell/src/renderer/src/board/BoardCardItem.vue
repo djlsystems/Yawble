@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { BoardCard } from '../../../shared/coreTypes';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName } from '../faces/faces';
-import { cardFace, cardStatusLook, retryLabel } from './cards';
+import { cardFace, cardStatusLook, cardWaiting, retryLabel } from './cards';
 import OverallTime from '../timeline/OverallTime.vue';
 import RunningOutline from '../components/RunningOutline.vue';
 import { hasTime } from '../timeline/time';
@@ -15,6 +15,8 @@ const emit = defineEmits<{ open: [] }>();
 // A run the person stopped reads "Stopped" in the neutral colour, not "Failed" in red.
 const look = computed(() => cardStatusLook(props.card));
 const color = computed(() => look.value.color);
+// Handed back (or finished) and waiting for the Manager: the core's label, with its hint as the hover.
+const waitingKind = computed(() => cardWaiting(props.card)?.kind);
 // Its overall time (the core's BoardCard.time), the quiet last thing in the bottom row; clicking it opens the
 // timeline. An older core sends none: nothing shows.
 const time = computed(() => (hasTime(props.card.time) ? props.card.time : null));
@@ -55,7 +57,9 @@ const leaseTitle = computed(() => {
       <span class="muted"> · card {{ card.id }}<template v-if="card.deliverable"> · #{{ card.deliverable }}</template></span>
     </div>
     <div class="foot">
-      <span class="status" data-test="card-status" :data-stopped="look.stopped || undefined">{{ look.label }}</span>
+      <span class="status" data-test="card-status" :data-stopped="look.stopped || undefined" :data-waiting="waitingKind" :title="look.hint || undefined">{{ look.label }}</span>
+      <!-- The hover, read by a screen reader too (the card is a button: its text is its name). -->
+      <span v-if="look.hint" class="sr-only" data-test="card-status-hint">{{ look.hint }}</span>
       <span v-if="card.lease" class="badge lease" :class="card.lease.state === 'waiting' ? 'queued' : 'held'" :title="leaseTitle" data-test="card-lease">{{ leaseLabel }}</span>
       <span v-if="retried" class="badge retry" title="The person allowed a host this card's work was refused, and the work was retried there" data-test="card-retry">{{ retried }}</span>
       <span v-if="card.awaitingManager" class="badge waiting" title="You changed this card; the Manager has not acted on it yet">awaiting Manager</span>
@@ -93,6 +97,7 @@ const leaseTitle = computed(() => {
 .lease.queued { --k: var(--state-waiting); }
 .retry { color: var(--ink-soft); background: var(--surface); border: 1px solid var(--line); }
 .muted { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .small { font-size: 11px; }
 /* A phone: a roomier card, at least a 44 px tap target. */
 @media (max-width: 759.98px) {

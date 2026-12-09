@@ -885,7 +885,44 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             .Select(r => (JsonNode)new JsonObject { ["deliverable"] = r.Deliverable, ["at"] = r.At })]),
         // The hosts the Manager named on the card (0080), asked in one Needs you entry when a member is told it; none: [].
         ["hosts"] = new JsonArray([.. (extras is null ? store.Hosts(c.Id) : extras.Hosts.GetValueOrDefault(c.Id) ?? []).Select(h => (JsonNode)h)]),
+        // What a finished card not yet in Done waits on: the Manager's review, or the team's resume first; null otherwise.
+        ["waiting"] = Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team)),
     };
+
+    /// <summary>The team takes no new runs (paused or archived), as the team list read for the whole list says.</summary>
+    private static bool TeamHeld(IReadOnlyList<TeamSummary> teams, string team) =>
+        teams.FirstOrDefault(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)) is { } t && (t.Paused || t.Archived);
+
+    /// <summary>
+    /// A card's <c>waiting</c>: { kind, label, hint } when its member finished (status handback or completed) but it is not
+    /// in Done, so it waits on the Manager's review (kind "review"), or on the team's resume when the team is paused
+    /// ("review-paused"). Null for a Done card and any other status.
+    /// </summary>
+    public static JsonObject? Waiting(string status, string lane, bool teamPaused)
+    {
+        if (lane == Lanes.Done) return null;
+        var finished = status switch
+        {
+            "handback" => "Handed back",
+            "completed" => "Run finished",
+            _ => null,
+        };
+        if (finished is null) return null;
+        const string hint = "A card moves to Done after the Manager reviews the hand-back and a tester passes it.";
+        return teamPaused
+            ? new JsonObject
+            {
+                ["kind"] = "review-paused",
+                ["label"] = $"{finished}, waiting for the Manager (team paused)",
+                ["hint"] = hint + " Resume team to let the Manager run.",
+            }
+            : new JsonObject
+            {
+                ["kind"] = "review",
+                ["label"] = $"{finished}, waiting for the Manager's review",
+                ["hint"] = hint,
+            };
+    }
 
     private JsonNode Items(IEnumerable<ItemRow> items) => new JsonArray(items.Select(i => (JsonNode)ItemJson(i)).ToArray());
 

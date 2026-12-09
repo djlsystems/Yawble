@@ -69,7 +69,9 @@ echo "Yawble installed in $prefix"
 echo "  launcher:   $launcher"
 echo "  menu entry: $desktop"
 echo "  uninstall:  '$prefix/uninstall.sh'"
-if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+# Only while this install has no profile: install-apparmor.sh names "$prefix/yawble" in /etc/apparmor.d/yawble.
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] \
+  && ! grep -qF "\"$prefix/yawble\"" /etc/apparmor.d/yawble 2>/dev/null; then
   echo
   echo "This host restricts unprivileged user namespaces (Ubuntu 24.04+). Yawble cannot sandbox agents"
   echo "until its AppArmor profile is installed. Run this ONCE, as root:"
