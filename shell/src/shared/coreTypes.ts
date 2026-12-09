@@ -30,6 +30,8 @@ export interface CoreInfo {
   os: string;
   dotnet: string;
   pid: number;
+  /** This computer's name: the Cloud Link's name for it when attached, else the machine name. Absent from an older core. */
+  computerName?: string;
   sandbox: SandboxInfo;
   schema: string[];
   hostChecks?: HostCheck[];
@@ -1672,7 +1674,13 @@ export interface BoardCard {
    * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
    */
   retries?: { deliverable: number; at: string }[] | null;
+  /**
+   * What a handed-back or finished card (outside Done) waits for: the Manager's review, or the Manager while the team
+   * is paused. label is the status as shown, hint the hover. null otherwise; older cores: absent.
+   */
+  waiting?: CardWaiting | null;
 }
+export interface CardWaiting { kind: 'review' | 'review-paused'; label: string; hint: string }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
 /**
