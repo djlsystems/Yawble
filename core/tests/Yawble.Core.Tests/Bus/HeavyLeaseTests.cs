@@ -442,6 +442,46 @@ public class HeavyLeaseTests
     // ------------------------------------------------------------------ an agent run's lease wait
 
     [Fact]
+    public async Task CancelledWait_LeavesTheQueue_AndResumesTheIdleClock()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        await Lease(ada, "acquire", "suite");
+        using var cut = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var waiting = ben.LeaseAsync("wait", "build", cut.Token);
+        await Wait.UntilAsync(() => kit.Clock.Armed, "wait to block");
+        cut.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.Empty(await Queue(kit.Engine));
+        Assert.False(kit.Idle["Ben"].Held);
+    }
+
+    [Fact]
+    public async Task TwoWaitingRuns_OnlyTheFirstGetsTheReleasedLease()
+    {
+        await using var kit = await Kit.StartAsync();
+        var ada = await kit.RunAsync("Ada");
+        var ben = await kit.RunAsync("Ben");
+        var cy = await kit.RunAsync("Cy");
+        await Lease(ada, "acquire", "suite");
+        var first = Lease(ben, "wait", "build");
+        await Wait.UntilAsync(() => kit.Clock.Armed, "first wait to block");
+        var second = Lease(cy, "wait", "image");
+        Assert.Equal(["Ben", "Cy"], await Queue(kit.Engine));
+        await Lease(ada, "release");
+        Assert.StartsWith("ok: you hold the heavy-work lease", await first.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Equal(["Ben"], await Holders(kit.Engine));
+        Assert.Equal(["Cy"], await Queue(kit.Engine));
+        Assert.False(second.IsCompleted);
+        Assert.True(kit.Idle["Cy"].Held);
+        kit.Clock.Advance(HeavyLease.WaitLimit);
+        Assert.StartsWith("still queued, position 1;", await second.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+        Assert.Equal(["Ben"], await Holders(kit.Engine));
+        Assert.True(kit.Idle["Cy"].Held);
+    }
+
+    [Fact]
     public async Task Wait_IsHeldAtOnce_WhenTheLeaseIsFree_AndWhenTheRunAlreadyHoldsIt()
     {
         await using var kit = await Kit.StartAsync();
