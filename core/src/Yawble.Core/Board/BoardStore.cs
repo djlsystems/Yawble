@@ -150,8 +150,11 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public void AddScheduled(CardRow c, string at, string until) =>
         AddLine(c.Id, c.Deliverable, c.Member, "state", at, until, TimeCategories.Scheduled, c.Lane == Lanes.Done, null, false);
 
-    /// <summary>A run's stall or lease wait (kind stall or hold), on a card or, with no card, on the member's work in the deliverable.</summary>
-    public void AddSpan(long? cardId, long? deliverable, string? member, string kind, string start, string end)
+    /// <summary>
+    /// A run's stall or lease wait (kind stall or hold), on a card or, with no card, on the member's work in the deliverable.
+    /// A hold with no end is work put back to wait for the lease: it lasts until the member's next run in the deliverable starts.
+    /// </summary>
+    public void AddSpan(long? cardId, long? deliverable, string? member, string kind, string start, string? end)
     {
         if (cardId is { } id) EnsureTimeline(id);
         AddLine(cardId, deliverable, member, kind, start, end, null, false, null, false);

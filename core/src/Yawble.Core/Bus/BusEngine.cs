@@ -117,6 +117,24 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>Members whose last run did not start its agent: their deliveries wait until this time (UTC), then go again.</summary>
     private readonly Dictionary<long, DateTime> _notStartedUntil = [];
 
+    /// <summary>
+    /// Members whose run ended while queued for the heavy-work lease, with the instructions (seqs) put back on their queue:
+    /// those wait until a lease place is free (none queued, a place not held), oldest first, one member per free place.
+    /// Other work for the member goes at once. Since: when the run ended; Deliverable: the run's. Under the gate; in memory
+    /// (a restart lets them go).
+    /// </summary>
+    private readonly List<(long MemberId, string Subscriber, HashSet<long> Seqs, DateTimeOffset Since, long Deliverable)> _leaseWaiters = [];
+
+    /// <summary>
+    /// Members let go from <see cref="_leaseWaiters"/> into the run queue: since when their put-back work waited and in which
+    /// deliverable, for their next run there (RunContext.PutBackWait). Taken by that member's next admission. Under the gate.
+    /// </summary>
+    private readonly Dictionary<long, (DateTimeOffset Since, long Deliverable)> _putBackWaits = [];
+
+    /// <summary>The lease places an acquire would be given at once now: none while anyone waits in its queue.</summary>
+    private int LeasePlacesFree() =>
+        _lease.Queue.Count > 0 ? 0 : Math.Max(1, _lease.HeavyAtOnceRead) - _lease.Holders.Count;
+
     /// <summary>Each member's status line. Written under the gate; a screen's read takes a member's line without it.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _statusLines = new();
     private Task? _pump;
@@ -723,7 +741,8 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// Instructions are addressed by type. The global report types wake a subscriber only when the publisher is
     /// another member of the same team: messages never
     /// cross teams, and a Manager is never woken by its own row. A trigger's run that ends under its wake choice
-    /// (WakeManagerPolicy) passes over the Manager, the only subscriber of the run-ending types.
+    /// (WakeManagerPolicy) passes over the Manager, the only subscriber of the run-ending types, and so does a member's run
+    /// that ended queued for the lease or with a wake set (its row's managerNotWoken).
     /// </summary>
     private static bool CanDeliver(string subscriber, Message message)
     {
@@ -787,12 +806,16 @@ public sealed partial class BusEngine : IAsyncDisposable
             .Select(g => (Group: g, RetroOnly: g.All(IsRetro)))
             .OrderBy(x => x.RetroOnly).ThenBy(x => x.Group.Min(p => p.Seq))
             .ToList();
+        // A member whose put-back work is gone (a reset, a forget) no longer waits for the lease.
+        if (_leaseWaiters.Count != 0)
+            _leaseWaiters.RemoveAll(w => !waiting.Any(x => string.Equals(x.Group.Key, w.Subscriber, StringComparison.OrdinalIgnoreCase)));
         if (waiting.Count == 0) return false;
         var held = _store.HeldTeams();
         var members = new Dictionary<string, MemberRef>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in _store.AllMembers()) members.TryAdd(m.Qualified, m);
         var queued = queue.Select(q => q.MemberId).ToHashSet();
         var joined = false;
+        var leasePlaces = _leaseWaiters.Count == 0 ? 0 : LeasePlacesFree();
         foreach (var (group, retroOnly) in waiting)
         {
             // A subscriber is "<team>/<name>", the team ending at the first '/'.
@@ -806,6 +829,16 @@ public sealed partial class BusEngine : IAsyncDisposable
             {
                 if (DateTime.UtcNow < until) continue; // a run that could not start waits a moment before it goes again
                 _notStartedUntil.Remove(member.Id);
+            }
+            var waiter = _leaseWaiters.FindIndex(w => w.MemberId == member.Id);
+            if (waiter >= 0 && !queued.Contains(member.Id))
+            {
+                // Only what was put back waits for the lease; anything newer (a Manager's tell) lets the member go now.
+                var onlyPutBack = group.All(p => _leaseWaiters[waiter].Seqs.Contains(p.Seq));
+                if (onlyPutBack && leasePlaces <= 0) continue;
+                if (onlyPutBack) leasePlaces--;
+                _putBackWaits[member.Id] = (_leaseWaiters[waiter].Since, _leaseWaiters[waiter].Deliverable);
+                _leaseWaiters.RemoveAt(waiter);
             }
             if (!queued.Add(member.Id)) continue; // a queued member keeps its place
             _store.Enqueue(member.Id);
@@ -850,6 +883,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             foreach (var row in batch) _store.StartPending(member.Qualified, row.Seq, runId);
             return (runId, batch);
         });
+        var putBack = _putBackWaits.Remove(entry.MemberId, out var pb) ? pb : ((DateTimeOffset Since, long Deliverable)?)null;
         if (admitted is not var (runId, rows)) return;
         var items = rows.Select(r => _store.Find(r.Seq)!).ToArray();
         var context = new RunContext(this, runId, member!, items)
@@ -864,6 +898,9 @@ public sealed partial class BusEngine : IAsyncDisposable
             // The Manager is told where work piles up (a tester holding cards while developers sit idle), only when it does.
             Bottleneck = member.Role == MemberRole.Manager ? Teams.Bottleneck.Line(TeamStatus(member.TeamId)) : null,
         };
+        // Work put back for the lease that runs again in its deliverable: its wait since the earlier run ended is a lease wait.
+        if (putBack is { } waited && waited.Deliverable == context.Correlation)
+            context.PutBackWait = new ActivitySpan(waited.Since, _store.Clock.GetUtcNow());
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var task = Task.Run(async () =>
@@ -901,6 +938,8 @@ public sealed partial class BusEngine : IAsyncDisposable
         var taken = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
+            // Read before the run leaves the lease's queue: whether it was still waiting there when it ended.
+            var queuedForLease = _lease.Queue.Any(q => q.Run.RunId == run.RunId);
             _active.Remove(run.RunId);
             _lease.ReleaseLeaseOf(run.RunId);
             _stopRequested.TryRemove(run.RunId, out _);
@@ -910,11 +949,14 @@ public sealed partial class BusEngine : IAsyncDisposable
             {
                 _store.EndRun(run.RunId, result.Succeeded ? "completed" : "failed", result.Reason);
                 var wakeManager = WakeManagerPolicy.OfRun(run.Items);
-                // A member that ends without handing back but asked to be woken is not stuck: say when it comes back.
-                var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWake(run.Member.Id) : null;
+                // A member that ends without handing back but asked to be woken in this deliverable is not stuck: say when
+                // it comes back. A wake in another deliverable brings it back there, not here.
+                var wake = run.Member.Role == MemberRole.Member && !run.HandedBack ? _store.NextWakeOf(run.Member.Id, run.Correlation) : null;
                 // The run's stalls and lease waits, for the board's time accounting. The lease waits come from the
                 // lease's own queue too (ReleaseLeaseOf above ended a wait still queued), so a run without an idle clock has them.
                 var spans = _lease.ActivityOf(run, _store.Clock.GetUtcNow());
+                var notWoken = wakeManager is null && result.Succeeded ? ManagerNotWoken(run, wake is not null, queuedForLease) : null;
+                var requeued = notWoken == WakeManagerPolicy.QueuedForLease ? run.Items.Select(i => i.Seq).ToArray() : null;
                 _store.Append(new NewMessage(result.Succeeded ? MessageTypes.Completed : MessageTypes.Failed,
                     WakeManagerPolicy.WithChoice(JsonSerializer.Serialize(new
                     {
@@ -931,9 +973,20 @@ public sealed partial class BusEngine : IAsyncDisposable
                             stalls = spans.Stalls.Select(s => new { start = Iso(s.Start), end = Iso(s.End) }).ToArray(),
                             holds = spans.Holds.Select(s => new { start = Iso(s.Start), end = Iso(s.End) }).ToArray(),
                         },
+                        managerNotWoken = notWoken,
+                        requeued,
                     }), wakeManager),
                     run.Member.Qualified, run.Causation));
-                _store.RemovePendingOfRun(run.RunId);
+                if (requeued is not null)
+                {
+                    // Back on the member's own queue, held until a lease place frees (EnqueueEligible).
+                    _store.UnstartPendingOfRun(run.RunId);
+                    _leaseWaiters.RemoveAll(w => w.MemberId == run.Member.Id);
+                    _leaseWaiters.Add((run.Member.Id, run.Member.Qualified, [.. requeued], _store.Clock.GetUtcNow(), run.Correlation));
+                    Log($"run {run.RunId} of {run.Member.Qualified} ended queued for the heavy-work lease: its {requeued.Length} item(s) " +
+                        "go again when a lease place frees; the Manager is not woken");
+                }
+                else _store.RemovePendingOfRun(run.RunId);
                 if (wakeManager is not null && result.Succeeded) DeclareQuietTriggerDeliverable(run);
                 if (!result.Succeeded) _store.SetFailureClass(run.RunId, result.FailureClass ?? FailureClasses.Failed);
             });
@@ -991,6 +1044,24 @@ public sealed partial class BusEngine : IAsyncDisposable
             JsonSerializer.Serialize(new { delivered, declaredBy = MessageTypes.HostSource, declaredByPlatform = true, onBehalfOf = run.Member.Qualified }),
             MessageTypes.HostSource, run.Causation));
         Log($"deliverable {correlation}: declared by the app after {run.Member.Qualified}'s quiet scheduled run");
+    }
+
+    /// <summary>
+    /// Why a member's run that ended well does not wake the Manager (null: it does). Only a member's run that neither
+    /// handed back nor reported blocked: one that set a wake_me comes back at its wake (<see cref="WakeManagerPolicy.WakeDue"/>);
+    /// one still queued for the heavy-work lease goes again when a place frees (<see cref="WakeManagerPolicy.QueuedForLease"/>),
+    /// once: work already put back once that ends queued again wakes the Manager. The caller holds the gate.
+    /// </summary>
+    private string? ManagerNotWoken(RunContext run, bool wakeSet, bool queuedForLease)
+    {
+        if (run.Member.Role != MemberRole.Member || run.HandedBack || run.Blocked.Count != 0) return null;
+        if (wakeSet) return WakeManagerPolicy.WakeDue;
+        if (!queuedForLease) return null;
+        var seqs = run.Items.Select(i => i.Seq).ToHashSet();
+        var putBackBefore = _store.Deliverable(run.Correlation).Any(m =>
+            string.Equals(m.Source, run.Member.Qualified, StringComparison.OrdinalIgnoreCase)
+            && WakeManagerPolicy.RequeuedOf(m).Any(seqs.Contains));
+        return putBackBefore ? null : WakeManagerPolicy.QueuedForLease;
     }
 
     // ------------------------------------------------------------------ plumbing

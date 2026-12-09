@@ -367,13 +367,22 @@ async function untilFrames(page: Page, ok: (fs: Frame[]) => unknown, timeout = 1
   }, { timeout, intervals: [120] }).toBe(true).catch(() => {});
   return fs;
 }
-/** The most of what `get` counts over the frames drawn in the next `ms` (the frames kept cover about 5 s). */
+/**
+ * The most of the discs `get` counts over the frames drawn in the next `ms` (the frames kept cover about 5 s). `get`
+ * sees only each frame's filled arcs (what discs and badges read): its strokes and texts stay in the page.
+ */
 async function most(page: Page, get: (f: Frame) => number, ms: number): Promise<number> {
   const t0 = await page.evaluate(() => performance.now());
   await page.waitForTimeout(ms); // a measurement window: the most drawn in this stretch of time
-  // The window's frames are set aside in the page (the recorder drops its oldest as it goes) and read 30 at a time:
-  // a few seconds of a full wall (240 map nodes) is tens of megabytes, more than one answer from the page carries.
-  const n = await page.evaluate((t) => ((window as any).__held = (window as any).__frames.filter((f: Frame) => f.at > t)).length, t0);
+  // The window's frames are set aside in the page (the recorder drops its oldest as it goes), cut to their filled arcs
+  // and read 30 at a time: a few seconds of a full wall (240 map nodes) whole are tens of megabytes, and bringing them
+  // over took a quarter of a minute each time, which ran the density test past its timeout.
+  const n = await page.evaluate((t) => {
+    const w = window as any;
+    w.__held = (w.__frames as Frame[]).filter((f) => f.at > t)
+      .map((f) => ({ at: f.at, ops: f.ops.filter((o) => o.op === 'fill' && o.items?.some((i) => i.t === 'arc')) }));
+    return w.__held.length as number;
+  }, t0);
   let best = 0;
   for (let i = 0; i < n; i += 30) {
     const fs: Frame[] = await page.evaluate(([a, b]) => (window as any).__held.slice(a, b), [i, i + 30]);

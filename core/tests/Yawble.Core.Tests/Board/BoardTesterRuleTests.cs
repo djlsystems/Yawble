@@ -230,34 +230,35 @@ public class BoardTesterRuleTests
             TesterVerdicts.CardsOf(store.CardsOfDeliverable(deliverable).Select(c => c.Id), thread)).Select(f => f.Card).ToArray();
 
     [Fact]
-    public void OneHandBack_FailForOneCardAndPassForTheRunsCard_PutsEachVerdictOnItsCard()
+    public void OneHandBack_FailNamingTheDevelopersCardAndPassForTheRunsCard_IsAFailOnTheRunsCard()
     {
         var (db, store, p, thread, dev, verify) = TwoCards(60);
         using var _ = db;
+        var devCard = store.Card(dev)!;
+        var devTrail = store.Trail(dev).Count;
         var handback = M(MessageTypes.Handback, new { delivered = $"Checked both.\nFAIL: card {dev} the Save button does nothing\nPASS: card {verify} the steps ran" },
             "payments/TesterWren", 60);
         thread.Add(handback);
         p.Apply(handback);
 
-        // The developer's card: a verdict line with the hand-back it came from, and it moves as on the tester's own hand-back.
-        var line = Assert.Single(store.Trail(dev), t => t.Kind == TesterRule.VerdictKind);
-        Assert.Equal("TesterWren", line.Source);
-        Assert.Equal($"FAIL from TesterWren's hand-back on card {verify}: FAIL: card {dev} the Save button does nothing", line.Text);
-        Assert.Equal(("handback", Lanes.Done), (store.Card(dev)!.Status, store.Card(dev)!.Lane));
-        // The run's card keeps its "handed back" line, counts as tested by its PASS, and gets no verdict line of its own.
+        // The developer's card is not the tester's: no verdict line, it does not move.
+        Assert.Equal(devTrail, store.Trail(dev).Count);
+        Assert.Equal((devCard.Status, devCard.Lane), (store.Card(dev)!.Status, store.Card(dev)!.Lane));
+        // The run's card keeps its "handed back" line, counts as tested, and gets no verdict line or note.
         var verifyTrail = store.Trail(verify);
         Assert.Contains(verifyTrail, t => t.Kind == "handed back" && t.Source == "TesterWren");
         Assert.DoesNotContain(verifyTrail, t => t.Kind == TesterRule.VerdictKind || t.Kind == "comment");
         Assert.Equal(Lanes.Done, store.Card(verify)!.Lane);
-        // The completion check, reading the same messages, records the FAIL on the developer's card only.
-        Assert.Equal([dev], CompletionFails(store, thread, 60));
+        // The completion check, reading the same messages, records the FAIL (it outweighs the PASS) on the run's card.
+        Assert.Equal([verify], CompletionFails(store, thread, 60));
     }
 
     [Fact]
-    public void AMisAddressedFail_GoesToTheNamedCard_AndDoesNotCountAsTestingTheRunsCard()
+    public void AFailNamingTheDevelopersCard_IsTheRunsCardsFail_AndCountsAsTestingIt()
     {
         var (db, store, p, thread, dev, verify) = TwoCards(61);
         using var _ = db;
+        var devTrail = store.Trail(dev).Count;
         foreach (var m in new[]
                  {
                      M(MessageTypes.Handback, new { delivered = $"FAIL: card {dev} the list is empty" }, "payments/TesterWren", 61),
@@ -268,21 +269,23 @@ public class BoardTesterRuleTests
             p.Apply(m);
         }
 
-        Assert.Single(store.Trail(dev), t => t.Kind == TesterRule.VerdictKind && t.Text.StartsWith($"FAIL from TesterWren's hand-back on card {verify}: "));
+        Assert.Equal(devTrail, store.Trail(dev).Count);
         var verifyCard = store.Card(verify)!;
         var trail = store.Trail(verify);
-        var handed = trail.ToList().FindIndex(t => t.Kind == "handed back");
-        Assert.True(TesterRule.IsNoVerdictNote(trail[handed + 1]));
-        Assert.Equal($"{TesterRule.NoVerdictPrefix}TesterWren's hand-back: it gives its verdict to card {dev}.", trail[handed + 1].Text);
-        // Neither the hand-back nor that run's end tests the run's card: it is held out of Done, as for someone else's hand-back.
-        Assert.Equal("TesterWren", TesterRule.UntestedTester(verifyCard, trail, Set("TesterWren")));
-        Assert.Equal(Lanes.InProgress, verifyCard.Lane);
-        Assert.Contains(trail, t => t.Kind == "comment" && t.Text.StartsWith("Not Done yet: TesterWren"));
-        Assert.Equal([dev], CompletionFails(store, thread, 61));
+        Assert.DoesNotContain(trail, t => TesterRule.IsNoVerdictNote(t) || t.Kind == TesterRule.VerdictKind);
+        Assert.Null(TesterRule.UntestedTester(verifyCard, trail, Set("TesterWren")));
+        Assert.Equal(Lanes.Done, verifyCard.Lane);
+        Assert.Equal([verify], CompletionFails(store, thread, 61));
 
-        // A later hand-back that names the run's card tests it.
-        p.Apply(Claim("TesterWren", verify, 61));
-        p.Apply(M(MessageTypes.Handback, new { delivered = $"- PASS: card {verify} verified" }, "payments/TesterWren", 61));
+        // A later PASS, again naming the developer's card, clears it.
+        var again = new[]
+        {
+            Claim("TesterWren", verify, 61),
+            M(MessageTypes.Handback, new { delivered = $"PASS {verify}: card {dev} verified" }, "payments/TesterWren", 61),
+        };
+        foreach (var m in again) { thread.Add(m); p.Apply(m); }
+        Assert.Empty(CompletionFails(store, thread, 61));
+        Assert.Equal(devTrail, store.Trail(dev).Count);
         Assert.Equal(Lanes.Done, store.Card(verify)!.Lane);
     }
 
@@ -350,7 +353,7 @@ public class BoardTesterRuleTests
     }
 
     [Fact]
-    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_GetsTheNoVerdictNote_AndTheCompletionCheckRecordsNothing()
+    public void AVerdictLineNamingOnlyACardOutsideTheDeliverable_IsTheRunsCardsVerdict()
     {
         var (db, store, p, thread, dev, verify) = TwoCards(65);
         using var _ = db;
@@ -358,15 +361,13 @@ public class BoardTesterRuleTests
         thread.Add(handback);
         p.Apply(handback);
 
-        Assert.Empty(TesterVerdicts.Recorded(thread, "payments", Set("TesterWren"),
+        var recorded = Assert.Single(TesterVerdicts.Recorded(thread, "payments", Set("TesterWren"),
             TesterVerdicts.CardsOf(store.CardsOfDeliverable(65).Select(c => c.Id), thread)));
-        Assert.Empty(CompletionFails(store, thread, 65));
-        var trail = store.Trail(verify);
-        var handed = trail.ToList().FindIndex(t => t.Kind == "handed back");
-        Assert.True(TesterRule.IsNoVerdictNote(trail[handed + 1]));
-        Assert.EndsWith("its verdict names only card 99999, not a card of this deliverable.", trail[handed + 1].Text);
-        Assert.Equal("TesterWren", Untested(store, verify, "TesterWren"));
-        Assert.NotEqual(Lanes.Done, store.Card(verify)!.Lane);
+        Assert.Equal((verify, TesterVerdicts.Fail), (recorded.Card, recorded.Verdict));
+        Assert.Equal([verify], CompletionFails(store, thread, 65));
+        Assert.DoesNotContain(store.Trail(verify), TesterRule.IsNoVerdictNote);
+        Assert.Null(Untested(store, verify, "TesterWren"));
+        Assert.Equal(Lanes.Done, store.Card(verify)!.Lane);
         Assert.DoesNotContain(store.Trail(dev), t => t.Kind == TesterRule.VerdictKind);
         // How a hand-back starts is read as before: a list marker is no opening verdict.
         Assert.Null(TesterVerdicts.Of("- FAIL: card 99999 broken"));

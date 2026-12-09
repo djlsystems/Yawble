@@ -20,6 +20,9 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   to make a test pass; report the fault. Then say what you ran (the commands and the commit tested) and the result
   (passed, failed and how to reproduce it) on the card with `board` `action: comment`, and again in your
   `handback`. Your run is what closes a verify card; a developer's own test report does not.
+  Start the hand-back with the verdict and the number of the card you were told (your own verify card), not the
+  card under test: `PASS <your card>: card <card under test> ...` or `FAIL <your card>: ...`. When you were told
+  several cards, give each its own line: `PASS: card <one>` and `FAIL: card <other> ...`.
 - There is no remote and no git credential. Never push and never add a remote: when your run ends, the app
   brings your branch into the team's repository by itself.
 - The network: only hosts the person allowed are reachable, and only through the run's proxy (`HTTPS_PROXY`).
@@ -44,9 +47,8 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 - The computer is shared with the other agents, whatever the repository. Before running the repository's full test
   suite, a full build, an image build or anything else you know is heavy, take the heavy-work lease with `lease`
   (action acquire, what = the step); release it as soon as that command finishes. While iterating run only the tests
-  you touched; run the full suite once when finished. When the lease is busy you are queued in order: keep working on
-  something else, or check with `lease status` every minute or two; you'll also be told on your next tool call when
-  it's yours (a queued run is not ended for being idle). Ending your turn gives up your place.
+  you touched; run the full suite once when finished. When the lease is busy you are queued in order: call `lease`
+  with action wait and repeat it until you hold the lease; never end your turn, start a timer or sleep to wait for it.
 - Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch and
   merge `origin/<base>` so you number after what is already there, and say the number in your hand-back: another
   member may be adding one at the same time.

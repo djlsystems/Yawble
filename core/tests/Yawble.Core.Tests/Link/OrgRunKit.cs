@@ -125,14 +125,12 @@ internal sealed class OrgRunRig : IDisposable
         R.Connect();
     }
 
-    public static JsonObject Step(int n, string method, JsonObject? p = null, JsonObject? undo = null, string? summary = null) => new()
-    {
-        ["n"] = n, ["method"] = method, ["params"] = p ?? new JsonObject(), ["summary"] = summary ?? $"Step {n} summary", ["undo"] = undo,
-    };
+    public static JsonObject Step(int n, string method, JsonObject? p = null, JsonObject? undo = null, string? summary = null) =>
+        FakeOrgKeys.Step(n, method, p, summary ?? $"Step {n} summary", undo);
 
     public static JsonObject Set(int n, string key, string value) => Step(n, "settings.set", new JsonObject { ["key"] = key, ["value"] = value });
 
-    public static JsonObject UndoStep(int n, JsonObject? undo = null) => new() { ["n"] = n, ["undo"] = undo };
+    public static JsonObject UndoStep(int n, JsonObject? undo = null) => FakeOrgKeys.UndoStep(n, undo);
 
     public JsonObject RunOf(string id, params JsonObject[] steps) => R.Keys.Message(FakeOrgKeys.Bytes(FakeOrgKeys.Draft("run", id, ActionsRig.Org,
         ActionsRig.Instance, "run_Z9y8X7w6V5u4", R.Clock.Now, R.Clock.Now.AddHours(72), R.Keys.Current.Kid, new JsonArray(steps))));

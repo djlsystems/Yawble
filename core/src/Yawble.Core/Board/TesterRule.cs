@@ -15,6 +15,8 @@ namespace Yawble.Core.Board;
 ///   ("handed back" / "run ended" under its name) after the card's latest assignment counts, and a finished run only
 ///   when that run handed back (a run cut off after its final answer still ends "completed", exit -1). A
 ///   failed (crashed) run, a run that ended without a hand-back, a run before the card was last assigned or told new work, its progress, questions and board comments do not.
+///   A wake-up the tester asked for (wake_me) or the app's reminder is not new work: the run it starts, ending with no
+///   hand-back, leaves an earlier hand-back counting.
 ///   A verdict line (kind "verdict": the tester's hand-back on another card named this one) counts too; a hand-back here
 ///   that gave its verdicts to other cards only (the board's "No verdict on this card in ..." note) does not.</item>
 /// </list>
@@ -141,7 +143,8 @@ public static class TesterRule
 
     /// <summary>
     /// The index of the card's latest assignment: a claim ("assigned") or new work told to its member by a teammate
-    /// ("told" from anyone but the person or the schedule - those are answers and notices, not new work). -1 when none.
+    /// ("told" from anyone but the person, the schedule or a wake-up - those are answers, notices and reminders, not new
+    /// work, so a reminder run that ends without a hand-back keeps the tester's earlier verdict). -1 when none.
     /// </summary>
     private static int LatestAssignment(IReadOnlyList<TrailRow> trail)
     {
@@ -149,7 +152,7 @@ public static class TesterRule
         {
             var t = trail[i];
             if (t.Kind == "assigned") return i;
-            if (t.Kind == "told" && t.Source is not ("you" or "schedule")) return i;
+            if (t.Kind == "told" && t.Source is not ("you" or "schedule" or BusEngine.WakeSource)) return i;
         }
         return -1;
     }
