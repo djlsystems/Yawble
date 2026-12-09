@@ -202,9 +202,10 @@ public class DeliverableDigestTests
         var t = new Thread();
         var root = t.Add("agent.instruction.Alpha/Manager", new { text = "ship the parser" }, MessageTypes.PersonSource);
         t.Add("agent.instruction.Alpha/Ada", new { text = "build the parser", card = 7 }, "Alpha/Manager", root.Seq, 1);
+        t.Add("agent.instruction.Alpha/TesterTess", new { text = "verify the parser build", card = 7 }, "Alpha/Manager", root.Seq, 2);
         t.Add("agent.instruction.Alpha/TesterTess", new { text = "verify the parser", card = 8 }, "Alpha/Manager", root.Seq, 2);
-        // One hand-back on card 8: a FAIL for card 7 and a PASS for card 8. Then a plain FAIL on card 8, and a FAIL naming
-        // a card outside the deliverable, which stays on the told card.
+        // One hand-back on card 8 by a tester told both: a FAIL for card 7 and a PASS for card 8. Then a FAIL naming a card
+        // outside the deliverable, which stays on the told card.
         t.Add(MessageTypes.Handback, new { delivered = "Checked both.\n- FAIL: card 7 drops the last line\n1. PASS: card 8 the verify steps ran" },
             "Alpha/TesterTess", root.Seq, 10);
         t.Add("agent.instruction.Alpha/TesterTess", new { text = "verify again", card = 8 }, "Alpha/Manager", root.Seq, 11);

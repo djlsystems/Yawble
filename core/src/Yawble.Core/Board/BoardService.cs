@@ -88,8 +88,11 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var after = Math.Max(0, store.Cursor());
                 var page = await bus.MessagesFromAsync(after, 500, ct);
                 if (page.Count == 0) return read;
-                var testers = TesterRule.ByTeam(await bus.AllMemberRowsAsync(ct));
+                var members = await bus.AllMemberRowsAsync(ct);
+                var testers = TesterRule.ByTeam(members);
                 _projector.TestersOf = team => testers.TryGetValue(team, out var s) ? s : NoTesters;
+                var managers = ManagersByTeam(members);
+                _projector.ManagerOf = team => managers.TryGetValue(team, out var name) ? name : null;
                 // A tester's hand-back is read over its deliverable's thread, as the completion check reads it.
                 var threads = new Dictionary<long, IReadOnlyList<Message>>();
                 foreach (var m in page)
@@ -98,15 +101,53 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                         threads[m.CorrelationId] = await bus.DeliverableThreadAsync(m.CorrelationId, ct);
                 _projector.ThreadOf = d => threads.TryGetValue(d, out var t) ? t : null;
                 // One transaction per page: one disk flush for the page, and the cursor moves with what it read.
+                var raisedBefore = _projector.LeftOutRaised;
                 store.InBatch(() =>
                 {
                     foreach (var m in page) ApplyOrSkip(m);
                     store.SetCursor(page[^1].Seq);
                 });
                 read += page.Count;
+                TellIfLeftOutChanged(_projector.LeftOutRaised != raisedBefore);
             }
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>Each team's Manager by name (its member whose role is manager), by team name (any case).</summary>
+    public static Dictionary<string, string> ManagersByTeam(IEnumerable<MemberRow> members)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in members)
+            if (string.Equals(m.Role, "manager", StringComparison.OrdinalIgnoreCase)) map.TryAdd(m.Team, m.Name);
+        return map;
+    }
+
+    /// <summary>
+    /// Called once after a page of messages that raised a card in Needs you as left out of Done, or settled one (moved to
+    /// Done, told again) (<see cref="LeftOutCards"/>): the core tells the screens that Needs you changed.
+    /// </summary>
+    public Action? LeftOutChanged { get; set; }
+
+    /// <summary>The cards raised as left out of Done and still standing (the Needs you entries), oldest first.</summary>
+    public IReadOnlyList<LeftOutEntry> LeftOutEntries() => LeftOutCards.Entries(store);
+
+    /// <summary>The standing raised cards after the last page, by id; null before the first page.</summary>
+    private string? _leftOutStanding;
+
+    private void TellIfLeftOutChanged(bool raised)
+    {
+        try
+        {
+            var standing = string.Join(",", LeftOutEntries().SelectMany(e => e.Cards).Select(c => c.Id).Order());
+            var changed = raised || (_leftOutStanding is not null && standing != _leftOutStanding);
+            _leftOutStanding = standing;
+            if (changed) LeftOutChanged?.Invoke();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            log?.Invoke($"board: telling the screens of a card left out of Done failed: {e.Message}");
+        }
     }
 
     /// <summary>The messages skipped so far (each is reported once, also when its page is read again).</summary>
