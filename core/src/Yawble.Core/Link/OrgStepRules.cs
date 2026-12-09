@@ -109,9 +109,10 @@ public static partial class OrgStepRules
 
 /// <summary>
 /// The methods whose steps can be rolled back, as the cloud predicts it (its UndoMethods): a step is undoable when its
-/// method is not <c>terminal.run</c> and it declares an undo, or its method is one this computer journals by itself. This
-/// computer reports what it actually kept: <see cref="AgentTask"/> (yawble-agent journals its own file edits) and the
-/// methods it has an <see cref="IJournalledMethod"/> for.
+/// method is not <c>terminal.run</c> and it declares an undo, or it is a yawble-agent task (<see cref="AgentTask"/>), the
+/// only method the cloud predicts this computer journals by itself and the only step kind it offers besides a plain
+/// call. This computer reports what it actually kept: <see cref="AgentTask"/> (yawble-agent journals its own file
+/// edits) and the methods it has an <see cref="IJournalledMethod"/> for.
 /// </summary>
 public static class OrgUndoMethods
 {
@@ -121,8 +122,8 @@ public static class OrgUndoMethods
     /// <summary>The one method never undoable, not even with a declared undo: a command's effects are not known.</summary>
     public const string Terminal = "terminal.run";
 
-    /// <summary>The cloud's list of methods it expects a desktop to journal by itself.</summary>
-    public static readonly IReadOnlySet<string> Predicted = new HashSet<string>(["settings.set", "files.write", AgentTask], StringComparer.Ordinal);
+    /// <summary>The cloud's list of methods it expects a desktop to journal by itself: only the yawble-agent task.</summary>
+    public static readonly IReadOnlySet<string> Predicted = new HashSet<string>([AgentTask], StringComparer.Ordinal);
 
     /// <summary>Whether a step can be undone: not a terminal command, and a declared undo or a method journalled here.</summary>
     public static bool Undoable(string method, bool declaredUndo, bool journalledHere) =>

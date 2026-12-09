@@ -154,16 +154,32 @@ public class OrgRunHandlerTests
     }
 
     [Fact]
+    public void ThePrediction_IsTheClouds_OnlyAgentRunWithoutAnUndo_NeverTerminalRun()
+    {
+        Assert.Equal([OrgUndoMethods.AgentTask], OrgUndoMethods.Predicted.Order(StringComparer.Ordinal));
+        JsonObject S(string method, bool undo = false) =>
+            OrgRunRig.Step(1, method, undo: undo ? new JsonObject { ["method"] = "x.y", ["params"] = new JsonObject() } : null);
+        Assert.True(OrgUndoMethods.Predict(S("agent.run")));
+        Assert.False(OrgUndoMethods.Predict(S("settings.set")));
+        Assert.False(OrgUndoMethods.Predict(S("files.write")));
+        Assert.True(OrgUndoMethods.Predict(S("settings.set", undo: true)));
+        Assert.False(OrgUndoMethods.Predict(S("terminal.run", undo: true)));
+        Assert.False(OrgUndoMethods.Predict(S("Agent.Run")));
+    }
+
+    [Fact]
     public async Task AskMeFirst_RunsNothingUntilYes_NotNowDeclines_AndNoAnswerExpires()
     {
         using var g = new OrgRunRig(setting: OrgActionsSetting.AskFirst);
         await g.R.PinAsync();
         var yes = FakeOrgKeys.NewBundleId();
-        await g.R.Handle(g.RunOf(yes, OrgRunRig.Set(1, "k", "v"), OrgRunRig.Step(2, "teams.list")));
+        await g.R.Handle(g.RunOf(yes, OrgRunRig.Set(1, "k", "v"),
+            OrgRunRig.Step(2, "teams.list", undo: new JsonObject { ["method"] = "teams.list", ["params"] = new JsonObject() })));
         Assert.Equal(["asking"], g.R.Acks(yes));
         Assert.Empty(g.Calls.Methods);
         var asking = g.R.Client.ToJson()["asking"]!.AsArray().Single()!;
-        Assert.Equal([1], asking["undoable"]!.AsArray().Select(n => (int)n!));
+        // The prompt's prediction is the cloud's: a declared undo (2); settings.set without one is not predicted (1).
+        Assert.Equal([2], asking["undoable"]!.AsArray().Select(n => (int)n!));
         await g.R.Client.AnswerAsync(yes, run: true);
         await g.R.Client.IdleAsync();
         Assert.Equal(["settings.set", "teams.list"], g.Calls.Methods);
@@ -231,7 +247,7 @@ public class OrgRunHandlerTests
         var dir = Path.Combine(TestTemp.Root, "yawble-orgagent-" + Guid.NewGuid().ToString("N")[..8]);
         var exe = FakeAgentBinary.Make(dir);
         var work = Directory.CreateDirectory(Path.Combine(dir, "work")).FullName;
-        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => env["FAKE_RUN_EXIT"] = "0" };
+        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => { env["FAKE_RUN_EXIT"] = "0"; return null; } };
         using var g = new OrgRunRig(agent: agent);
         await g.R.PinAsync();
         var id = FakeOrgKeys.NewBundleId();
@@ -257,7 +273,7 @@ public class OrgRunHandlerTests
     {
         var dir = Path.Combine(TestTemp.Root, "yawble-orgagent-" + Guid.NewGuid().ToString("N")[..8]);
         var exe = FakeAgentBinary.Make(dir);
-        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => env["FAKE_RUN_EXIT"] = "2" };
+        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => { env["FAKE_RUN_EXIT"] = "2"; return null; } };
         using var g = new OrgRunRig(agent: agent);
         await g.R.PinAsync();
         var id = FakeOrgKeys.NewBundleId();
