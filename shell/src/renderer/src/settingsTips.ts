@@ -116,6 +116,14 @@ export const guardrailsTips = {
     'A run waits to start while the agent runs already going use this much memory, and starts once enough is free. ' +
     'A running run is never stopped by it, and one run can always start when no other run is going. ' +
     "Empty uses the default, 60% of this computer's memory. For example, with 8 GB, a queued run waits while the running ones use 8 GB or more.",
+  kernelPoolWarn:
+    "The kernel paged pool is memory Windows keeps for drivers and the system itself; a leaking driver makes it grow until a reboot. " +
+    "Settings > Health warns when it reaches this share of the computer's memory, a whole number from 5 to 95 and lower than the hold. " +
+    'For example, with 25 on a 32 GB computer, Health warns once the paged pool reaches 8 GB.',
+  kernelPoolHold:
+    "When the kernel paged pool reaches this share of the computer's memory, new agent runs are held instead of starting, a whole number from 5 to 95 and higher than the warning. " +
+    'A reboot clears the pool, or Run anyway (in Settings > Health) lets them start. ' +
+    'For example, with 40 on a 32 GB computer, new runs are held once the paged pool reaches 12.8 GB.',
   wallTimeout:
     'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
     'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',
