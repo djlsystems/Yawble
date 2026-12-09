@@ -18,8 +18,8 @@ public sealed record StallFacts
     public bool RunQueued { get; init; }
 
     /// <summary>
-    /// A member of the team set a wake_me that has not fired: its wake brings it back, however far off (a member's run
-    /// that ends so does not wake the Manager either).
+    /// A member (not the Manager) set a wake_me in the deliverable that has not fired: its wake brings it back (a member's
+    /// run that ends so does not wake the Manager either). Counted until the wake's due time plus the grace period, never longer.
     /// </summary>
     public bool MemberWakeSet { get; init; }
 
@@ -35,7 +35,7 @@ public sealed record StallFacts
     /// <summary>A script run of the team is in progress.</summary>
     public bool ScriptRun { get; init; }
 
-    /// <summary>A wake (wake_me) in the deliverable is due within the grace period.</summary>
+    /// <summary>A wake (wake_me) in the deliverable is due within the grace period (and not more than the grace period overdue).</summary>
     public bool WakeDue { get; init; }
 
     /// <summary>An automatic resume after a usage limit is still to come in the deliverable.</summary>
