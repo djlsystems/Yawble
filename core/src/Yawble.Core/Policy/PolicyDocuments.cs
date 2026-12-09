@@ -44,9 +44,24 @@ public sealed record UiPolicy(string Clipboard);
 
 /// <summary>
 /// app.*: the global run limit, the backend, how many runs may hold the heavy-work lease at once (1-8, default 1), and
-/// the memory for agent runs (<see cref="RunMemoryMb"/>, MB; null is the default, <see cref="RunMemoryBudget.DefaultMb"/>).
+/// the memory for agent runs (<see cref="RunMemoryMb"/>, MB; null is the default, <see cref="RunMemoryBudget.DefaultMb"/>),
+/// and the kernel paged pool thresholds as a percent of physical memory (<see cref="KernelPoolWarnPercent"/>, default 25;
+/// <see cref="KernelPoolHoldPercent"/>, default 40; null is the default; 5..95 with warn below hold).
 /// </summary>
-public sealed record AppPolicy(int MaxConcurrentAgents, string Backend, int HeavyWorkAtOnce = 1, int? RunMemoryMb = null);
+public sealed record AppPolicy(int MaxConcurrentAgents, string Backend, int HeavyWorkAtOnce = 1, int? RunMemoryMb = null,
+    int? KernelPoolWarnPercent = null, int? KernelPoolHoldPercent = null)
+{
+    public const int DefaultKernelPoolWarnPercent = 25;
+    public const int DefaultKernelPoolHoldPercent = 40;
+    public const int MinKernelPoolPercent = 5;
+    public const int MaxKernelPoolPercent = 95;
+
+    /// <summary>The warn threshold in force: the saved value, else <see cref="DefaultKernelPoolWarnPercent"/>.</summary>
+    public int KernelPoolWarn => KernelPoolWarnPercent ?? DefaultKernelPoolWarnPercent;
+
+    /// <summary>The hold threshold in force: the saved value, else <see cref="DefaultKernelPoolHoldPercent"/>.</summary>
+    public int KernelPoolHold => KernelPoolHoldPercent ?? DefaultKernelPoolHoldPercent;
+}
 
 /// <summary>Keys a policy document may carry that are read without error and never kept (gone after the next save).</summary>
 internal static class IgnoredKeys
@@ -86,7 +101,7 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         r.Only(net, "network.", "allowHosts");
         r.Only(compute, "compute.", ["idleTimeoutSec", "wallTimeoutSec", "diskMb", .. IgnoredKeys.Compute]);
         r.Only(ui, "ui.", "clipboard");
-        r.Only(app, "app.", ["maxConcurrentAgents", "backend", "heavyWorkAtOnce", "runMemoryMb", .. IgnoredKeys.App]);
+        r.Only(app, "app.", ["maxConcurrentAgents", "backend", "heavyWorkAtOnce", "runMemoryMb", "kernelPoolWarnPercent", "kernelPoolHoldPercent", .. IgnoredKeys.App]);
         var d = Default;
         var policy = new GlobalPolicy(
             new FilesystemPolicy(
@@ -101,7 +116,8 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
                 r.Int(compute, "compute.diskMb")),
             new UiPolicy(r.String(ui, "ui.clipboard") ?? d.Ui.Clipboard),
             new AppPolicy(r.Int(app, "app.maxConcurrentAgents") ?? d.App.MaxConcurrentAgents, r.String(app, "app.backend") ?? d.App.Backend,
-                r.Int(app, "app.heavyWorkAtOnce") ?? d.App.HeavyWorkAtOnce, r.Int(app, "app.runMemoryMb")));
+                r.Int(app, "app.heavyWorkAtOnce") ?? d.App.HeavyWorkAtOnce, r.Int(app, "app.runMemoryMb"),
+                r.Int(app, "app.kernelPoolWarnPercent"), r.Int(app, "app.kernelPoolHoldPercent")));
         if (r.Errors.Count > 0) throw new PolicyException(r.Errors);
         return policy;
     }
@@ -116,6 +132,8 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         if (Compute.DiskMb is { } dm) compute["diskMb"] = dm;
         var app = new JsonObject { ["maxConcurrentAgents"] = App.MaxConcurrentAgents, ["backend"] = App.Backend, ["heavyWorkAtOnce"] = App.HeavyWorkAtOnce };
         if (App.RunMemoryMb is { } rm) app["runMemoryMb"] = rm;
+        if (App.KernelPoolWarnPercent is { } kw) app["kernelPoolWarnPercent"] = kw;
+        if (App.KernelPoolHoldPercent is { } kh) app["kernelPoolHoldPercent"] = kh;
         return new JsonObject
         {
             ["filesystem"] = new JsonObject
