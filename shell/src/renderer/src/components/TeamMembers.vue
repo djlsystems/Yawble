@@ -5,7 +5,7 @@ import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
-import { cardState, memoryWaitOf, memoryWaitText, waitSays } from '../waiting';
+import { cardState, holdText, waitSays } from '../waiting';
 import { hireRoleOf } from '../agentModels';
 import { hostWaitLine, hostWaitOf } from '../hostRuns';
 
@@ -25,9 +25,9 @@ async function load() {
 function tip(card: AgentCard): string {
   const c = { ...card, state: cardState(card) }; // the wait state in either shape
   const doing = c.statusLine?.split('\n').find((l) => l.trim() !== '')?.trim();
-  const mem = c.state === 'queued' ? memoryWaitOf(c.memoryWait) : null;
-  const queued = c.state === 'queued' && c.queuePosition ? ` (#${c.queuePosition} in the queue${mem ? `, ${memoryWaitText(mem)}` : ''})`
-    : mem ? ` (${memoryWaitText(mem)})`
+  const held = c.state === 'queued' ? holdText(c) : null;
+  const queued = c.state === 'queued' && c.queuePosition ? ` (#${c.queuePosition} in the queue${held ? `, ${held}` : ''})`
+    : held ? ` (${held})`
     : c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending' ? ` (${waitSays(c.state, c.waitsFor)})` : '';
   const line = doing ? `\n${doing.length > 160 ? `${doing.slice(0, 159)}…` : doing}` : '';
   const role = hireRoleOf(c.member);
