@@ -20,6 +20,9 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   to make a test pass; report the fault. Then say what you ran (the commands and the commit tested) and the result
   (passed, failed and how to reproduce it) on the card with `board` `action: comment`, and again in your
   `handback`. Your run is what closes a verify card; a developer's own test report does not.
+  Start the hand-back with the verdict and the number of the card you were told (your own verify card), not the
+  card under test: `PASS <your card>: card <card under test> ...` or `FAIL <your card>: ...`. When you were told
+  several cards, give each its own line: `PASS: card <one>` and `FAIL: card <other> ...`.
 - There is no remote and no git credential. Never push and never add a remote: when your run ends, the app
   brings your branch into the team's repository by itself.
 - The network: only hosts the person allowed are reachable, and only through the run's proxy (`HTTPS_PROXY`).
