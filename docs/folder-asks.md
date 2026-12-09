@@ -179,7 +179,7 @@ Takes the folder off the list: the team's next runs do not have it. A member tha
 block keeps it. `not_found` when it is not on the list.
 
 Adding and removing are the person's alone: the window (`app`) or a Cloud Link viewer with full access (`cloud`). An
-agent, the Concierge, a trigger or a paired program is refused (`bad_params`); a Visitor reads the list and is refused
+agent, the Concierge, a trigger or a paired program is refused (`bad_params`); a Workgroup Visitor reads the list and is refused
 the changes. Both changes are in the audit log. `policy.getMember` carries the member's team's folders as `teamFolders`.
 
 **Team settings > Folders** shows the list (path, read-only or read-write, who added it and when), **Add a folder**
@@ -209,8 +209,9 @@ or for a wider scope "Approved read-only for every member of `<Team>` on `<path>
 
 ## Remote (Cloud Link)
 
-Exactly as the network asks: `folder.` is on `RemoteAccess`'s allow list; `folder.asks` is a read (a Visitor may
-list), `folder.answer` is a change (a Visitor is refused; an Owner or workgroup Member answers, recorded as `cloud`).
+Exactly as the network asks: `folder.` is on `RemoteAccess`'s allow list; `folder.asks` is a read (a Workgroup Visitor may
+list), `folder.answer` is a change (a Workgroup Visitor is refused; a Workgroup Owner, a Workgroup Member or an Org Admin
+answers, recorded as `cloud`).
 `policy.teamFolders` is a read; `policy.addTeamFolder` and `policy.removeTeamFolder` are changes.
 The org summary (`org.summary`) counts them as `needsYou.folderRequests` (per team: count and titles
 "`<member>: folder <last path segment>`" - never the full path); yawble-cloud's dashboard does not show that key yet.
