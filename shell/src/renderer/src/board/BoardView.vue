@@ -10,7 +10,7 @@ import { displayName } from '../faces/faces';
 import BoardCardItem from './BoardCardItem.vue';
 import CardPanel from './CardPanel.vue';
 import { inLane } from './cards';
-import { ClearedPage, DonePage, listBoard, listCleared } from './boardPages';
+import { ClearedPage, DonePage, listBoard, listCleared, listClearedUpTo } from './boardPages';
 import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import NetworkAsks from '../components/NetworkAsks.vue';
@@ -96,11 +96,15 @@ async function loadCleared(how: 'first' | 'refresh' | 'more') {
   const read = ++clearedRead;
   const before = how === 'more' ? clearedNext.value ?? undefined : undefined;
   if (how === 'more' && (before === undefined || clearedLoading.value)) return; // a read under way decides what comes next
-  const limit = how === 'refresh' ? Math.max(ClearedPage, cleared.value.length) : ClearedPage;
   clearedLoading.value = true;
+  const current = () => read === clearedRead && showCleared.value;
   try {
-    const page = await listCleared(api, { team: team.value || undefined, limit, before, q: clearedQ.value.trim() || undefined });
-    if (read !== clearedRead || !showCleared.value) return;
+    const params = { team: team.value || undefined, q: clearedQ.value.trim() || undefined };
+    // A refresh reads page after page (the core caps each) until the list is as long as it was.
+    const page = how === 'refresh'
+      ? await listClearedUpTo(api, params, Math.max(ClearedPage, cleared.value.length), current)
+      : await listCleared(api, { ...params, limit: ClearedPage, before });
+    if (!page || !current()) return;
     cleared.value = how === 'more' ? [...cleared.value, ...page.cards.filter((c) => !cleared.value.some((o) => o.id === c.id))] : page.cards;
     clearedNext.value = page.next;
     error.value = null;
