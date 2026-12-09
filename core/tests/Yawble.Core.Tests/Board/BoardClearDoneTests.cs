@@ -198,16 +198,22 @@ public class BoardClearDoneTests
         using var db = new TempDb();
         var store = new BoardStore(db.ConnectionString);
         var card = store.AddCard("payments", null, null, "Old card", "", "done", Lanes.Done, null);
-        // Wind the database back to before 0037, as an existing install is.
+        // Wind the database back to before 0037, as an existing install is (the later index on the column goes first).
         using (var c = new SqliteConnection(db.ConnectionString))
         {
             c.Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "ALTER TABLE board_cards DROP COLUMN cleared_at; DELETE FROM schema_migrations WHERE name = '0037_board_cards_cleared';";
+            cmd.CommandText = """
+                DROP INDEX ix_board_cards_lane_cleared;
+                ALTER TABLE board_cards DROP COLUMN cleared_at;
+                DELETE FROM schema_migrations WHERE name IN ('0037_board_cards_cleared', '0095_board_cards_lane_cleared');
+                """;
             cmd.ExecuteNonQuery();
         }
 
-        Assert.Contains("0037_board_cards_cleared", SchemaMigrator.Migrate(db.ConnectionString));
+        var applied = SchemaMigrator.Migrate(db.ConnectionString);
+        Assert.Contains("0037_board_cards_cleared", applied);
+        Assert.Contains("0095_board_cards_lane_cleared", applied);
         var after = store.Card(card.Id)!;
         Assert.Null(after.ClearedAt);
         Assert.Equal("Old card", after.Title);
