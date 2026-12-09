@@ -247,7 +247,7 @@ public class OrgRunHandlerTests
         var dir = Path.Combine(TestTemp.Root, "yawble-orgagent-" + Guid.NewGuid().ToString("N")[..8]);
         var exe = FakeAgentBinary.Make(dir);
         var work = Directory.CreateDirectory(Path.Combine(dir, "work")).FullName;
-        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => env["FAKE_RUN_EXIT"] = "0" };
+        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => { env["FAKE_RUN_EXIT"] = "0"; return null; } };
         using var g = new OrgRunRig(agent: agent);
         await g.R.PinAsync();
         var id = FakeOrgKeys.NewBundleId();
@@ -273,7 +273,7 @@ public class OrgRunHandlerTests
     {
         var dir = Path.Combine(TestTemp.Root, "yawble-orgagent-" + Guid.NewGuid().ToString("N")[..8]);
         var exe = FakeAgentBinary.Make(dir);
-        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => env["FAKE_RUN_EXIT"] = "2" };
+        var agent = new YawbleAgentSteps(() => exe, () => ActionsRig.Instance) { Environment = env => { env["FAKE_RUN_EXIT"] = "2"; return null; } };
         using var g = new OrgRunRig(agent: agent);
         await g.R.PinAsync();
         var id = FakeOrgKeys.NewBundleId();
