@@ -883,7 +883,8 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 /**
  * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
- * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder. team / teamId: whose it is (null
+ * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder; with no team, also
+ * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
