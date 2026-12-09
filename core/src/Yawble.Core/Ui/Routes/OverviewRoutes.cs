@@ -98,6 +98,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
         var stalls = bus.StallRaises();
         needsYou += stalls.Count;
         foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.Title, s.Team));
+        // Deliverables declared complete with a card left out of Done ("Deliverable N completed but card M ... is still
+        // In Progress"), one each, until the card is moved to Done or worked again.
+        IReadOnlyList<Board.LeftOutEntry> leftOut;
+        try { leftOut = bus.Board?.LeftOutEntries() ?? []; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { leftOut = []; }
+        needsYou += leftOut.Count;
+        foreach (var l in leftOut) newest.Add(new(l.At, LeftOutKind, l.Title, l.Team));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -188,6 +195,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)
             ? when.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
             : at;
+
+    /// <summary>The alert kind of a deliverable completed with a card left out of Done.</summary>
+    internal const string LeftOutKind = "card";
 
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
 

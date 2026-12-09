@@ -1,0 +1,92 @@
+using System.Globalization;
+
+namespace Yawble.Core.Board;
+
+/// <summary>
+/// One Needs you entry: a deliverable declared complete with cards of it left out of Done (a tester's untested card, a
+/// card still In Progress or To Do), so the person can move or close them. One entry per deliverable, naming its cards.
+/// </summary>
+/// <param name="Team">The cards' team.</param>
+/// <param name="Deliverable">The completed deliverable.</param>
+/// <param name="At">When the newest of its cards was raised.</param>
+/// <param name="Title">The plain sentence the person reads ("Deliverable 12 completed but card 14 'Verify' is still In Progress").</param>
+/// <param name="Cards">The cards left out, by id.</param>
+public sealed record LeftOutEntry(string Team, long Deliverable, DateTimeOffset At, string Title, IReadOnlyList<CardRow> Cards);
+
+/// <summary>
+/// Cards left out of Done when their deliverable was declared complete, raised once to the person in Needs you.
+/// <list type="bullet">
+/// <item>On completion the board writes one trail line of kind <see cref="TrailKind"/> (from the board) on each card of
+///   the deliverable still out of Done, except a card waiting on the person (in Needs You already, or blocked, failed
+///   or asking): that line is the raise.</item>
+/// <item>A card is raised once per completion of its work: another completion signal with nothing new on the card adds
+///   no line. Once someone else has written on it (it was told again, reported on, moved by the person), a later
+///   completion that still leaves it out raises it again.</item>
+/// <item>The entry stands while a raised card is still out of Done and its deliverable's completion still ends it:
+///   moving the card to Done, or new work on it, takes it out.</item>
+/// </list>
+/// </summary>
+public static class LeftOutCards
+{
+    /// <summary>The trail line's kind that raises a card in Needs you.</summary>
+    public const string TrailKind = "needs you";
+
+    /// <summary>Whether the card, of a deliverable just declared complete, is left out of Done for the person to settle.</summary>
+    public static bool Raisable(CardRow card) =>
+        card.Lane != Lanes.Done && card.Lane != Lanes.NeedsYou && Lanes.Loudness(card.Status) == 0;
+
+    /// <summary>Whether the card's trail already raises it: a raise line with only the board's own lines after it.</summary>
+    public static bool AlreadyRaised(IReadOnlyList<TrailRow> trail)
+    {
+        var last = -1;
+        for (var i = 0; i < trail.Count; i++)
+            if (trail[i].Kind == TrailKind && trail[i].Source == BoardProjector.BoardSource) last = i;
+        if (last < 0) return false;
+        for (var i = last + 1; i < trail.Count; i++)
+            if (trail[i].Source != BoardProjector.BoardSource) return false;
+        return true;
+    }
+
+    /// <summary>The raise line on the card's trail.</summary>
+    public static string TrailLine(long deliverable, CardRow card) =>
+        $"Raised in Needs You: deliverable {deliverable} completed but this card is still {LaneLabel(card.Lane)}. " +
+        "Move it to Done, or give it to a member to finish.";
+
+    /// <summary>"To Do", "In Progress", ... for a lane id; the id itself when it is none of the four.</summary>
+    public static string LaneLabel(string lane)
+    {
+        foreach (var (id, label) in Lanes.All)
+            if (id == lane) return label;
+        return lane;
+    }
+
+    /// <summary>
+    /// The entries standing now, oldest first: the raised cards still out of Done and still ended by their deliverable's
+    /// completion, one entry per deliverable.
+    /// </summary>
+    public static IReadOnlyList<LeftOutEntry> Entries(BoardStore store) =>
+        [.. store.RaisedLeftOutCards()
+            .Where(r => Raisable(r.Card) && r.Card.Deliverable is not null)
+            .GroupBy(r => (Team: r.Card.Team.ToLowerInvariant(), Deliverable: r.Card.Deliverable!.Value))
+            .Select(g =>
+            {
+                var cards = g.Select(r => r.Card).OrderBy(c => c.Id).ToList();
+                var at = g.Max(r => BoardStore.Time(r.RaisedAt));
+                return new LeftOutEntry(cards[0].Team, g.Key.Deliverable, at, Title(g.Key.Deliverable, cards), cards);
+            })
+            .OrderBy(e => e.At).ThenBy(e => e.Deliverable)];
+
+    /// <summary>
+    /// "Deliverable 12 completed but card 14 'Verify the fix' is still In Progress"; with more cards, each with its lane:
+    /// "Deliverable 12 completed but cards 14 'Verify' (In Progress) and 15 'Docs' (To Do) are still out of Done".
+    /// </summary>
+    public static string Title(long deliverable, IReadOnlyList<CardRow> cards)
+    {
+        var d = deliverable.ToString(CultureInfo.InvariantCulture);
+        if (cards.Count == 1)
+            return $"Deliverable {d} completed but card {cards[0].Id.ToString(CultureInfo.InvariantCulture)} '{cards[0].Title}' is still {LaneLabel(cards[0].Lane)}";
+        var named = cards.Select(c => $"{c.Id.ToString(CultureInfo.InvariantCulture)} '{c.Title}' ({LaneLabel(c.Lane)})").ToList();
+        var list = string.Join(", ", named.Take(named.Count - 1)) + " and " + named[^1];
+        return $"Deliverable {d} completed but cards {list} are still out of Done";
+    }
+}

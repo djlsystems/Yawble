@@ -574,9 +574,10 @@ public sealed partial class TeamRepos
     public async Task<FetchResult> FetchBackAsync(MemberRef member, CancellationToken ct = default, long? deliverableId = null)
     {
         var repo = RepoOf(member.TeamId);
-        if (repo is null || Row(member.Id) is null) return FetchResult.Nothing;
+        if (repo is null || Row(member.Id) is not { } cloneRow) return FetchResult.Nothing;
         var checkout = CheckoutOf(member, repo);
         var result = await FetchBranchAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, checkout.Branch, SharedRepoPath(member.Team),
+            (cloneRow.FetchedSha, cloneRow.LastError),
             error => UpdateClone(member.Id, "last_error = $e", ("$e", error)),
             sha => UpdateClone(member.Id, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
             recordEvents: true, deliverableId);
@@ -588,6 +589,7 @@ public sealed partial class TeamRepos
         {
             if (ExtraRow(member.Id, extra.Name) is not { } row) continue;
             var r = await FetchBranchAsync(member, extra.Path, extra.BaseBranch, row.Path, row.Branch, ExtraSharedPath(member.Team, extra.Name),
+                (row.FetchedSha, row.LastError),
                 error => UpdateExtraClone(member.Id, extra.Name, "last_error = $e", ("$e", error)),
                 sha => UpdateExtraClone(member.Id, extra.Name, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
                 repoName: extra.Name);
@@ -635,10 +637,13 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Fetches a member's branch from its clone into a host repository (the team's, or a writable extra), then brings
-    /// that repository's shared view up to date. Never pushes; never runs git inside the clone.
+    /// that repository's shared view up to date. Never pushes; never runs git inside the clone. A clone whose branch is
+    /// still at the commit the last fetch-back brought in (<paramref name="last"/>, with no error left from it), when
+    /// that commit is still on the branch and the shared view is up to date, costs only the read of its tip: nothing is
+    /// fetched, landed, recorded or rewritten.
     /// </summary>
     private async Task<FetchResult> FetchBranchAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, string branch,
-        string sharedPath, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? deliverableId = null,
+        string sharedPath, (string? FetchedSha, string? LastError) last, Action<string> recordError, Action<string> recordFetched, CancellationToken ct, bool recordEvents = false, long? deliverableId = null,
         string? repoName = null)
     {
         var gitDir = Path.Combine(clonePath, ".git");
@@ -666,6 +671,15 @@ public sealed partial class TeamRepos
             if (listed.ExitCode != 0) return Fail("could not read the member's branch: " + listed.Stderr);
             var sha = listed.Stdout.Split('\t', 2)[0].Trim();
             if (sha.Length == 0) return FetchResult.Nothing; // no commit on the branch yet
+            // Unchanged since the last fetch-back, and the branch still has that commit (one reset since is fetched again).
+            if (AtFetchedSha(sha, last.FetchedSha, last.LastError) && !_staleShared.ContainsKey(SharedKey(sharedPath))
+                && (await Git.TryRunAsync(repoPath, ["merge-base", "--is-ancestor", sha, refName], ct)).ExitCode == 0)
+            {
+                if (repoName is null && Volatile.Read(ref _startTally) is { } tally) Interlocked.Increment(ref tally.Unchanged);
+                Logs.Diag.Debug("teams", $"{member.Qualified}: {branch} is still at {Short(sha)}, as last fetched back; nothing to do",
+                    ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)));
+                return FetchResult.Nothing;
+            }
             // A member that never committed (a Manager, usually) leaves no branch behind: nothing new to show.
             var baseSha = await Git.TryRunAsync(repoPath, ["rev-parse", "--verify", "-q", "refs/heads/" + baseBranch], ct);
             var known = await Git.TryRunAsync(repoPath, ["rev-parse", "--verify", "-q", refName], ct);
@@ -825,17 +839,46 @@ public sealed partial class TeamRepos
     private Task UpdateSharedLockedAsync(string team, TeamRepo repo, CancellationToken ct) =>
         UpdateSharedAtAsync(SharedRepoPath(team), repo.Path, repo.BaseBranch, ct);
 
+    /// <summary>
+    /// Fetches the team repository's branches into the shared view, and rewrites its bundle only when a branch head
+    /// moved, appeared or went (or the bundle is missing, or the last update did not finish): an unchanged bundle file
+    /// is left as it is, so members reading it are not disturbed for nothing.
+    /// </summary>
     private async Task UpdateSharedAtAsync(string shared, string repoPath, string baseBranch, CancellationToken ct)
     {
-        if (!Directory.Exists(Path.Combine(shared, "objects")))
+        var key = SharedKey(shared);
+        try
         {
-            Directory.CreateDirectory(shared);
-            await Git.RunAsync(null, ct, "init", "-q", "--bare", "-b", baseBranch, shared);
+            if (!Directory.Exists(Path.Combine(shared, "objects")))
+            {
+                Directory.CreateDirectory(shared);
+                await Git.RunAsync(null, ct, "init", "-q", "--bare", "-b", baseBranch, shared);
+            }
+            var before = await SharedHeadsAsync(shared, ct);
+            await Git.FetchLocalOrThrowAsync(shared, ["fetch", "-q", "--no-tags", "--prune", "--no-write-fetch-head", "--no-recurse-submodules", "--",
+                repoPath, "+refs/heads/*:refs/heads/*"], ct);
+            var after = await SharedHeadsAsync(shared, ct);
+            if (before != after || _staleShared.ContainsKey(key) || (after.Length > 0) != File.Exists(Path.Combine(shared, SharedBundleFile)))
+                await WriteSharedBundleAsync(shared, ct);
+            _staleShared.TryRemove(key, out _);
         }
-        await Git.FetchLocalOrThrowAsync(shared, ["fetch", "-q", "--no-tags", "--prune", "--no-write-fetch-head", "--no-recurse-submodules", "--",
-            repoPath, "+refs/heads/*:refs/heads/*"], ct);
-        await WriteSharedBundleAsync(shared, ct);
+        catch
+        {
+            // Not finished: the next update rewrites the bundle, and no fetch-back is skipped until then.
+            _staleShared[key] = 0;
+            throw;
+        }
     }
+
+    /// <summary>The shared view's branch heads, "ref sha" lines (empty when it has none).</summary>
+    private async Task<string> SharedHeadsAsync(string shared, CancellationToken ct) =>
+        await Git.RunAsync(shared, ct, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/");
+
+    /// <summary>Shared views whose last update failed part way (the bundle may be behind their branches).</summary>
+    private readonly ConcurrentDictionary<string, byte> _staleShared = new(PathComparison == StringComparison.OrdinalIgnoreCase
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    private static string SharedKey(string shared) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(shared));
 
     /// <summary>
     /// The file members fetch from (&lt;shared view&gt;/team.bundle, every branch). Fetching from a repository path
@@ -1060,8 +1103,15 @@ public sealed partial class TeamRepos
         return true;
 
         static bool AtFetched(string clonePath, string branch, string? fetchedSha, string? lastError) =>
-            fetchedSha is not null && lastError is null && string.Equals(CloneBranchTip(clonePath, branch), fetchedSha, StringComparison.Ordinal);
+            AtFetchedSha(CloneBranchTip(clonePath, branch), fetchedSha, lastError);
     }
+
+    /// <summary>
+    /// Whether a clone's branch tip is the commit the last fetch-back brought in, with no error left from it: the rule
+    /// both the start-up check and every fetch-back use to leave an unchanged clone alone.
+    /// </summary>
+    private static bool AtFetchedSha(string? tip, string? fetchedSha, string? lastError) =>
+        fetchedSha is not null && lastError is null && string.Equals(tip, fetchedSha, StringComparison.Ordinal);
 
     /// <summary>
     /// The commit a clone's branch is at, read from the clone's own ref files (the loose ref, else packed-refs), or
