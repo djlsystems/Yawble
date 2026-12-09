@@ -339,11 +339,91 @@ public class LeaseQueuedRunEndTests
         await rig.Quiet();
         Assert.Equal(WakeManagerPolicy.WakeDue, WakeManagerPolicy.NotWokenOf(rig.Ends(ada.CorrelationId, "Ada")[1]));
         Assert.Equal(0, rig.ManagerRuns());
-        for (var i = 0; i < 6; i++)
+        // The checks are timed from the wake's own due time (set from the real clock, not the rig's).
+        var due = DueOfAdasWake(rig, ada.CorrelationId);
+        foreach (var at in new[] { due.AddHours(-3), due.AddHours(-1), due, due + DeliverableStallRules.DefaultGrace })
         {
-            rig.Clock.Advance(TimeSpan.FromMinutes(30));
-            Assert.Equal(0, await rig.Engine.CheckStallsAsync(rig.Clock.Now, Ct));
+            Assert.Equal(0, await rig.Engine.CheckStallsAsync(at, Ct));
             Assert.Null((await rig.Engine.StallOfAsync(ada.CorrelationId, Ct))?.StalledSince);
         }
+    }
+
+    private static DateTimeOffset DueOfAdasWake(Rig rig, long deliverable)
+    {
+        using var s = rig.Db.OpenStore();
+        return s.NextWakeOf(s.AllMembers().Single(m => m.Name == "Ada").Id, deliverable)!.DueAt;
+    }
+
+    [Fact]
+    public async Task AWakeInAnotherDeliverable_APlainEndWakesTheManager_AndIsNotInMotion()
+    {
+        var runs = 0;
+        var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
+        {
+            if (Interlocked.Increment(ref runs) == 1)
+            {
+                await run.WakeMeAsync(10080, "weekly look at the nightly build", ct);
+                await run.HandbackAsync("watching it weekly", ct);
+            }
+            return RunResult.Ok; // the second run, in another deliverable, ends with no hand-back
+        });
+        await using var rig = await Rig.StartAsync(runner);
+
+        var a = await rig.Engine.PersonTellAsync("Alpha", "Ada", "watch the nightly build", ct: Ct);
+        await Wait.UntilAsync(() => rig.ManagerRuns() == 1, "the Manager's run for the hand-back in A");
+        await rig.Quiet();
+        var b = await rig.Engine.PersonTellAsync("Alpha", "Ada", "fix the login page", ct: Ct);
+        await Wait.UntilAsync(() => rig.ManagerRuns() == 2, "the Manager's run for the plain end in B");
+        await rig.Quiet();
+
+        var end = Assert.Single(rig.Ends(b.CorrelationId, "Ada"));
+        Assert.Null(WakeManagerPolicy.NotWokenOf(end));
+        Assert.Null(Payload(end)["wake"]);
+        Assert.False(WakeManagerPolicy.PassesOver(end));
+        RunContext manager;
+        lock (runner.Admitted) manager = runner.Admitted.Where(r => r.Member.Role == MemberRole.Manager).Last();
+        Assert.Contains(manager.Items, i => i.Seq == end.Seq);
+
+        // A's wake keeps A in motion; it does not keep B: B is seen at a dead end, then nudged after the grace period.
+        var t = rig.Clock.Now.AddMinutes(30);
+        Assert.Equal(0, await rig.Engine.CheckStallsAsync(t, Ct));
+        Assert.NotNull((await rig.Engine.StallOfAsync(b.CorrelationId, Ct))!.StalledSince);
+        Assert.Null((await rig.Engine.StallOfAsync(a.CorrelationId, Ct))!.StalledSince);
+        Assert.Equal(1, await rig.Engine.CheckStallsAsync(t + DeliverableStallRules.DefaultGrace, Ct));
+        Assert.Null((await rig.Engine.StallOfAsync(a.CorrelationId, Ct))!.StalledSince);
+    }
+
+    [Fact]
+    public async Task AWakeInTheDeliverable_KeepsItInMotionOnlyUntilDuePlusTheGrace()
+    {
+        var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
+        {
+            await run.WakeMeAsync(60, "check the build again", ct);
+            return RunResult.Ok;
+        });
+        await using var rig = await Rig.StartAsync(runner);
+
+        var ada = await rig.Engine.PersonTellAsync("Alpha", "Ada", "watch the build", ct: Ct);
+        await rig.Quiet();
+        await rig.Passes();
+        Assert.Equal(WakeManagerPolicy.WakeDue, WakeManagerPolicy.NotWokenOf(Assert.Single(rig.Ends(ada.CorrelationId, "Ada"))));
+        Assert.Equal(0, rig.ManagerRuns());
+
+        // The checks are given their own time, from the wake's due time; the bus clock stays put, so the wake never fires
+        // (as when its delivery is lost).
+        var due = DueOfAdasWake(rig, ada.CorrelationId);
+        var grace = DeliverableStallRules.DefaultGrace;
+        foreach (var at in new[] { due.AddMinutes(-50), due, due + grace })
+        {
+            Assert.Equal(0, await rig.Engine.CheckStallsAsync(at, Ct));
+            Assert.Null((await rig.Engine.StallOfAsync(ada.CorrelationId, Ct))!.StalledSince);
+        }
+
+        // Past due plus the grace and nothing has happened: a dead end again, nudged after the grace period.
+        var past = due + grace + TimeSpan.FromMinutes(1);
+        Assert.Equal(0, await rig.Engine.CheckStallsAsync(past, Ct));
+        Assert.NotNull((await rig.Engine.StallOfAsync(ada.CorrelationId, Ct))!.StalledSince);
+        Assert.Equal(1, await rig.Engine.CheckStallsAsync(past + grace, Ct));
+        Assert.Equal(1, rig.Runs("Ada"));
     }
 }
