@@ -454,7 +454,7 @@ public class HeavyLeaseTests
         cut.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
         Assert.Equal(["Ben"], await Queue(kit.Engine));
-        Assert.StartsWith("queued, position 1;", await Lease(ben, "status"));
+        Assert.StartsWith("queued, position 1;", await Lease(ben, "acquire"));
         Assert.True(kit.Idle["Ben"].Held);
 
         await kit.EndAsync("Ben", ben);
