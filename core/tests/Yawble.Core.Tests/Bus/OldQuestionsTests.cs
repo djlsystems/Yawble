@@ -279,17 +279,17 @@ public sealed class OldQuestionsTests
         Assert.False(statusError, status);
         Assert.DoesNotContain("Open decisions", status);
         Assert.Contains($"Old questions (", status);
-        Assert.Contains($"- question {asked.Seq} from Ada ({old.Age(rig.Clock.Now)}): MIT or Apache?", status);
+        Assert.Contains($"- question {asked.Seq} from Alpha/Ada ({old.Age(rig.Clock.Now)}): MIT or Apache?", status);
 
         var before = rig.MaxSeq();
-        var (said, error) = await tools.CallToolAsync("answer", new() { ["team"] = "Alpha", ["question"] = asked.Seq, ["answer"] = "MIT" }, Ct);
+        var (said, error) = await tools.CallToolAsync("answer", new() { ["team"] = "Alpha", ["question"] = (int)asked.Seq, ["answer"] = "MIT" }, Ct);
         Assert.True(error, said);
         Assert.StartsWith($"refused ({OldDecision.ReopenNeeded}): {old.ReopenQuestion}", said);
         Assert.Contains("only if they say yes, call answer again with reopen true", said);
         Assert.Equal(before, rig.MaxSeq());
         Assert.True(rig.Ended(root));
 
-        (said, error) = await tools.CallToolAsync("answer", new() { ["team"] = "Alpha", ["question"] = asked.Seq, ["answer"] = "MIT", ["reopen"] = true }, Ct);
+        (said, error) = await tools.CallToolAsync("answer", new() { ["team"] = "Alpha", ["question"] = (int)asked.Seq, ["answer"] = "MIT", ["reopen"] = true }, Ct);
         Assert.False(error, said);
         await rig.Quiet("Ada ran after the answer");
         Assert.False(rig.Ended(root));
