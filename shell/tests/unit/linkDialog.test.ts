@@ -16,9 +16,13 @@ function fake() {
   const calls: { method: string; params: any }[] = [];
   const listeners = new Set<(e: CoreEvent) => void>();
   let status: LinkStatus = { ...base };
+  // yawble-agent's state as credentials.status says it (null: a core that sends no yawbleAgent).
+  const agent: { state: string | null } = { state: null };
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
+      if (method === 'credentials.status')
+        return { claude: { mode: 'subscription' }, grok: { mode: 'login' }, ...(agent.state ? { yawbleAgent: { mode: 'yawbleCloud', cloud: { state: agent.state, message: null, siteHost: 'cloud.yawble.ai', orgName: 'Acme' } } } : {}) };
       if (method === 'link.pair') {
         status = { ...status, state: 'pairing', url: params.url, code: 'ABCD-2345', pairUrl: `${params.url}pair?code=ABCD-2345` };
       } else if (method === 'link.cancel') status = { ...base };
@@ -37,7 +41,7 @@ function fake() {
     onEvent: (l: (e: CoreEvent) => void) => { listeners.add(l); return () => listeners.delete(l); },
   } as unknown as YawbleApi;
   const push = (s: Partial<LinkStatus>) => { status = { ...status, ...s }; for (const l of listeners) l({ event: 'link.state', data: status }); };
-  return { api, calls, push };
+  return { api, calls, push, agent };
 }
 
 describe('the Cloud Link dialog', () => {
@@ -208,6 +212,91 @@ describe('the Cloud Link dialog: what people may do from the browser', () => {
     await flushPromises();
     expect(box(w, 'hostPrograms').checked).toBe(true);
     expect(box(w, 'installs').checked).toBe(false);
+    expect(box(w, 'yawbleAgent').checked).toBe(true); // the yawble-agent item: on unless the core says it is off
+  });
+});
+
+describe('the Cloud Link dialog: the yawble-agent item', () => {
+  const attached: Partial<LinkStatus> = { state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK', org: 'Acme', allows: { ...NONE, yawbleAgent: true } };
+  const box = (w: ReturnType<typeof mount>) => w.get('[data-test=link-allow-yawbleAgent]').element as HTMLInputElement;
+
+  it('is on by default and says agents here use yawble-agent, billed to the organization of the link', async () => {
+    for (const allows of [{ ...NONE, yawbleAgent: true }, { ...NONE }, undefined]) {
+      const f = fake();
+      f.agent.state = 'ready';
+      f.push({ ...attached, allows });
+      const w = mount(LinkDialog, { props: { api: f.api } });
+      await flushPromises();
+      expect(box(w).checked, JSON.stringify(allows)).toBe(true);
+      expect(box(w).disabled).toBe(false);
+      expect(w.get('[data-test=link-allow-yawbleAgent-text]').text()).toBe('Agents on this computer use yawble-agent, billed to Acme');
+      expect(w.find('[data-test=link-allow-yawbleAgent-org-off]').exists()).toBe(false);
+      w.unmount();
+    }
+    // No organization named: the line still reads.
+    const f = fake();
+    f.push({ ...attached, org: null });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-allow-yawbleAgent-text]').text()).toBe('Agents on this computer use yawble-agent, billed to your organization');
+  });
+
+  it('toggles with link.setAllows { yawbleAgent }, alone; Allow everything leaves it as it is', async () => {
+    const f = fake();
+    f.push(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    await w.get('[data-test=link-allow-yawbleAgent]').setValue(false);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ yawbleAgent: false }]);
+    expect(box(w).checked).toBe(false);
+    await w.get('[data-test=link-allow-yawbleAgent]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ yawbleAgent: false }, { yawbleAgent: true }]);
+    expect(box(w).checked).toBe(true);
+
+    await w.get('[data-test=link-allow-all]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').at(-1)!.params).not.toHaveProperty('yawbleAgent');
+    expect(w.findAll('label.check.group').some((l) => l.find('[data-test=link-allow-yawbleAgent]').exists())).toBe(false);
+  });
+
+  it('turned off by the organization: greyed and disabled with the reason, until it comes back on', async () => {
+    const f = fake();
+    f.agent.state = 'orgOff';
+    f.push(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(box(w).disabled).toBe(true);
+    expect(w.get('[data-test=link-yawble-agent]').classes()).toContain('off');
+    expect(w.get('[data-test=link-allow-yawbleAgent-org-off]').text()).toBe('Turned off by your organization');
+    w.unmount();
+
+    // Back on: the next open reads it again and the item is usable.
+    f.agent.state = 'ready';
+    const v = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(box(v).disabled).toBe(false);
+    expect(v.get('[data-test=link-yawble-agent]').classes()).not.toContain('off');
+    expect(v.find('[data-test=link-allow-yawbleAgent-org-off]').exists()).toBe(false);
+  });
+
+  it('a failed or missing yawble-agent read leaves the item usable; not attached: no item and no read', async () => {
+    const f = fake();
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=link-allow-yawbleAgent]').exists()).toBe(false);
+    expect(f.calls.some((c) => c.method === 'credentials.status')).toBe(false);
+    w.unmount();
+
+    const g = fake();
+    g.push(attached);
+    const call = g.api.call;
+    Object.assign(g.api, { call: async (method: string, params?: unknown) => { if (method === 'credentials.status') throw new Error('no'); return (call as any)(method, params); } });
+    const v = mount(LinkDialog, { props: { api: g.api } });
+    await flushPromises();
+    expect(box(v).disabled).toBe(false);
+    expect(v.find('[data-test=link-error]').exists()).toBe(false);
   });
 });
 
@@ -238,7 +327,8 @@ describe('the Cloud Link dialog: an attachment waits for the answer', () => {
 
     await w.get('[data-test=link-confirm-connect]').trigger('click');
     await flushPromises();
-    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.confirm']);
+    // Attached now: yawble-agent's state is read once, for its item.
+    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.confirm', 'credentials.status']);
     expect(w.find('[data-test=link-confirm]').exists()).toBe(false);
     expect(w.get('[data-test=link-phase]').text()).toBe('Attached. Connecting to the cloud…');
   });
