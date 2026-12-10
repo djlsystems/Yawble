@@ -298,7 +298,7 @@ function deliverablesGet(p: any) {
   const own = w.id === 10 ? cards : [];
   return {
     deliverable: w,
-    cards: own.map((c) => ({ id: c.id, title: c.title, lane: c.lane, member: c.member, status: c.status, time: c.time })),
+    cards: own.map((c) => ({ id: c.id, title: c.title, lane: c.lane, member: c.member, status: c.status, time: c.time, waiting: null })),
     messages: [
       { seq: 120, at: iso(1), kind: 'progress', from: 'DeveloperAda', member: 'DeveloperAda', text: 'Card 3: wiring the refund webhook' },
       { seq: 110, at: iso(25), kind: 'handback', from: 'TesterBen', member: 'TesterBen', text: `Card 5 verified on ${COMMIT_ADA.slice(0, 7)}: 42 tests pass.` },
