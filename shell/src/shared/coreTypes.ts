@@ -562,7 +562,8 @@ export interface DeliverablesListAnswer {
   backlog: boolean;
   now: string;
 }
-export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null }
+/** waiting: as BoardCard's (a finished card outside Done waits on the Manager); an older core sends none. */
+export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
 export type DeliverableMessageKind = 'instruction' | 'progress' | 'handback' | 'blocked' | 'decision' | 'completed' | 'failed' | 'stopped' | 'done' | 'closed' | 'expired';
 export interface DeliverableMessage { seq: number; at: string; kind: DeliverableMessageKind | string; from: string | null; member: string | null; text: string | null }
 export interface DeliverableDetail { deliverable: DeliverableRow; cards: DeliverableCardRow[]; messages: DeliverableMessage[]; spec: string | null; backlog: boolean }
