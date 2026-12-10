@@ -185,7 +185,12 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     should act on, merging them into team_retros with the Manager-only tool **team_retros_write** (the whole new text).
     Only an eventful deliverable gets one: a small, uneventful deliverable gets no retrospective, and a deliverable that was
     closed or expired instead of completed never does (nor does a retrospective's own deliverable).
-    A retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
+    When the Manager declares the deliverable complete, it does the retrospective right then, in the same run: the
+    answer to deliverable_complete says so, and the retrospective counts as done when that run reads the deliverable's
+    digest and ends normally. Otherwise a separate retrospective follows, at most one per deliverable: when a member
+    declared the deliverable (scheduled work), or when the Manager's run failed, was stopped or cut off, or ended
+    without reading the digest.
+    A separate retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
     dashboard and the Deliverables page's counts. On the Deliverables page, tick **Retrospectives** (shown with how many
     there are) to list them, each marked "Retro of #N" with the deliverable it looks back on.
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
