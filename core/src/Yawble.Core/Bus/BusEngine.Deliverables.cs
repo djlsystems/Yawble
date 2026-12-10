@@ -48,9 +48,19 @@ public sealed partial class BusEngine
             return _reads.DeliverablesOf(_store, [.. LiveRuns], r => _lease.ActivityOf(r, now), team, limit, now, time);
         }, ct);
 
+    /// <summary>The reason a run stopped by its deliverable's close records (and its member's card shows).</summary>
+    public const string ClosedReason = "the deliverable was closed";
+
+    /// <summary>The reason a run stopped by its deliverable's expiry records.</summary>
+    public const string ExpiredReason = "the deliverable expired";
+
     /// <summary>
-    /// A person closes a deliverable: it ends without being declared complete. Its pending wakes are cancelled; nothing
-    /// running is stopped (Stop does that) and what is already queued still runs: close is a record.
+    /// A person closes a deliverable: it ends without being declared complete, and its work ends with it. In one
+    /// transaction its pending wakes are cancelled and every delivery queued in it (for any member) is dropped, with the
+    /// queue places they alone held; then each run working it is stopped, recorded as stopped with
+    /// <see cref="ClosedReason"/>. The closed message carries the counts (wakesCancelled, queuedDropped, runsStopped).
+    /// From the close on, a stopped run's tool calls are refused (they would reopen it), and the scheduler starts nothing
+    /// queued before the end (<see cref="DropEndedWork"/>). New work from the person (a tell, an answer, a nudge) reopens it.
     /// </summary>
     public Task<Message> CloseDeliverableAsync(string team, long correlation, string? reason, CancellationToken ct = default) =>
         WithGate(() =>
@@ -58,15 +68,23 @@ public sealed partial class BusEngine
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
             if (_store.DeliverableEnded(correlation)) throw new BusRefusal("already_ended", "this deliverable has already ended");
-            return _store.InTransaction(() =>
+            var running = RunsWorking(correlation);
+            var m = _store.InTransaction(() =>
             {
                 var cancelled = _store.CancelWakes(correlation);
-                var m = Publish(new NewMessage(MessageTypes.DeliverableClosed,
-                    JsonSerializer.Serialize(new { team, reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(), wakesCancelled = cancelled }),
+                var dropped = _store.DropQueuedWorkOf(correlation);
+                return Publish(new NewMessage(MessageTypes.DeliverableClosed,
+                    JsonSerializer.Serialize(new
+                    {
+                        team, reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(), wakesCancelled = cancelled,
+                        queuedDropped = dropped, runsStopped = running.Count,
+                    }),
                     MessageTypes.PersonSource, correlation));
-                Log($"deliverable {correlation} of {team}: closed by the person");
-                return m;
             });
+            // Cancelled only once the end is recorded: a failed close stops nothing.
+            Stop(running, ClosedReason);
+            Log($"deliverable {correlation} of {team}: closed by the person; {running.Count} run(s) stopped");
+            return m;
         }, ct);
 
     /// <summary>Stops every run of the team working this deliverable (each is recorded as stopped). The number stopped.</summary>
@@ -75,16 +93,88 @@ public sealed partial class BusEngine
         {
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
-            var stopped = 0;
-            foreach (var a in _active.Values.Where(a => a.Context.Member.TeamId == teamId && a.Context.Correlation == correlation))
-            {
-                _stopRequested[a.Context.RunId] = true;
-                a.Cancel.Cancel();
-                stopped++;
-            }
-            Log($"deliverable {correlation} of {team}: stop requested for {stopped} run(s)");
-            return stopped;
+            var runs = RunsWorking(correlation).Where(a => a.Context.Member.TeamId == teamId).ToList();
+            Stop(runs, StoppedReason);
+            Log($"deliverable {correlation} of {team}: stop requested for {runs.Count} run(s)");
+            return runs.Count;
         }, ct);
+
+    // ------------------------------------------------------------------ the work of an ended deliverable
+
+    /// <summary>The active runs working a deliverable. Under the gate.</summary>
+    private List<ActiveRun> RunsWorking(long correlation) => [.. _active.Values.Where(a => a.Context.Correlation == correlation)];
+
+    /// <summary>Asks each run to stop, recording <paramref name="reason"/> as why it ended. Under the gate.</summary>
+    private void Stop(IEnumerable<ActiveRun> runs, string reason)
+    {
+        foreach (var a in runs)
+        {
+            _stopRequested[a.Context.RunId] = reason;
+            a.Cancel.Cancel();
+        }
+    }
+
+    /// <summary>The expiry sweep's stop (under the gate): the runs working the deliverable stop with <paramref name="reason"/>.</summary>
+    private int StopRunsOfEnded(long correlation, string reason)
+    {
+        var runs = RunsWorking(correlation);
+        Stop(runs, reason);
+        return runs.Count;
+    }
+
+    /// <summary>Whether the run was stopped because its deliverable was closed or expired (the reason), else null.</summary>
+    private string? EndedDeliverableStop(long runId) =>
+        _stopRequested.TryGetValue(runId, out var why) && why is ClosedReason or ExpiredReason ? why : null;
+
+    /// <summary>
+    /// A run of a closed or expired deliverable that is still finishing acts no more: a tell would reopen the deliverable,
+    /// a hand-back would wake the Manager in it. Called with every tool's run check, under the gate.
+    /// </summary>
+    private void EnsureDeliverableNotEnded(RunContext run)
+    {
+        if (EndedDeliverableStop(run.RunId) is not { } why) return;
+        var ended = why == ClosedReason ? "this deliverable was closed" : "this deliverable expired";
+        throw new BusRefusal("deliverable_ended", $"{ended}; your run is being stopped and nothing more is sent from it. End your turn, do not retry");
+    }
+
+    /// <summary>
+    /// A run stopped by its deliverable's end that the runner reported failed in its own words (a cut-off agent, one
+    /// that never started) is recorded as stopped with the end's reason, and so is never retried.
+    /// </summary>
+    private RunResult? EndedDeliverableResult(RunContext run, RunResult? result) =>
+        result is { Succeeded: false } && EndedDeliverableStop(run.RunId) is { } why
+            ? result with { Reason = why, FailureClass = FailureClasses.Stopped }
+            : result;
+
+    /// <summary>
+    /// Before a queued run starts (under the gate, in the admission's transaction): the member's undelivered work of a
+    /// deliverable the person closed or the app expired is dropped when it was queued before that end, or when the
+    /// deliverable is still ended (what a stopped run sent as it ended). Work after a reopening (the person's new tell
+    /// or answer) runs. One row read per deliverable in the batch. What is left, in order.
+    /// </summary>
+    private List<BusStore.PendingRow> DropEndedWork(IReadOnlyList<BusStore.PendingRow> unstarted)
+    {
+        var ends = new Dictionary<long, (long EndSeq, bool StillEnded)?>();
+        var kept = new List<BusStore.PendingRow>(unstarted.Count);
+        var dropped = 0;
+        foreach (var row in unstarted)
+        {
+            if (!ends.TryGetValue(row.Correlation, out var end)) ends[row.Correlation] = end = _store.StoppingEndOf(row.Correlation);
+            if (end is { } e && (e.StillEnded || row.Seq < e.EndSeq))
+            {
+                _store.DropPending(row.Subscriber, row.Seq);
+                dropped++;
+                continue;
+            }
+            kept.Add(row);
+        }
+        if (dropped > 0)
+        {
+            Log($"{dropped} queued delivery(ies) dropped: their deliverable was closed or expired");
+            Signal(); // the admission that started nothing gives its place to the next entry
+        }
+        return kept;
+    }
 
     /// <summary>A person nudges a quiet deliverable: its Manager is told to pick it up (joins the thread; reopens it).</summary>
     public async Task<Message> NudgeDeliverableAsync(string team, long correlation, string? note = null, CancellationToken ct = default)
@@ -173,10 +263,7 @@ public sealed partial class BusEngine
         var lastPerson = thread.LastOrDefault(m => m.Source == MessageTypes.PersonSource)?.Seq ?? 0;
         if (thread.Any(m => m.Seq > lastPerson && m.Payload.Contains($"\"{IdleOfferMarker}\":true", StringComparison.Ordinal))) return false;
         // It already waits on the person: a question nobody has answered yet. Reminding the owner only makes it ask again.
-        // (Answered: a reply to it, or anything the person told the asker later in the deliverable; BusStore.OpenDecisions.)
-        if (thread.Any(q => q.Type == MessageTypes.NeedsDecision
-                && !thread.Any(a => a.Source == MessageTypes.PersonSource
-                    && (a.CausationSeq == q.Seq || (a.Seq > q.Seq && a.Type == MessageTypes.InstructionPrefix + q.Source))))) return false;
+        if (thread.Any(q => q.Type == MessageTypes.NeedsDecision && !DecisionAnswers.IsAnswered(q, thread))) return false;
         if (Busy(run.Member, correlation, watcher: null).Count != 0) return false;
         if (_store.Pending(run.Member.Qualified).Any(p => p.Correlation == correlation && !p.Started)) return false;
         if (_store.OpenWakes(correlation) != 0) return false;

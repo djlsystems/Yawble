@@ -25,7 +25,8 @@ public sealed partial class BusEngine
     // the order; the waiter is the body to run once admitted. A restart drops waiters and their rows.
     private readonly Dictionary<long, SessionWaiter> _sessionWaiters = [];
     private readonly Dictionary<long, SessionRun> _sessions = [];
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, bool> _stopRequested = new(); // read outside the gate
+    // The runs asked to stop, each with the reason its end records. Read outside the gate.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _stopRequested = new();
 
     private sealed record SessionWaiter(MemberRef Member, long QueueId, Func<CancellationToken, Task> Body, SessionTicket Ticket);
 
@@ -47,6 +48,12 @@ public sealed partial class BusEngine
     /// </summary>
     private MemoryWait? _memoryWait;
 
+    /// <summary>
+    /// Under the gate. Why the queue waits at the last admission when the kernel memory watchdog held every start; null
+    /// otherwise. While it is set, <see cref="_memoryWait"/> is null: the hold is what the queue waits for.
+    /// </summary>
+    private Ops.KernelMemoryHold? _kernelHold;
+
     /// <summary>Slots in use now: every live sandbox, of every team and kind.</summary>
     private int SlotsInUse => _active.Count + _sessions.Count;
 
@@ -54,6 +61,9 @@ public sealed partial class BusEngine
         _sessions.ContainsKey(memberId) || _sessionWaiters.Values.Any(w => w.Member.Id == memberId);
 
     private bool StopWasRequested(long runId) => _stopRequested.ContainsKey(runId);
+
+    /// <summary>Why a stopped run ended: the reason its stop gave (the person's Stop, or its deliverable's end).</summary>
+    private string StopReasonOf(long runId) => _stopRequested.TryGetValue(runId, out var why) ? why : StoppedReason;
 
     // ------------------------------------------------------------------ interactive sessions
 
@@ -90,6 +100,9 @@ public sealed partial class BusEngine
 
     internal Task<MemoryWait?> SessionMemoryWaitAsync(SessionTicket ticket) =>
         WithGate(() => _sessionWaiters.Values.Any(w => w.Ticket == ticket) ? _memoryWait : null, CancellationToken.None);
+
+    internal Task<Ops.KernelMemoryHold?> SessionKernelHoldAsync(SessionTicket ticket) =>
+        WithGate(() => _sessionWaiters.Values.Any(w => w.Ticket == ticket) ? _kernelHold : null, CancellationToken.None);
 
     /// <summary>The person closes the window before the session was admitted: its queue entry is removed.</summary>
     internal Task WithdrawSessionAsync(SessionTicket ticket) =>
@@ -208,7 +221,7 @@ public sealed partial class BusEngine
             var run = _active.Values.FirstOrDefault(a => a.Context.Member.Id == memberId);
             if (run is not null)
             {
-                _stopRequested[run.Context.RunId] = true;
+                _stopRequested[run.Context.RunId] = StoppedReason;
                 run.Cancel.Cancel();
                 Log($"run {run.Context.RunId} of {run.Context.Member.Qualified}: stop requested");
                 return true;
@@ -249,6 +262,9 @@ public sealed partial class BusEngine
     /// <summary>The going runs' memory was measured again: admission runs again, so a run waiting for memory may start.</summary>
     public void MemoryMeasured() => Signal();
 
+    /// <summary>The kernel memory watchdog's state changed or Run anyway turned on: admission runs again, so held runs may start.</summary>
+    public void KernelHoldChanged() => Signal();
+
     // ------------------------------------------------------------------ what the UI shows
 
     /// <summary>
@@ -285,7 +301,7 @@ public sealed partial class BusEngine
                 var m = members.GetValueOrDefault(q.MemberId);
                 return new QueuedEntry(i + 1, queue.Count, m?.Team ?? "", m?.Name ?? "", q.Kind, q.EnqueuedAt,
                     (long)Math.Max(0, (now - Parse(q.EnqueuedAt)).TotalMilliseconds),
-                    SchedulerSnapshot.QueuedLabel(q.Kind, i + 1, queue.Count, _memoryWait)) { MemoryWait = _memoryWait };
+                    SchedulerSnapshot.QueuedLabel(q.Kind, i + 1, queue.Count, _memoryWait, _kernelHold)) { MemoryWait = _memoryWait, KernelMemoryHold = _kernelHold };
             }).ToArray();
 
             // Per team: how many runs and sessions it had, their summed wait and the longest one.
@@ -312,7 +328,7 @@ public sealed partial class BusEngine
                         w.Count, w.Sum, w.Max);
                 }).ToArray();
 
-            return new SchedulerSnapshot(live.Count, limit, queued.Length, live, queued, teams) { MemoryWait = queued.Length > 0 ? _memoryWait : null };
+            return new SchedulerSnapshot(live.Count, limit, queued.Length, live, queued, teams) { MemoryWait = queued.Length > 0 ? _memoryWait : null, KernelMemoryHold = queued.Length > 0 ? _kernelHold : null };
         }, ct);
 
     // Each member's run waits so far (count, sum and longest, in ms) and the newest run they include. Under the gate.

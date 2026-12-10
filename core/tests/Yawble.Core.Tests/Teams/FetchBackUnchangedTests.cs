@@ -150,9 +150,10 @@ public class FetchBackUnchangedTests
         lock (calls)
         {
             Assert.Contains(calls, c => Is(c, "fetch") && c.Contains("refs/sandbox/fetch/", StringComparison.Ordinal));
-            // The shared view was fetched into, its heads compared, and the bundle not written.
+            // The shared view was fetched into, its heads compared with its own and the bundle's, and the bundle not written.
             Assert.Contains(calls, c => Is(c, "fetch") && c.Contains("+refs/heads/*:refs/heads/*", StringComparison.Ordinal));
-            Assert.DoesNotContain(calls, c => Is(c, "bundle"));
+            Assert.Contains(calls, c => Is(c, "bundle list-heads"));
+            Assert.DoesNotContain(calls, c => Is(c, "bundle create"));
         }
         var now = Snapshot(bundle);
         Assert.Equal(was.Bytes, now.Bytes);
@@ -175,7 +176,8 @@ public class FetchBackUnchangedTests
 
         await f.Repos.FetchBackAllAsync([ada], Ct);
 
-        lock (calls) Assert.DoesNotContain(calls, c => Is(c, "fetch") || Is(c, "bundle"));
+        // The start-up pass reads the shared view and its bundle (they match), and fetches or writes nothing.
+        lock (calls) Assert.DoesNotContain(calls, c => Is(c, "fetch") || Is(c, "bundle create"));
         lock (seen) Assert.Equal("start-up fetch-back: fetched 0 clones, 0 behind, 1 unchanged",
             Assert.Single(seen, e => e.Text.StartsWith("start-up fetch-back", StringComparison.Ordinal)).Text);
         Assert.Equal(was.Time, File.GetLastWriteTimeUtc(bundle));

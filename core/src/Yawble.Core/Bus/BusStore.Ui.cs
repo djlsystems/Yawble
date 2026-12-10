@@ -138,7 +138,7 @@ public sealed partial class BusStore
 
     /// <summary>
     /// Deletes a member with everything that addresses it: subscriptions, cursor, pending deliveries, queue entry,
-    /// runs (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
+    /// runs and their items (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
     /// person are closed (a later hire with the same name starts with none); returns how many of each.
     /// </summary>
     public (int NetworkAsks, int FolderAsks) DeleteMember(MemberRef member)
@@ -155,37 +155,70 @@ public sealed partial class BusStore
     }
 
     /// <summary>
-    /// needs_decision messages from a team's members that the person has not answered yet. A question is answered by a
-    /// reply to it, or by anything the person told that member later in the same deliverable: an answer to one question
-    /// also settles the same question asked again earlier (a second run asking twice), and so does a reply sent with
-    /// Tell instead of Answer.
+    /// needs_decision messages from a team's members that the person has not answered yet (<see cref="DecisionAnswers"/>):
+    /// a question is answered by a reply to it, or by a later reply to another question of the same member in the same
+    /// deliverable (a second run asking twice). A nudge or any other later tell in the person's name answers nothing.
+    /// Only questions in deliverables that have not ended: one in a completed, closed or expired deliverable is an old
+    /// question (<see cref="OldDecisions"/>), not an open one.
     /// </summary>
     public IReadOnlyList<Message> OpenDecisions(string team) =>
         Messages(
             """
             WHERE type = $type AND source LIKE $prefix ESCAPE '\'
-            """ + Unanswered,
-            ("$type", MessageTypes.NeedsDecision), ("$prefix", team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%"),
-            ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix));
+            """ + Unanswered + NotEnded,
+            ("$type", MessageTypes.NeedsDecision), ("$prefix", TeamPrefix(team)));
 
     /// <summary>
     /// Every team's open questions (<see cref="OpenDecisions(string)"/>'s rule) from one statement, by team name, oldest
     /// first within a team. A reader that shows all teams asks once, not once per team.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisionsByTeam() =>
-        Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered,
-                ("$type", MessageTypes.NeedsDecision), ("$person", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix))
+        Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered + NotEnded,
+                ("$type", MessageTypes.NeedsDecision))
             .GroupBy(m => m.Source[..m.Source.IndexOf('/')], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<Message>)[.. g], StringComparer.OrdinalIgnoreCase);
 
-    // Not answered: no reply to the question, and nothing the person told the asker later in the same deliverable.
-    private const string Unanswered =
-        """
+    /// <summary>
+    /// A team's old questions, oldest first: unanswered (the same <see cref="DecisionAnswers"/> rule) in deliverables that
+    /// have ended, each with how its deliverable ended and when (its newest end; for an expiry, its last activity, as the
+    /// Deliverables page's endedAt). One statement.
+    /// </summary>
+    public IReadOnlyList<OldDecision> OldDecisions(string team)
+    {
+        using var cmd = Command(
+            $"""
+            SELECT m.seq, m.type, m.payload, m.source, m.correlation_id, m.causation_seq, m.depth, m.occurred_at, e.type, e.occurred_at, e.payload
+            FROM messages m JOIN deliverable_heads h ON h.id = m.correlation_id JOIN messages e ON e.seq = h.last_end
+            WHERE m.type = $type AND m.source LIKE $prefix ESCAPE '\'
+              AND (h.last_instr IS NULL OR h.last_instr < h.last_end)
+              AND {DecisionAnswers.UnansweredSql("m")}
+            ORDER BY m.seq;
+            """,
+            ("$type", MessageTypes.NeedsDecision), ("$prefix", TeamPrefix(team)));
+        using var r = cmd.ExecuteReader();
+        var list = new List<OldDecision>();
+        while (r.Read())
+        {
+            var question = new Message(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4),
+                r.IsDBNull(5) ? null : r.GetInt64(5), r.GetInt32(6), ParseTime(r.GetString(7)));
+            var endType = r.GetString(8);
+            var endedAt = ParseTime(r.GetString(9));
+            // As the Deliverables page's endedAt: an expired deliverable ended at its last activity (the expiry's endedAt).
+            if (endType == MessageTypes.DeliverableExpired) endedAt = ExpiredEnd(r.GetString(10)) ?? endedAt;
+            list.Add(new OldDecision(question, OldDecision.StateOf(endType), endedAt));
+        }
+        return list;
+    }
 
-          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = messages.seq AND a.source = $person)
-          AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = $person AND a.correlation_id = messages.correlation_id
-                          AND a.seq > messages.seq AND a.type = $instr || messages.source)
-        """;
+    private static string TeamPrefix(string team) => team.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "/%";
+
+    // Not answered: no reply to the question, and no later reply to another question of the same asker in the deliverable.
+    private static readonly string Unanswered = "\n  AND " + DecisionAnswers.UnansweredSql("messages");
+
+    // Its deliverable has not ended (BusStore.DeliverableEnded's rule: no end newer than its newest instruction).
+    private const string NotEnded =
+        "\n  AND NOT EXISTS (SELECT 1 FROM deliverable_heads h WHERE h.id = messages.correlation_id" +
+        " AND h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))";
 
     /// <summary>A member's newest run (its card shows the reason: completed, failed, stopped...), found through ix_runs_member.</summary>
     public RunRow? LastRun(long memberId) =>

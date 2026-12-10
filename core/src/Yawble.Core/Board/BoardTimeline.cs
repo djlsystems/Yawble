@@ -23,6 +23,13 @@ public sealed class BoardTimeline(BoardStore store)
         return OfCard(fresh, lines, live, now, WithQueued(runs ?? store.RunsOf(wf), wf, live, now));
     }
 
+    /// <summary>
+    /// A card's timeline from what the caller read for many cards at once (board.list): the card after its rebuild, its
+    /// lines, and its deliverable's runs as stored (the live run-queue waits are added here, as <see cref="OfCard(CardRow, IReadOnlyList{LiveRunActivity}, DateTimeOffset, IReadOnlyList{RunSpan}?)"/> does).
+    /// </summary>
+    public static CardTimeline OfCardRead(CardRow fresh, IReadOnlyList<TimelineLine> lines, IReadOnlyList<LiveRunActivity> live, DateTimeOffset now, IReadOnlyList<RunSpan> runs) =>
+        fresh.Deliverable is not { } wf ? OfCard(fresh, lines, live, now, runs) : OfCard(fresh, lines, live, now, WithQueued(runs, wf, live, now));
+
     /// <summary>A card's timeline from what is already read: the card (after its rebuild), its lines and its deliverable's runs.</summary>
     private static CardTimeline OfCard(CardRow fresh, IReadOnlyList<TimelineLine> lines, IReadOnlyList<LiveRunActivity> live, DateTimeOffset now,
         IReadOnlyList<RunSpan> deliverableRuns)
@@ -168,9 +175,8 @@ public sealed class BoardTimeline(BoardStore store)
         var asks = new List<ActivitySpan>();
         foreach (var q in thread.Where(m => m.Type == MessageTypes.NeedsDecision && Same(MemberOf(m.Source), member)))
         {
-            // Answered: a reply to it, or anything the person told the asker later (as BusStore.OpenDecisions reads it).
-            var answer = thread.FirstOrDefault(a => a.Source == MessageTypes.PersonSource
-                && (a.CausationSeq == q.Seq || (a.Seq > q.Seq && a.Type == MessageTypes.InstructionPrefix + q.Source)));
+            // Answered as BusStore.OpenDecisions reads it.
+            var answer = DecisionAnswers.Answer(q, thread);
             asks.Add(new ActivitySpan(q.OccurredAt, answer?.OccurredAt ?? now));
             if (answer is not null) markers.Add(new TimeMarker(TimeMarkers.DecisionAnswered, answer.OccurredAt));
         }

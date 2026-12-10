@@ -133,15 +133,16 @@ public sealed class BusFactsTests
     }
 
     [Fact]
-    public void A_question_the_person_answered_or_wrote_to_its_asker_after_is_not_open()
+    public void A_question_the_person_answered_is_not_open_but_one_only_told_something_else_after_is()
     {
         var question = Msg(2, MessageTypes.NeedsDecision, "{\"question\":\"Which?\"}", Manager.Qualified, cause: 1);
         var answer = Msg(3, MessageTypes.Instruction(Manager), BatchText.InstructionPayload("The first"), MessageTypes.PersonSource, cause: 2);
-        var later = Msg(4, MessageTypes.Instruction(Manager), BatchText.InstructionPayload("Go on"), MessageTypes.PersonSource);
+        var later = Msg(4, MessageTypes.Instruction(Manager), BatchText.InstructionPayload("Go on"), MessageTypes.PersonSource, cause: 1);
 
         Assert.Same(question, DeliverableIdleness.OpenQuestion([Instruction(1, Manager, "Build"), question]));
         Assert.Null(DeliverableIdleness.OpenQuestion([Instruction(1, Manager, "Build"), question, answer]));
-        Assert.Null(DeliverableIdleness.OpenQuestion([Instruction(1, Manager, "Build"), question, later]));
+        // A nudge or a result told in the person's name answers nothing.
+        Assert.Same(question, DeliverableIdleness.OpenQuestion([Instruction(1, Manager, "Build"), question, later]));
     }
 
     // ------------------------------------------------------------------ the lease as it is read

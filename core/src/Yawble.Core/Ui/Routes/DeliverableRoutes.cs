@@ -47,6 +47,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             o["status"] = w.State != "open" ? w.State : row?.Status;
             o["waitingFor"] = row?.WaitingFor;
             o["memoryWait"] = S(row?.MemoryWait);
+            o["kernelMemoryHold"] = S(row?.KernelMemoryHold);
         }
         return items;
     }
@@ -110,11 +111,14 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var live = await bus.LiveActivityAsync(ct);
             var now = board.Store.UtcNow();
             var lanes = Board.Lanes.All.Select(l => l.Id).ToList();
+            var teams = await bus.TeamsAsync(ct);
             foreach (var c in board.Store.CardsOfDeliverable(deliverable).OrderBy(c => lanes.IndexOf(c.Lane) is var i && i < 0 ? lanes.Count : i).ThenBy(c => c.Id))
                 cards.Add(new JsonObject
                 {
                     ["id"] = c.Id, ["title"] = c.Title, ["lane"] = c.Lane, ["member"] = c.Member, ["status"] = c.Status,
                     ["time"] = board.Timeline.OfCard(c, live, now).Time.ToJson(),
+                    // What a finished card not yet in Done waits on, as the board's cards carry it; null otherwise.
+                    ["waiting"] = Board.BoardService.Waiting(c, teams),
                 });
         }
         var thread = await bus.DeliverableThreadAsync(deliverable, ct);
@@ -170,13 +174,16 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         node["waitingFor"] = r.WaitingFor;
         // With waitingFor slot: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
         node["memoryWait"] = S(r.MemoryWait);
+        // With waitingFor slot: {pagedPoolMb, percentOfRam, holdPercent, text} while the kernel memory watchdog holds every start.
+        node["kernelMemoryHold"] = S(r.KernelMemoryHold);
         node["working"] = r.Working;
         node["item"] = r.Item is { } i ? new JsonObject { ["label"] = i.Label, ["title"] = i.Title, ["archived"] = i.Archived } : null;
         // State is running | lease | queued | waits-for-run | held | pending; waitsFor names the sender with waits-for-run;
-        // memoryWait (queued only) says the queue waits for memory.
+        // memoryWait (queued only) says the queue waits for memory; kernelMemoryHold (queued only) that the watchdog holds it.
         node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject
         {
             ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
+            ["kernelMemoryHold"] = S(m.KernelMemoryHold),
         })]);
         // The stall watcher nudged its Manager or raised it, and nothing is in motion: { stalledSince, nudges, raised }; null otherwise.
         node["stall"] = StallJson.Of(stalls, r.Summary.Id);

@@ -309,7 +309,7 @@ public static class LogSources
             $"({IsTeamOf("t.source")} OR substr(t.type, 1, 18 + length(@team) + 1) = 'agent.instruction.' || @team || '/' OR json_extract(t.payload, '$.team') = @team)",
             "(t.source = @member OR t.type = 'agent.instruction.' || @member)",
             // A deliverable goes whole or not at all, by the one decision MessagesPrepare takes: its messages, the runs and wakes
-            // they caused (first: a run points at its message), and its own rows (the deliverables list's row, its teams, expiry,
+            // they caused (first: a run points at its message; a run's run_items go with it by ON DELETE CASCADE), and its own rows (the deliverables list's row, its teams, expiry,
             // goal, pull requests and time accounting lines).
             new("messages", "occurred_at", 365,
                 "the messages of deliverables that ended before the cutoff, and of app events from before it: the deliverable leaves the Deliverables page, the team page and its goal, and the Monitor's history starts after it. A deliverable still open, one with a question not answered, anything a member or the board has not read yet, and each member's newest report are never pruned.",
@@ -386,19 +386,23 @@ public static class LogSources
             ],
             "c.team = @team", "c.team = @team AND t.source = @name",
             // Only a card in Done loses old lines; a card on the board keeps all of its history. A card whose timeline is still to
-            // be filled in from its lines (TimelineRebuild) keeps them. A card cleared from Done whose newest line is older than
-            // the cutoff goes whole: its lines and its timeline with it.
+            // be filled in from its lines (TimelineRebuild) keeps them. A card in Done, cleared or not, with nothing newer than
+            // the cutoff and nothing that still needs it (DoneCardGoes) goes whole: its lines, its timeline, its retries and
+            // its hosts with it.
             new("board_trail", "at", 365,
-                "the history of cards in Done before the cutoff: who moved them, the comments and what the team said. A card cleared from Done with nothing newer goes from the board's data, with its time accounting, so its deliverable's time and its backlog item's card count leave it out. A card in Done also loses its time accounting before the cutoff, so its time and its deliverable's count only what is newer. A card on the board keeps all of its history. Backlog items archived before the cutoff are deleted, with the record of their dispatches.",
+                "the history of cards in Done before the cutoff: who moved them, the comments and what the team said. A card in Done (cleared or not) that has not changed since the cutoff goes from the board's data, with its time accounting, retries and hosts, so its deliverable's time and its backlog item's card count leave it out; a card of a deliverable still open, of one a goal or a backlog item in the list points to, stays. A card in Done also loses its time accounting before the cutoff, so its time and its deliverable's count only what is newer. A card on the board keeps all of its history. Backlog items archived before the cutoff are deleted, with the record of their dispatches.",
                 Where: "card_id IN (SELECT id FROM board_cards WHERE lane = 'done' AND timeline_rebuild = 0)",
                 Also:
                 [
                     // A card in Done loses its old time accounting lines too, all but its newest state line (what it is in now,
                     // which the next change of state is compared with); a Scheduled span still running stays.
                     new("board_timeline", "COALESCE(until, at)", null, "", Where: DoneCardOldLine),
-                    new("board_timeline", "(SELECT c.updated_at FROM board_cards c WHERE c.id = board_timeline.card_id)", null, "",
-                        Where: $"card_id IN (SELECT id FROM board_cards WHERE {ClearedCardGoes})"),
-                    new("board_cards", "updated_at", null, "", Where: ClearedCardGoes),
+                    // A card that goes: every row keyed by its id, then the card (retries and hosts would also go by their
+                    // ON DELETE CASCADE; named here so the preview counts them).
+                    new("board_timeline", CardTime("board_timeline"), null, "", Where: $"card_id IN (SELECT id FROM board_cards WHERE {DoneCardGoes})"),
+                    new("board_card_retries", CardTime("board_card_retries"), null, "", Where: $"card_id IN (SELECT id FROM board_cards WHERE {DoneCardGoes})"),
+                    new("board_card_hosts", CardTime("board_card_hosts"), null, "", Where: $"card_id IN (SELECT id FROM board_cards WHERE {DoneCardGoes})"),
+                    new("board_cards", "updated_at", null, "", Where: DoneCardGoes),
                     // The backlog's archive: an item archived before the cutoff goes with the record of its dispatches.
                     new("backlog_items", "archived_at", null, "", Where: "archived_at IS NOT NULL"),
                 ])),
@@ -429,7 +433,9 @@ public static class LogSources
     /// <item>every subscriber's cursor, the board's projector and every active Concierge watch have read past its newest
     /// message, and no subscription lacks a cursor (one without reads from the start);</item>
     /// <item>none of its messages waits for delivery, and no wake of it is still to fire;</item>
-    /// <item>it has no question not answered (BusStore.OpenDecisions' rule) and no script's open decision;</item>
+    /// <item>it has no question not answered (DecisionAnswers.UnansweredSql, the rule BusStore.OpenDecisions uses: answered
+    /// only by a reply to it, or a later reply to another question of the same asker in the deliverable; a nudge or any
+    /// other later tell in the person's name answers nothing) and no script's open decision;</item>
     /// <item>no run of it is going, started or ended after the cutoff, or is a member's newest run (the member card shows it);</item>
     /// <item>no ask of it waits for an answer, no card of it is on the board out of Done, no backlog item in the list was
     /// dispatched to it, no script run going waits on it, and no active Concierge watch is about it;</item>
@@ -454,9 +460,7 @@ public static class LogSources
           AND NOT EXISTS (SELECT 1 FROM pending_deliveries p JOIN messages m ON m.seq = p.seq WHERE m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.correlation_id = h.id AND q.type = '{Bus.MessageTypes.NeedsDecision}'
-                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = q.seq AND a.source = '{Bus.MessageTypes.PersonSource}')
-                AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.source = '{Bus.MessageTypes.PersonSource}' AND a.correlation_id = q.correlation_id
-                                AND a.seq > q.seq AND a.type = '{Bus.MessageTypes.InstructionPrefix}' || q.source))
+                AND {Bus.DecisionAnswers.UnansweredSql("q")})
           AND NOT EXISTS (SELECT 1 FROM script_uses u JOIN messages m ON m.seq = u.failure_decision_seq WHERE m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM runs r JOIN messages m ON m.seq = r.causation_seq WHERE m.correlation_id = h.id
                 AND (r.state = 'running' OR r.started_at >= @cutoff OR coalesce(r.ended_at, '') >= @cutoff
@@ -512,11 +516,26 @@ public static class LogSources
         "ELSE 'teams/" + Concierge.ConciergeService.Team + "/members/c-' || substr(concierge_conversations.id, 1, 12) END";
 
     /// <summary>
-    /// A board card that pruning deletes (with its trail and timeline): cleared from Done (0037), cleared before the cutoff,
-    /// and with no trail line from the cutoff on. Its time column is updated_at, so it also has not changed since.
+    /// A board card that pruning deletes, with every row keyed by its id (board_trail, board_timeline, board_card_retries,
+    /// board_card_hosts): in Done, cleared from it (0037) before the cutoff or not cleared at all, with no trail line from the
+    /// cutoff on (its time column is updated_at, so it also has not changed since). Its deliverable, when it has one, must
+    /// have ended (deliverable_heads, the rule of the Team messages prune) or be gone, and no goal (deliverable_goals) and no
+    /// backlog item still in the list (its latest dispatch or any in backlog_dispatches) may point to it: those keep only the
+    /// deliverable's id and read its cards live, so the card stays while they do.
     /// </summary>
-    private const string ClearedCardGoes =
-        "lane = 'done' AND cleared_at IS NOT NULL AND cleared_at < @cutoff AND NOT EXISTS (SELECT 1 FROM board_trail t WHERE t.card_id = board_cards.id AND t.at >= @cutoff)";
+    private const string DoneCardGoes =
+        "lane = 'done' AND (cleared_at IS NULL OR cleared_at < @cutoff) " +
+        "AND NOT EXISTS (SELECT 1 FROM board_trail t WHERE t.card_id = board_cards.id AND t.at >= @cutoff) " +
+        "AND (deliverable IS NULL OR (" +
+        "NOT EXISTS (SELECT 1 FROM deliverable_heads h WHERE h.id = board_cards.deliverable " +
+        "AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))) " +
+        "AND NOT EXISTS (SELECT 1 FROM deliverable_goals g WHERE g.deliverable = board_cards.deliverable) " +
+        "AND NOT EXISTS (SELECT 1 FROM backlog_items i WHERE i.dispatched_deliverable = board_cards.deliverable AND i.archived_at IS NULL) " +
+        "AND NOT EXISTS (SELECT 1 FROM backlog_dispatches d JOIN backlog_items i ON i.id = d.item_id " +
+        "WHERE d.deliverable = board_cards.deliverable AND i.archived_at IS NULL)))";
+
+    /// <summary>The prune time of a row keyed by a card: its card's last change.</summary>
+    private static string CardTime(string table) => $"(SELECT c.updated_at FROM board_cards c WHERE c.id = {table}.card_id)";
 
     /// <summary>The prune time of an ask: when it was answered, or when it was raised if no answer time was kept.</summary>
     private const string AnsweredAt = "COALESCE(decided_at, at)";

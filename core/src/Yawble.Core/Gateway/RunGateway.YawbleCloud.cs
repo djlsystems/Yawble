@@ -17,7 +17,7 @@ public sealed partial class RunGateway
     internal const string YawbleCloudKind = "bearer (Yawble Cloud)";
 
     internal const string CloudSignedOutSentence =
-        "Yawble Agent is signed out of Yawble Cloud: sign in again in Settings → Agents → Yawble Agent.";
+        "Yawble Cloud no longer accepts yawble-agent's access on this computer; it was asked for again over the Cloud Link, so try again in a moment.";
 
     /// <summary>The longest cloud message (after cleaning) put in a sentence; a model name is cut shorter.</summary>
     internal const int MaxCloudMessage = 200;
@@ -138,7 +138,7 @@ public sealed partial class RunGateway
         var said = CleanCloudText(message, secret, MaxCloudMessage);
         code = code?.Trim().ToLowerInvariant();
         var named = CleanCloudText(model, secret, MaxCloudModelName) is { } m ? $"the model '{m}'" : "the model";
-        var fix = $"an Admin can {{0}} on your organization's billing page at {site}";
+        var fix = $"an Org Admin can {{0}} on your organization's billing page at {site}";
 
         // The proxy answers 401 only for the sign-in, so a 401 with another code (or none) is signed out too.
         if (code == "signed_out" || status == 401)

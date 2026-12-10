@@ -24,6 +24,86 @@ public static class DecisionActions
     public static bool IsKnown(string? action) => action is not null && All.Contains(action, StringComparer.Ordinal);
 }
 
+/// <summary>
+/// When the person has answered a needs_decision: a reply to it (causation = the question), or a reply to another
+/// question of the same asker in the same deliverable sent after it (a second run asking the same thing twice is settled
+/// by one answer). Nothing else the person (or the app in the person's name) tells the asker later settles it: a nudge,
+/// a host or tool ask's outcome, a host task's result all carry the person's source but answer nothing, and a question
+/// they settled vanished from Needs you while still unanswered. A question the person closed as obsolete
+/// (<see cref="MessageTypes.DecisionObsolete"/>, a person row caused by it) is settled the same way. One rule for every
+/// reader: <see cref="BusStore.OpenDecisions"/> and <see cref="BusStore.OldDecisions"/> in SQL, the rest through <see cref="Answer"/>.
+/// Whether a question is open or old (its deliverable has ended) is the deliverable's state, not this rule.
+/// </summary>
+public static class DecisionAnswers
+{
+    /// <summary>The person's first message in <paramref name="thread"/> that answers <paramref name="question"/>, or null.</summary>
+    public static Message? Answer(Message question, IReadOnlyList<Message> thread)
+    {
+        Dictionary<long, Message>? bySeq = null;
+        foreach (var a in thread)
+        {
+            if (a.Source != MessageTypes.PersonSource || a.CausationSeq is not { } cause) continue;
+            if (cause == question.Seq) return a;
+            if (a.Seq <= question.Seq || a.CorrelationId != question.CorrelationId) continue;
+            bySeq ??= thread.ToDictionary(m => m.Seq);
+            if (bySeq.TryGetValue(cause, out var other) && other.Type == MessageTypes.NeedsDecision
+                && string.Equals(other.Source, question.Source, StringComparison.Ordinal))
+                return a;
+        }
+        return null;
+    }
+
+    public static bool IsAnswered(Message question, IReadOnlyList<Message> thread) => Answer(question, thread) is not null;
+
+    /// <summary>
+    /// The same rule in SQL: a condition that holds while the needs_decision row named <paramref name="question"/> (a table
+    /// or alias of messages) is not answered. Every SQL reader uses it, so none keeps its own copy.
+    /// </summary>
+    public static string UnansweredSql(string question) =>
+        $"""
+        NOT EXISTS (SELECT 1 FROM messages a WHERE a.causation_seq = {question}.seq AND a.source = '{MessageTypes.PersonSource}')
+                  AND NOT EXISTS (SELECT 1 FROM messages a JOIN messages o ON o.seq = a.causation_seq
+                                  WHERE a.source = '{MessageTypes.PersonSource}' AND a.correlation_id = {question}.correlation_id
+                                    AND a.seq > {question}.seq AND o.type = '{MessageTypes.NeedsDecision}' AND o.source = {question}.source)
+        """;
+}
+
+/// <summary>A needs_decision just stored and open in Needs you: its team and the question's message.</summary>
+public sealed record RaisedDecision(long TeamId, string Team, Message Question);
+
+/// <summary>
+/// An old question: unanswered, in a deliverable that has ended. <paramref name="DeliverableState"/> is how it ended
+/// ("completed", "closed" or "expired"), <paramref name="EndedAt"/> when (as the Deliverables page's endedAt: its newest
+/// end, or for an expiry the last activity before it).
+/// </summary>
+public sealed record OldDecision(Message Question, string DeliverableState, DateTimeOffset EndedAt)
+{
+    /// <summary>The refusal code of an answer to an old question given without reopen.</summary>
+    public const string ReopenNeeded = "reopen_needed";
+
+    /// <summary>The state word of a deliverable end message type.</summary>
+    public static string StateOf(string endType) => endType switch
+    {
+        MessageTypes.DeliverableCompleted => "completed",
+        MessageTypes.DeliverableClosed => "closed",
+        _ => "expired",
+    };
+
+    /// <summary>What the person is asked before an answer reopens the deliverable (and the refusal's text without reopen).</summary>
+    public string ReopenQuestion => ReopenText(EndedAt);
+
+    public static string ReopenText(DateTimeOffset endedAt) =>
+        $"This deliverable ended on {endedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}. Reopen it and wake the Manager?";
+
+    /// <summary>"asked 24 days ago, deliverable expired 2026-11-20".</summary>
+    public string Age(DateTimeOffset now)
+    {
+        var days = (int)Math.Floor((now - Question.OccurredAt).TotalDays);
+        var asked = days switch { <= 0 => "asked today", 1 => "asked 1 day ago", _ => $"asked {days} days ago" };
+        return $"{asked}, deliverable {DeliverableState} {EndedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+}
+
 /// <summary>One answer the person can pick: the button's label, the reply sent as the answer, and the allowlisted action (if any).</summary>
 public sealed record DecisionOption(string Label, string Reply, string? Action = null);
 

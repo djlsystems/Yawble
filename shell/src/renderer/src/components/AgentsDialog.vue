@@ -268,10 +268,9 @@ async function install(cliId: string) {
   }
 }
 
-// ------------------------------------------------------------------ Yawble Agent's Yawble Cloud sign-in
-// Read once its tile is shown (credentials.status yawbleAgent: the sign-in's state, and the core's sentence on what to do
-// when this computer is not linked or not signed in). A failed read or an older core shows no status.
-const mayCredentials = computed(() => cloudAllowed(api, 'credentials'));
+// ------------------------------------------------------------------ Yawble Agent's access over the Cloud Link
+// Read once its tile is shown (credentials.status yawbleAgent: the access's state and the core's sentence on why). There
+// is no sign-in here: the access comes with the Cloud Link. A failed read or an older core shows no status.
 const modelSource = ref<YawbleAgentCredentials | null>(null);
 const modelSourceLoading = ref(false);
 let modelSourceAsked = false;
@@ -293,40 +292,9 @@ async function loadModelSource() {
 }
 watch(() => tiles.value.some((t) => t.cliId === 'yawble-agent' && !t.custom), (shown) => { if (shown && !modelSourceAsked) void loadModelSource(); }, { immediate: true });
 
-/** The sign-in changed: keep the new status, and detect again quietly so the core's sign-in line follows. */
-function sourceChanged(status: CredentialStatus) {
-  modelSource.value = sourceOf(status);
-  void detect(true);
-}
-
-// The sign-in (start, cancel) and sign-out (credentials.remove yawbleCloud). A refusal shows as the screen's error in the
-// core's own words. While the sign-in waits for its approval on the site, credentials.status is read again every few
-// seconds (only while that state shows and the window is visible).
-type CloudBusy = 'signIn' | 'cancel' | 'signOut';
-const cloudBusy = ref<CloudBusy | null>(null);
+// While the access is on its way (waiting: linked, not given yet), credentials.status is read again every few seconds
+// (only while that state shows and the window is visible), so the line turns to ready, refused or ended by itself.
 const CLOUD_POLL_MS = 3000;
-
-async function cloudAction(busy: CloudBusy, run: () => Promise<void>) {
-  if (cloudBusy.value) return;
-  cloudBusy.value = busy;
-  error.value = null;
-  notice.value = null;
-  try { await run(); }
-  catch (e) { error.value = errorText(e); }
-  finally { cloudBusy.value = null; }
-}
-
-const cloudSignIn = () => cloudAction('signIn', async () => {
-  await api.call('credentials.startYawbleCloudSignIn');
-  await refreshCloud();
-});
-const cloudCancel = () => cloudAction('cancel', async () => {
-  await api.call('credentials.cancelYawbleCloudSignIn');
-  await refreshCloud();
-});
-const cloudSignOut = () => cloudAction('signOut', async () => {
-  sourceChanged(await api.call('credentials.remove', { which: 'yawbleCloud' }));
-});
 
 /** Reads the status again, quietly: false when the read failed (the poll then waits longer). */
 async function refreshCloud(): Promise<boolean> {
@@ -334,7 +302,7 @@ async function refreshCloud(): Promise<boolean> {
   catch { return false; }
 }
 const cloudPoll = createPoll(refreshCloud, CLOUD_POLL_MS, { immediate: false });
-watch(() => modelSource.value?.cloud?.state === 'signingIn', (signingIn) => { if (signingIn) cloudPoll.start(); else cloudPoll.stop(); });
+watch(() => modelSource.value?.cloud?.state === 'waiting', (waiting) => { if (waiting) cloudPoll.start(); else cloudPoll.stop(); });
 
 const openLink = () => emit('openLink');
 
@@ -414,8 +382,8 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
     <p class="muted small">
       The app runs the agent CLIs installed on this computer, from where they are installed, inside the sandbox. Install and
       Update open a terminal that runs the CLI's own install or update command; you sign in to each CLI there, your own way.
-      Yawble Agent is the exception: the app downloads it from Yawble Cloud and checks it itself, and you sign in to Yawble
-      Cloud on its card.
+      Yawble Agent is the exception: the app downloads it from Yawble Cloud and checks it itself, and it needs no sign-in of
+      its own: its access comes from this computer's Cloud Link.
     </p>
     <div class="row bar">
       <button data-test="agents-redetect" :disabled="detecting" :aria-busy="detecting" @click="detect()"><BusyLabel :busy="detecting" text="Detecting…">Detect again</BusyLabel></button>
@@ -445,11 +413,9 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
-        :model-source="modelSource" :model-source-loading="modelSourceLoading" :may-credentials="mayCredentials"
-        :cloud-busy="cloudBusy" @cloud-sign-in="cloudSignIn" @cloud-cancel="cloudCancel" @cloud-sign-out="cloudSignOut" @open-link="openLink" />
+        :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink" />
     </div>
     <OnlyOnComputer :api="api" group="agentTerminals" />
-    <OnlyOnComputer v-if="tiles.some((t) => t.cliId === 'yawble-agent' && !t.custom)" :api="api" group="credentials" />
     <OnlyOnComputer :api="api" group="installs" />
     <OnlyOnComputer :api="api" group="hostPrograms" />
     <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there. Yawble Agent's need no terminal: the computer installs and updates it by itself.</p>

@@ -816,6 +816,14 @@ public sealed class GuardrailProgress
         return ticket is null ? null : await ticket.MemoryWaitAsync();
     }
 
+    /// <summary>While waiting in the global run queue: the kernel memory watchdog's hold when it holds every start; null otherwise.</summary>
+    public async Task<Ops.KernelMemoryHold?> KernelMemoryHoldAsync()
+    {
+        Bus.SessionTicket? ticket;
+        lock (_lock) ticket = Phase == "queued" ? _ticket : null;
+        return ticket is null ? null : await ticket.KernelMemoryHoldAsync();
+    }
+
     /// <summary>Takes a queued check out of the global run queue (its slot request ends "withdrawn").</summary>
     internal async Task WithdrawAsync()
     {

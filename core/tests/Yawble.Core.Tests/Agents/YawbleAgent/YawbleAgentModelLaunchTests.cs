@@ -44,13 +44,14 @@ public sealed class YawbleAgentModelLaunchTests
     private static YawbleAgentModel ModelIn(TempDb creds) =>
         new(CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString));
 
-    /// <summary>Linked to https://cloud.example.com/ and signed in there with <see cref="CloudToken"/>.</summary>
+    /// <summary>Linked to https://cloud.example.com/, and the link gave yawble-agent <see cref="CloudToken"/> (in memory only).</summary>
     private static YawbleAgentModel SignedInModelIn(TempDb creds)
     {
         var store = CredentialService.FileFallback(Path.Combine(creds.Dir, "creds"), creds.ConnectionString);
-        store.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
-        store.Set(CredentialSlot.YawbleCloudAgentSite, "https://cloud.example.com/");
-        return new YawbleAgentModel(store) { CloudLink = () => YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null) };
+        var link = YawbleCloudLink.From("https://cloud.example.com/", "inst-42", null)!;
+        var model = new YawbleAgentModel(store) { CloudLink = () => link };
+        YawbleAgentModelTests.GiveAccess(model, link, CloudToken);
+        return model;
     }
 
     private static async Task<LaunchKit> KitAsync(YawbleAgentModel model)
@@ -72,7 +73,7 @@ public sealed class YawbleAgentModelLaunchTests
 
         Assert.Equal(MessageTypes.Failed, outcome.Type);
         Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
-        Assert.Equal("Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent.", Payload.Field(outcome, "reason"));
+        Assert.Equal("Connect this computer to Yawble Cloud to use yawble-agent.", Payload.Field(outcome, "reason"));
         // Stopped before the run: no gateway, no sandbox for it.
         await kit.OutcomeAsync("Manager");
         lock (kit.Gateways.Started) Assert.DoesNotContain(kit.Gateways.Started, g => g.Run.Member == Member);
@@ -332,17 +333,17 @@ public sealed class YawbleAgentModelLaunchTests
     }
 
     [Fact]
-    public async Task SignedOutOfYawbleCloud_TheRunIsRefusedBeforeLaunch_WithTheSentence()
+    public async Task TurnedOffByTheOrganization_TheRunIsRefusedBeforeLaunch_WithTheSentence()
     {
         using var creds = new TempDb();
         var model = SignedInModelIn(creds);
-        model.CloudSignedOut();
+        model.Access.Handle(new System.Text.Json.Nodes.JsonObject { ["type"] = "agent.access.ended", ["reason"] = "agent_off", ["message"] = "yawble-agent is turned off by your organization." });
         await using var kit = await KitAsync(model);
         kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
         await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
         var outcome = await kit.OutcomeAsync(Member);
         Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
-        Assert.Equal("Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.", Payload.Field(outcome, "reason"));
+        Assert.Equal("yawble-agent is turned off by your organization.", Payload.Field(outcome, "reason"));
         lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
     }
 

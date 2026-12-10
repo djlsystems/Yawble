@@ -16,9 +16,11 @@ public sealed record DeliverableItemRef(long Id, string Label, string Title, boo
 /// A member working a deliverable now: running (its run is active), lease (its run waits for the heavy-work lease), or one of
 /// <see cref="WaitStates"/> for work not started yet. <paramref name="WaitsFor"/>: with waits-for-run, the name of the member
 /// whose run must end first (the hand-back's sender); null otherwise. <paramref name="MemoryWait"/>: with queued, the queue
-/// waits for memory rather than a run slot; null otherwise.
+/// waits for memory rather than a run slot; null otherwise. <paramref name="KernelMemoryHold"/>: with queued, the kernel memory
+/// watchdog holds every start; null otherwise.
 /// </summary>
-public sealed record DeliverableWorker(long Id, string Name, string State, string? WaitsFor = null, Scheduling.MemoryWait? MemoryWait = null);
+public sealed record DeliverableWorker(long Id, string Name, string State, string? WaitsFor = null, Scheduling.MemoryWait? MemoryWait = null,
+    Ops.KernelMemoryHold? KernelMemoryHold = null);
 
 /// <summary>
 /// Why a member's undelivered work has not started (the Deliverables page's members, team status, the timeline).
@@ -59,6 +61,9 @@ public sealed record DeliverableRow(DeliverableSummary Summary, string Team, lon
 {
     /// <summary>With waitingFor slot: the queue waits for memory rather than a run slot; null otherwise.</summary>
     public Scheduling.MemoryWait? MemoryWait => WaitingFor == "slot" ? Members.FirstOrDefault(m => m.State == WaitStates.Queued)?.MemoryWait : null;
+
+    /// <summary>With waitingFor slot: the kernel memory watchdog holds every start; null otherwise.</summary>
+    public Ops.KernelMemoryHold? KernelMemoryHold => WaitingFor == "slot" ? Members.FirstOrDefault(m => m.State == WaitStates.Queued)?.KernelMemoryHold : null;
 }
 
 /// <summary>deliverables.list's answer: the rows, the chips' counts (team and text filters only), whether rows were cut, and the core's now.</summary>
@@ -192,7 +197,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         {
             var item = items.GetValueOrDefault(h.Id);
             var c = new Candidate(h, team, owner, item, item?.Title is { Length: > 0 } t ? Clip(t) : TitleOf(h.Root));
-            if (!h.Ended) c.Members.AddRange(WorkersOf(view.Runs, h.Id, pending, leaseWaiting, byQualified, queue, held, view.MemoryWait));
+            if (!h.Ended) c.Members.AddRange(WorkersOf(view.Runs, h.Id, pending, leaseWaiting, byQualified, queue, held, view.MemoryWait, view.KernelMemoryHold));
             candidates.Add(c);
         }
 
@@ -338,7 +343,8 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// delivery here has not started (<see cref="WaitOf"/>: queued, waits-for-run with the sender's name, held, pending).
     /// </summary>
     private static IEnumerable<DeliverableWorker> WorkersOf(IReadOnlyList<RunContext> runs, long deliverable, IReadOnlyList<BusStore.PendingRow> pending, IReadOnlySet<long> leaseWaiting,
-        IReadOnlyDictionary<string, MemberRef> byQualified, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held, Scheduling.MemoryWait? memoryWait)
+        IReadOnlyDictionary<string, MemberRef> byQualified, IReadOnlyList<BusStore.QueueRow> queue, IReadOnlySet<long> held, Scheduling.MemoryWait? memoryWait,
+        Ops.KernelMemoryHold? kernelHold)
     {
         var seen = new HashSet<long>();
         foreach (var run in runs.Where(r => r.Correlation == deliverable))
@@ -348,7 +354,8 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             if (byQualified.TryGetValue(g.Key, out var m) && seen.Add(m.Id))
             {
                 var (state, waitsFor) = WaitOf(m.Id, m.TeamId, [.. g], queue, held, runs);
-                yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor, state == WaitStates.Queued ? memoryWait : null);
+                yield return new DeliverableWorker(m.Id, m.Name, state, waitsFor, state == WaitStates.Queued ? memoryWait : null,
+                    state == WaitStates.Queued ? kernelHold : null);
             }
     }
 

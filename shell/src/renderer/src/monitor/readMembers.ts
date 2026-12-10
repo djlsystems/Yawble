@@ -3,7 +3,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { memberStateOf } from '../faces/faces';
 import { hostWaitLine, hostWaitOf } from '../hostRuns';
 import type { TeamSnapshot } from './model';
-import { cardState, memoryWaitOf, memoryWaitText } from '../waiting';
+import { cardState, holdText } from '../waiting';
 
 /**
  * What the wall says under a member: an idle member waiting on its host run says that run ("waiting on host run 59
@@ -12,8 +12,7 @@ import { cardState, memoryWaitOf, memoryWaitText } from '../waiting';
 function lineOf(c: AgentCard, state: string): string | null {
   const wait = hostWaitOf(c);
   if (wait && state === 'idle') return hostWaitLine(wait, Date.now());
-  const mem = cardState(c) === 'queued' ? memoryWaitOf(c.memoryWait) : null;
-  return mem ? memoryWaitText(mem) : c.statusLine;
+  return (cardState(c) === 'queued' ? holdText(c) : null) ?? c.statusLine;
 }
 
 const teamOf = (id: number, name: string, cards: AgentCard[]): TeamSnapshot => ({

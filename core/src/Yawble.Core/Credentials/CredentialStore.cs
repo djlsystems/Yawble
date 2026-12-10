@@ -15,15 +15,6 @@ public enum CredentialSlot
 
     /// <summary>The xAI API key fallback for Grok, sent as Authorization: Bearer to api.x.ai.</summary>
     XaiApiKey,
-
-    /// <summary>
-    /// Yawble Agent's Yawble Cloud sign-in: the agent token ("yat_...") the device flow gave, sent as Authorization: Bearer to
-    /// the Yawble Cloud model proxy only, by the gateway. Never in a run's files, logs, prompts, transcripts or the status.
-    /// </summary>
-    YawbleCloudAgentToken,
-
-    /// <summary>The Yawble Cloud site the agent token was given by (not a secret): the token is only ever sent there.</summary>
-    YawbleCloudAgentSite,
 }
 
 public static class CredentialSlots
@@ -34,8 +25,6 @@ public static class CredentialSlots
         CredentialSlot.ClaudeSetupToken => "claude.setup-token",
         CredentialSlot.AnthropicApiKey => "anthropic.api-key",
         CredentialSlot.XaiApiKey => "xai.api-key",
-        CredentialSlot.YawbleCloudAgentToken => "yawble-agent.cloud-token",
-        CredentialSlot.YawbleCloudAgentSite => "yawble-agent.cloud-site",
         _ => throw new ArgumentOutOfRangeException(nameof(slot)),
     };
 

@@ -21,6 +21,12 @@ public sealed class BusOptions
     /// </summary>
     public Scheduling.RunMemoryGate MemoryGate { get; init; } = Scheduling.RunMemoryGate.Open;
 
+    /// <summary>
+    /// The kernel memory hold (Scheduling.KernelHoldGate), asked at every admission with a queued entry: while it answers
+    /// a hold, nothing queued starts. The default never holds.
+    /// </summary>
+    public Func<Ops.KernelMemoryHold?> KernelHold { get; init; } = Scheduling.KernelHoldGate.Open;
+
     /// <summary>The causation depth limit. 0 turns it off.</summary>
     public int DepthLimit { get; init; } = 200;
 
@@ -148,7 +154,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _runner = runner;
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
-        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld);
+        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded);
         _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit);
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
@@ -340,13 +346,16 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// outside the gate because an action is the setting's own call, which takes the gate itself.
     /// </summary>
     /// <remarks><paramref name="action"/> is the picked option's action; for
-    /// <see cref="DecisionActions.CloseOverFail"/> the answer records the person's yes (<c>closeOverFail</c>, from the question).</remarks>
+    /// <see cref="DecisionActions.CloseOverFail"/> the answer records the person's yes (<c>closeOverFail</c>, from the question).
+    /// An old question (its deliverable has ended) is answered only with <paramref name="reopen"/>: without it the answer is
+    /// refused (<see cref="OldDecision.ReopenNeeded"/>, the question the person is to be asked) and nothing is sent; with it
+    /// the answer is sent as to an open one, so the deliverable reopens and the asker is woken.</remarks>
     public async Task<Message> PersonAnswerAsync(string team, string member, string text, long decision,
-        Func<string, CancellationToken, Task<string>>? beforePublish = null, CancellationToken ct = default, string? action = null)
+        Func<string, CancellationToken, Task<string>>? beforePublish = null, CancellationToken ct = default, string? action = null, bool reopen = false)
     {
         await WithGate(() =>
         {
-            CheckAnswer(team, member, decision);
+            CheckAnswer(team, member, decision, reopen);
             if (!_answering.Add(decision)) throw new BusRefusal("no_such_decision", AnsweredAlready);
         }, ct);
         try
@@ -354,7 +363,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             if (beforePublish is not null) text = await beforePublish(text, ct);
             return await WithGate(() =>
             {
-                var target = CheckAnswer(team, member, decision);
+                var target = CheckAnswer(team, member, decision, reopen);
                 return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text.Trim(), YesOf(action, decision)), MessageTypes.PersonSource, decision));
             }, CancellationToken.None);
         }
@@ -377,16 +386,38 @@ public sealed partial class BusEngine : IAsyncDisposable
     private static BusRefusal ArchivedRefusal(string team) =>
         new("archived", $"'{team}' is archived, and an archived team does no work. Nothing was sent. Unarchive it first (it comes back paused), then resume it.");
 
-    /// <summary>The refusals of an answer (under the gate): the member, an archived team, the depth limit, the decision still open.</summary>
-    private MemberRef CheckAnswer(string team, string member, long decision)
+    /// <summary>
+    /// The refusals of an answer (under the gate): the member, an archived team, the depth limit, the decision still
+    /// unanswered, and an old question's reopen not given.
+    /// </summary>
+    private MemberRef CheckAnswer(string team, string member, long decision, bool reopen)
     {
         var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
         if (_store.Team(target.TeamId) is { Archived: true } archived)
             throw ArchivedRefusal(archived.Name);
         CheckDepth(decision);
-        if (!_store.OpenDecisions(team).Any(m => m.Seq == decision)) throw new BusRefusal("no_such_decision", AnsweredAlready);
+        if (_store.OpenDecisions(team).Any(m => m.Seq == decision)) return target;
+        var old = _store.OldDecisions(team).FirstOrDefault(o => o.Question.Seq == decision) ?? throw new BusRefusal("no_such_decision", AnsweredAlready);
+        if (!reopen) throw new BusRefusal(OldDecision.ReopenNeeded, old.ReopenQuestion);
         return target;
     }
+
+    /// <summary>
+    /// The person closes a question as obsolete without answering it: a <see cref="MessageTypes.DecisionObsolete"/> row in
+    /// the person's name, caused by the question. Nobody subscribes to it, so it wakes nobody, starts no run and reopens
+    /// nothing (it is no instruction); it settles the question as an answer does, so it leaves the old questions (and Needs
+    /// you, for a question in an open deliverable). Refused (no_such_decision) for a question already answered or closed,
+    /// one not this team's, or while an answer to it is being given.
+    /// </summary>
+    public Task<Message> CloseDecisionObsoleteAsync(string team, long decision, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            if (_answering.Contains(decision)
+                || (!_store.OpenDecisions(team).Any(m => m.Seq == decision) && !_store.OldDecisions(team).Any(o => o.Question.Seq == decision)))
+                throw new BusRefusal("no_such_decision", AnsweredAlready);
+            return Publish(new NewMessage(MessageTypes.DecisionObsolete,
+                JsonSerializer.Serialize(new { text = "Closed as obsolete, not answered.", decision }), MessageTypes.PersonSource, decision));
+        }, ct);
 
     // ------------------------------------------------------------------ the tools, identity from the run
 
@@ -463,9 +494,42 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             EnsureActive(run);
+            if (type == MessageTypes.NeedsDecision)
+            {
+                var asked = RaiseDecision(run.Member, JsonSerializer.Serialize(payload), run.Causation);
+                _statusLines[run.Member.Id] = statusLine;
+                return asked;
+            }
             _statusLines[run.Member.Id] = statusLine;
             return Publish(new NewMessage(type, JsonSerializer.Serialize(payload), run.Member.Qualified, run.Causation));
         }, ct);
+
+    /// <summary>
+    /// Called (under the gate: it must not call back into the bus) once for each question stored and open: the core posts
+    /// it as a Concierge Update unless a Concierge watch already covers it.
+    /// </summary>
+    public Action<RaisedDecision>? DecisionRaised { get; set; }
+
+    public const string NotRaised = "the question was not raised: it would not show in Needs you, so nothing was stored. Hand back blocked with the question instead";
+
+    /// <summary>
+    /// Stores a needs_decision (under the gate) and checks that it is open, as every Needs you reader sees it
+    /// (<see cref="BusStore.OpenDecisions"/>); one that would not be is rolled back and refused, so the asker is never told
+    /// ok for a question the person cannot see. Then <see cref="DecisionRaised"/> runs once.
+    /// </summary>
+    private Message RaiseDecision(MemberRef member, string payload, long? causation)
+    {
+        var row = _store.InTransaction(() =>
+        {
+            var stored = _store.Append(new NewMessage(MessageTypes.NeedsDecision, payload, member.Qualified, causation));
+            if (!_store.OpenDecisions(member.Team).Any(m => m.Seq == stored.Seq)) throw new BusRefusal("not_raised", NotRaised);
+            return stored;
+        });
+        Signal();
+        try { DecisionRaised?.Invoke(new RaisedDecision(member.TeamId, member.Team, row)); }
+        catch (Exception e) { Log($"question {row.Seq} of {member.Qualified}: posting its Concierge update failed: {e.Message}"); }
+        return row;
+    }
 
     /// <summary>
     /// The declaration rules: only the member the deliverable's root instruction addressed, or its team's Manager on its behalf, may declare;
@@ -568,8 +632,9 @@ public sealed partial class BusEngine : IAsyncDisposable
                 throw new BusRefusal("no_fail",
                     $"card {close.Card} has no tester FAIL outstanding in this deliverable, so there is nothing to close over; ask without card and kind");
             }
+            var asked = RaiseDecision(run.Member, ask.ToPayload().ToJsonString(), run.Causation);
             _statusLines[run.Member.Id] = "needs decision: " + ask.Headline;
-            return Publish(new NewMessage(MessageTypes.NeedsDecision, ask.ToPayload().ToJsonString(), run.Member.Qualified, run.Causation));
+            return asked;
         }, ct);
 
     internal Task<IReadOnlyList<MemberStatus>> TeamStatusAsync(long teamId, CancellationToken ct) =>
@@ -602,7 +667,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             return new MemberStatus(m.Name, m.Role == MemberRole.Manager ? "manager" : "member", state, position, mine.Count,
                 decision is not null ? WaitingLine(decision) : _statusLines.GetValueOrDefault(m.Id),
                 _lease.LeaseOf(m.Id) is { } l ? (l.State == "holding" ? $"holds the heavy-work lease for \"{l.What}\"" : $"waiting for the heavy-work lease (position {l.Position})") : null,
-                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now), MemoryWait = state == "queued" ? _memoryWait : null };
+                decision?.Seq, waitState, waitsFor) { WaitingOnHostRun = hostWait?.Line(now), MemoryWait = state == "queued" ? _memoryWait : null,
+                    KernelMemoryHold = state == "queued" ? _kernelHold : null };
         }).ToArray();
     }
 
@@ -619,6 +685,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     private void EnsureActive(RunContext run)
     {
         if (!_active.ContainsKey(run.RunId)) throw new BusRefusal("run_ended", "this run has ended; its tools no longer act");
+        EnsureDeliverableNotEnded(run);
     }
 
     private void CheckDepth(long cause)
@@ -764,6 +831,15 @@ public sealed partial class BusEngine : IAsyncDisposable
         // Every sandbox holds a slot: member runs, Manager runs and interactive sessions.
         // A member whose folders a reset is clearing keeps its place in the queue until they are cleared.
         IReadOnlyList<BusStore.QueueRow> eligible = [.. queue.Where(q => !_membersResetting.Contains(q.MemberId))];
+        // The kernel memory hold: nothing queued starts, not even the one run the memory budget always lets start.
+        var hold = eligible.Count > 0 ? _options.KernelHold() : null;
+        if (hold is not null && _kernelHold is null) Log($"queued runs wait: {hold.Text}");
+        _kernelHold = hold;
+        if (hold is not null)
+        {
+            _memoryWait = null;
+            return;
+        }
         // The memory budget is read only when a slot is free for a queued entry. A null answer counts a start.
         var gate = _options.MemoryGate;
         var memory = eligible.Count > 0 && SlotsInUse < Math.Max(1, limit) ? gate.TryStart() : null;
@@ -875,11 +951,12 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             _store.Dequeue(entry.Id);
             if (member is null) return ((long, List<BusStore.PendingRow>)?)null;
-            var unstarted = _store.Pending(member.Qualified, started: false).Where(Ripe).ToList();
+            var unstarted = DropEndedWork(_store.Pending(member.Qualified, started: false)).Where(Ripe).ToList();
             if (unstarted.Count == 0) return null;
             var first = unstarted.FirstOrDefault(p => !IsRetro(p)) ?? unstarted[0]; // a retro item after any other work
             var batch = unstarted.Where(p => p.Correlation == first.Correlation).Take(Math.Max(1, _options.BatchLimit)).ToList();
             var runId = _store.InsertRun(member.Id, entry.Id, first.Seq, first.Correlation, batch.Count, entry.EnqueuedAt);
+            _store.InsertRunItems(runId, [.. batch.Select(p => p.Seq)]);
             foreach (var row in batch) _store.StartPending(member.Qualified, row.Seq, runId);
             return (runId, batch);
         });
@@ -928,12 +1005,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         catch (OperationCanceledException) when (StopWasRequested(run.RunId))
         {
-            result = new RunResult(false, StoppedReason, FailureClasses.Stopped);
+            result = new RunResult(false, StopReasonOf(run.RunId), FailureClasses.Stopped);
         }
         catch (Exception ex)
         {
             result = RunResult.Fail("the runner failed: " + ex.Message);
         }
+        result = EndedDeliverableResult(run, result);
         await _gate.WaitAsync();
         var taken = System.Diagnostics.Stopwatch.GetTimestamp();
         try

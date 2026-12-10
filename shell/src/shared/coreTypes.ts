@@ -30,6 +30,8 @@ export interface CoreInfo {
   os: string;
   dotnet: string;
   pid: number;
+  /** This computer's name: the Cloud Link's name for it when attached, else the machine name. Absent from an older core. */
+  computerName?: string;
   sandbox: SandboxInfo;
   schema: string[];
   hostChecks?: HostCheck[];
@@ -124,7 +126,7 @@ export type GuardrailState =
   // phase 'queued': waiting for another check or a global run slot (position in the run queue, or null);
   // phase 'running': the probe's sandbox is up.
   // memoryWait: queued for memory rather than a run slot (absent from an older core).
-  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null }
+  | { state: 'running'; phase: 'queued' | 'running'; position: number | null; memoryWait?: MemoryWait | null; kernelMemoryHold?: KernelMemoryHold | null }
   | { state: 'failed'; error: string }
   | { state: 'done'; report: GuardrailReport };
 
@@ -151,8 +153,8 @@ export interface LinkStatus {
   workgroup: string | null;
   /** "Host terminals and programs", under its stored name (the same as allows.hostPrograms). */
   allowHostTerminals: boolean;
-  /** Every group cloud viewers may be allowed (link.setAllows sets them); absent from an older core. */
-  allows?: CloudAllows;
+  /** Every group cloud viewers may be allowed, and the yawble-agent allowance (link.setAllows sets them); absent from an older core. */
+  allows?: LinkAllows;
   /** "Show members' code to cloud viewers" (link.setShowCode {show}; on unless the person turned it off). */
   showCode?: boolean;
   viewers: string[];
@@ -405,6 +407,8 @@ export interface DeliverableSummary {
   waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
   /** waitingFor slot: the queued run waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** waitingFor slot: the kernel memory watchdog holds the queued run. */
+  kernelMemoryHold?: KernelMemoryHold | null;
 }
 
 // ---- Overall time and the timeline. The core computes every time; the screens only format. ----
@@ -504,6 +508,20 @@ export type WorkerWaitState = 'queued' | 'waits-for-run' | 'held' | 'pending';
  * runs". Null or absent (or an older core): it waits for a run slot.
  */
 export interface MemoryWait { inUseMb: number; budgetMb: number }
+/**
+ * A run the kernel memory watchdog holds: the kernel paged pool is pagedPoolMb, percentOfRam of this computer's memory,
+ * at or over holdPercent (app.kernelPoolHoldPercent). Null or absent (or an older core): no such hold.
+ */
+export interface KernelMemoryHold { pagedPoolMb: number; percentOfRam: number; holdPercent: number }
+/** The kernel memory watchdog's reading (ops.kernelMemory, ops.kernelMemoryOverride). */
+export interface KernelMemory {
+  /** not-applicable: the system has no paged pool to read (no numbers are meaningful). */
+  state: 'ok' | 'warn' | 'hold' | 'not-applicable';
+  pagedPoolMb: number; fmfnMb: number | null; percentOfRam: number; uptimeSeconds: number;
+  warnPercent: number; holdPercent: number;
+  /** The person chose Run anyway: held runs start while this is true. */
+  override: boolean;
+}
 /** Who works a deliverable now: its run is active, waits for the heavy-work lease, or a delivery waits (WorkerWaitState). */
 export interface DeliverableMember {
   id: number; name: string; state: 'running' | 'lease' | WorkerWaitState;
@@ -511,6 +529,8 @@ export interface DeliverableMember {
   waitsFor?: string | null;
   /** queued: it waits for memory rather than a run slot. */
   memoryWait?: MemoryWait | null;
+  /** queued: the kernel memory watchdog holds it. */
+  kernelMemoryHold?: KernelMemoryHold | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
 export interface DeliverableRow extends DeliverableSummary {
@@ -542,7 +562,8 @@ export interface DeliverablesListAnswer {
   backlog: boolean;
   now: string;
 }
-export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null }
+/** waiting: as BoardCard's (a finished card outside Done waits on the Manager); an older core sends none. */
+export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
 export type DeliverableMessageKind = 'instruction' | 'progress' | 'handback' | 'blocked' | 'decision' | 'completed' | 'failed' | 'stopped' | 'done' | 'closed' | 'expired';
 export interface DeliverableMessage { seq: number; at: string; kind: DeliverableMessageKind | string; from: string | null; member: string | null; text: string | null }
 export interface DeliverableDetail { deliverable: DeliverableRow; cards: DeliverableCardRow[]; messages: DeliverableMessage[]; spec: string | null; backlog: boolean }
@@ -865,7 +886,8 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
 /** newest: the newest question or request waiting for the person, with its team; null or absent when none (or an older core). */
 /**
  * One thing waiting for the person (app.overview's alerts, newest first): a member's open question, an approval, or a
- * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder. team / teamId: whose it is (null
+ * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder; with no team, also
+ * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
@@ -879,6 +901,12 @@ export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'cre
  * that are on, every other group as off).
  */
 export type CloudAllows = Record<CloudGroup, boolean>;
+/**
+ * link.status allows / link.setAllows: the cloud viewers' groups, and yawbleAgent: whether agents on this computer may use
+ * yawble-agent with the access the Cloud Link gives (billed to the organization; on unless the person turned it off;
+ * absent from an older core).
+ */
+export type LinkAllows = CloudAllows & { yawbleAgent?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
@@ -1376,6 +1404,8 @@ export interface AgentCard {
   waitsFor?: string | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /**
    * A host run this member asked for that is running or queued while the member does not run (state stays as it is).
    * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
@@ -1442,35 +1472,35 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
   /** Where Yawble Agent's model calls go; an older core: absent. */
   yawbleAgent?: YawbleAgentCredentials | null;
-  /** Yawble Agent's one sentence on what to do (not linked, not signed in), where a core sends it beside yawbleAgent. */
+  /** Yawble Agent's one sentence on its state, where a core sends it beside yawbleAgent. */
   message?: string | null;
 }
 
 /**
  * Yawble Agent's model source: always Yawble Cloud (calls through the app's gateway to Yawble Cloud's model proxy, billed
- * to the organization). message: one sentence saying what to do when this computer is not linked or not signed in.
- * cloud: the Yawble Cloud sign-in; an older core: absent.
+ * to the computer's organization). message: one sentence on its state, where a core sends it beside cloud.
+ * cloud: its access over the Cloud Link; an older core: absent.
  */
 export interface YawbleAgentCredentials {
   mode: 'yawbleCloud' | (string & {});
   message?: string | null;
-  cloud?: YawbleCloudSignIn | null;
+  cloud?: YawbleCloudAccess | null;
 }
-
-/** Where this computer's Yawble Cloud sign-in for Yawble Agent stands. */
-export type YawbleCloudState = 'notLinked' | 'notSignedIn' | 'signingIn' | 'signedIn' | 'refused';
 
 /**
- * The Yawble Cloud sign-in as credentials.status sends it. message: the core's own sentence (a refusal's credit, plan or
- * limit). userCode and verificationUrl: while signingIn, the code to approve and where. siteHost: the Yawble Cloud
- * site's host. Never a token.
+ * Where this computer's yawble-agent access over the Cloud Link stands: notLinked (no Cloud Link), off (the yawble-agent
+ * allowance is off in Settings › Cloud Link), orgOff (the organization turned yawble-agent off), ended (the site ended the
+ * access; message says why), waiting (linked, the access not given yet), ready, refused (message says why).
  */
-export interface YawbleCloudSignIn {
-  state: YawbleCloudState | (string & {}); message?: string | null; userCode?: string | null; verificationUrl?: string | null; siteHost?: string | null;
-}
+export type YawbleCloudState = 'notLinked' | 'off' | 'orgOff' | 'ended' | 'waiting' | 'ready' | 'refused';
 
-/** credentials.startYawbleCloudSignIn: the code to approve on the site, where, and until when. */
-export interface YawbleCloudSignInStarted { userCode: string; verificationUrl: string; expiresAt: string }
+/**
+ * yawble-agent's access as credentials.status sends it. message: the core's sentence for the state (null when it has
+ * none). siteHost: the Yawble Cloud site's host. orgName: the organization the calls are billed to. Never a token.
+ */
+export interface YawbleCloudAccess {
+  state: YawbleCloudState | (string & {}); message?: string | null; siteHost?: string | null; orgName?: string | null;
+}
 
 export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {
@@ -1485,6 +1515,9 @@ export interface GlobalPolicyDoc {
     /** Read-only, computed by the core: the default budget (60% of this computer's memory) and this computer's memory. */
     runMemoryDefaultMb?: number | null;
     machineMemoryMb?: number | null;
+    /** The kernel memory watchdog's thresholds, % of this computer's memory (5..95, warn below hold). Older cores: absent. */
+    kernelPoolWarnPercent?: number;
+    kernelPoolHoldPercent?: number;
   };
 }
 export type PolicyPatchDoc = {
@@ -1528,6 +1561,8 @@ export interface TerminalBanner {
   state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /** The member holds or waits for an INTERACTIVE session (never a headless run). */
   interactive?: boolean;
   lastRunState: string | null; lastRunReason: string | null;
@@ -1646,13 +1681,44 @@ export interface BoardCard {
    * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
    */
   retries?: { deliverable: number; at: string }[] | null;
+  /**
+   * What a handed-back or finished card (outside Done) waits for: the Manager's review, or the Manager while the team
+   * is paused. label is the status as shown, hint the hover. null otherwise; older cores: absent.
+   */
+  waiting?: CardWaiting | null;
 }
+export interface CardWaiting { kind: 'review' | 'review-paused'; label: string; hint: string }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
+/**
+ * board.list's parameters, in three shapes:
+ * - { team?, doneLimit? } (the board's poll): the uncleared cards; Done capped to its newest doneLimit (default 200, by updated_at).
+ * - { team?, cleared: true, limit?, before?, q? }: a page of cleared cards (BoardClearedPage); limit default 50, at most 200;
+ *   before is the previous page's `next`; q matches title or body, any letter case.
+ * - { team?, includeCleared: true }: every card, cleared ones too (older callers; the app no longer sends it).
+ * A type, not an interface: a call's params must fit Record<string, unknown>, which an interface never does.
+ */
+export type BoardListParams = {
+  team?: string; doneLimit?: number;
+  cleared?: boolean; limit?: number; before?: string | null; q?: string;
+  includeCleared?: boolean;
+};
 export interface BoardList {
   lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: number; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
   clearedCount?: number;
+  /** The default list: uncleared Done cards in all (cards holds the newest doneLimit of them). An older core sends none. */
+  doneTotal?: number;
+  /** The default list: there are more uncleared Done cards than it holds (Show more raises doneLimit). An older core sends none. */
+  doneMore?: boolean;
+}
+/** board.list { cleared: true }: one page of cleared cards, newest cleared first (then by id). */
+export interface BoardClearedPage {
+  cards: BoardCard[];
+  /** Cards cleared from the board for the team filter (all of them, not only this page's or the search's). */
+  clearedCount: number;
+  /** The opaque cursor for the following page (board.list's `before`); null at the end. */
+  next: string | null;
 }
 export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
@@ -1729,10 +1795,24 @@ export interface BusMessage {
   payload: string;
   source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
 }
-/** bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. */
+/**
+ * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in
+ * a deliverable that has ended is answered only with reopen true (it reopens the deliverable and wakes the Manager);
+ * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
+ */
 export type BusAnswerParams =
-  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[] }
-  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[] };
+  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+/**
+ * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
+ * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
+ * Not in bus.decisions, so not counted in Needs You or the bell.
+ */
+export interface OldDecision extends Decision {
+  deliverableState: 'completed' | 'closed' | 'expired' | (string & {});
+  endedAt: string;
+  age: string;
+}
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
@@ -1946,6 +2026,8 @@ export interface MonitorMemberCard {
   waitState: WorkerWaitState | null; waitsFor: string | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
+  /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
+  kernelMemoryHold?: KernelMemoryHold | null;
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
   runDeliverables: number[];
   attention: MonitorAttention | null;
@@ -2033,7 +2115,11 @@ export interface PolicyGlobalInput {
   compute?: { idleTimeoutSec?: number | null; wallTimeoutSec?: number | null; diskMb?: number | null } | null;
   ui?: { clipboard?: string | null } | null;
   /** runMemoryMb: null clears it to the default. Sent only to a core whose policy.getGlobal answers runMemoryDefaultMb. */
-  app?: { maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null } | null;
+  /** kernelPool*Percent: sent only to a core whose policy.getGlobal answers them. */
+  app?: {
+    maxConcurrentAgents?: number | null; backend?: string | null; heavyWorkAtOnce?: number | null; runMemoryMb?: number | null;
+    kernelPoolWarnPercent?: number | null; kernelPoolHoldPercent?: number | null;
+  } | null;
 }
 
 // ---- skills ----

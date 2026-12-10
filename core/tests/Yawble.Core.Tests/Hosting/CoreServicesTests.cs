@@ -33,7 +33,9 @@ public class CoreServicesTests
         }
 
         /// <param name="seed">Runs on the data folder and the database before the core starts (what an older app left there).</param>
-        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null, Action<string, string>? seed = null)
+        /// <param name="kernelPool">The kernel memory watchdog's source; none (not applicable) unless given, so no real counter is read.</param>
+        public static async Task<Composed> StartAsync(bool appRoot = true, Func<string, string?>? env = null, Action<string, string>? seed = null,
+            Yawble.Core.Ops.IKernelPoolSource? kernelPool = null)
         {
             var root = Directory.CreateTempSubdirectory("yawble-core-").FullName;
             var dataDir = Path.Combine(root, appRoot ? "data" : "elsewhere");
@@ -66,6 +68,7 @@ public class CoreServicesTests
                 EnsureGitOnPath = () => { },
                 CredentialsWithoutLauncher = CredentialService.FileFallback,
                 PeriodicDoctor = false,
+                KernelPool = kernelPool ?? Yawble.Core.Ops.NotApplicableKernelPoolSource.Instance,
             }, lines);
             try
             {
@@ -133,8 +136,9 @@ public class CoreServicesTests
     }
 
     /// <summary>
-    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store are removed
-    /// when the core starts, audited and logged by entry name only (never the value); the Yawble Cloud sign-in stays. The
+    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store, and its
+    /// device-code sign-in's token and site, are removed when the core starts, audited and logged by entry name only (never
+    /// the value). The
     /// hire and run gates are the model's, wired into the bus, the Terminal/Test sessions and the Concierge.
     /// </summary>
     [Fact]
@@ -142,29 +146,38 @@ public class CoreServicesTests
     {
         const string oldKey = "FAKE-foundry-key-for-tests-0000";
         const string oldUrl = "https://foundry-fake.services.ai.azure.com/openai/v1";
+        const string oldToken = "FAKE-cloud-token-for-tests-0000";
+        const string oldSite = "https://cloud-fake.example.com/";
         await using var composed = await Composed.StartAsync(seed: (dataDir, cs) =>
         {
             var store = CredentialService.FileFallback(Path.Combine(dataDir, "credentials"), cs).Store;
             store.Set("yawble-agent.api-key", oldKey);
             store.Set("yawble-agent.base-url", oldUrl);
             store.Set("yawble-agent.mode", "ownKey");
-            store.Set("yawble-agent.cloud-site", "https://cloud.example.com/");
+            store.Set("yawble-agent.cloud-token", oldToken);
+            store.Set("yawble-agent.cloud-site", oldSite);
         });
         var core = composed.Core;
 
-        foreach (var key in new[] { "yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode" })
+        // Every retired entry is gone, the device-code sign-in's token and site included.
+        foreach (var key in YawbleAgentModel.RetiredStoreKeys)
             Assert.Null(core.Credentials.Store.Get(key));
-        Assert.Equal("https://cloud.example.com/", core.Credentials.Store.Get("yawble-agent.cloud-site"));
 
-        var line = Assert.Single(composed.Lines, l => l.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
-        Assert.Contains("yawble-agent.api-key", line);
+        const string expected = "removed at start: Yawble Agent uses Yawble Cloud only (yawble-agent.api-key, yawble-agent.base-url, "
+            + "yawble-agent.mode, yawble-agent.cloud-token, yawble-agent.cloud-site)";
+        var line = Assert.Single(composed.Lines, l => l.Contains(YawbleAgentModel.CloudOnly, StringComparison.Ordinal));
+        Assert.Equal("credentials: " + expected, line);
         var audit = Assert.Single(new AuditLog($"Data Source={CoreHost.DatabasePath(composed.Host.DataDir)}").Recent(),
-            r => r.Outcome.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
+            r => r.Outcome.Contains(YawbleAgentModel.CloudOnly, StringComparison.Ordinal));
         Assert.Equal(("credentials.remove", Actor.Host), (audit.Method, audit.Via));
+        Assert.Equal(expected, audit.Outcome);
         foreach (var text in composed.Lines.Append(audit.Outcome + " " + audit.Target))
         {
             Assert.DoesNotContain(oldKey, text);
             Assert.DoesNotContain("foundry-fake", text);
+            Assert.DoesNotContain(oldToken, text);
+            Assert.DoesNotContain(oldSite, text);
+            Assert.DoesNotContain("cloud-fake", text);
         }
 
         // Not linked here: hiring Yawble Agent and its session are refused with the sentence through the composed core.
@@ -248,6 +261,39 @@ public class CoreServicesTests
         composed.Core.Wiring().Verify();
     }
 
+    private sealed class HeldPool : Yawble.Core.Ops.IKernelPoolSource
+    {
+        public Yawble.Core.Ops.KernelPoolSample? Read() => new(45L << 30, null, 100L << 30, TimeSpan.FromDays(2));
+    }
+
+    [Fact]
+    public async Task TheKernelMemoryWatchdog_IsWiredToTheDispatcher_TheConcierge_TheDoctor_AndNeedsYou()
+    {
+        await using var composed = await Composed.StartAsync(kernelPool: new HeldPool());
+        var core = composed.Core;
+        core.KernelMemory.Sample();
+
+        var status = (System.Text.Json.Nodes.JsonObject)(await core.Dispatcher.DispatchAsync("ops.kernelMemory", null, Ct))!;
+        Assert.Equal("hold", status["state"]!.GetValue<string>());
+        Assert.Equal(45, status["percentOfRam"]!.GetValue<int>());
+        var viaConcierge = (System.Text.Json.Nodes.JsonObject)(await core.ConciergeRoute("ops.kernelMemory", null, Ct))!;
+        Assert.Equal("hold", viaConcierge["state"]!.GetValue<string>());
+        Assert.Contains(await core.Doctor.RunAsync(Ct), c => c.Id == "kernelMemory" && c.Detail.StartsWith("hold, new runs wait", StringComparison.Ordinal));
+
+        string[] Kinds(System.Text.Json.Nodes.JsonNode? overview) =>
+            [.. overview!["alerts"]!.AsArray().Select(a => a!["kind"]!.GetValue<string>())];
+        var before = await core.Window.DispatchAsync("app.overview", null, Ct);
+        Assert.Contains("kernelMemoryHold", Kinds(before));
+        Assert.True(before!["needsYou"]!.GetValue<int>() >= 1);
+
+        var after = (System.Text.Json.Nodes.JsonObject)(await core.Dispatcher.DispatchAsync("ops.kernelMemoryOverride", null, Ct))!;
+        Assert.True(after["override"]!.GetValue<bool>());
+        Assert.False(core.KernelMemory.Holds);
+        var overview = await core.Window.DispatchAsync("app.overview", null, Ct);
+        Assert.DoesNotContain("kernelMemoryHold", Kinds(overview));
+        Assert.Equal(before!["needsYou"]!.GetValue<int>() - 1, overview!["needsYou"]!.GetValue<int>());
+    }
+
     [Fact]
     public async Task DisposingGivesTheServicesBack_TheLastMadeFirst()
     {
@@ -257,7 +303,8 @@ public class CoreServicesTests
             [
                 "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "IntegrationService", "CloudLink",
                 // The run process keeper goes after the launcher and the bus: at quit it ends what their runs left.
-                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "RunProcessKeeper", "ChangeEvents",
+                // The kernel memory watchdog's timer stops before the run process keeper.
+                "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "KernelMemoryWatchdog", "RunProcessKeeper", "ChangeEvents",
             ],
             composed.Core.DisposalOrder);
 

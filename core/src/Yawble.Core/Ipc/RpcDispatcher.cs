@@ -37,7 +37,8 @@ public sealed class RpcDispatcher(
     Integrations.ToolAskService? toolAsks = null,
     Yawble.Core.Link.OrgSummaryService? orgSummary = null,
     Integrations.FolderAskService? folderAsks = null,
-    Uploads.UploadRpc? uploads = null)
+    Uploads.UploadRpc? uploads = null,
+    Ops.KernelMemoryRpc? kernelMemory = null)
 {
     /// <summary>
     /// A call as the person (or a cloud viewer) made it: run as <paramref name="actor"/>, so whatever it records carries
@@ -186,6 +187,8 @@ public sealed class RpcDispatcher(
             // Command line, default model, run records, versions and updates (Agents/AgentInfoRpc.cs).
             _ when agentInfo is not null && Agents.AgentInfoRpc.Handles(method) => agentInfo.DispatchAsync(method, parameters, ct),
             _ when doctor is not null && Ops.DoctorRpc.Handles(method) => doctor.DispatchAsync(method, parameters, ct),
+            // The kernel memory watchdog: its status, and Run anyway through a hold (Ops/KernelMemoryRpc.cs).
+            _ when kernelMemory is not null && Ops.KernelMemoryRpc.Handles(method) => kernelMemory.DispatchAsync(method, parameters, ct),
             _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
         };
 
@@ -257,6 +260,8 @@ public sealed class RpcDispatcher(
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["dotnet"] = Environment.Version.ToString(),
         ["pid"] = Environment.ProcessId,
+        // This computer's name as the person knows it: the name the Cloud Link attached it under, else the machine's.
+        ["computerName"] = link?.InstanceName is { } n && !string.IsNullOrWhiteSpace(n) ? n.Trim() : Environment.MachineName,
         ["sandbox"] = new JsonObject
         {
             ["sdkVersion"] = sandbox.SdkVersion,

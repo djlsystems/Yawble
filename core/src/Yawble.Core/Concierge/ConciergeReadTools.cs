@@ -206,25 +206,49 @@ public sealed class ConciergeReadTools(
     private async Task<string> BoardListAsync(string? team, CancellationToken ct)
     {
         if (team is not null) await TeamNamedAsync(team, ct); // a wrong name is refused with the list of teams
-        var r = await BoardCall("board.list", new JsonObject { ["team"] = team, ["includeCleared"] = true }, ct) as JsonObject;
+        // The board as the person sees it: the cards they have not cleared, Done capped to its newest; the cleared ones
+        // are only counted (board_card reads any card by its number).
+        var r = await BoardCall("board.list", new JsonObject { ["team"] = team }, ct) as JsonObject;
         var cards = (r?["cards"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         var lanes = (r?["lanes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (cards.Count == 0) return team is null ? "No team has any cards on the board." : $"{team} has no cards on the board.";
+        var cleared = NumberOf(r, "clearedCount");
+        var clearedLine = cleared switch
+        {
+            0 => null,
+            1 => "1 more card was cleared from the board view (Done cards the person hid); it is not listed.",
+            _ => $"{cleared} more cards were cleared from the board view (Done cards the person hid); they are not listed.",
+        };
+        if (cards.Count == 0)
+        {
+            var none = team is null ? "No team has any cards on the board." : $"{team} has no cards on the board.";
+            return clearedLine is null ? none : none + "\n" + clearedLine;
+        }
+        var doneTotal = NumberOf(r, "doneTotal");
         var sb = new StringBuilder();
         foreach (var lane in lanes)
         {
             var inLane = cards.Where(c => S(c, "lane") == S(lane, "id")).ToList();
-            sb.AppendLine($"{S(lane, "label")} ({inLane.Count}):");
+            sb.AppendLine(S(lane, "id") == "done" && doneTotal > inLane.Count
+                ? $"{S(lane, "label")} ({doneTotal}, the newest {inLane.Count} listed):"
+                : $"{S(lane, "label")} ({inLane.Count}):");
             foreach (var c in inLane.OrderBy(c => S(c, "team")).ThenBy(c => c["id"]!.GetValue<long>()))
             {
-                sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} (status {S(c, "status")}");
+                sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} ({StatusText(c)}");
                 if (S(c, "item") is { Length: > 0 } item) sb.Append($", from {item}");
                 if (c["memberState"] is JsonObject ms) sb.Append($", member {S(ms, "state")}{(S(ms, "attention") is { Length: > 0 } a ? ", " + a : "")}");
                 sb.AppendLine(")");
             }
         }
+        if (clearedLine is not null) sb.AppendLine(clearedLine);
         return sb.ToString().TrimEnd();
     }
+
+    /// <summary>A card's status as said: what a finished card not in Done waits on (its waiting label), else "status X".</summary>
+    private static string StatusText(JsonObject card) =>
+        card["waiting"] is JsonObject w && S(w, "label") is { Length: > 0 } label ? label : $"status {S(card, "status")}";
+
+    /// <summary>A whole number field of a core answer; 0 when absent or not a number.</summary>
+    private static long NumberOf(JsonObject? o, string key) => o?[key] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var n) ? n : 0;
 
     private async Task<string> BoardCardAsync(string card, CancellationToken ct)
     {
@@ -240,7 +264,7 @@ public sealed class ConciergeReadTools(
         }
         var sb = new StringBuilder();
         sb.AppendLine($"Card {id}: {S(o, "title")}");
-        sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, status {S(o, "status")}" +
+        sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, {StatusText(o)}" +
                       $"{(S(o, "item") is { Length: > 0 } item ? $"; from backlog {item}" : "")}{(S(o, "deliverable") is { Length: > 0 } w ? $"; deliverable {w}" : "")}");
         sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
         // Its overall time (created to its last Done) and where that time went, as the board shows it.
@@ -303,8 +327,10 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Run slots: {slots.Running} in use of {slots.Limit}{(slots.Scripts > 0 ? $" ({slots.Scripts} by a script's run)" : "")}; {slots.QueuedText}");
         sb.AppendLine($"Heavy-work lease: {await bus.LeaseStatusTextAsync(ct)}");
         sb.AppendLine(await RunProcessesLineAsync(ct));
+        sb.AppendLine(await KernelMemoryLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
+        var oldQuestions = 0;
         var decisionLines = new List<string>();
         // Programs run on this computer for a team count as its activity: a team with only a host run going is busy.
         var hostRuns = await bus.HostRunsNowAsync(null, ct);
@@ -316,7 +342,7 @@ public sealed class ConciergeReadTools(
         {
             var cards = await bus.AgentCardsAsync(t.Id, ct);
             var running = cards.Where(c => c.State == "running").Select(c => c.Member.Name).ToList();
-            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength}{(c.MemoryWait is { } w ? ", " + w.Text : "")})").ToList();
+            var queued = cards.Where(c => c.QueuePosition is not null).Select(c => $"{c.Member.Name} ({c.QueuePosition} of {c.QueueLength}{((c.KernelMemoryHold?.Text ?? c.MemoryWait?.Text) is { } w ? ", " + w : "")})").ToList();
             var mine = hostRuns.Where(r => r.TeamId == t.Id).ToList();
             sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
                           $"running: {(running.Count == 0 ? mine.Count > 0 ? "no agent (busy: host run)" : "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
@@ -329,10 +355,13 @@ public sealed class ConciergeReadTools(
                 needsYou++;
                 decisionLines.Add($"- {t.Name}: question {d.Seq} from {(d.Source == MessageTypes.PersonSource ? "the person" : d.Source)}: {Clip(DecisionText(d), 300)}");
             }
+            oldQuestions += (await bus.OldDecisionsAsync(t.Name, ct)).Count;
         }
         var asks = bus.Integrations?.PendingCount() ?? 0;
         sb.AppendLine(decisionLines.Count == 0 ? "Open decisions: none." : "Open decisions across teams:");
         foreach (var l in decisionLines) sb.AppendLine(l);
+        // Questions left unanswered in deliverables that have ended: not open decisions and not counted as needing the person.
+        if (oldQuestions > 0) sb.AppendLine($"Old questions: {oldQuestions} (unanswered in deliverables that have ended; team_status lists them; not counted below).");
         sb.AppendLine($"Tool calls waiting for the person's approval: {asks}.");
         // Hosts agents were refused: the person answers each in Needs you (allow for the agent, the team, everywhere, or deny).
         var hostLines = bus.NetworkAsks?.PendingLines() ?? [];
@@ -396,6 +425,27 @@ public sealed class ConciergeReadTools(
             return $"{S(o, "team")}/{S(o, "member")}{runId}: {count} process{(count == 1 ? "" : "es")}, {mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
         });
         return $"Runs' processes and memory now: {string.Join("; ", parts)}.";
+    }
+
+    /// <summary>
+    /// system_status's line on the kernel's paged pool (ops.kernelMemory): its size, its share of RAM and the watchdog's
+    /// state; said, not skipped, when it cannot be read.
+    /// </summary>
+    private async Task<string> KernelMemoryLineAsync(CancellationToken ct)
+    {
+        JsonObject? r;
+        try { r = await ui("ops.kernelMemory", null, ct) as JsonObject; }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Kernel memory: not available from here ({e.Message}); check not run.";
+        }
+        if (r?["state"] is not JsonValue sv || !sv.TryGetValue<string>(out var state)) return "Kernel memory: not available from here (check not run).";
+        if (state == Yawble.Core.Ops.KernelMemoryState.NotApplicable) return "Kernel memory: not applicable on this computer.";
+        var mb = r["pagedPoolMb"] is JsonValue m && m.TryGetValue<long>(out var v) ? v : 0;
+        var pct = r["percentOfRam"] is JsonValue p && p.TryGetValue<int>(out var n) ? n : 0;
+        var overrideOn = r["override"] is JsonValue o && o.TryGetValue<bool>(out var b) && b;
+        return $"Kernel memory: paged pool {Yawble.Core.Policy.RunMemoryBudget.Gb(mb)} GB ({pct.ToString(CultureInfo.InvariantCulture)}% of RAM), state {state}" +
+               (state == Yawble.Core.Ops.KernelMemoryState.Hold ? overrideOn ? " (Run anyway is on)" : " (new runs wait; Run anyway is in Needs you)" : "") + ".";
     }
 
     // ------------------------------------------------------------------------------------------------ integrations
@@ -1001,7 +1051,7 @@ public sealed class ConciergeReadTools(
             ("archived", "boolean", "true for the archive instead of the live items.", false));
         yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
             ("item", "string", "The item's label, e.g. B006.", true));
-        yield return Tool("board_list", "Every team's board cards by lane (or one team's), with each card's status and its member's state.",
+        yield return Tool("board_list", "Every team's board cards by lane (or one team's) as the board shows them, with each card's status and its member's state: Done lists its newest cards, and cards the person cleared from the board are only counted.",
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("board_card", "One board card in full: its description and trail.", ("card", "integer", "The card's number.", true));
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +

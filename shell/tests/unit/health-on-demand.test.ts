@@ -27,6 +27,9 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
+/** The doctor's calls only: the Kernel memory row's read (kernel-memory.test.ts) is no check run. */
+const doctorCalls = (calls: { method: string }[]) => calls.map((c) => c.method).filter((m) => m.startsWith('ops.doctor'));
+
 /** A local time today (the panel shows local time). */
 const at = (h: number, m: number, day = 4) => new Date(2026, 11, day, h, m, 0);
 const ok = (id: string): DoctorCheck => ({ id, title: id, status: 'ok', detail: `${id} fine`, fix: null, fixes: [] });
@@ -53,7 +56,7 @@ describe('Settings > Health runs on demand', () => {
     });
     const w = mount(HealthPanel, { props: { api } });
     await flushPromises();
-    expect(calls.map((c) => c.method)).toEqual(['ops.doctorLast']);
+    expect(doctorCalls(calls)).toEqual(['ops.doctorLast']);
     expect(w.findAll('[data-test=health-check]').map((r) => r.attributes('data-status'))).toEqual(['ok', 'warn']);
     expect(w.get('[data-test=health-checked-at]').text()).toBe('Checked 14:02, 3 hours ago');
     expect(w.get('[data-test=health-run]').text()).toBe('Run checks');
@@ -67,7 +70,7 @@ describe('Settings > Health runs on demand', () => {
 
     await w.get('[data-test=health-run]').trigger('click');
     await flushPromises();
-    expect(calls.map((c) => c.method)).toEqual(['ops.doctorLast', 'ops.doctor']);
+    expect(doctorCalls(calls)).toEqual(['ops.doctorLast', 'ops.doctor']);
     expect(w.findAll('[data-test=health-check]')).toHaveLength(1);
     expect(w.get('[data-test=health-checked-at]').text()).toBe('Checked 17:05, 1 hour ago');
     expect(w.emitted('changed')).toHaveLength(1);
@@ -84,7 +87,7 @@ describe('Settings > Health runs on demand', () => {
     expect(w.get('[data-test=health-never]').text()).toContain('The checks have not run since Yawble started');
     expect(w.find('[data-test=health-check]').exists()).toBe(false);
     expect(w.find('[data-test=health-checked-at]').exists()).toBe(false);
-    expect(calls.map((c) => c.method)).toEqual(['ops.doctorLast']);
+    expect(doctorCalls(calls)).toEqual(['ops.doctorLast']);
     await w.get('[data-test=health-run]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=health-never]').exists()).toBe(false);
@@ -135,7 +138,7 @@ describe('Settings > Health runs on demand', () => {
     await toRetention.trigger('click');
     expect(logsRetentionRequest.value).toBeGreaterThan(first!);
 
-    expect(calls.map((c) => c.method)).toEqual(['ops.doctorLast']);
+    expect(doctorCalls(calls)).toEqual(['ops.doctorLast']);
     expect(w.emitted('open')).toBeUndefined();
     w.unmount();
   });

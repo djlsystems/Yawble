@@ -41,57 +41,76 @@ public sealed class YawbleAgentModelTests : IDisposable
 
     private void Link() => _link = YawbleCloudLink.From(Site, "inst-42", "desk-1");
 
+    /// <summary>Linked, and the link gave yawble-agent its access (in memory only).</summary>
     private void SignIn()
     {
         Link();
-        _credentials.Set(CredentialSlot.YawbleCloudAgentToken, Token);
-        _credentials.Set(CredentialSlot.YawbleCloudAgentSite, Site);
+        GiveAccess(_model, _link!, Token);
+    }
+
+    internal static void GiveAccess(YawbleAgentModel model, YawbleCloudLink link, string token)
+    {
+        model.Access.LinkConnected(link, _ => Task.CompletedTask);
+        var now = DateTimeOffset.UtcNow;
+        model.Access.Handle(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "agent.access",
+            ["token"] = token,
+            ["expiresAt"] = (now + TimeSpan.FromMinutes(60)).ToString("O"),
+            ["renewAfter"] = (now + TimeSpan.FromMinutes(45)).ToString("O"),
+            ["gateway"] = new Uri(link.Root, "api/agent/openai/v1").AbsoluteUri,
+            ["instanceId"] = link.ComputerId,
+            ["org"] = new System.Text.Json.Nodes.JsonObject { ["id"] = "o1", ["name"] = "Acme" },
+        });
     }
 
     private static string Json(CredentialStatus status) => JsonSerializer.Serialize(status, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     [Fact]
-    public void TheStatus_IsYawbleCloud_WithOneSentence_NotLinked_NotSignedIn_AndNoneOnceSignedIn()
+    public void TheStatus_IsYawbleCloud_WithOneSentence_NotLinked_Waiting_AndNoneOnceReady()
     {
         var notLinked = Screens().Status().YawbleAgent!;
-        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notLinked", null, null, null, null),
-            "Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent."), notLinked);
+        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notLinked", YawbleAgentModel.NotLinked, null, null),
+            "Connect this computer to Yawble Cloud to use yawble-agent."), notLinked);
 
         Link();
-        var notSignedIn = Screens().Status().YawbleAgent!;
-        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notSignedIn", null, null, null, "cloud.example.com"),
-            "Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent."), notSignedIn);
+        var waiting = Screens().Status().YawbleAgent!;
+        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("waiting", YawbleAgentModel.Waiting, "cloud.example.com", null),
+            YawbleAgentModel.Waiting), waiting);
 
         SignIn();
-        var signedIn = Screens().Status().YawbleAgent!;
-        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("signedIn", null, null, null, "cloud.example.com"), null), signedIn);
+        var ready = Screens().Status().YawbleAgent!;
+        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("ready", null, "cloud.example.com", "Acme"), null), ready);
 
-        // The wire shape: mode, cloud, message; none of the own key's fields, never the token.
+        // The wire shape: mode, cloud, message; none of the own key's or the sign-in's fields, never the token.
         var json = Json(Screens().Status());
-        Assert.Contains("\"yawbleAgent\":{\"mode\":\"yawbleCloud\",\"cloud\":{\"state\":\"signedIn\",\"message\":null,\"userCode\":null,\"verificationUrl\":null,\"siteHost\":\"cloud.example.com\"},\"message\":null}", json);
-        foreach (var gone in new[] { "configured", "endpointHost", "\"key\"", "ownKey", Token })
+        Assert.Contains("\"yawbleAgent\":{\"mode\":\"yawbleCloud\",\"cloud\":{\"state\":\"ready\",\"message\":null,\"siteHost\":\"cloud.example.com\",\"orgName\":\"Acme\"},\"message\":null}", json);
+        foreach (var gone in new[] { "configured", "endpointHost", "\"key\"", "ownKey", "userCode", "verificationUrl", Token })
             Assert.DoesNotContain(gone, json);
     }
 
     [Theory]
-    [InlineData("notLinked", YawbleAgentModel.NotLinked)]
-    [InlineData("notSignedIn", YawbleAgentModel.CloudNotSignedIn)]
-    [InlineData("signingIn", YawbleAgentModel.CloudNotSignedIn)]
-    [InlineData("signedIn", null)]
-    [InlineData("refused", null)]
-    public void TheStatusSentence_FollowsTheCloudState(string state, string? sentence) => Assert.Equal(sentence, YawbleAgentModel.StatusMessage(state));
+    [InlineData("notLinked", YawbleAgentModel.NotLinked, YawbleAgentModel.NotLinked)]
+    [InlineData("waiting", YawbleAgentModel.Waiting, YawbleAgentModel.Waiting)]
+    [InlineData("off", YawbleAgentModel.LocalOff, YawbleAgentModel.LocalOff)]
+    [InlineData("orgOff", YawbleAgentModel.OrgOff, YawbleAgentModel.OrgOff)]
+    [InlineData("ended", "ended (fake)", "ended (fake)")]
+    [InlineData("ready", null, null)]
+    [InlineData("refused", "refused (fake)", null)]
+    public void TheStatusSentence_FollowsTheCloudState(string state, string? cloudMessage, string? sentence) =>
+        Assert.Equal(sentence, ModelCredentials.StatusMessage(state, cloudMessage));
 
     [Fact]
-    public void NotReady_SaysWhatToDo_UntilSignedInOnTheLinkedSite()
+    public void NotReady_SaysWhy_UntilTheLinkedSiteGaveTheAccess()
     {
         Assert.Equal(YawbleAgentModel.NotLinked, _model.NotReady());
         Link();
-        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, _model.NotReady());
+        Assert.Equal(YawbleAgentModel.Waiting, _model.NotReady());
         SignIn();
         Assert.Null(_model.NotReady());
-        // A token given by another site than the one linked now is not a sign-in here.
+        // An access given by another site than the one linked now is not used here.
         _link = YawbleCloudLink.From("https://other.example.com/", "inst-42", "desk-1");
-        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, _model.NotReady());
+        Assert.Equal(YawbleAgentModel.Waiting, _model.NotReady());
     }
 
     [Fact]
@@ -99,7 +118,7 @@ public sealed class YawbleAgentModelTests : IDisposable
     {
         Assert.Equal((null, YawbleAgentModel.NotLinked), (_model.Resolve().Upstream, _model.Resolve().Problem));
         Link();
-        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, _model.Resolve().Problem);
+        Assert.Equal(YawbleAgentModel.Waiting, _model.Resolve().Problem);
         SignIn();
         var up = _model.Resolve().Upstream!;
         Assert.Equal((new Uri("https://cloud.example.com/api/agent/openai/v1"), "Authorization", "Bearer " + Token),
@@ -136,13 +155,14 @@ public sealed class YawbleAgentModelTests : IDisposable
     public void TheFakeCredentials_GiveTheSameStatus()
     {
         var fake = new FakeModelCredentials { CloudLinked = false };
-        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notLinked", null, null, null, null), YawbleAgentModel.NotLinked),
+        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notLinked", YawbleAgentModel.NotLinked, null, null), YawbleAgentModel.NotLinked),
             fake.Status().YawbleAgent);
         fake.CloudLinked = true;
-        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("notSignedIn", null, null, null, FakeModelCredentials.FakeCloudHost),
-            YawbleAgentModel.CloudNotSignedIn), fake.Status().YawbleAgent);
-        fake.Remove("yawbleCloud");
-        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, fake.Status().YawbleAgent!.Message);
+        Assert.Equal(new YawbleAgentCredentials("yawbleCloud", new YawbleCloudAgentStatus("ready", null, FakeModelCredentials.FakeCloudHost, FakeModelCredentials.FakeOrgName),
+            null), fake.Status().YawbleAgent);
+        // The device-code sign-in's sign-out is gone in the fake too.
+        Assert.Equal("bad_credential", Assert.Throws<BusRefusal>(() => fake.Remove("yawbleCloud")).Code);
+        Assert.Equal("bad_credential", Assert.Throws<BusRefusal>(() => Screens().Remove("yawbleCloud")).Code);
     }
 
     [Fact]
@@ -151,15 +171,18 @@ public sealed class YawbleAgentModelTests : IDisposable
         _credentials.Store.Set("yawble-agent.api-key", OldKey);
         _credentials.Store.Set("yawble-agent.base-url", "https://foundry-fake.services.ai.azure.com/openai/v1");
         _credentials.Store.Set("yawble-agent.mode", "ownKey");
+        // The device-code sign-in an older app kept: its token and site go too.
+        _credentials.Store.Set("yawble-agent.cloud-token", "yat_FAKE-old-device-token-0000");
+        _credentials.Store.Set("yawble-agent.cloud-site", Site);
         SignIn();
 
         var removed = _model.RemoveRetiredOwnKey();
-        Assert.Equal(["yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode"], removed);
-        Assert.DoesNotContain(removed, r => r.Contains(OldKey, StringComparison.Ordinal));
+        Assert.Equal(["yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode", "yawble-agent.cloud-token", "yawble-agent.cloud-site"], removed);
+        Assert.DoesNotContain(removed, r => r.Contains(OldKey, StringComparison.Ordinal) || r.Contains("yat_", StringComparison.Ordinal));
         foreach (var key in YawbleAgentModel.RetiredStoreKeys) Assert.Null(_credentials.Store.Get(key));
-        // The Yawble Cloud sign-in is not touched.
-        Assert.Equal(Token, _credentials.Get(CredentialSlot.YawbleCloudAgentToken));
+        // The link's access (in memory) is not touched.
         Assert.Null(_model.NotReady());
+        Assert.Equal("Bearer " + Token, _model.Resolve().Upstream!.Value);
         // Nothing left: the next start removes nothing.
         Assert.Empty(_model.RemoveRetiredOwnKey());
         Assert.DoesNotContain(OldKey, Json(Screens().Status()));
@@ -176,7 +199,7 @@ public sealed class YawbleAgentModelTests : IDisposable
         Assert.Equal((SignInStatus.NotSignedIn, YawbleAgentModel.NotLinked), (notLinked.Status, notLinked.Detail));
         Link();
         var notSignedIn = (await overlay.DetectOneAsync("yawble-agent", ct))!.SignIn!;
-        Assert.Equal((SignInStatus.NotSignedIn, YawbleAgentModel.CloudNotSignedIn), (notSignedIn.Status, notSignedIn.Detail));
+        Assert.Equal((SignInStatus.NotSignedIn, YawbleAgentModel.Waiting), (notSignedIn.Status, notSignedIn.Detail));
 
         SignIn();
         var after = (await overlay.DetectAllAsync(ct)).Single(c => c.CliId == "yawble-agent").SignIn!;
@@ -197,7 +220,7 @@ public sealed class YawbleAgentModelTests : IDisposable
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, modes.ModeFor(AgentCli.YawbleAgent));
         Assert.Equal(YawbleAgentModel.NotLinked, ((ICredentialModes)modes).NotReady(AgentCli.YawbleAgent));
         Link();
-        Assert.Equal(YawbleAgentModel.CloudNotSignedIn, ((ICredentialModes)modes).NotReady(AgentCli.YawbleAgent));
+        Assert.Equal(YawbleAgentModel.Waiting, ((ICredentialModes)modes).NotReady(AgentCli.YawbleAgent));
         foreach (var other in Enum.GetValues<AgentCli>().Where(c => c != AgentCli.YawbleAgent))
             Assert.Null(((ICredentialModes)modes).NotReady(other));
         SignIn();

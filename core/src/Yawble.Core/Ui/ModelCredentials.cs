@@ -42,29 +42,18 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
     }
 
     /// <summary>
-    /// Yawble Agent's model source as the screens show it: Yawble Cloud, its sign-in's state, and the one sentence saying what
-    /// to do while this computer is not linked or not signed in; never the token.
+    /// Yawble Agent's model source as the screens show it: Yawble Cloud, the state of the access the Cloud Link gives, and
+    /// the one sentence saying why it cannot run (null while ready); never the token.
     /// </summary>
     public static YawbleAgentCredentials YawbleAgentStatus(YawbleAgentModel model)
     {
-        var (state, message, userCode, page, siteHost) = model.CloudStatus();
-        return new YawbleAgentCredentials(model.Mode, new YawbleCloudAgentStatus(state, message, userCode, page, siteHost),
-            YawbleAgentModel.StatusMessage(state));
+        var (state, message, siteHost, orgName) = model.CloudStatus();
+        return new YawbleAgentCredentials(model.Mode, new YawbleCloudAgentStatus(state, message, siteHost, orgName),
+            StatusMessage(state, message));
     }
 
-    public async Task<YawbleCloudSignInStart> StartYawbleCloudSignInAsync(CancellationToken ct)
-    {
-        try
-        {
-            return await _yawbleAgent.StartCloudSignInAsync(ct).ConfigureAwait(false);
-        }
-        catch (YawbleCloudRefusal r)
-        {
-            throw new BusRefusal(r.Code, r.Message);
-        }
-    }
-
-    public void CancelYawbleCloudSignIn() => _yawbleAgent.CancelCloudSignIn();
+    /// <summary>The status's top sentence: the cloud part's, but none while ready (a refused last call included).</summary>
+    public static string? StatusMessage(string state, string? message) => state is "ready" or "refused" ? null : message;
 
     public void SetYawbleAgentKey(string baseUrl, string key) => throw new BusRefusal("bad_params", YawbleAgentModel.CloudOnly);
 
@@ -94,9 +83,6 @@ public sealed class ModelCredentials(CredentialService service, GrokHome grokHom
             case "anthropicApiKey": service.Clear(CredentialSlot.AnthropicApiKey); break;
             case "xaiApiKey": service.Clear(CredentialSlot.XaiApiKey); break;
             case "yawbleAgentKey": throw new BusRefusal("bad_params", YawbleAgentModel.CloudOnly);
-            // Signs Yawble Agent out of Yawble Cloud: the site is told (best effort, a few seconds at most) and the token is
-            // dropped; Yawble Agent cannot run until it signs in again.
-            case "yawbleCloud": _yawbleAgent.SignOutOfCloudAsync(CancellationToken.None).GetAwaiter().GetResult(); break;
             case "grokLogin":
                 // Signing out removes the session xAI's grok wrote into the app-private home; nothing else is there.
                 // Never the person's own Grok home: that sign-in is theirs, outside the app.

@@ -30,12 +30,13 @@ export const agentsTips = {
     'Makes your own agent based on this one, with its own name, default model and arguments: you may add arguments and remove built-in ones; ' +
     'the original stays as it is. For example, duplicate Claude Code as "Claude review" on another model and give it to your reviewers.',
   yawbleAgentModel:
-    "Yawble Agent's model calls go to Yawble Cloud. This computer must be linked to Yawble Cloud (Settings → Cloud Link). " +
-    'Sign in shows a code that you approve on the Yawble Cloud site; ' +
-    "after that each run's calls go through the app's gateway to Yawble Cloud's model proxy and are billed to your organization. " +
-    'The agent never sees the sign-in token: the gateway adds it to each request. Sign out ends it on this computer. ' +
-    'Until you are signed in, Yawble Agent members cannot be hired and its runs do not start. ' +
-    'For example, sign in here, then press Test ▶ on this tile.',
+    "Yawble Agent's model calls go to Yawble Cloud, with the access this computer's Cloud Link gives: there is no separate sign-in. " +
+    'Link this computer (Settings → Cloud Link) and keep its yawble-agent item on there; ' +
+    "each run's calls then go through the app's gateway to Yawble Cloud's model proxy and are billed to the computer's organization. " +
+    'The agent never sees the access token: the gateway adds it to each request. ' +
+    'The access ends when the computer is detached or moves to another organization, when the organization turns yawble-agent off, ' +
+    'or when the person who connected the computer leaves the organization; this line then says why. ' +
+    'For example, when this line says Ready, press Test ▶ on this tile.',
 };
 
 export const conciergeTips = {
@@ -116,6 +117,14 @@ export const guardrailsTips = {
     'A run waits to start while the agent runs already going use this much memory, and starts once enough is free. ' +
     'A running run is never stopped by it, and one run can always start when no other run is going. ' +
     "Empty uses the default, 60% of this computer's memory. For example, with 8 GB, a queued run waits while the running ones use 8 GB or more.",
+  kernelPoolWarn:
+    "The kernel paged pool is memory Windows keeps for drivers and the system itself; a leaking driver makes it grow until a reboot. " +
+    "Settings > Health warns when it reaches this share of the computer's memory, a whole number from 5 to 95 and lower than the hold. " +
+    'For example, with 25 on a 32 GB computer, Health warns once the paged pool reaches 8 GB.',
+  kernelPoolHold:
+    "When the kernel paged pool reaches this share of the computer's memory, new agent runs are held instead of starting, a whole number from 5 to 95 and higher than the warning. " +
+    'A reboot clears the pool, or Run anyway (in Settings > Health) lets them start. ' +
+    'For example, with 40 on a 32 GB computer, new runs are held once the paged pool reaches 12.8 GB.',
   wallTimeout:
     'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
     'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',

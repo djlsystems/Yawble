@@ -332,6 +332,50 @@ public class DeliverablesPageTests
     }
 
     [Fact]
+    public async Task Get_CardsCarryTheBoardsWaiting_TheReview_OrResumeWhenTheTeamIsPaused_AndNullInDone()
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada:Ben", "Beta:Bob");
+        var w = rig.Tell("Alpha", "Manager", "build the commit view");
+        var handedBack = rig.Board.AddCard("Alpha", "Ada", null, "core", "", "handback", Lanes.InProgress, w);
+        var finished = rig.Board.AddCard("Alpha", "Ben", null, "tests", "", "completed", Lanes.Todo, w);
+        var done = rig.Board.AddCard("Alpha", "Ada", null, "passed", "", "handback", Lanes.Done, w);
+        var working = rig.Board.AddCard("Alpha", "Ben", null, "shell", "", "running", Lanes.InProgress, w);
+
+        async Task<Dictionary<long, JsonNode?>> Waiting(long deliverable) =>
+            (await rig.Call("deliverables.get", new { deliverable }))["cards"]!.AsArray()
+                .ToDictionary(c => c!["id"]!.GetValue<long>(), c => { Assert.True(c!.AsObject().ContainsKey("waiting")); return c!["waiting"]; });
+
+        // Exactly the object board.list gives the same card.
+        async Task AssertAsTheBoardSays(Dictionary<long, JsonNode?> got, params long[] ids)
+        {
+            var listed = (await rig.Engine.Board!.DispatchAsync("board.list", new JsonObject(), Ct))!["cards"]!.AsArray();
+            foreach (var id in ids)
+                Assert.Equal(listed.Single(c => c!["id"]!.GetValue<long>() == id)!["waiting"]?.ToJsonString(), got[id]?.ToJsonString());
+        }
+
+        var got = await Waiting(w);
+        Assert.Equal(("review", "Handed back, waiting for the Manager's review"), (S(got[handedBack.Id]!["kind"]), S(got[handedBack.Id]!["label"])));
+        Assert.Equal("A card moves to Done after the Manager reviews the hand-back and a tester passes it.", S(got[handedBack.Id]!["hint"]));
+        Assert.Equal(("review", "Run finished, waiting for the Manager's review"), (S(got[finished.Id]!["kind"]), S(got[finished.Id]!["label"])));
+        Assert.Null(got[done.Id]);
+        Assert.Null(got[working.Id]);
+        await AssertAsTheBoardSays(got, handedBack.Id, finished.Id, done.Id, working.Id);
+
+        // Another team paused: this one still waits on the review.
+        await rig.Engine.PauseTeamAsync("Beta", Ct);
+        Assert.Equal("review", S((await Waiting(w))[handedBack.Id]!["kind"]));
+
+        await rig.Engine.PauseTeamAsync("Alpha", Ct);
+        got = await Waiting(w);
+        Assert.Equal(("review-paused", "Handed back, waiting for the Manager (team paused)"), (S(got[handedBack.Id]!["kind"]), S(got[handedBack.Id]!["label"])));
+        Assert.EndsWith(" Resume team to let the Manager run.", S(got[handedBack.Id]!["hint"]));
+        Assert.Equal("review-paused", S(got[finished.Id]!["kind"]));
+        Assert.Null(got[done.Id]);
+        Assert.Null(got[working.Id]);
+        await AssertAsTheBoardSays(got, handedBack.Id, finished.Id, done.Id, working.Id);
+    }
+
+    [Fact]
     public async Task Get_SaysAClosedDeliverablesCloseInWords_AndKeepsAtMostThirtyMessages()
     {
         await using var rig = await Rig.CreateAsync("Alpha:Ada");
