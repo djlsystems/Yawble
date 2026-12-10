@@ -28,10 +28,30 @@ public sealed record LinkSettings(
     bool AllowBackups = false,
     bool AllowLogs = false,
     bool AllowAgentTerminals = false,
-    bool AllowWorkStats = true)
+    bool AllowWorkStats = true,
+    // "yawble-agent" (Settings > Cloud Link): this computer takes yawble-agent's access from the site over the link. Not a
+    // viewer group: on until the person turns it off (also when an older cloud-link.json has no allowYawbleAgent).
+    bool AllowYawbleAgent = true)
 {
+    /// <summary>The allowance's key in link.status "allows" and link.setAllows.</summary>
+    public const string YawbleAgentKey = "yawbleAgent";
+
     /// <summary>The groups these settings allow for cloud viewers.</summary>
     public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);
+
+    /// <summary>link.status "allows": every viewer group by its key, and the yawble-agent allowance.</summary>
+    public JsonObject AllowsJson()
+    {
+        var o = Allows.ToJson();
+        o[YawbleAgentKey] = AllowYawbleAgent;
+        return o;
+    }
+
+    /// <summary>These settings with the groups and the yawble-agent allowance <paramref name="changes"/> names (a boolean under its key) set.</summary>
+    public LinkSettings Apply(JsonObject? changes) => WithAllows(Allows.Apply(changes)) with
+    {
+        AllowYawbleAgent = changes?[YawbleAgentKey] is JsonValue v && v.TryGetValue<bool>(out var on) ? on : AllowYawbleAgent,
+    };
 
     /// <summary>These settings with the groups set as <paramref name="allows"/> says.</summary>
     public LinkSettings WithAllows(CloudAllows allows) => this with
@@ -98,6 +118,35 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>Whether an MCP server's name is a remote (http) one (set by the host); a viewer may not discover it.</summary>
     public Func<string, bool>? IsRemoteMcp { get; set; }
+
+    private Credentials.LinkAgentAccess? _agentAccess;
+
+    /// <summary>
+    /// yawble-agent's access, which this link feeds (set by the host): the hello lists its capability while the allowance is
+    /// on, the site's agent.access messages go to it, and it learns when the socket opens and closes and when the link ends.
+    /// Null: the link takes no access (its hello does not ask for it).
+    /// </summary>
+    public Credentials.LinkAgentAccess? AgentAccess
+    {
+        get => Volatile.Read(ref _agentAccess);
+        set
+        {
+            Volatile.Write(ref _agentAccess, value);
+            value?.SetAllowed(AllowsYawbleAgent);
+        }
+    }
+
+    /// <summary>The "yawble-agent" allowance (Settings > Cloud Link): on unless the person turned it off.</summary>
+    public bool AllowsYawbleAgent
+    {
+        get { lock (_lock) return _settings?.AllowYawbleAgent ?? true; }
+    }
+
+    /// <summary>The link as yawble-agent's access is given for: the site and this computer's id there.</summary>
+    private static Credentials.YawbleCloudLink? AccessLink(LinkSettings s) => Credentials.YawbleCloudLink.From(s.Url, s.InstanceId, s.InstanceName);
+
+    /// <summary>The link ended (detached, or the site no longer knows this computer): yawble-agent's access is forgotten.</summary>
+    private void AccessEnded() => AgentAccess?.LinkEnded();
 
     public CloudLink(string dataDir, Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> dispatch, Ui.AppEvents events,
         Action<string>? log = null)
@@ -249,14 +298,22 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                 ["org"] = _settings?.Org,
                 ["workgroup"] = _settings?.Workgroup,
                 ["allowHostTerminals"] = _settings?.AllowHostTerminals ?? false,
-                // Every group cloud viewers may be allowed (CloudAllows), by its key.
-                ["allows"] = (_settings?.Allows ?? CloudAllows.None).ToJson(),
+                // Every group cloud viewers may be allowed (CloudAllows), by its key, and "yawbleAgent".
+                ["allows"] = _settings?.AllowsJson() ?? NotAttachedAllows(),
                 ["showCode"] = _settings?.ShowCode ?? true,
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
                 ["cloudVersion"] = _state == "connected" ? _cloudVersion : null,
                 ["error"] = _error,
             };
         }
+    }
+
+    /// <summary>link.status "allows" while not attached: no viewer group, and yawble-agent as a new link starts (on).</summary>
+    private static JsonObject NotAttachedAllows()
+    {
+        var o = CloudAllows.None.ToJson();
+        o[LinkSettings.YawbleAgentKey] = true;
+        return o;
     }
 
     /// <summary>The site's address as the person typed it: https, or http to this computer only (a local site).</summary>
@@ -342,6 +399,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             _settings = w.Settings;
             _awaiting = null;
             Save(w.Settings);
+            AgentAccess?.SetAllowed(w.Settings.AllowYawbleAgent);
             _state = "connecting";
             _error = null;
             _log?.Invoke($"Cloud Link: attached to {w.Settings.Url} as {w.Settings.InstanceName} ({w.Settings.Org}, {w.Settings.Workgroup}){(w.Account is null ? "" : $" by {w.Account}")}, confirmed in the window");
@@ -388,6 +446,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             TryDelete(_settingsFile);
         }
         ForgetKeys();
+        AccessEnded();
         PublishState();
     }
 
@@ -415,13 +474,23 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     }
 
     /// <summary>link.setAllows: sets every group the call names (a boolean under its key, e.g. { hostPrograms: true }); the others stay.</summary>
+    /// <remarks>"yawbleAgent" is the yawble-agent allowance: turned off, its access is dropped at once; either way the hello
+    /// goes again so the site learns whether this computer takes the access.</remarks>
     public void SetAllows(JsonObject? changes)
     {
+        bool agentWas, agentNow;
         lock (_lock)
         {
             if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
-            _settings = _settings.WithAllows(_settings.Allows.Apply(changes));
+            agentWas = _settings.AllowYawbleAgent;
+            _settings = _settings.Apply(changes);
+            agentNow = _settings.AllowYawbleAgent;
             Save(_settings);
+        }
+        if (agentWas != agentNow)
+        {
+            AgentAccess?.SetAllowed(agentNow);
+            if (Volatile.Read(ref _helloAgain) is { } again) _ = Task.Run(again);
         }
         PublishState();
     }
@@ -591,6 +660,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                     TryDelete(_settingsFile);
                 }
                 ForgetKeys();
+                AccessEnded();
                 SetState("off", "the cloud site no longer knows this computer (it was detached there)");
                 return;
             }
@@ -670,7 +740,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         {
             // The hello names the org key this computer pinned and the computer policy it applied; then the results
             // the site has not acknowledged go again.
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion()));
+            // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
+            if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }));
             await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _helloAgain, SayHello);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
@@ -685,6 +757,10 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                         break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
+                        break;
+                    // yawble-agent's access: given, renewed and ended by the site (in memory only).
+                    case Credentials.LinkAgentAccess.AccessType or Credentials.LinkAgentAccess.EndedType:
+                        AgentAccess?.Handle(message);
                         break;
                     // The site's answer to the hello (newer sites only): its version, shown in Settings > System > About.
                     case "welcome":
@@ -706,6 +782,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                             TryDelete(_settingsFile);
                         }
                         ForgetKeys();
+                        AccessEnded();
                         SetState("off", "this computer was detached on the cloud site");
                         _work?.Cancel();
                         return;
@@ -739,6 +816,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         finally
         {
             Volatile.Write(ref _helloAgain, null);
+            AgentAccess?.LinkDisconnected();
             Actions.Disconnected();
             // The link is gone: nobody is viewing any more, so every cloud watch (org.summary.watch, logs.tail) ends.
             ViewersNow([]);
@@ -767,15 +845,18 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// logs.tail with logs.tailEntry pushes; "actions" that it takes signed org actions (action.key, action, action.cancel,
     /// action.result.ack). The site shows a computer without them as "update Yawble to appear here". With "actions" go
     /// actionKid (the org key it pinned, null before the first) and policy ({ version } of the computer policy applied,
-    /// null when none).
+    /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
+    /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap),
+        ["caps"] = agentAccess
+            ? new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, Credentials.LinkAgentAccess.Cap)
+            : new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap),
         ["actionKid"] = actionKid,
         ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
