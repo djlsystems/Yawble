@@ -38,20 +38,21 @@ public sealed record CredentialStatus(string Implementation, string Storage, str
 
 /// <summary>
 /// Yawble Agent: where its runs' model calls go, Yawble Cloud only. <c>Mode</c> is always "yawbleCloud" (the Yawble Cloud
-/// model proxy, signed in on the linked site). <c>Cloud</c>: the Yawble Cloud sign-in (<see cref="YawbleCloudAgentStatus"/>).
-/// <c>Message</c>: when this computer is not linked, or Yawble Agent is not signed in there, ONE sentence saying what to do
-/// (the same sentence hiring and a run are refused with); null once signed in.
+/// model proxy, with the access the Cloud Link gives). <c>Cloud</c>: that access (<see cref="YawbleCloudAgentStatus"/>).
+/// <c>Message</c>: while yawble-agent cannot run, ONE sentence saying why (the same sentence hiring and a run are refused
+/// with); null while ready (or ready with a refused last call).
 /// </summary>
 public sealed record YawbleAgentCredentials(string Mode, YawbleCloudAgentStatus Cloud, string? Message);
 
 /// <summary>
-/// Yawble Agent's Yawble Cloud sign-in on this computer. <c>State</c>: "notLinked" (no Cloud Link), "notSignedIn",
-/// "signingIn" (waiting for the browser: <c>UserCode</c> to check and <c>VerificationUrl</c> to open), "signedIn", or
-/// "refused" (signed in, but the last proxy call was refused for credit, plan or a limit). <c>Message</c>: one plain
-/// sentence (the refusal, or why a sign-in ended: denied, expired, signed out), or null. <c>SiteHost</c>: the linked site's
-/// host. Never the token, a prefix or a hash.
+/// yawble-agent's access to Yawble Cloud over the Cloud Link. <c>State</c>: "notLinked" (no Cloud Link), "off" (turned off
+/// for this computer in Settings › Cloud Link), "orgOff" (turned off by the organization, until it turns it back on),
+/// "ended" (the site ended it: computer removed, organization suspended, ...; <c>Message</c> says which), "waiting" (linked
+/// and on, no access received yet), "ready", or "refused" (ready, but the last model call was refused for credit, plan or a
+/// limit; <c>Message</c> is its sentence). <c>Message</c>: one plain sentence, null for ready. <c>SiteHost</c>: the linked
+/// site's host. <c>OrgName</c>: the organization's name. Never the token, a prefix or a hash.
 /// </summary>
-public sealed record YawbleCloudAgentStatus(string State, string? Message, string? UserCode, string? VerificationUrl, string? SiteHost);
+public sealed record YawbleCloudAgentStatus(string State, string? Message, string? SiteHost, string? OrgName);
 
 /// <summary>The credential service as the screens use it (Credentials/ implements it).</summary>
 public interface IModelCredentials
@@ -72,8 +73,8 @@ public interface IModelCredentials
     void SetYawbleAgentKey(string baseUrl, string key);
 
     /// <summary>
-    /// claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin | yawbleCloud (signs Yawble Agent out of Yawble Cloud).
-    /// yawbleAgentKey is refused bad_params (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>).
+    /// claudeSubscription | anthropicApiKey | xaiApiKey | grokLogin. yawbleAgentKey is refused bad_params
+    /// (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>).
     /// </summary>
     void Remove(string which);
 
@@ -82,16 +83,6 @@ public interface IModelCredentials
     /// refused bad_params (<see cref="Credentials.YawbleAgentModel.CloudOnly"/>).
     /// </summary>
     void SetMode(string cli, string mode);
-
-    /// <summary>
-    /// Starts Yawble Agent's sign-in to Yawble Cloud on the linked site: the code to check and the page to open in the
-    /// browser. The core waits for the approval in the background; the screens read <see cref="Status"/>. Refused
-    /// "not_linked" when this computer is not linked.
-    /// </summary>
-    Task<Credentials.YawbleCloudSignInStart> StartYawbleCloudSignInAsync(CancellationToken ct);
-
-    /// <summary>Stops a Yawble Cloud sign-in in progress.</summary>
-    void CancelYawbleCloudSignIn();
 
     /// <summary>The host pane running `grok login` against the host Grok home ended with this exit code.</summary>
     void GrokLoginFinished(int exitCode);

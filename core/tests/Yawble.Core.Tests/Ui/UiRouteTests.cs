@@ -38,14 +38,12 @@ public class UiRouteTests
         bus.oldDecisions: read
         bus.stopDeliverable: change
         bus.tellManager: change
-        credentials.cancelYawbleCloudSignIn: change
         credentials.remove: change
         credentials.setAnthropicApiKey: change
         credentials.setClaudeSetupToken: change
         credentials.setMode: change
         credentials.setXaiApiKey: change
         credentials.setYawbleAgentKey: change
-        credentials.startYawbleCloudSignIn: change
         credentials.status: read
         deliverableExtend: change
         deliverables.get: read
