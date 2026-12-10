@@ -38,19 +38,14 @@ const props = withDefaults(defineProps<{
   signInMode?: string | null;
   /** The computer's operating system (win32, linux, darwin) for a CLI's own install steps; none (a cloud viewer): all of them. */
   platform?: string | null;
-  /** Yawble Agent: its Yawble Cloud sign-in (credentials.status yawbleAgent); null while loading or from an older core. */
+  /** Yawble Agent: its access over the Cloud Link (credentials.status yawbleAgent); null while loading or from an older core. */
   modelSource?: YawbleAgentCredentials | null;
   /** credentials.status is still being read: the Yawble Cloud line shows a faint "…". */
   modelSourceLoading?: boolean;
-  /** Yawble Cloud may be signed in to or out of here (a cloud viewer: under "Credentials, connections and sign-ins"). Default: yes. */
-  mayCredentials?: boolean;
-  /** Yawble Agent's Yawble Cloud action the core is doing: its button spins and the others wait. */
-  cloudBusy?: 'signIn' | 'cancel' | 'signOut' | null;
-}>(), { mayTerminal: true, mayInstall: true, mayChange: true, mayCredentials: true });
+}>(), { mayTerminal: true, mayInstall: true, mayChange: true });
 const emit = defineEmits<{
   terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [];
-  cloudSignIn: []; cloudCancel: []; cloudSignOut: [];
-  /** Settings → Cloud Link, to link this computer. */
+  /** Settings → Cloud Link: to link this computer, or to turn its yawble-agent allowance back on. */
   openLink: [];
 }>();
 
@@ -65,20 +60,33 @@ const changeOk = computed(() => props.mayChange);
 const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
 const variant = computed(() => cliVariantLabel(props.detected?.variant));
 // A CLI the core installs and updates itself (Yawble Agent): no terminal, its own busy words, and its model calls go to
-// Yawble Cloud only, so the tile shows that sign-in.
+// Yawble Cloud only, so the tile shows its access over the Cloud Link.
 const byApp = computed(() => installedByApp.includes(props.cliId));
 const source = computed(() => props.modelSource ?? null);
-const credentialsOk = computed(() => props.mayCredentials);
-// The Yawble Cloud sign-in, from a core that tells of it: one line in plain words for each state. When the core sends
-// its own sentence (not linked, not signed in), that sentence is the line, with the button that does what it says.
+// The access, from a core that tells of it: one line for each state, saying why. There is no sign-in of its own: the
+// access comes with the Cloud Link, so the only button leads there (not linked, or turned off for this computer).
 const cloud = computed(() => source.value?.cloud ?? null);
-const message = computed(() => source.value?.message || null);
+const message = computed(() => cloud.value?.message || source.value?.message || null);
 const cloudSite = computed(() => cloud.value?.siteHost || 'Yawble Cloud');
-const cloudWait = computed(() => !credentialsOk.value || !!props.cloudBusy);
-// Only an https address is opened, the way the app opens any external link: the desktop's window-open handler, or a
-// browser's new tab; noopener so the site cannot reach this window.
-const approveUrl = computed(() => { const url = cloud.value?.verificationUrl ?? ''; return /^https:\/\//i.test(url) ? url : null; });
-function openApprove() { if (approveUrl.value) window.open(approveUrl.value, '_blank', 'noopener,noreferrer'); }
+const billedTo = computed(() => cloud.value?.orgName || 'your organization');
+
+/** The line for a state, and its style (warn, error or muted); the fixed states keep their words whatever the core adds. */
+const line = computed((): { text: string; tone: 'muted' | 'warn' | 'error' } | null => {
+  const c = cloud.value;
+  if (!c) return message.value ? { text: message.value, tone: 'warn' } : null;
+  switch (c.state) {
+    case 'notLinked': return { text: 'Connect this computer to Yawble Cloud to use yawble-agent', tone: 'warn' };
+    case 'off': return { text: 'Turned off for this computer', tone: 'warn' };
+    case 'orgOff': return { text: 'Turned off by your organization', tone: 'warn' };
+    case 'ended': return { text: message.value || 'Its access from Yawble Cloud has ended.', tone: 'warn' };
+    case 'waiting': return { text: message.value || `Waiting for its access from ${cloudSite.value}…`, tone: 'muted' };
+    case 'ready': return { text: `Ready on ${cloudSite.value}: model calls are billed to ${billedTo.value}`, tone: 'muted' };
+    case 'refused': return { text: message.value || 'Yawble Cloud refused its access.', tone: 'error' };
+    default: return message.value ? { text: message.value, tone: 'muted' } : null;
+  }
+});
+/** Not linked, or turned off here: the way to Settings → Cloud Link (the window only; a cloud viewer cannot open it). */
+const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notLinked' || cloud.value?.state === 'off'));
 </script>
 
 <template>
@@ -130,38 +138,14 @@ function openApprove() { if (approveUrl.value) window.open(approveUrl.value, '_b
         :data-status="detected.signIn.status" data-test="cli-signin">{{ detected.signIn.detail }}</div>
       <div v-else-if="detected && !found && byApp && !custom" data-test="cli-install-help">{{ appInstallHelp }}</div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
-      <!-- Yawble Agent's model calls go to Yawble Cloud only: its sign-in in one line (its state, code and site only, or
-           the core's own sentence on what to do). -->
+      <!-- Yawble Agent's model calls go to Yawble Cloud only, with the access the Cloud Link gives: one line saying where
+           that stands and why, and for not linked / turned off here the way to Settings → Cloud Link. -->
       <div v-if="byApp && !custom" class="key-row" data-test="yawble-model" :data-state="cloud?.state ?? (modelSourceLoading && !source ? 'loading' : 'unknown')">
         <span class="choice">Yawble Cloud</span>
         <InfoTip :text="agentsTips.yawbleAgentModel" label="Yawble Cloud" test="tip-agents-yawble-model" />
         <span v-if="!source && modelSourceLoading" class="muted faint" data-test="yawble-cloud-status">…</span>
-        <template v-else-if="!cloud">
-          <span v-if="message" class="warn" data-test="yawble-cloud-status">{{ message }}</span>
-        </template>
-        <template v-else-if="cloud.state === 'notLinked'">
-          <span class="warn" data-test="yawble-cloud-status">{{ message ?? 'This computer is not linked to Yawble Cloud' }}</span>
-          <button v-if="!remote" class="small-btn" data-test="yawble-cloud-link" @click="emit('openLink')">Open Settings → Cloud Link</button>
-        </template>
-        <template v-else-if="cloud.state === 'notSignedIn'">
-          <span :class="message ? 'warn' : 'muted'" data-test="yawble-cloud-status">{{ message ?? 'Not signed in' }}</span>
-          <button class="small-btn" data-test="yawble-cloud-signin" v-change :disabled="cloudWait" :aria-busy="cloudBusy === 'signIn'"
-            @click="emit('cloudSignIn')"><BusyLabel :busy="cloudBusy === 'signIn'" text="Starting…">Sign in</BusyLabel></button>
-        </template>
-        <template v-else-if="cloud.state === 'signingIn'">
-          <span data-test="yawble-cloud-status">Code <strong class="mono" data-test="yawble-cloud-code">{{ cloud.userCode }}</strong> · Approve it on {{ cloudSite }}</span>
-          <button v-if="approveUrl" class="small-btn primary" data-test="yawble-cloud-open" :title="`Opens ${cloudSite} in your browser`" @click="openApprove">Open</button>
-          <button class="small-btn" data-test="yawble-cloud-cancel" v-change :disabled="cloudWait" :aria-busy="cloudBusy === 'cancel'"
-            @click="emit('cloudCancel')"><BusyLabel :busy="cloudBusy === 'cancel'" text="Cancelling…">Cancel</BusyLabel></button>
-        </template>
-        <template v-else-if="cloud.state === 'signedIn'">
-          <span class="muted" data-test="yawble-cloud-status">Signed in on {{ cloudSite }}: model calls are billed to your organization</span>
-        </template>
-        <!-- Refused: the core's own sentence (credit, plan or limit), as it is. -->
-        <span v-else-if="cloud.state === 'refused'" class="error" data-test="yawble-cloud-status">{{ cloud.message || 'Yawble Cloud refused the sign-in.' }}</span>
-        <span v-else-if="cloud.message || message" class="muted" data-test="yawble-cloud-status">{{ cloud.message || message }}</span>
-        <button v-if="cloud?.state === 'signedIn' || cloud?.state === 'refused'" class="small-btn" data-test="yawble-cloud-signout" v-change :disabled="cloudWait"
-          :aria-busy="cloudBusy === 'signOut'" @click="emit('cloudSignOut')"><BusyLabel :busy="cloudBusy === 'signOut'" text="Signing out…">Sign out</BusyLabel></button>
+        <span v-else-if="line" :class="line.tone" data-test="yawble-cloud-status">{{ line.text }}</span>
+        <button v-if="linkButton" class="small-btn" data-test="yawble-cloud-link" @click="emit('openLink')">Open Settings → Cloud Link</button>
       </div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>

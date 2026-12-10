@@ -42,7 +42,7 @@ describe('installing an agent CLI', () => {
 describe('Yawble Agent: installed and updated by the app, its model calls on Yawble Cloud only', () => {
   const found = (signIn: { status: string; detail: string | null } | null) => ({ ...missing('yawble-agent', 'core help'), found: true, executablePath: 'C:/y/yawble-agent.exe', launcherPath: 'C:/y/yawble-agent.exe', version: '2026.12.01.1', installKind: 'other', signIn });
   const tile = (extra: Record<string, unknown> = {}) => mount(AgentTile, { props: props('yawble-agent', 'Run irm https://cloud.yawble.ai/agent/install.ps1 | iex', { title: 'Yawble Agent', ...extra }) });
-  const signedIn = { mode: 'yawbleCloud', cloud: { state: 'signedIn', siteHost: 'cloud.yawble.ai' } };
+  const signedIn = { mode: 'yawbleCloud', cloud: { state: 'ready', siteHost: 'cloud.yawble.ai', orgName: 'Acme' } };
 
   it('NotFound_OffersInstall_SaysTheAppDownloadsIt_NoScriptToRun', async () => {
     for (const platform of ['win32', 'linux', 'darwin', null]) {
@@ -73,7 +73,7 @@ describe('Yawble Agent: installed and updated by the app, its model calls on Yaw
   });
 
   it('Found_OffersUpdate_NoOwnUpdateAdvice', async () => {
-    const w = tile({ detected: found({ status: 'signed-in', detail: 'Signed in to Yawble Cloud.' }), modelSource: signedIn });
+    const w = tile({ detected: found({ status: 'signed-in', detail: 'yawble-agent has its access from Yawble Cloud.' }), modelSource: signedIn });
     const update = w.get('[data-test=tile-update]');
     expect(update.text()).toBe('Update');
     expect(update.attributes('title')).toBe('Downloads the newest release from Yawble Cloud when it is newer than this one');
@@ -86,7 +86,7 @@ describe('Yawble Agent: installed and updated by the app, its model calls on Yaw
   });
 
   it('NoOwnEndpointOrKeyControls_InAnyState', () => {
-    const sources = [signedIn, { mode: 'yawbleCloud', cloud: { state: 'notSignedIn' } }, { mode: 'yawbleCloud', cloud: { state: 'notLinked' } }, null];
+    const sources = [signedIn, { mode: 'yawbleCloud', cloud: { state: 'off' } }, { mode: 'yawbleCloud', cloud: { state: 'notLinked' } }, null];
     for (const modelSource of sources) {
       for (const detected of [found(null), missing('yawble-agent', 'x')]) {
         const w = tile({ detected, modelSource });
@@ -104,8 +104,11 @@ describe('Yawble Agent: installed and updated by the app, its model calls on Yaw
     await w.find('[data-test=tip-agents-yawble-model]').trigger('click');
     const tip = w.find('[data-test=tip-agents-yawble-model-text]').text();
     expect(tip).toContain("Yawble Agent's model calls go to Yawble Cloud");
-    expect(tip).toContain("go through the app's gateway to Yawble Cloud's model proxy and are billed to your organization");
-    expect(tip).toContain('The agent never sees the sign-in token');
+    expect(tip).toContain("go through the app's gateway to Yawble Cloud's model proxy and are billed to the computer's organization");
+    expect(tip).toContain('The agent never sees the access token');
+    expect(tip).toContain('there is no separate sign-in');
+    expect(tip).toContain('when the organization turns yawble-agent off');
+    expect(tip).not.toMatch(/sign in|sign out|approve/i);
     expect(tip).toContain('Settings → Cloud Link');
     for (const gone of ['own endpoint', 'endpoint and key', 'Azure', 'base URL', 'not available yet', 'yawble-agent login', 'config.json', 'YAWBLE_AGENT_API_KEY'])
       expect(tip).not.toContain(gone);

@@ -153,8 +153,8 @@ export interface LinkStatus {
   workgroup: string | null;
   /** "Host terminals and programs", under its stored name (the same as allows.hostPrograms). */
   allowHostTerminals: boolean;
-  /** Every group cloud viewers may be allowed (link.setAllows sets them); absent from an older core. */
-  allows?: CloudAllows;
+  /** Every group cloud viewers may be allowed, and the yawble-agent allowance (link.setAllows sets them); absent from an older core. */
+  allows?: LinkAllows;
   /** "Show members' code to cloud viewers" (link.setShowCode {show}; on unless the person turned it off). */
   showCode?: boolean;
   viewers: string[];
@@ -901,6 +901,12 @@ export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'cre
  */
 export type CloudAllows = Record<CloudGroup, boolean>;
 /**
+ * link.status allows / link.setAllows: the cloud viewers' groups, and yawbleAgent: whether agents on this computer may use
+ * yawble-agent with the access the Cloud Link gives (billed to the organization; on unless the person turned it off;
+ * absent from an older core).
+ */
+export type LinkAllows = CloudAllows & { yawbleAgent?: boolean };
+/**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
@@ -1465,35 +1471,35 @@ export interface CredentialStatus {
   grok: { mode: 'login' | 'apiKey'; login: GrokLoginStatus; apiKey: SecretStatus };
   /** Where Yawble Agent's model calls go; an older core: absent. */
   yawbleAgent?: YawbleAgentCredentials | null;
-  /** Yawble Agent's one sentence on what to do (not linked, not signed in), where a core sends it beside yawbleAgent. */
+  /** Yawble Agent's one sentence on its state, where a core sends it beside yawbleAgent. */
   message?: string | null;
 }
 
 /**
  * Yawble Agent's model source: always Yawble Cloud (calls through the app's gateway to Yawble Cloud's model proxy, billed
- * to the organization). message: one sentence saying what to do when this computer is not linked or not signed in.
- * cloud: the Yawble Cloud sign-in; an older core: absent.
+ * to the computer's organization). message: one sentence on its state, where a core sends it beside cloud.
+ * cloud: its access over the Cloud Link; an older core: absent.
  */
 export interface YawbleAgentCredentials {
   mode: 'yawbleCloud' | (string & {});
   message?: string | null;
-  cloud?: YawbleCloudSignIn | null;
+  cloud?: YawbleCloudAccess | null;
 }
-
-/** Where this computer's Yawble Cloud sign-in for Yawble Agent stands. */
-export type YawbleCloudState = 'notLinked' | 'notSignedIn' | 'signingIn' | 'signedIn' | 'refused';
 
 /**
- * The Yawble Cloud sign-in as credentials.status sends it. message: the core's own sentence (a refusal's credit, plan or
- * limit). userCode and verificationUrl: while signingIn, the code to approve and where. siteHost: the Yawble Cloud
- * site's host. Never a token.
+ * Where this computer's yawble-agent access over the Cloud Link stands: notLinked (no Cloud Link), off (the yawble-agent
+ * allowance is off in Settings › Cloud Link), orgOff (the organization turned yawble-agent off), ended (the site ended the
+ * access; message says why), waiting (linked, the access not given yet), ready, refused (message says why).
  */
-export interface YawbleCloudSignIn {
-  state: YawbleCloudState | (string & {}); message?: string | null; userCode?: string | null; verificationUrl?: string | null; siteHost?: string | null;
-}
+export type YawbleCloudState = 'notLinked' | 'off' | 'orgOff' | 'ended' | 'waiting' | 'ready' | 'refused';
 
-/** credentials.startYawbleCloudSignIn: the code to approve on the site, where, and until when. */
-export interface YawbleCloudSignInStarted { userCode: string; verificationUrl: string; expiresAt: string }
+/**
+ * yawble-agent's access as credentials.status sends it. message: the core's sentence for the state (null when it has
+ * none). siteHost: the Yawble Cloud site's host. orgName: the organization the calls are billed to. Never a token.
+ */
+export interface YawbleCloudAccess {
+  state: YawbleCloudState | (string & {}); message?: string | null; siteHost?: string | null; orgName?: string | null;
+}
 
 export interface ComputeValues { idleTimeoutSec: number; wallTimeoutSec: number; diskMb?: number | null }
 export interface GlobalPolicyDoc {
