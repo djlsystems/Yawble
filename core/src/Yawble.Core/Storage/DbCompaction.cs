@@ -33,20 +33,25 @@ public static class DbCompaction
         {
             if (!File.Exists(dbPath)) return false;
             var before = new FileInfo(dbPath).Length;
-            if (before < floorBytes) return false;
             // Its own connection, not pooled and with no memory map: closed when this returns.
             using var c = Db.OpenBare($"Data Source={dbPath};Pooling=False");
             Exec(c, "PRAGMA busy_timeout=5000;");
+            // A sweep that pruned many rows from a file that cannot give pages back by itself asked for this rewrite.
+            var requested = HasMeta(c) && c.Scalar("SELECT value FROM app_meta WHERE key = @k;", ("@k", RequestedKey)) is not null;
+            if (!requested && before < floorBytes) return false;
             var pages = c.ScalarLong("PRAGMA page_count;");
             var free = c.ScalarLong("PRAGMA freelist_count;");
-            if (pages <= 0 || free <= pages * freeShare) return false;
+            if (pages <= 0 || free <= 0 || (!requested && free <= pages * freeShare)) return false;
             if (!backupIsRecent())
             {
                 log?.Invoke($"database: {free} of {pages} pages are free, but there is no recent backup, so the file was not made smaller");
                 return false;
             }
+            // The rewrite also makes the file incremental, so later large prunes give their pages back while the app runs.
+            Exec(c, "PRAGMA auto_vacuum=INCREMENTAL;");
             Exec(c, "VACUUM;");
             Exec(c, "PRAGMA wal_checkpoint(TRUNCATE);"); // the rewritten pages reach the file, and it is cut to its new length
+            if (requested) c.Exec("DELETE FROM app_meta WHERE key = @k;", ("@k", RequestedKey));
             c.Close();
             var after = new FileInfo(dbPath).Length;
             log?.Invoke($"database: {free} of {pages} pages were free; the file went from {before} to {after} bytes");
@@ -58,6 +63,13 @@ public static class DbCompaction
             return false;
         }
     }
+
+    /// <summary>The app_meta key a sweep sets when its prune was large and the file is not incremental: the next start
+    /// rewrites the file whatever its size and free share (a recent backup is still needed), then removes the key.</summary>
+    public const string RequestedKey = "db.compact.requested";
+
+    private static bool HasMeta(SqliteConnection c) =>
+        c.ScalarLong("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'app_meta';") > 0;
 
     private static void Exec(SqliteConnection c, string sql)
     {

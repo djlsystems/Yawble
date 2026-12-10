@@ -140,6 +140,23 @@ describe('the Concierge', () => {
     expect(typed()).toBe('');
   });
 
+  it('names this computer in the new chat line, and keeps the plain line when the core gives no name', async () => {
+    const named = fakeCore();
+    named.api.getInfo = async () => ({ computerName: ' DESK-1 ' }) as any;
+    const w = mount(App, { props: { api: named.api, pollMs: 60_000 } });
+    await flushPromises();
+    await flushPromises();
+    expect(w.get('[data-test="concierge-sub"]').text()).toBe('What should your teams on DESK-1 work on?');
+    w.unmount();
+
+    const older = fakeCore(); // getInfo fails; an older core's answer has no computerName either
+    const o = mount(App, { props: { api: older.api, pollMs: 60_000 } });
+    await flushPromises();
+    await flushPromises();
+    expect(o.get('[data-test="concierge-sub"]').text()).toBe('What should your teams work on?');
+    o.unmount();
+  });
+
   it('asks the Concierge about the team in view', async () => {
     const core = fakeCore();
     const w = mount(App, { props: { api: { ...core.api, call: async (m: string, p?: any) => (m === 'teams.agents' || m === 'bus.decisions' ? [] : asLoose(core.api.call)(m, p)) } as YawbleApi, pollMs: 60_000 } });

@@ -238,6 +238,65 @@ public class DeliverableCloseStopsWorkTests
     }
 
     [Fact]
+    public async Task AQuestionFromAStoppedRunAfterTheClose_IsRefused_AndIsNeitherOpenNorOld()
+    {
+        BusRefusal? refused = null;
+        var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
+        {
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException)
+            {
+                try { await run.NeedsDecisionAsync("MIT or Apache?", CancellationToken.None); } catch (BusRefusal r) { refused = r; }
+                throw;
+            }
+            return RunResult.Ok;
+        });
+        var (db, engine) = await Team(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
+            await Wait.UntilAsync(() => runner.Admitted.Count == 1, "Ada running");
+            await engine.CloseDeliverableAsync("Alpha", root.Seq, null, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+
+            Assert.Equal("deliverable_ended", refused?.Code);
+            Assert.Empty(await engine.OpenDecisionsAsync("Alpha", Ct));
+            Assert.Empty(await engine.OldDecisionsAsync("Alpha", Ct));
+            using var store = db.OpenStore();
+            Assert.DoesNotContain(store.Deliverable(root.Seq), m => m.Type == MessageTypes.NeedsDecision);
+            Assert.True(store.DeliverableEnded(root.Seq));
+        }
+    }
+
+    [Fact]
+    public async Task AQuestionAfterTheRunCompletedItsDeliverable_IsNotRaised()
+    {
+        BusRefusal? refused = null;
+        var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
+        {
+            await run.DeliverableCompleteAsync("done", ct);
+            try { await run.NeedsDecisionAsync("MIT or Apache?", ct); } catch (BusRefusal r) { refused = r; }
+            return RunResult.Ok;
+        });
+        var (db, engine) = await Team(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Ada", "add a licence", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+
+            Assert.Equal("not_raised", refused?.Code);
+            Assert.Empty(await engine.OpenDecisionsAsync("Alpha", Ct));
+            Assert.Empty(await engine.OldDecisionsAsync("Alpha", Ct));
+            using var store = db.OpenStore();
+            Assert.DoesNotContain(store.Deliverable(root.Seq), m => m.Type == MessageTypes.NeedsDecision);
+        }
+    }
+
+    [Fact]
     public void DropQueuedWorkOf_DropsOnlyThatDeliverablesUnstartedWork_AndOnlyThePlacesItAloneHeld()
     {
         using var db = new TempDb();

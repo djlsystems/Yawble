@@ -233,7 +233,7 @@ public sealed class ConciergeReadTools(
                 : $"{S(lane, "label")} ({inLane.Count}):");
             foreach (var c in inLane.OrderBy(c => S(c, "team")).ThenBy(c => c["id"]!.GetValue<long>()))
             {
-                sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} (status {S(c, "status")}");
+                sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} ({StatusText(c)}");
                 if (S(c, "item") is { Length: > 0 } item) sb.Append($", from {item}");
                 if (c["memberState"] is JsonObject ms) sb.Append($", member {S(ms, "state")}{(S(ms, "attention") is { Length: > 0 } a ? ", " + a : "")}");
                 sb.AppendLine(")");
@@ -242,6 +242,10 @@ public sealed class ConciergeReadTools(
         if (clearedLine is not null) sb.AppendLine(clearedLine);
         return sb.ToString().TrimEnd();
     }
+
+    /// <summary>A card's status as said: what a finished card not in Done waits on (its waiting label), else "status X".</summary>
+    private static string StatusText(JsonObject card) =>
+        card["waiting"] is JsonObject w && S(w, "label") is { Length: > 0 } label ? label : $"status {S(card, "status")}";
 
     /// <summary>A whole number field of a core answer; 0 when absent or not a number.</summary>
     private static long NumberOf(JsonObject? o, string key) => o?[key] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var n) ? n : 0;
@@ -260,7 +264,7 @@ public sealed class ConciergeReadTools(
         }
         var sb = new StringBuilder();
         sb.AppendLine($"Card {id}: {S(o, "title")}");
-        sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, status {S(o, "status")}" +
+        sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, {StatusText(o)}" +
                       $"{(S(o, "item") is { Length: > 0 } item ? $"; from backlog {item}" : "")}{(S(o, "deliverable") is { Length: > 0 } w ? $"; deliverable {w}" : "")}");
         sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
         // Its overall time (created to its last Done) and where that time went, as the board shows it.
@@ -326,6 +330,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine(await KernelMemoryLineAsync(ct));
         var teams = await bus.TeamsAsync(ct);
         var needsYou = 0;
+        var oldQuestions = 0;
         var decisionLines = new List<string>();
         // Programs run on this computer for a team count as its activity: a team with only a host run going is busy.
         var hostRuns = await bus.HostRunsNowAsync(null, ct);
@@ -350,10 +355,13 @@ public sealed class ConciergeReadTools(
                 needsYou++;
                 decisionLines.Add($"- {t.Name}: question {d.Seq} from {(d.Source == MessageTypes.PersonSource ? "the person" : d.Source)}: {Clip(DecisionText(d), 300)}");
             }
+            oldQuestions += (await bus.OldDecisionsAsync(t.Name, ct)).Count;
         }
         var asks = bus.Integrations?.PendingCount() ?? 0;
         sb.AppendLine(decisionLines.Count == 0 ? "Open decisions: none." : "Open decisions across teams:");
         foreach (var l in decisionLines) sb.AppendLine(l);
+        // Questions left unanswered in deliverables that have ended: not open decisions and not counted as needing the person.
+        if (oldQuestions > 0) sb.AppendLine($"Old questions: {oldQuestions} (unanswered in deliverables that have ended; team_status lists them; not counted below).");
         sb.AppendLine($"Tool calls waiting for the person's approval: {asks}.");
         // Hosts agents were refused: the person answers each in Needs you (allow for the agent, the team, everywhere, or deny).
         var hostLines = bus.NetworkAsks?.PendingLines() ?? [];

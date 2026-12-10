@@ -6,23 +6,32 @@ namespace Yawble.Core.Agents;
 
 /// <summary>
 /// Yawble Cloud's release list for yawble-agent (GET &lt;site&gt;/api/agent/releases/latest), read in this one place so a
-/// change to its shape is a change here only. The shape assumed until Yawble Cloud publishes the real one:
+/// change to its shape is a change here only. The shape yawble-agent's release publishes:
 /// <code>
-/// { "version": "2026.12.09.1",
-///   "assets": [ { "os": "windows|macos|linux", "arch": "x64|arm64", "url": "https://...", "sha256": "&lt;hex&gt;", "size": &lt;bytes&gt; } ] }
+/// { "version": "2026.12.09.4", "date": "2026-12-09",
+///   "assets": [ { "os": "windows|darwin|linux", "arch": "amd64|arm64", "file": "yawble-agent-&lt;v&gt;-&lt;os&gt;-&lt;arch&gt;[.exe]",
+///                 "sha256": "&lt;hex&gt;", "size": &lt;bytes&gt; } ] }
 /// </code>
 /// The version is required (digits and dots, optionally with a suffix); an asset needs os and arch (read trimmed, in
-/// any letter case); url, sha256 and size are kept as given (null when absent or of the wrong type) and the installer
-/// refuses an asset without them. Unknown fields are ignored; an entry that is not an object, or has no os or arch, is
-/// skipped.
+/// any letter case). Go's names are read as the app's: darwin as macos, amd64 (or x86_64) as x64, aarch64 as arm64.
+/// The download is the asset's url when it has one, else its file under &lt;site&gt;/agent/download/ (a file name with a
+/// path in it, or "." or "..", gives no download). url, sha256 and size are kept as given (null when absent or of the
+/// wrong type) and the installer refuses an asset without them. Unknown fields are ignored; an entry that is not an
+/// object, or has no os or arch, is skipped.
 /// </summary>
 public sealed partial record YawbleAgentManifest(string Version, IReadOnlyList<YawbleAgentAsset> Assets)
 {
     /// <summary>The longest release list read (a larger one is not a release list).</summary>
     public const int MaxBytes = 1024 * 1024;
 
-    /// <summary>The release list in <paramref name="json"/>; <see cref="FormatException"/> when it is not one.</summary>
-    public static YawbleAgentManifest Parse(string json)
+    /// <summary>The release list's download path on the site: an asset's file is served at &lt;site&gt;/agent/download/&lt;file&gt;.</summary>
+    public const string DownloadPath = "agent/download/";
+
+    /// <summary>
+    /// The release list in <paramref name="json"/>; <see cref="FormatException"/> when it is not one. An asset given by
+    /// file is downloaded from <paramref name="site"/>'s <see cref="DownloadPath"/>; with no site it has no download.
+    /// </summary>
+    public static YawbleAgentManifest Parse(string json, Uri? site = null)
     {
         JsonNode? root;
         try { root = JsonNode.Parse(json.TrimStart((char)0xFEFF)); }
@@ -35,12 +44,26 @@ public sealed partial record YawbleAgentManifest(string Version, IReadOnlyList<Y
         foreach (var item in list)
         {
             if (item is not JsonObject a) continue;
-            var os = Text(a["os"])?.Trim().ToLowerInvariant();
-            var arch = Text(a["arch"])?.Trim().ToLowerInvariant();
+            var os = Os(Text(a["os"])?.Trim().ToLowerInvariant());
+            var arch = Arch(Text(a["arch"])?.Trim().ToLowerInvariant());
             if (string.IsNullOrEmpty(os) || string.IsNullOrEmpty(arch)) continue;
-            assets.Add(new YawbleAgentAsset(os, arch, Text(a["url"])?.Trim(), Text(a["sha256"])?.Trim(), Size(a["size"])));
+            var url = Text(a["url"])?.Trim();
+            if (string.IsNullOrEmpty(url)) url = FileUrl(site, Text(a["file"])?.Trim());
+            assets.Add(new YawbleAgentAsset(os, arch, url, Text(a["sha256"])?.Trim(), Size(a["size"])));
         }
         return new YawbleAgentManifest(version, assets);
+    }
+
+    private static string? Os(string? os) => os == "darwin" ? "macos" : os;
+
+    private static string? Arch(string? arch) => arch switch { "amd64" or "x86_64" => "x64", "aarch64" => "arm64", _ => arch };
+
+    /// <summary>&lt;site&gt;/agent/download/&lt;file&gt;; null without a site, or for a file name that is not a plain name.</summary>
+    private static string? FileUrl(Uri? site, string? file)
+    {
+        if (site is null || string.IsNullOrEmpty(file) || file is "." or ".."
+            || file.IndexOfAny(['/', '\\', '?', '#', '%', ':']) >= 0 || file.Any(char.IsControl) || file.Any(char.IsWhiteSpace)) return null;
+        return new Uri(new Uri(site, DownloadPath), Uri.EscapeDataString(file)).ToString();
     }
 
     /// <summary>The first asset for <paramref name="os"/> and <paramref name="arch"/>; null when there is none.</summary>

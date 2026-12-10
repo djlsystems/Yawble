@@ -89,7 +89,7 @@ internal static class BusFacts
 
     /// <summary>
     /// Each member's newest unanswered needs_decision in a team, by qualified name (BusStore.OpenDecisions: in any of
-    /// its deliverables). The status line is the member's last report in memory, so a deliverable_complete or a hand-back after
+    /// its deliverables that has not ended; a question left in an ended one is old and shows nothing here). The status line is the member's last report in memory, so a deliverable_complete or a hand-back after
     /// the question (another deliverable, or the Manager declaring) would replace "needs decision" while the person still
     /// owes the answer; the open question wins until it is answered.
     /// </summary>

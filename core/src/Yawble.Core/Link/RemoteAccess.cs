@@ -61,7 +61,7 @@ public static class RemoteAccess
     public const string Read = "read";
 
     /// <summary>What a read-only viewer reads when a call would change something.</summary>
-    public const string ReadOnlyRefusal = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";
+    public const string ReadOnlyRefusal = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.";
 
     /// <summary>What a caller reads when its call does not say "full" or "read".</summary>
     public const string NoAccessRefusal = "This call does not say what access its viewer has (full or read), so the computer refuses it. The cloud site sends it with every call.";
@@ -108,7 +108,8 @@ public static class RemoteAccess
             "roles.list", "teams.hireList",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
-            "bus.decisions", "bus.deliverables",
+            // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
+            "bus.decisions", "bus.oldDecisions", "bus.deliverables",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
             // Work statistics over deliverables.list's filter: under "Work statistics" (GroupOf), a read group a Visitor may read while it is on.
@@ -199,13 +200,11 @@ public static class RemoteAccess
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
-            "bus.tellManager", "bus.answer", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
+            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
             "bus.deliverableExtend",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
             "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",
-            // Yawble Agent's Yawble Cloud sign-in: under "Credentials, connections and sign-ins" (GroupOf), like the other writes.
-            "credentials.startYawbleCloudSignIn", "credentials.cancelYawbleCloudSignIn",
             "hostTerminal.start",
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
             "skills.save", "skills.delete", "skills.restore",

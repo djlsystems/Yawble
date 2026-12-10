@@ -219,7 +219,7 @@ describe('the shell on a phone: the drawer', () => {
     expect(w.get('[data-test="drawer-theme:system"]').attributes('aria-checked')).toBeDefined();
     // The read-only chip is on the page, outside the drawer, so it shows whether the drawer is open or not.
     const chip = document.querySelector('[data-test=remote-access-chip]');
-    expect(chip?.textContent).toBe('Read-only (Visitor)');
+    expect(chip?.textContent).toBe('Read-only (Workgroup Visitor)');
     expect(w.get('[data-test=sidebar]').element.contains(chip)).toBe(false);
     // A Help item: the drawer closes and the place opens.
     await w.get('[data-test=drawer-about]').trigger('click');

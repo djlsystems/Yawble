@@ -7,7 +7,7 @@
 // the exact shape the core writes; `any` or `unknown` in it only with a `// free-form: why` comment on the entry's line.
 // One entry a line: the core's WindowMethodMapTests read them.
 import type {
-  AlwaysAllowAnswer, CloudAllows,
+  AlwaysAllowAnswer, LinkAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardClearedPage, BoardList,
   BoardListParams,
@@ -18,7 +18,7 @@ import type {
   DocFile, DocList, DoctorLast, DoctorRun, KernelMemory,EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
-  McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult,
+  McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult, OldDecision,
   OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
@@ -33,7 +33,6 @@ import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { CompanionLevel } from './coreTypes';
-import type { YawbleCloudSignInStarted } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
@@ -201,6 +200,8 @@ export const CORE_METHODS = {
   'bus.answer': m<BusAnswerParams, BusAnswerResult>(),
   'bus.closeDeliverable': m<{ teamId: number; deliverable: number; reason?: string | null }, BusMessage>(),
   'bus.decisions': m<{ teamId: number }, Decision[]>(),
+  'bus.oldDecisions': m<{ teamId: number }, OldDecision[]>(),
+  'bus.closeObsolete': m<{ teamId: number; seq: number }, { seq: number }>(),
   'bus.deliverableExtend': m<{ deliverable: number; teamId?: number }, DeliverableSummary>(),
   'bus.deliverables': m<{ teamId: number; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
   'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
@@ -239,10 +240,6 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
-  // Each answers with the status after the change.
-  'credentials.remove': m<{ which: 'yawbleCloud' }, CredentialStatus>(),
-  'credentials.startYawbleCloudSignIn': m<None, YawbleCloudSignInStarted>(),
-  'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
@@ -351,7 +348,7 @@ export const CORE_METHODS = {
   'link.forget': m<None, LinkStatus>(),
   // url is required: the core refuses a pairing without the site's address (bad_params).
   'link.pair': m<{ url: string }, LinkStatus>(),
-  'link.setAllows': m<Partial<CloudAllows>, LinkStatus>(),
+  'link.setAllows': m<Partial<LinkAllows>, LinkStatus>(),
   'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
   // The enrolled devices, the requests waiting and the signing mode: the window only (each answers like link.devices,

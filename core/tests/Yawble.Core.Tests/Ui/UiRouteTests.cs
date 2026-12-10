@@ -30,20 +30,20 @@ public class UiRouteTests
         app.teamsView: read
         bus.answer: change
         bus.closeDeliverable: change
+        bus.closeObsolete: change
         bus.decisions: read
         bus.deliverableExtend: change
         bus.deliverables: read
         bus.nudgeDeliverable: change
+        bus.oldDecisions: read
         bus.stopDeliverable: change
         bus.tellManager: change
-        credentials.cancelYawbleCloudSignIn: change
         credentials.remove: change
         credentials.setAnthropicApiKey: change
         credentials.setClaudeSetupToken: change
         credentials.setMode: change
         credentials.setXaiApiKey: change
         credentials.setYawbleAgentKey: change
-        credentials.startYawbleCloudSignIn: change
         credentials.status: read
         deliverableExtend: change
         deliverables.get: read

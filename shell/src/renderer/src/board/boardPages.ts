@@ -10,6 +10,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 export const DonePage = 200;
 /** How many cleared cards one page of "Show cleared" reads. */
 export const ClearedPage = 50;
+/** The most cleared cards the core gives in one page, whatever limit is asked for. */
+export const MaxClearedPage = 200;
 
 /** The poll's params: a team's cards only, Done capped to doneLimit. */
 export type BoardPollParams = Pick<BoardListParams, 'team' | 'doneLimit'>;
@@ -32,4 +34,22 @@ export async function listBoard(api: YawbleApi, params: BoardPollParams): Promis
 export async function listCleared(api: YawbleApi, params: ClearedParams): Promise<BoardClearedPage> {
   const page: Partial<BoardList & BoardClearedPage> = await api.call('board.list', { cleared: true, ...given(params) });
   return { cards: page.cards ?? [], clearedCount: page.clearedCount ?? 0, next: page.next ?? null };
+}
+
+/**
+ * At least `want` cleared cards from page one (fewer when fewer are left), read a page of at most MaxClearedPage at a
+ * time, following next. Between pages it asks `current` whether the read is still wanted; null when it is not.
+ */
+export async function listClearedUpTo(api: YawbleApi, params: Omit<ClearedParams, 'limit' | 'before'>, want: number,
+  current: () => boolean = () => true): Promise<BoardClearedPage | null> {
+  const cards: BoardClearedPage['cards'] = [];
+  const seen = new Set<number>();
+  let before: string | undefined;
+  for (;;) {
+    const page = await listCleared(api, { ...params, limit: Math.min(MaxClearedPage, Math.max(1, want - cards.length)), before });
+    if (!current()) return null;
+    for (const c of page.cards) if (!seen.has(c.id)) { seen.add(c.id); cards.push(c); }
+    if (page.next == null || cards.length >= want || !page.cards.length) return { cards, clearedCount: page.clearedCount, next: page.next };
+    before = page.next;
+  }
 }

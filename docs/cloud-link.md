@@ -22,8 +22,8 @@ The app works fully without it. Nothing is attached until you pair.
    it is your account and your group.
 6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
 
-The computer does not connect before step 6. Everyone with full access in that group (its Owners and Members, not
-only you) can then do from a browser most of what you can do in the window, and whatever you allow in Settings >
+The computer does not connect before step 6. Everyone with full access in that group (the Workgroup Owners and Workgroup
+Members, and the Org Admins, not only you) can then do from a browser most of what you can do in the window, and whatever you allow in Settings >
 Cloud Link (see [What people may do from the browser](#what-people-may-do-from-the-browser)), so the app asks you on
 the computer itself. **Do not
 connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
@@ -61,7 +61,7 @@ the computer refuses the answer, the item says why and to answer it in the windo
 with **Not now** only: it says to install it in the Yawble window on the computer.
 
 A team's environment variables show their names only. Each value reads **set on the computer** and never leaves it,
-for a full viewer and a Visitor alike. A full viewer can add a variable, remove one, or type a new value over a hidden
+for a full viewer and a Workgroup Visitor alike. A full viewer can add a variable, remove one, or type a new value over a hidden
 one; a variable saved untouched keeps its value. A value the computer itself cannot read (its data came from another
 computer) reads **enter this value again** instead; a full viewer can type it again.
 
@@ -94,15 +94,15 @@ log; the call that uses them is.
 
 A view of a computer whose app does not know these calls sends the content in one message.
 
-## Read-only viewers (Visitors)
+## Read-only viewers (Workgroup Visitors)
 
-The site marks each call with the viewer's access: `full` for an Owner or a workgroup Member, `read` for a workgroup
-Visitor. The app checks it on every call. A call with no access, or any value other than exactly `full` or `read`,
-is refused and nothing runs. The app's hello on the connection lists `"access"` in its `caps`; the site lets a Visitor
-open only a computer that says it.
+The site marks each call with the viewer's access: `full` for a Workgroup Owner, a Workgroup Member or an Org Admin,
+`read` for a Workgroup Visitor. The app checks it on every call. A call with no access, or any value other than exactly
+`full` or `read`, is refused and nothing runs. The app's hello on the connection lists `"access"` in its `caps`; the
+site lets a Workgroup Visitor open only a computer that says it.
 
 A read-only viewer sees the same screens and gets the same live updates. The remote view shows a
-**Read-only (Visitor)** chip and turns off the buttons that would change something. They can:
+**Read-only (Workgroup Visitor)** chip and turns off the buttons that would change something. They can:
 
 - see the overview, teams, members, the Monitor, deliverables, goals and the questions waiting;
 - read the board, the backlog, cards and the team's documents;
@@ -117,7 +117,7 @@ policy or a setting, git actions, and terminals (opening, attaching to - even ju
 or stopping a member's terminal or a host terminal: `terminal.attach` is refused like the others, so there is no
 read-only terminal view) are all refused with:
 
-> You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.
+> You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.
 
 Each refusal is written to `cloud-link-audit.log` like other refusals. Every method the Cloud Link allows is listed in
 `RemoteAccess` as a read or a change; a method that is not listed counts as a change, so a new one is refused for
@@ -138,7 +138,7 @@ These updates are marked `read`; every other one, and any the list does not name
 | `org.summaryChanged`, `logs.tailEntry` | The org dashboard's summary and live logs (below). |
 | `code.changed` | A change in a member's code, for a code browser a cloud viewer opened. |
 
-Terminal output and terminal state (`terminal.output`, `terminal.state`) are `full`: a Visitor has no terminal. So are
+Terminal output and terminal state (`terminal.output`, `terminal.state`) are `full`: a Workgroup Visitor has no terminal. So are
 the Cloud Link's own state (`link.state`), `connections.changed` and `tools.installProgress`.
 
 The remote view learns its access from `core.getInfo`: over the Cloud Link the answer carries
@@ -342,7 +342,7 @@ Desktop to cloud: {type:'yawble.nav', version:1, nav} each time anything in it c
     canNewTeam: bool,
     chats:  [{id, title, active, busy:'deleting'|null, actions:[{id, label, danger}]}],
     runSlots: string|null,           // the line under the sidebar today
-    readOnly: bool }                 // a Visitor's view
+    readOnly: bool }                 // a Workgroup Visitor's view
   icon is a short key: newChat, concierge, teams, goals, deliverables, backlog, kanban, scripts, documents, monitor, logs; the cloud draws its own icon for a key it knows.
 Cloud to desktop: {type:'yawble.navigate', to:{kind:'place', id} | {kind:'team', id} | {kind:'chat', id} | {kind:'newTeam'} | {kind:'chatAction', id, action}} does exactly what the same click in the desktop sidebar does (including the confirm dialogs for a chat's actions, drawn inside the frame).
 Cloud to desktop: {type:'yawble.theme', theme}.
@@ -397,7 +397,7 @@ The site shows a computer whose hello lacks `summary` as "update Yawble to appea
 
 ## Organization actions
 
-Actions an organization's admins approve (script runs, pushes, rollbacks, the computer policy) reach this computer as
+Actions the organization's Org Admins approve (script runs, pushes, rollbacks, the computer policy) reach this computer as
 **bundles** signed with the organization's action key. The site relays them; it cannot make one this computer will run.
 The code is `core/src/Yawble.Core/Link/ActionKeyTrust.cs`, `ActionBundleVerifier.cs`, `ActionDeliveryClient.cs`,
 `OrgActionsStore.cs` and `OrgActionHandlers.cs`.
@@ -550,7 +550,7 @@ computer while someone is watching. The app sends only facts it already has. It 
 usage, price or "value" figures, though its run records hold token counts. The summary's field names never contain
 token, cost, usage or price, and the model usage log is never read for it.
 
-All five methods below are reads: a Visitor may call them, and anything a viewer cannot read today stays hidden. Free
+All five methods below are reads: a Workgroup Visitor may call them, and anything a viewer cannot read today stays hidden. Free
 text (titles, questions, log lines) is redacted the way the other reads redact it (known secrets and token-shaped text
 become `[redacted]`) and cut to one short line.
 
@@ -558,7 +558,7 @@ A dashboard row links into the remote view: `/i/{id}/ui/remote.html#deliverable=
 its team's Deliverables (the team is found from the deliverable id; `&team={id}` is an optional hint), `#team={id}` opens that
 team, and an unknown or malformed id opens the usual start page. The deliverable is looked for among each team's newest
 200 (the most `bus.deliverables` returns); one older than that opens a short "Deliverable #N was not found" note instead
-(in its `&team=` team's Deliverables when that hint is given). A Visitor can open both. `#terminal/{memberId}` is
+(in its `&team=` team's Deliverables when that hint is given). A Workgroup Visitor can open both. `#terminal/{memberId}` is
 still an agent's terminal window.
 
 ### `org.summary` (contract version 1)
@@ -649,7 +649,7 @@ still an agent's terminal window.
   `createdAt`, `startedAt`, `endedAt` and `endedHow` (null while open), `open`, `overallMs`, `rebuilt` (from history,
   for deliverables with no recorded times) and `breakdown` (`[{ "category", "ms" }]`, whose ms add up to `overallMs`).
   It is null when the app has no board. The timeline itself is `timeline.get { "deliverable": id }` (or `{ "card": id }`),
-  which a Visitor may call.
+  which a Workgroup Visitor may call.
 
 - **needsYou**: what waits for the person: decisions (questions), tool-call approvals, network requests and tool
   requests. The totals across every team, then per team the count and the first five short titles of each kind.
@@ -719,9 +719,9 @@ The event carries the sections that changed, each in full:
 
 ## What people may do from the browser
 
-People with full access (the workgroup's Owners and Members) can do most of what you can do in the window: tell
+People with full access (the Workgroup Owners and Workgroup Members, and the Org Admins) can do most of what you can do in the window: tell
 teams what to do, answer their questions and requests, merge their work, and change teams, the board, the backlog,
-documents, guardrails and settings. Visitors only look, whatever is allowed.
+documents, guardrails and settings. Workgroup Visitors only look, whatever is allowed.
 
 Some things are off for Cloud Link until you turn them on. **Work statistics** is the exception: it is on until you
 turn it off. **Settings > Cloud Link** has one checkbox per group, and
@@ -742,7 +742,7 @@ The app checks every call; a call that needs a group that is off is refused with
 | Backups and restore | **Back up now**, **Restore** and how many daily backups are kept. The list of backups can always be read. |
 | Logs clean-up | Pruning a log and setting how long each log is kept. Reading the logs needs nothing. |
 | Agent terminals and Debug runs | An agent's **Terminal** / **Test** session (starting, typing into, watching and stopping it), and a script's breakpoints and **Debug** run. Without it, a viewer sees that a Debug run is paused and where, no more. |
-| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time, script time, busy time (`busyMs`, the time at least one agent's run was going), agents (`agents`, the distinct members that ran) and peak agents (`peakAgents`, the most runs going at once) per period over the Deliverables page's filter). On until you turn it off. The only read group: while it is on, a Visitor reads them too, as a Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
+| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time, script time, busy time (`busyMs`, the time at least one agent's run was going), agents (`agents`, the distinct members that ran) and peak agents (`peakAgents`, the most runs going at once) per period over the Deliverables page's filter). On until you turn it off. The only read group: while it is on, a Workgroup Visitor reads them too, as a Workgroup Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
 
 Secret values typed in the browser are never written to the Cloud Link audit log or any other log. What viewers change
 is recorded in the Cloud Link audit log in the app's data folder.
@@ -755,7 +755,23 @@ Always only on the computer, whatever is allowed:
 - choosing a folder with the computer's folder picker, and restarting the app to install an update.
 
 The browser learns which groups are on from `app.overview`, which carries `cloudAllows` (for example
-`{ "hostPrograms": true, "installs": false, ... }`) to a cloud viewer; a Visitor's are all off.
+`{ "hostPrograms": true, "installs": false, ... }`) to a cloud viewer; a Workgroup Visitor's are all off.
+
+### yawble-agent
+
+Below the groups, **yawble-agent** ("Agents on this computer use yawble-agent, billed to *organization*") says whether
+agents on this computer may use [Yawble Agent](yawble-agent.md) with the access the Cloud Link gives. It is on by
+default. It is not something people do from the browser, so **Allow everything** leaves it as it is (`link.status`
+`allows.yawbleAgent`; `link.setAllows { yawbleAgent }`).
+
+Linking is all yawble-agent needs: there is no separate sign-in. The site gives this computer its access on the link,
+renews it, and bills each model call to the computer's organization and workgroup, attributed to the person who
+connected the computer. The access ends when the computer is detached or moves to another organization, when the
+organization is suspended or deleted, when the person who connected it leaves the organization (an Org Admin, or a
+Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud), and when an Org
+Admin turns yawble-agent off for the organization. While the organization has it off, the item is greyed with "Turned
+off by your organization" until an Org Admin turns it back on. Settings → Agents → Yawble Agent says which of these
+applies.
 
 ### Members' code
 
