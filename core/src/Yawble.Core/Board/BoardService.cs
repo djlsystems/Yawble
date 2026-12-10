@@ -886,8 +886,11 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         // The hosts the Manager named on the card (0080), asked in one Needs you entry when a member is told it; none: [].
         ["hosts"] = new JsonArray([.. (extras is null ? store.Hosts(c.Id) : extras.Hosts.GetValueOrDefault(c.Id) ?? []).Select(h => (JsonNode)h)]),
         // What a finished card not yet in Done waits on: the Manager's review, or the team's resume first; null otherwise.
-        ["waiting"] = Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team)),
+        ["waiting"] = Waiting(c, teams),
     };
+
+    /// <summary>A card's <c>waiting</c> as every card on the wire carries it, with its team's hold read from <paramref name="teams"/>.</summary>
+    public static JsonObject? Waiting(CardRow c, IReadOnlyList<TeamSummary> teams) => Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team));
 
     /// <summary>The team takes no new runs (paused or archived), as the team list read for the whole list says.</summary>
     private static bool TeamHeld(IReadOnlyList<TeamSummary> teams, string team) =>
