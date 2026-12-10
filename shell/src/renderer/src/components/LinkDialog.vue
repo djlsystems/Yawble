@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CloudAllows, CloudGroup, LinkStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -75,6 +75,30 @@ const someOn = computed(() => CLOUD_GROUPS.some((g) => allows.value[g]));
 
 function setGroup(g: CloudGroup, on: boolean) { return run('link.setAllows', { [g]: on }); }
 function setAll(on: boolean) { return run('link.setAllows', Object.fromEntries(CLOUD_GROUPS.map((g) => [g, on])) as Partial<CloudAllows>); }
+
+// The yawble-agent item: agents on this computer use yawble-agent with the access the Cloud Link gives, billed to the
+// organization. On unless the person turned it off (an older core that does not say: on). It is not a cloud viewers'
+// group, so "Allow everything" leaves it as it is. When the organization turned yawble-agent off (credentials.status
+// yawbleAgent.cloud.state orgOff) it is greyed with that reason until the organization turns it back on.
+const yawbleAgentOn = computed(() => status.value?.allows?.yawbleAgent !== false);
+const agentState = ref<string | null>(null);
+const orgOff = computed(() => agentState.value === 'orgOff');
+const billedTo = computed(() => status.value?.org || 'your organization');
+
+/** Reads yawble-agent's state (only orgOff changes this dialog); a failed read or an older core leaves the item as it is. */
+async function loadAgentState() {
+  if (!attached.value) { agentState.value = null; return; }
+  try { agentState.value = (await api.call('credentials.status')).yawbleAgent?.cloud?.state ?? null; }
+  catch { agentState.value = null; }
+}
+
+// Read once the dialog knows the computer is attached (its first link.status), and again when that changes (pairing,
+// Detach).
+watch(attached, () => { void loadAgentState(); });
+
+async function setYawbleAgent(on: boolean) {
+  if (await run('link.setAllows', { yawbleAgent: on })) await loadAgentState();
+}
 
 function set(s: LinkStatus) {
   status.value = s;
@@ -268,6 +292,13 @@ const phase = computed((): { key: string; text: string; detail: string } => {
               @change="setGroup(g, ($event.target as HTMLInputElement).checked)" />
             <span>{{ CLOUD_GROUP_LABEL[g] }} <span class="muted small" :data-test="`link-allow-${g}-text`">{{ GROUP_TEXT[g] }}</span></span>
           </label>
+          <!-- Not a cloud viewers' group: what agents on this computer may use. -->
+          <label class="check agent" :class="{ off: orgOff }" data-test="link-yawble-agent">
+            <input type="checkbox" data-test="link-allow-yawbleAgent" :checked="yawbleAgentOn" :disabled="busy || orgOff"
+              @change="setYawbleAgent(($event.target as HTMLInputElement).checked)" />
+            <span>yawble-agent <span class="muted small" data-test="link-allow-yawbleAgent-text">Agents on this computer use yawble-agent, billed to {{ billedTo }}</span>
+              <span v-if="orgOff" class="warn small" data-test="link-allow-yawbleAgent-org-off">Turned off by your organization</span></span>
+          </label>
           <p class="muted small" data-test="link-always-local">
             Always only on this computer, whatever is allowed: changing these Cloud Link settings and detaching this computer;
             pairing, approving and revoking yawble-companion programs and answering their requests; choosing folders with this
@@ -311,7 +342,9 @@ const phase = computed((): { key: string; text: string; detail: string } => {
 .facts a:hover { text-decoration: underline; }
 .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
 .check.group { margin-left: 22px; }
-.check.group > span { display: flex; flex-direction: column; gap: 2px; }
+.check.group > span, .check.agent > span { display: flex; flex-direction: column; gap: 2px; }
+.check.agent { margin-top: 12px; }
+.check.agent.off { opacity: 0.6; }
 .allow-head { margin: 16px 0 4px; font-size: 13.5px; }
 .small { font-size: 12px; }
 .danger { color: var(--bad); }
