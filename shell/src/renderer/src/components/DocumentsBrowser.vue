@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { BacklogItem, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
@@ -13,8 +13,10 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
+import TileGrip from './TileGrip.vue';
 import { useBusy } from '../busy';
 import { useNarrow } from '../narrowScreen';
+import { DOCS_GAP, docsListStore } from '../documentsPaneSize';
 
 /**
  * A team's documents: what its agents write for the person (reports, specs, plans) and anything the person adds. Browse
@@ -217,6 +219,25 @@ const shownCrumbs = computed<{ label: string; path: string; title?: string }[]>(
 const addOpen = ref(false);
 function backToList() { open.value = null; editing.value = false; }
 
+// The file list is as wide as its handle was dragged (documentsPaneSize.ts, one width for the dialog and the page); the
+// reader has the rest and never less than its minimum: the row is measured so the list gives way in a narrow window.
+const split = ref<HTMLElement | null>(null);
+const rowWidth = ref(Infinity);
+const listStore = docsListStore(rowWidth);
+let splitObserver: ResizeObserver | null = null;
+watch(split, (el) => {
+  splitObserver?.disconnect();
+  splitObserver = null;
+  if (!el) { rowWidth.value = Infinity; return; }
+  const measure = () => { rowWidth.value = el.clientWidth > 0 ? el.clientWidth : Infinity; };
+  measure();
+  if (typeof ResizeObserver !== 'undefined') { splitObserver = new ResizeObserver(measure); splitObserver.observe(el); }
+});
+onBeforeUnmount(() => { splitObserver?.disconnect(); splitObserver = null; });
+const splitColumns = computed(() => (phone.value ? undefined : { gridTemplateColumns: `${listStore.width.value}px minmax(0, 1fr)` }));
+/** The handle fills the gap right of the list (the list's border box starts at the row's left edge). */
+const gripPlace = computed(() => ({ left: `${listStore.width.value}px`, right: 'auto', width: `${DOCS_GAP}px` }));
+
 /** When an entry was last changed, short (the year only when it is not this year); the full time is its tooltip. */
 function when(iso: string | null | undefined): string {
   const d = iso ? new Date(iso) : null;
@@ -282,7 +303,8 @@ onMounted(() => void load(''));
     <p v-if="note" class="muted small" data-test="docs-note">{{ note }}</p>
     <p v-if="moved" class="muted small" data-test="docs-moved">Moved to the backlog as
       <a href="#" data-test="docs-moved-link" @click.prevent="openBacklogItem(moved)">{{ moved }}</a></p>
-    <div class="split" :class="{ reading: phone && fileShown }" data-test="docs-split">
+    <div ref="split" class="split" :class="{ reading: phone && fileShown }" :style="splitColumns" data-test="docs-split">
+      <TileGrip v-if="!phone" axis="w" :store="listStore" :style="gripPlace" />
       <ul v-show="!(phone && fileShown)" class="files" data-test="docs-list">
         <li v-if="!list && !error" class="loading"><LoadingNote text="Loading documents…" /></li>
         <li v-for="e in list?.entries ?? []" :key="e.path" :class="{ on: open?.path === e.path }">
@@ -354,7 +376,8 @@ onMounted(() => void load(''));
 .create input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .create .error { margin: 0; }
 .create .foot { display: flex; justify-content: flex-end; gap: 6px; }
-.split { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 12px; min-height: 380px; }
+/* The list's column is set from its dragged width (documentsPaneSize.ts); the handle sits in the gap (TileGrip, placed absolutely). */
+.split { position: relative; display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 12px; min-height: 380px; }
 .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; max-height: 60vh; }
 .files li { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--line-soft); }
 .files li.on { background: var(--hover); }
