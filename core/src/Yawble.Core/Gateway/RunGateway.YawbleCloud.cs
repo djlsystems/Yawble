@@ -138,7 +138,7 @@ public sealed partial class RunGateway
         var said = CleanCloudText(message, secret, MaxCloudMessage);
         code = code?.Trim().ToLowerInvariant();
         var named = CleanCloudText(model, secret, MaxCloudModelName) is { } m ? $"the model '{m}'" : "the model";
-        var fix = $"an Admin can {{0}} on your organization's billing page at {site}";
+        var fix = $"an Org Admin can {{0}} on your organization's billing page at {site}";
 
         // The proxy answers 401 only for the sign-in, so a 401 with another code (or none) is signed out too.
         if (code == "signed_out" || status == 401)

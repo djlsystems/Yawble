@@ -239,7 +239,7 @@ native library.
   Documents folder does not resolve, and a cloned repo's own module could load. A team variable cannot set it in any
   case, and the invariants refuse any other value. Linux, macOS and the other CLIs are unchanged.
 - **Allow localhost (macOS).** The request input has `AllowLocalhost`, set from the team's setting. The setting is off
-  by default and set per team; turning it on or off is in the audit log, and a Cloud Link Visitor cannot set it (the
+  by default and set per team; turning it on or off is in the audit log, and a Cloud Link Workgroup Visitor cannot set it (the
   core refuses the change).
   - When it is off, the request is the same as without the setting: `network.ingress` `default` is deny and there is
     no `hostLoopback` allow.
@@ -372,7 +372,7 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   No certificate store is written: the only Windows store a run could use, `CurrentUser\Root`, would make every
   program of the user and every other team's runs trust it. So .NET and PowerShell on Windows, and .NET on macOS,
   are not given the CA and cannot read these sites. Setting it and changing a passthrough host are audited full-access
-  changes (a Cloud Link Visitor only reads them). The Monitor reads the requests grouped per run and host
+  changes (a Cloud Link Workgroup Visitor only reads them). The Monitor reads the requests grouped per run and host
   (`monitor.readWeb`), one activity line each.
 - **Allow matching.** An allowHosts entry is an exact host name or a domain allow, `*.<domain>`. An exact entry matches
   that name only (case-insensitive, compared as sent, so a trailing dot is another name). `*.digicert.com` matches every
