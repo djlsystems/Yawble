@@ -20,8 +20,6 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
     private DateTimeOffset? _anthropicKeyAt;
     private DateTimeOffset? _xaiKeyAt;
     private DateTimeOffset? _grokLoginAt;
-    private DateTimeOffset? _cloudSignInStarted;
-    private bool _cloudSignedIn;
 
     /// <summary>For the 30-day prompt: pretend the setup-token was issued this many days ago (tests only).</summary>
     public int SetupTokenAgeDays { get; init; }
@@ -29,11 +27,8 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
     /// <summary>Whether this computer counts as linked to Yawble Cloud (the fake site <see cref="FakeCloudHost"/>).</summary>
     public bool CloudLinked { get; set; } = true;
 
-    /// <summary>The fake Yawble Agent sign-in is approved this long after it starts (no browser, no site).</summary>
-    public TimeSpan FakeApproveAfter { get; init; } = TimeSpan.FromSeconds(2);
-
     public const string FakeCloudHost = "cloud.example.invalid";
-    public const string FakeUserCode = "BCDF-GHJK";
+    public const string FakeOrgName = "Example Org";
 
     /// <summary>A setup-token lasts one year.</summary>
     public static readonly TimeSpan SetupTokenLifetime = TimeSpan.FromDays(365);
@@ -64,39 +59,12 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
     }
 
     private static YawbleAgentCredentials YawbleAgent(YawbleCloudAgentStatus cloud) =>
-        new(Credentials.YawbleAgentModel.YawbleCloud, cloud, Credentials.YawbleAgentModel.StatusMessage(cloud.State));
+        new(Credentials.YawbleAgentModel.YawbleCloud, cloud, ModelCredentials.StatusMessage(cloud.State, cloud.Message));
 
-    /// <summary>The same states as the real one: a started sign-in turns signed in <see cref="FakeApproveAfter"/> later.</summary>
-    private YawbleCloudAgentStatus CloudStatus(DateTimeOffset now)
-    {
-        if (!CloudLinked) return new YawbleCloudAgentStatus("notLinked", null, null, null, null);
-        if (_cloudSignInStarted is { } started && now >= started + FakeApproveAfter)
-        {
-            _cloudSignInStarted = null;
-            _cloudSignedIn = true;
-        }
-        if (_cloudSignInStarted is not null)
-            return new YawbleCloudAgentStatus("signingIn", null, FakeUserCode, FakePage, FakeCloudHost);
-        return new YawbleCloudAgentStatus(_cloudSignedIn ? "signedIn" : "notSignedIn", null, null, null, FakeCloudHost);
-    }
-
-    private const string FakePage = "https://" + FakeCloudHost + "/agent/link?code=" + FakeUserCode;
-
-    public Task<Credentials.YawbleCloudSignInStart> StartYawbleCloudSignInAsync(CancellationToken ct)
-    {
-        lock (_lock)
-        {
-            if (!CloudLinked) throw new BusRefusal("not_linked", Credentials.YawbleAgentModel.LinkFirst);
-            var now = _clock.GetUtcNow();
-            _cloudSignInStarted = now;
-            return Task.FromResult(new Credentials.YawbleCloudSignInStart(FakeUserCode, FakePage, now + TimeSpan.FromMinutes(10)));
-        }
-    }
-
-    public void CancelYawbleCloudSignIn()
-    {
-        lock (_lock) _cloudSignInStarted = null;
-    }
+    /// <summary>The same shape as the real one: not linked, or linked with its access from the fake site ready.</summary>
+    private YawbleCloudAgentStatus CloudStatus(DateTimeOffset now) => CloudLinked
+        ? new YawbleCloudAgentStatus("ready", null, FakeCloudHost, FakeOrgName)
+        : new YawbleCloudAgentStatus("notLinked", Credentials.YawbleAgentModel.NotLinked, null, null);
 
     public void SetYawbleAgentKey(string baseUrl, string key) => throw new BusRefusal("bad_params", Credentials.YawbleAgentModel.CloudOnly);
 
@@ -129,10 +97,6 @@ public sealed class FakeModelCredentials(TimeProvider? clock = null) : IModelCre
                 case "xaiApiKey": _xaiKeyAt = null; break;
                 case "grokLogin": _grokLoginAt = null; break;
                 case "yawbleAgentKey": throw new BusRefusal("bad_params", Credentials.YawbleAgentModel.CloudOnly);
-                case "yawbleCloud":
-                    _cloudSignInStarted = null;
-                    _cloudSignedIn = false;
-                    break;
                 default: throw new BusRefusal("bad_credential", $"no credential named '{which}'");
             }
         }
