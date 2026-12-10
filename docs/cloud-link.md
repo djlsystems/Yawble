@@ -757,6 +757,22 @@ Always only on the computer, whatever is allowed:
 The browser learns which groups are on from `app.overview`, which carries `cloudAllows` (for example
 `{ "hostPrograms": true, "installs": false, ... }`) to a cloud viewer; a Workgroup Visitor's are all off.
 
+### yawble-agent
+
+Below the groups, **yawble-agent** ("Agents on this computer use yawble-agent, billed to *organization*") says whether
+agents on this computer may use [Yawble Agent](yawble-agent.md) with the access the Cloud Link gives. It is on by
+default. It is not something people do from the browser, so **Allow everything** leaves it as it is (`link.status`
+`allows.yawbleAgent`; `link.setAllows { yawbleAgent }`).
+
+Linking is all yawble-agent needs: there is no separate sign-in. The site gives this computer its access on the link,
+renews it, and bills each model call to the computer's organization and workgroup, attributed to the person who
+connected the computer. The access ends when the computer is detached or moves to another organization, when the
+organization is suspended or deleted, when the person who connected it leaves the organization (an Org Admin, or a
+Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud), and when an Org
+Admin turns yawble-agent off for the organization. While the organization has it off, the item is greyed with "Turned
+off by your organization" until an Org Admin turns it back on. Settings → Agents → Yawble Agent says which of these
+applies.
+
 ### Members' code
 
 **Show members' code to cloud viewers** is on by default. It lets viewers use the read-only code browser of each

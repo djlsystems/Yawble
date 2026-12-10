@@ -111,11 +111,14 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var live = await bus.LiveActivityAsync(ct);
             var now = board.Store.UtcNow();
             var lanes = Board.Lanes.All.Select(l => l.Id).ToList();
+            var teams = await bus.TeamsAsync(ct);
             foreach (var c in board.Store.CardsOfDeliverable(deliverable).OrderBy(c => lanes.IndexOf(c.Lane) is var i && i < 0 ? lanes.Count : i).ThenBy(c => c.Id))
                 cards.Add(new JsonObject
                 {
                     ["id"] = c.Id, ["title"] = c.Title, ["lane"] = c.Lane, ["member"] = c.Member, ["status"] = c.Status,
                     ["time"] = board.Timeline.OfCard(c, live, now).Time.ToJson(),
+                    // What a finished card not yet in Done waits on, as the board's cards carry it; null otherwise.
+                    ["waiting"] = Board.BoardService.Waiting(c, teams),
                 });
         }
         var thread = await bus.DeliverableThreadAsync(deliverable, ct);

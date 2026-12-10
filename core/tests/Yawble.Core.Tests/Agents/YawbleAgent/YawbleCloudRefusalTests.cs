@@ -192,13 +192,15 @@ public sealed class YawbleCloudRefusalTests : IAsyncDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SignedOut_SaysSignInAgain_TellsTheSourceToDropTheSignIn_AndIsACredentialProblem(bool nested)
+    public async Task SignedOut_SaysTheAccessIsAskedForAgain_TellsTheSourceToDropIt_AndIsACredentialProblem(bool nested)
     {
         _cloud.Json(401, nested ? Nested("signed_out", "You are signed out of Yawble Cloud; sign in again.") : Flat("signed_out", "You are signed out of Yawble Cloud; sign in again."));
         var (status, body, _) = await CallAsync();
 
         Assert.Equal(HttpStatusCode.Unauthorized, status);
-        Assert.Equal("Yawble Agent is signed out of Yawble Cloud: sign in again in Settings → Agents → Yawble Agent.", Sentence(body));
+        // The site's own "sign in again" sentence is not shown for an access the link gives.
+        Assert.Equal("Yawble Cloud no longer accepts yawble-agent's access on this computer; it was asked for again over the Cloud Link, so try again in a moment.", Sentence(body));
+        Assert.DoesNotContain("sign in", Sentence(body), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, _source.SignedOut);
         Assert.Equal(0, _source.Ok);
         Assert.Empty(_source.Refused);
@@ -222,7 +224,7 @@ public sealed class YawbleCloudRefusalTests : IAsyncDisposable
         _cloud.Json(401, body401);
         var (status, body, _) = await CallAsync();
         Assert.Equal(HttpStatusCode.Unauthorized, status);
-        Assert.StartsWith("Yawble Agent is signed out of Yawble Cloud", Sentence(body));
+        Assert.StartsWith("Yawble Cloud no longer accepts yawble-agent's access", Sentence(body));
         Assert.Equal(1, _source.SignedOut);
     }
 

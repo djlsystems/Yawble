@@ -298,7 +298,7 @@ function deliverablesGet(p: any) {
   const own = w.id === 10 ? cards : [];
   return {
     deliverable: w,
-    cards: own.map((c) => ({ id: c.id, title: c.title, lane: c.lane, member: c.member, status: c.status, time: c.time })),
+    cards: own.map((c) => ({ id: c.id, title: c.title, lane: c.lane, member: c.member, status: c.status, time: c.time, waiting: null })),
     messages: [
       { seq: 120, at: iso(1), kind: 'progress', from: 'DeveloperAda', member: 'DeveloperAda', text: 'Card 3: wiring the refund webhook' },
       { seq: 110, at: iso(25), kind: 'handback', from: 'TesterBen', member: 'TesterBen', text: `Card 5 verified on ${COMMIT_ADA.slice(0, 7)}: 42 tests pass.` },
@@ -326,7 +326,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'ops.restoreStatus': () => ({ pending: null, last: null }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
-  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake' }),
+  // yawbleAgent: agents on this computer use yawble-agent with the Cloud Link's access (on by default).
+  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake', org: 'Fake Org',
+    allows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false, yawbleAgent: true } }),
   'agents.detect': () => [{ cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } }],
   'concierge.list': () => conversations,
   'concierge.get': (p) => conversation(p?.id ?? 'c1'),
@@ -357,7 +359,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   },
   'teams.deliverableExpiry': (p, access) => {
     if (p?.days != null) {
-      if (access === 'read') throw Object.assign(new Error('Read-only (Visitor): refused by the fake'), { code: 'remote_refused' });
+      if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (!Number.isInteger(p.days) || p.days < 1 || p.days > 365) throw Object.assign(new Error('days: a whole number from 1 to 365'), { code: 'bad_request' });
       expiry.days.set(Number(p.teamId), p.days);
     }
@@ -367,7 +369,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'teams.localhost': (p, access) => {
     const id = Number(p?.teamId);
     if (p?.on !== undefined) {
-      if (access === 'read') throw Object.assign(new Error('Read-only (Visitor): refused by the fake'), { code: 'remote_refused' });
+      if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (typeof p.on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { code: 'bad_request' });
       if (p.on) localhostOn.add(id); else localhostOn.delete(id);
     }
@@ -465,7 +467,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     return { oldSha: TIDY_TEAM_SHA, newSha: TIDY_CLONE_SHA };
   },
   'updates.status': () => ({ state: 'idle', current: '0.0.0+dev.fake', available: null, auto: false }),
-  'credentials.status': () => ({ mode: 'subscription', claude: { connected: true, addedAt: iso(1000), expiresAt: null, lastUsedAt: iso(5), renewSoon: false, problem: null } }),
+  // yawbleAgent: its access over the Cloud Link (no sign-in methods: the core has none).
+  'credentials.status': () => ({ mode: 'subscription', claude: { connected: true, addedAt: iso(1000), expiresAt: null, lastUsedAt: iso(5), renewSoon: false, problem: null },
+    yawbleAgent: { mode: 'yawbleCloud', cloud: { state: 'ready', message: null, siteHost: 'cloud.example.invalid', orgName: 'Fake Org' } } }),
   'triggers.list': () => [],
   // Skills to pick on a phone, and a Guardrails page long enough to scroll to its bottom.
   'skills.list': () => Array.from({ length: 12 }, (_, i) => ({
@@ -693,7 +697,7 @@ export function createFakeCore() {
     answer(text: string): string | null {
       const msg = JSON.parse(text) as { id: number; method: string; params: any };
       calls.push(msg.method);
-      if (access === 'read' && isChange(msg.method)) return JSON.stringify({ id: msg.id, error: { code: 'remote_refused', message: 'Read-only (Visitor): refused by the fake' } });
+      if (access === 'read' && isChange(msg.method)) return JSON.stringify({ id: msg.id, error: { code: 'remote_refused', message: 'Read-only (Workgroup Visitor): refused by the fake' } });
       if (!asks && (msg.method === 'network.asks' || msg.method === 'tools.asks')) return JSON.stringify({ id: msg.id, result: [] });
       const a = answers[msg.method];
       if (!a) { unknown.add(msg.method); return JSON.stringify({ id: msg.id, error: { code: 'method_not_found', message: `fake core: ${msg.method} is not faked` } }); }
