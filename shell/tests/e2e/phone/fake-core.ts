@@ -326,7 +326,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'ops.restoreStatus': () => ({ pending: null, last: null }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
-  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake' }),
+  // yawbleAgent: agents on this computer use yawble-agent with the Cloud Link's access (on by default).
+  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake', org: 'Fake Org',
+    allows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false, yawbleAgent: true } }),
   'agents.detect': () => [{ cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } }],
   'concierge.list': () => conversations,
   'concierge.get': (p) => conversation(p?.id ?? 'c1'),
@@ -465,7 +467,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     return { oldSha: TIDY_TEAM_SHA, newSha: TIDY_CLONE_SHA };
   },
   'updates.status': () => ({ state: 'idle', current: '0.0.0+dev.fake', available: null, auto: false }),
-  'credentials.status': () => ({ mode: 'subscription', claude: { connected: true, addedAt: iso(1000), expiresAt: null, lastUsedAt: iso(5), renewSoon: false, problem: null } }),
+  // yawbleAgent: its access over the Cloud Link (no sign-in methods: the core has none).
+  'credentials.status': () => ({ mode: 'subscription', claude: { connected: true, addedAt: iso(1000), expiresAt: null, lastUsedAt: iso(5), renewSoon: false, problem: null },
+    yawbleAgent: { mode: 'yawbleCloud', cloud: { state: 'ready', message: null, siteHost: 'cloud.example.invalid', orgName: 'Fake Org' } } }),
   'triggers.list': () => [],
   // Skills to pick on a phone, and a Guardrails page long enough to scroll to its bottom.
   'skills.list': () => Array.from({ length: 12 }, (_, i) => ({

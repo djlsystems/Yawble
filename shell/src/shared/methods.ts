@@ -7,7 +7,7 @@
 // the exact shape the core writes; `any` or `unknown` in it only with a `// free-form: why` comment on the entry's line.
 // One entry a line: the core's WindowMethodMapTests read them.
 import type {
-  AlwaysAllowAnswer, CloudAllows,
+  AlwaysAllowAnswer, LinkAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
   AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardClearedPage, BoardList,
   BoardListParams,
@@ -33,7 +33,6 @@ import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
 import type { CompanionLevel } from './coreTypes';
-import type { YawbleCloudSignInStarted } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
@@ -241,10 +240,6 @@ export const CORE_METHODS = {
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
-  // Each answers with the status after the change.
-  'credentials.remove': m<{ which: 'yawbleCloud' }, CredentialStatus>(),
-  'credentials.startYawbleCloudSignIn': m<None, YawbleCloudSignInStarted>(),
-  'credentials.cancelYawbleCloudSignIn': m<None, CredentialStatus>(),
 
   'deliverables.get': m<{ deliverable: number }, DeliverableDetail>(),
   'deliverables.list': m<DeliverablesListParams, DeliverablesListAnswer>(),
@@ -353,7 +348,7 @@ export const CORE_METHODS = {
   'link.forget': m<None, LinkStatus>(),
   // url is required: the core refuses a pairing without the site's address (bad_params).
   'link.pair': m<{ url: string }, LinkStatus>(),
-  'link.setAllows': m<Partial<CloudAllows>, LinkStatus>(),
+  'link.setAllows': m<Partial<LinkAllows>, LinkStatus>(),
   'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
   // The enrolled devices, the requests waiting and the signing mode: the window only (each answers like link.devices,
