@@ -47,12 +47,12 @@ public sealed class YawbleAgentGatewayTests : IAsyncDisposable
         _db.Dispose();
     }
 
-    /// <summary>Linked to <see cref="CloudSite"/> and signed in there.</summary>
+    /// <summary>Linked to <see cref="CloudSite"/>, and the link gave yawble-agent its access there.</summary>
     private void SignIn()
     {
-        _model.CloudLink = () => YawbleCloudLink.From(CloudSite, "inst-42", null);
-        _credentials.Set(CredentialSlot.YawbleCloudAgentToken, CloudToken);
-        _credentials.Set(CredentialSlot.YawbleCloudAgentSite, CloudSite);
+        var link = YawbleCloudLink.From(CloudSite, "inst-42", null)!;
+        _model.CloudLink = () => link;
+        YawbleAgentModelTests.GiveAccess(_model, link, CloudToken);
     }
 
     /// <summary>A fake Yawble Cloud model proxy: records every request it gets; accepts only the agent token as the bearer.</summary>
@@ -333,17 +333,17 @@ public sealed class YawbleAgentGatewayTests : IAsyncDisposable
         using (var response = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-            Assert.Contains("Link this computer to Yawble Cloud in Settings", await response.Content.ReadAsStringAsync(Ct));
+            Assert.Contains("Connect this computer to Yawble Cloud to use yawble-agent.", await response.Content.ReadAsStringAsync(Ct));
         }
         _model.CloudLink = () => YawbleCloudLink.From(CloudSite, "inst-42", null);
         using (var response = await client.SendAsync(Chat(Agent + "/chat/completions", gateway.Token.Value), Ct))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-            Assert.Contains("Sign in to Yawble Cloud in Settings", await response.Content.ReadAsStringAsync(Ct));
+            Assert.Contains("yawble-agent is waiting for its access from Yawble Cloud", await response.Content.ReadAsStringAsync(Ct));
         }
         Assert.Empty(_upstream.Requests);
         Assert.Contains(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == YawbleAgentModel.NotLinked);
-        Assert.Contains(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == YawbleAgentModel.CloudNotSignedIn);
+        Assert.Contains(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == YawbleAgentModel.Waiting);
     }
 
     [Fact]
