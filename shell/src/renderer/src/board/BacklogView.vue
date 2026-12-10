@@ -12,6 +12,8 @@ import Modal from '../components/Modal.vue';
 import BacklogBulkBar from './BacklogBulkBar.vue';
 import BacklogList from './BacklogList.vue';
 import BacklogItemDetail from './BacklogItemDetail.vue';
+import TileGrip from '../components/TileGrip.vue';
+import { backlogPane } from './backlogPaneSize';
 import type { DispatchChoice } from './BacklogDispatch.vue';
 import { useNarrow } from '../narrowScreen';
 import { backlogDraft } from './backlogDraft';
@@ -191,6 +193,11 @@ const sortKeys = computed<{ key: SortKey; label: string }[]>(() => [
   tab.value === 'archived' ? { key: 'archived', label: 'Archived' } : { key: 'updated', label: 'Modified' },
 ]);
 function pickSort(key: SortKey) { sort.value = { key, desc: false }; }
+// The opened item's pane is as wide as its handle was dragged (backlogPaneSize.ts); the list keeps its minimum.
+const splitEl = ref<HTMLElement | null>(null);
+backlogPane.watchRow(splitEl);
+const splitColumns = computed(() => (phone.value || !open.value ? undefined : { gridTemplateColumns: backlogPane.columns.value }));
+const paneStore = backlogPane.store;
 // The phone's fold: closed at first; its button counts what is set in it (search, team, a sort other than priority).
 const toolsOpen = ref(false);
 const toolsSet = computed(() => (search.value.trim() ? 1 : 0) + (teamFilter.value ? 1 : 0) + (sort.value.key !== 'pos' || sort.value.desc ? 1 : 0));
@@ -507,12 +514,13 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
       <BacklogBulkBar v-if="!readOnly && !(phone && open)" :rows="pickedRows" :archived="tab === 'archived'" :teams="teams" :teams-loading="teamsLoading" :api="api" :held="busy"
         @busy="busy = $event" @done="bulkDone" @clear="clearPicked" />
 
-      <div class="split" :class="{ withItem: !!open }" data-test="backlog-split">
+      <div ref="splitEl" class="split" :class="{ withItem: !!open }" :style="splitColumns" data-test="backlog-split">
         <BacklogList v-show="!(phone && open)" :tab="tab" :items="items" :shown="shown" :position="position" :sort="sort" :open-id="openId" :picked="picked"
           :picked-count="pickedRows.length" :all-picked="allPicked" :can-drag="canDrag" :busy="busy" :loaded="loaded" :error="error" :phone="phone"
           @select="select" @pick="pick" @pick-all="pickAll" @sort-by="sortBy" @step="step" @move="move" />
 
-        <BacklogItemDetail v-if="open" v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
+        <div v-if="open" class="item-side" data-test="backlog-item-side">
+        <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
           v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
           :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload"
           @close="openId = null" @open-team="(id: number) => emit('openTeam', id)" @board="(id: number | null) => emit('board', id)"
@@ -543,6 +551,8 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
             <p v-if="attachProblem" class="error small" data-test="backlog-attach-problem">{{ attachProblem }}</p>
           </div>
         </BacklogItemDetail>
+        <TileGrip v-if="!phone" axis="w" reverse :store="paneStore" />
+        </div>
       </div>
     </div>
   </section>
@@ -572,6 +582,10 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .split { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
 .split.withItem { grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); }
+/* The opened item and the handle in the gap on its left (TileGrip: the whole gap is the hit area). */
+.item-side { position: relative; min-width: 0; min-height: 0; display: flex; }
+.item-side > :not(.tile-grip) { flex: 1 1 0; min-width: 0; }
+.split .item-side > .tile-grip { right: auto; left: -14px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .mini { padding: 0 6px; font-size: 12px; }

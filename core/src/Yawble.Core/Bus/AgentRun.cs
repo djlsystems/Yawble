@@ -100,6 +100,15 @@ public sealed class RunContext
     /// <summary>Set when this run declared its deliverable complete: the deliverable's title and the declared text (the pull request's).</summary>
     internal (string Title, string Delivered)? Declared { get; set; }
 
+    /// <summary>
+    /// Set (under the gate) when this Manager run's declaration made the deliverable's retrospective due in the run itself: that
+    /// deliverable. The run end decides whether it was done (<see cref="RetroDigestRead"/> and a good end) or a retro item takes over.
+    /// </summary>
+    internal long? RetroDue { get; set; }
+
+    /// <summary>The run read the digest of <see cref="RetroDue"/> after the declaration (under the gate).</summary>
+    internal bool RetroDigestRead { get; set; }
+
     /// <summary>The prompt text for the batch: a single item as is, several as numbered items.</summary>
     public string Prompt => BatchText.Render(Items);
 

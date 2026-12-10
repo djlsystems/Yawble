@@ -309,7 +309,7 @@ public static class LogSources
             $"({IsTeamOf("t.source")} OR substr(t.type, 1, 18 + length(@team) + 1) = 'agent.instruction.' || @team || '/' OR json_extract(t.payload, '$.team') = @team)",
             "(t.source = @member OR t.type = 'agent.instruction.' || @member)",
             // A deliverable goes whole or not at all, by the one decision MessagesPrepare takes: its messages, the runs and wakes
-            // they caused (first: a run points at its message), and its own rows (the deliverables list's row, its teams, expiry,
+            // they caused (first: a run points at its message; a run's run_items go with it by ON DELETE CASCADE), and its own rows (the deliverables list's row, its teams, expiry,
             // goal, pull requests and time accounting lines).
             new("messages", "occurred_at", 365,
                 "the messages of deliverables that ended before the cutoff, and of app events from before it: the deliverable leaves the Deliverables page, the team page and its goal, and the Monitor's history starts after it. A deliverable still open, one with a question not answered, anything a member or the board has not read yet, and each member's newest report are never pruned.",

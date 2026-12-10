@@ -111,7 +111,8 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var live = await bus.LiveActivityAsync(ct);
             var now = board.Store.UtcNow();
             var lanes = Board.Lanes.All.Select(l => l.Id).ToList();
-            var teams = await bus.TeamsAsync(ct);
+            // Read without the gate: the window polls this call and must not stall while the gate is held.
+            var teams = await bus.TeamsForScreenAsync(ct);
             foreach (var c in board.Store.CardsOfDeliverable(deliverable).OrderBy(c => lanes.IndexOf(c.Lane) is var i && i < 0 ? lanes.Count : i).ThenBy(c => c.Id))
                 cards.Add(new JsonObject
                 {
