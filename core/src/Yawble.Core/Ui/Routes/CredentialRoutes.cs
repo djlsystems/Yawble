@@ -17,9 +17,6 @@ internal sealed class CredentialRoutes(IModelCredentials credentials)
         routes.Change("credentials.setYawbleAgentKey", (p, ct) => Then(() => credentials.SetYawbleAgentKey(p.Str("baseUrl"), p.Str("key"))));
         routes.Change("credentials.remove", (p, ct) => Then(() => credentials.Remove(p.Str("which"))));
         routes.Change("credentials.setMode", (p, ct) => Then(() => credentials.SetMode(p.Str("cli"), p.Str("mode"))));
-        // Yawble Agent's Yawble Cloud sign-in: the code and page to open; the core polls, the screens read credentials.status.
-        routes.Change("credentials.startYawbleCloudSignIn", async (p, ct) => S(await credentials.StartYawbleCloudSignInAsync(ct)));
-        routes.Change("credentials.cancelYawbleCloudSignIn", (p, ct) => Then(credentials.CancelYawbleCloudSignIn));
     }
 
     private JsonNode? Then(Action action)

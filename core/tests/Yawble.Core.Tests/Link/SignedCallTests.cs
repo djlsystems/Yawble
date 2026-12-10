@@ -23,7 +23,7 @@ public class SignedCallTests
     private const string Computer = "computer-a";
     private const string Ada = "ada@example.com";
     private const string Bo = "bo@example.com";
-    private const string Visitor = "You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.";
+    private const string Visitor = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.";
 
     [Fact]
     public async Task AValidSignature_RunsTheCall_WithItsSignedParams()

@@ -250,19 +250,19 @@ public static class SignInCatalog
     /// <summary>
     /// Yawble Agent: no sign-in file of its own is used (a run's home never holds its Yawble Cloud sign-in). Its runs' model calls
     /// go through the gateway to Yawble Cloud's model proxy, its only source, so the tile says "signed-in" with the site's host
-    /// when this computer is linked and signed in (never the token), and "not-signed-in" with the one sentence saying what to do
+    /// while the Cloud Link has given its access (never the token), and "not-signed-in" with the one sentence saying why
     /// otherwise. Nothing is granted to the sandbox (no files, no variables).
     /// </summary>
     public static CliSignIn YawbleAgent(Credentials.YawbleAgentModel model)
     {
-        var (state, message, _, _, siteHost) = model.CloudStatus();
+        var (state, message, siteHost, _) = model.CloudStatus();
         return state switch
         {
-            "signedIn" or "refused" => new CliSignIn(SignInStatus.SignedIn,
-                $"Signed in to Yawble Cloud: model calls go to Yawble Cloud's model proxy at {siteHost} through the app's gateway, which adds "
-                + "the sign-in to each request there: agents never see it." + (state == "refused" && message is not null ? $" {message}" : ""),
+            "ready" or "refused" => new CliSignIn(SignInStatus.SignedIn,
+                $"Connected to Yawble Cloud over the Cloud Link: model calls go to Yawble Cloud's model proxy at {siteHost} through the app's gateway, which adds "
+                + "the access to each request there: agents never see it." + (state == "refused" && message is not null ? $" {message}" : ""),
                 [], new Dictionary<string, string>()),
-            _ => new CliSignIn(SignInStatus.NotSignedIn, Credentials.YawbleAgentModel.StatusMessage(state) ?? Credentials.YawbleAgentModel.CloudNotSignedIn,
+            _ => new CliSignIn(SignInStatus.NotSignedIn, message ?? Credentials.YawbleAgentModel.Waiting,
                 [], new Dictionary<string, string>()),
         };
     }

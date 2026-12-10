@@ -136,8 +136,9 @@ public class CoreServicesTests
     }
 
     /// <summary>
-    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store are removed
-    /// when the core starts, audited and logged by entry name only (never the value); the Yawble Cloud sign-in stays. The
+    /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store, and its
+    /// device-code sign-in's token and site, are removed when the core starts, audited and logged by entry name only (never
+    /// the value). The
     /// hire and run gates are the model's, wired into the bus, the Terminal/Test sessions and the Concierge.
     /// </summary>
     [Fact]
@@ -145,29 +146,38 @@ public class CoreServicesTests
     {
         const string oldKey = "FAKE-foundry-key-for-tests-0000";
         const string oldUrl = "https://foundry-fake.services.ai.azure.com/openai/v1";
+        const string oldToken = "FAKE-cloud-token-for-tests-0000";
+        const string oldSite = "https://cloud-fake.example.com/";
         await using var composed = await Composed.StartAsync(seed: (dataDir, cs) =>
         {
             var store = CredentialService.FileFallback(Path.Combine(dataDir, "credentials"), cs).Store;
             store.Set("yawble-agent.api-key", oldKey);
             store.Set("yawble-agent.base-url", oldUrl);
             store.Set("yawble-agent.mode", "ownKey");
-            store.Set("yawble-agent.cloud-site", "https://cloud.example.com/");
+            store.Set("yawble-agent.cloud-token", oldToken);
+            store.Set("yawble-agent.cloud-site", oldSite);
         });
         var core = composed.Core;
 
-        foreach (var key in new[] { "yawble-agent.api-key", "yawble-agent.base-url", "yawble-agent.mode" })
+        // Every retired entry is gone, the device-code sign-in's token and site included.
+        foreach (var key in YawbleAgentModel.RetiredStoreKeys)
             Assert.Null(core.Credentials.Store.Get(key));
-        Assert.Equal("https://cloud.example.com/", core.Credentials.Store.Get("yawble-agent.cloud-site"));
 
-        var line = Assert.Single(composed.Lines, l => l.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
-        Assert.Contains("yawble-agent.api-key", line);
+        const string expected = "removed at start: Yawble Agent uses Yawble Cloud only (yawble-agent.api-key, yawble-agent.base-url, "
+            + "yawble-agent.mode, yawble-agent.cloud-token, yawble-agent.cloud-site)";
+        var line = Assert.Single(composed.Lines, l => l.Contains(YawbleAgentModel.CloudOnly, StringComparison.Ordinal));
+        Assert.Equal("credentials: " + expected, line);
         var audit = Assert.Single(new AuditLog($"Data Source={CoreHost.DatabasePath(composed.Host.DataDir)}").Recent(),
-            r => r.Outcome.Contains("Yawble Agent uses Yawble Cloud only", StringComparison.Ordinal));
+            r => r.Outcome.Contains(YawbleAgentModel.CloudOnly, StringComparison.Ordinal));
         Assert.Equal(("credentials.remove", Actor.Host), (audit.Method, audit.Via));
+        Assert.Equal(expected, audit.Outcome);
         foreach (var text in composed.Lines.Append(audit.Outcome + " " + audit.Target))
         {
             Assert.DoesNotContain(oldKey, text);
             Assert.DoesNotContain("foundry-fake", text);
+            Assert.DoesNotContain(oldToken, text);
+            Assert.DoesNotContain(oldSite, text);
+            Assert.DoesNotContain("cloud-fake", text);
         }
 
         // Not linked here: hiring Yawble Agent and its session are refused with the sentence through the composed core.

@@ -26,7 +26,7 @@ function computer(opts: { kept?: Size | null; noMethod?: boolean; visitor?: bool
       }
       if (method === 'app.setTeamTiles') {
         if (opts.noMethod) throw Object.assign(new Error('unknown method'), { code: 'unknown_method' });
-        if (opts.visitor) throw new Error('You have read-only access to this computer (Visitor).');
+        if (opts.visitor) throw new Error('You have read-only access to this computer (Workgroup Visitor).');
         state.kept = params?.reset ? null : { w: params.w, h: params.h };
         return { size: state.kept };
       }
