@@ -599,6 +599,36 @@ public sealed class HistoryRetentionTests : IDisposable
         Assert.Equal(3, MessagesOf(newest.Root));
     }
 
+    /// <summary>A run of Ada caused by <paramref name="items"/>[0] and carrying each of them, in order.</summary>
+    private long RunCarrying(double daysAgo, params long[] items)
+    {
+        Run(items[0], daysAgo);
+        var id = Ids("SELECT max(id) FROM runs").Single();
+        for (var i = 0; i < items.Length; i++)
+            Exec("INSERT INTO run_items (run_id, position, seq) VALUES (@r, @p, @s);", ("@r", id), ("@p", i), ("@s", items[i]));
+        return id;
+    }
+
+    [Fact]
+    public void RunItems_GoWithTheirRunWhenItsDeliverableIsPruned_AndOtherRunsKeepTheirs()
+    {
+        var gone = Deliverable(500);
+        var goneRun = RunCarrying(500, gone.Root, gone.Handback);
+        var recent = Deliverable(200);
+        var recentRun = RunCarrying(200, recent.Root, recent.Handback, recent.End!.Value);
+        ReadToEnd();
+
+        // The Runs log is the sandboxes' run records: pruning all of it leaves the bus's runs and their items.
+        _logs.Prune("runs", "9999-12-31");
+        Assert.Equal(5, Count("SELECT count(*) FROM run_items"));
+
+        _logs.Sweep();
+
+        Assert.Equal(0, Count($"SELECT count(*) FROM runs WHERE id = {goneRun}"));
+        Assert.Equal(0, Count($"SELECT count(*) FROM run_items WHERE run_id = {goneRun}"));
+        Assert.Equal([recent.Root, recent.Handback, recent.End!.Value], Ids($"SELECT seq FROM run_items WHERE run_id = {recentRun} ORDER BY position"));
+    }
+
     [Fact]
     public void TeamMessages_FollowAChangedSetting_AndZeroKeepsThemForever()
     {
