@@ -138,7 +138,7 @@ public sealed partial class BusStore
 
     /// <summary>
     /// Deletes a member with everything that addresses it: subscriptions, cursor, pending deliveries, queue entry,
-    /// runs (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
+    /// runs and their items (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
     /// person are closed (a later hire with the same name starts with none); returns how many of each.
     /// </summary>
     public (int NetworkAsks, int FolderAsks) DeleteMember(MemberRef member)
