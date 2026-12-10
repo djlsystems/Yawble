@@ -536,6 +536,26 @@ public sealed partial class BusStore : IDisposable
             """,
             ("$m", memberId), ("$q", queueId), ("$c", causation), ("$corr", correlation), ("$i", items), ("$qa", queuedAt), ("$sa", Now()));
 
+    /// <summary>
+    /// Records every item <paramref name="runId"/> carries, position 0 first (the run's causation), in the order given.
+    /// Called in the transaction that inserts the run.
+    /// </summary>
+    public void InsertRunItems(long runId, IReadOnlyList<long> seqs)
+    {
+        for (var i = 0; i < seqs.Count; i++)
+            Exec("INSERT INTO run_items (run_id, position, seq) VALUES ($r, $p, $s);", ("$r", runId), ("$p", i), ("$s", seqs[i]));
+    }
+
+    /// <summary>The items <paramref name="runId"/> carried, by position. For diagnostics.</summary>
+    public IReadOnlyList<long> RunItems(long runId)
+    {
+        using var cmd = Command("SELECT seq FROM run_items WHERE run_id = $r ORDER BY position;", ("$r", runId));
+        using var r = cmd.ExecuteReader();
+        var list = new List<long>();
+        while (r.Read()) list.Add(r.GetInt64(0));
+        return list;
+    }
+
     public void EndRun(long runId, string state, string? reason) =>
         Exec("UPDATE runs SET state = $st, ended_at = $t, reason = $r WHERE id = $id AND state = 'running';",
             ("$st", state), ("$t", Now()), ("$r", reason), ("$id", runId));

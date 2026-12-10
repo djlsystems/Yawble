@@ -169,14 +169,16 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>Recovers from the last process (interrupted runs, re-offered deliveries), then starts the pump.</summary>
     public async Task StartAsync(CancellationToken ct = default)
     {
+        IReadOnlyList<(MemberRef, long)> cutOffDeclarations = [];
         await WithGate(() =>
         {
             SeedStatusLines();
-            Recover();
+            cutOffDeclarations = Recover();
             Pump();
             Schedule();
         }, ct);
         _pump = Task.Run(PumpLoopAsync, CancellationToken.None);
+        await QueueRetrosOfCutOffRunsAsync(cutOffDeclarations, ct);
     }
 
     /// <summary>
@@ -250,12 +252,15 @@ public sealed partial class BusEngine : IAsyncDisposable
         };
     }
 
-    private void Recover()
+    /// <summary>Marks the runs left running interrupted; returns the deliverables a cut-off Manager run had declared complete.</summary>
+    private List<(MemberRef, long)> Recover()
     {
         var interrupted = new List<(MemberRef, Message)>();
+        var declared = new List<(MemberRef, long)>();
         foreach (var run in _store.Runs("running"))
         {
             var member = _store.Member(run.MemberId);
+            if (member is { Role: MemberRole.Manager }) declared.AddRange(_store.DeclaredBy(run, member.Qualified).Select(d => (member, d)));
             _store.InTransaction(() =>
             {
                 const string reason = "interrupted: the core stopped while this run was running";
@@ -271,6 +276,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         WakeCutOffManagers(interrupted);
         RecoverSessions();
+        return declared;
     }
 
     // ------------------------------------------------------------------ teams (the UI's operations)
@@ -541,7 +547,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         // declaration; it rides on it, so the work is not reported as ready to land.
         var check = string.IsNullOrWhiteSpace(delivered) ? null : await MergeCheckForAsync(run.Member, ct);
         var completed = await CompleteAsync(run, delivered, check, ct);
-        await QueueRetroAsync(run.Member, completed, ct); // the Manager's look back, when the deliverable was eventful
+        await RetroAfterDeclarationAsync(run, completed, ct); // the Manager's look back, when the deliverable was eventful
         return completed;
     }
 
@@ -956,6 +962,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var first = unstarted.FirstOrDefault(p => !IsRetro(p)) ?? unstarted[0]; // a retro item after any other work
             var batch = unstarted.Where(p => p.Correlation == first.Correlation).Take(Math.Max(1, _options.BatchLimit)).ToList();
             var runId = _store.InsertRun(member.Id, entry.Id, first.Seq, first.Correlation, batch.Count, entry.EnqueuedAt);
+            _store.InsertRunItems(runId, [.. batch.Select(p => p.Seq)]);
             foreach (var row in batch) _store.StartPending(member.Qualified, row.Seq, runId);
             return (runId, batch);
         });
@@ -1034,6 +1041,8 @@ public sealed partial class BusEngine : IAsyncDisposable
                 var spans = _lease.ActivityOf(run, _store.Clock.GetUtcNow());
                 var notWoken = wakeManager is null && result.Succeeded ? ManagerNotWoken(run, wake is not null, queuedForLease) : null;
                 var requeued = notWoken == WakeManagerPolicy.QueuedForLease ? run.Items.Select(i => i.Seq).ToArray() : null;
+                // A retrospective due in this run: done (recorded here) or the retro item takes over, in this transaction.
+                var retroDone = RetroAtRunEnd(run, result.Succeeded);
                 _store.Append(new NewMessage(result.Succeeded ? MessageTypes.Completed : MessageTypes.Failed,
                     WakeManagerPolicy.WithChoice(JsonSerializer.Serialize(new
                     {
@@ -1052,6 +1061,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                         },
                         managerNotWoken = notWoken,
                         requeued,
+                        retroDone,
                     }), wakeManager),
                     run.Member.Qualified, run.Causation));
                 if (requeued is not null)
