@@ -21,8 +21,8 @@ public sealed class YawbleAgentCloudOnlyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string NotLinked = "Link this computer to Yawble Cloud in Settings → Cloud Link, then sign in to use Yawble Agent.";
-    private const string NotSignedIn = "Sign in to Yawble Cloud in Settings → Agents → Yawble Agent to use Yawble Agent.";
+    private const string NotLinked = "Connect this computer to Yawble Cloud to use yawble-agent.";
+    private const string NotSignedIn = "yawble-agent is turned off by your organization.";
 
     /// <summary>What <c>YawbleAgentNotReady</c> answers now (as the app's model does).</summary>
     private string? _notReady = NotLinked;
@@ -33,7 +33,8 @@ public sealed class YawbleAgentCloudOnlyTests
     public void TheSentences_AreTheModelsOwn()
     {
         Assert.Equal(NotLinked, YawbleAgentModel.NotLinked);
-        Assert.Equal(NotSignedIn, YawbleAgentModel.CloudNotSignedIn);
+        Assert.Equal(NotSignedIn, YawbleAgentModel.OrgOff);
+        Assert.Equal("yawble-agent is turned off for this computer in Settings › Cloud Link.", YawbleAgentModel.LocalOff);
     }
 
     private static void AssertRefused(BusRefusal refusal, string sentence) => Assert.Equal(("unavailable", sentence), (refusal.Code, refusal.Message));

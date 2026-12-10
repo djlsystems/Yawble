@@ -487,15 +487,17 @@ public sealed class CoreServices : IAsyncDisposable
         (OrgJournal, OrgAgentSteps) = (new Yawble.Core.Link.OrgUndoJournal(_dataDir, Link.Actions.Store, _log), new Yawble.Core.Link.YawbleAgentSteps(() => Yawble.Core.Agents.YawbleAgentPlatform.Current().TargetPath, () => Link.InstanceId));
         Link.Actions.SetHandler(Yawble.Core.Link.OrgActionKind.Run, new Yawble.Core.Link.OrgRunHandler(Link.Actions, Link, OrgJournal, OrgAgentSteps));
         Link.Actions.SetHandler(Yawble.Core.Link.OrgActionKind.Rollback, new Yawble.Core.Link.OrgRollbackHandler(Link.Actions, Link, OrgJournal, OrgAgentSteps));
-        // Yawble Agent signs in to Yawble Cloud on the linked site, as this computer (the link's instance id).
+        // yawble-agent's access comes from the linked site over the link, for this computer (the link's instance id).
         _yawbleAgent.CloudLink = () =>
         {
             var link = Link.Status();
             return Yawble.Core.Credentials.YawbleCloudLink.From(Text(link["url"]), Text(link["instanceId"]),
                 Text(link["instanceName"]) ?? Environment.MachineName);
-            static string? Text(System.Text.Json.Nodes.JsonNode? node) =>
-                node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         };
+        _yawbleAgent.LinkOrgName = () => Text(Link.Status()["org"]);
+        Link.AgentAccess = _yawbleAgent.Access;
+        static string? Text(System.Text.Json.Nodes.JsonNode? node) =>
+            node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         _issuedKeys = new Yawble.Core.Credentials.FileIssuedKeyLedger(_dataDir);
         Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, ledger: _issuedKeys);
         BindConnectionsToBackups();
