@@ -1,16 +1,16 @@
 import { computed, ref, watch, type Directive, type VNode } from 'vue';
 import type { CoreInfo, RemoteAccess } from '../../shared/coreTypes';
 
-// A remote view's access to the instance: "full" (an Owner, or a workgroup Member) or "read" (a workgroup
-// Visitor). The core says it in core.getInfo over the link (remoteAccess); a missing or unknown value is "full", so an
+// A remote view's access to the instance: "full" (an Org Admin, a Workgroup Owner or a Workgroup Member) or "read" (a
+// Workgroup Visitor). The core says it in core.getInfo over the link (remoteAccess); a missing or unknown value is "full", so an
 // older core keeps working. The desktop window never sets it, so it stays "full" there.
 //
-// A read-only view shows a "Read-only (Visitor)" chip and disables the easy change buttons (v-change). It is a
+// A read-only view shows a "Read-only (Workgroup Visitor)" chip and disables the easy change buttons (v-change). It is a
 // convenience only: the core refuses a reader's change call wherever a button is not marked, and the screens show that
 // refusal's text as it is.
 
-export const READ_ONLY_LABEL = 'Read-only (Visitor)';
-export const READ_ONLY_TITLE = 'You have read-only access to this computer (Visitor). Ask a workgroup Member or an Owner for more.';
+export const READ_ONLY_LABEL = 'Read-only (Workgroup Visitor)';
+export const READ_ONLY_TITLE = 'You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.';
 const CHIP_ID = 'remote-access-chip';
 
 export const remoteAccess = ref<RemoteAccess>('full');
