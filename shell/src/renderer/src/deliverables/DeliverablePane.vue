@@ -2,11 +2,12 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import {
-  DELIVERABLE_EXTEND, DELIVERABLES_GET, type Goal, type LaneId, type DeliverableDetail, type DeliverableRow,
+  DELIVERABLE_EXTEND, DELIVERABLES_GET, type CardStatus, type CardWaiting, type Goal, type LaneId, type DeliverableCardRow, type DeliverableDetail,
+  type DeliverableRow,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
-import { ago } from '../board/cards';
+import { ago, cardStatusLook, cardWaiting, type CardStatusLook } from '../board/cards';
 import { displayName } from '../faces/faces';
 import { renderMarkdown } from '../markdown';
 import { confirmDialog, confirmState, type ConfirmState } from '../confirm';
@@ -60,11 +61,20 @@ const specLong = computed(() => (detail.value?.spec ?? '').split('\n').length > 
 // ---- the cards by lane ----
 interface LaneDef { id: LaneId; label: string }
 const Lanes: LaneDef[] = [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }];
-const lanes = computed(() => Lanes.map((l) => ({ ...l, cards: (detail.value?.cards ?? []).filter((c) => c.lane === l.id) })).filter((l) => l.cards.length));
+const lanes = computed(() => Lanes.map((l) => ({
+  ...l, cards: (detail.value?.cards ?? []).filter((c) => c.lane === l.id).map((c) => ({ ...c, look: waitingLook(c) })),
+})).filter((l) => l.cards.length));
 const CardStatusWords: Record<string, string> = {
   queued: 'Queued', running: 'Running', blocked: 'Blocked', 'needs-decision': 'Needs a decision', failed: 'Failed', completed: 'Completed', handback: 'Handed back', done: 'Done', stopped: 'Stopped',
 };
 const cardStatus = (s: string) => CardStatusWords[s] ?? s;
+// A finished card outside Done waiting for the Manager reads as on the board: the core's label in the status colour,
+// its hint as the hover. Without the core's waiting (an older core, any other card) the plain status word.
+function waitingLook(c: DeliverableCardRow): (CardStatusLook & { kind: CardWaiting['kind'] }) | null {
+  const card = { status: c.status as CardStatus, lane: c.lane, waiting: c.waiting };
+  const w = cardWaiting(card);
+  return w ? { ...cardStatusLook(card), kind: w.kind } : null;
+}
 
 // ---- the activity ----
 const KindWords: Record<string, string> = {
@@ -167,7 +177,9 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
           <button v-for="c in l.cards" :key="c.id" type="button" class="card-row" data-test="deliverable-pane-card" :data-id="c.id" @click="emit('card', c.id)">
             <span class="cid mono muted">{{ c.id }}</span>
             <span class="ctitle">{{ c.title }}</span>
-            <span class="cwho muted">{{ c.member ? displayName(c.member) : 'unassigned' }} · {{ cardStatus(c.status) }}</span>
+            <span class="cwho muted">{{ c.member ? displayName(c.member) : 'unassigned' }} · <span v-if="c.look" class="cstatus" data-test="deliverable-pane-card-status"
+              :data-waiting="c.look.kind" :style="{ color: c.look.color }" :title="c.look.hint || undefined">{{ c.look.label }}</span><template v-else>{{ cardStatus(c.status) }}</template></span>
+            <span v-if="c.look?.hint" class="sr-only" data-test="deliverable-pane-card-status-hint">{{ c.look.hint }}</span>
             <OverallTime v-if="hasTime(c.time)" :time="c.time" :target="{ kind: 'card', id: c.id, title: c.title, team: w.team }" />
           </button>
         </div>
@@ -237,6 +249,8 @@ h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing
 .card-row:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .ctitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwho { grid-column: 2; font-size: 11.5px; }
+.cstatus { font-weight: 600; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .card-row :deep(.ot) { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
 .time-head { display: flex; align-items: center; gap: 8px; }
 .time-head :deep(.ot) { font-size: 13px; color: var(--ink); }
