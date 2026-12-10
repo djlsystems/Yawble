@@ -16,6 +16,8 @@ import { cloudAllowed } from '../cloudAllows';
 import OnlyOnComputer from '../components/OnlyOnComputer.vue';
 import DeliverablePane from './DeliverablePane.vue';
 import DeliverablesTable from './DeliverablesTable.vue';
+import TileGrip from '../components/TileGrip.vue';
+import { deliverablePane } from './deliverablePaneSize';
 import AssignGoalDialog from '../goals/AssignGoalDialog.vue';
 import WorkChart from '../charts/WorkChart.vue';
 import '../charts/workChart.css';
@@ -349,6 +351,12 @@ function assigned() { assigning.value = false; clearPicked(); }
 // ---- the card panel (the board's), opened from the pane's cards ----
 const openCard = ref<number | null>(null);
 const Lanes = [{ id: 'todo' as const, label: 'To Do' }, { id: 'in-progress' as const, label: 'In Progress' }, { id: 'blocked' as const, label: 'Needs You' }, { id: 'done' as const, label: 'Done' }];
+
+// ---- the deliverable pane is as wide as its handle was dragged (deliverablePaneSize.ts); the table keeps its minimum ----
+const splitEl = ref<HTMLElement | null>(null);
+deliverablePane.watchRow(splitEl);
+const splitColumns = computed(() => (phone.value || !open.value ? undefined : { gridTemplateColumns: deliverablePane.columns.value }));
+const paneStore = deliverablePane.store;
 </script>
 
 <template>
@@ -408,7 +416,7 @@ const Lanes = [{ id: 'todo' as const, label: 'To Do' }, { id: 'in-progress' as c
           <button type="button" class="link" data-test="deliverables-picked-clear" @click="clearPicked">Clear selection</button>
         </div>
 
-        <div class="split" :class="{ withItem: !!open }">
+        <div ref="splitEl" class="split" :class="{ withItem: !!open }" :style="splitColumns" data-test="deliverables-split">
           <div v-show="!(phone && open)" ref="listEl" class="listwrap" data-test="deliverables-listwrap">
             <DeliverablesTable :rows="shown" :q="filters.q" :chip="filters.chip" :sort="filters.sort" :selected="selected" :cursor="cursor" :fresh="fresh" :picked="picked"
               :all-picked="allPicked" :some-picked="pickedRows.length > 0" :api="api" :backlog="backlogReadable" :goals="goals ?? []" :narrow="!!open"
@@ -416,8 +424,11 @@ const Lanes = [{ id: 'todo' as const, label: 'To Do' }, { id: 'in-progress' as c
               @select="select" @pick="pick" @pick-all="pickAll" @sort="sortBy" @changed="load" @goals-changed="loadGoals" @clear-filters="clearFilters" @backlog="emit('backlog')" />
           </div>
 
-          <DeliverablePane v-if="open" :key="open.id" :row="open" :api="api" :poll-ms="pollMs" :read-only="readOnly" :phone="phone"
-            :goals="goals ?? []" @close="closePane" @card="openCard = $event" @open-team="emit('openTeam', $event)" @board="emit('board', $event)" @changed="goalChanged" />
+          <div v-if="open" class="item-side" data-test="deliverables-item-side">
+            <DeliverablePane :key="open.id" :row="open" :api="api" :poll-ms="pollMs" :read-only="readOnly" :phone="phone"
+              :goals="goals ?? []" @close="closePane" @card="openCard = $event" @open-team="emit('openTeam', $event)" @board="emit('board', $event)" @changed="goalChanged" />
+            <TileGrip v-if="!phone" axis="w" reverse :store="paneStore" />
+          </div>
         </div>
       </div>
     </section>
@@ -459,6 +470,10 @@ const Lanes = [{ id: 'todo' as const, label: 'To Do' }, { id: 'in-progress' as c
 .small { font-size: 12px; }
 .split { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
 .split.withItem { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+/* The opened deliverable and the handle in the gap on its left (TileGrip: the whole gap is the hit area). */
+.item-side { position: relative; min-width: 0; min-height: 0; display: flex; }
+.item-side > :not(.tile-grip) { flex: 1 1 0; min-width: 0; }
+.split .item-side > .tile-grip { right: auto; left: -14px; }
 .listwrap { min-height: 0; min-width: 0; overflow: auto; outline: none; }
 .retro-toggle input { margin: 0; }
 /* The bar of what can be done to the ticked rows. */
