@@ -962,6 +962,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var first = unstarted.FirstOrDefault(p => !IsRetro(p)) ?? unstarted[0]; // a retro item after any other work
             var batch = unstarted.Where(p => p.Correlation == first.Correlation).Take(Math.Max(1, _options.BatchLimit)).ToList();
             var runId = _store.InsertRun(member.Id, entry.Id, first.Seq, first.Correlation, batch.Count, entry.EnqueuedAt);
+            _store.InsertRunItems(runId, [.. batch.Select(p => p.Seq)]);
             foreach (var row in batch) _store.StartPending(member.Qualified, row.Seq, runId);
             return (runId, batch);
         });
