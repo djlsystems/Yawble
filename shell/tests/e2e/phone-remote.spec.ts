@@ -451,6 +451,57 @@ for (const size of PHONES) {
       expect(errors).toEqual([]);
     });
 
+    // A team's page has the most top-bar buttons (Ask the Concierge, the theme switch, the bell, the gear): for a
+    // Visitor none of them may sit under the chip, none goes off the screen, and the menu button and title stay usable.
+    test('Visitor (read-only) on a team page: the top bar\'s buttons clear the chip; menu and title stay usable', async ({ browser }) => {
+      const { page, errors } = await open(browser, size, { access: 'read', asks: false });
+      await nav(page, 'nav-teams');
+      await page.locator('[data-test=team-open-payments]').click();
+      await expect(page.locator('[data-test=team-title]').first()).toBeVisible();
+      await expect(page.locator('[data-test=ask-concierge]')).toBeVisible();
+      await expect(page.locator('[data-test=alert-bell-button]')).toBeVisible();
+      await expect(page.locator('[data-test=remote-access-chip]')).toBeVisible();
+      await settled(page);
+      const m = await page.evaluate(() => {
+        const rect = (b: DOMRect) => ({ l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) });
+        const chip = document.querySelector('[data-test=remote-access-chip]')!.getBoundingClientRect();
+        const top = document.querySelector('.app.phone > .main > header.bar')!;
+        const sel: Record<string, string> = { menu: '[data-test=drawer-toggle]', title: '[data-test=phone-title]', concierge: '[data-test=ask-concierge]',
+          theme: '[data-test=theme-toggle]', bell: '[data-test=alert-bell-button]', gear: '[data-test=settings-gear]' };
+        const items: Record<string, { box: ReturnType<typeof rect>; w: number; h: number; overlap: number; inBar: boolean } | null> = {};
+        for (const [k, s] of Object.entries(sel)) {
+          const e = top.querySelector(s);
+          if (!e) { items[k] = null; continue; }
+          const b = e.getBoundingClientRect();
+          const ow = Math.max(0, Math.min(b.right, chip.right) - Math.max(b.left, chip.left)), oh = Math.max(0, Math.min(b.bottom, chip.bottom) - Math.max(b.top, chip.top));
+          items[k] = { box: rect(b), w: Math.round(b.width), h: Math.round(b.height), overlap: Math.round(ow * oh), inBar: top.contains(e) };
+        }
+        return { chip: rect(chip), bar: rect(top.getBoundingClientRect()), padT: getComputedStyle(top).paddingTop, padR: getComputedStyle(top).paddingRight,
+          sw: document.documentElement.scrollWidth, iw: innerWidth, items };
+      });
+      results.push({ screen: 'visitor-team-topbar', size: tag(size), audit: m as unknown as Audit });
+      await page.screenshot({ path: path.resolve(__dirname, '..', '..', 'test-results', `visitor-team-topbar-${tag(size)}.png`) });
+      const at = (k: string) => m.items[k] ? `${k} ${m.items[k]!.box.l}-${m.items[k]!.box.r} x ${m.items[k]!.box.t}-${m.items[k]!.box.b}, chip ${m.chip.l}-${m.chip.r} x ${m.chip.t}-${m.chip.b}` : `${k} missing`;
+      for (const k of ['menu', 'title', 'concierge', 'theme', 'bell', 'gear']) {
+        const it = m.items[k];
+        expect.soft(it, `${k} is in the top bar`).not.toBeNull();
+        if (!it) continue;
+        expect.soft(it.overlap, `${at(k)}: not under the chip`).toBe(0);
+        expect.soft(it.box.l, `${at(k)}: on screen (left)`).toBeGreaterThanOrEqual(0);
+        expect.soft(it.box.r, `${at(k)}: on screen (right)`).toBeLessThanOrEqual(size.w);
+        // One row: every control centred on the menu button's line (none wrapped below it).
+        const mid = (b: { t: number; b: number }) => (b.t + b.b) / 2;
+        if (m.items.menu) expect.soft(Math.abs(mid(it.box) - mid(m.items.menu.box)), `${at(k)}: on the menu button's row`).toBeLessThanOrEqual(2);
+        if (k !== 'title') expect.soft(`${it.w}x${it.h}`, `${k}: 44x44`).toMatch(/^(4[4-9]|[5-9]\d)x(4[4-9]|[5-9]\d)$/);
+      }
+      expect.soft(m.items.title?.w ?? 0, 'the title keeps room to read').toBeGreaterThanOrEqual(60);
+      expect.soft(m.sw, 'no sideways scroll').toBeLessThanOrEqual(m.iw);
+      await check(page, 'visitor-team', size);
+      // The menu button still opens the drawer.
+      await drawer(page);
+      expect(errors).toEqual([]);
+    });
+
     // Every phone sheet a Visitor can open keeps Close and its title clear of the chip; with full access the sheet
     // header has 6 px right padding and Close at the right edge.
     test('every sheet - Close and title clear of the Visitor chip; with full access Close is at the right edge', async ({ browser }) => {
