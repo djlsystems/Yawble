@@ -2,7 +2,7 @@
 // The Backlog's list: the items in priority order (or sorted by a column), each with its status and team, ticked for
 // the selection bar, and moved up or down (the arrows, a drag, or on a phone the row's ⋯ menu) while sorted by #
 // with no filter.
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { BacklogItem, BacklogType } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from '../components/LoadingNote.vue';
@@ -46,6 +46,16 @@ const arrow = (key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' �
 const columns = computed(() => (readOnly.value ? 8 : 9));
 /** On a phone, the row whose ⋯ menu is open. */
 const menuFor = ref<number | null>(null);
+// The open menu closes on Escape and on a tap anywhere outside a row's ⋯ and its menu (it lies over the row's own
+// lines, so a tap there would otherwise land on the menu). A tap on another row's ⋯ opens that row's menu instead.
+function onDocDown(e: Event) { if (!(e.target instanceof Element && e.target.closest('.row-menu'))) menuFor.value = null; }
+function onKey(e: KeyboardEvent) { if (e.key === 'Escape') menuFor.value = null; }
+function unlisten() { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
+watch(() => menuFor.value !== null, (open) => {
+  if (open) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey); }
+  else unlisten();
+});
+onBeforeUnmount(unlisten);
 
 function step(item: BacklogItem, direction: 'up' | 'down') {
   menuFor.value = null;
@@ -151,8 +161,10 @@ function drop(target: BacklogItem) {
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
 .menu button { text-align: left; border: 0; background: transparent; padding: 0 10px; min-height: 44px; font-size: 13px; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
-/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the team and when);
-   the list grows with its rows (the page scrolls); tap targets 44 px. */
+/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the type, the team
+   and when); the list grows with its rows (the page scrolls); tap targets 44 px. The type's select is on the last line:
+   on the top line its 16 px select pushed the ⋯ to a line of its own at the left, and its right-anchored menu opened
+   off the screen's left edge. */
 @media (max-width: 759.98px) {
   .listwrap { overflow: visible; }
   .list thead { display: none; }
@@ -163,7 +175,7 @@ function drop(target: BacklogItem) {
   .list tr.sel { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
   .list td.st { flex: 1; }
   .list td.ttl { order: 5; flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
-  .list td.tm, .list td.when { order: 6; }
+  .list td.ty, .list td.tm, .list td.when { order: 6; }
   .list td.acts { order: 4; }
   .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
   .list td.pk input { width: 20px; height: 20px; }

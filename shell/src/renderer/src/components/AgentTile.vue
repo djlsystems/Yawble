@@ -18,13 +18,13 @@ const props = withDefaults(defineProps<{
   detected: DetectedCli | null;
   version?: AgentVersionStatus | null;
   defaultModel?: string | null;
-  /** A cloud viewer (what it may do comes in the three props below). */
+  /** A cloud viewer (what it may do comes in the three props below, from its org role). */
   remote?: boolean;
-  /** Terminal / Test may be used here (a cloud viewer: under "Agent terminals and Debug runs"). Default: yes. */
+  /** Terminal / Test may be used here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayTerminal?: boolean;
-  /** Install / Update may be used here (a cloud viewer: under "Installs and updates"). Default: yes. */
+  /** Install / Update may be used here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayInstall?: boolean;
-  /** The agent's model and the person's own agents may be changed here (a cloud viewer: under "Host terminals and programs"). Default: yes. */
+  /** The agent's model and the person's own agents may be changed here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayChange?: boolean;
   /** The default model / version status are still loading: their line is kept (a faint "…"), so nothing jumps. */
   loading?: boolean;

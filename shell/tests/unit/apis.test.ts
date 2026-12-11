@@ -385,6 +385,30 @@ describe('APIs and Connections', () => {
     expect(calls.find((c) => c.method === 'integrations.apiRemove')!.params).toEqual({ name: 'pets', removeConnection: false });
   });
 
+  it('ApisPanel_Remove_ReadOnlyView_AsksOnlyTheRemoveConfirmAndKeepsTheConnection', async () => {
+    // A read-only view shows no Remove; a view whose access drops to read while the Remove confirm is open still
+    // never offers to delete the connection.
+    const confirm = stubConfirm(() => { applyRemoteAccess('read'); return true; });
+    const { api, calls } = fakeApi({
+      'integrations.apiList': () => [apiRow()],
+      'integrations.connections': () => [conn({ usedBy: ['pets'] })],
+      'integrations.apiRemove': () => ({ ok: true, soleConnection: { id: 7, name: 'Pets key' }, connectionRemoved: false }),
+    }, true);
+    const ApisPanel = (await import('../../src/renderer/src/components/ApisPanel.vue')).default;
+    const w = mount(ApisPanel, { props: { api, teams } });
+    await flushPromises();
+    const before = calls.length;
+    await w.find('[data-test=api-remove-pets]').trigger('click');
+    await flushPromises();
+    expect(confirm.mock.calls.map((c) => c[0])).toEqual(['Remove pets? Agents can no longer use it.']);
+    expect(confirm).not.toHaveBeenCalledWith("Also delete the connection 'Pets key'?");
+    expect(calls.slice(before).some((c) => c.method === 'integrations.connections')).toBe(false);
+    const removes = calls.filter((c) => c.method === 'integrations.apiRemove');
+    expect(removes).toHaveLength(1);
+    expect(removes[0].params.removeConnection).not.toBe(true);
+    expect(w.find('[data-test=api-remove-pets]').exists()).toBe(false); // and read-only shows no Remove at all
+  });
+
   it('Visitor_ConnectionsHidden', async () => {
     applyRemoteAccess('read');
     const { api, calls } = fakeApi({
