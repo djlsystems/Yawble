@@ -548,10 +548,18 @@ describe('the phone shell around the view', () => {
     expect(w.get('[data-test=composer-attach]').classes()).toEqual(expect.arrayContaining(['pick', 'attach']));
   });
 
-  it('the Visitor chip\'s 150 px room is kept in the top bar only, never in the Composer\'s bar', async () => {
+  it('the Visitor chip\'s strip above the buttons is kept in the top bar only, never in the Composer\'s bar', async () => {
     const css = readFileSync(resolve(__dirname, '../../src/renderer/src/styles.css'), 'utf8');
-    const rule = /(:root\[data-remote-access="read"\][^{]*)\{ padding-right: calc\(150px/.exec(css);
+    const at = css.indexOf('@media (max-width: 759.98px) {');
+    const rule = /(:root\[data-remote-access="read"\][^{]*header\.bar[^{]*)\{ padding-top: calc\((\d+)px/.exec(css);
     expect(rule).not.toBeNull();
+    expect(rule!.index).toBeGreaterThan(at); // inside the phone block only
+    // The chip is 24 px tall, 4 px from the top: the strip clears it with 4 px to spare.
+    const chip = /\.remote-access-chip \{ left: auto;[^}]*top: calc\((\d+)px[^}]*height: (\d+)px/.exec(css.slice(at));
+    expect(chip).not.toBeNull();
+    expect(Number(rule![2])).toBeGreaterThanOrEqual(Number(chip![1]) + Number(chip![2]) + 4);
+    // No right-end room any more: the buttons keep the whole width.
+    expect(css).not.toMatch(/header\.bar \{ padding-right: calc\(150px/);
     const selector = rule![1].trim();
     setWidth(390);
     const { w } = await mountApp({ remote: true });
