@@ -12,7 +12,7 @@ is no endpoint and key of your own, and no separate sign-in: no code to approve,
 
 The site then gives this computer its yawble-agent access on the link, renews it by itself, and bills every model call
 to the computer's organization and workgroup, attributed to the person who connected the computer (the person who
-attached it, or who later confirmed it on Yawble Cloud).
+attached it, whose request an Org Admin approved).
 
 The access is kept in the app's memory only, never on disk, in a run's files, logs or prompts. A run's model calls go to
 the app's gateway, which adds the access to each request to the proxy; the agent never sees it.
@@ -38,12 +38,13 @@ The site ends the access, and tells this computer on its link, when:
 - the computer is detached (by itself, or on Yawble Cloud by an Org Admin, a Workgroup Owner or a Workgroup Member);
 - the computer moves to another organization (the new organization's access follows);
 - the organization is suspended or deleted;
-- the person who attached the computer leaves the organization;
+- the person who attached the computer leaves the organization ("The person who attached this computer is no longer in
+  the organization, so yawble-agent is not available. Detach it and attach it again to use yawble-agent.");
 - an Org Admin turns yawble-agent off for the organization. The item in Settings → Cloud Link is then greyed, with
   "Turned off by your organization", until an Org Admin turns it back on; the access then comes back by itself.
 
 The person who connected the computer signing out of Yawble Cloud, or changing their password, does not end it: the
-access is the computer's. Workgroup Visitors cannot attach or confirm a computer.
+access is the computer's. Workgroup Visitors cannot attach a computer.
 
 While there is no access, Yawble Agent cannot be hired and cannot run; the refusal says why in one sentence.
 
