@@ -563,11 +563,13 @@ describe('the phone shell around the view', () => {
     expect(bar.matches(selector)).toBe(false);
   });
 
-  it('a sheet\'s header keeps the Visitor chip\'s 150 px room too; no bar in its body, nothing on the desktop', async () => {
+  it('a sheet\'s header keeps the whole Visitor chip\'s room (196 px); no bar in its body, nothing on the desktop', async () => {
     const css = readFileSync(resolve(__dirname, '../../src/renderer/src/styles.css'), 'utf8');
     const at = css.indexOf('@media (max-width: 759.98px) {');
-    const m = /(:root\[data-remote-access="read"\][^{]*\.modal\.sheet[^{]*)\{ padding-right: calc\(150px/.exec(css);
+    const m = /(:root\[data-remote-access="read"\][^{]*\.modal\.sheet[^{]*)\{ padding-right: calc\((\d+)px/.exec(css);
     expect(m).not.toBeNull();
+    // The chip "Read-only (Workgroup Visitor)" is about 183 px wide, 8 px from the edge: 150 px left Close half under it.
+    expect(Number(m![2])).toBeGreaterThanOrEqual(191);
     expect(m!.index).toBeGreaterThan(at); // inside the phone block only
     const selector = m![1].trim();
     const host = defineComponent({ setup: () => () => h(Modal, { title: 'Logs', full: true }, () => h('header', { class: 'row bar' }, 'inner')) });

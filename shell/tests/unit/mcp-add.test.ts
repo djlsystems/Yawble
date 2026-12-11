@@ -260,6 +260,26 @@ describe('McpServersPanel remote cards', () => {
     expect(calls.find((c) => c.method === 'integrations.mcpRemove')!.params).toEqual({ name: 'linear', removeConnection: true });
   });
 
+  it('readOnlyViewRemoveAsksOnlyTheRemoveConfirmAndKeepsTheConnection', async () => {
+    applyRemoteAccess('read');
+    const ask = stubConfirm(() => true);
+    const { api, calls } = fakeApi({
+      'integrations.mcpList': () => [remoteServer()],
+      'integrations.connections': () => [{ id: 5, name: 'linear sign-in', kind: 'oauth', fields: [], status: 'works', statusReason: null, testedAt: null, usedBy: ['MCP: linear'] }],
+      'integrations.mcpRemove': () => ({ ok: true }),
+    }, true);
+    const w = mount(McpServersPanel, { props: { api, teams: [] } });
+    await flushPromises();
+    await w.find('[data-test=mcp-remove-linear]').trigger('click');
+    await flushPromises();
+    expect(ask.mock.calls.map((c) => c[0])).toEqual(['Remove linear? Agents can no longer use it.']);
+    expect(ask).not.toHaveBeenCalledWith("Also delete the connection 'linear sign-in'?");
+    expect(calls.some((c) => c.method === 'integrations.connections')).toBe(false);
+    const sent = calls.find((c) => c.method === 'integrations.mcpRemove')!.params;
+    expect(sent).toEqual({ name: 'linear' });
+    expect('removeConnection' in sent).toBe(false);
+  });
+
   it('removeSendsNoRemoveConnectionKeyUnlessTrueAndNeverRemotely', async () => {
     stubConfirm((m: string) => m.startsWith('Remove '));
     const mk = (remote: boolean) => fakeApi({
