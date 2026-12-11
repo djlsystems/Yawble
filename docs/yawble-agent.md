@@ -38,9 +38,7 @@ The site ends the access, and tells this computer on its link, when:
 - the computer is detached (by itself, or on Yawble Cloud by an Org Admin, a Workgroup Owner or a Workgroup Member);
 - the computer moves to another organization (the new organization's access follows);
 - the organization is suspended or deleted;
-- the person who connected the computer leaves the organization: an Org Admin, or a Workgroup Owner or Workgroup Member
-  of its workgroup, can confirm the computer again on Yawble Cloud;
-- nobody has confirmed a computer attached before this change yet (the same people can confirm it);
+- the person who attached the computer leaves the organization;
 - an Org Admin turns yawble-agent off for the organization. The item in Settings → Cloud Link is then greyed, with
   "Turned off by your organization", until an Org Admin turns it back on; the access then comes back by itself.
 
@@ -110,7 +108,7 @@ The screen reads it once when Yawble Agent's card is shown, and again every few 
 `waiting` (and the window is visible).
 
 `link.status` → `allows.yawbleAgent` (boolean, on by default) is the yawble-agent item; `link.setAllows { yawbleAgent }`
-turns it on or off. It is not a cloud viewers' group: **Allow everything** leaves it as it is.
+turns it on or off, from the window only. It is the one allowance `link.status` still carries.
 
 The own key's fields (`configured`, `endpointHost`, `key`) and the device-code sign-in's fields (`userCode`,
 `verificationUrl`) are gone, and so are `credentials.startYawbleCloudSignIn` and `credentials.cancelYawbleCloudSignIn`.
