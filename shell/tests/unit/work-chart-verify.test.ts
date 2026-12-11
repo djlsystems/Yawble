@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
-// Verify of the work chart in the shell: the Work statistics switch's bypass inputs (WorkStats, 'true', 1, a missing key,
-// no cloudAllows at all, odd shapes) all mean off in a remote view, for a full viewer and a Visitor, on a desktop width
-// and on a phone: the Deliverables page shows the "Turn on 'Work statistics'" line and asks no stats.workSeries; only
-// exactly workStats: true asks it. The chart's accessibility (lines told apart by dash and marker as well as colour,
+// Verify of the work chart in the shell: a remote view reads it, a full viewer and a Visitor alike, on a desktop width
+// and on a phone, as the desktop window does. The chart's accessibility (lines told apart by dash and marker as well as colour,
 // legend toggles with aria-pressed, the table with a row per period, the keyboard), its phone width, and the custom
 // element's bucket-change detail ([bucket], once on mount, no loop) that the cloud's pages rely on. Fakes only.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
@@ -14,7 +12,6 @@ import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import WorkChart from '../../src/renderer/src/charts/WorkChart.vue';
 import { rememberBucket } from '../../src/renderer/src/charts/workChart';
-import { applyCloudAllows, cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 const NOW = Date.parse('2026-11-19T10:00:00Z');
@@ -63,87 +60,34 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); cloudAllows.value = null; applyRemoteAccess('full'); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); applyRemoteAccess('full'); });
 
-const BYPASS: [string, unknown][] = [
-  ['WorkStats: true', { cloudAllows: { WorkStats: true } }],
-  ['workstats: true', { cloudAllows: { workstats: true } }],
-  ["workStats: 'true'", { cloudAllows: { workStats: 'true' } }],
-  ['workStats: 1', { cloudAllows: { workStats: 1 } }],
-  ['workStats: [true]', { cloudAllows: { workStats: [true] } }],
-  ['workStats: {}', { cloudAllows: { workStats: {} } }],
-  ['workStats: null', { cloudAllows: { workStats: null } }],
-  ['the key missing', { cloudAllows: { hostPrograms: true, logs: true } }],
-  ['cloudAllows: {}', { cloudAllows: {} }],
-  ['no cloudAllows', {}],
-  ["cloudAllows: 'workStats'", { cloudAllows: 'workStats' }],
-  ["cloudAllows: ['workStats']", { cloudAllows: ['workStats'] }],
-  ['cloudAllows: true', { cloudAllows: true }],
-  ['no overview', null],
-];
 const VIEWS = [['a full viewer', 'full'], ['a Visitor', 'read']] as const;
 const WIDTHS = [['desktop', false], ['phone', true]] as const;
 
-describe('a bypass input leaves Work statistics off', () => {
+describe('every view reads the work chart', () => {
   for (const [who, access] of VIEWS) {
     for (const [width, phone] of WIDTHS) {
-      it.each(BYPASS)(`${who} on a ${width}: %s -> the line, no stats.workSeries`, async (_name, overview) => {
+      it(`${who} on a ${width}: stats.workSeries is asked once and the chart drawn`, async () => {
         phoneWidth(phone);
         applyRemoteAccess(access);
-        applyCloudAllows(overview);
         const f = fake(true);
         const w = await page(f);
-        expect(asked(f)).toBe(0);
-        expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
-        const line = w.get('[data-test=only-on-computer][data-group=workStats]');
-        expect(line.text()).toBe(onlyOnComputerText('workStats'));
-        expect(line.text()).toContain("Turn on 'Work statistics'");
+        expect(asked(f)).toBe(1);
+        expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
+        expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
         expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
         if (phone) expect(w.get('[data-test=deliverables-view]').classes()).toContain('phone');
       });
     }
   }
 
-  it.each(BYPASS)('turned on, then a bypass input in the next overview: off again, nothing more asked (%s)', async (_name, overview) => {
+  it('the desktop window draws it on a phone width', async () => {
     phoneWidth(true);
-    applyRemoteAccess('read');
-    applyCloudAllows({ cloudAllows: { workStats: true } });
-    const f = fake(true);
-    const w = await page(f);
-    expect(asked(f)).toBe(1);
-    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
-    applyCloudAllows(overview);
-    await flushPromises();
-    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
-    expect(w.find('[data-test=only-on-computer][data-group=workStats]').exists()).toBe(true);
-    // The poll asks the list again, never the chart while it is off.
-    await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
-    vi.setSystemTime(NOW + 120_000);
-    await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
-    await flushPromises();
-    expect(asked(f)).toBe(1);
-  });
-
-  for (const [who, access] of VIEWS) {
-    it(`only exactly workStats: true asks it, for ${who} on a phone`, async () => {
-      phoneWidth(true);
-      applyRemoteAccess(access);
-      applyCloudAllows({ cloudAllows: { workStats: true } });
-      const f = fake(true);
-      const w = await page(f);
-      expect(asked(f)).toBe(1);
-      expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
-      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
-    });
-  }
-
-  it('the desktop window draws it on a phone width whatever the overview said', async () => {
-    phoneWidth(true);
-    applyCloudAllows({ cloudAllows: { WorkStats: true } });
     const f = fake(false);
     const w = await page(f);
     expect(asked(f)).toBe(1);
-    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
   });
 });
 

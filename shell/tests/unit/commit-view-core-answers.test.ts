@@ -3,7 +3,7 @@
 // core writes from a fixture repository (core/tests/Yawble.Core.Tests/Teams/CommitViewTests.cs with
 // COMMIT_VIEW_FIXTURE_OUT set), so these check the shell against the core's contract, not a hand-made fake:
 // not found is only {found, goneReason, sha}; merge.intoBranch/fromBranch null; made missing; where.branches with the
-// team branch first and never main; codeShown false; a diff refused with remote_refused; a merge made on main reads
+// team branch first and never main; a diff refused with remote_refused; a merge made on main reads
 // "into main"; a commit only on feature/x reads "On feature/x (not a team or member branch)", from where.otherBranches.
 import { flushPromises, mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
@@ -153,20 +153,19 @@ describe('the Commit view on the real core\'s answers', () => {
   });
 });
 
-describe('the Commit view over the Cloud Link with members\' code hidden', () => {
-  it('codeShown false (as the core shapes it): files listed, nothing opens, no commitDiff call', async () => {
-    const answer = { ...(real('team-branch-only') as CommitFound), codeShown: false };
-    const { w, calls } = await view(answer, () => { throw new Error('must not be called'); });
-    expect(w.find('[data-test=commit-code-hidden]').exists()).toBe(true);
-    expect(w.findAll('[data-test=commit-file]').map((f) => f.attributes('data-path'))).toEqual(['team.txt']);
-    expect(w.find('button.file').exists()).toBe(false);
+describe('the Commit view over the Cloud Link', () => {
+  it('a core answer that still carries codeShown false: the files open as any other (no hidden-code note)', async () => {
+    const answer = { ...(real('team-branch-only') as CommitFound), codeShown: false } as CommitFound;
+    const { w, calls } = await view(answer);
+    expect(w.find('[data-test=commit-code-hidden]').exists()).toBe(false);
+    expect(w.find('button.file').exists()).toBe(true);
     await w.find('[data-test=commit-file-open]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'git.commitDiff')).toEqual([]);
+    expect(calls.filter((c) => c.method === 'git.commitDiff')).toHaveLength(1);
   });
 
   it('a diff the core refuses with remote_refused shows the core\'s reason', async () => {
-    const reason = "members' code is not shown to cloud viewers; the person can turn it on in the app on the computer (Settings > Cloud Link)";
+    const reason = 'You have read-only access to this computer.';
     const { w } = await view(real('team-branch-only'), () => { throw Object.assign(new Error(reason), { code: 'remote_refused' }); });
     await w.find('[data-test=commit-file-open]').trigger('click');
     await flushPromises();
