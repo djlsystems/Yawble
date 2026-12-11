@@ -151,8 +151,10 @@ function drop(target: BacklogItem) {
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
 .menu button { text-align: left; border: 0; background: transparent; padding: 0 10px; min-height: 44px; font-size: 13px; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
-/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the team and when);
-   the list grows with its rows (the page scrolls); tap targets 44 px. */
+/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the type, the team
+   and when); the list grows with its rows (the page scrolls); tap targets 44 px. The type's select is on the last line:
+   on the top line its 16 px select pushed the ⋯ to a line of its own at the left, and its right-anchored menu opened
+   off the screen's left edge. */
 @media (max-width: 759.98px) {
   .listwrap { overflow: visible; }
   .list thead { display: none; }
@@ -163,7 +165,7 @@ function drop(target: BacklogItem) {
   .list tr.sel { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
   .list td.st { flex: 1; }
   .list td.ttl { order: 5; flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
-  .list td.tm, .list td.when { order: 6; }
+  .list td.ty, .list td.tm, .list td.when { order: 6; }
   .list td.acts { order: 4; }
   .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
   .list td.pk input { width: 20px; height: 20px; }

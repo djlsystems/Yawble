@@ -3,6 +3,8 @@
 // and sorts; its cell is a select that saves the pick with backlog.edit at once; a refusal shows in the page's error
 // line and the select goes back to the saved type; an archived item's or a Visitor's select is disabled; the opened
 // item's pane has the same select. Fakes only.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
@@ -152,5 +154,27 @@ describe('the opened item: its type', () => {
     await flushPromises();
     expect(w.get('[data-test=backlog-error]').text()).toBe('No such item.');
     expect(select.value).toBe('Fix');
+  });
+});
+
+describe('the Type cell on a phone', () => {
+  // happy-dom does no layout: the phone rules are read from the component's own styles.
+  const css = readFileSync(resolve(__dirname, '../../src/renderer/src/board/BacklogList.vue'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 759.98px) {'));
+  const orderOf = (cell: string) => {
+    const rule = [...phone.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((r) => r[1].split(',').some((s) => s.trim() === `.list td.${cell}`));
+    return rule ? Number(/order:\s*(\d+)/.exec(rule[2])?.[1] ?? 0) : 0;
+  };
+
+  it('sits on the last line with the team and when, after the ⋯ cell, so the top line keeps the ⋯ at its right end', () => {
+    expect(phone.length).toBeLessThan(css.length);
+    expect(orderOf('ty')).toBe(orderOf('tm'));
+    expect(orderOf('ty')).toBeGreaterThan(orderOf('acts'));
+    expect(orderOf('ty')).toBeGreaterThan(orderOf('ttl'));
+  });
+
+  it('keeps its place before Status on the desktop (no order outside the phone block)', () => {
+    const desktop = css.slice(0, css.indexOf('@media (max-width: 759.98px) {'));
+    expect(desktop).not.toMatch(/td\.ty[^{]*\{[^}]*order/);
   });
 });
