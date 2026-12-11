@@ -30,7 +30,7 @@ organization's rules, and one Org Admin of that organization approves it.
    the plan's computer limit, your role, the code is unused and current, this computer is not already attached or
    waiting anywhere, and this version of Yawble is one the site still supports).
 6. The request waits for an Org Admin. The Cloud Link icon in the title bar turns **orange**, and the dialog reads
-   "Waiting for an Org Admin of *organization* to approve (requested by *person*, *time*; expires *time*)" with
+   "Waiting for an Org Admin of *organization* to approve (requested by *person*; expires *time*)" with
    **Cancel request**. Every Org Admin of the organization sees the request on the site. When you are an Org Admin
    yourself, your request is approved at once.
 7. When one Org Admin approves, the app connects by itself: there is nothing more to answer on the computer. The icon
@@ -52,6 +52,7 @@ message:
 |---|---|
 | Denied | An Org Admin denied the request (the site names who). |
 | Expired | No Org Admin answered in time (the organization's approval expiry), or the code was not used in time. |
+| Expired (unknown request) | The site answered the app's poll with 404: it no longer knows the request. The app says "The cloud site no longer knows this attach request." |
 | Cancelled | You cancelled the request. |
 | Refused | The site's check refused it, and the app names the rule that failed (the plan's computer limit, for example). An app too old for the site is refused with "Update Yawble to attach". |
 
@@ -83,8 +84,13 @@ The window reads the link with `link.status`; the same answer is pushed as `link
 | `error` | The last error, or `null`. |
 
 The calls: `link.pair` starts a request (step 4), `link.cancel` cancels one that is `starting` or `awaiting`,
-`link.dismissEnded` closes the ended message, `link.forget` detaches, and `link.setAllows { yawbleAgent }` sets the
-yawble-agent item. They are the window's alone: refused from the site, the Concierge, a paired program and an agent.
+`link.dismissEnded` closes the ended message, `link.forget` detaches (or, while a request is `starting` or
+`awaiting`, cancels it on the site, best effort, and forgets it, with no ended message), and
+`link.setAllows { yawbleAgent }` sets the yawble-agent item. They are the window's alone: refused from the site, the
+Concierge, a paired program and an agent.
+
+When a request ends without attaching, the app pushes `link.state` (now `off`, with `ended` set) and then `link.ended`
+once, carrying the same `{outcome, reason, rule, at}`; the window shows it as the notice.
 
 ## How it connects
 
