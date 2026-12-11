@@ -119,7 +119,7 @@ public class CloudLinkTests
         var cloud = new FakeCloud { Poll = Awaiting() };
         var events = new AppEvents();
         var notices = new List<JsonObject>();
-        using var _ = events.Subscribe(m =>
+        using var subscription = events.Subscribe(m =>
         {
             if (m["event"]?.GetValue<string>() == CloudLink.EndedEvent) lock (notices) notices.Add(m["data"]!.AsObject());
             return Task.CompletedTask;
