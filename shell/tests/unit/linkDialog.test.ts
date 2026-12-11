@@ -95,7 +95,7 @@ describe('the Cloud Link dialog: attach with the hand-over statement', () => {
     expect(f.methods()).toEqual(['link.status']);
     expect(open).not.toHaveBeenCalled();
     expect(w.find('[data-test=link-hand-over]').exists()).toBe(false);
-    expect(w.get('[data-test=link-attach]').exists()).toBe(true);
+    expect(w.find('[data-test=link-attach]').exists()).toBe(true);
     open.mockRestore();
   });
 
