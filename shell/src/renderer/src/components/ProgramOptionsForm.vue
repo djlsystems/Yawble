@@ -6,9 +6,7 @@ import { errorText } from '../api';
 import { programNameFor } from '../programAsks';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { cloudAllowed } from '../cloudAllows';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 
 /**
  * The options of one program agents may run (an entry's "Advanced"), and the same form empty for "Add a program
@@ -166,12 +164,9 @@ async function browseFolder() {
   finally { picking.value = false; }
 }
 
-/**
- * Over the Cloud Link an entry's secrets are shown (names only) and changed only under "Credentials, connections and
- * sign-ins"; saving an entry at all needs "Host terminals and programs" (Settings › Cloud Link).
- */
-const remote = computed(() => !cloudAllowed(props.api, 'credentials'));
-const maySave = computed(() => cloudAllowed(props.api, 'hostPrograms'));
+/** A read-only view (a Visitor) sees an entry's secrets by name only and cannot save it. */
+const remote = computed(() => readOnly.value);
+const maySave = computed(() => !readOnly.value);
 /** The Connections the pickers offer (on the computer only); their secret fields are the field choices. */
 const connections = ref<Connection[]>([]);
 const connectionsError = ref<string | null>(null);
@@ -269,7 +264,6 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
       <p class="muted small">The program gets it in a variable when it starts. The value is never shown, is hidden in the log, and never reaches an agent.</p>
       <template v-if="remote">
         <p v-for="b in form.bindings" :key="b.name" class="mono small" data-test="task-binding-text">{{ bindingText(b) }}</p>
-        <OnlyOnComputer :api="api" group="credentials" />
       </template>
       <template v-else>
         <p v-if="connectionsError" class="error small" data-test="task-bindings-error">{{ connectionsError }}</p>
@@ -317,7 +311,6 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
     <div class="row foot">
-      <OnlyOnComputer :api="api" group="hostPrograms" />
       <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem || !!runsAtOnceProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>

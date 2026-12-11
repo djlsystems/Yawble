@@ -16,7 +16,6 @@ test.setTimeout(90_000);
 const ADA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345';
 
 test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
-test.afterEach(() => { fakeRemote(builtDir).core.setCodeShown(true); });
 
 async function open(browser: Browser, w: number, h: number, hash = '#team=1') {
   const s = fakeRemote(builtDir);
@@ -113,8 +112,8 @@ test('1280 x 800: a confirmed commit ID in a card\'s trail opens the view; a gon
   await ctx.close();
 });
 
-test('390 x 844: the view as a sheet, no sideways scroll; code hidden lists files and opens no diff', async ({ browser }) => {
-  const { s, page, ctx, errors } = await open(browser, 390, 844);
+test('390 x 844: the view as a sheet, no sideways scroll', async ({ browser }) => {
+  const { page, ctx, errors } = await open(browser, 390, 844);
   await gitDialog(page);
   await page.locator('[data-test=git-members] [data-test=commit-link]').first().click();
   const view = page.locator('[data-test=commit-view]');
@@ -127,16 +126,6 @@ test('390 x 844: the view as a sheet, no sideways scroll; code hidden lists file
   expect(m.past, 'elements past the right edge').toEqual([]);
   await page.locator('[data-test=modal-close]').last().click();
   await expect(page.locator('[data-test=commit-dialog]')).toHaveCount(0);
-
-  s.core.setCodeShown(false);
-  const before = s.core.calls.filter((c) => c === 'git.commitDiff').length;
-  await page.locator('[data-test=git-members] [data-test=commit-link]').first().click();
-  await expect(view.locator('[data-test=commit-code-hidden]')).toBeVisible();
-  await expect(view.locator('[data-test=commit-file]')).toHaveCount(3);
-  await expect(view.locator('button[data-test=commit-file-open]')).toHaveCount(0);
-  await view.locator('[data-test=commit-file-open]').first().click();
-  await expect(view.locator('[data-test=diff-view]')).toHaveCount(0);
-  expect(s.core.calls.filter((c) => c === 'git.commitDiff').length).toBe(before);
   expect(errors).toEqual([]);
   await ctx.close();
 });
