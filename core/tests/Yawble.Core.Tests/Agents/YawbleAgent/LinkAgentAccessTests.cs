@@ -184,7 +184,7 @@ public sealed class LinkAgentAccessTests : IDisposable
     [InlineData("moved_org", "This computer moved to another organization. Its yawble-agent access from the old organization has ended.")]
     [InlineData("org_suspended", "This computer's organization is suspended on Yawble Cloud, so yawble-agent is not available.")]
     [InlineData("org_deleted", "This computer's organization was deleted, so yawble-agent is not available.")]
-    [InlineData("person_left", "The person who connected this computer is no longer in the organization. An Org Admin, or a Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud.")]
+    [InlineData("person_left", "The person who attached this computer is no longer in the organization, so yawble-agent is not available. Detach it and attach it again to use yawble-agent.")]
     [InlineData("something_new", "Yawble Cloud ended this computer's yawble-agent access.")]
     public void EveryCloudEnd_DropsTheToken_AndARunIsRefusedWithItsSentence(string reason, string sentence)
     {

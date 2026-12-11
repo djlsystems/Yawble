@@ -43,7 +43,7 @@ public sealed class LinkAgentAccess : IDisposable
         ["moved_org"] = "This computer moved to another organization. Its yawble-agent access from the old organization has ended.",
         ["org_suspended"] = "This computer's organization is suspended on Yawble Cloud, so yawble-agent is not available.",
         ["org_deleted"] = "This computer's organization was deleted, so yawble-agent is not available.",
-        ["person_left"] = "The person who connected this computer is no longer in the organization. An Org Admin, or a Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud.",
+        ["person_left"] = "The person who attached this computer is no longer in the organization, so yawble-agent is not available. Detach it and attach it again to use yawble-agent.",
         [AgentOff] = YawbleAgentModel.OrgOff,
     };
 
