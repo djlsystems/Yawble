@@ -118,8 +118,8 @@ public sealed class AgentInfoRpc(
             }
             case "agents.setDefaultModel":
             {
-                if (Actor.Current is not { Via: Actor.Concierge } && !Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.HostPrograms))
-                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms)
+                if (Actor.Current is not { Via: Actor.Concierge } && !Link.RemoteAccess.Permits(Actor.Current))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
                         : "an agent's default model is changed by the person (the app's window) or the Concierge");
                 var cli = BuiltInCli(p);
                 var model = OptModel(p) ?? "";
@@ -159,8 +159,8 @@ public sealed class AgentInfoRpc(
             }
             case "agents.checkForUpdates":
             {
-                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
-                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                if (!Link.RemoteAccess.Permits(Actor.Current))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
                         : "an update is started by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
@@ -191,8 +191,8 @@ public sealed class AgentInfoRpc(
             }
             case "agents.install":
             {
-                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
-                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                if (!Link.RemoteAccess.Permits(Actor.Current))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
                         : "an agent CLI is installed by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
@@ -220,8 +220,8 @@ public sealed class AgentInfoRpc(
             }
             case "agents.update":
             {
-                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
-                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs)
+                if (!Link.RemoteAccess.Permits(Actor.Current))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
                         : "an update is started by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 if (cli != AgentCli.YawbleAgent)

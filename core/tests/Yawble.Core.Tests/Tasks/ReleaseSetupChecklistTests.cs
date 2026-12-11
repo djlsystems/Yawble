@@ -413,12 +413,12 @@ public class ReleaseSetupChecklistTests
         Assert.False(AuditLog.IsReadOnly("teams.releaseCheckAgain"));
         Assert.False(AuditLog.IsReadOnly("teams.releaseUpdateCheckout"));
         Assert.True(RemoteAccess.Reads("teams.releaseChecklists", null));
-        Assert.Null(RemoteAccess.Refusal("teams.releaseChecklists", null, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.releaseCheckAgain", new JsonObject { ["teamId"] = 1, ["platform"] = "mac" }, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.releaseUpdateCheckout", null, CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.releaseChecklists", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.releaseCheckAgain", new JsonObject { ["teamId"] = 1, ["platform"] = "mac" }, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.releaseUpdateCheckout", null, RemoteAccess.Read));
         // A full viewer may call them (the check is asked for as any program is; the update is a fast-forward).
-        Assert.Null(RemoteAccess.Refusal("teams.releaseCheckAgain", new JsonObject { ["teamId"] = 1, ["platform"] = "mac" }, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("teams.releaseUpdateCheckout", null, CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("teams.releaseCheckAgain", new JsonObject { ["teamId"] = 1, ["platform"] = "mac" }, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("teams.releaseUpdateCheckout", null, RemoteAccess.Full));
     }
 
     // ------------------------------------------------------------------ helpers

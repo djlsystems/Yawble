@@ -49,7 +49,7 @@ import { parseRemoteHash } from './remoteHash';
 import { loadConciergeDefault, newChatAgent, savedConciergeAgent } from './conciergeDefault';
 import { isEmbed, startEmbedBridge, type EmbedNavState } from './embed';
 import { readOnly } from './remoteAccess';
-import { applyCloudAllows } from './cloudAllows';
+import { awaitingText, endedText } from './linkEnded';
 import EmbedRenameDialog from './components/EmbedRenameDialog.vue';
 import { useNavigation } from './useNavigation';
 import { useShortcuts } from './useShortcuts';
@@ -112,11 +112,16 @@ const linkTitle = computed(() => {
     case 'connected': return `Cloud Link: connected to ${l.url}${l.viewers.length ? ` · viewing now: ${l.viewers.join(', ')}` : ''}`;
     case 'connecting': return 'Cloud Link: connecting…';
     case 'offline': return `Cloud Link: not connected, retrying${l.error ? ` (${l.error})` : ''}`;
-    case 'pairing': return 'Cloud Link: waiting for the pairing code to be entered on the site';
-    case 'confirm': return 'Cloud Link: a cloud site attached this computer and waits for your answer here';
-    default: return 'Cloud Link: off. Attach this computer to a cloud site to see and drive it from a browser.';
+    case 'starting': return 'Cloud Link: waiting for the attach request on the site';
+    case 'awaiting': return `Cloud Link: ${awaitingText(l.awaiting)}. Click to cancel the request.`;
+    default: return 'Cloud Link: off. Attach this computer to an organization to see and drive it from a browser.';
   }
 });
+/** How the last attach request ended (denied, expired, cancelled, refused), until the person dismisses it. */
+const linkEnded = computed(() => (link.value?.state === 'off' && link.value.ended ? link.value.ended : null));
+async function dismissLinkEnded() {
+  try { link.value = await api.call('link.dismissEnded'); } catch { /* the notice stays; the dialog offers it again */ }
+}
 
 const allTeams = computed(() => overview.value?.teams ?? []);
 /** Archived teams are put away: not in the sidebar or the grid, only under "Show archived". */
@@ -162,8 +167,6 @@ async function refresh() {
   try {
     const next = await api.call('app.overview');
     noteChangeEvents(api, next);
-    // A cloud viewer's overview says which Cloud Link groups the person at the computer allows (cloudAllows.ts).
-    if (api.remote) applyCloudAllows(next);
     setIfChanged(overview, next); // the same answer again draws nothing
     setHostRuns(hostTasksOf(next)); // the host runs every page shows; null (unread) keeps what shows
     error.value = null;
@@ -326,10 +329,7 @@ onMounted(() => {
   if (!api.remote) {
     offs.push(api.onEvent((e) => {
       if (e.event !== 'link.state') return;
-      const before = link.value?.state;
       link.value = e.data as LinkStatus;
-      // An attachment that waits for the person's answer brings the Cloud Link dialog up, wherever they are in the app.
-      if (link.value.state === 'confirm' && before !== 'confirm' && dialog.value === null) dialog.value = 'link';
     }));
     api.call('link.status').then((s) => { link.value = s; }).catch(() => {});
   }
@@ -457,6 +457,12 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
            below keeps its share and the Concierge's composer stays on screen however many banners there are. -->
       <div class="banners" data-test="banners">
       <p v-if="error" class="error banner" data-test="error">Core unavailable: {{ error }}</p>
+      <!-- The attach request ended without attaching: why, once, until dismissed (here or in the Cloud Link dialog). -->
+      <p v-if="!api.remote && linkEnded" class="banner link-ended" data-test="link-ended-notice" role="status">
+        <span>Cloud Link: {{ endedText(linkEnded) }}</span>
+        <button type="button" data-test="link-ended-open" @click="dialog = 'link'">Open Cloud Link</button>
+        <button type="button" data-test="link-ended-dismiss" @click="dismissLinkEnded">Dismiss</button>
+      </p>
       <HostChecksBanner :api="api" />
       <GitBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
@@ -543,7 +549,12 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .cloud-ind.off { opacity: .7; }
 .cloud-ind.connected { color: var(--dot-ok); } /* connected: the cloud itself is filled green, no dot */
 .cdot { position: absolute; left: 21px; top: 17px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--surface); display: none; }
-.cloud-ind.connecting .cdot, .cloud-ind.pairing .cdot { display: block; background: var(--dot-wait); }
+.cloud-ind.connecting .cdot, .cloud-ind.starting .cdot { display: block; background: var(--dot-wait); }
+/* awaiting an Org Admin's approval: the cloud itself is orange (the theme's warn colour, light and dark) */
+.cloud-ind.awaiting { color: var(--warn); }
+.cloud-ind.awaiting .cdot { display: block; background: var(--warn); }
+.link-ended { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-left: 3px solid var(--warn); background: var(--warn-bg); }
+.link-ended span { flex: 1 1 auto; min-width: 0; }
 .cloud-ind.offline .cdot { display: block; background: var(--dot-bad); }
 .cnum { font-size: 12px; font-weight: 600; }
 /* The Settings gear: as the theme switch beside it (ThemeToggle.vue). */

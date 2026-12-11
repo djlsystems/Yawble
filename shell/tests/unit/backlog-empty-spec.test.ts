@@ -7,7 +7,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 const item = {
   id: 1, label: 'B001', team: null, title: 'Item 1', body: 'The old spec.', state: 'pending', position: 1, createdAt: '', updatedAt: '',
-  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0,
+  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature',
 };
 type Call = { method: string; params: Record<string, unknown> };
 

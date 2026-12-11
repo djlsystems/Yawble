@@ -293,7 +293,7 @@ public class HostTaskEnvBindingTests
     // ------------------------------------------------------------------ 6. Cloud Link
 
     [Fact]
-    public async Task ACloudLinkViewerCannotDefineOrChangeBindings()
+    public async Task AFullCloudViewerDefinesAndChangesBindings_AReadOnlyOneCannot()
     {
         using var f = new TaskFixture(withConnections: true);
         var id = AddConnection(f);
@@ -310,41 +310,51 @@ public class HostTaskEnvBindingTests
         }
         JsonArray Binding(long cid) => [new JsonObject { ["name"] = "GH_TOKEN", ["connectionId"] = cid, ["field"] = "token" }];
 
-        // With host terminals off, the Cloud Link refuses tasks.save before it reaches the core, bindings or not.
-        Assert.NotNull(RemoteAccess.Refusal("tasks.save", Save(Binding(id)), Yawble.Core.Link.CloudAllows.None));
+        // The Cloud Link lets a full viewer's tasks.save through and refuses a Visitor's before it reaches the core.
+        Assert.Null(RemoteAccess.Refusal("tasks.save", Save(Binding(id))));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("tasks.save", Save(Binding(id)), RemoteAccess.Read));
 
-        using (Actor.Use(Actor.CloudViewer("remote")))
+        var visitor = Actor.CloudViewer("visitor", "read");
+        using (Actor.Use(visitor))
         {
-            var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(id)), Ct));
+            var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(id)), Ct)); // adding
             Assert.Equal("forbidden", e.Code);
-            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), e.Message);
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, e.Message);
             Assert.Empty(f.Svc.Store.Tasks(f.TeamId));
-            await rpc.DispatchAsync("tasks.save", Save(null), Ct); // a task without bindings is theirs to save
         }
 
-        using (Actor.Use(Actor.Window)) await rpc.DispatchAsync("tasks.save", Save(Binding(id)), Ct); // at the computer: allowed
-        Assert.Single(f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections);
-
-        using (Actor.Use(Actor.CloudViewer("remote")))
+        // A full viewer adds a binding, and makes another edit that keeps it.
+        var remote = Actor.CloudViewer("remote");
+        using (Actor.Use(remote))
         {
-            await rpc.DispatchAsync("tasks.save", Save(Binding(id), timeout: 90), Ct); // bindings unchanged: another edit is allowed
+            await rpc.DispatchAsync("tasks.save", Save(Binding(id)), Ct);
+            Assert.Single(f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections);
+            await rpc.DispatchAsync("tasks.save", Save(Binding(id), timeout: 90), Ct);
             Assert.Equal(90, f.Svc.Store.Task(f.TeamId, "release")!.Def.TimeoutSeconds);
-            await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(null), Ct)); // removing
-            var other = AddConnection(f, "Other", "other-token-value-1111111111");
-            await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(other)), Ct)); // re-pointing
+        }
+
+        // A read-only viewer neither removes nor re-points it; it is shown the names only.
+        var other = AddConnection(f, "Other", "other-token-value-1111111111");
+        using (Actor.Use(visitor))
+        {
+            var removing = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(null), Ct));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, removing.Message);
+            var repointing = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(other)), Ct));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, repointing.Message);
             Assert.Equal(id.ToString(), f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections[0].ConnectionId);
             var listed = await rpc.DispatchAsync("tasks.list", new JsonObject { ["teamId"] = f.TeamId }, Ct); // shown remotely: names only
             Assert.Contains("GH_TOKEN", listed!.ToJsonString());
             Assert.DoesNotContain(Token, listed.ToJsonString());
         }
 
-        // "Credentials, connections and sign-ins" allowed for the Cloud Link: a full viewer re-points the binding; a Visitor never.
-        var other2 = AddConnection(f, "Other two", "other-token-value-2222222222");
-        using (Actor.Use(Actor.CloudViewer("visitor", "read", allows: Yawble.Core.Link.CloudAllows.All)))
-            await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.save", Save(Binding(other2)), Ct));
-        using (Actor.Use(Actor.CloudViewer("remote", allows: new Yawble.Core.Link.CloudAllows(Credentials: true))))
-            await rpc.DispatchAsync("tasks.save", Save(Binding(other2)), Ct);
-        Assert.Equal(other2.ToString(), f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections[0].ConnectionId);
+        // A full viewer re-points the binding, then removes it.
+        using (Actor.Use(remote))
+        {
+            await rpc.DispatchAsync("tasks.save", Save(Binding(other)), Ct);
+            Assert.Equal(other.ToString(), f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections[0].ConnectionId);
+            await rpc.DispatchAsync("tasks.save", Save(null), Ct);
+            Assert.Empty(f.Svc.Store.Task(f.TeamId, "release")!.Def.EnvFromConnections);
+        }
 
         var refusedValue = await Assert.ThrowsAsync<RpcException>(() =>
         {
@@ -385,9 +395,9 @@ public class HostTaskEnvBindingTests
         Assert.Equal(120, f.Svc.Store.Task(f.TeamId, "release")!.Def.TimeoutSeconds);
     }
 
-    /// <summary>A preview over the Cloud Link cannot be used to find out which Connections exist or what they are called.</summary>
+    /// <summary>A read-only viewer's preview cannot be used to find out which Connections exist or what they are called.</summary>
     [Fact]
-    public async Task ACloudLinkPreviewWithANewBinding_IsRefused_AndNamesNoConnection()
+    public async Task AReadOnlyViewersPreviewWithANewBinding_IsRefused_AndNamesNoConnection()
     {
         using var f = new TaskFixture(withConnections: true);
         var id = AddConnection(f, "Secret Corp Deploy Key", "a-long-enough-token-value");
@@ -402,10 +412,10 @@ public class HostTaskEnvBindingTests
                 ["envFromConnections"] = new JsonArray(new JsonObject { ["name"] = "GH_TOKEN", ["connectionId"] = connectionId, ["field"] = "nope" }),
             },
         };
-        using (Actor.Use(Actor.CloudViewer("remote")))
+        using (Actor.Use(Actor.CloudViewer("visitor", "read")))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.preview", Preview(id.ToString()), Ct));
-            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), e.Message);
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, e.Message);
             Assert.DoesNotContain("Secret Corp Deploy Key", e.Message);
         }
     }

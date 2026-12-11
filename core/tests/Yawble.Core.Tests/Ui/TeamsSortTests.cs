@@ -171,12 +171,12 @@ public sealed class TeamsSortTests : IAsyncLifetime
         Assert.True(AuditLog.IsReadOnly("app.teamsSort", new JsonObject()));
         Assert.False(AuditLog.IsReadOnly("app.setTeamsSort", Set("name", "asc")));
         Assert.False(AuditLog.IsReadOnly("app.setTeamsSort", Clear()));
-        // A full viewer reads and keeps it with no group turned on; a Visitor reads it only.
-        Assert.Null(RemoteAccess.Refusal("app.teamsSort", null, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.setTeamsSort", Set("name", "asc"), CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.setTeamsSort", Clear(), CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.teamsSort", null, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsSort", Set("name", "asc"), CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsSort", Clear(), CloudAllows.None, RemoteAccess.Read));
+        // A full viewer reads and keeps it; a Visitor reads it only.
+        Assert.Null(RemoteAccess.Refusal("app.teamsSort", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.setTeamsSort", Set("name", "asc"), RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.setTeamsSort", Clear(), RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.teamsSort", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsSort", Set("name", "asc"), RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsSort", Clear(), RemoteAccess.Read));
     }
 }

@@ -16,7 +16,7 @@ const claude: DetectedCli = {
 };
 const linkOff = {
   state: 'off', url: null, defaultUrl: 'https://cloud.example/', pairUrl: null, machineName: 'DESK', code: null, codeExpiresAt: null,
-  instanceId: null, instanceName: null, org: null, workgroup: null, allowHostTerminals: false, viewers: [], error: null,
+  instanceId: null, instanceName: null, org: null, workgroup: null, viewers: [], error: null,
 };
 const linkOn = { ...linkOff, state: 'online', url: 'https://cloud.example/', instanceId: 'i-1', instanceName: 'DESK', org: 'Contoso', workgroup: 'Platform' };
 
@@ -172,10 +172,10 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
     await expectTips(await open('link', { 'link.status': linkOff }), { 'tip-link-url': settingsTips.link.url });
   });
 
-  it('Cloud Link, attached: group, code, what is allowed, signed calls', async () => {
+  it('Cloud Link, attached: workgroup, signed calls', async () => {
     const t = settingsTips.link;
     await expectTips(await open('link', { 'link.status': linkOn }), {
-      'tip-link-group': t.group, 'tip-link-show-code': t.showCode, 'tip-link-allows': t.allows, 'tip-link-signing': t.signing,
+      'tip-link-group': t.group, 'tip-link-signing': t.signing,
     });
   });
 
