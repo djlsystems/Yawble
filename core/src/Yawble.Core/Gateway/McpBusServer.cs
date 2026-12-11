@@ -418,7 +418,8 @@ public sealed class McpBusServer : IBusEndpoint
         Tool("request_host", "Ask the person to allow the hosts your work needs (a 403 \"host not on this agent's allowlist\", e.g. api.nuget.org for dotnet restore). " +
                              "Name every host the card needs in ONE call (hosts): they are one Needs you entry the person answers with one click. " +
                              "The person answers in Needs you; an allowed host is reachable from your next run. Then hand back blocked on those hosts: " +
-                             "never retry in a loop, never try another site.",
+                             "never retry in a loop, never try another site. A 502 \"name did not resolve\" (header X-Yawble-Gateway) is not a refusal: " +
+                             "the host is allowed and its name does not exist in DNS; do not ask for it, report it to the Manager.",
             ("host", "string", "One exact host name, e.g. api.nuget.org (no scheme, port, path or wildcard). Give host or hosts.", false),
             ToolParam.Strings("hosts", $"Several exact host names in one call, e.g. [\"api.nuget.org\", \"registry.npmjs.org\"] (at most {Integrations.NetworkAskFilter.MaxHostsPerRequest}).", false),
             ("reason", "string", "One line on what you need it for, e.g. 'restore NuGet packages for the xUnit test project'.", true)),
