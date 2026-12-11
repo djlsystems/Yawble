@@ -671,13 +671,13 @@ public class NameDefaultsTests
     {
         foreach (var read in new[] { "teams.defaults", "concierge.defaults" })
         {
-            Assert.Null(RemoteAccess.Refusal(read, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, null, RemoteAccess.Read));
             Assert.True(AuditLog.IsReadOnly(read, null));
         }
         foreach (var change in new[] { "teams.setDefaults", "teams.generateNames", "concierge.setDefaults" })
         {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, null, RemoteAccess.Full));
             Assert.False(AuditLog.IsReadOnly(change, null));
         }
         Assert.Equal("country=de-DE", AuditLog.Target(new JsonObject { ["country"] = "de-DE", ["memberNamesText"] = "Priya" }));

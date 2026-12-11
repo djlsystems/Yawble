@@ -119,8 +119,8 @@ public class CompanionRpcTests : IDisposable
                 Assert.Equal("forbidden", e.Code);
                 Assert.Equal("yawble-companion is managed in the app's window on this computer", e.Message);
             }
-        // A Cloud Link viewer, whatever is allowed, reaches no pairing, client, revocation or status.
-        foreach (var viewer in new[] { Actor.CloudViewer("viewer@example.test"), Actor.CloudViewer("owner@example.test", allows: Yawble.Core.Link.CloudAllows.All) })
+        // A Cloud Link viewer, full or read-only, reaches no pairing, client, revocation or status.
+        foreach (var viewer in new[] { Actor.CloudViewer("owner@example.test"), Actor.CloudViewer("visitor@example.test", "read") })
             foreach (var method in new[] { "companion.status", "companion.decidePairing", "companion.revoke" })
             {
                 var e = await Assert.ThrowsAsync<RpcException>(() => rig.As(viewer, method, new JsonObject { ["id"] = ticket.Id, ["approve"] = true, ["name"] = "cc" }));
@@ -246,21 +246,17 @@ public class CompanionRpcTests : IDisposable
     {
         string[] concierge = ["companion.list", "companion.actionStatus", "companion.decideAction"];
         foreach (var method in Methods.Except(concierge).Concat(["companion.", "companion.anything", "companion.pair"]))
-            foreach (var allows in new[] { Yawble.Core.Link.CloudAllows.None, Yawble.Core.Link.CloudAllows.All })
-                Assert.Equal("yawble-companion is paired, approved and revoked on the computer itself",
-                    RemoteAccess.Refusal(method, new JsonObject { ["id"] = "p1", ["approve"] = true }, allows, _ => true, _ => false));
-        // The Concierge's requests are listed for every viewer; answering one needs "Concierge actions" and full access.
+            Assert.Equal(RemoteAccess.CompanionLocalOnly, RemoteAccess.Refusal(method, new JsonObject { ["id"] = "p1", ["approve"] = true }));
+        // The Concierge's requests are listed for every viewer; answering one needs full access.
         foreach (var read in new[] { "companion.list", "companion.actionStatus" })
-            Assert.Null(RemoteAccess.Refusal(read, new JsonObject { ["id"] = "c1" }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, new JsonObject { ["id"] = "c1" }, RemoteAccess.Read));
         var decide = new JsonObject { ["id"] = "c1", ["approve"] = true };
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.ConciergeActions),
-            RemoteAccess.Refusal("companion.decideAction", decide, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("companion.decideAction", decide, new Yawble.Core.Link.CloudAllows(ConciergeActions: true), RemoteAccess.Full));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("companion.decideAction", decide, Yawble.Core.Link.CloudAllows.All, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("companion.decideAction", decide, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("companion.decideAction", decide, RemoteAccess.Read));
     }
 
     [Fact]
-    public async Task ACloudViewerSeesOnlyTheConciergesRequests_AndAnswersThemUnderConciergeActions()
+    public async Task ACloudViewerSeesOnlyTheConciergesRequests_AndAFullViewerAnswersThem()
     {
         using var approvals = new ConciergeApprovals(new ConfirmationBook());
         await using var rig = await MakeRigAsync(approvals);
@@ -275,17 +271,14 @@ public class CompanionRpcTests : IDisposable
         Assert.Equal([first, second], list["actions"]!.AsArray().Select(a => a!["id"]!.GetValue<string>()).ToArray());
         Assert.DoesNotContain(ticket.Code, list.ToJsonString());
 
-        // "Concierge actions" off: refused, and the request still waits.
-        var off = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(HostPrograms: true));
-        var e = await Assert.ThrowsAsync<RpcException>(() => rig.As(off, "companion.decideAction", new JsonObject { ["id"] = first, ["approve"] = false }));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.ConciergeActions), e.Message);
-        // A Visitor never answers, whatever is allowed.
-        var visitor = Actor.CloudViewer("visitor@example.test", "read", allows: Yawble.Core.Link.CloudAllows.All);
-        await Assert.ThrowsAsync<RpcException>(() => rig.As(visitor, "companion.decideAction", new JsonObject { ["id"] = first, ["approve"] = false }));
+        // A Visitor never answers: refused, and the request still waits.
+        var visitor = Actor.CloudViewer("visitor@example.test", "read");
+        var e = await Assert.ThrowsAsync<RpcException>(() => rig.As(visitor, "companion.decideAction", new JsonObject { ["id"] = first, ["approve"] = false }));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, e.Message);
         Assert.Equal(ConciergeApprovals.State.Pending, approvals.Get(first)!.State);
 
-        // On: a full viewer answers, and reads how it ended.
-        var on = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(ConciergeActions: true));
+        // A full viewer answers, and reads how it ended.
+        var on = Actor.CloudViewer("owner@example.test");
         var decided = (await rig.As(on, "companion.decideAction", new JsonObject { ["id"] = first, ["approve"] = false }))!;
         Assert.Equal("denied", decided["state"]!.GetValue<string>());
         Assert.Equal("denied", (await rig.As(on, "companion.actionStatus", new JsonObject { ["id"] = first }))!["state"]!.GetValue<string>());

@@ -214,8 +214,8 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
         var p = new JsonObject { ["teamId"] = 1, ["path"] = "plan.md" };
         Assert.True(RemoteAccess.OnAllowList("docs.moveToBacklog"));
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["docs.moveToBacklog"]);
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("docs.moveToBacklog", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("docs.moveToBacklog", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("docs.moveToBacklog", p, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("docs.moveToBacklog", p, RemoteAccess.Full));
     }
 
     [Fact]

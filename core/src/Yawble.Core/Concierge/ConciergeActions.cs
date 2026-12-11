@@ -252,8 +252,8 @@ public sealed class ConciergeActions(
     }
 
     /// <summary>
-    /// What a turn started through the Cloud Link may not do unless the person allows "Concierge actions" for cloud viewers
-    /// (git deletes and anything hard to undo). Remote viewers keep the read tools and the backlog and board actions.
+    /// What a turn started through the Cloud Link may not do unless its viewer has full access (git deletes and anything
+    /// hard to undo). Remote viewers keep the read tools and the backlog and board actions.
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
     [

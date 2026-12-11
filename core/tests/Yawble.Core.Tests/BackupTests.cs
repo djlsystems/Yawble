@@ -479,9 +479,9 @@ public sealed class BackupTests : IDisposable
         var rpc = new BackupRpc(svc);
         var p = new JsonObject { ["backup"] = name, ["confirm"] = true };
 
-        foreach (var actor in new[] { Actor.CloudViewer("x"), new Actor(Actor.Concierge, null), new Actor(Actor.Agent, null), new Actor(Actor.Trigger, null) })
+        foreach (var actor in new[] { Actor.CloudViewer("x", "read"), new Actor(Actor.Concierge, null), new Actor(Actor.Agent, null), new Actor(Actor.Trigger, null) })
             Assert.Equal("forbidden", (await Refused(rpc, actor, "ops.restore", p)).Code);
-        Assert.Equal("forbidden", (await Refused(rpc, Actor.CloudViewer("x"), "ops.backupNow", null)).Code);
+        Assert.Equal("forbidden", (await Refused(rpc, Actor.CloudViewer("x", "read"), "ops.backupNow", null)).Code);
         Assert.Equal("bad_params", (await Refused(rpc, Actor.Window, "ops.restore", new JsonObject { ["backup"] = name })).Code);
         Assert.DoesNotContain(svc.List(), b => b.Reason == "before-restore");
 
@@ -510,25 +510,21 @@ public sealed class BackupTests : IDisposable
     [InlineData("ops.restore", false)]
     [InlineData("ops.setKeepDaily", false)]
     [InlineData("ops.keepDaily", true)]
-    public void CloudLinkAllowsTheReads_AndBackupsAndRestoreOnlyUnderTheirGroup(string method, bool allowed)
+    public void CloudLinkAllowsEverythingToAFullViewer_AndOnlyTheReadsToAVisitor(string method, bool reads)
     {
-        Assert.Equal(allowed, RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None) is null);
-        if (!allowed) Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(Backups: true), RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
+        Assert.Equal(reads ? null : RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
     }
 
     [Fact]
-    public void ACloudViewerUnderBackupsAndRestore_MayBackUpAndRestore_AVisitorMayNot()
+    public void AFullCloudViewer_MayBackUpAndRestore_AVisitorMayNot()
     {
-        var on = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(Backups: true));
-        Assert.Null(BackupRpc.BackupNowRefusal(on));
-        Assert.Null(BackupRpc.RestoreRefusal(on));
-        var off = Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(HostPrograms: true));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), BackupRpc.BackupNowRefusal(off));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Backups), BackupRpc.RestoreRefusal(off));
-        var visitor = Actor.CloudViewer("visitor@example.test", "read", allows: Yawble.Core.Link.CloudAllows.All);
-        Assert.NotNull(BackupRpc.BackupNowRefusal(visitor));
-        Assert.NotNull(BackupRpc.RestoreRefusal(visitor));
+        var full = Actor.CloudViewer("owner@example.test");
+        Assert.Null(BackupRpc.BackupNowRefusal(full));
+        Assert.Null(BackupRpc.RestoreRefusal(full));
+        var visitor = Actor.CloudViewer("visitor@example.test", "read");
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, BackupRpc.BackupNowRefusal(visitor));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, BackupRpc.RestoreRefusal(visitor));
     }
 
     [Fact]
@@ -536,7 +532,7 @@ public sealed class BackupTests : IDisposable
     {
         var external = Actor.ExternalClient("claude-code");
         Assert.NotNull(BackupRpc.RestoreRefusal(external));
-        Assert.NotNull(BackupRpc.RestoreRefusal(Actor.CloudViewer("pat@example.test")));
+        Assert.NotNull(BackupRpc.RestoreRefusal(Actor.CloudViewer("pat@example.test", "read")));
         Assert.NotNull(BackupRpc.BackupNowRefusal(external));
         Assert.Null(BackupRpc.RestoreRefusal(external with { ApprovedBy = "pat" }));
         Assert.Null(BackupRpc.BackupNowRefusal(external with { ApprovedBy = "pat" }));

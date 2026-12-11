@@ -511,7 +511,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             Body = body is null ? item.Body : string.IsNullOrWhiteSpace(body) ? "" : body,
             State = state ?? item.State,
             Type = type ?? item.Type,
-            Team =team is null ? item.Team : string.IsNullOrWhiteSpace(team) ? null : team,
+            Team = team is null ? item.Team : string.IsNullOrWhiteSpace(team) ? null : team,
         }));
     }
 

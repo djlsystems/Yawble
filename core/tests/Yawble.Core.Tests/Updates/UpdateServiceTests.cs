@@ -194,15 +194,18 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task OnlyThePersonsWindowChecksDownloadsOrInstalls_ACloudViewerSeesTheStatus()
+    public async Task AReadOnlyViewerNeverChecksDownloadsOrInstalls_ItSeesTheStatus()
     {
         var (feed, check) = Release();
         var rpc = new UpdateRpc(Service(feed, check));
-        using (Actor.Use(new Actor(Actor.Cloud, "viewer")))
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
         {
             Assert.NotNull(await rpc.DispatchAsync("updates.status", null, Ct));
             foreach (var m in new[] { "updates.check", "updates.download", "updates.setAuto", "updates.installer" })
-                Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["on"] = false }, Ct))).Code);
+            {
+                var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["on"] = false }, Ct));
+                Assert.Equal(("forbidden", RemoteAccess.ReadOnlyRefusal), (e.Code, e.Message));
+            }
         }
         Assert.Empty(feed.Downloads);
         using (Actor.Use(Actor.Window))
@@ -212,24 +215,25 @@ public sealed class UpdateServiceTests : IDisposable
             var path = (await rpc.DispatchAsync("updates.installer", null, Ct))!["path"]!.GetValue<string>();
             Assert.EndsWith("Yawble-Setup-2026.11.20.1-x64.exe", path);
         }
-        Assert.Null(RemoteAccess.Refusal("updates.status", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs), RemoteAccess.Refusal("updates.installer", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Null(RemoteAccess.Refusal("updates.check", null, new Yawble.Core.Link.CloudAllows(Installs: true)));
+        Assert.Null(RemoteAccess.Refusal("updates.status", null));
+        Assert.Null(RemoteAccess.Refusal("updates.installer", null));
+        Assert.Null(RemoteAccess.Refusal("updates.check", null));
+        Assert.Null(RemoteAccess.Refusal("updates.status", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("updates.check", null, RemoteAccess.Read));
     }
 
     [Fact]
-    public async Task ACloudViewerUnderInstallsAndUpdates_ChecksForAnUpdate_AVisitorDoesNot()
+    public async Task AFullCloudViewer_ChecksForAnUpdate_AVisitorDoesNot()
     {
         var (feed, check) = Release();
         var rpc = new UpdateRpc(Service(feed, check));
-        using (Actor.Use(Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(Installs: true))))
+        using (Actor.Use(Actor.CloudViewer("owner@example.test")))
             await rpc.DispatchAsync("updates.check", null, Ct);
-        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read", allows: Yawble.Core.Link.CloudAllows.All)))
-            Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("updates.check", null, Ct))).Code);
-        using (Actor.Use(Actor.CloudViewer("owner@example.test", allows: new Yawble.Core.Link.CloudAllows(HostPrograms: true))))
+        using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("updates.check", null, Ct));
-            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs), e.Message);
+            Assert.Equal("forbidden", e.Code);
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, e.Message);
         }
     }
 
