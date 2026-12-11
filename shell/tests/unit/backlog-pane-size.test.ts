@@ -18,7 +18,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 const KEY = 'yawble.backlogPaneW';
 const item = (id: number) => ({
   id, label: `B00${id}`, team: 'payments', title: `Item ${id}`, body: '# Spec', state: 'pending', position: id, createdAt: '', updatedAt: '',
-  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, attachments: [],
+  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature', attachments: [],
 });
 const api = {
   call: async (m: string, p: any) => {
