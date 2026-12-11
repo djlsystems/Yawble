@@ -6,35 +6,91 @@ Cloud Link lets you view and steer Yawble on your computer from a browser somewh
 to a cloud site, by default [cloud.yawble.ai](https://cloud.yawble.ai/), and open it there. The browser shows the
 app's own screens: Concierge, Teams, Board, Backlog, Documents, Monitor and most of Settings.
 
-The app works fully without it. Nothing is attached until you pair.
+The app works fully without it. Nothing is attached until an Org Admin approves the computer's request.
 
 ## Pairing
+
+A computer joins an organization by request: you ask from the computer, the site checks the request against the
+organization's rules, and one Org Admin of that organization approves it.
 
 1. In the app, open **Settings > Cloud Link**.
 2. Check the **Cloud site address**. It is `https://cloud.yawble.ai/` unless you type another. The address must use
    `https`; plain `http` is accepted only for a site on this computer.
-3. Press **Pair**. The app asks the site for a pairing code, shows it, and opens the site's pair page in your
-   browser with the code filled in.
-4. On the site, sign in (or create an account), choose a workgroup and attach the computer. The code works for
-   10 minutes.
-5. Back in the app, the Cloud Link dialog opens by itself and asks **Connect this computer?** It shows the account
-   that attached the computer, its organization and group, the name the computer has there, and the site. Check that
-   it is your account and your group.
-6. Press **Connect this computer**. The app shows **Connected**. You can close the dialog.
+3. Press **Attach to an organization**. Before anything is sent, the app says:
 
-The computer does not connect before step 6. Everyone with full access in that group (the Workgroup Owners and Workgroup
-Members, and the Org Admins, not only you) can then do from a browser most of what you can do in the window, and whatever you allow in Settings >
-Cloud Link (see [What people may do from the browser](#what-people-may-do-from-the-browser)), so the app asks you on
-the computer itself. **Do not
-connect** declines: nothing is kept, the computer never connects, and the site is told to detach it. Closing the app
-before you answer declines too. Only the app's own window can answer; the Concierge, a paired program and an agent
-cannot.
+   > Attaching hands control of this computer's org-managed settings to the organization. Its Org Admins decide what
+   > runs here. You can detach at any time.
 
-You never paste anything into the app. If the code expires before it is used, press **Pair again** for a new one.
-**Cancel** stops a pairing in progress.
+   **Continue** goes on; **Cancel** sends nothing.
+4. The app asks the site for a code, shows it, and opens your browser at the site's attach page with the code filled
+   in (`https://cloud.yawble.ai/attach?code=XXXX-XXXX`). The code is shown too, so you can type it on another device.
+5. On the site, sign in (or create an account), choose the organization and workgroup, name the computer and press
+   **Attach**. You can choose a workgroup where you are a Workgroup Owner or Workgroup Member, or any workgroup if you
+   are an Org Admin; a Workgroup Visitor cannot ask. The site checks the request at once (the organization is active,
+   the plan's computer limit, your role, the code is unused and current, this computer is not already attached or
+   waiting anywhere, and this version of Yawble is one the site still supports).
+6. The request waits for an Org Admin. The Cloud Link icon in the title bar turns **orange**, and the dialog reads
+   "Waiting for an Org Admin of *organization* to approve (requested by *person*; expires *time*)" with
+   **Cancel request**. Every Org Admin of the organization sees the request on the site. When you are an Org Admin
+   yourself, your request is approved at once.
+7. When one Org Admin approves, the app connects by itself: there is nothing more to answer on the computer. The icon
+   turns green and the dialog shows the attached computer.
 
-Once attached, the Cloud Link page shows the site, the name the computer has there, its organization and group,
-and who is viewing.
+You never paste anything into the app. The app keeps asking the site about the request while it waits, less often as
+time goes on (at most every 30 seconds). It keeps the request in `cloud-link.json` in its data folder, so closing and
+starting the app again picks up the same request and goes on waiting.
+
+**Cancel** before the code is used, or **Cancel request** while the request waits, stops it; the site is told when a
+request was already made. A request that an Org Admin approved before your cancel reached the site goes on to connect.
+
+### When a request ends without attaching
+
+The app goes back to **Not attached** and says why, once, as a notice and in the Cloud Link dialog until you close the
+message:
+
+| Outcome | What the app says |
+|---|---|
+| Denied | An Org Admin denied the request (the site names who). |
+| Expired | No Org Admin answered in time (the organization's approval expiry), or the code was not used in time. |
+| Expired (unknown request) | The site answered the app's poll with 404: it no longer knows the request. The app says "The cloud site no longer knows this attach request." |
+| Cancelled | You cancelled the request. |
+| Refused | The site's check refused it, and the app names the rule that failed (the plan's computer limit, for example). An app too old for the site is refused with "Update Yawble to attach". |
+
+To try again, press **Attach to an organization** again for a new code.
+
+### Once attached
+
+The Cloud Link dialog shows the organization and workgroup, whether the computer is connected or offline, who
+attached it and since when, the computer's name and Yawble version, the yawble-agent item (see
+[yawble-agent](#yawble-agent)) and **Detach this computer**. Settings the organization manages show locked with
+"Set by *organization*".
+
+### `link.status` and the window's calls
+
+The window reads the link with `link.status`; the same answer is pushed as `link.state` on every change. It carries:
+
+| Field | What it is |
+|---|---|
+| `state` | `off`, `starting` (a code is shown, not yet used), `awaiting` (an Org Admin must approve), `connecting`, `connected` or `offline` (attached, retrying the connection). |
+| `url`, `defaultUrl` | The cloud site address, and the default one. |
+| `machineName`, `appVersion` | This computer's name and the app's version. |
+| `code`, `codeExpiresAt`, `pairUrl` | While `starting`: the code, when it expires, and the attach page with the code (`<site>/attach?code=XXXX-XXXX`). |
+| `awaiting` | While `awaiting`: `{org, workgroup, requestedBy, expiresAt}`; otherwise `null`. |
+| `ended` | `{outcome, reason, rule, at}` after a request ended without attaching (`outcome` is `denied`, `expired`, `cancelled` or `refused`; `rule` names the failed rule of a refusal); `null` otherwise, and after `link.dismissEnded`. |
+| `instanceId`, `instanceName`, `org`, `workgroup`, `attachedBy`, `attachedAt` | While attached: the computer's id and name on the site, its organization and workgroup, who attached it and since when. |
+| `viewers` | Who is viewing. |
+| `cloudVersion` | The site's version. |
+| `allows.yawbleAgent` | The yawble-agent item (below). |
+| `error` | The last error, or `null`. |
+
+The calls: `link.pair` starts a request (step 4), `link.cancel` cancels one that is `starting` or `awaiting`,
+`link.dismissEnded` closes the ended message, `link.forget` detaches (or, while a request is `starting` or
+`awaiting`, cancels it on the site, best effort, and forgets it, with no ended message), and
+`link.setAllows { yawbleAgent }` sets the yawble-agent item. They are the window's alone: refused from the site, the
+Concierge, a paired program and an agent.
+
+When a request ends without attaching, the app pushes `link.state` (now `off`, with `ended` set) and then `link.ended`
+once, carrying the same `{outcome, reason, rule, at}`; the window shows it as the notice.
 
 ## How it connects
 
@@ -48,8 +104,9 @@ and who is viewing.
 - The computer's id and secret from pairing are kept in the app's data folder. They are never shown.
 - When the connection drops, the app reconnects on its own, waiting a little longer each time (up to 30 seconds).
   The status reads **Not connected (retrying)** meanwhile.
-- The app's state reads one of: **Not attached**, **Pairing**, **Waiting for your answer**, **Connecting…**,
-  **Connected**, **Not connected (retrying)**.
+- The app's state is one of `off` (not attached), `starting` (a code is shown), `awaiting` (waiting for an Org
+  Admin), `connecting`, `connected` and `offline` (not connected, retrying). The Cloud Link icon in the title bar is
+  dim when off, orange while awaiting, green when connected and red when offline.
 
 ## What a remote viewer can do
 
@@ -115,7 +172,7 @@ A read-only viewer sees the same screens and gets the same live updates. The rem
 - see integrations, their requests and calls, the programs agents may run and their runs, network and tool requests;
 - read the logs, the backup list, the agents and their versions, settings and policies as shown;
 - watch the org dashboard: the computer's summary and its live logs (below);
-- browse members' code (when **Show members' code to cloud viewers** is on).
+- browse members' code.
 
 They cannot change anything. Telling a manager, answering a question, approving or declining a request, answering a
 network or tool request, creating, editing, moving or deleting anything (a goal too, or a deliverable's goal), running the guardrail check, saving a
@@ -485,7 +542,7 @@ before signing, and a step that breaks one runs nothing (its error code `bad_ste
 another control character 6); `summary` is 1 to 500 characters. Every length counts UTF-16 units.
 
 - **A step** is a call to this computer's methods as the bundle's `requester.user` with full access: the same checks as
-  the remote view's calls (the groups the person allows under Cloud Link), the same dispatcher, and a line in the Cloud
+  the remote view's calls, the same dispatcher, and a line in the Cloud
   Link audit log naming the step (`org action <bundleId>.<n>`). A refusal is the step's error (`remote_refused`).
 - **`agent.run`** (a yawble-agent task) launches the yawble-agent the app installed, on this computer as the person:
   `yawble-agent --no-update-check --output-format stream-json --allow-tools <tools> --action-id <bundleId>.<n> --journal
@@ -725,81 +782,45 @@ The event carries the sections that changed, each in full:
 
 ## What people may do from the browser
 
-People with full access (the Workgroup Owners and Workgroup Members, and the Org Admins) can do most of what you can do in the window: tell
-teams what to do, answer their questions and requests, merge their work, and change teams, the board, the backlog,
-documents, guardrails and settings. Workgroup Visitors only look, whatever is allowed.
+The organization's roles decide, and the site enforces them: the computer has no list of its own of what the browser
+may do.
 
-Some things are off for Cloud Link until you turn them on. **Work statistics** is the exception: it is on until you
-turn it off. **Settings > Cloud Link** has one checkbox per group, and
-**Allow everything** turns every group on or off at once. What you allow is allowed for everyone with full access in
-the computer's workgroup, not only you. While a group is off, the browser still shows its cards and buttons, disabled,
-with this line:
-
-> This can only be done on the computer. Turn on '*group*' in Settings › Cloud Link on the computer to allow it here.
-
-The app checks every call; a call that needs a group that is off is refused with the same sentence.
-
-| Group | What it allows from the browser |
-|---|---|
-| Host terminals and programs | Open or use a host terminal (a shell on the computer, outside any sandbox; used to sign in to agent CLIs). Add or change a local MCP server. Detect, enable, discover or save rules for a CLI the app does not know and that is not already an integration here. Set up a program agents may run, and allow or run one an agent asked for before you allowed it on the computer (once you allowed it on the computer, a later request for it can be answered from the site anyway). Change your own agents and default models. |
-| Concierge actions | Approve or decline the Concierge's requests for approval (the bell lists them in the browser too). Concierge messages sent from the site start turns with the same tools as the window's; each step that needs a yes still asks for it. |
-| Installs and updates | **Install** (and **Try again**) for a tool an agent asked for; installing Git; installing and updating agent CLIs; checking for and downloading app updates and setting automatic checks; Health's fixes. Installs run on the computer, where Windows may ask for an administrator's permission. |
-| Credentials, connections and sign-ins | Entering or removing model credentials; seeing, adding, changing or removing Connections; OAuth sign-ins, website logins, MCP server sign-ins, finding a provider's sign-in addresses, and opening a terminal to sign a CLI in (each opens a browser or a terminal on the computer: finish the sign-in there); adding, removing or discovering an API; importing MCP servers from config files on the computer, adding or changing a remote MCP server, its address, transport, sign-in or secrets, and reading its tools; setting or changing the secret a program agents may run takes from a Connection. |
-| Backups and restore | **Back up now**, **Restore** and how many daily backups are kept. The list of backups can always be read. |
-| Logs clean-up | Pruning a log and setting how long each log is kept. Reading the logs needs nothing. |
-| Agent terminals and Debug runs | An agent's **Terminal** / **Test** session (starting, typing into, watching and stopping it), and a script's breakpoints and **Debug** run. Without it, a viewer sees that a Debug run is paused and where, no more. |
-| Work statistics | Reading the work statistics (`stats.workSeries`: deliverables, agent time, script time, busy time (`busyMs`, the time at least one agent's run was going), agents (`agents`, the distinct members that ran) and peak agents (`peakAgents`, the most runs going at once) per period over the Deliverables page's filter). On until you turn it off. The only read group: while it is on, a Workgroup Visitor reads them too, as a Workgroup Visitor reads the Deliverables page; the other groups' reads stay a full viewer's. |
+- **Org Admins, and the Workgroup Owners and Workgroup Members of the computer's workgroup** may do everything the
+  Cloud Link offers on the computer: tell teams what to do, answer their questions and requests, merge their work,
+  change teams, the board, the backlog, documents, guardrails and settings, host and agent terminals, installs and
+  updates, credentials, connections and sign-ins, backups and restore, log clean-up, Debug runs, the work statistics
+  and the code browser of each member's working copy (files that may hold secrets are never shown).
+- **Workgroup Visitors** view only (see [Read-only viewers](#read-only-viewers-workgroup-visitors)).
 
 Secret values typed in the browser are never written to the Cloud Link audit log or any other log. What viewers change
 is recorded in the Cloud Link audit log in the app's data folder.
 
-Always only on the computer, whatever is allowed:
+Always only on the computer:
 
-- changing the Cloud Link's settings, pairing and detaching;
+- changing the Cloud Link's settings, attaching and detaching (a workgroup's Owners and Members and the Org Admins can
+  also detach the computer on the site);
 - pairing, approving and revoking `yawble-companion` programs, and answering their requests (nothing of the companion
   is sent up);
 - choosing a folder with the computer's folder picker, and restarting the app to install an update.
 
-The browser learns which groups are on from `app.overview`, which carries `cloudAllows` (for example
-`{ "hostPrograms": true, "installs": false, ... }`) to a cloud viewer; a Workgroup Visitor's are all off.
+A Concierge message sent from the site by a full viewer starts a turn with the window's tools; what needs a yes waits
+in the bell for an approval, which a full viewer can give from the browser. What the Concierge reads in any turn from
+the site keeps to what a cloud viewer may see.
 
 ### yawble-agent
 
-Below the groups, **yawble-agent** ("Agents on this computer use yawble-agent, billed to *organization*") says whether
-agents on this computer may use [Yawble Agent](yawble-agent.md) with the access the Cloud Link gives. It is on by
-default. It is not something people do from the browser, so **Allow everything** leaves it as it is (`link.status`
-`allows.yawbleAgent`; `link.setAllows { yawbleAgent }`).
+In the attached computer's Cloud Link dialog, **yawble-agent** ("Agents on this computer use yawble-agent, billed to
+*organization*") says whether agents on this computer may use [Yawble Agent](yawble-agent.md) with the access the
+Cloud Link gives. It is on by default, and only the window sets it (`link.status` `allows.yawbleAgent`;
+`link.setAllows { yawbleAgent }`).
 
 Linking is all yawble-agent needs: there is no separate sign-in. The site gives this computer its access on the link,
 renews it, and bills each model call to the computer's organization and workgroup, attributed to the person who
-connected the computer. The access ends when the computer is detached or moves to another organization, when the
-organization is suspended or deleted, when the person who connected it leaves the organization (an Org Admin, or a
-Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud), and when an Org
+attached the computer. The access ends when the computer is detached or moves to another organization, when the
+organization is suspended or deleted, when the person who attached it leaves the organization, and when an Org
 Admin turns yawble-agent off for the organization. While the organization has it off, the item is greyed with "Turned
 off by your organization" until an Org Admin turns it back on. Settings → Agents → Yawble Agent says which of these
 applies.
-
-### Members' code
-
-**Show members' code to cloud viewers** is on by default. It lets viewers use the read-only code browser of each
-member's working copy. Files that may hold secrets are never shown. Turn it off to refuse every code browser call
-from the site, and the Concierge's reading of a team's code in a turn started from the site.
-
-### Concierge over Cloud Link
-
-While **Concierge actions** is off, a Concierge message sent from the site starts a turn that counts as remote. In
-such a turn the Concierge cannot:
-
-- create a team, or add or remove a team repository;
-- close a deliverable;
-- delete, prune, push or sync branches, or open or merge a pull request;
-- archive or delete a team, or set team environment variables;
-- apply doctor fixes, make a backup, run or ask for a program, or change a script.
-
-It also cannot take a "yes" sent from the site as confirmation for an action that needs one. It keeps its read
-tools and the backlog and board actions. With **Concierge actions** on, a turn from a full viewer uses the window's
-tools, and what needs a yes waits in the bell for an approval. What the Concierge reads in any turn from the site
-keeps to what a cloud viewer may see.
 
 ## Turning it off
 
@@ -807,6 +828,7 @@ keeps to what a cloud viewer may see.
   and secret.
 - Detaching the computer on the site has the same effect: the app notices, forgets the link and shows
   **Not attached**.
-- To attach again, pair again.
+- A workgroup's Owners and Members and any Org Admin can detach the computer on the site; a Workgroup Visitor cannot.
+- To attach again, press **Attach to an organization** again: it is a new request for an Org Admin to approve.
 
 See also: [Features](features.md), [Connections and integrations](connections-and-integrations.md).
