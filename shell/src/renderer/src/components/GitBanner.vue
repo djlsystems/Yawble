@@ -5,12 +5,13 @@ import type { GitStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
-import { cloudAllowed, cloudLine, INSTALL_AT_COMPUTER } from '../cloudAllows';
+import { INSTALL_AT_COMPUTER } from '../atComputer';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
  * The line at the top of the window when git is missing, too old or not working: teams need git (any repository host
  * works, or none). On this computer: Install Git / Update Git (git.install, winget on Windows), Download Git, Check
- * again. A cloud viewer sees the line only: installing happens on the computer itself.
+ * again. A cloud viewer with full access may install too (it runs on the computer itself); a Visitor sees the line only.
  */
 const props = defineProps<{ api: YawbleApi }>();
 
@@ -64,14 +65,14 @@ defineExpose({ check });
   <div v-if="show" class="git-banner" role="alert" data-test="git-banner" :data-state="status!.state">
     <span class="text">{{ text }}</span>
     <span class="actions">
-      <button v-if="status!.canInstall" type="button" :disabled="installing || !cloudAllowed(api, 'installs')" data-test="git-install" @click="install">
+      <button v-if="status!.canInstall" type="button" :disabled="installing || readOnly" data-test="git-install" @click="install">
         <BusyLabel :busy="installing" text="Installing Git…">{{ installLabel }}</BusyLabel>
       </button>
       <a :href="status!.downloadUrl" target="_blank" rel="noopener" data-test="git-download">Download Git</a>
       <button type="button" class="mini" :disabled="checking || installing" data-test="git-recheck" @click="check">Check again</button>
       <button type="button" class="mini" data-test="git-discuss" title="Talk it through with the Concierge" @click="discussWithConcierge(null, gitPrompt(text))">Discuss with the Concierge</button>
     </span>
-    <span v-if="api.remote && status!.canInstall" class="muted small" data-test="git-remote-note">{{ cloudAllowed(api, 'installs') ? INSTALL_AT_COMPUTER : cloudLine('installs') }}</span>
+    <span v-if="api.remote && status!.canInstall" class="muted small" data-test="git-remote-note">{{ readOnly ? READ_ONLY_TITLE : INSTALL_AT_COMPUTER }}</span>
     <span v-if="error" class="error" data-test="git-error">{{ error }}</span>
   </div>
   <p v-else-if="message" class="ok-line" data-test="git-done">{{ message }} <button class="mini" type="button" @click="message = null">Dismiss</button></p>

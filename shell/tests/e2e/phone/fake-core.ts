@@ -319,16 +319,15 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   // integrations a script's form offers.
   'scripts.list': () => [],
   'scripts.integrations': () => [],
-  'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] },
-    // As the core tells a cloud viewer: the Cloud Link groups the person allows (here host terminals and programs only).
-    cloudAllows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false } }),
+  'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
   'ops.restoreStatus': () => ({ pending: null, last: null }),
   'app.version': () => ({ version: '0.0.0+dev.fake', commit: 'fake', dirty: false, released: false, cloudVersion: null }),
   // yawbleAgent: agents on this computer use yawble-agent with the Cloud Link's access (on by default).
-  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'fake', org: 'Fake Org',
-    allows: { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false, yawbleAgent: true } }),
+  'link.status': () => ({ state: 'connected', url: 'https://cloud.example.invalid/', viewers: ['kofi@example.invalid'], code: null, codeExpiresAt: null, awaiting: null, ended: null,
+    instanceId: 'i1', instanceName: 'fake', org: 'Fake Org', workgroup: 'Fake Workgroup', attachedBy: 'ada@example.invalid', attachedAt: iso(600), machineName: 'FAKE-PC', appVersion: '0.0.0+dev.fake',
+    allows: { yawbleAgent: true } }),
   'agents.detect': () => [{ cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } }],
   'concierge.list': () => conversations,
   'concierge.get': (p) => conversation(p?.id ?? 'c1'),
@@ -529,7 +528,6 @@ const COMMIT_BASE = 'abc1234f5e6d7c8b9a0f1e2d3c4b5a6978695a4b';
 const COMMIT_GONE = '0dead00b1';
 /** A commit only on the person's own feature/x branch (not a team or member branch, not in main). */
 const COMMIT_FEATURE = 'fea7c0de1a2b3c4d5e6f708192a3b4c5d6e7f809';
-const commitState = { codeShown: true };
 const person = (name: string, mins: number) => ({ name, email: `${name.toLowerCase()}@yawble.local`, date: iso(mins) });
 function commitShow(sha: string) {
   // As the core: a malformed ID is bad_params; a commit git no longer has is only {found, goneReason, sha}.
@@ -537,7 +535,7 @@ function commitShow(sha: string) {
   const s = sha.toLowerCase();
   const pick = [COMMIT_ADA, COMMIT_MERGE, COMMIT_BASE, COMMIT_FEATURE].find((c) => c.startsWith(s));
   if (!pick) return { found: false, goneReason: `Commit ${sha} was on members/payments/old-cleo (Old Cleo's branch), and git no longer has it: that branch was deleted and git has since cleaned up its commits.`, sha };
-  const common = { found: true, sha: pick, shortSha: pick.slice(0, 7), codeShown: commitState.codeShown };
+  const common = { found: true, sha: pick, shortSha: pick.slice(0, 7) };
   if (pick === COMMIT_ADA) return { ...common, title: 'Partial refunds: refund part of a payment', body: 'The refund takes an amount now.\n\nCard 3, deliverable #10.',
     author: person('DeveloperAda', 40), isMerge: false, parents: [COMMIT_BASE], made: { member: 'DeveloperAda', card: 3, deliverable: 10 },
     where: { inMain: false, branches: ['team/payments', 'members/payments/developerada'], otherBranches: [], pushed: false, tags: [] },
@@ -562,9 +560,8 @@ function commitsResolve(id: string) {
   return c.found ? [{ team: 'payments', teamId: 1, repo: null, fullId: c.sha!, shortId: c.sha!.slice(0, 12), title: c.title ?? '', pushed: !!c.where?.pushed }] : [];
 }
 function commitDiff(sha: string, path: string) {
-  const c = commitShow(sha) as { found: boolean; codeShown?: boolean; goneReason?: string; files: { path: string; oldPath?: string; status: string; added: number; deleted: number; binary: boolean }[] };
+  const c = commitShow(sha) as { found: boolean; goneReason?: string; files: { path: string; oldPath?: string; status: string; added: number; deleted: number; binary: boolean }[] };
   if (!c.found) throw Object.assign(new Error(c.goneReason!), { code: 'gone' });
-  if (!c.codeShown) throw Object.assign(new Error("Members' code is not shown to cloud viewers."), { code: 'remote_refused' });
   const f = c.files.find((x) => x.path === path);
   if (!f) throw Object.assign(new Error(`commit ${sha.slice(0, 12)} does not change ${path}`), { code: 'no_such_file' });
   const head = { path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), status: f.status, added: f.added, deleted: f.deleted };
@@ -690,8 +687,6 @@ export function createFakeCore() {
     setExpiry(on: boolean) { expiry.on = on; expiry.extended.clear(); expiry.days.clear(); },
     /** Put the Tidy… plan back (nothing deleted or realigned). */
     resetTidy() { tidy.deleted.clear(); tidy.realigned.clear(); },
-    /** With false, git.commitShow says codeShown=false (Show members' code to cloud viewers off). */
-    setCodeShown(on: boolean) { commitState.codeShown = on; },
     /** The Git previews fixture: the Git dialog's repository with an origin, counts and previews (off: the plain status); resets what moved. */
     setGitPreview(on: boolean) { gitPreview.on = on; gitPreview.merged = false; gitPreview.broughtCurrent = false; gitPreview.synced = false; gitPreview.deleted.clear(); },
     answer(text: string): string | null {

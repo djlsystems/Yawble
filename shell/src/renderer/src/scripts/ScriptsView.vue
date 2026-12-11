@@ -350,7 +350,7 @@ function closeMenuOutside(e: Event) {
 
 const {
   runs, run, log, loadRuns, showRun, runForReal, stop, going, place,
-  canDebug, debugLine, breakpoints, debug, moving, shownFrame, fileBreakpoints, pausedLine, pauseKey,
+  canDebug, breakpoints, debug, moving, shownFrame, fileBreakpoints, pausedLine, pauseKey,
   forgetDebug, loadBreakpoints, setBreakpoints, loadDebug, startDebug, debugMove, stopDebug, showFrame, debugKey,
 } = useScriptRun({
   api, busy, open, runAs, runTeam, error, note, pane, dialogOpen: () => !!dialog.value, file, conflict, files, exists, pick, flushWrite, undecided,
@@ -421,7 +421,7 @@ watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immed
           </select>
         </label>
         <button v-change data-test="script-run" :title="runTeam ? `Run the files as the editor shows them, for real, as ${runTeam.team}` : 'Enable it on a team first: a run is always a team\'s'" :disabled="!runTeam || going || busy.is('run')" @click="runForReal"><BusyLabel :busy="busy.is('run', 'run')" text="Starting…">Run</BusyLabel></button>
-        <button v-if="canDebug || debugLine" data-test="script-debug" :title="debugLine ?? (runTeam ? 'Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line\'s number to set one)' : 'Enable it on a team first: a run is always a team\'s')"
+        <button v-if="canDebug" data-test="script-debug" :title="runTeam ? 'Run the files as the editor shows them, for real, and stop at the breakpoints (click left of a line\'s number to set one)' : 'Enable it on a team first: a run is always a team\'s'"
           :disabled="!canDebug || !runTeam || going || busy.is('run')" @click="startDebug"><BusyLabel :busy="busy.is('run', 'debug')" text="Starting…">Debug</BusyLabel></button>
         <button v-change data-test="script-stop" :disabled="!going || busy.is('stop')" @click="stop"><BusyLabel :busy="busy.is('stop')" text="Stopping…">Stop</BusyLabel></button>
         <button v-if="!phone && !codeShown" data-test="script-code-show" title="Show this script's Concierge: a chat with an agent that edits this script's files" @click="showCode(true)">Concierge</button>

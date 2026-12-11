@@ -343,13 +343,14 @@ export const CORE_METHODS = {
   'integrations.websiteSignIn': m<{ connectionId: number }, IntegrationOk>(),
   'integrations.websiteSignInDone': m<{ connectionId: number }, IntegrationOk>(),
 
+  // Cancels a request starting or awaiting an Org Admin's approval.
   'link.cancel': m<None, LinkStatus>(),
-  'link.confirm': m<None, LinkStatus>(),
+  // Clears the one-shot ended message (the window only).
+  'link.dismissEnded': m<None, LinkStatus>(),
   'link.forget': m<None, LinkStatus>(),
   // url is required: the core refuses a pairing without the site's address (bad_params).
   'link.pair': m<{ url: string }, LinkStatus>(),
-  'link.setAllows': m<Partial<LinkAllows>, LinkStatus>(),
-  'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
+  'link.setAllows': m<LinkAllows, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
   // The enrolled devices, the requests waiting and the signing mode: the window only (each answers like link.devices,
   // which is also pushed as link.devicesChanged on every change).
