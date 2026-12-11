@@ -25,7 +25,8 @@ const item: BacklogItem = {
   createdAt: '2026-01-02T03:04:05Z', updatedAt: '2026-01-02T03:04:05Z', dispatchCount: 0, type: 'Research',
 };
 
-function fake(o: { fail?: string } = {}) {
+// hold: the move answers only once it settles.
+function fake(o: { fail?: string; hold?: Promise<void> } = {}) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   let entries = Object.values(files).map((f) => ({ name: f.name, path: f.path, folder: false, size: f.size, modified: '' }));
   const api = {
@@ -34,6 +35,7 @@ function fake(o: { fail?: string } = {}) {
       if (method === 'docs.list') return { path: '', entries };
       if (method === 'docs.read') return files[params.path as string];
       if (method === 'docs.moveToBacklog') {
+        if (o.hold) await o.hold;
         if (o.fail) throw new Error(o.fail);
         entries = entries.filter((e) => e.path !== params.path);
         return item;
@@ -117,7 +119,7 @@ describe('Documents: Move to Backlog', () => {
     expect(select.value).toBe('');
     expect(document.activeElement).toBe(select);
     expect([...select.options].filter((o) => !o.disabled).map((o) => o.value)).toEqual(['Fix', 'Feature', 'Infrastructure', 'Research', 'Other']);
-    expect(document.querySelector('[data-test=docs-move] [data-test=backlog-type-help]')!.textContent).toContain('Research: design docs, measurements, investigations, spikes, no product code');
+    expect(document.querySelector('[data-test=docs-move] [data-test=backlog-type-help]')!.textContent).toContain('Research: design docs, measurements, investigations, throwaway prototypes, no product code');
     expect(okButton().textContent).toBe('Move to Backlog');
     expect(okButton().disabled).toBe(true);
     expect(okButton().title).toBe('Choose a type first');
@@ -184,14 +186,9 @@ describe('Documents: Move to Backlog', () => {
   });
 
   it('Escape, ✕ and Cancel do nothing while the move runs', async () => {
-    let finish!: (v: unknown) => void;
-    const f = fake();
-    const inner = f.api.call;
-    f.api.call = (async (method: string, params: Record<string, unknown>) => {
-      if (method === 'docs.moveToBacklog') { f.calls.push({ method, params }); return new Promise((r) => { finish = r; }); }
-      return inner(method, params);
-    }) as typeof f.api.call;
-    const { w } = await opened('plan.md', f);
+    let finish!: () => void;
+    const hold = new Promise<void>((r) => { finish = r; });
+    const { w } = await opened('plan.md', fake({ hold }));
     await button(w).trigger('click');
     await flushPromises();
     await pick('Feature');
@@ -203,7 +200,7 @@ describe('Documents: Move to Backlog', () => {
     await flushPromises();
     expect(moveDialog()).not.toBeNull();
     expect((document.querySelector('[data-test=docs-move-cancel]') as HTMLButtonElement).disabled).toBe(true);
-    finish(item);
+    finish();
     await flushPromises();
     expect(moveDialog()).toBeNull();
     expect(w.get('[data-test=docs-moved]').text().replace(/\s+/g, ' ')).toBe('Moved to the backlog as B007');

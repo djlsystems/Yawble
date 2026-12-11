@@ -97,7 +97,7 @@ describe('Backlog: + Add item', () => {
     const help = dialog(w).get('[data-test=backlog-type-help]').text();
     for (const words of ['Fix: broken or wrong today: bugs, regressions, flaky or wrong tests, leaks', 'Feature: new or changed behaviour people use',
       'Infrastructure: build, release, deploy, cloud/Azure, CI tooling, migrations-only or plumbing with no user-visible change',
-      'Research: design docs, measurements, investigations, spikes, no product code', 'Other: fits none of these']) expect(help).toContain(words);
+      'Research: design docs, measurements, investigations, throwaway prototypes, no product code', 'Other: fits none of these']) expect(help).toContain(words);
 
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
     const save = () => w.get('[data-test=backlog-new-save]').element as HTMLButtonElement;
