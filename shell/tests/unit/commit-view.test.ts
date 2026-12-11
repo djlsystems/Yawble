@@ -22,7 +22,7 @@ const base = (over: Partial<CommitFound> = {}): CommitFound => ({
   isMerge: false, parents: ['1111111aaaaaaa'], made: { member: 'DeveloperAda', card: 12, deliverable: 10 },
   where: { inMain: true, branches: ['team/payments'], pushed: true, tags: [] },
   files: [{ path: 'src/refund.ts', status: 'modified', added: 3, deleted: 1, binary: false }],
-  codeShown: true, ...over,
+  ...over,
 });
 const diffOf = (path: string, over: Partial<CommitDiff> = {}): CommitDiff => ({
   path, status: 'modified', binary: false, tooLarge: false, added: 2, deleted: 1,
@@ -357,16 +357,14 @@ describe('the Commit view', () => {
     expect(w.find('[data-test=commit-copy]').exists()).toBe(true);
   });
 
-  it('code hidden (a cloud viewer): the commit and its files, no diff opens', async () => {
-    const core = fakeCore({ payments: base({ codeShown: false }) }, { 'src/refund.ts': diffOf('src/refund.ts') });
+  it('no hidden-code note: every file is a button that opens its diff', async () => {
+    const core = fakeCore({ payments: base() }, { 'src/refund.ts': diffOf('src/refund.ts') });
     const w = await view(core);
-    expect(w.get('[data-test=commit-code-hidden]').text()).toContain('not shown to cloud viewers');
-    expect(w.get('[data-test=commit-file]').text()).toContain('src/refund.ts');
-    expect(w.find('button[data-test=commit-file-open]').exists()).toBe(false);
+    expect(w.find('[data-test=commit-code-hidden]').exists()).toBe(false);
+    expect(w.find('button[data-test=commit-file-open]').exists()).toBe(true);
     await w.get('[data-test=commit-file-open]').trigger('click');
     await flushPromises();
-    expect(core.called('git.commitDiff')).toHaveLength(0);
-    expect(w.find('[data-test=diff-view]').exists()).toBe(false);
+    expect(core.called('git.commitDiff')).toHaveLength(1);
   });
 
   it('several teams: the first whose repository has it is shown', async () => {

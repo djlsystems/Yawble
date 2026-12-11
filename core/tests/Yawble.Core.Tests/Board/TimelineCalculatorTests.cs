@@ -309,10 +309,10 @@ public class TimelineCalculatorTests
     {
         var p = JsonNode.Parse(parameters)!.AsObject();
         Assert.True(RemoteAccess.Reads("timeline.get", p));
-        Assert.Null(RemoteAccess.Refusal("timeline.get", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("timeline.get", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("timeline.get", p, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("timeline.get", p, RemoteAccess.Full));
         // and a Visitor still cannot change the board
-        Assert.NotNull(RemoteAccess.Refusal("board.move", JsonNode.Parse("{\"card\":375,\"lane\":\"done\"}")!.AsObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.NotNull(RemoteAccess.Refusal("board.move", JsonNode.Parse("{\"card\":375,\"lane\":\"done\"}")!.AsObject(), RemoteAccess.Read));
     }
 
     [Fact]

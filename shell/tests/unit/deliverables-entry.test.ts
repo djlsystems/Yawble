@@ -137,7 +137,7 @@ describe("the team page's Deliverables, a team tile and the page's pane", () => 
 
 describe('the Backlog', () => {
   const item = (id: number, label: string, archivedAt: string | null = null) => ({
-    id, label, team: null, title: `Item ${label}`, body: 'spec', state: 'declared', archivedAt, dispatchedTeam: 'payments', dispatchedDeliverable: 20, dispatchedAt: at, inFlight: false, createdAt: at, updatedAt: at, dispatchCount: 2,
+    id, label, team: null, title: `Item ${label}`, body: 'spec', state: 'declared', archivedAt, dispatchedTeam: 'payments', dispatchedDeliverable: 20, dispatchedAt: at, inFlight: false, createdAt: at, updatedAt: at, dispatchCount: 2, type: 'Feature',
   });
   const dispatch = (team: string, teamId: number, deliverable: number) => ({ team, teamId, teamGone: false, deliverable, dispatchedAt: at, dispatchedBy: null, state: 'open', ending: null, busy: null, lastAt: at, cards: 1, cardsDone: 0, runs: 1, members: [], inputTokens: 0, outputTokens: 0, firstStart: null, lastEnd: null });
   const answers = {

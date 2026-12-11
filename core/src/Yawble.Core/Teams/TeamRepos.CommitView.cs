@@ -54,8 +54,8 @@ public sealed record CommitInfo(
 {
     public bool IsMerge => Parents is { Count: > 1 };
 
-    /// <summary>The window's contract (git.commitShow); absent optional fields are left out. <paramref name="codeShown"/>: false for a cloud viewer when members' code is not shown.</summary>
-    public JsonObject ToJson(bool codeShown = true)
+    /// <summary>The window's contract (git.commitShow); absent optional fields are left out. codeShown is always true (every viewer sees the diffs).</summary>
+    public JsonObject ToJson()
     {
         if (!Found) return new JsonObject { ["found"] = false, ["goneReason"] = GoneReason, ["sha"] = Sha };
         var o = new JsonObject
@@ -93,7 +93,7 @@ public sealed record CommitInfo(
         where["tags"] = new JsonArray([.. w.Tags.Select(t => (JsonNode?)t)]);
         o["where"] = where;
         o["files"] = new JsonArray([.. (Files ?? []).Select(f => (JsonNode)f.ToJson())]);
-        o["codeShown"] = codeShown;
+        o["codeShown"] = true;
         return o;
     }
 }

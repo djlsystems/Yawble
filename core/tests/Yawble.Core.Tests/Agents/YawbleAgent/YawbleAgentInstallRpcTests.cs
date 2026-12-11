@@ -52,7 +52,7 @@ public sealed class YawbleAgentInstallRpcTests : IDisposable
         File.WriteAllText(Target, "old");
     }
 
-    private static Actor CloudViewer(bool installs) => new(Actor.Cloud, "viewer") { CloudAllows = installs ? CloudAllows.None.With(CloudGroup.Installs, true) : CloudAllows.All.With(CloudGroup.Installs, false) };
+    private static Actor CloudViewer(bool full) => Actor.CloudViewer("viewer", full ? RemoteAccess.Full : RemoteAccess.Read);
 
     private static async Task<RpcException> Refused(Func<Task> act) => await Assert.ThrowsAsync<RpcException>(act);
 
@@ -74,7 +74,7 @@ public sealed class YawbleAgentInstallRpcTests : IDisposable
     }
 
     [Fact]
-    public async Task Install_ByACloudViewerWithInstallsOn_Runs_AndEveryoneElseIsRefusedBeforeAnythingIsFetched()
+    public async Task Install_ByAFullCloudViewer_Runs_AndAVisitorAndEveryoneElseAreRefusedBeforeAnythingIsFetched()
     {
         await using var kit = await LaunchKit.StartAsync();
         AgentReleases.Serve(_cloud, "2026.12.09.1");
@@ -87,7 +87,7 @@ public sealed class YawbleAgentInstallRpcTests : IDisposable
                 Assert.Equal("forbidden", (await Refused(() => rpc.DispatchAsync("agents.update", P(), Ct))).Code);
             }
         using (Actor.Use(CloudViewer(false)))
-            Assert.Equal(CloudAllows.Refusal(CloudGroup.Installs), (await Refused(() => rpc.DispatchAsync("agents.install", P(), Ct))).Message);
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, (await Refused(() => rpc.DispatchAsync("agents.install", P(), Ct))).Message);
         Assert.Empty(_cloud.Requested);
         Assert.False(File.Exists(Target));
 
@@ -216,10 +216,11 @@ public sealed class YawbleAgentInstallRpcTests : IDisposable
     }
 
     [Fact]
-    public void Update_IsAChange_InTheInstallsGroup_ForAFullViewerOnly()
+    public void Update_IsAChange_ForAFullViewerOnly()
     {
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["agents.update"]);
-        Assert.Equal(CloudGroup.Installs, RemoteAccess.GroupOf("agents.update", P()));
+        Assert.Null(RemoteAccess.Refusal("agents.update", P()));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("agents.update", P(), RemoteAccess.Read));
         Assert.True(AgentInfoRpc.Handles("agents.update"));
     }
 }

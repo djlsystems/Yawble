@@ -115,19 +115,17 @@ public sealed class RpcDispatcher(
             "agents.stopTest" => StopAgentTestAsync(parameters),
             "agents.testSessions" => AgentTestSessionsList(),
             "runs.list" => Task.FromResult(ListRuns()),
-            // The Cloud Link (optional, generic): attach this instance to a cloud site by a pairing code.
+            // The Cloud Link (optional, generic): attach this instance to an organization by request (a code, then an Org
+            // Admin's approval on the site). link. is refused remotely.
             "link.status" => Task.FromResult<JsonNode?>(Link().Status()),
             "link.pair" => PairAsync(parameters, ct),
+            // Cancels a request that is starting or awaiting approval.
             "link.cancel" => CancelPairingAsync(ct),
-            // The person's Connect on an attachment that waits: the app's own window only (never the Concierge, a
-            // companion or an agent, and link. is refused remotely).
-            "link.confirm" => Task.FromResult<JsonNode?>(ConfirmPairing()),
             "link.forget" => ForgetAsync(ct),
-            "link.setAllowHostTerminals" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllowHostTerminals(parameters?["allow"]?.GetValue<bool>() ?? false))),
-            // Settings > Cloud Link, "Show members' code to cloud viewers" (the window only: link. is refused remotely).
-            // Settings > Cloud Link, the groups cloud viewers may be allowed ({ hostPrograms: true, ... }; the window only).
+            // Clears how the last request ended, once the person read it: the app's own window only.
+            "link.dismissEnded" => Task.FromResult<JsonNode?>(WindowOnly(() => Then(() => Link().DismissEnded()))),
+            // Settings > Cloud Link: the yawble-agent allowance ({ yawbleAgent: true | false }; the window only).
             "link.setAllows" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllows(parameters))),
-            "link.setShowCode" => Task.FromResult<JsonNode?>(Then(() => Link().SetShowCode(parameters?["show"]?.GetValue<bool>() ?? true))),
             // Signed calls (Link/DeviceKeys.cs): the enrolled devices, the requests waiting, and the mode. The window's
             // alone: link. is refused remotely, and the Concierge, a companion or an agent is refused here.
             "link.devices" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.ToJson())),
@@ -204,18 +202,11 @@ public sealed class RpcDispatcher(
         return Link().Status();
     }
 
-    private JsonNode? ConfirmPairing()
-    {
-        if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
-            throw new RpcException("person_only", "connecting this computer to a cloud site is confirmed in the app's own window");
-        return Link().ConfirmPairing();
-    }
-
-    /// <summary>A device-key call: the app's own window only (approving a device is the person's at the computer).</summary>
+    /// <summary>A device-key call (and the like): the app's own window only (approving a device is the person's at the computer).</summary>
     private static JsonNode? WindowOnly(Func<JsonNode?> call)
     {
         if (Provenance.Actor.Current is { } actor && actor.Via != Provenance.Actor.App)
-            throw new RpcException("person_only", "devices are approved, removed and set in the app's own window on this computer");
+            throw new RpcException("person_only", "this is done in the app's own window on this computer");
         return call();
     }
 
@@ -362,13 +353,13 @@ public sealed class RpcDispatcher(
 
     /// <summary>
     /// An agent's terminal is a session on this computer the person watches and types into: the window, or a Cloud Link viewer
-    /// under "Agent terminals and Debug runs".
+    /// with full access.
     /// </summary>
     private static void WindowOnly()
     {
-        if (!Yawble.Core.Link.CloudAllows.Permit(Provenance.Actor.Current, Yawble.Core.Link.CloudGroup.AgentTerminals))
+        if (!Yawble.Core.Link.RemoteAccess.Permits(Provenance.Actor.Current))
             throw new RpcException("forbidden", Provenance.Actor.Current is { Via: Provenance.Actor.Cloud }
-                ? Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.AgentTerminals) : "an agent's terminal is opened in the app's window on this computer");
+                ? Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal : "an agent's terminal is opened in the app's window on this computer");
     }
 
     private async Task<JsonNode?> SchedulerState(CancellationToken ct) => Serialize(await scheduler!(ct));

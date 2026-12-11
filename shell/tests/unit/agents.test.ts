@@ -6,7 +6,7 @@ import type { DetectedCli } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
-import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 // Settings > Agents, the detection side, against a scripted core (a fake API: no core, no CLI, no network port): a
 // live agents.detect on open, one tile per CLI, install help only when not found, and Test opening the CLI in the sandbox
@@ -299,28 +299,27 @@ describe('agents screen: detection', () => {
     expect(w.find('[data-test=agents-test-note]').exists()).toBe(false);
   });
 
-  it('a cloud viewer sees every agent; what its Cloud Link groups do not allow is disabled with the line that says where to allow it', async () => {
-    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+  it('a Visitor in the cloud sees every agent with the changes disabled; a full-access viewer may use them all', async () => {
+    applyRemoteAccess('read');
     try {
       const { api, calls } = fakeApi({ ...quiet, 'agents.detect': () => [claude, grokMissing] }, true);
       const w = mount(AgentsDialog, { props: { api } });
       await flushPromises();
-      // Custom agents are listed in the cloud too; the Terminal / Test sessions are not asked for while their group is off.
+      // Custom agents are listed in the cloud too; the Terminal / Test sessions are not asked for by a Visitor.
       expect(calls.map((c) => c.method)).toContain('agentProfiles.list');
       expect(calls.map((c) => c.method)).not.toContain('agents.testSessions');
       expect(w.get('[data-test=agent-cli-claude] [data-test=cli-found]').text()).toBe('Found');
       for (const b of ['terminal-claude', 'test-claude', 'tile-model', 'tile-update', 'tile-duplicate'])
         expect(w.get(`[data-test=agent-cli-claude] [data-test=${b}]`).attributes('disabled'), b).toBeDefined();
       expect(w.get('[data-test=agent-cli-claude] [data-test=tile-cmd]').attributes('disabled')).toBeUndefined();
-      expect(w.findAll('[data-test=only-on-computer]').map((p) => p.attributes('data-group'))).toEqual(['agentTerminals', 'installs', 'hostPrograms']);
-      expect(w.get('[data-group=installs]').text()).toBe(onlyOnComputerText('installs'));
+      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
 
-      cloudAllows.value = { ...cloudAllows.value, agentTerminals: true, installs: true };
+      applyRemoteAccess('full');
       await flushPromises();
-      expect(w.get('[data-test=agent-cli-claude] [data-test=test-claude]').attributes('disabled')).toBeUndefined();
-      expect(w.get('[data-test=agent-cli-claude] [data-test=tile-update]').attributes('disabled')).toBeUndefined();
-      expect(w.findAll('[data-test=only-on-computer]').map((p) => p.attributes('data-group'))).toEqual(['hostPrograms']);
-    } finally { cloudAllows.value = null; }
+      for (const b of ['terminal-claude', 'test-claude', 'tile-model', 'tile-update', 'tile-duplicate'])
+        expect(w.get(`[data-test=agent-cli-claude] [data-test=${b}]`).attributes('disabled'), b).toBeUndefined();
+      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
   });
 
   it('the renderer may call agents.* through the bridge', () => {
@@ -504,8 +503,8 @@ describe('agents screen: Yawble Agent', () => {
     expect(w.find('[data-test=agents-error]').exists()).toBe(false);
   });
 
-  it('a cloud viewer sees the access status with no sign-in to allow; Update follows installs', async () => {
-    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: true };
+  it('a cloud viewer sees the access status with no sign-in to allow; Update is for full access only', async () => {
+    applyRemoteAccess('read');
     try {
       const { api } = fakeApi({ ...quiet, 'agents.detect': () => [yawbleFound('signed-in', 'x')], 'credentials.status': () => signedIn }, true);
       const w = mount(AgentsDialog, { props: { api } });
@@ -513,13 +512,13 @@ describe('agents screen: Yawble Agent', () => {
       expect(w.get('[data-test=yawble-cloud-status]').text()).toBe('Ready on cloud.yawble.ai: model calls are billed to Acme');
       expect(w.find('[data-test=yawble-cloud-signout]').exists()).toBe(false);
       expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').attributes('disabled')).toBeDefined();
-      expect(w.find('[data-group=credentials]').exists()).toBe(false);
-      cloudAllows.value = { ...cloudAllows.value, credentials: true, installs: true };
+      expect(w.find('[data-test=agents-remote-note]').exists()).toBe(false);
+      applyRemoteAccess('full');
       await flushPromises();
       expect(w.get('[data-test=agent-cli-yawble-agent] [data-test=tile-update]').attributes('disabled')).toBeUndefined();
-      expect(w.find('[data-group=credentials]').exists()).toBe(false);
+      expect(w.find('[data-test=yawble-cloud-signout]').exists()).toBe(false);
       expect(w.get('[data-test=agents-remote-note]').text()).toContain("Yawble Agent's need no terminal");
-    } finally { cloudAllows.value = null; }
+    } finally { applyRemoteAccess('full'); }
   });
 });
 

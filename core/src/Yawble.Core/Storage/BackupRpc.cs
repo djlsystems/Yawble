@@ -4,7 +4,7 @@ using Yawble.Core.Provenance;
 
 namespace Yawble.Core.Storage;
 
-/// <summary>ops.backups (list), ops.backupNow, ops.restore (stages it; applied at the next start), ops.restoreStatus. Restore is the person's alone: the window, or a Cloud Link viewer under "Backups and restore"; never an agent, the Concierge or a trigger.</summary>
+/// <summary>ops.backups (list), ops.backupNow, ops.restore (stages it; applied at the next start), ops.restoreStatus. Restore is the person's alone: the window, or a Cloud Link viewer with full access; never an agent, the Concierge or a trigger.</summary>
 public sealed class BackupRpc(BackupService backups)
 {
     public static bool Handles(string method) => method is "ops.backups" or "ops.backupNow" or "ops.restore" or "ops.restoreStatus" or "ops.setKeepDaily" or "ops.keepDaily";
@@ -12,13 +12,13 @@ public sealed class BackupRpc(BackupService backups)
     public BackupService Service => backups;
 
     public static string? RestoreRefusal(Actor? actor) =>
-        actor is { Via: Actor.App } or { Via: Actor.External, ApprovedBy: not null } || Link.CloudAllows.Permit(actor, Link.CloudGroup.Backups) ? null
-            : actor is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Backups)
+        actor is { Via: Actor.App } or { Via: Actor.External, ApprovedBy: not null } || Link.RemoteAccess.Permits(actor) ? null
+            : actor is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
             : "a backup can only be restored by the person, in the app's Settings on this computer";
 
     public static string? BackupNowRefusal(Actor? actor) =>
-        actor is { Via: Actor.App or Actor.Concierge } or { Via: Actor.External, ApprovedBy: not null } || Link.CloudAllows.Permit(actor, Link.CloudGroup.Backups) ? null
-            : actor is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Backups)
+        actor is { Via: Actor.App or Actor.Concierge } or { Via: Actor.External, ApprovedBy: not null } || Link.RemoteAccess.Permits(actor) ? null
+            : actor is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
             : "a backup can only be made from the app's window or by the Concierge on this computer";
 
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)

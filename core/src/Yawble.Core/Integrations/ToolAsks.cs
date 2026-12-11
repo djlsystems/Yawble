@@ -599,8 +599,8 @@ public sealed class ToolAskService
     public async Task<JsonObject> InstallAsync(long id, CancellationToken ct)
     {
         var who = Provenance.Actor.Current;
-        if (who is null || !Link.CloudAllows.Permit(who, Link.CloudGroup.Installs))
-            throw new RpcException("forbidden", who is { Via: Provenance.Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs) : InstallRefusal);
+        if (who is null || !Link.RemoteAccess.Permits(who))
+            throw new RpcException("forbidden", who is { Via: Provenance.Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal : InstallRefusal);
         var ask = Asks().FirstOrDefault(a => a.Id == id) ?? throw _asks.NotWaiting(id);
         var tool = ToolCatalog.Find(ask.Tool) ?? throw new ArgumentException($"'{ask.Tool}' is not in the app's catalog");
         var linux = _host.IsWindows ? null : _host.LinuxInstall;

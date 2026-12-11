@@ -558,7 +558,6 @@ public sealed class CoreServices : IAsyncDisposable
             (team, member, text, causation, ct) => Bus.PersonTellAsync(team, member, text, causation, ct),
             canonicalize: Yawble.Core.Policy.HostPathCanonicalizer.Canonicalize);
         BindFolderAsksToBus();
-        BindIntegrationsToLink();
         // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
@@ -623,7 +622,6 @@ public sealed class CoreServices : IAsyncDisposable
             TeamFoldersOf = teamId => hostTasks!.Store.TeamName(teamId) is { } teamName
                 ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. Policies.TeamFolders(teamId).Select(f => f.Path)]
                 : [],
-            CloudMayDefine = () => Link.AllowsHostTerminals,
         };
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
@@ -992,13 +990,6 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>The backup service is made before the database is migrated; it copies the Connections through their service from here on.</summary>
     private void BindConnectionsToBackups() => _host.ConnectionsForBackups.Bind(Connections);
 
-    /// <summary>A remote viewer may detect or discover a CLI that is already added, not a new unknown one.</summary>
-    private void BindIntegrationsToLink()
-    {
-        Link.IsIntegration = Integrations.HasIntegration;
-        Link.IsRemoteMcp = Integrations.IsRemoteMcp;
-    }
-
     /// <summary>The Diagnostics log is open before any service: what it writes reaches who tails the logs from here on.</summary>
     private void BindLogTailToDiagnostics() => _host.Diagnostics.Tail = _logTail;
 
@@ -1099,13 +1090,10 @@ public sealed class CoreServices : IAsyncDisposable
             .RequiredWhen(Launch.Launcher is not null, "LaunchWiring.HostRefusals", Launch.HostRefusals, nameof(BindNetworkAsksToBusAndGateway), NoLauncher)
             .Required("BusEngine.ToolAsks", Bus.ToolAsks, nameof(BindToolAsksToBus))
             .Required("BusEngine.FolderAsks", Bus.FolderAsks, nameof(BindFolderAsksToBus))
-            .Required("CloudLink.IsIntegration", Link.IsIntegration, nameof(BindIntegrationsToLink))
-            .Required("CloudLink.IsRemoteMcp", Link.IsRemoteMcp, nameof(BindIntegrationsToLink))
             .RequiredWhen(repositories, "IntegrationService.HostTasks", Integrations.HostTasks, nameof(BindHostTasksToIntegrations), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.ShimDir", hostTasks?.ShimDir, nameof(MakeHostTasks), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.RepoNamesOf", hostTasks?.RepoNamesOf, nameof(MakeHostTasks), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.TeamFoldersOf", hostTasks?.TeamFoldersOf, nameof(MakeHostTasks), NoRepositories)
-            .RequiredWhen(repositories, "HostTaskService.CloudMayDefine", hostTasks?.CloudMayDefine, nameof(MakeHostTasks), NoRepositories)
             .Required("ScriptCalls.HostTasks", _scriptHostTasksReady.Task.IsCompleted ? this : null, nameof(BindHostTasksToScripts))
             .Required("BusEngine.Board", Bus.Board, nameof(BindBoardToBus))
             .Required("BusEngine.TranscriptOf", Bus.TranscriptOf, nameof(MakeBoard))

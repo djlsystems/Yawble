@@ -72,7 +72,7 @@ public sealed partial class BoardStore
     private static ItemRow ReadItemAt(Microsoft.Data.Sqlite.SqliteDataReader r, int o) => new(
         r.GetInt64(o), r.IsDBNull(o + 1) ? null : r.GetString(o + 1), r.GetString(o + 2), r.GetString(o + 3), r.GetString(o + 4), r.GetDouble(o + 5),
         r.IsDBNull(o + 6) ? null : r.GetString(o + 6), r.IsDBNull(o + 7) ? null : r.GetString(o + 7), r.IsDBNull(o + 8) ? null : r.GetInt64(o + 8),
-        r.IsDBNull(o + 9) ? null : r.GetString(o + 9), r.GetString(o + 10), r.GetString(o + 11));
+        r.IsDBNull(o + 9) ? null : r.GetString(o + 9), r.GetString(o + 10), r.GetString(o + 11), r.GetString(o + 12));
 
     private static string Ids(IEnumerable<long> ids) => JsonSerializer.Serialize(ids.Distinct());
 }
