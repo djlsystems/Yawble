@@ -306,7 +306,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     says where the access stands and why: not linked ("Connect this computer to Yawble Cloud to use yawble-agent",
     with **Open Settings → Cloud Link**), "Turned off for this computer" (the yawble-agent item in Settings → Cloud
     Link is off; with the same button), "Turned off by your organization", ended (with the site's sentence on why:
-    detached, moved to another organization, organization suspended, the connecting person left, not confirmed yet),
+    detached, moved to another organization, organization suspended or deleted, the connecting person left),
     waiting for the access, ready (billed to the organization), or Yawble Cloud's refusal as it is.
   - **Install** (not installed) and **Update** (installed) open no terminal: the app downloads Yawble Agent from Yawble
     Cloud, checks it and puts it in place, showing **Installing…** or **Updating…** while it works. Then the card says
@@ -469,8 +469,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   command. The choices:
   - **Install** runs exactly `winget install --id <id> --exact --source winget --silent --accept-package-agreements
     --accept-source-agreements --disable-interactivity` (plus `--scope user` for Python), in the app on this computer,
-    the same way as installing Git. From the window, or over the Cloud Link while **Installs and updates** is allowed in
-    Settings > Cloud Link; never from `yawble-companion`.
+    the same way as installing Git. From the window, or over the Cloud Link by a viewer with full access; never from
+    `yawble-companion`.
     Afterwards the app looks for the program again. When it is found, every open request for that tool closes and each
     team's Manager is told "<tool> is installed; retry what was blocked". When it is not, the item stays open with
     winget's message and **Try again**.
@@ -506,9 +506,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   is open (its team and member filters apply). On Windows a machine-wide tool says "Windows may ask for permission". While
   winget runs the item says what it is doing (installing, then looking for the program) and its buttons wait; when the
   program is found the item goes and a line says the tool is installed. **Not now** takes an optional note for the
-  agent. A remote view shows **Install** disabled, with a line that says to turn on **Installs and updates** in
-  Settings > Cloud Link on the computer, until that is allowed; it shows **Not now**, and on Linux and macOS
-  **Check again** too.
+  agent. A remote view with full access shows **Install** and **Not now** as the window does, and on Linux and macOS
+  **Check again** too; a Workgroup Visitor's view shows them turned off.
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
@@ -691,8 +690,7 @@ public https sites that are not on their allowlist, without a network request fo
 - It can read a team's code to answer a question about it: a folder's files, a file's lines, and a search for a
   text. It reads what is committed in the team's repository, at the base branch or at a branch or commit you name,
   and never a member's working folder, so work a member has not committed is not there. It only reads. Files whose
-  names may hold secrets (the ones the Code dialog hides) are not read or searched. Over the Cloud Link it reads
-  code only while **Show members' code to cloud viewers** is on. Paired companion apps do not have these tools.
+  names may hold secrets (the ones the Code dialog hides) are not read or searched. Paired companion apps do not have these tools.
 - It can tell a Manager, answer a team's question, create a team, pause or resume a team, nudge, close or extend a
   deliverable, and add, dispatch, move or comment on backlog items and cards.
 - Its `backlog_add` needs a type, one of Fix, Feature, Infrastructure, Research or Other (the tool lists what each
@@ -923,9 +921,8 @@ public https sites that are not on their allowlist, without a network request fo
     and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
     moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
-  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
-    group: while it is on, a Workgroup Visitor reads the statistics too, as a Workgroup Visitor reads the Deliverables page; off, every
-    viewer is told to turn it on on the computer. Reading them is not in the audit log.
+  - Over the Cloud Link every viewer reads it, a Workgroup Visitor too, as a Workgroup Visitor reads the Deliverables
+    page. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
@@ -1505,9 +1502,8 @@ when none is found, or with the version it found when that is older. Where the a
     - Closing the app ends a Debug run; it is not started again.
     - Debug needs a Node.js with its built-in inspector. A Debug run on one without it fails with that reason; it
       never runs the script without breakpoints.
-    - Breakpoints and Debug are in the app's own window, and over the Cloud Link while **Agent terminals and Debug
-      runs** is allowed in Settings > Cloud Link. Without it a Cloud Link viewer sees the breakpoints, that the run is
-      paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
+    - Breakpoints and Debug are in the app's own window, and over the Cloud Link for a viewer with full access. A
+      Workgroup Visitor sees the breakpoints, that the run is paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
     - Where the editor is the plain text box, there are no breakpoints.
   - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
     list shows earlier runs. An ended run is deleted, with its output, once it is older than 30 days (the Script runs
