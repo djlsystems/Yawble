@@ -78,6 +78,13 @@ public class GatewayNameResolveTests
         }
     }
 
+    /// <summary>The JSON error's message in a response read by <see cref="SendAsync"/> (its head, a blank line, then the body).</summary>
+    private static string Message(string rest)
+    {
+        var body = rest[(rest.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4)..];
+        return System.Text.Json.Nodes.JsonNode.Parse(body)!["error"]!["message"]!.GetValue<string>();
+    }
+
     private static string Connect(string host) => $"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n";
 
     private static void AssertNameDidNotResolve(Rig rig, long run, string host, string status, string rest, string code)
@@ -129,7 +136,7 @@ public class GatewayNameResolveTests
         await using var rig = await StartAsync(4, "pkgs.example.com");
         var (status, rest) = await SendAsync(rig.Gateway, Connect("other.example.com"));
         Assert.Equal("HTTP/1.1 403 Forbidden", status);
-        Assert.Contains(RunGateway.NotOnAllowlist, rest);
+        Assert.Contains(RunGateway.NotOnAllowlist, Message(rest));
         Assert.DoesNotContain("X-Yawble-Gateway", rest);
         Assert.Equal("other.example.com", Assert.Single(rig.Refusals.Hosts));
         Assert.DoesNotContain("other.example.com", rig.F.Dialer!.Resolved);
