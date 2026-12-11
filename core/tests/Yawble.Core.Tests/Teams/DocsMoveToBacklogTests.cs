@@ -79,7 +79,7 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
         Assert.False(File.Exists(DocPath("Alpha", "specs/login.md")));
         Assert.True(Directory.Exists(DocPath("Alpha", "specs"))); // only the document goes, as docs.delete does
         // The answer is backlog.add's: the same fields, and the item is on the backlog as listed.
-        var added = (await _bus.Board!.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x" }, Ct))!.AsObject();
+        var added = (await _bus.Board!.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x", ["type"] = "Other" }, Ct))!.AsObject();
         Assert.Equal(added.Select(kv => kv.Key).Order(), item.Select(kv => kv.Key).Order());
         var listed = Assert.Single(await Backlog(), i => i!["id"]!.GetValue<long>() == item["id"]!.GetValue<long>());
         Assert.Equal("Login form", listed!["title"]!.GetValue<string>());
