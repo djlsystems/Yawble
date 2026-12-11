@@ -220,12 +220,14 @@ public class TerminalOutputFollowersTests
             Assert.True(link.ViewsTerminal("member:1"));
             Assert.False(link.ViewsTerminal("member:2"));
 
-            // A refused attach follows nothing: a Visitor's, a host terminal's while those are off, an agent's Test session's.
+            // A full viewer may attach a host terminal, and then follows it.
+            Assert.Null((await Remote("terminal.attach", "host:claude", "full"))["error"]);
+            Assert.True(link.ViewsTerminal("host:claude"));
+
+            // A refused attach follows nothing: a Visitor's, an agent's Test session's.
             Assert.NotNull((await Remote("terminal.attach", "member:2", "read"))["error"]);
-            Assert.NotNull((await Remote("terminal.attach", "host:claude", "full"))["error"]);
             Assert.NotNull((await Remote("terminal.attach", Yawble.Core.Agents.AgentTestSessions.ChannelPrefix + "claude", "full"))["error"]);
             Assert.False(link.ViewsTerminal("member:2"));
-            Assert.False(link.ViewsTerminal("host:claude"));
             Assert.False(link.ViewsTerminal(Yawble.Core.Agents.AgentTestSessions.ChannelPrefix + "claude"));
 
             link.NobodyViews();
