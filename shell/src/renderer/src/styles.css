@@ -200,8 +200,10 @@ code, .mono { font-family: ui-monospace, monospace; font-size: 12px; }
      and the Logs' bars, and squeezed the Composer's pickers for a Visitor. */
   :root[data-remote-access="read"] .app.phone > .main > header.bar { padding-right: calc(150px + env(safe-area-inset-right, 0px)); }
   /* A dialog's sheet (Modal.vue) covers the top bar, so its own header keeps the chip's room: Close stays left of the
-     chip. Only a sheet's header: a bar inside the sheet's body is not hit. */
-  :root[data-remote-access="read"] .modal.sheet > header.row { padding-right: calc(150px + env(safe-area-inset-right, 0px)); }
+     chip. The chip ("Read-only (Workgroup Visitor)", remoteAccess.ts) is about 183 px wide and 8 px from the edge, so
+     the room is 196 px (150 px left 51% of Close under it); a 360 px phone still gives the title about 98 px. Only a
+     sheet's header: a bar inside the sheet's body is not hit. */
+  :root[data-remote-access="read"] .modal.sheet > header.row { padding-right: calc(196px + env(safe-area-inset-right, 0px)); }
 }
 
 /* A commit ID the core confirmed (commitResolve.ts): a link in the accent colour, wherever the text was rendered.
