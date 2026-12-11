@@ -38,7 +38,7 @@ public sealed class ConciergeReadTools(
 {
     // remote: whether this turn's message came from anywhere but the app's window on this computer. Not said means remote:
     // the reads keep to what RemoteAccess shows a Cloud Link viewer. actsRemote (else remote): whether backup_now is refused,
-    // as the turn's other actions are (a Cloud Link turn under "Concierge actions" acts as the window's).
+    // as the turn's other actions are (a Cloud Link turn from a viewer with full access acts as the window's).
 
     /// <summary>The read tools a turn from the Cloud Link may not use (they change something, or say what stays on the computer).</summary>
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];

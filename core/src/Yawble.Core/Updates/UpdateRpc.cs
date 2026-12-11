@@ -7,7 +7,7 @@ namespace Yawble.Core.Updates;
 /// <summary>
 /// updates.status (also for cloud viewers), and what changes or installs: updates.check, updates.download,
 /// updates.setAuto and updates.installer (the verified installer the window quits and runs), for the person in the app's
-/// window on this computer, or a Cloud Link viewer under "Installs and updates".
+/// window on this computer, or a Cloud Link viewer with full access.
 /// </summary>
 public sealed class UpdateRpc(UpdateService updates)
 {

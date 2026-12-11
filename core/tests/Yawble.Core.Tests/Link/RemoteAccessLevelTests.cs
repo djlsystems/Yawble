@@ -21,8 +21,8 @@ public class RemoteAccessLevelTests
     {
         foreach (var method in new[] { "teams.releaseCheckAgain", "teams.releaseUpdateCheckout" })
         {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(method, null, CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
         }
     }
 
@@ -47,7 +47,9 @@ public class RemoteAccessLevelTests
         Assert.True(stray.Count == 0, "in the table but not an allowed method: " + string.Join(", ", stray));
     }
 
-    public static TheoryData<string> ReadMethods() => [.. RemoteAccess.Kinds.Where(k => k.Value != RemoteAccess.Kind.Changes).Select(k => k.Key)];
+    /// <summary>The reads every viewer makes (the few a full viewer's only, <see cref="RemoteAccess.FullViewerReads"/>, are tested on their own).</summary>
+    public static TheoryData<string> ReadMethods() =>
+        [.. RemoteAccess.Kinds.Where(k => k.Value != RemoteAccess.Kind.Changes && !RemoteAccess.FullViewerReads.Contains(k.Key)).Select(k => k.Key)];
 
     public static TheoryData<string> ChangeMethods() => [.. RemoteAccess.Kinds.Where(k => k.Value == RemoteAccess.Kind.Changes).Select(k => k.Key)];
 
@@ -56,10 +58,9 @@ public class RemoteAccessLevelTests
     public void AReadCall_PassesForAReadOnlyViewer_AsForAFullOne(string method)
     {
         Assert.True(RemoteAccess.Reads(method, null));
-        // Whatever refuses it for every viewer (window-only methods) still does; the access never does.
-        Assert.Equal(RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full),
-            RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.NotEqual(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        // A read passes for every viewer: the access never refuses it.
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
     }
 
     [Theory]
@@ -75,7 +76,7 @@ public class RemoteAccessLevelTests
     [InlineData("code.read")]
     [InlineData("core.getInfo")]
     public void TheScreensData_IsReadable(string method) =>
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Read));
 
     /// <summary>The Scripts place in a remote view: a Visitor reads every script read, and no change of a script passes.</summary>
     [Fact]
@@ -83,22 +84,22 @@ public class RemoteAccessLevelTests
     {
         Assert.NotEmpty(Yawble.Core.Ui.ScriptsRpc.Reads);
         foreach (var read in Yawble.Core.Ui.ScriptsRpc.Reads)
-            Assert.Null(RemoteAccess.Refusal(read, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, null, RemoteAccess.Read));
         foreach (var change in Yawble.Core.Ui.ScriptsRpc.Changes)
         {
-            Assert.Equal(Visitor, RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(Visitor, RemoteAccess.Refusal(change, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, null, RemoteAccess.Full));
         }
         // What the page hears: a run's state and output, a change to the working files, proposals and the code concierge's turn.
         string[] pushes = [Yawble.Core.Ui.ScriptsRpc.RunEvent, Yawble.Core.Ui.ScriptsRpc.OutputEvent, Yawble.Core.Ui.ScriptsRpc.FilesEvent,
             Yawble.Core.Ui.ScriptsRpc.ProposalsEvent, Yawble.Core.Scripts.ScriptCodeConcierge.TurnEvent,
             Yawble.Core.Ui.ScriptsRpc.DebugPausedEvent, Yawble.Core.Ui.ScriptsRpc.DebugResumedEvent, Yawble.Core.Ui.ScriptsRpc.BreakpointsEvent];
-        // Breakpoints and a Debug run's controls are the window's alone: refused for a full viewer too.
+        // Breakpoints and a Debug run's controls: a full viewer's, refused for a Visitor.
         Assert.NotEmpty(Yawble.Core.Ui.ScriptsRpc.WindowOnly);
-        foreach (var local in Yawble.Core.Ui.ScriptsRpc.WindowOnly)
+        foreach (var debug in Yawble.Core.Ui.ScriptsRpc.WindowOnly)
         {
-            Assert.Equal(Visitor, RemoteAccess.Refusal(local, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Equal(CloudAllows.Refusal(CloudGroup.AgentTerminals), RemoteAccess.Refusal(local, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(Visitor, RemoteAccess.Refusal(debug, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(debug, null, RemoteAccess.Full));
         }
         Assert.All(pushes, e => Assert.Equal(RemoteAccess.Read, PushAccess.Of(e)));
         Assert.All(pushes, e => Assert.True(CloudLink.Forwards(e)));
@@ -109,7 +110,7 @@ public class RemoteAccessLevelTests
     public void AChangeCall_IsRefusedForAReadOnlyViewer_WithTheVisitorSentence(string method)
     {
         Assert.False(RemoteAccess.Reads(method, null));
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
     }
 
     [Theory]
@@ -121,8 +122,8 @@ public class RemoteAccessLevelTests
     public void Terminals_AreChanges_HostOrAgent(string method, string channel)
     {
         var p = new JsonObject { ["channel"] = channel };
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.Equal(Visitor, RemoteAccess.Refusal("hostTerminal.start", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("hostTerminal.start", null, RemoteAccess.Read));
     }
 
     [Fact]
@@ -131,9 +132,9 @@ public class RemoteAccessLevelTests
         Assert.False(RemoteAccess.Kinds.ContainsKey("teams.somethingNew"));
         Assert.True(RemoteAccess.OnAllowList("teams.somethingNew"));
         Assert.False(RemoteAccess.Reads("teams.somethingNew", null));
-        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.somethingNew", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.somethingNew", null, RemoteAccess.Read));
         // A full viewer is not refused by the table (the handler answers it).
-        Assert.Null(RemoteAccess.Refusal("teams.somethingNew", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("teams.somethingNew", null, RemoteAccess.Full));
     }
 
     /// <summary>Custom agents appear in the cloud's agent pickers: the agentProfiles reads pass for every viewer.</summary>
@@ -144,8 +145,8 @@ public class RemoteAccessLevelTests
     public void TheAgentProfileReads_PassForEveryViewer(string method)
     {
         Assert.True(RemoteAccess.Reads(method, null));
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
     }
 
     [Theory]
@@ -153,8 +154,8 @@ public class RemoteAccessLevelTests
     [InlineData("teams.syncToBase")]
     public void AGetOrSetCall_ReadsWithoutOn_ChangesWithIt(string method)
     {
-        Assert.Null(RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1, ["on"] = true }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1, ["on"] = true }, RemoteAccess.Read));
     }
 
     [Fact]
@@ -162,15 +163,15 @@ public class RemoteAccessLevelTests
     {
         // teams.deliverableExpiry is a get-or-set on "days"; bus.deliverableExtend changes the deliverable.
         Assert.True(RemoteAccess.OnAllowList("teams.deliverableExpiry"));
-        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["on"] = true }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["days"] = 7 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["days"] = 7 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["on"] = true }, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["days"] = 7 }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.deliverableExpiry", new JsonObject { ["teamId"] = 1, ["days"] = 7 }, RemoteAccess.Full));
 
         Assert.True(RemoteAccess.OnAllowList("bus.deliverableExtend"));
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["bus.deliverableExtend"]);
-        Assert.Equal(Visitor, RemoteAccess.Refusal("bus.deliverableExtend", new JsonObject { ["teamId"] = 1, ["deliverable"] = 4 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("bus.deliverableExtend", new JsonObject { ["teamId"] = 1, ["deliverable"] = 4 }, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("bus.deliverableExtend", new JsonObject { ["teamId"] = 1, ["deliverable"] = 4 }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("bus.deliverableExtend", new JsonObject { ["teamId"] = 1, ["deliverable"] = 4 }, RemoteAccess.Full));
         Assert.False(RemoteAccess.Kinds.ContainsKey("teams.setDeliverableExpiry")); // the setting has one method, a get-or-set
     }
 
@@ -192,8 +193,8 @@ public class RemoteAccessLevelTests
     [Theory]
     [MemberData(nameof(ChangeMethods))]
     public void AFullViewer_IsCheckedAsAViewerWithNoAccessLevelGiven(string method) =>
-        Assert.Equal(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None),
-            RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.Refusal(method, null),
+            RemoteAccess.Refusal(method, null, RemoteAccess.Full));
 
     [Fact]
     public void TheHello_CarriesTheAccessCapability_AndItsFields()
@@ -391,8 +392,8 @@ public class RemoteAccessLevelTests
     {
         Assert.True(RemoteAccess.OnAllowList(method), $"{method} should be on the allow list (a prefix)");
         Assert.False(RemoteAccess.Kinds.ContainsKey(method));
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.NotEqual(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+        Assert.NotEqual(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Full));
     }
 
     [Fact]
@@ -416,7 +417,7 @@ public class RemoteAccessLevelTests
     [InlineData("board.list.move")]
     [InlineData("")]
     public void ANameThatOnlyLooksLikeARead_IsNotARead(string method) =>
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
 
     // ------------------------------------------------------------------ terminals and read-looking changes
 
@@ -424,11 +425,11 @@ public class RemoteAccessLevelTests
     [InlineData("terminal.openInteractive", "member:3")]
     [InlineData("terminal.input", "host:1")]
     [InlineData("terminal.stop", "member:3")]
-    public void AnInteractiveTerminal_IsRefusedForRead_EvenWithHostTerminalsAllowed(string method, string channel)
+    public void AnInteractiveTerminal_IsRefusedForRead(string method, string channel)
     {
         var p = new JsonObject { ["channel"] = channel, ["data"] = "ls\r" };
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.Equal(Visitor, RemoteAccess.Refusal("hostTerminal.start", new JsonObject(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("hostTerminal.start", new JsonObject(), RemoteAccess.Read));
     }
 
     /// <summary>Changes whose verb is one the audit log treats as a read (check, test, preview, attach, input...).</summary>
@@ -451,7 +452,7 @@ public class RemoteAccessLevelTests
     public void AChangeThatLooksLikeARead_IsRefusedForRead(string method)
     {
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[method]);
-        Assert.Equal(Visitor, RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1 }, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
     }
 
     [Theory]
@@ -461,15 +462,15 @@ public class RemoteAccessLevelTests
     public void AGetOrSetCall_WithAnyOnValue_IsAChange(string json)
     {
         var p = (JsonObject)JsonNode.Parse(json)!;
-        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.push", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.syncToBase", (JsonObject)p.DeepClone(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.push", p, RemoteAccess.Read));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.syncToBase", (JsonObject)p.DeepClone(), RemoteAccess.Read));
     }
 
     [Fact]
     public void AReadOnlyViewer_GetsTheVisitorSentence_ForWindowOnlyChangesToo()
     {
         foreach (var method in new[] { "link.settings", "credentials.setAnthropicApiKey", "ops.restore", "git.install", "tools.install", "companion.approve" })
-            Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+            Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
     }
 
     [Fact]
@@ -477,22 +478,24 @@ public class RemoteAccessLevelTests
     {
         var p = new JsonObject { ["runId"] = 59 };
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["tasks.run"]);
-        Assert.Null(RemoteAccess.Refusal("tasks.run", (JsonObject)p.DeepClone(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("tasks.run", (JsonObject)p.DeepClone(), RemoteAccess.Read));
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["tasks.stop"]);
-        Assert.Equal(Visitor, RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Full));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("tasks.stop", (JsonObject)p.DeepClone(), RemoteAccess.Full));
     }
 
     [Fact]
-    public void AReadStillGetsTheChecksEveryViewerHas()
+    public void AFullViewersOnlyReads_AreRefusedForAVisitor_AndPassForAFullViewer()
     {
-        // Code hidden by the person: refused for a reader with the code reason, not let through and not the Visitor sentence.
-        var refusal = RemoteAccess.Refusal("code.read", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false);
-        Assert.NotNull(refusal);
-        Assert.NotEqual(Visitor, refusal);
-        // An agent's own terminal sessions are window-only for everyone.
-        Assert.NotEqual(Visitor, RemoteAccess.Refusal("agents.testSessions", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
-        Assert.NotNull(RemoteAccess.Refusal("agents.testSessions", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true), RemoteAccess.Read));
+        Assert.Equal(["agents.testSessions", "logs.prunePreview"], RemoteAccess.FullViewerReads.Order(StringComparer.Ordinal));
+        foreach (var method in RemoteAccess.FullViewerReads)
+        {
+            Assert.True(RemoteAccess.Reads(method, null));
+            Assert.Equal(Visitor, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
+        }
+        // The code browser is read by every viewer.
+        Assert.Null(RemoteAccess.Refusal("code.read", null, RemoteAccess.Read));
     }
 
     // ------------------------------------------------------------------ audit
@@ -555,7 +558,6 @@ public class RemoteAccessLevelTests
         Assert.Equal(RemoteAccess.Read, fx.Link.SessionAccess("visitor"));
         // Whether a push goes up does not depend on who is viewing: each push says the least access that receives it instead.
         Assert.Equal(before, pushes.Select(p => CloudLink.Forwards(p)).ToArray());
-        Assert.Equal(before, pushes.Select(p => CloudLink.Forwards(p, showCode: true)).ToArray());
     }
 
     // ------------------------------------------------------------------ per session

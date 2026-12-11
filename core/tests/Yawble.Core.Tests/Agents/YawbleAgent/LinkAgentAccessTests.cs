@@ -185,7 +185,6 @@ public sealed class LinkAgentAccessTests : IDisposable
     [InlineData("org_suspended", "This computer's organization is suspended on Yawble Cloud, so yawble-agent is not available.")]
     [InlineData("org_deleted", "This computer's organization was deleted, so yawble-agent is not available.")]
     [InlineData("person_left", "The person who connected this computer is no longer in the organization. An Org Admin, or a Workgroup Owner or Workgroup Member of its workgroup, can confirm the computer again on Yawble Cloud.")]
-    [InlineData("not_confirmed", "Nobody has confirmed this computer for yawble-agent yet. An Org Admin, or a Workgroup Owner or Workgroup Member of its workgroup, can confirm it on Yawble Cloud.")]
     [InlineData("something_new", "Yawble Cloud ended this computer's yawble-agent access.")]
     public void EveryCloudEnd_DropsTheToken_AndARunIsRefusedWithItsSentence(string reason, string sentence)
     {
@@ -407,7 +406,8 @@ public sealed class LinkAgentAccessTests : IDisposable
         Assert.True(settings.AllowYawbleAgent);
         Assert.True(settings.AllowsJson()["yawbleAgent"]!.GetValue<bool>());
         var off = settings.Apply(new JsonObject { ["yawbleAgent"] = false, ["backups"] = true });
-        Assert.Equal((false, true), (off.AllowYawbleAgent, off.Allows.Backups));
+        Assert.False(off.AllowYawbleAgent);
+        Assert.Equal(new JsonObject { ["yawbleAgent"] = false }.ToJsonString(), off.AllowsJson().ToJsonString());
         Assert.False(off.Apply(new JsonObject { ["logs"] = true }).AllowYawbleAgent);
         Assert.False(off.Apply(new JsonObject { ["yawbleAgent"] = "yes" }).AllowYawbleAgent);
     }

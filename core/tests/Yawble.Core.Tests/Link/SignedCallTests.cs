@@ -477,7 +477,7 @@ public class SignedCallTests
     public void TheDevicesPush_StaysOnTheComputer()
     {
         Assert.False(CloudLink.Forwards(DeviceKeys.ChangedEvent));
-        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = DeviceKeys.ChangedEvent, ["data"] = new JsonObject() }, agentTerminals: true));
+        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = DeviceKeys.ChangedEvent, ["data"] = new JsonObject() }));
     }
 
     [Fact]

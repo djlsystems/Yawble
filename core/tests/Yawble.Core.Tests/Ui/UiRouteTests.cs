@@ -281,8 +281,8 @@ public class UiRouteTests
         var expected = PinnedDeviceMethods.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         var actual = expected.Select(l => l[..l.IndexOf(':')]).Select(m =>
         {
-            var full = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Full);
-            var read = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Read);
+            var full = RemoteAccess.Refusal(m, null, RemoteAccess.Full);
+            var read = RemoteAccess.Refusal(m, null, RemoteAccess.Read);
             var remote = full is null && read is null && RemoteAccess.Kinds.TryGetValue(m, out var k) && k == RemoteAccess.Kind.Reads ? "remote any viewer"
                 : full == RemoteAccess.LinkLocalOnly && read is RemoteAccess.LinkLocalOnly or RemoteAccess.ReadOnlyRefusal ? "window only"
                 : $"other ({full} / {read})";

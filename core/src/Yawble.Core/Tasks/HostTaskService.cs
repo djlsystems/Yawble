@@ -567,7 +567,7 @@ public sealed class HostTaskService
             ["standingApproval"] = approval is not null,
             // What the request's card says in plain words: who asks, where it runs, which script of the repository, which secrets.
             ["asker"] = askerKind, ["origin"] = task.Origin,
-            // Whether the person set it up or allowed it on the computer: until then the Cloud Link answers it only under "Host terminals and programs".
+            // Whether the person set it up or allowed it on the computer (an agent asked for it otherwise).
             ["confirmed"] = task.Confirmed,
             ["place"] = eval.InRepo ? "repo" : "folder",
             ["repo"] = eval.InRepo ? task.Def.Repo : null, ["branch"] = eval.InRepo ? eval.Repo.BaseBranch : null,

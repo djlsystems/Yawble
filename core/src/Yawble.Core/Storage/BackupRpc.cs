@@ -4,7 +4,7 @@ using Yawble.Core.Provenance;
 
 namespace Yawble.Core.Storage;
 
-/// <summary>ops.backups (list), ops.backupNow, ops.restore (stages it; applied at the next start), ops.restoreStatus. Restore is the person's alone: the window, or a Cloud Link viewer under "Backups and restore"; never an agent, the Concierge or a trigger.</summary>
+/// <summary>ops.backups (list), ops.backupNow, ops.restore (stages it; applied at the next start), ops.restoreStatus. Restore is the person's alone: the window, or a Cloud Link viewer with full access; never an agent, the Concierge or a trigger.</summary>
 public sealed class BackupRpc(BackupService backups)
 {
     public static bool Handles(string method) => method is "ops.backups" or "ops.backupNow" or "ops.restore" or "ops.restoreStatus" or "ops.setKeepDaily" or "ops.keepDaily";

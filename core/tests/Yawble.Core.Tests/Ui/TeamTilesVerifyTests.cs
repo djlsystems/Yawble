@@ -112,7 +112,7 @@ public sealed class TeamTilesVerifyTests : IAsyncLifetime
     public void AVisitor_MayNotKeepOrResetTheSize_WhateverItSends()
     {
         foreach (var args in new[] { new JsonObject { ["w"] = 400, ["h"] = 350 }, new JsonObject { ["reset"] = true }, new JsonObject(), null })
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamTiles", args, CloudAllows.None, RemoteAccess.Read));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamTiles", args, RemoteAccess.Read));
         // An unknown access is refused before anything runs (CloudLink.AnswerAsync), and the method is not a read.
         Assert.False(Yawble.Core.Provenance.AuditLog.IsReadOnly("app.setTeamTiles", new JsonObject { ["reset"] = true }));
     }
