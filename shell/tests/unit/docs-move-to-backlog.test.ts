@@ -9,8 +9,8 @@ import type { BacklogItem, DocFile, TeamSummary } from '../../src/shared/coreTyp
 import type { YawbleApi } from '../../src/shared/ipc';
 
 // The Documents preview's "Move to Backlog" button: shown for a text document the editor opens (not while editing),
-// disabled for a Visitor; the app's own confirm; docs.moveToBacklog with the team and the path; then the preview
-// closes, the list reloads and a note links to the new item in the Backlog. Fakes only.
+// disabled for a Visitor; a Move to Backlog dialog with a required Type; docs.moveToBacklog with the team, the path
+// and the type; then the preview closes, the list reloads and a note links to the new item in the Backlog. Fakes only.
 const team = { id: 7, name: 'payments' } as TeamSummary;
 
 const files: Record<string, DocFile> = {
@@ -22,7 +22,7 @@ const files: Record<string, DocFile> = {
 const item: BacklogItem = {
   id: 41, label: 'B007', team: 'payments', title: 'A plan', body: 'Some text.', state: 'pending', archivedAt: null,
   dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false,
-  createdAt: '2026-01-02T03:04:05Z', updatedAt: '2026-01-02T03:04:05Z', dispatchCount: 0,
+  createdAt: '2026-01-02T03:04:05Z', updatedAt: '2026-01-02T03:04:05Z', dispatchCount: 0, type: 'Research',
 };
 
 function fake(o: { fail?: string } = {}) {
@@ -59,6 +59,22 @@ async function opened(path: string, f = fake()) {
   return { w, dialog, f };
 }
 const button = (w: VueWrapper) => w.find('[data-test=doc-move-to-backlog]');
+const moveDialog = () => document.querySelector('[role=dialog][aria-label="Move to Backlog"]');
+const typeSelect = () => document.querySelector('[data-test=docs-move-type]') as HTMLSelectElement;
+const okButton = () => document.querySelector('[data-test=docs-move-ok]') as HTMLButtonElement;
+async function pick(type: string) {
+  const s = typeSelect();
+  s.value = type;
+  s.dispatchEvent(new Event('change'));
+  await flushPromises();
+}
+const escape = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flushPromises(); };
+async function reopen(w: VueWrapper) {
+  await w.get('[data-test=doc-menu]').trigger('click');
+  await button(w).trigger('click');
+  await flushPromises();
+  expect(moveDialog()).not.toBeNull();
+}
 
 describe('Documents: Move to Backlog', () => {
   it('shows for a Markdown or text document, not for an image, and not while editing', async () => {
@@ -86,34 +102,56 @@ describe('Documents: Move to Backlog', () => {
     expect(b.dataset.readOnly).toBe('1');
     await button(w).trigger('click');
     await flushPromises();
-    expect(document.querySelector('[data-test=confirm-dialog]')).toBeNull();
+    expect(moveDialog()).toBeNull();
     expect(f.calls.some((c) => c.method === 'docs.moveToBacklog')).toBe(false);
   });
 
-  it('asks with the app\'s confirm dialog; Cancel moves nothing', async () => {
+  it('asks in a Move to Backlog dialog with a required Type, nothing chosen, the focus on it; Cancel, Escape and ✕ move nothing', async () => {
     const { w, f } = await opened('plan.md');
     await button(w).trigger('click');
     await flushPromises();
-    expect(document.querySelector('[data-test=confirm-message]')!.textContent)
+    expect(moveDialog()!.getAttribute('aria-label')).toBe('Move to Backlog');
+    expect(document.querySelector('[data-test=docs-move-message]')!.textContent)
       .toBe("Move plan.md to the backlog? It becomes a backlog item for payments and is removed from the team's documents.");
-    expect(document.querySelector('[data-test=confirm-ok]')!.textContent).toBe('Move to Backlog');
-    expect(document.querySelector('[data-test=confirm-cancel]')!.textContent).toBe('Cancel');
-    (document.querySelector('[data-test=confirm-cancel]') as HTMLButtonElement).click();
+    const select = typeSelect();
+    expect(select.value).toBe('');
+    expect(document.activeElement).toBe(select);
+    expect([...select.options].filter((o) => !o.disabled).map((o) => o.value)).toEqual(['Fix', 'Feature', 'Infrastructure', 'Research', 'Other']);
+    expect(document.querySelector('[data-test=docs-move] [data-test=backlog-type-help]')!.textContent).toContain('Research: design docs, measurements, investigations, spikes, no product code');
+    expect(okButton().textContent).toBe('Move to Backlog');
+    expect(okButton().disabled).toBe(true);
+    expect(okButton().title).toBe('Choose a type first');
+    (document.querySelector('[data-test=docs-move]') as HTMLFormElement).requestSubmit?.();
     await flushPromises();
+    expect(f.calls.some((c) => c.method === 'docs.moveToBacklog')).toBe(false);
+
+    (document.querySelector('[data-test=docs-move-cancel]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(moveDialog()).toBeNull();
+    await reopen(w);
+    await escape();
+    expect(moveDialog()).toBeNull();
+    await reopen(w);
+    (document.querySelector('[data-test=modal-close]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(moveDialog()).toBeNull();
     expect(f.calls.some((c) => c.method === 'docs.moveToBacklog')).toBe(false);
     expect(w.find('.vname').text()).toBe('plan.md');
   });
 
-  it('on OK calls docs.moveToBacklog with the team and path, closes the preview, reloads the list and links the item', async () => {
+  it('with a type chosen, calls docs.moveToBacklog with the team, path and type, closes the dialog and the preview, reloads the list and links the item', async () => {
     const { w, f } = await opened('plan.md');
     const listsBefore = f.lists();
     await button(w).trigger('click');
     await flushPromises();
-    (document.querySelector('[data-test=confirm-ok]') as HTMLButtonElement).click();
+    await pick('Research');
+    expect(okButton().disabled).toBe(false);
+    okButton().click();
     await flushPromises();
 
     const moves = f.calls.filter((c) => c.method === 'docs.moveToBacklog');
-    expect(moves).toEqual([{ method: 'docs.moveToBacklog', params: { teamId: 7, path: 'plan.md' } }]);
+    expect(moves).toEqual([{ method: 'docs.moveToBacklog', params: { teamId: 7, path: 'plan.md', type: 'Research' } }]);
+    expect(moveDialog()).toBeNull();
     expect(w.find('.vname').exists()).toBe(false);
     expect(w.find('.pick').exists()).toBe(true);
     expect(f.lists()).toBe(listsBefore + 1);
@@ -127,17 +165,47 @@ describe('Documents: Move to Backlog', () => {
     expect(w.find('[data-test=docs-error]').exists()).toBe(false);
   });
 
-  it('shows a refusal in the error line and keeps the document open and listed', async () => {
-    const { w, f } = await opened('notes.txt', fake({ fail: 'notes.txt is not a text document the Backlog can take' }));
+  it('shows a refusal inside the dialog, which stays open with the type, and keeps the document open and listed', async () => {
+    const { w, f } = await opened('notes.txt', fake({ fail: 'type must be one of: Fix, Feature, Infrastructure, Research, Other' }));
     await button(w).trigger('click');
     await flushPromises();
-    (document.querySelector('[data-test=confirm-ok]') as HTMLButtonElement).click();
+    await pick('Fix');
+    okButton().click();
     await flushPromises();
-    expect(w.get('[data-test=docs-error]').text()).toContain('notes.txt is not a text document the Backlog can take');
+    expect(document.querySelector('[data-test=docs-move-error]')!.textContent).toContain('type must be one of: Fix, Feature, Infrastructure, Research, Other');
+    expect(moveDialog()).not.toBeNull();
+    expect(typeSelect().value).toBe('Fix');
+    expect(w.find('[data-test=docs-error]').exists()).toBe(false);
     expect(w.find('.vname').text()).toBe('notes.txt');
     expect(w.find('[data-test="doc-notes.txt"]').exists()).toBe(true);
     expect(w.find('[data-test=docs-moved]').exists()).toBe(false);
     expect(f.calls.filter((c) => c.method === 'docs.moveToBacklog')).toHaveLength(1);
     expect(backlogRequest.value).toBeNull();
+  });
+
+  it('Escape, ✕ and Cancel do nothing while the move runs', async () => {
+    let finish!: (v: unknown) => void;
+    const f = fake();
+    const inner = f.api.call;
+    f.api.call = (async (method: string, params: Record<string, unknown>) => {
+      if (method === 'docs.moveToBacklog') { f.calls.push({ method, params }); return new Promise((r) => { finish = r; }); }
+      return inner(method, params);
+    }) as typeof f.api.call;
+    const { w } = await opened('plan.md', f);
+    await button(w).trigger('click');
+    await flushPromises();
+    await pick('Feature');
+    okButton().click();
+    await flushPromises();
+    await escape();
+    expect(moveDialog()).not.toBeNull();
+    (document.querySelector('[data-test=modal-close]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(moveDialog()).not.toBeNull();
+    expect((document.querySelector('[data-test=docs-move-cancel]') as HTMLButtonElement).disabled).toBe(true);
+    finish(item);
+    await flushPromises();
+    expect(moveDialog()).toBeNull();
+    expect(w.get('[data-test=docs-moved]').text().replace(/\s+/g, ' ')).toBe('Moved to the backlog as B007');
   });
 });

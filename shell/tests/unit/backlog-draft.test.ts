@@ -7,7 +7,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 const item = (id: number, over: Record<string, unknown> = {}) => ({
   id, label: `B00${id}`, team: null, title: `Item ${id}`, body: `Spec ${id}`, state: 'pending', position: id, createdAt: '', updatedAt: '',
-  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, ...over,
+  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature', ...over,
 });
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -49,12 +49,14 @@ describe('a new backlog item not yet added', () => {
     await w.get('[data-test=backlog-add]').trigger('click');
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
     await w.get('[data-test=backlog-new-body]').setValue('Under a second.');
+    await w.get('[data-test=backlog-new-type]').setValue('Research');
     w.unmount();
 
     w = await open(api);
     expect(w.find('[data-test=backlog-new]').exists()).toBe(true);
     expect(value(w, 'backlog-new-title')).toBe('Faster search');
     expect(value(w, 'backlog-new-body')).toBe('Under a second.');
+    expect((w.get('[data-test=backlog-new-type]').element as HTMLSelectElement).value).toBe('Research');
     w.unmount();
   });
 
@@ -63,6 +65,7 @@ describe('a new backlog item not yet added', () => {
     let w = await open(api);
     await w.get('[data-test=backlog-add]').trigger('click');
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    await w.get('[data-test=backlog-new-type]').setValue('Fix');
     await w.get('[data-test=backlog-new-save]').trigger('click');
     await flushPromises();
     expect(sent('backlog.add')).toHaveLength(1);
@@ -73,6 +76,7 @@ describe('a new backlog item not yet added', () => {
     await w.get('[data-test=backlog-add]').trigger('click');
     expect(value(w, 'backlog-new-title')).toBe('');
     expect(value(w, 'backlog-new-body')).toBe('');
+    expect((w.get('[data-test=backlog-new-type]').element as HTMLSelectElement).value).toBe('');
     w.unmount();
   });
 
