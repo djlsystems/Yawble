@@ -3,9 +3,13 @@
 // and sorts; its cell is a select that saves the pick with backlog.edit at once; a refusal shows in the page's error
 // line and the select goes back to the saved type; an archived item's or a Visitor's select is disabled; the opened
 // item's pane has the same select. Fakes only.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
+import BacklogList from '../../src/renderer/src/board/BacklogList.vue';
+import type { BacklogItem } from '../../src/shared/coreTypes';
 import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -152,5 +156,55 @@ describe('the opened item: its type', () => {
     await flushPromises();
     expect(w.get('[data-test=backlog-error]').text()).toBe('No such item.');
     expect(select.value).toBe('Fix');
+  });
+});
+
+describe('the Type cell on a phone', () => {
+  // happy-dom does no layout: the phone rules are read from the component's own styles.
+  const css = readFileSync(resolve(__dirname, '../../src/renderer/src/board/BacklogList.vue'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 759.98px) {'));
+  const orderOf = (cell: string) => {
+    const rule = [...phone.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((r) => r[1].split(',').some((s) => s.trim() === `.list td.${cell}`));
+    return rule ? Number(/order:\s*(\d+)/.exec(rule[2])?.[1] ?? 0) : 0;
+  };
+
+  it('sits on the last line with the team and when, after the ⋯ cell, so the top line keeps the ⋯ at its right end', () => {
+    expect(phone.length).toBeLessThan(css.length);
+    expect(orderOf('ty')).toBe(orderOf('tm'));
+    expect(orderOf('ty')).toBeGreaterThan(orderOf('acts'));
+    expect(orderOf('ty')).toBeGreaterThan(orderOf('ttl'));
+  });
+
+  it('the row\'s ⋯ menu closes on Escape and on a tap outside it; a tap in it or on another row\'s ⋯ keeps a menu open', async () => {
+    const items = [item(1), item(2)] as unknown as BacklogItem[];
+    const w = mount(BacklogList, { attachTo: document.body, props: {
+      tab: 'live', items, shown: items, position: new Map([[1, 1], [2, 2]]), sort: { key: 'pos', desc: false }, openId: null, picked: new Set<number>(),
+      pickedCount: 0, allPicked: false, canDrag: true, busy: false, loaded: true, error: null, phone: true, saveType: async () => true } });
+    wrappers.push(w);
+    const menus = () => w.findAll('[data-test=backlog-row-menu-list]').length;
+    const down = (el: Element) => el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    const [first, second] = w.findAll('[data-test=backlog-row-menu]');
+    await first.trigger('click');
+    expect(menus()).toBe(1);
+    down(w.get('[data-test=backlog-row-menu-list]').element);
+    await flushPromises();
+    expect(menus(), 'a tap inside the menu').toBe(1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(menus(), 'Escape').toBe(0);
+    await first.trigger('click');
+    down(w.findAll('[data-test=backlog-row] td.ttl')[0].element);
+    await flushPromises();
+    expect(menus(), 'a tap on the row outside the menu').toBe(0);
+    await first.trigger('click');
+    down(second.element);
+    await second.trigger('click');
+    expect(menus(), "another row's ⋯").toBe(1);
+    expect(w.findAll('[data-test=backlog-row]')[1].find('[data-test=backlog-row-menu-list]').exists()).toBe(true);
+  });
+
+  it('keeps its place before Status on the desktop (no order outside the phone block)', () => {
+    const desktop = css.slice(0, css.indexOf('@media (max-width: 759.98px) {'));
+    expect(desktop).not.toMatch(/td\.ty[^{]*\{[^}]*order/);
   });
 });
