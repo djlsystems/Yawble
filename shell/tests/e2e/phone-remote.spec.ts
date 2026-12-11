@@ -30,13 +30,15 @@ test.beforeAll(async () => {
 type Size = { w: number; h: number };
 const PHONES: Size[] = [{ w: 390, h: 844 }, { w: 360, h: 740 }];
 
-interface OpenOpts { access?: 'full' | 'read'; theme?: 'light' | 'dark'; mobile?: boolean; asks?: boolean; sync?: boolean; needsYou?: boolean }
+interface OpenOpts { access?: 'full' | 'read'; theme?: 'light' | 'dark'; mobile?: boolean; asks?: boolean; sync?: boolean; needsYou?: boolean; alerts?: unknown[] }
 async function open(browser: Browser, size: Size, o: OpenOpts = {}) {
   const s = fakeRemote(builtDir);
   s.core.setAccess(o.access ?? 'full');
   s.core.setAsks(o.asks ?? true);
   s.core.setSync(o.sync ?? false);
   s.core.setNeedsYou(o.needsYou ?? true);
+  // What the title bar's bell lists (none by default: the bell stays away).
+  s.core.setAlerts(o.alerts ?? null);
   const mobile = o.mobile ?? size.w < 760;
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 2, colorScheme: o.theme ?? 'light' });
   await ctx.addInitScript((theme) => {
@@ -385,7 +387,7 @@ for (const size of PHONES) {
       await check(page, 'visitor-board', size);
     });
 
-    // The Visitor's 150 px top-bar padding is kept in the shell's top bar only.
+    // The Visitor's strip for the chip is kept in the shell's top bar only (no other bar gets room for it).
     test('Visitor (read-only): the composer matches full access, the chip clears the top bar, Documents and Logs bars', async ({ browser }) => {
       // On a phone the team and agent pickers fold out above the bar (one button opens them).
       const composerBar = async (page: Page) => { await page.locator('[data-test=composer-pickers-toggle]').click(); return page.locator('[data-test=composer] .bar').evaluate((bar) => {
@@ -415,12 +417,12 @@ for (const size of PHONES) {
         const hit = (sel: string) => { const e = document.querySelector(sel); if (!e) return 'missing'; const b = e.getBoundingClientRect();
           return !(b.right <= chip.left || chip.right <= b.left || b.bottom <= chip.top || chip.bottom <= b.top) ? `overlaps (${Math.round(b.left)}-${Math.round(b.right)} vs chip ${Math.round(chip.left)}-${Math.round(chip.right)})` : 'clear'; };
         const top = document.querySelector('.app.phone > .main > header.bar')!;
-        return { title: hit('[data-test=phone-title]'), menu: hit('[data-test=drawer-toggle]'), topPad: getComputedStyle(top).paddingRight };
+        return { title: hit('[data-test=phone-title]'), menu: hit('[data-test=drawer-toggle]'), topPad: getComputedStyle(top).paddingTop };
       });
       results.push({ screen: 'f7-chip', size: tag(size), audit: overlap as unknown as Audit });
       expect.soft(overlap.title, 'chip vs title').toBe('clear');
       expect.soft(overlap.menu, 'chip vs menu button').toBe('clear');
-      expect.soft(parseFloat(overlap.topPad), "the shell's top bar keeps its 150 px room for the chip").toBeGreaterThanOrEqual(150);
+      expect.soft(parseFloat(overlap.topPad), "the shell's top bar keeps its strip above the buttons for the chip").toBeGreaterThanOrEqual(32);
       // Documents and Logs bars for a Visitor: no 150 px padding, controls inside the bar and the screen.
       const barInfo = (sel: string) => page.locator(sel).first().evaluate((bar) => {
         const bb = bar.getBoundingClientRect();
@@ -454,7 +456,9 @@ for (const size of PHONES) {
     // A team's page has the most top-bar buttons (Ask the Concierge, the theme switch, the bell, the gear): for a
     // Visitor none of them may sit under the chip, none goes off the screen, and the menu button and title stay usable.
     test('Visitor (read-only) on a team page: the top bar\'s buttons clear the chip; menu and title stay usable', async ({ browser }) => {
-      const { page, errors } = await open(browser, size, { access: 'read', asks: false });
+      // One alert, so the bell shows too.
+      const alert = { kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1', team: 'payments', teamId: 1, at: new Date(Date.now() - 180_000).toISOString() };
+      const { page, errors } = await open(browser, size, { access: 'read', asks: false, alerts: [alert] });
       await nav(page, 'nav-teams');
       await page.locator('[data-test=team-open-payments]').click();
       await expect(page.locator('[data-test=team-title]').first()).toBeVisible();
