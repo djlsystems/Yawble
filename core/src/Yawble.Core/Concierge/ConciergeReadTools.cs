@@ -159,7 +159,7 @@ public sealed class ConciergeReadTools(
         var sb = new StringBuilder(archived ? "Archived backlog items:\n" : "Backlog (live items):\n");
         foreach (var i in items)
         {
-            sb.Append($"- {S(i, "label")} [{S(i, "state")}] {S(i, "title")}");
+            sb.Append($"- {S(i, "label")} [{S(i, "state")}] [{S(i, "type")}] {S(i, "title")}");
             if (S(i, "team") is { Length: > 0 } meant) sb.Append($" (meant for {meant})");
             if (S(i, "dispatchedTeam") is { Length: > 0 } sent)
                 sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
@@ -182,7 +182,7 @@ public sealed class ConciergeReadTools(
             throw new ArgumentException(e.Message);
         }
         var sb = new StringBuilder();
-        sb.AppendLine($"{S(o, "label")} [{S(o, "state")}] {S(o, "title")}");
+        sb.AppendLine($"{S(o, "label")} [{S(o, "state")}] [{S(o, "type")}] {S(o, "title")}");
         if (S(o, "team") is { Length: > 0 } meant) sb.AppendLine($"Meant for: {meant}");
         if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {arch}");
         sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
@@ -1047,7 +1047,7 @@ public sealed class ConciergeReadTools(
 
     public static IEnumerable<JsonObject> Definitions()
     {
-        yield return Tool("backlog_list", "The person's backlog: every item with its state, the team it is meant for and where it was dispatched. Reads only.",
+        yield return Tool("backlog_list", "The person's backlog: every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
             ("archived", "boolean", "true for the archive instead of the live items.", false));
         yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
             ("item", "string", "The item's label, e.g. B006.", true));

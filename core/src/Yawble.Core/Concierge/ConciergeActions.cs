@@ -321,12 +321,13 @@ public sealed class ConciergeActions(
             case "backlog_edit":
             {
                 // Body and team: absent or null keeps the old value, blank text ("") empties the body and clears the team.
-                // A blank team is not looked up: there is no team to resolve.
+                // A blank team is not looked up: there is no team to resolve. Type: absent or null keeps it, else one of the types.
                 var id = ItemId(args);
                 var body = EditedText(args, "body");
+                var type = ConciergeTools.GivenBacklogType(args);
                 var team = EditedText(args, "team") is { } t ? (t.Length == 0 ? "" : (await TeamAsync(t, ct)).Name) : null;
-                var p = new JsonObject { ["id"] = id, ["title"] = args.OptText("title", trim: false), ["body"] = body, ["team"] = team };
-                if (p["title"] is null && p["body"] is null && p["team"] is null) throw new ArgumentException("give a new title, body or team");
+                var p = new JsonObject { ["id"] = id, ["title"] = args.OptText("title", trim: false), ["body"] = body, ["team"] = team, ["type"] = type };
+                if (p["title"] is null && p["body"] is null && p["team"] is null && p["type"] is null) throw new ArgumentException("give a new title, body, team or type");
                 return $"ok: edited {Label(await board("backlog.edit", p, ct))}.";
             }
             case "backlog_ready":
@@ -801,10 +802,11 @@ public sealed class ConciergeActions(
 
     public static JsonArray Tools() =>
     [
-        Tool("backlog_edit", "Edit a backlog item (title, body and/or the team it is meant for), when the person asks.",
+        Tool("backlog_edit", "Edit a backlog item (title, body, type and/or the team it is meant for), when the person asks.",
             ("item", "string", "The item, e.g. B006.", true), ("title", "string", "New title.", false),
             ("body", "string", "New body (the whole text). \"\" empties the spec; leave it out to keep the body.", false),
-            ("team", "string", "Team it is meant for. \"\" removes the team; leave it out to keep it.", false)),
+            ("team", "string", "Team it is meant for. \"\" removes the team; leave it out to keep it.", false),
+            ConciergeTools.BacklogTypeParameter("New type; leave it out to keep it.", false)),
         Tool("backlog_ready", "Mark a backlog item ready to dispatch, when the person says it is ready.", ("item", "string", "The item, e.g. B006.", true)),
         Tool("backlog_dispatch", "Dispatch a ready backlog item to a team's Manager (or to a brand-new team with new_team), when the person asks or accepts. It starts paid agent work.",
             ("item", "string", "The item.", true), ("team", "string", "The team to dispatch to.", false),
