@@ -105,7 +105,7 @@ const cards = [
 const backlogItem = (id: number, title: string, state: string) => ({
   id, label: `B0${10 + id}`, team: null, title, body: `# ${title}\n\nWhat it is and how it is checked.`, state, archivedAt: null,
   dispatchedTeam: state === 'declared' ? 'payments' : null, dispatchedDeliverable: state === 'declared' ? 10 : null, dispatchedAt: state === 'declared' ? iso(60) : null,
-  inFlight: state === 'declared', createdAt: iso(600 + id), updatedAt: iso(100 + id), dispatchCount: state === 'declared' ? 1 : 0,
+  inFlight: state === 'declared', createdAt: iso(600 + id), updatedAt: iso(100 + id), dispatchCount: state === 'declared' ? 1 : 0, type: 'Feature',
 });
 const backlog = [backlogItem(1, 'Partial refunds', 'declared'), backlogItem(2, 'Refund limits per merchant, set by the Owner in Settings', 'ready'), backlogItem(3, 'Refund report', 'pending')];
 

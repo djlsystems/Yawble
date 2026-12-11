@@ -695,6 +695,12 @@ public https sites that are not on their allowlist, without a network request fo
   code only while **Show members' code to cloud viewers** is on. Paired companion apps do not have these tools.
 - It can tell a Manager, answer a team's question, create a team, pause or resume a team, nudge, close or extend a
   deliverable, and add, dispatch, move or comment on backlog items and cards.
+- Its `backlog_add` needs a type, one of Fix, Feature, Infrastructure, Research or Other (the tool lists what each
+  means, and the Concierge picks the type that best fits the work); `backlog_edit` can change it. `backlog_list` and
+  `backlog_item` show it next to the state, e.g. `B006 [pending] [Fix] …`. A paired companion app gets the same
+  tools, and the `yawble` command line has `backlog add --type T …` (needed) and `backlog edit <B> --type T`; its
+  help lists the types. An unknown type is refused with "type must be one of: Fix, Feature, Infrastructure, Research,
+  Other".
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
   GitLab with your `glab`, Azure DevOps with your `az repos`; see [Repositories and git](#repositories-and-git)),
   archive or delete a team, set environment variables, change an agent.
@@ -929,7 +935,8 @@ public https sites that are not on their allowlist, without a network request fo
     its type: an HTML file in your browser, a PDF in your PDF reader. A file that would run as a program or a script
     (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
   - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
-    item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
+    item of the type you pick (Fix, Feature, Infrastructure, Research or Other; the move is refused without one) for
+    that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
     Backlog. A Workgroup Visitor can't use it.
 
 ## Monitor

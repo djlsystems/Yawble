@@ -19,6 +19,8 @@
     <Compile Include="../../src/Yawble.Core/Companion/ControlDiscovery.cs" Link="Linked/ControlDiscovery.cs" />
     <Compile Include="../../src/Yawble.Core/Companion/UserOnlyFile.cs" Link="Linked/UserOnlyFile.cs" />
     <Compile Include="../../src/Yawble.Core/Ops/PathLinks.cs" Link="Linked/PathLinks.cs" />
+    <!-- The backlog item types, for backlog add and edit: the same list and refusal as the core's. -->
+    <Compile Include="../../src/Yawble.Core/Board/BacklogTypes.cs" Link="Linked/BacklogTypes.cs" />
   </ItemGroup>
   <!-- The same build version as the core (yawble version): core/BuildVersion.targets. -->
   <Import Project="../../BuildVersion.targets" />

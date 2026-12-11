@@ -370,7 +370,9 @@ public sealed class McpBusServer : IBusEndpoint
                                        "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
         Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add a follow-up item for the person to review.",
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
-            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false)),
+            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false),
+            ("type", "string", "add (needed): what kind of work it is; pick the type that best fits the work. " +
+                               string.Join(" ", Yawble.Core.Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")), false)),
         Tool("lease", "The computer's heavy-work lease: take it (acquire) before the repository's full test suite, a full build, an image build or anything else heavy, " +
                       "and release it as soon as that command finishes. When busy you are queued in order: call wait and repeat it until you hold the lease; " +
                       "never end your turn or start a timer to wait for it.",

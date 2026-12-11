@@ -156,7 +156,7 @@ public class BoardTests
     public async Task TheBacklog_PendingThenReady_DispatchedToTheManagerAsASpec()
     {
         await using var rig = await Rig.StartAsync();
-        var added = (await rig.Call("backlog.add", new { title = "Add a README", body = "Setup steps and a licence" }))!;
+        var added = (await rig.Call("backlog.add", new { title = "Add a README", body = "Setup steps and a licence", type = "Feature" }))!;
         var id = added["id"]!.GetValue<long>();
         Assert.Equal("B001", added["label"]!.GetValue<string>());
         var teamId = (await rig.Bus.TeamsAsync(Ct)).Single().Id;
@@ -170,7 +170,7 @@ public class BoardTests
         Assert.Contains("B001", told.Payload);
         Assert.Contains("\"item\":\"B001\"", told.Payload);
 
-        await rig.Call("backlog.add", new { title = "Second" });
+        await rig.Call("backlog.add", new { title = "Second", type = "Other" });
         var moved = (await rig.Call("backlog.move", new { id, direction = "down" }))!.AsArray();
         Assert.Equal("Second", moved[0]!["title"]!.GetValue<string>());
     }
@@ -212,7 +212,7 @@ public class BoardTests
     public async Task EveryDispatchIsKept_InTheItemsHistory_WithItsDeliverable()
     {
         await using var rig = await Rig.StartAsync();
-        var id = (await rig.Call("backlog.add", new { title = "Health endpoint", body = "GET /health returns 200" }))!["id"]!.GetValue<long>();
+        var id = (await rig.Call("backlog.add", new { title = "Health endpoint", body = "GET /health returns 200", type = "Feature" }))!["id"]!.GetValue<long>();
         await rig.Call("backlog.edit", new { id, state = "ready" });
         var teamId = (await rig.Bus.TeamsAsync(Ct)).Single().Id;
         var first = (await rig.Call("backlog.dispatch", new { id, teamId }))!["dispatchedDeliverable"]!.GetValue<long>();
@@ -236,7 +236,7 @@ public class BoardTests
     public async Task DispatchingToANewTeam_MakesTheTeam_AndTellsItsManager()
     {
         await using var rig = await Rig.StartAsync();
-        var id = (await rig.Call("backlog.add", new { title = "Spin out billing" }))!["id"]!.GetValue<long>();
+        var id = (await rig.Call("backlog.add", new { title = "Spin out billing", type = "Infrastructure" }))!["id"]!.GetValue<long>();
         await Assert.ThrowsAsync<RpcException>(() => rig.Call("backlog.dispatchNew", new { id, name = "billing" })); // not ready
         await rig.Call("backlog.edit", new { id, state = "ready" });
         var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Call("backlog.dispatchNew", new { id, name = "Payments" }));
@@ -252,7 +252,7 @@ public class BoardTests
     public async Task AnItemIsPlacedBetweenTwoOthers_AndTitlesKeep200Characters()
     {
         await using var rig = await Rig.StartAsync();
-        async Task<long> Add(string t) => (await rig.Call("backlog.add", new { title = t }))!["id"]!.GetValue<long>();
+        async Task<long> Add(string t) => (await rig.Call("backlog.add", new { title = t, type = "Other" }))!["id"]!.GetValue<long>();
         var a = await Add("A");
         var b = await Add("B");
         var c = await Add("C");
@@ -262,7 +262,7 @@ public class BoardTests
         Assert.Equal("B", top[0]!["title"]!.GetValue<string>());
 
         var longTitle = new string('x', 200);
-        Assert.Equal(200, (await rig.Call("backlog.add", new { title = longTitle }))!["title"]!.GetValue<string>().Length);
+        Assert.Equal(200, (await rig.Call("backlog.add", new { title = longTitle, type = "Other" }))!["title"]!.GetValue<string>().Length);
 
         await rig.Call("backlog.archive", new { id = a });
         await Assert.ThrowsAsync<RpcException>(() => rig.Call("backlog.position", new { id = a, before = b }));

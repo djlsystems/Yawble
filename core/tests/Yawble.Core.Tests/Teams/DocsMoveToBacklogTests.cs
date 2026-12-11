@@ -55,8 +55,8 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
         File.WriteAllText(file, text);
     }
 
-    private Task<JsonNode?> Move(long teamId, string path) =>
-        _ui.DispatchAsync("docs.moveToBacklog", new JsonObject { ["teamId"] = teamId, ["path"] = path }, Ct);
+    private Task<JsonNode?> Move(long teamId, string path, JsonNode? type = null) =>
+        _ui.DispatchAsync("docs.moveToBacklog", new JsonObject { ["teamId"] = teamId, ["path"] = path, ["type"] = type ?? "Research" }, Ct);
 
     private async Task<JsonArray> Backlog(bool archived = false) =>
         (await _bus.Board!.DispatchAsync("backlog.list", new JsonObject { ["archived"] = archived }, Ct))!.AsArray();
@@ -75,11 +75,12 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
         Assert.Equal(text, item["body"]!.GetValue<string>());
         Assert.Equal("Alpha", item["team"]!.GetValue<string>());
         Assert.Equal("pending", item["state"]!.GetValue<string>());
+        Assert.Equal("Research", item["type"]!.GetValue<string>());
         Assert.StartsWith("B", item["label"]!.GetValue<string>());
         Assert.False(File.Exists(DocPath("Alpha", "specs/login.md")));
         Assert.True(Directory.Exists(DocPath("Alpha", "specs"))); // only the document goes, as docs.delete does
         // The answer is backlog.add's: the same fields, and the item is on the backlog as listed.
-        var added = (await _bus.Board!.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x" }, Ct))!.AsObject();
+        var added = (await _bus.Board!.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x", ["type"] = "Other" }, Ct))!.AsObject();
         Assert.Equal(added.Select(kv => kv.Key).Order(), item.Select(kv => kv.Key).Order());
         var listed = Assert.Single(await Backlog(), i => i!["id"]!.GetValue<long>() == item["id"]!.GetValue<long>());
         Assert.Equal("Login form", listed!["title"]!.GetValue<string>());
@@ -137,6 +138,51 @@ public sealed class DocsMoveToBacklogTests : IAsyncDisposable
         Assert.True(File.Exists(DocPath("Alpha", "specs/inside.md")));
         Assert.True(File.Exists(DocPath("Alpha", "blob.bin")));
         Assert.True(File.Exists(DocPath("Alpha", "picture.png")));
+    }
+
+    [Fact]
+    public async Task TheTypeGiven_InAnyLetterCase_IsTheItemsType()
+    {
+        var teamId = await TeamAsync();
+        WriteDoc("Alpha", "a.md", "# A");
+        WriteDoc("Alpha", "b.md", "# B");
+        Assert.Equal("Fix", (await Move(teamId, "a.md", "  fix "))!["type"]!.GetValue<string>());
+        Assert.Equal("Infrastructure", (await Move(teamId, "b.md", "INFRASTRUCTURE"))!["type"]!.GetValue<string>());
+        var listed = await Backlog();
+        Assert.Equal(["Fix", "Infrastructure"], listed.Select(i => i!["type"]!.GetValue<string>()).Order());
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("Bug")]
+    [InlineData("Fixes")]
+    [InlineData("1")]
+    public async Task AMissingOrUnknownType_IsRefused_AndNothingChanges(string type)
+    {
+        var teamId = await TeamAsync();
+        WriteDoc("Alpha", "plan.md", "# Plan");
+        var p = new JsonObject { ["teamId"] = teamId, ["path"] = "plan.md" };
+        if (type != "missing") p["type"] = type == "1" ? JsonValue.Create(1) : type;
+
+        var e = await Assert.ThrowsAsync<RpcException>(() => _ui.DispatchAsync("docs.moveToBacklog", p, Ct));
+
+        Assert.Equal("bad_params", e.Code);
+        Assert.Equal(BacklogTypes.Refusal, e.Message);
+        Assert.Empty(await Backlog());
+        Assert.True(File.Exists(DocPath("Alpha", "plan.md")));
+    }
+
+    [Fact]
+    public async Task AJsonNullType_IsRefused()
+    {
+        var teamId = await TeamAsync();
+        WriteDoc("Alpha", "plan.md", "# Plan");
+        var e = await Assert.ThrowsAsync<RpcException>(() =>
+            _ui.DispatchAsync("docs.moveToBacklog", JsonNode.Parse($$"""{"teamId":{{teamId}},"path":"plan.md","type":null}""")!.AsObject(), Ct));
+        Assert.Equal(BacklogTypes.Refusal, e.Message);
+        Assert.True(File.Exists(DocPath("Alpha", "plan.md")));
     }
 
     [Fact]
