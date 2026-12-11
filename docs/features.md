@@ -306,7 +306,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     says where the access stands and why: not linked ("Connect this computer to Yawble Cloud to use yawble-agent",
     with **Open Settings → Cloud Link**), "Turned off for this computer" (the yawble-agent item in Settings → Cloud
     Link is off; with the same button), "Turned off by your organization", ended (with the site's sentence on why:
-    detached, moved to another organization, organization suspended, the connecting person left, not confirmed yet),
+    detached, moved to another organization, organization suspended or deleted, the connecting person left),
     waiting for the access, ready (billed to the organization), or Yawble Cloud's refusal as it is.
   - **Install** (not installed) and **Update** (installed) open no terminal: the app downloads Yawble Agent from Yawble
     Cloud, checks it and puts it in place, showing **Installing…** or **Updating…** while it works. Then the card says
