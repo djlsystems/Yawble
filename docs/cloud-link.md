@@ -65,6 +65,12 @@ for a full viewer and a Workgroup Visitor alike. A full viewer can add a variabl
 one; a variable saved untouched keeps its value. A value the computer itself cannot read (its data came from another
 computer) reads **enter this value again** instead; a full viewer can type it again.
 
+A backlog item has a type: Fix, Feature, Infrastructure, Research or Other. A remote `backlog.add` and
+`docs.moveToBacklog` carry `type` like the window's and are refused without one (or with an unknown one) with "type
+must be one of: Fix, Feature, Infrastructure, Research, Other"; `backlog.edit` takes `type` to change it; `backlog.list`
+and `backlog.item` answer with each item's `type`. The Concierge's `backlog_add` needs `type` too, over the Cloud Link
+as in the window, and its `backlog_list` and `backlog_item` show it next to the state (`B006 [pending] [Fix] …`).
+
 Calls from a viewer run as that viewer. Every remote call that changes something, and every refused call, is
 written to `cloud-link-audit.log` in the app's data folder, with the time, the viewer and the method.
 

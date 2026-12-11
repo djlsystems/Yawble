@@ -23,10 +23,11 @@ public sealed record TimelineLine(long Id, long? CardId, long? Deliverable, stri
 /// <summary>A line of a card's history: who did what, oldest first.</summary>
 public sealed record TrailRow(long Id, string At, string Source, string Kind, string Text);
 
-/// <summary>A backlog item; its label is B and the id, three digits at least (B007).</summary>
+/// <summary>A backlog item; its label is B and the id, three digits at least (B007). Its type is one of <see cref="BacklogTypes.All"/>.</summary>
 public sealed record ItemRow(
     long Id, string? Team, string Title, string Body, string State, double Position, string? ArchivedAt,
-    string? DispatchedTeam, long? DispatchedDeliverable, string? DispatchedAt, string CreatedAt, string UpdatedAt)
+    string? DispatchedTeam, long? DispatchedDeliverable, string? DispatchedAt, string CreatedAt, string UpdatedAt,
+    string Type = BacklogTypes.Other)
 {
     public string Label => BoardStore.Label(Id);
 }
@@ -368,12 +369,12 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
 
     // ---------------------------------------------------------------- backlog
 
-    private const string ItemColumns = "id, team, title, body, state, position, archived_at, dispatched_team, dispatched_deliverable, dispatched_at, created_at, updated_at";
+    private const string ItemColumns = "id, team, title, body, state, position, archived_at, dispatched_team, dispatched_deliverable, dispatched_at, created_at, updated_at, type";
 
     private static ItemRow ReadItem(SqliteDataReader r) => new(
         r.GetInt64(0), r.StringOrNull(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5),
         r.StringOrNull(6), r.StringOrNull(7), r.LongOrNull(8),
-        r.StringOrNull(9), r.GetString(10), r.GetString(11));
+        r.StringOrNull(9), r.GetString(10), r.GetString(11), r.GetString(12));
 
     public IReadOnlyList<ItemRow> Items(bool archived = false) =>
         Query($"SELECT {ItemColumns} FROM backlog_items WHERE archived_at IS {(archived ? "NOT NULL" : "NULL")} ORDER BY {(archived ? "archived_at DESC" : "position, id")};", ReadItem);
@@ -383,22 +384,25 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public ItemRow? ItemDispatchedAs(long deliverable) =>
         Query($"SELECT {ItemColumns} FROM backlog_items WHERE dispatched_deliverable = $w;", ReadItem, ("$w", deliverable)).FirstOrDefault();
 
-    public ItemRow AddItem(string title, string body, string? team)
+    /// <summary>A new pending item at the end of the list. <paramref name="type"/> is read as <see cref="BacklogTypes.Canonical"/> reads it; an unknown one is refused.</summary>
+    public ItemRow AddItem(string title, string body, string? team, string type = BacklogTypes.Other)
     {
+        var kind = BacklogTypes.Canonical(type) ?? throw new ArgumentException(BacklogTypes.Refusal, nameof(type));
         var now = Now();
         var position = ScalarDouble("SELECT coalesce(max(position), 0) + 1 FROM backlog_items;");
-        var id = Scalar("INSERT INTO backlog_items (team, title, body, position, created_at, updated_at) VALUES ($t, $title, $b, $p, $now, $now) RETURNING id;",
-            ("$t", (object?)team ?? DBNull.Value), ("$title", Clip(title, 200)), ("$b", body), ("$p", position), ("$now", now));
+        var id = Scalar("INSERT INTO backlog_items (team, title, body, type, position, created_at, updated_at) VALUES ($t, $title, $b, $type, $p, $now, $now) RETURNING id;",
+            ("$t", (object?)team ?? DBNull.Value), ("$title", Clip(title, 200)), ("$b", body), ("$type", kind), ("$p", position), ("$now", now));
         return Item(id)!;
     }
 
     public void SaveItem(ItemRow i) =>
         Exec(
             """
-            UPDATE backlog_items SET team = $t, title = $title, body = $b, state = $s, position = $p, archived_at = $ar,
+            UPDATE backlog_items SET team = $t, title = $title, body = $b, state = $s, type = $type, position = $p, archived_at = $ar,
                    dispatched_team = $dt, dispatched_deliverable = $dw, dispatched_at = $da, updated_at = $now WHERE id = $id;
             """,
-            ("$t", (object?)i.Team ?? DBNull.Value), ("$title", Clip(i.Title, 200)), ("$b", i.Body), ("$s", i.State), ("$p", i.Position),
+            ("$t", (object?)i.Team ?? DBNull.Value), ("$title", Clip(i.Title, 200)), ("$b", i.Body), ("$s", i.State),
+            ("$type", BacklogTypes.Canonical(i.Type) ?? throw new ArgumentException(BacklogTypes.Refusal, nameof(i))), ("$p", i.Position),
             ("$ar", (object?)i.ArchivedAt ?? DBNull.Value), ("$dt", (object?)i.DispatchedTeam ?? DBNull.Value),
             ("$dw", (object?)i.DispatchedDeliverable ?? DBNull.Value), ("$da", (object?)i.DispatchedAt ?? DBNull.Value), ("$now", Now()), ("$id", i.Id));
 

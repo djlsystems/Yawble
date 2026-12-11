@@ -43,7 +43,7 @@ public class BacklogAttachmentsContractTests
         public async Task<JsonObject> Call(string method, object p) =>
             (await Service.DispatchAsync(method, JsonSerializer.SerializeToNode(p)!.AsObject(), Ct))!.AsObject();
 
-        public async Task<long> Item() => (await Call("backlog.add", new { title = "Fix the login form", body = "It fails" }))["id"]!.GetValue<long>();
+        public async Task<long> Item() => (await Call("backlog.add", new { title = "Fix the login form", body = "It fails", type = "Fix" }))["id"]!.GetValue<long>();
 
         public async ValueTask DisposeAsync()
         {

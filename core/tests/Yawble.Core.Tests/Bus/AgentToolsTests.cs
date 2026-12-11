@@ -79,7 +79,7 @@ public class AgentToolsTests
                 planned = (await Call(run, "board", new { action = "plan", title = "Login form", body = "the form" })).Text;
                 var id = plannedId = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
                 edited = (await Call(run, "board", new { action = "edit", card = id, title = "Login form with remember-me" })).Text;
-                added = (await Call(run, "backlog", new { action = "add", title = "Rate-limit the login", body = "seen while building the form" })).Text;
+                added = (await Call(run, "backlog", new { action = "add", title = "Rate-limit the login", body = "seen while building the form", type = "Feature" })).Text;
                 listed = (await Call(run, "backlog", new { })).Text;
                 return RunResult.Ok;
             })
@@ -101,7 +101,7 @@ public class AgentToolsTests
         Assert.Equal("Login form with remember-me", Assert.Single(boardStore.Cards("Alpha"), c => c.Id == plannedId).Title);
         Assert.Single(boardStore.Cards("Alpha"), c => c.Member is null);
         Assert.StartsWith("ok: added B001", added);
-        Assert.Contains("B001 [pending] Rate-limit the login", listed);
+        Assert.Contains("B001 [pending] [Feature] Rate-limit the login", listed);
         Assert.Equal("Alpha", Assert.Single(boardStore.Items()).Team);
         Assert.Contains("only the Manager", memberAdd);
     }

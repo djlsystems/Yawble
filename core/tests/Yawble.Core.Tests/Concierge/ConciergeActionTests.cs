@@ -1013,7 +1013,7 @@ public class ConciergeActionTests : IDisposable
             ("team_resume", new() { ["team"] = "alpha" }),
             ("deliverable_nudge", new() { ["team"] = "alpha", ["deliverable"] = 1 }),
             ("deliverable_close", new() { ["team"] = "alpha", ["deliverable"] = 1 }),
-            ("backlog_add", new() { ["title"] = "steered" }),
+            ("backlog_add", new() { ["title"] = "steered", ["type"] = "Fix" }),
             ("team_repo_add", new() { ["team"] = "alpha", ["name"] = "docs", ["repo_path"] = other }),
             ("team_repo_remove", new() { ["team"] = "alpha", ["name"] = "docs" }),
             ("backup_now", new()),

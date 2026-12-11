@@ -1720,8 +1720,11 @@ export interface BoardClearedPage {
   /** The opaque cursor for the following page (board.list's `before`); null at the end. */
   next: string | null;
 }
+/** A backlog item's kind of work, as the core names it (exactly these). */
+export type BacklogType = 'Fix' | 'Feature' | 'Infrastructure' | 'Research' | 'Other';
 export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
+  type: BacklogType;
   archivedAt: string | null; dispatchedTeam: string | null; dispatchedDeliverable: number | null; dispatchedAt: string | null; inFlight: boolean;
   createdAt: string; updatedAt: string; dispatchCount: number;
   /** Files the person attached (by stored name, the key for backlog.detach and backlog.attachment). An older core has none. */
@@ -1778,7 +1781,9 @@ export interface TeamsSortAnswer { sort: TeamsSort }
 // ---- backlog ----
 
 /** backlog.edit params. A field that is absent, "" or blank keeps what is saved. */
-export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null };
+export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null; type?: BacklogType };
+/** backlog.add params: the type is required (the core refuses an item without one). */
+export type BacklogAddParams = { title: string; body?: string; team?: string | null; type: BacklogType };
 /** backlog.dispatchNew params: a new team named name (Manager on managerCli), on a folder (repoPath) or a clone of repoUrl (repoUrl wins). */
 export type BacklogDispatchNewParams = { id: number; name: string; managerCli?: string; repoPath?: string; repoUrl?: string };
 /** backlog.delete's answer: false when there was no such archived item (only archived items are deleted). */

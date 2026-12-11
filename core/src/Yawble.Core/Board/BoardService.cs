@@ -197,8 +197,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             "timeline.get" => await TimelineAsync(p.OptLong("card"), p.OptLong("deliverable"), ct),
 
             "backlog.list" => Items(store.Items(p.Flag("archived"))),
-            "backlog.add" => ItemJson(store.AddItem(Required(p.Str("title"), "a title"), p.OptText("body", trim: false) ?? "", p.OptText("team", trim: false))),
-            "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), EditedText(p, "body"), p.OptText("state", trim: false), EditedText(p, "team")),
+            "backlog.add" => AddItem(p),
+            "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), EditedText(p, "body"), p.OptText("state", trim: false), EditedText(p, "team"),
+                p["type"] is null ? null : ItemType(p["type"])),
             "backlog.move" => MoveItem(p.Long("id"), p.Str("direction")),
             "backlog.archive" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = store.Now() })),
             "backlog.restore" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = null })),
@@ -478,10 +479,27 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         };
 
     /// <summary>
-    /// Title and state: null keeps the old value (a blank title keeps it too). Body and team: null keeps the old value;
-    /// blank text empties the body and clears the team.
+    /// An item's type as given (text, any letter case, padding trimmed), in its canonical spelling. Missing, JSON null,
+    /// not text, blank or unknown is refused with <see cref="BacklogTypes.Refusal"/>.
     /// </summary>
-    private JsonNode EditItem(long id, string? title, string? body, string? state, string? team)
+    private static string ItemType(JsonNode? given) =>
+        given is JsonValue v && v.TryGetValue<string>(out var s) && BacklogTypes.Canonical(s) is { } type
+            ? type
+            : throw new RpcException("bad_params", BacklogTypes.Refusal);
+
+    /// <summary>backlog.add { title, type, body?, team? }: a new pending item; title and type are needed.</summary>
+    private JsonNode AddItem(RpcArgs p)
+    {
+        var title = Required(p.Str("title"), "a title");
+        var type = ItemType(p["type"]);
+        return ItemJson(store.AddItem(title, p.OptText("body", trim: false) ?? "", p.OptText("team", trim: false), type));
+    }
+
+    /// <summary>
+    /// Title and state: null keeps the old value (a blank title keeps it too). Body and team: null keeps the old value;
+    /// blank text empties the body and clears the team. Type: null keeps it; otherwise already checked by <see cref="ItemType"/>.
+    /// </summary>
+    private JsonNode EditItem(long id, string? title, string? body, string? state, string? team, string? type = null)
     {
         var item = ItemOr(id);
         if (state is not null && state is not ("pending" or "ready" or "implemented"))
@@ -492,6 +510,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             Title = title?.Trim() is { Length: > 0 } t ? t : item.Title,
             Body = body is null ? item.Body : string.IsNullOrWhiteSpace(body) ? "" : body,
             State = state ?? item.State,
+            Type = type ?? item.Type,
             Team = team is null ? item.Team : string.IsNullOrWhiteSpace(team) ? null : team,
         }));
     }
@@ -784,21 +803,23 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             var mine = store.Items().Where(i => string.Equals(i.Team, run.Member.Team, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(i.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase)).ToList();
             return mine.Count == 0 ? "No backlog items for your team."
-                : string.Join(Environment.NewLine, mine.Select(i => $"{i.Label} [{i.State}] {i.Title}"));
+                : string.Join(Environment.NewLine, mine.Select(i => $"{i.Label} [{i.State}] [{i.Type}] {i.Title}"));
         }
         if (action == "add")
         {
             if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager adds backlog items");
             var title = Required(a.OptText("title", trim: false), "a title");
-            var added = store.AddItem(title, a.OptText("body", trim: false) ?? "", run.Member.Team);
-            return $"ok: added {added.Label} \"{added.Title}\" for the person to review (pending). It is not work until the person decides.";
+            var type = args["type"] is JsonValue tv && tv.TryGetValue<string>(out var given) ? BacklogTypes.Canonical(given) : null;
+            if (type is null) throw new BusRefusal("bad_params", BacklogTypes.Refusal);
+            var added = store.AddItem(title, a.OptText("body", trim: false) ?? "", run.Member.Team, type);
+            return $"ok: added {added.Label} [{added.Type}] \"{added.Title}\" for the person to review (pending). It is not work until the person decides.";
         }
         if (action != "show") throw new BusRefusal("bad_params", "action is list, show or add");
         var id = BoardStore.ItemId(a.OptText("item", trim: false)) ?? throw new BusRefusal("bad_params", "backlog show needs item, e.g. B007");
         var item = store.Item(id);
         if (item is null || !string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team");
-        var shown = $"{item.Label}: {item.Title}\n\n{item.Body}";
+        var shown = $"{item.Label} [{item.State}] [{item.Type}]: {item.Title}\n\n{item.Body}";
         return Documents(run.Member.Team) is { } docs ? BacklogFiles.WithFiles(shown, BacklogFiles.InDocuments(DataDir, item.Label, docs)) : shown;
     }
 
@@ -934,7 +955,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var inFlight = i.DispatchedDeliverable is { } w && store.CardsOfDeliverable(w).Any(c => c.Lane != Lanes.Done);
         return new JsonObject
         {
-            ["id"] = i.Id, ["label"] = i.Label, ["team"] = i.Team, ["title"] = i.Title, ["body"] = i.Body, ["state"] = i.State,
+            ["id"] = i.Id, ["label"] = i.Label, ["team"] = i.Team, ["title"] = i.Title, ["body"] = i.Body, ["state"] = i.State, ["type"] = i.Type,
             ["archivedAt"] = i.ArchivedAt, ["dispatchedTeam"] = i.DispatchedTeam, ["dispatchedDeliverable"] = i.DispatchedDeliverable,
             ["dispatchedAt"] = i.DispatchedAt, ["inFlight"] = inFlight, ["createdAt"] = i.CreatedAt, ["updatedAt"] = i.UpdatedAt,
             ["dispatchCount"] = store.DispatchCount(i.Id),

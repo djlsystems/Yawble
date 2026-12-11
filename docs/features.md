@@ -695,6 +695,12 @@ public https sites that are not on their allowlist, without a network request fo
   code only while **Show members' code to cloud viewers** is on. Paired companion apps do not have these tools.
 - It can tell a Manager, answer a team's question, create a team, pause or resume a team, nudge, close or extend a
   deliverable, and add, dispatch, move or comment on backlog items and cards.
+- Its `backlog_add` needs a type, one of Fix, Feature, Infrastructure, Research or Other (the tool lists what each
+  means, and the Concierge picks the type that best fits the work); `backlog_edit` can change it. `backlog_list` and
+  `backlog_item` show it next to the state, e.g. `B006 [pending] [Fix] …`. A paired companion app gets the same
+  tools, and the `yawble` command line has `backlog add --type T …` (needed) and `backlog edit <B> --type T`; its
+  help lists the types. An unknown type is refused with "type must be one of: Fix, Feature, Infrastructure, Research,
+  Other".
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
   GitLab with your `glab`, Azure DevOps with your `az repos`; see [Repositories and git](#repositories-and-git)),
   archive or delete a team, set environment variables, change an agent.
@@ -819,10 +825,17 @@ public https sites that are not on their allowlist, without a network request fo
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
-  - **+ Add item** opens the **New backlog item** dialog: a title, the spec in Markdown and its attachments (attach,
-    drop or paste them on the dialog). **Upload document** opens the same dialog filled from a Markdown or text file
-    (its first `#` heading is the title). Cancel, Escape or the close button closes it without adding; if the add
-    fails, the dialog stays open with the error. What you typed is kept while you visit other pages.
+  - Every item has a type: **Fix**, **Feature**, **Infrastructure**, **Research** or **Other** (items made before
+    types existed are Other). The table has a **Type** column before **Status**; click its header to sort by type (on
+    a phone, Type is one of the sort choices). The select in an item's Type cell, and the one next to its label in the
+    opened item, changes its type at once; a refused change shows the error and the select goes back to the saved
+    type. It is disabled for an archived item (restore it to change its type) and for a Workgroup Visitor.
+  - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
+    with what each type means listed under the select), the spec in Markdown and its attachments (attach, drop or
+    paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same
+    dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
+    button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept
+    while you visit other pages.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
@@ -928,9 +941,13 @@ public https sites that are not on their allowlist, without a network request fo
   - **Open with default program** (the desktop window only) opens the file with the program this computer uses for
     its type: an HTML file in your browser, a PDF in your PDF reader. A file that would run as a program or a script
     (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
-  - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
-    item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
-    Backlog. A Workgroup Visitor can't use it.
+  - **Move to Backlog** (in a text document's menu) opens the **Move to Backlog** dialog: it asks whether to move
+    the document and has a required **Type** select (Fix, Feature, Infrastructure, Research or Other, each with its
+    meaning listed; none is picked for you). Its **Move to Backlog** button is enabled once a type is picked. The
+    document then becomes a backlog item of that type for that team and leaves the team's documents; the dialog and
+    the preview close and a note "Moved to the backlog as B…" links to the item in the Backlog. A refused move keeps
+    the dialog open with the reason and the document unchanged. Cancel, Escape or the close button moves nothing. A
+    Workgroup Visitor can't use it.
 
 ## Monitor
 
