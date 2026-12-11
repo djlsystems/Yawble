@@ -8,6 +8,8 @@ import { resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
+import BacklogList from '../../src/renderer/src/board/BacklogList.vue';
+import type { BacklogItem } from '../../src/shared/coreTypes';
 import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -171,6 +173,34 @@ describe('the Type cell on a phone', () => {
     expect(orderOf('ty')).toBe(orderOf('tm'));
     expect(orderOf('ty')).toBeGreaterThan(orderOf('acts'));
     expect(orderOf('ty')).toBeGreaterThan(orderOf('ttl'));
+  });
+
+  it('the row\'s ⋯ menu closes on Escape and on a tap outside it; a tap in it or on another row\'s ⋯ keeps a menu open', async () => {
+    const items = [item(1), item(2)] as unknown as BacklogItem[];
+    const w = mount(BacklogList, { attachTo: document.body, props: {
+      tab: 'live', items, shown: items, position: new Map([[1, 1], [2, 2]]), sort: { key: 'pos', desc: false }, openId: null, picked: new Set<number>(),
+      pickedCount: 0, allPicked: false, canDrag: true, busy: false, loaded: true, error: null, phone: true, saveType: async () => true } });
+    wrappers.push(w);
+    const menus = () => w.findAll('[data-test=backlog-row-menu-list]').length;
+    const down = (el: Element) => el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    const [first, second] = w.findAll('[data-test=backlog-row-menu]');
+    await first.trigger('click');
+    expect(menus()).toBe(1);
+    down(w.get('[data-test=backlog-row-menu-list]').element);
+    await flushPromises();
+    expect(menus(), 'a tap inside the menu').toBe(1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(menus(), 'Escape').toBe(0);
+    await first.trigger('click');
+    down(w.findAll('[data-test=backlog-row] td.ttl')[0].element);
+    await flushPromises();
+    expect(menus(), 'a tap on the row outside the menu').toBe(0);
+    await first.trigger('click');
+    down(second.element);
+    await second.trigger('click');
+    expect(menus(), "another row's ⋯").toBe(1);
+    expect(w.findAll('[data-test=backlog-row]')[1].find('[data-test=backlog-row-menu-list]').exists()).toBe(true);
   });
 
   it('keeps its place before Status on the desktop (no order outside the phone block)', () => {

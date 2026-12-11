@@ -2,7 +2,7 @@
 // The Backlog's list: the items in priority order (or sorted by a column), each with its status and team, ticked for
 // the selection bar, and moved up or down (the arrows, a drag, or on a phone the row's ⋯ menu) while sorted by #
 // with no filter.
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { BacklogItem, BacklogType } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from '../components/LoadingNote.vue';
@@ -46,6 +46,16 @@ const arrow = (key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' �
 const columns = computed(() => (readOnly.value ? 8 : 9));
 /** On a phone, the row whose ⋯ menu is open. */
 const menuFor = ref<number | null>(null);
+// The open menu closes on Escape and on a tap anywhere outside a row's ⋯ and its menu (it lies over the row's own
+// lines, so a tap there would otherwise land on the menu). A tap on another row's ⋯ opens that row's menu instead.
+function onDocDown(e: Event) { if (!(e.target instanceof Element && e.target.closest('.row-menu'))) menuFor.value = null; }
+function onKey(e: KeyboardEvent) { if (e.key === 'Escape') menuFor.value = null; }
+function unlisten() { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
+watch(() => menuFor.value !== null, (open) => {
+  if (open) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey); }
+  else unlisten();
+});
+onBeforeUnmount(unlisten);
 
 function step(item: BacklogItem, direction: 'up' | 'down') {
   menuFor.value = null;
