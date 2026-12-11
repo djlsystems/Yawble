@@ -622,10 +622,10 @@ public sealed class ScriptsRpc
 
     /// <summary>
     /// Whether the caller is the app's own window (the person at this computer), with nothing read-only about it, or a Cloud Link
-    /// viewer with full access under "Agent terminals and Debug runs".
+    /// viewer with full access.
     /// </summary>
     private static bool AtTheWindow() => (Provenance.Actor.Current ?? Provenance.Actor.Window) is var who
-        && (who is { Via: Provenance.Actor.App, ReadOnly: false } || Link.CloudAllows.Permit(who, Link.CloudGroup.AgentTerminals));
+        && (who is { Via: Provenance.Actor.App, ReadOnly: false } || Link.RemoteAccess.Permits(who));
 
     private static JsonArray BreakpointsJson(IEnumerable<ScriptBreakpoint> breakpoints) =>
         new([.. breakpoints.Select(b => (JsonNode?)new JsonObject { ["path"] = b.Path, ["line"] = b.Line })]);

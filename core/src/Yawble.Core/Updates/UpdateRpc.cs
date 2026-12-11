@@ -17,8 +17,8 @@ public sealed class UpdateRpc(UpdateService updates)
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
-        if (method != "updates.status" && Actor.Current is { Via: not Actor.App } who && !Link.CloudAllows.Permit(who, Link.CloudGroup.Installs))
-            throw new RpcException("forbidden", who.Via == Actor.Cloud ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs) : LocalOnly);
+        if (method != "updates.status" && Actor.Current is { Via: not Actor.App } who && !Link.RemoteAccess.Permits(who))
+            throw new RpcException("forbidden", who.Via == Actor.Cloud ? Link.RemoteAccess.ReadOnlyRefusal : LocalOnly);
         try
         {
             return method switch

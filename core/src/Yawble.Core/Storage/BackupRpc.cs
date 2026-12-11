@@ -12,13 +12,13 @@ public sealed class BackupRpc(BackupService backups)
     public BackupService Service => backups;
 
     public static string? RestoreRefusal(Actor? actor) =>
-        actor is { Via: Actor.App } or { Via: Actor.External, ApprovedBy: not null } || Link.CloudAllows.Permit(actor, Link.CloudGroup.Backups) ? null
-            : actor is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Backups)
+        actor is { Via: Actor.App } or { Via: Actor.External, ApprovedBy: not null } || Link.RemoteAccess.Permits(actor) ? null
+            : actor is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
             : "a backup can only be restored by the person, in the app's Settings on this computer";
 
     public static string? BackupNowRefusal(Actor? actor) =>
-        actor is { Via: Actor.App or Actor.Concierge } or { Via: Actor.External, ApprovedBy: not null } || Link.CloudAllows.Permit(actor, Link.CloudGroup.Backups) ? null
-            : actor is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Backups)
+        actor is { Via: Actor.App or Actor.Concierge } or { Via: Actor.External, ApprovedBy: not null } || Link.RemoteAccess.Permits(actor) ? null
+            : actor is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal
             : "a backup can only be made from the app's window or by the Concierge on this computer";
 
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)

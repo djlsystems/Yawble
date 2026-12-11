@@ -125,12 +125,11 @@ public class AuditClassificationTests
         "integrations.websiteSignIn",
         "integrations.websiteSignInDone",
         "link.cancel",
-        "link.confirm",
+        // Clearing how the last attach request ended, once the person read it.
+        "link.dismissEnded",
         "link.forget",
         "link.pair",
-        "link.setAllowHostTerminals",
         "link.setAllows",
-        "link.setShowCode",
         // Signed calls: a device approved, denied or removed, a person's access, the signing mode; and a browser's request to enrol.
         "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
         // The window's answer to a Yuri call from a browser not approved yet.

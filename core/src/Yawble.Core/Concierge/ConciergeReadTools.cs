@@ -928,12 +928,11 @@ public sealed class ConciergeReadTools(
     /// <summary>
     /// code_list, code_read and code_search: the team's committed code, read from its repository on the host
     /// (<see cref="ConciergeCodeTools"/>). The repositories are the ones team_git reads and the team's read-only
-    /// reference repositories. Over the Cloud Link the Code dialog's rule applies (<see cref="CodeShownAsync"/>).
+    /// reference repositories.
     /// </summary>
     private async Task<string> CodeAsync(string name, JsonObject args, CancellationToken ct)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        await CodeShownAsync(ct);
         var team = await TeamNamedAsync(a.Text("team"), ct);
         if (_git is null) throw new ArgumentException("git is not available to the app here, so no repository can be read");
         var repos = (await _targets(team.Name, ct)).ToList();
@@ -941,25 +940,6 @@ public sealed class ConciergeReadTools(
             repos.AddRange(teamRepos.ExtrasOf(team.Id).Where(e => !e.Writable).Select(e => new GitRepoTarget(team.Name, e.Name, e.Path, e.BaseBranch, [])));
         if (repos.Count == 0) throw new ArgumentException($"{team.Name} has no repository yet (it is made at the team's first run).");
         return await new ConciergeCodeTools(_git).CallAsync(name, RepoNamed(repos, a.OptText("repo"), r => r.Repo, team.Name), a, ct);
-    }
-
-    /// <summary>
-    /// Refuses a code tool in a turn from the Cloud Link when the person turned "Show members' code to cloud viewers"
-    /// off (Settings > Cloud Link), as <see cref="Link.RemoteAccess"/> refuses the Code dialog's calls then. A setting
-    /// that cannot be read counts as off.
-    /// </summary>
-    private async Task CodeShownAsync(CancellationToken ct)
-    {
-        if (!remote) return;
-        bool? shown = null;
-        try
-        {
-            if ((await ui("link.status", null, ct) as JsonObject)?["showCode"] is JsonValue v && v.TryGetValue<bool>(out var on)) shown = on;
-        }
-        catch (Exception e) when (e is Ipc.RpcException or ArgumentException) { }
-        if (shown is null)
-            throw new ArgumentException("code is not read over the Cloud Link here: the app could not check whether the person shows code to cloud viewers (Settings > Cloud Link). Nothing was read.");
-        if (shown == false) throw new ArgumentException(Link.RemoteAccess.CodeHidden);
     }
 
     /// <summary>

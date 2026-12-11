@@ -87,8 +87,8 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
                 return concierge?.Get(Id(p)) is { } own ? StatusJson(own) : throw new RpcException("not_found", $"there is no request '{Id(p)}'");
             case "companion.decideAction":
             {
-                if (!Link.CloudAllows.Permit(viewer, Link.CloudGroup.ConciergeActions))
-                    throw new RpcException("forbidden", viewer.ReadOnly ? Link.RemoteAccess.ReadOnlyRefusal : Link.CloudAllows.Refusal(Link.CloudGroup.ConciergeActions));
+                if (!Link.RemoteAccess.Permits(viewer))
+                    throw new RpcException("forbidden", Link.RemoteAccess.ReadOnlyRefusal);
                 if (concierge is null || !concierge.Has(Id(p))) throw new RpcException("not_found", $"there is no request '{Id(p)}'");
                 ct.ThrowIfCancellationRequested();
                 var decided = concierge.Decide(Id(p), Approve(p), viewer.User ?? Actor.LocalUser)

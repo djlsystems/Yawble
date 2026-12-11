@@ -128,12 +128,6 @@ public sealed class HostTaskService
     /// </summary>
     public Func<long, IReadOnlyList<string>>? TeamFoldersOf { get; set; }
 
-    /// <summary>
-    /// Whether a Cloud Link viewer may define a program this computer runs (host terminals are allowed for the Cloud
-    /// Link). Null or false: a program an agent asked for is allowed the first time on the computer itself.
-    /// </summary>
-    public Func<bool>? CloudMayDefine { get; set; }
-
     /// <summary>The Connections bindings are checked against and read from (null: none on this host).</summary>
     public Connections.ConnectionService? Connections => _connections;
 
@@ -227,10 +221,6 @@ public sealed class HostTaskService
     {
         var task = AllowedTask(teamId, name);
         var who = Who;
-        // A program an agent asked for is defined by the agent: over the Cloud Link it is allowed under the rule for defining one.
-        if (who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
-            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
-                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
         var (eval, refusal) = await EvaluateAsync(task, strict: false, ct);
         if (refusal is not null) throw new ArgumentException($"Always allow cannot be turned on: {refusal.Message}");
         var cover = CoverOf(eval!);
@@ -623,11 +613,6 @@ public sealed class HostTaskService
             return new TaskRequestResult(RequestKind.Refused, "refused: the task no longer exists", Precondition: 1);
         }
 
-        // A program an agent asked for is defined by the agent: over the Cloud Link it is allowed under the rule for defining one.
-        if (who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
-            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
-                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
-
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null)
         {
@@ -748,11 +733,8 @@ public sealed class HostTaskService
         bool runAnyway = false)
     {
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
-        // An entry a request made runs only once the person answered that request, and over the Cloud Link only under the rule for allowing it.
+        // An entry a request made runs only once the person answered that request.
         if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
-        if (Who.Via == Actor.Cloud && !task.Confirmed && CloudMayDefine?.Invoke() != true)
-            throw new ArgumentException("an agent asked for this program and it has not been allowed on the computer itself yet. "
-                + Link.CloudAllows.Refusal(Link.CloudGroup.HostPrograms));
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         var (fill, badValues) = await FillAsync(eval!, values, ct);
