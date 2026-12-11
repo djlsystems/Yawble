@@ -12,7 +12,7 @@ import IntegrationApiSection from './IntegrationApiSection.vue';
 import IntegrationMcpSection from './IntegrationMcpSection.vue';
 import IntegrationCliLogin from './IntegrationCliLogin.vue';
 import { INTEGRATION_CONTEXT } from './integrationContext';
-import { cloudAllowed } from '../cloudAllows';
+import { readOnly } from '../remoteAccess';
 
 /**
  * One integration (a CLI, an MCP server or an API) in one place: where it is, whether it is signed in, which teams it is offered
@@ -53,8 +53,8 @@ const all = computed(() => (isApi.value ? apiInfo.value?.all : isMcp.value ? mcp
 const teamIds = computed(() => (isApi.value ? apiInfo.value?.teams : isMcp.value ? mcpInfo.value?.teams : cliInfo.value?.teams) ?? []);
 const status = computed(() => (isApi.value ? apiInfo.value?.status : isMcp.value ? mcpInfo.value?.status : cliInfo.value?.status) ?? null);
 const login = computed(() => (isMcp.value || isApi.value ? null : cliInfo.value?.login ?? null));
-/** Connections, sign-ins, API setup and secrets need "Credentials, connections and sign-ins" in a remote view. */
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
+/** Connections, sign-ins, API setup and secrets: not in a read-only view (a Visitor). */
+const remote = computed(() => readOnly.value);
 const header = computed(() => (isApi.value
   ? apiInfo.value?.baseUrl || (isWebsite.value ? 'a website' : 'a web service')
   : isMcp.value

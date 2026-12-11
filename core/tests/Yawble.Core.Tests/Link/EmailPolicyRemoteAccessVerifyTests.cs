@@ -12,8 +12,6 @@ public class EmailPolicyRemoteAccessVerifyTests
 {
     private const string Visitor = "You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.";
 
-    private static readonly CloudAllows Allows = new(HostPrograms: true);
-
     private static JsonObject ReadParams() => new() { ["name"] = "Sales inbox", ["teamId"] = 1 };
 
     private static JsonObject SetParams() => new()
@@ -30,9 +28,8 @@ public class EmailPolicyRemoteAccessVerifyTests
         Assert.True(RemoteAccess.Reads("integrations.emailPolicy", ReadParams()));
         foreach (var p in new[] { null, ReadParams() })
         {
-            Assert.Null(RemoteAccess.Refusal("integrations.emailPolicy", p, Allows, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("integrations.emailPolicy", p, CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("integrations.emailPolicy", p, Allows, RemoteAccess.Full));
+            Assert.Null(RemoteAccess.Refusal("integrations.emailPolicy", p, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal("integrations.emailPolicy", p, RemoteAccess.Full));
         }
     }
 
@@ -43,11 +40,8 @@ public class EmailPolicyRemoteAccessVerifyTests
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["integrations.emailPolicySet"]);
         Assert.False(RemoteAccess.Reads("integrations.emailPolicySet", SetParams()));
         foreach (var p in new[] { null, SetParams(), ReadParams() })
-        {
-            Assert.Equal(Visitor, RemoteAccess.Refusal("integrations.emailPolicySet", p, Allows, RemoteAccess.Read));
-            Assert.Equal(Visitor, RemoteAccess.Refusal("integrations.emailPolicySet", p, CloudAllows.None, RemoteAccess.Read));
-        }
-        Assert.Null(RemoteAccess.Refusal("integrations.emailPolicySet", SetParams(), Allows, RemoteAccess.Full));
+            Assert.Equal(Visitor, RemoteAccess.Refusal("integrations.emailPolicySet", p, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("integrations.emailPolicySet", SetParams(), RemoteAccess.Full));
     }
 
     [Theory]
@@ -61,6 +55,6 @@ public class EmailPolicyRemoteAccessVerifyTests
     public void ALookalikeName_IsNotARead_ForAVisitor(string method)
     {
         Assert.False(RemoteAccess.Kinds.ContainsKey(method));
-        Assert.NotNull(RemoteAccess.Refusal(method, ReadParams(), Allows, RemoteAccess.Read));
+        Assert.NotNull(RemoteAccess.Refusal(method, ReadParams(), RemoteAccess.Read));
     }
 }

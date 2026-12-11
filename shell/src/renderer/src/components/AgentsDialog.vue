@@ -17,8 +17,7 @@ import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { cloudAllowed } from '../cloudAllows';
+import { readOnly } from '../remoteAccess';
 
 // Settings > Agents: ONE list of agent tiles. Each built-in CLI as detected live on this computer (agents.detect, no
 // cache; not found: the install instructions or Install), each of the person's own agents right after the built-in it is
@@ -38,10 +37,10 @@ const versions = ref<Record<string, AgentVersionStatus>>({});
 const signInModes = ref<Record<string, string>>({});
 /** The tiles' version status / default model is still being fetched (agentProfiles.list, then agents.versionStatus). */
 const agentsLoading = ref(true);
-/** What this view may do with the agents (the window all of it; a remote view what the Cloud Link allows). */
-const mayTerminal = computed(() => cloudAllowed(api, 'agentTerminals'));
-const mayInstall = computed(() => cloudAllowed(api, 'installs'));
-const mayChange = computed(() => cloudAllowed(api, 'hostPrograms'));
+/** What this view may do with the agents: the window and a full-access remote view all of it; a Visitor reads only. */
+const mayTerminal = computed(() => !readOnly.value);
+const mayInstall = mayTerminal;
+const mayChange = mayTerminal;
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const detecting = ref(false);
@@ -415,9 +414,6 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink" />
     </div>
-    <OnlyOnComputer :api="api" group="agentTerminals" />
-    <OnlyOnComputer :api="api" group="installs" />
-    <OnlyOnComputer :api="api" group="hostPrograms" />
     <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there. Yawble Agent's need no terminal: the computer installs and updates it by itself.</p>
 
     <AgentCommandLineDialog v-if="dialog?.kind === 'cmd'" :api="api" :cli="dialog.tile.custom ? dialog.tile.profile.name : dialog.tile.cliId"

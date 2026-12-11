@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { BacklogItem, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, BacklogType, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
-import { confirmDialog } from '../confirm';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
+import BacklogTypeSelect from '../board/BacklogTypeSelect.vue';
+import { isBacklogType } from '../board/backlogStates';
 import { openBacklogItem } from '../deliverables/page';
 import { renderMarkdown } from '../markdown';
 import LoadingNote from './LoadingNote.vue';
@@ -171,26 +172,33 @@ const remove = (path: string) => work.run('docs', async () => {
 }, 'delete');
 
 // Move to Backlog (docs.moveToBacklog): the open text document becomes a backlog item for this team and leaves the
-// team's documents. After the move the preview closes, the list reloads and a note links to the item in the Backlog.
+// team's documents. A dialog asks first, with the item's type to choose (required, nothing picked for the person).
+// After the move the dialog and the preview close, the list reloads and a note links to the item in the Backlog; a
+// refusal stays in the dialog with the document still open.
 const moved = ref<string | null>(null);
-async function moveToBacklog() {
+const moving = ref<{ path: string; name: string; type: BacklogType | ''; error: string | null } | null>(null);
+function moveToBacklog() {
   const doc = open.value;
   fileMenu.value = false;
-  if (!doc || acting.value) return;
-  const ok = await confirmDialog({
-    message: `Move ${doc.name} to the backlog? It becomes a backlog item for ${props.team.name} and is removed from the team's documents.`,
-    okLabel: 'Move to Backlog',
-  });
-  if (!ok) return;
-  await work.run('docs', async () => {
-    moved.value = null;
-    const item = await call<BacklogItem>('docs.moveToBacklog', { path: doc.path });
-    if (!item) return;
-    if (open.value?.path === doc.path) { open.value = null; editing.value = false; }
-    await load();
-    moved.value = item.label;
-  }, 'backlog');
+  if (!doc || acting.value || readOnly.value) return;
+  moving.value = { path: doc.path, name: doc.name, type: '', error: null };
+  void nextTick(() => document.querySelector<HTMLElement>('[data-test=docs-move-type]')?.focus());
 }
+/** Cancel, Escape, the close button or the backdrop: nothing moves. A move still running keeps the dialog open. */
+function closeMove() { if (!doing('backlog')) moving.value = null; }
+const confirmMove = () => work.run('docs', async () => {
+  const m = moving.value;
+  const type = m?.type;
+  if (!m || !isBacklogType(type)) return;
+  m.error = null;
+  moved.value = null;
+  const item = await call<BacklogItem>('docs.moveToBacklog', { path: m.path, type });
+  if (!item) { m.error = error.value; error.value = null; return; }
+  moving.value = null;
+  if (open.value?.path === m.path) { open.value = null; editing.value = false; }
+  await load();
+  moved.value = item.label;
+}, 'backlog');
 
 const upload = (files: FileList | null) => work.run('docs', () => doUpload(files), 'upload');
 async function doUpload(files: FileList | null) {
@@ -299,6 +307,21 @@ onMounted(() => void load(''));
         </div>
       </form>
     </Modal>
+    <Modal v-if="moving" title="Move to Backlog" @close="closeMove">
+      <form class="create" data-test="docs-move" @submit.prevent="confirmMove">
+        <p class="move-q" data-test="docs-move-message">Move {{ moving.name }} to the backlog? It becomes a backlog item for {{ team.name }} and is removed from the team's documents.</p>
+        <div class="move-type">
+          <span>Type <span class="muted small">(required)</span></span>
+          <BacklogTypeSelect :value="moving.type" help data-test="docs-move-type" aria-label="Type" aria-required="true" :disabled="doing('backlog')" @pick="moving.type = $event" />
+        </div>
+        <p v-if="moving.error" class="error" data-test="docs-move-error">{{ moving.error }}</p>
+        <div class="foot">
+          <button type="button" data-test="docs-move-cancel" :disabled="doing('backlog')" @click="closeMove">Cancel</button>
+          <button class="primary" type="submit" data-test="docs-move-ok" :disabled="acting || !isBacklogType(moving.type)"
+            :title="isBacklogType(moving.type) ? undefined : 'Choose a type first'"><BusyLabel :busy="doing('backlog')" text="Moving…">Move to Backlog</BusyLabel></button>
+        </div>
+      </form>
+    </Modal>
     <p v-if="error" class="error" data-test="docs-error">{{ error }}</p>
     <p v-if="note" class="muted small" data-test="docs-note">{{ note }}</p>
     <p v-if="moved" class="muted small" data-test="docs-moved">Moved to the backlog as
@@ -376,6 +399,8 @@ onMounted(() => void load(''));
 .create input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .create .error { margin: 0; }
 .create .foot { display: flex; justify-content: flex-end; gap: 6px; }
+.create .move-q { margin: 0; }
+.move-type { display: flex; flex-direction: column; gap: 4px; }
 /* The list's column is set from its dragged width (documentsPaneSize.ts); the handle sits in the gap (TileGrip, placed absolutely). */
 .split { position: relative; display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 12px; min-height: 380px; }
 .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; max-height: 60vh; }

@@ -423,11 +423,11 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
 
         // Over the Cloud Link: a Visitor reads the list and changes nothing; a full viewer may do both.
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["policy.teamFolders"]);
-        Assert.Null(RemoteAccess.Refusal("policy.teamFolders", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.addTeamFolder", add, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.removeTeamFolder", remove, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("policy.addTeamFolder", add, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("policy.removeTeamFolder", remove, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("policy.teamFolders", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.addTeamFolder", add, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("policy.removeTeamFolder", remove, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("policy.addTeamFolder", add, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("policy.removeTeamFolder", remove, RemoteAccess.Full));
         Assert.True(AuditLog.IsReadOnly("policy.teamFolders"));
         Assert.False(AuditLog.IsReadOnly("policy.addTeamFolder"));
         Assert.False(AuditLog.IsReadOnly("policy.removeTeamFolder"));

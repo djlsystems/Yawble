@@ -476,7 +476,7 @@ describe('Git dialog sync and bring current list what came in', () => {
 describe('the one not-pushed mark elsewhere', () => {
   it('the Commit view shows it in its where list', async () => {
     const found = { found: true, sha: B, shortSha: 'b2b2b2b', title: 'T', body: '', author: { name: 'Ada', email: 'a@x', date: '2026-11-18T10:00:00Z' }, isMerge: false, parents: [],
-      where: { inMain: false, branches: ['team/ops'], pushed: false, tags: [] }, files: [], codeShown: true };
+      where: { inMain: false, branches: ['team/ops'], pushed: false, tags: [] }, files: [] };
     const { api } = fakeApi({ 'git.commitShow': () => found });
     const w = mount(CommitView, { props: { api, teams: ['ops'], sha: B } });
     await flushPromises();

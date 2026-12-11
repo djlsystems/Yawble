@@ -277,12 +277,9 @@ public class SignedCallTests
         var status = await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "read"));
         Assert.Equal("pending", status["result"]!["state"]!.GetValue<string>());
 
-        // The site's reads run as they did; stats.workSeries too while "Work statistics" is on (its default), and it is
-        // refused once the person turns that off.
+        // The site's reads run as they did, stats.workSeries too.
         foreach (var m in new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail", "stats.workSeries" })
             Assert.Null((await fx.AnswerAsync(fx.Call(m, null, "org dashboard", "read", session: CloudLink.HubSession)))["error"]);
-        await fx.Window("link.setAllows", new JsonObject { ["workStats"] = false });
-        Assert.Equal("remote_refused", Code(await fx.AnswerAsync(fx.Call("stats.workSeries", null, "org dashboard", "read", session: CloudLink.HubSession))));
 
         // Only with read access, only those methods, only in the site's own session.
         Assert.Equal("remote_unsigned", Code(await fx.AnswerAsync(fx.Call("org.summary", null, "org dashboard", "full", session: CloudLink.HubSession))));
@@ -477,7 +474,7 @@ public class SignedCallTests
     public void TheDevicesPush_StaysOnTheComputer()
     {
         Assert.False(CloudLink.Forwards(DeviceKeys.ChangedEvent));
-        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = DeviceKeys.ChangedEvent, ["data"] = new JsonObject() }, agentTerminals: true));
+        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = DeviceKeys.ChangedEvent, ["data"] = new JsonObject() }));
     }
 
     [Fact]

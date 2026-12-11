@@ -19,8 +19,8 @@ public sealed class LogRpc(LogService logs, LogTail? tail = null)
 
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
-        if (ChangesLogs(method) && Actor.Current is { Via: not Actor.App } who && !Link.CloudAllows.Permit(who, Link.CloudGroup.Logs))
-            throw new RpcException("forbidden", who.Via == Actor.Cloud ? Link.CloudAllows.Refusal(Link.CloudGroup.Logs) : LocalOnly);
+        if (ChangesLogs(method) && Actor.Current is { Via: not Actor.App } who && !Link.RemoteAccess.Permits(who))
+            throw new RpcException("forbidden", who.Via == Actor.Cloud ? Link.RemoteAccess.ReadOnlyRefusal : LocalOnly);
         try
         {
             JsonNode? result = method switch

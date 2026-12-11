@@ -178,8 +178,7 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
 
     /// <summary>
     /// git.commitShow {team | teamId, sha, repo?}: a commit of the team's repository, read with plain git: what it
-    /// is, where it is, its files. {found: false, goneReason, sha} when git does not have it. codeShown is true here; the
-    /// Cloud Link sets it false when members' code is not shown to cloud viewers (and refuses git.commitDiff).
+    /// is, where it is, its files. {found: false, goneReason, sha} when git does not have it. codeShown is always true.
     /// </summary>
     private async Task<JsonNode?> CommitShowAsync(RpcArgs p, CancellationToken ct)
     {
