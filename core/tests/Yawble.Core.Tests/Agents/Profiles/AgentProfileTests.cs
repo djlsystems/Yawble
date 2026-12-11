@@ -230,14 +230,15 @@ public class AgentProfileTests
     }
 
     [Fact]
-    public async Task TheRpcListsDuplicatesChecksAndShowsHistory_AndOnlyItsReadsAreAllowedRemotely()
+    public async Task TheRpcListsDuplicatesChecksAndShowsHistory_AndARemoteVisitorOnlyReads()
     {
         var (db, store, log) = Make();
         using var _ = db;
         var rpc = new AgentProfileRpc(store, log);
         Assert.True(AgentProfileRpc.Handles("agentProfiles.list"));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.history", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.history", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null));
         var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = "claude", ["name"] = "Mine" }, Ct))!.AsObject();
         Assert.Equal("claude", (string?)made["baseCli"]);
         var bad = (await rpc.DispatchAsync("agentProfiles.check", new() { ["baseCli"] = "claude", ["argsBefore"] = new System.Text.Json.Nodes.JsonArray("--mcp-config") }, Ct))!.AsArray();

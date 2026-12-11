@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import ApisPanel from '../../src/renderer/src/components/ApisPanel.vue';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
@@ -142,20 +143,30 @@ describe('Website login and Add website', () => {
     expect(w.find('[data-test="api-public.test"]').text()).toContain('public site, no login');
   });
 
-  it('RemoteViewHidesSignIn', async () => {
+  it('VisitorViewHidesSignIn', async () => {
+    applyRemoteAccess('read');
+    try {
+      const { api } = fakeApi({ 'integrations.apiList': () => [siteRow()] }, true);
+      const panel = mount(ApisPanel, { props: { api, teams } });
+      await flushPromises();
+      expect(panel.find('[data-test=website-add]').exists()).toBe(false);
+      const remoteDialog = fakeApi({ 'integrations.apiList': () => [siteRow()], 'integrations.connections': () => [] }, true);
+      const dlg = mount(IntegrationDialog, { props: { api: remoteDialog.api, kind: 'api', name: 'intranet.test', teams, website: true } });
+      await flushPromises();
+      expect(dlg.find('[data-test=website-login-pick]').exists()).toBe(false);
+      expect(dlg.find('[data-test=website-login-remote]').exists()).toBe(true);
+      const cd = fakeApi({ 'integrations.connectionSave': () => login() }, true);
+      const c = mount(ConnectionDialog, { props: { api: cd.api, connection: login() } });
+      expect(c.find('[data-test=connection-signin]').exists()).toBe(false);
+      expect(c.find('[data-test=connection-signin-done]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
+  });
+
+  it('FullAccessRemoteViewHasTheWebsiteAdd', async () => {
     const { api } = fakeApi({ 'integrations.apiList': () => [siteRow()] }, true);
     const panel = mount(ApisPanel, { props: { api, teams } });
     await flushPromises();
-    expect(panel.find('[data-test=website-add]').exists()).toBe(false);
-    const remoteDialog = fakeApi({ 'integrations.apiList': () => [siteRow()], 'integrations.connections': () => [] }, true);
-    const dlg = mount(IntegrationDialog, { props: { api: remoteDialog.api, kind: 'api', name: 'intranet.test', teams, website: true } });
-    await flushPromises();
-    expect(dlg.find('[data-test=website-login-pick]').exists()).toBe(false);
-    expect(dlg.find('[data-test=website-login-remote]').exists()).toBe(true);
-    const cd = fakeApi({ 'integrations.connectionSave': () => login() }, true);
-    const c = mount(ConnectionDialog, { props: { api: cd.api, connection: login() } });
-    expect(c.find('[data-test=connection-signin]').exists()).toBe(false);
-    expect(c.find('[data-test=connection-signin-done]').exists()).toBe(false);
+    expect(panel.find('[data-test=website-add]').exists()).toBe(true);
   });
 
   it('TeamDialogOpensAWebsiteAsAWebsite', async () => {

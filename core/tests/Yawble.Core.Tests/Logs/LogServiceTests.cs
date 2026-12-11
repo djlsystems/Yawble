@@ -384,15 +384,18 @@ public sealed class LogServiceTests : IDisposable
     // ---------------------------------------------------------------- calls
 
     [Fact]
-    public async Task OnlyThePersonsWindowPrunesOrSetsRetention_AndPruningNeedsAYes()
+    public async Task AReadOnlyViewerNeverPrunesOrSetsRetention_AndPruningNeedsAYes()
     {
         var rpc = new LogRpc(_logs);
         var ct = TestContext.Current.CancellationToken;
-        using (Actor.Use(new Actor(Actor.Cloud, "viewer@example.com")))
+        using (Actor.Use(Actor.CloudViewer("viewer@example.com", "read")))
         {
             Assert.NotNull(await rpc.DispatchAsync("logs.query", new JsonObject { ["source"] = "audit" }, ct));
             foreach (var m in new[] { "logs.prunePreview", "logs.prune", "logs.setRetention" })
-                Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["source"] = "audit", ["all"] = true }, ct))).Code);
+            {
+                var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["source"] = "audit", ["all"] = true }, ct));
+                Assert.Equal(("forbidden", RemoteAccess.ReadOnlyRefusal), (e.Code, e.Message));
+            }
         }
         using (Actor.Use(Actor.Window))
         {
@@ -406,21 +409,19 @@ public sealed class LogServiceTests : IDisposable
     }
 
     [Fact]
-    public void ACloudViewerReadsLogs_NeverChangesThem()
+    public void ACloudViewerReadsLogs_AFullViewerPrunesThem_AVisitorOnlyReads()
     {
-        Assert.Null(RemoteAccess.Refusal("logs.query", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(RemoteAccess.Refusal("logs.sources", null, Yawble.Core.Link.CloudAllows.None));
-        var logsOff = Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Logs);
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prune", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.setRetention", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prunePreview", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
-        // "Logs clean-up" on: a full viewer prunes and sets retention; a Visitor still only reads (the preview too).
-        var logsOn = new Yawble.Core.Link.CloudAllows(Logs: true);
-        Assert.Null(RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("logs.setRetention", null, logsOn, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Full));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("logs.query", null));
+        Assert.Null(RemoteAccess.Refusal("logs.sources", null));
+        Assert.Null(RemoteAccess.Refusal("logs.query", null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("logs.sources", null, RemoteAccess.Read));
+        // A full viewer prunes and sets retention; a Visitor still only reads (not the prune preview either).
+        Assert.Null(RemoteAccess.Refusal("logs.prune", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.setRetention", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.prunePreview", null, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prune", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.setRetention", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prunePreview", null, RemoteAccess.Read));
     }
 
     [Fact]

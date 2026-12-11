@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import UpdateBanner from '../../src/renderer/src/components/UpdateBanner.vue';
 import UpdatesSection from '../../src/renderer/src/components/UpdatesSection.vue';
 import type { UpdateStatus } from '../../src/shared/coreTypes';
@@ -90,8 +90,14 @@ describe('UpdateBanner', () => {
     const viewer = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => status('ready') }, { remote: true }).api } });
     await flushPromises();
     expect(viewer.find('[data-test=update-banner]').text()).toContain('The app restarts on the computer to install it.');
-    expect(viewer.get('[data-test=update-remote-note]').text()).toBe(onlyOnComputerText('installs'));
+    expect(viewer.find('[data-test=update-remote-note]').exists()).toBe(false);
     expect(viewer.find('[data-test=update-install]').exists()).toBe(false);
+    // A Visitor is told it only reads.
+    applyRemoteAccess('read');
+    try {
+      await flushPromises();
+      expect(viewer.get('[data-test=update-remote-note]').text()).toBe(READ_ONLY_TITLE);
+    } finally { applyRemoteAccess('full'); }
   });
 
   it('CheckNow_SaysWhenThisIsTheLatest', async () => {

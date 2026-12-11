@@ -95,13 +95,11 @@ public class ConciergeCodeToolsTests : IDisposable
         return new GitRepoTarget("alpha", "main", team, "main", []);
     }
 
-    private ConciergeReadTools Tools(GitRepoTarget target, bool remote = false, bool? showCode = null) =>
+    private ConciergeReadTools Tools(GitRepoTarget target, bool remote = false) =>
         new(_bus, (method, _, _) =>
             {
                 _uiCalls.Add(method);
-                return method == "link.status" && showCode is { } show
-                    ? Task.FromResult<JsonNode?>(new JsonObject { ["state"] = "connected", ["showCode"] = show })
-                    : throw new Ipc.RpcException("unknown_method", method);
+                throw new Ipc.RpcException("unknown_method", method);
             },
             _db.ConnectionString, (_, _) => Task.FromResult<IReadOnlyList<GitRepoTarget>>([target]), _git, remote: remote);
 
@@ -419,18 +417,13 @@ public class ConciergeCodeToolsTests : IDisposable
     // ------------------------------------------------------------------------------------------------ who may call them
 
     [Fact]
-    public async Task OverTheCloudLinkTheCodeToolsFollowTheShowCodeSetting()
+    public async Task OverTheCloudLinkTheCodeToolsReadCodeAsAtTheComputer()
     {
         var repo = await RepoAsync();
-        Assert.Contains("[file] README.md", await Tools(repo, remote: true, showCode: true).CallAsync("code_list", Args(), Ct));
-        foreach (var tool in ConciergeCodeTools.Names)
-        {
-            Assert.Equal(RemoteAccess.CodeHidden, await Refused(Tools(repo, remote: true, showCode: false), tool, Args(("path", "README.md"), ("pattern", "x"))));
-            Assert.Contains("could not check whether the person shows code to cloud viewers", await Refused(Tools(repo, remote: true), tool, Args(("path", "README.md"), ("pattern", "x"))));
-        }
-        // At this computer the setting is not asked.
         _uiCalls.Clear();
-        await Tools(repo, showCode: false).CallAsync("code_list", Args(), Ct);
+        Assert.Contains("[file] README.md", await Tools(repo, remote: true).CallAsync("code_list", Args(), Ct));
+        Assert.Contains("[file] README.md", await Tools(repo).CallAsync("code_list", Args(), Ct));
+        // No Cloud Link setting is asked, from the cloud or at this computer.
         Assert.Empty(_uiCalls);
     }
 
@@ -443,7 +436,7 @@ public class ConciergeCodeToolsTests : IDisposable
     {
         await _bus.CreateTeamAsync("alpha", ct: Ct);
         var tools = new ConciergeTools(_bus, new ConciergeStore(_db.ConnectionString),
-            (method, _, _) => Task.FromResult<JsonNode?>(method == "link.status" ? new JsonObject { ["showCode"] = true } : null), () => null,
+            (_, _, _) => Task.FromResult<JsonNode?>(null), () => null,
             remote: remote, turn: new ConciergeTurn("c1", byPerson, remote, carriesOn));
         foreach (var tool in ConciergeCodeTools.Names)
         {

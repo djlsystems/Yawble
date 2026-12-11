@@ -2,6 +2,7 @@ extern alias yawble;
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yawble.Core.Board;
 using Yawble.Core.Bus;
 using Yawble.Core.Companion;
 using Yawble.Core.Concierge;
@@ -295,9 +296,12 @@ public class CompanionCliTests : IDisposable
             ("backlog list", "backlog_list", "{}"),
             ("backlog list --archived", "backlog_list", """{"archived":true}"""),
             ("backlog show B006", "backlog_item", """{"item":"B006"}"""),
-            ("backlog add --body Steps --team alpha Fix|the|login", "backlog_add", """{"title":"Fix the login","body":"Steps","team":"alpha"}"""),
-            ("backlog add --team=alpha Fix body|handling", "backlog_add", """{"title":"Fix body handling","team":"alpha"}"""),
+            ("backlog add --type Fix --body Steps --team alpha Fix|the|login", "backlog_add", """{"title":"Fix the login","type":"Fix","body":"Steps","team":"alpha"}"""),
+            ("backlog add --team=alpha --type=feature Fix body|handling", "backlog_add", """{"title":"Fix body handling","type":"Feature","team":"alpha"}"""),
+            ("backlog add --type INFRASTRUCTURE Move|the|build", "backlog_add", """{"title":"Move the build","type":"Infrastructure"}"""),
             ("backlog edit B6 --title New --team beta", "backlog_edit", """{"item":"B6","title":"New","team":"beta"}"""),
+            ("backlog edit B6 --type research", "backlog_edit", """{"item":"B6","type":"Research"}"""),
+            ("backlog edit B6 --type=Other --body x", "backlog_edit", """{"item":"B6","type":"Other","body":"x"}"""),
             ("backlog ready B6", "backlog_ready", """{"item":"B6"}"""),
             ("backlog dispatch B6 --team alpha", "backlog_dispatch", """{"item":"B6","team":"alpha"}"""),
             ("backlog archive B6", "backlog_archive", """{"item":"B6"}"""),
@@ -335,8 +339,21 @@ public class CompanionCliTests : IDisposable
         }
 
         // an option word after the title is almost surely meant as one: refused with where options go
-        Assert.False(Y.Commands.TryMap("backlog add Fix login --team alpha".Split(' '), out _, out _, out var placed));
+        Assert.False(Y.Commands.TryMap("backlog add --type Fix Fix login --team alpha".Split(' '), out _, out _, out var placed));
         Assert.Contains("options go before the title", placed);
+        Assert.False(Y.Commands.TryMap("backlog add Fix login --type Fix".Split(' '), out _, out _, out placed));
+        Assert.Contains("options go before the title", placed);
+
+        // backlog add needs a type, one of the list in any letter case; edit checks one it is given.
+        foreach (var line in new[] { "backlog add Fix login", "backlog add --body x --team alpha Fix login", "backlog add --type Bug Fix login",
+                                     "backlog add --type= Fix login", "backlog edit B6 --type Bug", "backlog edit B6 --type=" })
+        {
+            Assert.False(Y.Commands.TryMap(line.Split(' '), out _, out _, out var typeError), line);
+            Assert.Contains(BacklogTypes.Refusal, typeError);
+        }
+        Assert.Contains("--type is one of: Fix, Feature, Infrastructure, Research, Other", Y.Commands.Usage);
+        Assert.Contains("backlog add --type T", Y.Commands.Usage);
+        Assert.Contains("backlog edit <B> [--title T] [--body T] [--team T] [--type T]", Y.Commands.Usage);
 
         foreach (var bad in new[]
                  {
@@ -344,7 +361,8 @@ public class CompanionCliTests : IDisposable
                      "git push alpha", "deliverable close alpha seven", "backup restore", "call", "call usage --args-json [1]",
                      "call usage --args-json {\"a\":1,\"a\":2}", "call usage --arg nokey", "backlog list --nope", "git merge alpha extra",
                      "team show", "team delete alpha extra", "teams --help",
-                     "backlog add Fix login --team alpha", "backlog add Fix --body x", "backlog add Fix -- x",
+                     "backlog add --type Fix Fix login --team alpha", "backlog add --type Fix Fix --body x", "backlog add --type Fix Fix -- x",
+                     "backlog add --type Fix", "backlog add --type", "backlog edit B6 --type",
                  })
         {
             Assert.False(Y.Commands.TryMap(bad.Split(' '), out _, out _, out var error), bad);
@@ -677,7 +695,7 @@ public class CompanionCliTests : IDisposable
         await bus.CreateTeamAsync("alpha", "Manager", "claude", null, Ct);
         Task<JsonNode?> Route(string method, JsonObject? p, CancellationToken ct) => Task.FromResult<JsonNode?>(method switch
         {
-            "backlog.list" => JsonNode.Parse("""[{"label":"B004","state":"ready","title":"Fix the login form","team":"alpha"}]"""),
+            "backlog.list" => JsonNode.Parse("""[{"label":"B004","state":"ready","type":"Fix","title":"Fix the login form","team":"alpha"}]"""),
             _ => new JsonObject(),
         });
         var service = new CompanionService(bus, new ConciergeStore(db.ConnectionString), Route, (_, _) => null,
@@ -714,8 +732,7 @@ public class CompanionCliTests : IDisposable
         // then a read over the same pipe, with the saved key
         var list = await RunAsync(connector, "backlog", "list");
         Assert.Equal(Y.ExitCodes.Ok, list.Exit);
-        Assert.Contains("B004", list.Out);
-        Assert.Contains("Fix the login form", list.Out);
+        Assert.Contains("B004 [ready] [Fix] Fix the login form", list.Out);
 
         // the read level refuses an act call
         var tell = await RunAsync(connector, "tell", "alpha", "do it");
