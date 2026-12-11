@@ -5,7 +5,8 @@ import { useEscapeClose } from '../escapeClose';
 import type { Connection } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
+import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
  * A Connection: a name and the sign-in values (secret by default) that APIs use. The app never receives a stored secret: when editing,
@@ -29,8 +30,8 @@ const kind = ref<'secret' | 'website' | 'oauth' | 'email'>(editing
   ? (editing.kind === 'website' || editing.kind === 'oauth' || editing.kind === 'email' ? editing.kind : 'secret')
   : (props.startKind ?? 'secret'));
 const site = ref(editing?.kind === 'website' ? (editing.fields.find((f) => f.key === 'site')?.shown ?? '') : (props.startSite ?? ''));
-/** OAuth and website sign-ins need "Credentials, connections and sign-ins" in a remote view (they open a browser on the computer). */
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
+/** OAuth and website sign-ins: not in a read-only view (a Visitor). A remote view's sign-in opens a browser on the computer. */
+const remote = computed(() => readOnly.value);
 /** The saved website login, once saved: Sign in and Done need its id. */
 const savedLogin = ref<Connection | null>(editing?.kind === 'website' ? editing : null);
 const signingIn = ref(false);
@@ -306,7 +307,7 @@ async function save() {
         </div>
       </template>
       <template v-else-if="kind === 'oauth'">
-        <p v-if="remote" class="muted small" data-test="oauth-remote">{{ cloudLine('credentials') }}</p>
+        <p v-if="remote" class="muted small" data-test="oauth-remote">{{ READ_ONLY_TITLE }}</p>
         <p v-else-if="api.remote" class="muted small" data-test="oauth-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
         <template v-else>
           <div class="row">
@@ -365,7 +366,7 @@ async function save() {
           <button v-if="!signingIn" :disabled="busy" data-test="connection-signin" @click="signIn"><BusyLabel :busy="doing === 'signin'" text="Opening…">Sign in</BusyLabel></button>
           <button v-else class="primary" :disabled="busy" data-test="connection-signin-done" @click="signInDone"><BusyLabel :busy="doing === 'done'" text="Checking…">Done</BusyLabel></button>
         </div>
-        <p v-else-if="savedLogin && remote" class="muted small" data-test="connection-signin-remote">{{ cloudLine('credentials') }}</p>
+        <p v-else-if="savedLogin && remote" class="muted small" data-test="connection-signin-remote">{{ READ_ONLY_TITLE }}</p>
         <div class="row">
           <span class="grow" />
           <button data-test="connection-cancel" @click="emit('close')">{{ savedLogin ? 'Close' : 'Cancel' }}</button>
