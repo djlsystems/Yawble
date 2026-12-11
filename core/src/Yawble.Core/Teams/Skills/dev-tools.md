@@ -77,7 +77,11 @@ Allowed hosts are reached through the run's proxy, which the sandbox gives you i
 the remote server"), even for an allowed host. So never check the network with them: check with the tool you need
 (`dotnet restore`, `npm ping`) or with `curl.exe -sS -o NUL -w "%{http_code}" https://api.nuget.org/v3/index.json`.
 A host that is not allowed answers through the proxy with 403 "host not on this agent's allowlist": that, and only
-that, means the person must allow it.
+that, means the person must allow it. An allowed host whose name does not exist in DNS (yet) answers 502 Bad Gateway
+with the header `X-Yawble-Gateway: name did not resolve: <host>`; one that does not answer gives 502 with
+`X-Yawble-Gateway: could not connect: <host:port>`. Neither is a refusal: the host is already allowed, so never call
+`request_host` for it again. Hand back saying the name does not resolve (a subdomain not created yet, a typo) or the
+host did not answer.
 
 When your work needs a host that is refused (NuGet's `api.nuget.org` for `dotnet restore`, `registry.npmjs.org` for
 `npm ci`, `pypi.org` and `files.pythonhosted.org` for `pip install`):
