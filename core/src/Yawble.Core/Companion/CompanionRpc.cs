@@ -8,7 +8,7 @@ namespace Yawble.Core.Companion;
 /// The window's companion.* methods: the paired clients, the pairings and action requests waiting for the person, their
 /// decisions, revocation, and where the control endpoint listens. The person at this computer's window only (Actor Via App),
 /// with one exception: a Cloud Link viewer sees the Concierge's own requests for approval (companion.list and
-/// companion.actionStatus show it nothing else: no client, pairing or code) and, under "Concierge actions", answers them
+/// companion.actionStatus show it nothing else: no client, pairing or code) and, for a viewer with full access, answers them
 /// (companion.decideAction). The Concierge, a trigger, an agent and the companion itself are refused. Nothing here ever
 /// carries a key, a key hash or a confirmation token.
 /// </summary>
@@ -75,7 +75,7 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
 
     /// <summary>
     /// A Cloud Link viewer's call: the Concierge's requests only. companion.list lists them (no client, no pairing),
-    /// companion.actionStatus says how one ended, and companion.decideAction answers one when "Concierge actions" is allowed.
+    /// companion.actionStatus says how one ended, and companion.decideAction answers one for a viewer with full access.
     /// </summary>
     private JsonNode? CloudDispatch(string method, JsonObject? p, Actor viewer, CancellationToken ct)
     {
@@ -87,8 +87,8 @@ public sealed class CompanionRpc(CompanionService service, Func<JsonObject> stat
                 return concierge?.Get(Id(p)) is { } own ? StatusJson(own) : throw new RpcException("not_found", $"there is no request '{Id(p)}'");
             case "companion.decideAction":
             {
-                if (!Link.CloudAllows.Permit(viewer, Link.CloudGroup.ConciergeActions))
-                    throw new RpcException("forbidden", viewer.ReadOnly ? Link.RemoteAccess.ReadOnlyRefusal : Link.CloudAllows.Refusal(Link.CloudGroup.ConciergeActions));
+                if (!Link.RemoteAccess.Permits(viewer))
+                    throw new RpcException("forbidden", Link.RemoteAccess.ReadOnlyRefusal);
                 if (concierge is null || !concierge.Has(Id(p))) throw new RpcException("not_found", $"there is no request '{Id(p)}'");
                 ct.ThrowIfCancellationRequested();
                 var decided = concierge.Decide(Id(p), Approve(p), viewer.User ?? Actor.LocalUser)

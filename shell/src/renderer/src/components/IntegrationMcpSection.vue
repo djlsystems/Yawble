@@ -5,13 +5,13 @@
 import { computed, ref, watch } from 'vue';
 import type { McpSaveParams } from '../../../shared/coreTypes';
 import { errorText } from '../api';
-import { cloudLine } from '../cloudAllows';
+import { READ_ONLY_TITLE } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
 import { useIntegrationContext } from './integrationContext';
 
 const props = defineProps<{ name: string }>();
 const { api, busy, doing, error, note, remote, loaded, mcpInfo, load, saved } = useIntegrationContext();
-const mcpRemoteSentence = computed(() => cloudLine('credentials'));
+const mcpRemoteSentence = READ_ONLY_TITLE;
 
 const isRemoteServer = computed(() => mcpInfo.value?.transport === 'http');
 const mcpSignInText = computed(() => {

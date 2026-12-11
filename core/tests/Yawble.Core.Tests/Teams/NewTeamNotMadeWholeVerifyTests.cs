@@ -119,7 +119,7 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
 
     private async Task<long> ReadyItemAsync(string title)
     {
-        var id = (await _board.DispatchAsync("backlog.add", new JsonObject { ["title"] = title }, Ct))!["id"]!.GetValue<long>();
+        var id = (await _board.DispatchAsync("backlog.add", new JsonObject { ["title"] = title, ["type"] = "Feature" }, Ct))!["id"]!.GetValue<long>();
         await _board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id, ["state"] = "ready" }, Ct);
         return id;
     }

@@ -108,10 +108,10 @@ public sealed class TeamTilesTests : IAsyncLifetime
         Assert.True(AuditLog.IsReadOnly("app.teamTiles", new JsonObject()));
         Assert.False(AuditLog.IsReadOnly("app.setTeamTiles", new JsonObject { ["w"] = 400, ["h"] = 350 }));
         var set = new JsonObject { ["w"] = 400, ["h"] = 350 };
-        // A full viewer reads and keeps it with no group turned on; a Visitor reads it only.
-        Assert.Null(RemoteAccess.Refusal("app.teamTiles", null, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.setTeamTiles", set, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.teamTiles", null, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamTiles", set, CloudAllows.None, RemoteAccess.Read));
+        // A full viewer reads and keeps it; a Visitor reads it only.
+        Assert.Null(RemoteAccess.Refusal("app.teamTiles", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.setTeamTiles", set, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.teamTiles", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamTiles", set, RemoteAccess.Read));
     }
 }

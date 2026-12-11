@@ -39,7 +39,7 @@ public sealed class DispatchNewRepoBypassTests : IAsyncLifetime
 
     private static async Task<long> ReadyItemAsync(BoardService board, string title)
     {
-        var id = (await board.DispatchAsync("backlog.add", new JsonObject { ["title"] = title }, Ct))!["id"]!.GetValue<long>();
+        var id = (await board.DispatchAsync("backlog.add", new JsonObject { ["title"] = title, ["type"] = "Feature" }, Ct))!["id"]!.GetValue<long>();
         await board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id, ["state"] = "ready" }, Ct);
         return id;
     }

@@ -372,10 +372,38 @@ public sealed class ConciergeTools(
 
     private async Task<string> BacklogAddAsync(RpcArgs args, CancellationToken ct)
     {
+        var title = args.Text("title", trim: false);
+        var type = GivenBacklogType(args) ?? throw new ArgumentException(Board.BacklogTypes.Refusal);
         var team = args.OptText("team", trim: false) is { } t ? (await TeamAsync(t, ct)).Name : null;
-        var r = await ui("backlog.add", new JsonObject { ["title"] = args.Text("title", trim: false), ["body"] = args.OptText("body", trim: false) ?? "", ["team"] = team }, ct) as JsonObject;
-        return $"ok: added {r?["label"]?.GetValue<string>() ?? "the item"} to the backlog (pending: the person marks it ready, then dispatches it).";
+        var r = await ui("backlog.add", new JsonObject
+        {
+            ["title"] = title, ["body"] = args.OptText("body", trim: false) ?? "", ["team"] = team, ["type"] = type,
+        }, ct) as JsonObject;
+        return $"ok: added {r?["label"]?.GetValue<string>() ?? "the item"} [{r?["type"]?.GetValue<string>() ?? type}] to the backlog " +
+               "(pending: the person marks it ready, then dispatches it).";
     }
+
+    /// <summary>
+    /// The backlog tools' type parameter: text, one of the item types (offered as an enum), each with its meaning.
+    /// </summary>
+    internal static ToolParam BacklogTypeParameter(string lead, bool required) => new("type", new JsonObject
+    {
+        ["type"] = "string",
+        ["enum"] = new JsonArray(Board.BacklogTypes.All.Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
+        ["description"] = lead + " Pick the type that best fits the work. " +
+                          string.Join(" ", Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")),
+    }, required);
+
+    /// <summary>
+    /// The type a backlog tool call gives, in its canonical spelling (any letter case, padding trimmed); null when it is
+    /// left out or null. Anything else (not text, blank, unknown) is refused with the backlog's own sentence.
+    /// </summary>
+    internal static string? GivenBacklogType(RpcArgs args) => args["type"] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) && Board.BacklogTypes.Canonical(s) is { } type => type,
+        _ => throw new ArgumentException(Board.BacklogTypes.Refusal),
+    };
 
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
@@ -823,7 +851,9 @@ public sealed class ConciergeTools(
         Tool("documents_read", "Read one of a team's documents (Markdown and text files).",
             ("team", "string", "The team's name.", true), ("path", "string", "The file's path, from documents_list.", true)),
         Tool("backlog_add", "Put work in the person's backlog for later (it starts pending; the person marks it ready and dispatches it).",
-            ("title", "string", "A short title.", true), ("body", "string", "What and why: the spec a Manager will cut into cards.", false),
+            ("title", "string", "A short title.", true),
+            BacklogTypeParameter("What kind of work it is (needed).", true),
+            ("body", "string", "What and why: the spec a Manager will cut into cards.", false),
             ("team", "string", "The team it is meant for (optional).", false)),
         Tool("notes_read", "Your notes: what you keep across conversations with the person (preferences, what was dispatched, decisions). Your prompt carries them whole unless it says otherwise."),
         Tool("notes_write", "Replace your notes with the whole new text: your notes as your prompt (or notes_read) gave them, with your change merged in. " +

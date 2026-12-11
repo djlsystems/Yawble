@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 import ScriptsView from '../../src/renderer/src/scripts/ScriptsView.vue';
 import ScriptEditor from '../../src/renderer/src/scripts/ScriptEditor.vue';
@@ -420,15 +419,15 @@ describe('Debug on the Scripts page', () => {
     expect(w.getComponent(ScriptEditor).props('pausedLine')).toBe(3);
   });
 
-  it('a remote view without Agent terminals and Debug runs sees the breakpoints and that the run is paused, Debug disabled with the line, no gutter clicks and no panel', async () => {
+  it('a Visitor in the cloud sees the breakpoints and that the run is paused, no Debug, no gutter clicks and no panel; full access gets them', async () => {
     const f = fake();
     (f.api as { remote?: boolean }).remote = true;
     f.runs.push({ id: 700, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null, commit: null, test: false, working: true, restarts: 0,
       startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true });
     f.state.debug = { runId: 700, paused: { reason: 'breakpoint', file: 'main.js', line: 2, error: null, holding: ['one of the 4 script run slots'] } };
+    applyRemoteAccess('read');
     const { w } = await opened(f);
-    expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeDefined();
-    expect(w.get('[data-test=script-debug]').attributes('title')).toBe(onlyOnComputerText('agentTerminals'));
+    expect(w.find('[data-test=script-debug]').exists()).toBe(false);
     expect(w.find('[data-test=script-debug-panel]').exists()).toBe(false);
     expect(w.get('[data-test=script-paused-note]').text()).toContain('Paused at main.js:2');
     expect(w.get('[data-test=script-paused]').text()).toBe('paused at main.js:2');
@@ -440,10 +439,12 @@ describe('Debug on the Scripts page', () => {
     expect(press('F5').defaultPrevented).toBe(false);
     expect(f.of('scripts.debugCommand')).toHaveLength(0);
 
-    // The same for a Visitor at the computer's own address.
-    applyRemoteAccess('read');
+    // Full access: Debug, the gutter and the paused run's panel, as in the window.
+    applyRemoteAccess('full');
     await flushPromises();
-    expect(w.find('[data-test=script-debug]').exists()).toBe(false);
+    expect(w.find('[data-test=script-debug]').exists()).toBe(true);
+    expect(w.getComponent(ScriptEditor).props('setBreakpoints')).toBe(true);
+    expect(w.find('[data-test=script-debug-panel]').exists()).toBe(true);
   });
 });
 

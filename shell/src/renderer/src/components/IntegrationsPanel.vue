@@ -13,8 +13,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { integrationsTips } from '../settingsTips';
-import { cloudAllowed } from '../cloudAllows';
-import OnlyOnComputer from './OnlyOnComputer.vue';
+import { readOnly } from '../remoteAccess';
 
 /**
  * Integrations: the person's own CLIs and MCP servers (two sub-tabs), offered to the agents of the teams they choose and run on
@@ -37,11 +36,11 @@ const connectionCount = ref(0);
 const editing = ref<string | null>(null);
 const newCli = ref('');
 const note = ref<string | null>(null);
-/** Signing in through a terminal on the computer needs "Credentials, connections and sign-ins" in a remote view. */
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
+/** Signing in through a terminal on the computer: not in a read-only view (a Visitor). */
+const remote = computed(() => readOnly.value);
 /** A CLI the app does not know (not in its catalog, not added yet) runs a program on the computer: "Host terminals and programs". */
 const unknownCli = computed(() => !!newCli.value.trim() && !list.value.some((i) => i.name === newCli.value.trim()));
-const mayAddCli = computed(() => !unknownCli.value || cloudAllowed(api, 'hostPrograms'));
+const mayAddCli = computed(() => !unknownCli.value || !readOnly.value);
 const loaded = ref(false); // the first integrations.list answered (or failed)
 
 async function load() {
@@ -145,7 +144,6 @@ onMounted(load);
         <span class="muted small">It is looked for on this computer, then you choose what it may run.</span>
         <InfoTip :text="integrationsTips.cli" label="CLIs" test="tip-integrations-cli" />
       </div>
-      <OnlyOnComputer v-if="unknownCli" :api="api" group="hostPrograms" />
     </div>
 
     <ApisPanel v-show="tab === 'api'" :api="api" :teams="teams" @count="apiCount = $event" />

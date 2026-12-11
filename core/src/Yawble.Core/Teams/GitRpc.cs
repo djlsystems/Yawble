@@ -22,8 +22,8 @@ public sealed class GitRpc(GitService git)
                 return Status(await git.CheckAsync(ct).ConfigureAwait(false));
             case "git.install":
             {
-                if (!Link.CloudAllows.Permit(Actor.Current, Link.CloudGroup.Installs))
-                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.CloudAllows.Refusal(Link.CloudGroup.Installs) : InstallRefusal);
+                if (!Link.RemoteAccess.Permits(Actor.Current))
+                    throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.ReadOnlyRefusal : InstallRefusal);
                 var r = await git.InstallAsync(ct).ConfigureAwait(false);
                 return new JsonObject { ["done"] = r.Done, ["message"] = r.Message, ["status"] = Status(r.Status) };
             }

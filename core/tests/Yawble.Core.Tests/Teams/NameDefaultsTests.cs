@@ -265,7 +265,7 @@ public class NameDefaultsTests
             members = new object[] { new { name = "Developer", cli = "claude", onNewTeams = true } },
             memberNamesText = "Priya",
         });
-        var add = await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Spin out billing" }, Ct);
+        var add = await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Spin out billing", ["type"] = "Infrastructure" }, Ct);
         var id = add!["id"]!.GetValue<long>();
         await rig.Board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id, ["state"] = "ready" }, Ct);
         await rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id, ["name"] = "billing" }, Ct);
@@ -273,7 +273,7 @@ public class NameDefaultsTests
         Assert.Equal([("Lead", "codex"), ("DeveloperPriya", "claude")], billing.Select(m => (m.Name, m.Cli)));
 
         // The list is used up: the next dispatch to a new team is refused before the team is made.
-        var id2 = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Another" }, Ct))!["id"]!.GetValue<long>();
+        var id2 = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Another", ["type"] = "Other" }, Ct))!["id"]!.GetValue<long>();
         await rig.Board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id2, ["state"] = "ready" }, Ct);
         var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id2, ["name"] = "ledger", ["managerCli"] = "claude" }, Ct));
         Assert.Contains("No free name on your member-name list for 'Developer'", refused.Message);
@@ -501,7 +501,7 @@ public class NameDefaultsTests
         await rig.Call("teams.create", new { noRepo = true, name = "a2", members = Array.Empty<object>() });
         Assert.Equal([("Lead", "codex")], (await rig.Members("a2")).Select(m => (m.Name, m.Cli)));
         // dispatchNew with a Manager agent: the saved Manager on that agent.
-        var id = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x" }, Ct))!["id"]!.GetValue<long>();
+        var id = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x", ["type"] = "Other" }, Ct))!["id"]!.GetValue<long>();
         await rig.Board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id, ["state"] = "ready" }, Ct);
         await rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id, ["name"] = "a3", ["managerCli"] = "claude" }, Ct);
         var a3 = await rig.Members("a3");
@@ -671,13 +671,13 @@ public class NameDefaultsTests
     {
         foreach (var read in new[] { "teams.defaults", "concierge.defaults" })
         {
-            Assert.Null(RemoteAccess.Refusal(read, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, null, RemoteAccess.Read));
             Assert.True(AuditLog.IsReadOnly(read, null));
         }
         foreach (var change in new[] { "teams.setDefaults", "teams.generateNames", "concierge.setDefaults" })
         {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(change, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(change, null, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, null, RemoteAccess.Full));
             Assert.False(AuditLog.IsReadOnly(change, null));
         }
         Assert.Equal("country=de-DE", AuditLog.Target(new JsonObject { ["country"] = "de-DE", ["memberNamesText"] = "Priya" }));

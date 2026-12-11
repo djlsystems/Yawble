@@ -114,18 +114,24 @@ public class PushAccessTests
     public void APushThatStaysOnTheComputer_IsNotSentAtAll()
     {
         Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = "companion.changed", ["data"] = null }));
-        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = "agents.testChanged", ["data"] = null }));
-        Assert.Null(CloudLink.PushMessage(new JsonObject { ["event"] = "terminal.output", ["data"] = new JsonObject { ["channel"] = "agent-test:claude" } }));
-        // code.changed: only for a session a cloud viewer opened, and only while members' code is shown; then it is a read.
+        // code.changed: only for a session a cloud viewer opened; then it is a read.
         JsonObject Code(bool cloud) => new() { ["event"] = "code.changed", ["data"] = new JsonObject { ["cloud"] = cloud } };
         Assert.Null(CloudLink.PushMessage(Code(cloud: false)));
-        Assert.Null(CloudLink.PushMessage(Code(cloud: true), showCode: false));
         Assert.Equal("read", CloudLink.PushMessage(Code(cloud: true))!["access"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void AnAgentsTerminalAndTestSessionPushes_GoUpToFullViewers()
+    {
+        Assert.Equal("full", CloudLink.PushMessage(new JsonObject { ["event"] = "agents.testChanged", ["data"] = null })!["access"]!.GetValue<string>());
+        var output = CloudLink.PushMessage(new JsonObject { ["event"] = "terminal.output", ["data"] = new JsonObject { ["channel"] = "agent-test:claude" } })!;
+        Assert.Equal("event", output["type"]!.GetValue<string>());
+        Assert.Equal("full", output["access"]!.GetValue<string>());
     }
 
     /// <summary>
     /// The enrolled devices and the waiting enrol requests are full, and never go up: no cloud viewer, read or full, gets
-    /// them, whatever the switches. Beside it, the link's own state does go up, to full viewers only.
+    /// them. Beside it, the link's own state does go up, to full viewers only.
     /// </summary>
     [Fact]
     public void TheDeviceList_IsFullAndStaysOnTheComputer_WhileTheLinkStateGoesUpAsFull()
@@ -137,8 +143,7 @@ public class PushAccessTests
             ["data"] = new JsonObject { ["devices"] = new JsonArray(new JsonObject { ["fingerprint"] = "A1B2-C3D4-E5F6-0718" }), ["pending"] = new JsonArray() },
         };
         Assert.Null(CloudLink.PushMessage(Devices()));
-        Assert.Null(CloudLink.PushMessage(Devices(), showCode: true, agentTerminals: true));
-        Assert.False(CloudLink.Forwards(DeviceKeys.ChangedEvent, agentTerminals: true));
+        Assert.False(CloudLink.Forwards(DeviceKeys.ChangedEvent));
 
         var state = CloudLink.PushMessage(new JsonObject { ["event"] = CloudLink.StateEvent, ["data"] = new JsonObject() })!;
         Assert.Equal("event", state["type"]!.GetValue<string>());

@@ -201,14 +201,15 @@ public class AgentRunRecordTests
     }
 
     [Fact]
-    public async Task Install_RunsTheMakersCommandInATerminal_OnlyForTheWindow_AndOnlyWhenTheCliIsMissing()
+    public async Task Install_RunsTheMakersCommandInATerminal_NeverForAVisitorOrAnotherCaller_AndOnlyWhenTheCliIsMissing()
     {
         await using var kit = await LaunchKit.StartAsync();
         var terminal = new FakeTerminal();
         var clis = new FakeCliDetector(TestClis.Found("claude", "claude.exe", [], []), TestClis.Missing("grok"), TestClis.Missing("antigravity"));
         var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, new ModelCatalog(), clis, kit.Records, new SqliteMemberDirectory(kit.Db.ConnectionString), terminal);
 
-        foreach (var actor in new[] { new Actor(Actor.Cloud, "viewer"), new Actor(Actor.Concierge, null), new Actor(Actor.Agent, null) })
+        // A full cloud viewer may do what the window does; a read-only one may not.
+        foreach (var actor in new[] { Actor.CloudViewer("viewer", "read"), new Actor(Actor.Concierge, null), new Actor(Actor.Agent, null) })
             using (Actor.Use(actor))
                 Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "grok" }, Ct))).Code);
         Assert.Empty(terminal.Opened);

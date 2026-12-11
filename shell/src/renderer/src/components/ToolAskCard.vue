@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { discussWithConcierge, toolAskPrompt } from '../conciergeDiscuss';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type {
@@ -10,8 +10,7 @@ import { checkToolAgain } from '../../../shared/coreTypes';
 import { errorText } from '../api';
 import { displayName } from '../faces/faces';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { cloudAllowed, INSTALL_AT_COMPUTER } from '../cloudAllows';
+import { INSTALL_AT_COMPUTER } from '../atComputer';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
 
@@ -32,8 +31,8 @@ const name = computed(() => props.ask.displayName || props.ask.tool);
 const choices = computed(() => props.ask.choices ?? []);
 /** Install is offered: the core can run winget or pkexec. */
 const canInstall = computed(() => props.ask.canInstall && (!choices.value.length || choices.value.includes('install')));
-/** Whether this view may install (the window always; a remote view under "Installs and updates"). */
-const mayInstall = computed(() => cloudAllowed(props.api, 'installs'));
+/** Whether this view may install (not a read-only view: a Visitor). */
+const mayInstall = computed(() => !readOnly.value);
 /** Check again: the core offers it (Linux and macOS); it installs nothing, so a remote view may use it too. */
 const canCheckAgain = computed(() => choices.value.includes('checkAgain'));
 const pkexec = computed(() => props.ask.installer === 'pkexec');
@@ -137,7 +136,6 @@ async function notNow() {
     <p v-if="manualCommand" class="small" data-test="tool-ask-command">
       <span class="muted">{{ canCheckAgain ? 'Run this on the computer, then choose Check again:' : 'Run this on the computer, then tell the team to retry:' }}</span> <code>{{ manualCommand }}</code>
     </p>
-    <OnlyOnComputer v-if="canInstall" :api="api" group="installs" />
     <p v-if="api.remote && canInstall && mayInstall" class="small hint" data-test="tool-ask-remote">{{ INSTALL_AT_COMPUTER }}</p>
     <p v-if="homeOnly" class="small hint" data-test="tool-ask-homeOnly">{{ homeOnly }}</p>
 

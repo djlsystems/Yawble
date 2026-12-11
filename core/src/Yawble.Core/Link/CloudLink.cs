@@ -16,50 +16,49 @@ public sealed record LinkSettings(
     string? InstanceName,
     string? Org,
     string? Workgroup,
-    // "Host terminals and programs" (Settings > Cloud Link), the first of the groups cloud viewers may be allowed (CloudAllows).
-    bool AllowHostTerminals = false,
-    // "Show members' code to cloud viewers" (Settings > Cloud Link). On by default.
-    bool ShowCode = true,
-    // The other groups (CloudAllows): each off until the person turns it on, but Work statistics, a read group that is on
-    // until the person turns it off (also when an older cloud-link.json has no allowWorkStats).
-    bool AllowConciergeActions = false,
-    bool AllowInstalls = false,
-    bool AllowCredentials = false,
-    bool AllowBackups = false,
-    bool AllowLogs = false,
-    bool AllowAgentTerminals = false,
-    bool AllowWorkStats = true,
-    // "yawble-agent" (Settings > Cloud Link): this computer takes yawble-agent's access from the site over the link. Not a
-    // viewer group: on until the person turns it off (also when an older cloud-link.json has no allowYawbleAgent).
-    bool AllowYawbleAgent = true)
+    // "yawble-agent" (Settings > Cloud Link): this computer takes yawble-agent's access from the site over the link. On
+    // until the person turns it off (also when an older cloud-link.json has no allowYawbleAgent).
+    bool AllowYawbleAgent = true,
+    // Who asked for the attach on the site (its approval's requester), and when this computer was attached (UTC, ISO 8601).
+    string? AttachedBy = null,
+    string? AttachedAt = null)
 {
     /// <summary>The allowance's key in link.status "allows" and link.setAllows.</summary>
     public const string YawbleAgentKey = "yawbleAgent";
 
-    /// <summary>The groups these settings allow for cloud viewers.</summary>
-    public CloudAllows Allows => new(AllowHostTerminals, AllowConciergeActions, AllowInstalls, AllowCredentials, AllowBackups, AllowLogs, AllowAgentTerminals, AllowWorkStats);
+    /// <summary>link.status "allows": the yawble-agent allowance.</summary>
+    public JsonObject AllowsJson() => new() { [YawbleAgentKey] = AllowYawbleAgent };
 
-    /// <summary>link.status "allows": every viewer group by its key, and the yawble-agent allowance.</summary>
-    public JsonObject AllowsJson()
-    {
-        var o = Allows.ToJson();
-        o[YawbleAgentKey] = AllowYawbleAgent;
-        return o;
-    }
-
-    /// <summary>These settings with the groups and the yawble-agent allowance <paramref name="changes"/> names (a boolean under its key) set.</summary>
-    public LinkSettings Apply(JsonObject? changes) => WithAllows(Allows.Apply(changes)) with
+    /// <summary>These settings with the yawble-agent allowance set when <paramref name="changes"/> names it (a boolean); other keys are ignored.</summary>
+    public LinkSettings Apply(JsonObject? changes) => this with
     {
         AllowYawbleAgent = changes?[YawbleAgentKey] is JsonValue v && v.TryGetValue<bool>(out var on) ? on : AllowYawbleAgent,
     };
+}
 
-    /// <summary>These settings with the groups set as <paramref name="allows"/> says.</summary>
-    public LinkSettings WithAllows(CloudAllows allows) => this with
-    {
-        AllowHostTerminals = allows.HostPrograms, AllowConciergeActions = allows.ConciergeActions, AllowInstalls = allows.Installs,
-        AllowCredentials = allows.Credentials, AllowBackups = allows.Backups, AllowLogs = allows.Logs, AllowAgentTerminals = allows.AgentTerminals,
-        AllowWorkStats = allows.WorkStats,
-    };
+/// <summary>
+/// An attach request this computer made and polls (kept in cloud-link.json, so a restart resumes the poll): the site, the
+/// pairing and its poll secret, the code, and, once a person used the code, the request waiting for an Org Admin.
+/// </summary>
+public sealed record LinkPairing(string Url, string PairingId, string PollSecret, string Code, string? ExpiresAt, LinkAwaiting? Awaiting = null)
+{
+    /// <summary>"starting" until a person used the code on the site, then "awaiting" (an Org Admin's approval).</summary>
+    public string State => Awaiting is null ? "starting" : "awaiting";
+}
+
+/// <summary>The request waiting for an Org Admin, as the site's poll says it.</summary>
+public sealed record LinkAwaiting(string? Org, string? Workgroup, string? RequestedBy, string? ExpiresAt)
+{
+    public JsonObject ToJson() => new() { ["org"] = Org, ["workgroup"] = Workgroup, ["requestedBy"] = RequestedBy, ["expiresAt"] = ExpiresAt };
+}
+
+/// <summary>How the last attach request ended without attaching (denied, expired, cancelled or refused), until the person dismisses it.</summary>
+public sealed record LinkEnded(string Outcome, string? Reason, string? Rule, string At)
+{
+    /// <summary>The outcomes the site's poll ends a request with.</summary>
+    public static readonly IReadOnlyList<string> Outcomes = ["denied", "expired", "cancelled", "refused"];
+
+    public JsonObject ToJson() => new() { ["outcome"] = Outcome, ["reason"] = Reason, ["rule"] = Rule, ["at"] = At };
 }
 
 /// <summary>
@@ -67,12 +66,12 @@ public sealed record LinkSettings(
 /// choosing (any URL; nothing is built in), so they can see and drive this instance from a browser elsewhere. The app
 /// works fully without it.
 /// <list type="bullet">
-/// <item>Attaching: the core asks the site for a short pairing code and shows it; the person types it on the site (in
-///   the group the instance should join). Nothing is pasted into the app. The site answers the core's poll with this
-///   instance's id and secret and with who attached it. The core then waits (state "confirm"): the window shows the
-///   account, organisation and workgroup that attached and says what people there can do on this computer, and only the
-///   person's Connect in the window keeps the id and secret (in the data folder) and opens the connection. Do not
-///   connect, or the app closing first, drops them and tells the site to detach.</item>
+/// <item>Attaching is by request: the core asks the site for a short code with this computer's install id (state
+///   "starting") and the window opens the site's attach page with it. A person there picks the organization and
+///   workgroup and asks; the request then waits for one Org Admin's approval (state "awaiting", polled with a back-off
+///   to 30 s). The pairing and its poll secret are kept in cloud-link.json, so a restart resumes the poll. Approved, the
+///   poll gives this instance's id and secret once and the core connects at once. Denied, expired, cancelled or refused,
+///   it goes back to "off" with how it ended (link.status "ended", until link.dismissEnded).</item>
 /// <item>Connected: ONE outbound WebSocket (no listening port). The site relays each viewer's JSON-RPC call
 ///   ({type:"call", session, id, method, params, user, access}); the core answers it through the same dispatcher as the
 ///   desktop window, after <see cref="RemoteAccess"/>. "access" is the viewer's: "full", or "read" (a workgroup Visitor), who may only
@@ -86,10 +85,21 @@ public sealed record LinkSettings(
 public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 {
     public const string StateEvent = "link.state";
+
+    /// <summary>Published once when an attach request ends without attaching: its <see cref="LinkEnded"/> (the window shows it as a notice).</summary>
+    public const string EndedEvent = "link.ended";
+
+    /// <summary>The poll's first wait, and its wait while nobody has used the code.</summary>
     public static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(2);
 
+    /// <summary>The longest wait between polls: while a request waits for an Org Admin, or the site cannot be reached.</summary>
+    public static readonly TimeSpan PollAtMost = TimeSpan.FromSeconds(30);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    /// <summary>The site's HTTP calls (pairing, poll, cancel, detach); tests give a fake handler.</summary>
+    internal HttpClient Http { get; set; } = SharedHttp;
 
     private readonly string _settingsFile;
     private readonly string _auditFile;
@@ -102,9 +112,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     private LinkSettings? _settings;
     private string _state = "off";
     private string? _error;
-    private (string Url, string Code, string ExpiresAt)? _pairing;
-    /// <summary>An attachment the site made that waits for the person's Connect in the window: kept in memory only.</summary>
-    private (LinkSettings Settings, string? Account)? _awaiting;
+    /// <summary>This computer's own id for the site's attach check (one organization at a time); made once, kept through detaches.</summary>
+    private string? _installId;
+    /// <summary>The attach request being polled (starting or awaiting), kept in cloud-link.json.</summary>
+    private LinkPairing? _pending;
+    /// <summary>How the last request ended, until the person dismisses it, kept in cloud-link.json.</summary>
+    private LinkEnded? _ended;
     private string[] _viewers = [];
     // The terminal channels viewers attached to: their output goes up. Emptied when the site says nobody is viewing; kept
     // over a reconnect, so a terminal a viewer still has open goes on printing.
@@ -112,12 +125,6 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     private string? _cloudVersion;
     private CancellationTokenSource? _work;
     private Task _running = Task.CompletedTask;
-
-    /// <summary>Whether a CLI name is already an integration here (set by the host); null: none is, for the Cloud Link's checks.</summary>
-    public Func<string, bool>? IsIntegration { get; set; }
-
-    /// <summary>Whether an MCP server's name is a remote (http) one (set by the host); a viewer may not discover it.</summary>
-    public Func<string, bool>? IsRemoteMcp { get; set; }
 
     private Credentials.LinkAgentAccess? _agentAccess;
 
@@ -168,11 +175,66 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         MoveOld(Path.Combine(dataDir, "management-link-audit.log"), _auditFile);
         try
         {
-            if (File.Exists(_settingsFile)) _settings = JsonSerializer.Deserialize<LinkSettings>(File.ReadAllText(_settingsFile), Json);
+            if (File.Exists(_settingsFile)) Load(File.ReadAllText(_settingsFile));
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
         {
             _log?.Invoke($"Cloud Link: settings unreadable, ignored: {e.Message}");
+        }
+        if (_settings is null && _pending is { } pending) _state = pending.State;
+    }
+
+    /// <summary>
+    /// cloud-link.json: the attached link's settings at the top level (as before), with "installId", "pairing" (the request
+    /// being polled) and "ended" (how the last one ended) beside them. Keys an older file had and this one does not use are dropped.
+    /// </summary>
+    private void Load(string text)
+    {
+        if (JsonNode.Parse(text) is not JsonObject o) return;
+        if (Text(o["url"]) is not null && Text(o["instanceId"]) is not null && Text(o["secret"]) is not null)
+            _settings = o.Deserialize<LinkSettings>(Json);
+        _installId = Text(o["installId"]);
+        if (_settings is null && o["pairing"] is JsonObject p && p.Deserialize<LinkPairing>(Json) is { } pairing
+            && !string.IsNullOrEmpty(pairing.PairingId) && !string.IsNullOrEmpty(pairing.PollSecret) && !string.IsNullOrEmpty(pairing.Url))
+            _pending = pairing;
+        if (o["ended"] is JsonObject e) _ended = e.Deserialize<LinkEnded>(Json);
+    }
+
+    /// <summary>Writes cloud-link.json from what is held now (called with the lock held).</summary>
+    private void SaveFile()
+    {
+        var o = _settings is { } s ? JsonSerializer.SerializeToNode(s, Json)!.AsObject() : new JsonObject();
+        if (_installId is not null) o["installId"] = _installId;
+        if (_settings is null && _pending is { } p) o["pairing"] = JsonSerializer.SerializeToNode(p, Json);
+        if (_ended is { } e) o["ended"] = JsonSerializer.SerializeToNode(e, Json);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_settingsFile)!);
+            File.WriteAllText(_settingsFile, o.ToJsonString(Json));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            _log?.Invoke($"Cloud Link: {Path.GetFileName(_settingsFile)} not written: {x.Message}");
+        }
+    }
+
+    private static string? Text(JsonNode? node) =>
+        node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+
+    /// <summary>This computer's install id (made and kept on first use): the site attaches one computer to one organization at a time.</summary>
+    public string InstallId
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (_installId is null)
+                {
+                    _installId = Guid.NewGuid().ToString("D");
+                    SaveFile();
+                }
+                return _installId;
+            }
         }
     }
 
@@ -245,21 +307,25 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log?.Invoke($"Cloud Link: {Path.GetFileName(from)} not moved: {e.Message}"); }
     }
 
-    /// <summary>Connects when this instance was attached before. Does nothing otherwise.</summary>
+    /// <summary>Connects when this instance was attached before; resumes polling an attach request that was open. Does nothing otherwise.</summary>
     public void Start()
     {
         lock (_lock)
         {
-            if (_settings is null) return;
-            Restart(ct => ConnectLoopAsync(ct));
+            if (_settings is not null) Restart(ct => ConnectLoopAsync(ct));
+            else if (_pending is { } pending)
+            {
+                _state = pending.State;
+                Restart(ct => PollPairingAsync(pending, ct));
+            }
         }
     }
 
     /// <summary>The cloud site the dialog offers first. The person can type another (a site of their own, or a local one).</summary>
     public const string DefaultSiteUrl = "https://cloud.yawble.ai/";
 
-    /// <summary>The site's page that finishes pairing in the person's browser: sign in, choose a workgroup, attach.</summary>
-    public static string PairPageUrl(string site, string code) => new Uri(new Uri(site), $"pair?code={Uri.EscapeDataString(code)}").ToString();
+    /// <summary>The site's page where a person asks to attach this computer: sign in, choose the organization and workgroup, Attach.</summary>
+    public static string PairPageUrl(string site, string code) => new Uri(new Uri(site), $"attach?code={Uri.EscapeDataString(code)}").ToString();
 
     /// <summary>
     /// The cloud site's version (yyyy.mm.dd.N, or its dev build), from its "welcome" after this computer's hello; null
@@ -274,46 +340,35 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     {
         lock (_lock)
         {
+            var starting = _settings is null && _pending is { Awaiting: null } ? _pending : null;
             return new JsonObject
             {
-                ["state"] = _state, // off | pairing | confirm | connecting | connected | offline
-                ["url"] = _settings?.Url ?? _pairing?.Url ?? _awaiting?.Settings.Url,
-                // While the attachment waits for the person's Connect: who attached this computer, and where.
-                ["confirm"] = _awaiting is { } w
-                    ? new JsonObject
-                    {
-                        ["account"] = w.Account,
-                        ["org"] = w.Settings.Org,
-                        ["workgroup"] = w.Settings.Workgroup,
-                        ["instanceName"] = w.Settings.InstanceName,
-                    }
-                    : null,
+                ["state"] = _state, // off | starting | awaiting | connecting | connected | offline
+                ["url"] = _settings?.Url ?? _pending?.Url,
                 ["defaultUrl"] = DefaultSiteUrl,
-                ["pairUrl"] = _pairing is { } p ? PairPageUrl(p.Url, p.Code) : null,
                 ["machineName"] = Environment.MachineName,
-                ["code"] = _pairing?.Code,
-                ["codeExpiresAt"] = _pairing?.ExpiresAt,
+                ["appVersion"] = CoreInfo.Version,
+                // While starting: the code, until when it works, and the site's attach page with it filled in.
+                ["code"] = starting?.Code,
+                ["codeExpiresAt"] = starting?.ExpiresAt,
+                ["pairUrl"] = starting is { } s ? PairPageUrl(s.Url, s.Code) : null,
+                // While awaiting: the organization and workgroup asked for, who asked, and when the request expires.
+                ["awaiting"] = _settings is null ? _pending?.Awaiting?.ToJson() : null,
+                // How the last request ended without attaching, until link.dismissEnded.
+                ["ended"] = _ended?.ToJson(),
                 ["instanceId"] = _settings?.InstanceId,
                 ["instanceName"] = _settings?.InstanceName,
                 ["org"] = _settings?.Org,
                 ["workgroup"] = _settings?.Workgroup,
-                ["allowHostTerminals"] = _settings?.AllowHostTerminals ?? false,
-                // Every group cloud viewers may be allowed (CloudAllows), by its key, and "yawbleAgent".
-                ["allows"] = _settings?.AllowsJson() ?? NotAttachedAllows(),
-                ["showCode"] = _settings?.ShowCode ?? true,
+                ["attachedBy"] = _settings?.AttachedBy,
+                ["attachedAt"] = _settings?.AttachedAt,
+                // The yawble-agent allowance (on as a new link starts).
+                ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true },
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
                 ["cloudVersion"] = _state == "connected" ? _cloudVersion : null,
                 ["error"] = _error,
             };
         }
-    }
-
-    /// <summary>link.status "allows" while not attached: no viewer group, and yawble-agent as a new link starts (on).</summary>
-    private static JsonObject NotAttachedAllows()
-    {
-        var o = CloudAllows.None.ToJson();
-        o[LinkSettings.YawbleAgentKey] = true;
-        return o;
     }
 
     /// <summary>The site's address as the person typed it: https, or http to this computer only (a local site).</summary>
@@ -329,84 +384,124 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         return new Uri(text.EndsWith('/') ? text : text + "/");
     }
 
-    /// <summary>Asks the site for a pairing code. The person finishes on the site (its pair page, opened with the code filled in,
-    /// or by typing the code); this polls until they have. Returns the status with the code and the pair page.</summary>
+    /// <summary>
+    /// Asks the site for an attach code with this computer's install id (state "starting"). A person finishes on the site
+    /// (its attach page, opened with the code filled in, or by typing the code) and an Org Admin approves; this polls until
+    /// the request is approved or ends. Returns the status with the code and the attach page.
+    /// </summary>
     public async Task<JsonObject> StartPairingAsync(string? url, CancellationToken ct)
     {
         var site = ParseSiteUrl(url);
         lock (_lock)
         {
             if (_settings is not null) throw new RpcException("busy", "this computer is already attached; detach it first");
-            if (_awaiting is not null) throw new RpcException("busy", "an attachment waits for your answer; connect it or decline it first");
+            if (_pending is not null) throw new RpcException("busy", "an attach request is open already; cancel it first");
         }
-        using var response = await Http.PostAsJsonAsync(new Uri(site, "api/link/pair"), new JsonObject
+        var installId = InstallId;
+        HttpResponseMessage response;
+        try
         {
-            ["name"] = Environment.MachineName,
-            ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
-            ["version"] = CoreInfo.Version,
-        }, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            throw new RpcException("link_failed", $"the cloud site refused the pairing request ({(int)response.StatusCode})");
-        var body = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false)
-                   ?? throw new RpcException("link_failed", "the cloud site sent no pairing code");
-        var pairingId = body["pairingId"]!.GetValue<string>();
-        var pollSecret = body["pollSecret"]!.GetValue<string>();
-        var code = body["code"]!.GetValue<string>();
-        var expires = body["expiresAt"]?.GetValue<string>() ?? "";
+            response = await Http.PostAsJsonAsync(new Uri(site, "api/link/pair"), new JsonObject
+            {
+                ["name"] = Environment.MachineName,
+                ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+                ["version"] = CoreInfo.Version,
+                ["installId"] = installId,
+            }, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new RpcException("link_failed", $"cannot reach the cloud site: {e.Message}");
+        }
+        LinkPairing pairing;
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new RpcException("link_failed", $"the cloud site refused the attach request ({(int)response.StatusCode})");
+            JsonObject? body;
+            try { body = await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false); }
+            catch (JsonException) { body = null; }
+            if (body is null || Text(body["pairingId"]) is not { } pairingId || Text(body["pollSecret"]) is not { } pollSecret || Text(body["code"]) is not { } code)
+                throw new RpcException("link_failed", "the cloud site sent no attach code");
+            pairing = new LinkPairing(site.ToString(), pairingId, pollSecret, code, Text(body["expiresAt"]));
+        }
         lock (_lock)
         {
-            _pairing = (site.ToString(), code, expires);
+            if (_settings is not null || _pending is not null) throw new RpcException("busy", "an attach request is open already; cancel it first");
+            _pending = pairing;
+            _ended = null;
             _error = null;
-            _state = "pairing";
-            Restart(token => PollPairingAsync(site, pairingId, pollSecret, token));
+            _state = pairing.State;
+            SaveFile();
+            Restart(token => PollPairingAsync(pairing, token));
         }
         PublishState();
         return Status();
     }
 
+    /// <summary>What link.cancel answers when the request was approved before the cancel reached the site.</summary>
+    public const string ApprovedBeforeCancel = "An Org Admin approved the request before it could be cancelled; this computer is attaching. Detach it if you do not want it attached.";
+
     /// <summary>
-    /// Stops a pairing: the code is forgotten. An attachment that waits for the person's Connect is declined: nothing
-    /// of it is kept, and the site is told to detach this computer (best effort).
+    /// link.cancel: cancels the attach request that is starting or awaiting. The site is told first (an unused code ends; a
+    /// waiting request and its approval go); only then is the request forgotten here. Approved already (409): nothing is
+    /// cancelled and the poll goes on to attach. A site that cannot be reached, or does not cancel, keeps the request open.
     /// </summary>
     public async Task CancelPairingAsync(CancellationToken ct)
     {
-        LinkSettings? declined;
+        LinkPairing? p;
+        lock (_lock) p = _settings is null ? _pending : null;
+        if (p is null) return;
+        HttpResponseMessage response;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(p.Url), $"api/link/pair/{Uri.EscapeDataString(p.PairingId)}/cancel"));
+            request.Headers.TryAddWithoutValidation("X-Poll-Secret", p.PollSecret);
+            response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new RpcException("link_failed", $"cannot reach the cloud site to cancel the request, so it is still open: {e.Message}");
+        }
+        using (response)
+        {
+            if (response.StatusCode == HttpStatusCode.Conflict)
+            {
+                lock (_lock)
+                {
+                    if (_pending?.PairingId != p.PairingId) return;
+                    _error = ApprovedBeforeCancel;
+                }
+                PublishState();
+                return;
+            }
+            // 404 and 410: the site has no open request under this pairing any more, so there is nothing left to cancel.
+            if (!response.IsSuccessStatusCode && response.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.Gone))
+                throw new RpcException("link_failed", $"the cloud site did not cancel the request ({(int)response.StatusCode}), so it is still open");
+        }
         lock (_lock)
         {
-            if (_state is not ("pairing" or "confirm")) return;
-            declined = _awaiting?.Settings;
+            if (_pending?.PairingId != p.PairingId) return;
             _work?.Cancel();
-            _pairing = null;
-            _awaiting = null;
+            _pending = null;
             _state = "off";
             _error = null;
+            SaveFile();
         }
+        _log?.Invoke($"Cloud Link: the attach request to {p.Url} was cancelled in the window");
         PublishState();
-        if (declined is null) return;
-        _log?.Invoke($"Cloud Link: the attachment to {declined.Url} ({declined.Org}, {declined.Workgroup}) was declined in the window");
-        await TellDetachAsync(declined, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The person's Connect in the window: the attachment that waited is kept (id and secret in the data folder) and the
-    /// connection opens. Refused when nothing waits.
-    /// </summary>
-    public JsonObject ConfirmPairing()
+    /// <summary>link.dismissEnded: the person read how the last request ended; it is no longer shown.</summary>
+    public void DismissEnded()
     {
         lock (_lock)
         {
-            if (_awaiting is not { } w) throw new RpcException("bad_state", "no attachment waits for your answer");
-            _settings = w.Settings;
-            _awaiting = null;
-            Save(w.Settings);
-            AgentAccess?.SetAllowed(w.Settings.AllowYawbleAgent);
-            _state = "connecting";
-            _error = null;
-            _log?.Invoke($"Cloud Link: attached to {w.Settings.Url} as {w.Settings.InstanceName} ({w.Settings.Org}, {w.Settings.Workgroup}){(w.Account is null ? "" : $" by {w.Account}")}, confirmed in the window");
-            Restart(ConnectLoopAsync);
+            if (_ended is null) return;
+            _ended = null;
+            SaveFile();
         }
         PublishState();
-        return Status();
     }
 
     /// <summary>Tells the site this computer is detached. Best effort: a site that cannot be reached is logged.</summary>
@@ -424,58 +519,55 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         }
     }
 
-    /// <summary>Detaches this computer: closes the link, tells the site (best effort), forgets the id and secret.</summary>
+    /// <summary>
+    /// Detaches this computer: closes the link, tells the site (best effort), forgets the id and secret. An open attach
+    /// request is cancelled on the site (best effort) and forgotten. The install id stays.
+    /// </summary>
     public async Task ForgetAsync(CancellationToken ct)
     {
         LinkSettings? s;
+        LinkPairing? p;
         lock (_lock)
         {
             s = _settings;
+            p = _pending;
             _work?.Cancel();
         }
         try { await _running.ConfigureAwait(false); } catch (OperationCanceledException) { }
         if (s is not null) await TellDetachAsync(s, ct).ConfigureAwait(false);
+        else if (p is not null) await TellCancelAsync(p, ct).ConfigureAwait(false);
         lock (_lock)
         {
             _settings = null;
-            _pairing = null;
-            _awaiting = null;
+            _pending = null;
             _viewers = [];
             _state = "off";
             _error = null;
-            TryDelete(_settingsFile);
+            SaveFile();
         }
         ForgetKeys();
         AccessEnded();
         PublishState();
     }
 
-    /// <summary>Whether a Cloud Link viewer may define a program this computer runs ("allow host terminals").</summary>
-    public bool AllowsHostTerminals
+    /// <summary>Tells the site an attach request is cancelled. Best effort: a site that cannot be reached is logged.</summary>
+    private async Task TellCancelAsync(LinkPairing p, CancellationToken ct)
     {
-        get { lock (_lock) return _settings?.AllowHostTerminals ?? false; }
-    }
-
-    public void SetAllowHostTerminals(bool allow)
-    {
-        lock (_lock)
+        try
         {
-            if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
-            _settings = _settings with { AllowHostTerminals = allow };
-            Save(_settings);
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(p.Url), $"api/link/pair/{Uri.EscapeDataString(p.PairingId)}/cancel"));
+            request.Headers.TryAddWithoutValidation("X-Poll-Secret", p.PollSecret);
+            using var _ = await Http.SendAsync(request, ct).ConfigureAwait(false);
         }
-        PublishState();
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            _log?.Invoke($"Cloud Link: the site was not told the attach request is cancelled: {e.Message}");
+        }
     }
 
-    /// <summary>The groups the person allows for cloud viewers with full access (Settings > Cloud Link); none while not attached.</summary>
-    public CloudAllows Allows
-    {
-        get { lock (_lock) return _settings?.Allows ?? CloudAllows.None; }
-    }
-
-    /// <summary>link.setAllows: sets every group the call names (a boolean under its key, e.g. { hostPrograms: true }); the others stay.</summary>
-    /// <remarks>"yawbleAgent" is the yawble-agent allowance: turned off, its access is dropped at once; either way the hello
-    /// goes again so the site learns whether this computer takes the access.</remarks>
+    /// <summary>link.setAllows { yawbleAgent }: the yawble-agent allowance; other keys are ignored.</summary>
+    /// <remarks>Turned off, yawble-agent's access is dropped at once; either way the hello goes again so the site learns
+    /// whether this computer takes the access.</remarks>
     public void SetAllows(JsonObject? changes)
     {
         bool agentWas, agentNow;
@@ -485,7 +577,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             agentWas = _settings.AllowYawbleAgent;
             _settings = _settings.Apply(changes);
             agentNow = _settings.AllowYawbleAgent;
-            Save(_settings);
+            SaveFile();
         }
         if (agentWas != agentNow)
         {
@@ -493,24 +585,6 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             if (Volatile.Read(ref _helloAgain) is { } again) _ = Task.Run(again);
         }
         PublishState();
-    }
-
-    /// <summary>"Show members' code to cloud viewers": off refuses every code. call from the link and keeps code. pushes on this computer.</summary>
-    public void SetShowCode(bool show)
-    {
-        lock (_lock)
-        {
-            if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
-            _settings = _settings with { ShowCode = show };
-            Save(_settings);
-        }
-        PublishState();
-    }
-
-    /// <summary>Whether cloud viewers may use the code browser now.</summary>
-    public bool ShowCode
-    {
-        get { lock (_lock) return _settings?.ShowCode ?? true; }
     }
 
     private void Restart(Func<CancellationToken, Task> work)
@@ -525,50 +599,77 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         });
     }
 
-    private async Task PollPairingAsync(Uri site, string pairingId, string pollSecret, CancellationToken ct)
+    /// <summary>The next wait between polls: doubled, at most <see cref="PollAtMost"/>.</summary>
+    internal static TimeSpan NextPoll(TimeSpan wait) => TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, PollAtMost.Ticks));
+
+    /// <summary>What a request the site no longer knows (its poll answers 404) ends with.</summary>
+    public const string UnknownRequestReason = "The cloud site no longer knows this attach request.";
+
+    /// <summary>
+    /// Polls the attach request until it is approved (connects at once) or ends (back to off with how it ended). Every
+    /// <see cref="PollEvery"/> while nobody used the code; while the request waits for an Org Admin, or the site cannot be
+    /// reached or answers something else, the wait doubles up to <see cref="PollAtMost"/>.
+    /// </summary>
+    private async Task PollPairingAsync(LinkPairing pairing, CancellationToken ct)
     {
+        var site = new Uri(pairing.Url);
+        var wait = PollEvery;
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(PollEvery, ct).ConfigureAwait(false);
+                await Wait(wait, ct).ConfigureAwait(false);
                 HttpResponseMessage response;
                 try
                 {
-                    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(site, $"api/link/pair/{Uri.EscapeDataString(pairingId)}"));
-                    request.Headers.TryAddWithoutValidation("X-Poll-Secret", pollSecret);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(site, $"api/link/pair/{Uri.EscapeDataString(pairing.PairingId)}"));
+                    request.Headers.TryAddWithoutValidation("X-Poll-Secret", pairing.PollSecret);
                     response = await Http.SendAsync(request, ct).ConfigureAwait(false);
                 }
                 catch (HttpRequestException e)
                 {
-                    SetState("pairing", $"cannot reach the cloud site: {e.Message}");
+                    PollError(pairing, $"cannot reach the cloud site: {e.Message}");
+                    wait = NextPoll(wait);
+                    continue;
+                }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    PollError(pairing, "the cloud site did not answer in time");
+                    wait = NextPoll(wait);
                     continue;
                 }
                 using (response)
                 {
-                    if (response.StatusCode == HttpStatusCode.Accepted) continue;
-                    if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                    var body = await BodyAsync(response, ct).ConfigureAwait(false);
+                    switch (response.StatusCode)
                     {
-                        lock (_lock) _pairing = null;
-                        SetState("off", "the pairing code expired before it was entered; connect again for a new one");
-                        return;
+                        case HttpStatusCode.Accepted:
+                            if (Text(body?["state"]) == "awaiting")
+                            {
+                                Awaiting(pairing, new LinkAwaiting(Text(body!["org"]), Text(body["workgroup"]), Text(body["requestedBy"]), Text(body["expiresAt"])));
+                                wait = NextPoll(wait);
+                            }
+                            else
+                            {
+                                PollError(pairing, null);
+                                wait = PollEvery;
+                            }
+                            continue;
+                        case HttpStatusCode.OK:
+                            Approved(pairing, body);
+                            return;
+                        case HttpStatusCode.Gone:
+                            var outcome = Text(body?["state"]) is { } state && LinkEnded.Outcomes.Contains(state) ? state : "refused";
+                            End(pairing, outcome, Text(body?["reason"]), Text(body?["rule"]));
+                            return;
+                        case HttpStatusCode.NotFound:
+                            End(pairing, "expired", UnknownRequestReason, null);
+                            return;
+                        default:
+                            PollError(pairing, $"the cloud site answered the attach request's poll with {(int)response.StatusCode}");
+                            wait = NextPoll(wait);
+                            continue;
                     }
-                    if (!response.IsSuccessStatusCode) continue;
-                    var body = (await response.Content.ReadFromJsonAsync<JsonObject>(ct).ConfigureAwait(false))!;
-                    var settings = new LinkSettings(site.ToString(), body["instanceId"]!.GetValue<string>(), body["secret"]!.GetValue<string>(),
-                        body["instanceName"]?.GetValue<string>(), body["org"]?.GetValue<string>(), body["workgroup"]?.GetValue<string>());
-                    // Nothing is kept and nothing connects yet: the person sees who attached and answers in the window.
-                    var account = (body["attachedBy"] as JsonValue)?.TryGetValue<string>(out var by) == true && !string.IsNullOrWhiteSpace(by) ? by.Trim() : null;
-                    lock (_lock)
-                    {
-                        _awaiting = (settings, account);
-                        _pairing = null;
-                        _state = "confirm";
-                        _error = null;
-                    }
-                    _log?.Invoke($"Cloud Link: {site} attached this computer as {settings.InstanceName} ({settings.Org}, {settings.Workgroup}){(account is null ? "" : $" by {account}")}; waiting for Connect in the window");
-                    PublishState();
-                    return;
                 }
             }
         }
@@ -576,6 +677,91 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         {
         }
     }
+
+    private static async Task<JsonObject?> BodyAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try { return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false)) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The poll's error shown while the request stays open (null clears it), for this request only.</summary>
+    private void PollError(LinkPairing pairing, string? error)
+    {
+        lock (_lock)
+        {
+            if (_settings is not null || _pending?.PairingId != pairing.PairingId || _error == error) return;
+            _error = error;
+        }
+        PublishState();
+    }
+
+    /// <summary>A person used the code: the request waits for an Org Admin. Kept, and published when something changed.</summary>
+    private void Awaiting(LinkPairing pairing, LinkAwaiting awaiting)
+    {
+        lock (_lock)
+        {
+            if (_settings is not null || _pending is not { } p || p.PairingId != pairing.PairingId) return;
+            if (p.Awaiting == awaiting && _state == "awaiting" && _error is null) return;
+            _pending = p with { Awaiting = awaiting };
+            _state = "awaiting";
+            _error = null;
+            SaveFile();
+        }
+        _log?.Invoke($"Cloud Link: the attach request waits for an Org Admin of {awaiting.Org} ({awaiting.Workgroup}), asked by {awaiting.RequestedBy}");
+        PublishState();
+    }
+
+    /// <summary>An Org Admin approved: the id and secret are kept and the link connects at once.</summary>
+    private void Approved(LinkPairing pairing, JsonObject? body)
+    {
+        if (Text(body?["instanceId"]) is not { } instanceId || Text(body?["secret"]) is not { } secret)
+        {
+            End(pairing, "refused", "The cloud site's answer to the approved request was not understood. Ask to attach again.", null);
+            return;
+        }
+        var settings = new LinkSettings(pairing.Url, instanceId, secret, Text(body!["instanceName"]), Text(body["org"]), Text(body["workgroup"]),
+            AttachedBy: Text(body["attachedBy"]), AttachedAt: DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        lock (_lock)
+        {
+            if (_settings is not null || _pending?.PairingId != pairing.PairingId) return;
+            _settings = settings;
+            _pending = null;
+            _ended = null;
+            _state = "connecting";
+            _error = null;
+            SaveFile();
+            AgentAccess?.SetAllowed(settings.AllowYawbleAgent);
+            Restart(ConnectLoopAsync);
+        }
+        _log?.Invoke($"Cloud Link: attached to {settings.Url} as {settings.InstanceName} ({settings.Org}, {settings.Workgroup}){(settings.AttachedBy is null ? "" : $", asked by {settings.AttachedBy}")}");
+        PublishState();
+    }
+
+    /// <summary>The request ended without attaching: back to off, with how it ended (link.status "ended", and <see cref="EndedEvent"/> once).</summary>
+    private void End(LinkPairing pairing, string outcome, string? reason, string? rule)
+    {
+        var ended = new LinkEnded(outcome, reason ?? DefaultReason(outcome), rule, DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        lock (_lock)
+        {
+            if (_settings is not null || _pending?.PairingId != pairing.PairingId) return;
+            _pending = null;
+            _ended = ended;
+            _state = "off";
+            _error = null;
+            SaveFile();
+        }
+        _log?.Invoke($"Cloud Link: the attach request ended ({outcome}{(rule is null ? "" : $", rule {rule}")}): {ended.Reason}");
+        PublishState();
+        _events.Publish(EndedEvent, ended.ToJson());
+    }
+
+    private static string DefaultReason(string outcome) => outcome switch
+    {
+        "denied" => "An Org Admin denied the request.",
+        "expired" => "The request expired.",
+        "cancelled" => "The request was cancelled.",
+        _ => "The cloud site refused the request.",
+    };
 
     /// <summary>
     /// The close reason the cloud site sends on every link socket when it stops for a deploy (with status 1001,
@@ -657,7 +843,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                 lock (_lock)
                 {
                     _settings = null;
-                    TryDelete(_settingsFile);
+                    SaveFile();
                 }
                 ForgetKeys();
                 AccessEnded();
@@ -734,7 +920,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         using var subscription = _events.Subscribe(async message =>
         {
             if (Volatile.Read(ref watching) == 0 || ws.State != WebSocketState.Open) return;
-            if (PushMessage(message, ShowCode, Allows.AgentTerminals) is { } push) await Send(push).ConfigureAwait(false);
+            if (PushMessage(message) is { } push) await Send(push).ConfigureAwait(false);
         }, ViewsTerminal);
         try
         {
@@ -779,7 +965,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                         lock (_lock)
                         {
                             _settings = null;
-                            TryDelete(_settingsFile);
+                            SaveFile();
                         }
                         ForgetKeys();
                         AccessEnded();
@@ -796,7 +982,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                                 Org = message["org"]?.GetValue<string>() ?? _settings.Org,
                                 Workgroup = message["workgroup"]?.GetValue<string>() ?? _settings.Workgroup,
                             };
-                            Save(_settings);
+                            SaveFile();
                         }
                         PublishState();
                         break;
@@ -912,15 +1098,8 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             return;
         }
         var session = (call["session"] as JsonValue)?.TryGetValue<string>(out var named) == true ? named : null;
-        CloudAllows allows;
-        bool showCode;
         string? instanceId;
-        lock (_lock)
-        {
-            allows = _settings?.Allows ?? CloudAllows.None;
-            showCode = _settings?.ShowCode ?? true;
-            instanceId = _settings?.InstanceId;
-        }
+        lock (_lock) instanceId = _settings?.InstanceId;
         // Signed calls: a call with sig runs with the parameters it signed (p) and the lower of the person's access on
         // this computer and the cloud's; with signing off, sig is ignored. Without sig: as before, logged in warn mode,
         // and refused in required mode but for enrolment and the site's own reads.
@@ -960,7 +1139,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             }
         }
         if (session is not null) _sessionAccess[session] = access;
-        var refusal = RemoteAccess.Refusal(method, parameters, allows, access, IsIntegration, IsRemoteMcp, showCode);
+        var refusal = RemoteAccess.Refusal(method, parameters, access);
         // Enrolment is a person's browser's: never the site's own session.
         if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod && session == HubSession) refusal = DeviceRefusedForSite;
         if (refusal is not null)
@@ -990,15 +1169,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             {
                 parameters?.Parent?.AsObject().Remove("params");
                 // The call runs as this viewer: what it records says the cloud, and who.
-                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session, allows));
+                using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, access, session));
                 var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
                 // The remote view learns its access from the app info it already asks for (the window never sees this field).
                 if (method == "core.getInfo" && result is JsonObject info) info["remoteAccess"] = access;
-                // The remote view learns which groups are allowed here from the overview it already reads (cloudAllows):
-                // a Visitor's are all off but the read groups that are on (CloudAllows.ReadGroups), since a Visitor only reads.
-                if (method == "app.overview" && result is JsonObject overview)
-                    overview["cloudAllows"] = (access == RemoteAccess.Full ? allows : allows.ForVisitor()).ToJson();
-                RemoteAccess.ShapeResult(method, result, showCode, access, allows);
+                RemoteAccess.ShapeResult(method, result, access);
                 reply["result"] = result;
             }
             catch (RpcException e)
@@ -1056,26 +1231,19 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>
     /// One step of an org action (<see cref="IOrgStepCalls"/>): the bundle's requester with full access, checked by
-    /// <see cref="RemoteAccess"/> against the groups the person allows, run through the dispatcher as that cloud viewer,
-    /// and recorded in the Cloud Link audit log with the step's id. Device enrolment is never a step.
+    /// <see cref="RemoteAccess"/>, run through the dispatcher as that cloud viewer, and recorded in the Cloud Link audit log
+    /// with the step's id. Device enrolment is never a step.
     /// </summary>
     public async Task<JsonNode?> CallAsync(string method, JsonObject parameters, string user, string actionId, CancellationToken ct)
     {
-        CloudAllows allows;
-        bool showCode;
-        lock (_lock)
-        {
-            allows = _settings?.Allows ?? CloudAllows.None;
-            showCode = _settings?.ShowCode ?? true;
-        }
-        var refusal = RemoteAccess.Refusal(method, parameters, allows, RemoteAccess.Full, IsIntegration, IsRemoteMcp, showCode);
+        var refusal = RemoteAccess.Refusal(method, parameters, RemoteAccess.Full);
         if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod) refusal = DeviceRefusedForSite;
         if (refusal is not null)
         {
             AuditText(user, method, $"org action {actionId}: refused: {refusal}");
             throw new RpcException("remote_refused", refusal);
         }
-        using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, RemoteAccess.Full, OrgActionSession, allows));
+        using var acting = Provenance.Actor.Use(Provenance.Actor.CloudViewer(user, RemoteAccess.Full, OrgActionSession));
         try
         {
             var result = await _dispatch(method, parameters, ct).ConfigureAwait(false);
@@ -1135,36 +1303,30 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         PublishState();
     }
 
-    /// <summary>
-    /// Whether a push from the core goes up to the site: all but yawble-companion's (local only) and the agents'
-    /// Terminal / Test sessions starting and ending (<see cref="Agents.AgentTestSessions.ChangedEvent"/>), which go up only
-    /// while "Agent terminals and Debug runs" is allowed (<paramref name="agentTerminals"/>).
-    /// </summary>
-    internal static bool Forwards(string? eventName, bool agentTerminals = false) =>
-        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true && (agentTerminals || eventName != Agents.AgentTestSessions.ChangedEvent)
+    /// <summary>Whether a push from the core goes up to the site: all but yawble-companion's (local only), the enrolled devices and the org actions.</summary>
+    internal static bool Forwards(string? eventName) =>
+        eventName?.StartsWith("companion.", StringComparison.Ordinal) != true
         // The enrolled devices and the requests waiting are the window's alone, and so are the org actions.
         && eventName != DeviceKeys.ChangedEvent && eventName != ActionDeliveryClient.ChangedEvent;
 
     /// <summary>
-    /// Whether this push goes up: <see cref="Forwards(string?, bool)"/>, and an agent's Terminal / Test session's output or
-    /// state (agent-test:&lt;cli&gt;, <see cref="RemoteAccess.IsWindowOnlyChannel"/>) only while "Agent terminals and Debug
-    /// runs" is allowed (<paramref name="agentTerminals"/>). A terminal's output goes up only for a channel a viewer attached to.
+    /// Whether this push goes up: <see cref="Forwards(string?)"/>, and a code browser change only for a session a cloud
+    /// viewer opened. A terminal's output goes up only for a channel a viewer attached to.
     /// </summary>
-    internal static bool Forwards(JsonObject message, bool showCode = true, bool agentTerminals = false) =>
-        Forwards(message["event"]?.GetValue<string>(), agentTerminals)
-        // code.changed (a path and its lines) goes up only for a session a cloud viewer opened (marked cloud: true),
-        // and never with "Show members' code to cloud viewers" off: the window's sessions stay on this computer.
+    internal static bool Forwards(JsonObject message) =>
+        Forwards(message["event"]?.GetValue<string>())
+        // code.changed (a path and its lines) goes up only for a session a cloud viewer opened (marked cloud: true): the
+        // window's sessions stay on this computer.
         && (message["event"]?.GetValue<string>()?.StartsWith("code.", StringComparison.Ordinal) != true
-            || (showCode && (message["data"] as JsonObject)?["cloud"] is JsonValue cloud && cloud.TryGetValue<bool>(out var up) && up))
-        && (agentTerminals || !((message["data"] as JsonObject)?["channel"] is JsonValue v && v.TryGetValue<string>(out var channel) && RemoteAccess.IsWindowOnlyChannel(channel)));
+            || (message["data"] as JsonObject)?["cloud"] is JsonValue cloud && cloud.TryGetValue<bool>(out var up) && up);
 
     /// <summary>
-    /// A push as it goes up to the site, or null when it stays on this computer (<see cref="Forwards(JsonObject, bool)"/>):
+    /// A push as it goes up to the site, or null when it stays on this computer (<see cref="Forwards(JsonObject)"/>):
     /// the message marked {type:"event"} and with the least access a viewer needs to receive it (<see cref="PushAccess"/>).
     /// </summary>
-    internal static JsonObject? PushMessage(JsonObject message, bool showCode = true, bool agentTerminals = false)
+    internal static JsonObject? PushMessage(JsonObject message)
     {
-        if (!Forwards(message, showCode, agentTerminals)) return null;
+        if (!Forwards(message)) return null;
         message["type"] = "event";
         message[PushAccess.Field] = PushAccess.Of((message["event"] as JsonValue)?.TryGetValue<string>(out var name) == true ? name : null);
         return message;
@@ -1175,17 +1337,6 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         message["version"] is JsonValue v && v.TryGetValue<string>(out var text) && text.Trim() is { Length: > 0 and <= 80 } t ? t : null;
 
     private void PublishState() => _events.Publish(StateEvent, Status());
-
-    private void Save(LinkSettings s)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsFile)!);
-        File.WriteAllText(_settingsFile, JsonSerializer.Serialize(s, Json));
-    }
-
-    private static void TryDelete(string file)
-    {
-        try { File.Delete(file); } catch (IOException) { }
-    }
 
     public async ValueTask DisposeAsync()
     {

@@ -8,7 +8,7 @@ import type {
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { cloudAllowed, cloudLine } from '../cloudAllows';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
  * Discover: the checklist of one CLI's commands (or one MCP server's tools). The app reads the help (or the tool list),
@@ -22,8 +22,8 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'discovered'): void }>();
 const api = resolveApi(props.api);
 const kind = computed(() => props.kind ?? 'cli');
-/** An API's spec is fetched by the computer: a remote view offers Discover for it only under "Credentials, connections and sign-ins". */
-const canDiscover = computed(() => !(kind.value === 'api' && !cloudAllowed(api, 'credentials')));
+/** An API's spec is fetched by the computer: a read-only view (a Visitor) is not offered Discover for it. */
+const canDiscover = computed(() => !(kind.value === 'api' && readOnly.value));
 
 type Shown = RowState | 'undecided';
 
@@ -301,7 +301,7 @@ defineExpose({ dirtyCount, start, save });
   <div class="discover" :data-test="`discover-${cli}`">
     <div class="row head">
       <button v-if="canDiscover" :disabled="running || starting || !loaded" :data-test="`discover-start-${cli}`" :aria-busy="starting" @click="start"><BusyLabel :busy="starting" text="Starting…">{{ empty ? 'Discover' : 'Re-discover' }}</BusyLabel></button>
-      <span v-else class="muted small" data-test="discover-remote">{{ cloudLine('credentials') }}</span>
+      <span v-else class="muted small" data-test="discover-remote">{{ READ_ONLY_TITLE }}</span>
       <span v-if="running" class="small" data-test="discover-progress">
         {{ job?.found ?? 0 }} {{ unit }} found &middot; {{ Math.round(job?.seconds ?? 0) }} s
         <button class="mini" data-test="discover-cancel" :disabled="cancelling" :aria-busy="cancelling" @click="cancel"><BusyLabel :busy="cancelling" text="Cancelling…">Cancel</BusyLabel></button>

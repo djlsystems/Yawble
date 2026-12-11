@@ -19,8 +19,8 @@ namespace Yawble.Core.Tests.Stats;
 /// (rangeFor's spans, each bucket, in many zones and at awkward moments) and every cap the site allows is taken by the
 /// real core through UiRpc (its from/to parsing and its 1000-bucket cap), not only by fakes; DST and boundary bucketing
 /// as properties over whole years in zones with 30-minute and midnight changes; runs split across boundaries and
-/// running ones up to now; Test and skipped script runs left out; bad inputs a bad_params error and never a crash; the
-/// Work statistics group's bypass inputs (WorkStats, "true", 1, missing) all off. Fakes only: temp database, fake clock.
+/// running ones up to now; Test and skipped script runs left out; bad inputs a bad_params error and never a crash; over
+/// the Cloud Link a look-alike method is never a Visitor's read. Fakes only: temp database, fake clock.
 /// </summary>
 public class WorkSeriesVerifyTests
 {
@@ -435,53 +435,7 @@ public class WorkSeriesVerifyTests
         Assert.Equal("bad_params", e.Code);
     }
 
-    // ------------------------------------------------------------------ the Work statistics group: bypass inputs mean off
-
-    [Theory]
-    [InlineData("""{"WorkStats":true}""")]
-    [InlineData("""{"workstats":true}""")]
-    [InlineData("""{"workStats ":true}""")]
-    [InlineData("""{"workStats":"true"}""")]
-    [InlineData("""{"workStats":1}""")]
-    [InlineData("""{"workStats":"1"}""")]
-    [InlineData("""{"workStats":[true]}""")]
-    [InlineData("""{"workStats":{"on":true}}""")]
-    [InlineData("""{"workStats":null}""")]
-    [InlineData("""{}""")]
-    public void ABypassInput_LeavesWorkStatisticsOff_ForAFullViewerAndAVisitor(string changes)
-    {
-        var allows = CloudAllows.None.Apply(JsonNode.Parse(changes)!.AsObject());
-        Assert.False(allows.WorkStats);
-        Assert.False(allows.ForVisitor().WorkStats);
-        var p = new JsonObject { ["filter"] = new JsonObject(), ["from"] = "2026-11-01", ["to"] = "2026-11-30" };
-        Assert.Equal(CloudAllows.Refusal(CloudGroup.WorkStats), RemoteAccess.Refusal("stats.workSeries", p, allows, RemoteAccess.Full));
-        Assert.Equal(CloudAllows.Refusal(CloudGroup.WorkStats), RemoteAccess.Refusal("stats.workSeries", p, allows, RemoteAccess.Read));
-        // Turned on before, the same bypass input does not turn it off either (only false does).
-        Assert.True(CloudAllows.None.With(CloudGroup.WorkStats, true).Apply(JsonNode.Parse(changes)!.AsObject()).WorkStats);
-        Assert.False(CloudAllows.None.With(CloudGroup.WorkStats, true).Apply(new JsonObject { ["workStats"] = false }).WorkStats);
-    }
-
-    [Fact]
-    public void OnlyExactlyTrue_TurnsItOn_AndAVisitorSeesOnlyIt()
-    {
-        var on = CloudAllows.None.Apply(JsonNode.Parse("""{"workStats":true}""")!.AsObject());
-        Assert.True(on.WorkStats);
-        var visitor = CloudAllows.All.ForVisitor().ToJson();
-        Assert.Equal(["workStats"], visitor.Where(kv => kv.Value is JsonValue v && v.GetValue<bool>()).Select(kv => kv.Key));
-    }
-
-    [Fact]
-    public void SavedLinkSettings_WithoutTheKey_AreOn_AndASavedOffStaysOff()
-    {
-        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var old = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowLogs":true}""", web)!;
-        Assert.True(old.AllowWorkStats);
-        Assert.True(old.Allows.Has(CloudGroup.WorkStats));
-        var off = JsonSerializer.Deserialize<LinkSettings>("""{"url":"https://example.test","instanceId":"i","secret":"s","allowWorkStats":false}""", web)!;
-        Assert.False(off.Allows.Has(CloudGroup.WorkStats));
-        var saved = JsonSerializer.Deserialize<LinkSettings>(JsonSerializer.Serialize(off, web), web)!;
-        Assert.False(saved.Allows.Has(CloudGroup.WorkStats));
-    }
+    // ------------------------------------------------------------------ over the Cloud Link: a plain read
 
     [Theory]
     [InlineData("Stats.workSeries")]
@@ -490,14 +444,11 @@ public class WorkSeriesVerifyTests
     [InlineData(" stats.workSeries")]
     [InlineData("stats.workseries")]
     [InlineData("stats.workSeries\u0000")]
-    public void ALookAlikeMethod_IsRefusedWhileTheGroupIsOff_AndNeverAVisitorsRead(string method)
+    public void ALookAlikeMethod_IsNeverAVisitorsRead(string method)
     {
-        // "stats." is a screen prefix on the allow list, so a look-alike under it falls under the group like the real one
-        // (with everything on it reaches the dispatcher, which knows no such method); a Visitor never reads it.
-        var off = CloudAllows.All.With(CloudGroup.WorkStats, false);
-        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject(), off, RemoteAccess.Full));
-        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject(), off, RemoteAccess.Read));
-        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject(), CloudAllows.All, RemoteAccess.Read));
+        // "stats." is a screen prefix on the allow list, so a full viewer's look-alike under it reaches the dispatcher,
+        // which knows no such method; a Visitor never reads it.
+        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject(), RemoteAccess.Read));
         Assert.False(RemoteAccess.Reads(method, new JsonObject()));
     }
 
@@ -507,8 +458,8 @@ public class WorkSeriesVerifyTests
     [InlineData("bus.tell")]
     [InlineData("logs.prunePreview")]
     [InlineData("agents.testSessions")]
-    public void WorkStatisticsOn_GivesAVisitorNothingButTheRead(string method) =>
-        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject { ["deliverable"] = 1, ["text"] = "x" }, CloudAllows.All, RemoteAccess.Read));
+    public void AVisitor_GetsNothingButTheRead(string method) =>
+        Assert.NotNull(RemoteAccess.Refusal(method, new JsonObject { ["deliverable"] = 1, ["text"] = "x" }, RemoteAccess.Read));
 
     // ------------------------------------------------------------------ the rig (fakes only)
 

@@ -295,11 +295,11 @@ public sealed class ToolAskTests : IDisposable
     }
 
     [Fact]
-    public async Task Install_IsTheWindowsAlone_NeverTheCloudLinkTheCompanionOrAnAgent()
+    public async Task Install_IsTheWindowsAndAFullCloudViewers_NeverAVisitorTheCompanionOrAnAgent()
     {
         await Request(Priya, "python-3");
         var id = _asks.Asks().Single().Id;
-        foreach (var actor in new[] { Actor.CloudViewer("person@example.com"), Actor.ExternalClient("claude-code"), new Actor(Actor.Concierge, "x"),
+        foreach (var actor in new[] { Actor.CloudViewer("person@example.com", "read"), Actor.ExternalClient("claude-code"), new Actor(Actor.Concierge, "x"),
                      new Actor(Actor.Agent, "Alpha/Priya"), new Actor(Actor.Trigger, null) })
         {
             using (Actor.Use(actor))
@@ -312,12 +312,18 @@ public sealed class ToolAskTests : IDisposable
         Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => _asks.InstallAsync(id, Ct))).Code);
         Assert.Empty(_host.Runs);
 
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs),
-            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, new Yawble.Core.Link.CloudAllows(Installs: true)));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.asks", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.catalog", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.notNow", new JsonObject { ["id"] = id }, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal,
+            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.asks", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.catalog", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.notNow", new JsonObject { ["id"] = id }));
+
+        // A full viewer installs as the window does.
+        _host.InstallsOnRun = "python-3";
+        using (Actor.Use(Actor.CloudViewer("person@example.com")))
+            Assert.True((await _asks.InstallAsync(id, Ct))["done"]!.GetValue<bool>());
+        Assert.Single(_host.Runs);
         Assert.True(AuditLog.IsReadOnly("tools.asks"));
         Assert.True(AuditLog.IsReadOnly("tools.catalog"));
         Assert.False(AuditLog.IsReadOnly("tools.install"));

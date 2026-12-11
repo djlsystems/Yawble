@@ -40,7 +40,7 @@ public class BacklogEditBlankFieldTests : IAsyncLifetime
 
     private async Task<long> Item(string body = "The spec text", string? team = "alpha")
     {
-        var p = new JsonObject { ["title"] = "Fix the login form", ["body"] = body };
+        var p = new JsonObject { ["title"] = "Fix the login form", ["body"] = body, ["type"] = "Fix" };
         if (team is not null) p["team"] = team;
         return (await Call("backlog.add", p))["id"]!.GetValue<long>();
     }

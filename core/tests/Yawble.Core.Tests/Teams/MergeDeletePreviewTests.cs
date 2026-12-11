@@ -929,9 +929,7 @@ public class MergeDeletePreviewTests
         foreach (var m in new[] { "git.commitRange", "git.mergePreview", "git.mergeDiff", "git.deletePreview" })
         {
             Assert.True(AuditLog.IsReadOnly(m), m);
-            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: true));
+            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), RemoteAccess.Read));
         }
-        Assert.NotNull(RemoteAccess.Refusal("git.mergeDiff", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
-        Assert.Null(RemoteAccess.Refusal("git.mergePreview", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
     }
 }

@@ -28,7 +28,7 @@ import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
-import type { BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams } from './coreTypes';
+import type { BacklogAddParams, BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams, BacklogType } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
 import type { BusAnswerParams, BusAnswerResult, BusMessage, MessageImage, TellManagerResult } from './coreTypes';
 import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams, CodeReadAnswer } from './coreTypes';
@@ -173,7 +173,7 @@ export const CORE_METHODS = {
   'app.teamsView': m<None, TeamsViewAnswer>(),
   'app.version': m<None, AppVersion>(),
 
-  'backlog.add': m<{ title: string; body?: string; team?: string | null }, BacklogItem>(),
+  'backlog.add': m<BacklogAddParams, BacklogItem>(),
   'backlog.archive': m<{ id: number }, BacklogItem>(),
   'backlog.attach': m<{ id: number; name: string; base64: string }, BacklogItem>(),
   'backlog.attachment': m<{ id: number; name: string }, BacklogAttachmentFile>(),
@@ -251,7 +251,7 @@ export const CORE_METHODS = {
   'docs.delete': m<{ teamId: number; path: string }, { ok: true }>(),
   'docs.list': m<{ teamId: number; path?: string }, DocList>(),
   'docs.mkdir': m<{ teamId: number; path?: string; name: string }, DocPathAnswer>(),
-  'docs.moveToBacklog': m<{ teamId: number; path: string }, BacklogItem>(),
+  'docs.moveToBacklog': m<{ teamId: number; path: string; type: BacklogType }, BacklogItem>(),
   'docs.read': m<{ teamId: number; path: string }, DocFile>(),
   'docs.rename': m<{ teamId: number; path: string; name: string }, DocPathAnswer>(),
   'docs.upload': m<DocUploadParams, DocPathAnswer>(),
@@ -343,13 +343,14 @@ export const CORE_METHODS = {
   'integrations.websiteSignIn': m<{ connectionId: number }, IntegrationOk>(),
   'integrations.websiteSignInDone': m<{ connectionId: number }, IntegrationOk>(),
 
+  // Cancels a request starting or awaiting an Org Admin's approval.
   'link.cancel': m<None, LinkStatus>(),
-  'link.confirm': m<None, LinkStatus>(),
+  // Clears the one-shot ended message (the window only).
+  'link.dismissEnded': m<None, LinkStatus>(),
   'link.forget': m<None, LinkStatus>(),
   // url is required: the core refuses a pairing without the site's address (bad_params).
   'link.pair': m<{ url: string }, LinkStatus>(),
-  'link.setAllows': m<Partial<LinkAllows>, LinkStatus>(),
-  'link.setShowCode': m<{ show?: boolean }, LinkStatus>(),
+  'link.setAllows': m<LinkAllows, LinkStatus>(),
   'link.status': m<None, LinkStatus>(),
   // The enrolled devices, the requests waiting and the signing mode: the window only (each answers like link.devices,
   // which is also pushed as link.devicesChanged on every change).

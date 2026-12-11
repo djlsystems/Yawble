@@ -397,7 +397,7 @@ public class DeliverablesPageTests
     {
         Assert.True(RemoteAccess.OnAllowList(method));
         Assert.True(RemoteAccess.Reads(method, null));
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Read));
         Assert.True(Yawble.Core.Provenance.AuditLog.IsReadOnly(method));
     }
 
@@ -407,11 +407,11 @@ public class DeliverablesPageTests
         // Every Cloud Link viewer, a Visitor too, may read the backlog today (backlog.item is a read): the flag is true and
         // the spec stays. The flag is the core's answer, so the shell never decides this itself.
         var got = new JsonObject { ["spec"] = "secret plans", ["backlog"] = true };
-        RemoteAccess.ShapeResult("deliverables.get", got, showCode: true, RemoteAccess.Read);
+        RemoteAccess.ShapeResult("deliverables.get", got, RemoteAccess.Read);
         Assert.True(got["backlog"]!.GetValue<bool>()); // a Visitor reads the backlog
         Assert.Equal("secret plans", S(got["spec"]));
         var list = new JsonObject { ["backlog"] = true };
-        RemoteAccess.ShapeResult("deliverables.list", list, showCode: false, RemoteAccess.Full);
+        RemoteAccess.ShapeResult("deliverables.list", list, RemoteAccess.Full);
         Assert.True(list["backlog"]!.GetValue<bool>());
     }
 
@@ -857,7 +857,7 @@ public class DeliverablesPageTests
 
             foreach (var action in new[] { "bus.nudgeDeliverable", "bus.deliverableExtend", "bus.stopDeliverable", "bus.closeDeliverable" })
             {
-                Assert.NotNull(RemoteAccess.Refusal(action, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+                Assert.NotNull(RemoteAccess.Refusal(action, null, RemoteAccess.Read));
                 var refused = await Remote(action, new JsonObject { ["teamId"] = rig.Teams["Web"], ["deliverable"] = w }, "read");
                 Assert.NotNull(refused["error"]);
                 Assert.False(Yawble.Core.Provenance.AuditLog.IsReadOnly(action), $"{action} is a change");

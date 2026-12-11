@@ -172,26 +172,27 @@ public sealed class LinuxToolInstallTests : IDisposable
     // ------------------------------------------------------------------ who may
 
     [Fact]
-    public async Task Install_IsTheWindowsAlone_TheCloudLinkAndTheCompanionAreRefused()
+    public async Task Install_IsTheWindowsAndAFullCloudViewers_AVisitorAndTheCompanionAreRefused()
     {
         Offer(LinuxPackager.Apt);
         var id = await Asked("python-3");
-        foreach (var actor in new[] { Actor.CloudViewer("person@example.com"), Actor.ExternalClient("claude-code"), new Actor(Actor.Concierge, "x"),
+        foreach (var actor in new[] { Actor.CloudViewer("person@example.com", "read"), Actor.ExternalClient("claude-code"), new Actor(Actor.Concierge, "x"),
                      new Actor(Actor.Agent, "Alpha/Priya"), new Actor(Actor.Trigger, null) })
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => As(actor, async () => await _asks.DispatchAsync("tools.install", new JsonObject { ["id"] = id }, Ct)));
             Assert.Equal("forbidden", e.Code);
         }
         Assert.Empty(_host.Runs);
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs),
-            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal,
+            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, Yawble.Core.Link.RemoteAccess.Read));
     }
 
     [Fact]
     public async Task CheckAgain_IsTheWindowsAndTheCloudLinks_NeverAnAgentTheConciergeATriggerOrTheCompanion()
     {
         var id = await Asked("python-3");
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.checkAgain", new JsonObject { ["id"] = id }, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("tools.checkAgain", new JsonObject { ["id"] = id }));
         foreach (var actor in new[] { Actor.ExternalClient("claude-code"), new Actor(Actor.Concierge, "x"), new Actor(Actor.Agent, "Alpha/Priya"), new Actor(Actor.Trigger, null) })
             Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => CheckAgain(id, actor))).Code);
         Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => _asks.CheckAgainAsync(id, Ct))).Code);
@@ -334,13 +335,14 @@ public sealed class LinuxToolInstallTests : IDisposable
     }
 
     [Fact]
-    public async Task TheCloudLinkMayNotInstallOnLinux_EvenWithPkexec()
+    public async Task ACloudVisitorMayNotInstallOnLinux_EvenWithPkexec()
     {
         Offer(LinuxPackager.Dnf);
         var id = await Asked("nodejs-lts");
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, Yawble.Core.Link.CloudAllows.None));
-        Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() =>
-            As(Actor.CloudViewer("person@example.com"), () => _asks.InstallAsync(id, Ct)))).Code);
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal,
+            Yawble.Core.Link.RemoteAccess.Refusal("tools.install", new JsonObject { ["id"] = id }, Yawble.Core.Link.RemoteAccess.Read));
+        var e = await Assert.ThrowsAsync<RpcException>(() => As(Actor.CloudViewer("person@example.com", "read"), () => _asks.InstallAsync(id, Ct)));
+        Assert.Equal(("forbidden", Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal), (e.Code, e.Message));
         Assert.Empty(_host.Runs);
     }
 

@@ -9,7 +9,7 @@ namespace Yawble.Core.Ops;
 /// without running anything (both null before the first run). ops.doctorFix {fix, confirm?, expect?}: runs one fix; the
 /// ones that remove or archive answer needsConfirm (with the targets) until called again with confirm true. With expect
 /// (the targets the person saw), a run whose targets moved does nothing and answers changed. ops.doctorFix needs
-/// "Installs and updates" over the Cloud Link.
+/// full access over the Cloud Link.
 /// </summary>
 public sealed class DoctorRpc(DoctorService doctor)
 {
