@@ -203,6 +203,9 @@ code, .mono { font-family: ui-monospace, monospace; font-size: 12px; }
      strip keeps the whole width for the buttons and the title. Only App.vue's main > header.bar: a bare .bar also matched the Composer's, the
      Documents' and the Logs' bars. */
   :root[data-remote-access="read"] .app.phone > .main > header.bar { padding-top: calc(32px + env(safe-area-inset-top, 0px)); }
+  /* The drawer (Sidebar.vue, min(320px, 86vw) from the left) reaches under the chip's top-right corner, and the chip sits
+     above it: while the drawer is open the chip is hidden, and it is back when the drawer closes. The strip above stays. */
+  :root[data-remote-access="read"]:has(.app.phone.drawer-open) .remote-access-chip { display: none; }
   /* A dialog's sheet (Modal.vue) covers the top bar, so its own header keeps the chip's room: Close stays left of the
      chip. The chip ("Read-only (Workgroup Visitor)", remoteAccess.ts) is about 183 px wide and 8 px from the edge, so
      the room is 196 px (150 px left 51% of Close under it); a 360 px phone still gives the title about 98 px. Only a
