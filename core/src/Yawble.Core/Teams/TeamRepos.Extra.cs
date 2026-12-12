@@ -55,8 +55,13 @@ public sealed partial class TeamRepos
     public string ReferencePath(string team, string name) => Path.Combine(TeamRoot(team), ReferenceFolder, RepoName(name));
     public string ExtraSharedPath(string team, string name) => Path.Combine(TeamRoot(team), ExtraSharedFolder, RepoName(name) + ".git");
 
-    /// <summary>Where an extra repository cloned from an address lives: outside the teams folder, as the primary's.</summary>
-    public string ExtraClonePathFor(string team, string name) => Path.Combine(AppDataRoot, "repos", Segment(team) + " - " + RepoName(name));
+    /// <summary>Where an extra repository cloned from an address lives: outside the teams folder, as the primary's, named
+    /// by the team's stored folder name (<see cref="FolderOf"/>), never by its name.</summary>
+    public string ExtraClonePathFor(string team, string name) => ExtraClonePathForFolder(FolderOf(team), name);
+
+    /// <summary><see cref="ExtraClonePathFor"/> for a team whose folder name is <paramref name="folder"/> (a new team's,
+    /// chosen before its row exists).</summary>
+    public string ExtraClonePathForFolder(string folder, string name) => Path.Combine(AppDataRoot, "repos", Segment(folder) + " - " + RepoName(name));
 
     /// <summary>
     /// A repository's short name, as the folder members see: letters, digits, '-', '_' and '.', starting with a letter

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { DeviceSigning } from '../deviceEnrol';
+import { clockTime, type DeviceSigning } from '../deviceEnrol';
 
 // The remote view's Enrol banner (deviceEnrol.ts): shown while this browser's device key is not enrolled on the
 // computer, or when the computer refused an unsigned call. Enrol sends the key; the person approves it in the Yawble
-// window on the computer after checking the fingerprint shown here.
+// window on the computer after checking the fingerprint shown here. Denied with a time to ask again, the banner says
+// both times (the browser's own clock and zone) and Enrol waits until then.
 const props = defineProps<{ device: DeviceSigning }>();
 const view = props.device.view;
 const name = ref(view.deviceName);
@@ -12,6 +13,13 @@ watch(() => view.deviceName, (n) => { name.value = n; });
 
 const computer = computed(() => view.computer || 'this computer');
 const busy = computed(() => view.phase === 'enrolling');
+/** Denied until retryAt: the device may not ask again before then. */
+const waitRetry = computed(() => view.phase === 'denied' && !!view.retryAt);
+const deniedText = computed(() => {
+  if (!view.retryAt) return 'The request was denied on the computer.';
+  const at = view.deniedAt ? ` at ${clockTime(view.deniedAt)}` : '';
+  return `The request was denied on the computer${at}. You can ask again after ${clockTime(view.retryAt)}.`;
+});
 
 function enrol() { void props.device.enrol(name.value); }
 </script>
@@ -33,14 +41,15 @@ function enrol() { void props.device.enrol(name.value); }
     </template>
     <template v-else>
       <p class="lead" data-test="device-enrol-lead">This device is not enrolled on {{ computer }}</p>
-      <p v-if="view.phase === 'denied'" class="bad" data-test="device-enrol-denied">The request was denied on the computer.</p>
+      <p v-if="view.phase === 'denied'" class="bad" data-test="device-enrol-denied">{{ deniedText }}</p>
       <p v-else-if="view.phase === 'expired'" class="bad" data-test="device-enrol-expired">The request was not approved within 10 minutes.</p>
       <p>Its fingerprint is <strong class="fp" data-test="device-enrol-fingerprint">{{ view.fingerprint }}</strong>.</p>
       <form class="row" @submit.prevent="enrol">
         <label>Device name
           <input v-model="name" data-test="device-enrol-name" maxlength="60" :disabled="busy" autocomplete="off" />
         </label>
-        <button type="submit" data-test="device-enrol-submit" :disabled="busy">{{ busy ? 'Enrolling…' : 'Enrol' }}</button>
+        <button type="submit" data-test="device-enrol-submit" :disabled="busy || waitRetry"
+          :title="waitRetry && view.retryAt ? `You can ask again after ${clockTime(view.retryAt)}` : undefined">{{ busy ? 'Enrolling…' : 'Enrol' }}</button>
       </form>
     </template>
     <p v-if="view.message" class="bad" data-test="device-enrol-message">{{ view.message }}</p>

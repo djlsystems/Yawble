@@ -177,6 +177,15 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void RenamingATeam_IsAFullViewersChange()
+    {
+        Assert.True(RemoteAccess.OnAllowList("teams.rename"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.rename"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.rename", new JsonObject { ["teamId"] = 1, ["name"] = "Web" }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.rename", new JsonObject { ["teamId"] = 1, ["name"] = "Web" }, RemoteAccess.Full));
+    }
+
+    [Fact]
     public void TheDeliverableExpirySetting_ReadsWithoutDays_ChangesWithThem_AndExtendIsAChange()
     {
         // teams.deliverableExpiry is a get-or-set on "days"; bus.deliverableExtend changes the deliverable.

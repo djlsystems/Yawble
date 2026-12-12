@@ -33,6 +33,15 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   key; the team's own old key can be taken back. A key change renumbers nothing and renames no folder. On a computer
   not linked to an organization a key is checked on this computer only. After the update that added keys, a one-time
   line lists the keys given to the teams already there, with **Change keys** (Settings > Teams) and **Dismiss**.
+- A team's folder in the app's data (its members' working copies and homes, its documents) has a stored name. A team
+  made before the name was stored keeps the folder it has, named after the team. A new team's folder is named after its
+  key (`ENG`, or `ENG2` when a team or a folder on disk already has that name) and holds `team.json` with the team's uid.
+- **Settings > Team > Rename** opens a dialog for the team's new name: not empty, no `/`, and no other team's name in
+  any letter case; the reason for a refusal shows in the dialog. The name changes everywhere it is shown (the sidebar,
+  the Teams page, the board, the backlog, the Concierge and the agents' tools). The team's key, its folder on this
+  computer and its branches stay as they are, and its work waiting to start stays waiting. A team cannot be renamed
+  while one of its members runs, has a terminal session or is being reset, or one of its host tasks runs: the dialog
+  says which.
 - A member's name is a job and a first name, for example "Developer Priya". Its id names its folder and branch.
 - How members get their first names:
   - A Manager hires with the job word alone ("Developer"). The app picks a random first name from the member-name

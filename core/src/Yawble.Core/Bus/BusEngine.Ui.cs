@@ -127,10 +127,30 @@ public sealed partial class BusEngine
         return id;
     }
 
+    /// <summary>
+    /// The folder name a new team of this name gets, chosen before anything is made on disk, so its clones, their
+    /// "already there" checks, its stored folder and the clean-up of a team not made whole all use the same name. It is
+    /// named after the team's key (<paramref name="key"/> when it is a valid key, else the suggestion for the name), with
+    /// a digit added when a team or a folder on disk already has it, or for a Windows device name (<see cref="Teams.TeamFolderNames.Pick"/>).
+    /// Nothing is saved.
+    /// </summary>
+    public Task<string> PickNewTeamFolderAsync(string name, string? key = null, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            var typed = string.IsNullOrWhiteSpace(key) ? null : Teams.TeamKeys.Normalize(key, out _);
+            return PickFolder(typed ?? Teams.TeamKeys.Suggest(name.Trim(), _store.KeyTaken));
+        }, ct);
+
+    /// <summary>A free folder name for this key: no team has it and nothing is on disk by it. Call under the gate.</summary>
+    private string PickFolder(string teamKey) =>
+        Teams.TeamFolderNames.Pick(teamKey, f => _store.FolderTaken(f) || Repos?.FolderOnDisk(f) == true);
+
     /// <summary>The team's row, its Manager and its picked folder, in one transaction (the first part of <see cref="CreateTeamAsync(string, string, string, string?, CancellationToken)"/>).</summary>
     /// <param name="key">The team's key as typed (checked: the rule, no team holding it, the org's reservation); null:
     /// the suggestion for the name, saved unconfirmed.</param>
-    private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct, string? key = null)
+    /// <param name="folder">The team's folder name as chosen before anything was made (<see cref="PickNewTeamFolderAsync"/>),
+    /// its clone perhaps already in it; null: picked here.</param>
+    private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct, string? key = null, string? folder = null)
     {
         MemberRow? manager = null;
         var uid = Teams.TeamKeys.NewUid(_store.Clock.GetUtcNow());
@@ -141,14 +161,35 @@ public sealed partial class BusEngine
             if (_store.Teams().Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
             if (given is { } g) RefuseKeyHeldByAnother(g.Key, null);
-            var team = _store.CreateTeam(name.Trim(), given?.Key, given?.Confirmed ?? false, uid);
+            // The team's folder is named after its key, never after its name: a digit is added when a team or a folder on
+            // disk already has it.
+            var teamKey = given?.Key ?? Teams.TeamKeys.Suggest(name.Trim(), _store.KeyTaken);
+            // A folder chosen up front is kept (its clone is already on disk by it); only another team taking it since refuses.
+            if (folder is not null && _store.FolderTaken(folder))
+                throw new BusRefusal("exists", $"another team was just given the folder {folder}; try again");
+            var teamFolder = folder ?? PickFolder(teamKey);
+            var team = _store.CreateTeam(name.Trim(), teamKey, given?.Confirmed ?? false, uid, teamFolder);
+            Teams.TeamRepos.KeepBranchPart(name.Trim(), null);
             var m = AddMember(team, managerName, MemberRole.Manager, CheckHireCli(managerCli));
             _store.SetTeamRepo(team, string.IsNullOrWhiteSpace(repoPath) ? null : repoPath.Trim());
             manager = _store.MemberRows(memberId: m.Id).Single();
             return team;
         }), ct);
+        WriteTeamMarker(name.Trim(), uid);
         LogFirstAgent(manager!, Agents.Profiles.AgentChangeLog.HowTeamCreate);
         return id;
+    }
+
+    /// <summary>A new team's folder is made with its marker (team.json, the uid) in it. A failure is logged: the folder is
+    /// made again at the team's first run, without the marker.</summary>
+    private void WriteTeamMarker(string team, Guid uid)
+    {
+        if (Repos is not { } repos) return;
+        try { Teams.TeamFolderNames.WriteMarker(repos.TeamRoot(team), uid); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log($"team {team}: its folder's {Teams.TeamFolderNames.MarkerFile} was not written: {e.Message}");
+        }
     }
 
     /// <summary>
