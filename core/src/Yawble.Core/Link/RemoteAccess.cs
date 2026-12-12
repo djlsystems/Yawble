@@ -98,6 +98,9 @@ public static class RemoteAccess
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
             "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
+            // dismissing the notice are a full viewer's).
+            "teams.keys", "teams.suggestKey", "teams.keyNotice",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
@@ -189,6 +192,8 @@ public static class RemoteAccess
             "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
+            // A team's key, and the one-time notice of the keys the update gave.
+            "teams.setKey", "teams.dismissKeyNotice",
             // The release setup checklist: Check again asks for the check task as any program is asked for (the person's
             // approval, its rules over the Cloud Link); the script-changed line's action is a fast-forward of the checkout.
             "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",

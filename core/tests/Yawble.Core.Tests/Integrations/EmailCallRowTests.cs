@@ -138,4 +138,25 @@ public sealed class EmailCallRowTests : IAsyncLifetime
         Assert.Equal(3, rows.Count);
         Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "script run 6", "host 127.0.0.1", "1 message"], System.Text.Json.JsonSerializer.Deserialize<List<string>>(rows[2].Args)!);
     }
+
+    /// <summary>The hour's row says "Alpha/Reader"; renamed by hand, the team's next list still folds into it, by the team's id.</summary>
+    [Fact]
+    public async Task AfterTheTeamIsRenamedByHand_TheHoursListsStillFoldIntoItsRow()
+    {
+        await List(1);
+        using (var c = new SqliteConnection(_db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE teams SET name = 'Sales' WHERE name = 'Alpha';";
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+        _clock.Now = _clock.Now.AddMinutes(10);
+        await _svc.UseEmailForScriptAsync<JsonNode?>(new ScriptCaller("Sales", "Reader", 2, false), "Sales inbox", "list", new JsonObject { ["folder"] = "INBOX", ["max"] = 5 },
+            async m => (await m.ListAsync("INBOX", null, false, 5, null, Ct)).ToJson(), Ct);
+
+        var folded = Assert.Single(Rows());
+        Assert.Equal(["list", """{"folder":"INBOX","max":5}""", "script runs 1 to 2", "host 127.0.0.1", "2 messages", "2 calls this hour"],
+            System.Text.Json.JsonSerializer.Deserialize<List<string>>(folded.Args)!);
+    }
 }

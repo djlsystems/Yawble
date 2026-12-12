@@ -610,6 +610,7 @@ public static class LogSources
     /// A run's row is dated by its end once it has ended (what it says, "run failed", happened then), by its start while it
     /// runs: so a run that started hours ago and failed just now is in the last hour (org.summary problems) and is new to an
     /// open logs.tail.
+    /// A run's and a tool call's member name their team by the team's id (its name now), so a renamed team still finds them.
     /// </summary>
     private const string ActivityFrom = """
         (
@@ -623,7 +624,10 @@ public static class LogSources
           SELECT g.at, 'Network', g.member, g.kind, trim(COALESCE(g.method, '') || ' ' || COALESCE(g.target, g.vhost, '') || COALESCE(' ' || g.status, '') || COALESCE(' ' || g.detail, '') || CASE WHEN g.count > 1 THEN ' (' || g.count || 'x)' ELSE '' END), 'g' || g.id
             FROM gateway_events g
           UNION ALL
-          SELECT c.at, 'Tool calls', c.member, c.integration || ' ' || COALESCE(c.decision, ''), trim(COALESCE(c.args, '') || COALESCE(' exit ' || c.exit_code, '')), 'c' || c.id
+          SELECT c.at, 'Tool calls',
+                 CASE WHEN c.team_id IS NULL THEN c.member
+                      ELSE coalesce((SELECT tn.name FROM teams tn WHERE tn.id = c.team_id), c.team) || '/' || substr(c.member, instr(c.member, '/') + 1) END,
+                 c.integration || ' ' || COALESCE(c.decision, ''), trim(COALESCE(c.args, '') || COALESCE(' exit ' || c.exit_code, '')), 'c' || c.id
             FROM integration_calls c
           UNION ALL
           SELECT a.at, 'Approvals', a.member, a.integration || ' ' || a.state, trim(COALESCE(a.args, '') || COALESCE(' by ' || a.decided_by, '')), 'a' || a.id
