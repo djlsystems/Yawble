@@ -198,6 +198,9 @@ public class AuditClassificationTests
         "teams.addReadWebPassthrough",
         "teams.removeReadWebPassthrough",
         "teams.makeMain",
+        // A team's key changed (its old key kept as an alias), and the one-time notice of the keys the update gave dismissed.
+        "teams.setKey",
+        "teams.dismissKeyNotice",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
         "teams.releaseCheckAgain",
         "teams.releaseUpdateCheckout",

@@ -511,6 +511,13 @@ export const CORE_METHODS = {
   'teams.env': m<{ teamId: number }, Record<string, string>>(),
   'teams.generateNames': m<{ country: string }, { names: string[] }>(),
   'teams.hireList': m<TeamHireListTeam, TeamHireRow[]>(),
+  // Team keys: every team's, the suggestion for a new team's name, a change (bad_key, key_taken), and the one-time
+  // notice of the keys the update gave (empty once dismissed).
+  'teams.keys': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
+  'teams.suggestKey': m<{ name: string }, { key: string; rule: string }>(),
+  'teams.setKey': m<{ teamId: number; key: string }, import('./coreTypes').TeamKeyInfo>(),
+  'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
+  'teams.dismissKeyNotice': m<None, { ok: true }>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
   // Without on: whether it is on.
   'teams.localhost': m<{ teamId: number; on?: boolean }, { on: boolean }>(),

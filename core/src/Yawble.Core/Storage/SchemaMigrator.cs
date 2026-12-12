@@ -70,6 +70,7 @@ public static class SchemaMigrator
             {
                 using var tx = connection.BeginTransaction();
                 Execute(connection, tx, sql);
+                if (CodeSteps.TryGetValue(name, out var step)) step(connection, tx);
                 if (keysOff) CheckForeignKeys(connection, tx, name);
                 if (log is not null && Reports.TryGetValue(name, out var report)) report(connection, tx, log);
                 connection.Exec(tx, "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);", ("$n", name), ("$t", DateTimeOffset.UtcNow.ToString("O")));
@@ -82,6 +83,16 @@ public static class SchemaMigrator
         }
         return Applied(connection).Order(StringComparer.Ordinal).ToArray();
     }
+
+    /// <summary>
+    /// Migrations whose rows need code SQL cannot say (a rule written once, in C#): run right after the migration's SQL,
+    /// in its transaction, so the step and the schema change commit or roll back together.
+    /// </summary>
+    private static readonly Dictionary<string, Action<SqliteConnection, SqliteTransaction>> CodeSteps = new(StringComparer.Ordinal)
+    {
+        // Every existing team gets its uid and key.
+        ["0098_team_keys"] = Teams.TeamKeys.Backfill,
+    };
 
     /// <summary>
     /// Migrations that say what they did, once, right after they ran (in their own transaction): the team links say how

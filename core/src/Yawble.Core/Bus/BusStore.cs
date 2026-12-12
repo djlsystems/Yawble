@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using KeyRules = Yawble.Core.Teams.TeamKeys;
 
 namespace Yawble.Core.Bus;
 
@@ -89,8 +90,17 @@ public sealed partial class BusStore : IDisposable
 
     // ---- teams and members ----
 
-    public long CreateTeam(string name) =>
-        Scalar<long>("INSERT INTO teams (name, created_at) VALUES ($n, $t) RETURNING id;", ("$n", name), ("$t", Now()));
+    /// <summary>
+    /// A new team's row with its uid (a UUIDv7 of now) and its key: <paramref name="key"/> as checked by the caller
+    /// (stored upper case), or the suggestion for the name. <paramref name="uid"/> when the caller made it already.
+    /// </summary>
+    public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null)
+    {
+        var now = Now();
+        var k = key?.Trim().ToUpperInvariant() ?? KeyRules.Suggest(name, KeyTaken);
+        return Scalar<long>("INSERT INTO teams (name, created_at, uid, key, key_confirmed) VALUES ($n, $t, $u, $k, $c) RETURNING id;",
+            ("$n", name), ("$t", now), ("$u", KeyRules.UidBytes(uid ?? KeyRules.NewUid(_clock.GetUtcNow()))), ("$k", k), ("$c", keyConfirmed ? 1 : 0));
+    }
 
     /// <param name="givenName">The member's first name (0046 members.given_name): the words after its job word, or null.</param>
     public MemberRef AddMember(long teamId, string name, MemberRole role, string cli = "claude", string? givenName = null)
