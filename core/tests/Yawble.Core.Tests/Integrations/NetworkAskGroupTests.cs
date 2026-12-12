@@ -170,7 +170,9 @@ public sealed class NetworkAskGroupTests : IDisposable
 
         var text = _asks.RequestFromAgent(Priya, ["api.nuget.org", "evil.example.com", "registry.npmjs.org"], "restore", 40, 41);
 
-        Assert.Contains("api.nuget.org: already allowed for you from your next run; not asked again.", text);
+        Assert.Contains("api.nuget.org: already allowed for you (from your next run at the latest); not asked again.", text);
+        Assert.Contains("a 502 \"name did not resolve\" means it IS allowed and its name does not exist in DNS: do not ask again, report it to the Manager.", text);
+        Assert.Contains("403 \"host not on this agent's allowlist\" for it, hand back blocked on it", text);
         Assert.Contains("evil.example.com: refused: the person denied it for you", text);
         Assert.Equal(["registry.npmjs.org"], Hosts());
     }

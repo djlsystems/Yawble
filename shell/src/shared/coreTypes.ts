@@ -768,7 +768,7 @@ export interface TaskAskDetail {
   asker?: string | null;
   /** 'request': an agent asked for this program; 'person': the person set it up and an agent asks to run it. */
   origin?: 'person' | 'request';
-  /** Whether the person set it up or allowed it on the computer (a cloud viewer answers it otherwise only under "Host terminals and programs"). */
+  /** Whether the person set it up or allowed it on the computer (otherwise a cloud viewer may allow it only with full access, not as a read-only Workgroup Visitor). */
   confirmed?: boolean;
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
@@ -870,7 +870,7 @@ export interface HostTaskInfo {
   origin?: 'person' | 'request'; askedBy?: string | null; reason?: string | null;
   /** False while a request's entry waits for the person's first answer. */
   allowed?: boolean;
-  /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
+  /** Whether the person set it up or allowed it on the computer (otherwise a cloud viewer may run it or turn on Always allow only with full access, not as a read-only Workgroup Visitor). */
   confirmed?: boolean;
   /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
   envFromConnectionsShown?: string[];
