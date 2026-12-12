@@ -103,13 +103,18 @@ export function coreEnv(base: NodeJS.ProcessEnv, packaged: boolean, token: strin
   }
   env.YAWBLE_IPC_TOKEN = token;
   env.DOTNET_CLI_TELEMETRY_OPTOUT = '1';
+  // A development run is updated by building its source again: the core checks for releases but downloads none.
+  if (!packaged) env[DEV_RUN] = '1';
   return env;
 }
+
+/** Set for the core in a development run only (UpdateService.DevRunVariable). */
+export const DEV_RUN = 'YAWBLE_DEV_RUN';
 
 function isTestSwitch(key: string): boolean {
   // Windows environment names are case-insensitive.
   const upper = key.toUpperCase();
-  return upper === 'YAWBLE_RUNNER' || upper.startsWith('YAWBLE_FAKE_');
+  return upper === 'YAWBLE_RUNNER' || upper.startsWith('YAWBLE_FAKE_') || upper === DEV_RUN;
 }
 
 /**
