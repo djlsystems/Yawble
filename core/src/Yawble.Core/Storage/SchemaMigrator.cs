@@ -29,7 +29,14 @@ public static class SchemaMigrator
     /// A database that holds a migration this build does not ship was written by a newer version of the app: nothing is
     /// applied, nothing is backed up, and a <see cref="DatabaseNewerException"/> says so.
     /// </summary>
-    public static IReadOnlyList<string> Migrate(string connectionString, Action<SqliteConnection, string>? beforeFirstPending)
+    public static IReadOnlyList<string> Migrate(string connectionString, Action<SqliteConnection, string>? beforeFirstPending) =>
+        Migrate(connectionString, beforeFirstPending, null);
+
+    /// <summary>
+    /// As <see cref="Migrate(string, Action{SqliteConnection, string}?)"/>; a migration that reports what it did
+    /// (<see cref="Reports"/>) writes its lines to <paramref name="log"/>.
+    /// </summary>
+    public static IReadOnlyList<string> Migrate(string connectionString, Action<SqliteConnection, string>? beforeFirstPending, Action<string>? log)
     {
         var dataSource = new SqliteConnectionStringBuilder(connectionString).DataSource;
         var existed = !string.IsNullOrEmpty(dataSource) && dataSource != ":memory:" && File.Exists(dataSource) && new FileInfo(dataSource).Length > 0;
@@ -64,6 +71,7 @@ public static class SchemaMigrator
                 using var tx = connection.BeginTransaction();
                 Execute(connection, tx, sql);
                 if (keysOff) CheckForeignKeys(connection, tx, name);
+                if (log is not null && Reports.TryGetValue(name, out var report)) report(connection, tx, log);
                 connection.Exec(tx, "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);", ("$n", name), ("$t", DateTimeOffset.UtcNow.ToString("O")));
                 tx.Commit();
             }
@@ -74,6 +82,15 @@ public static class SchemaMigrator
         }
         return Applied(connection).Order(StringComparer.Ordinal).ToArray();
     }
+
+    /// <summary>
+    /// Migrations that say what they did, once, right after they ran (in their own transaction): the team links say how
+    /// many rows of each table found their team and how many name no team.
+    /// </summary>
+    private static readonly Dictionary<string, Action<SqliteConnection, SqliteTransaction, Action<string>>> Reports = new(StringComparer.Ordinal)
+    {
+        ["0099_team_links"] = TeamLink.LogBackfill,
+    };
 
     /// <summary>The first line of a migration that runs with foreign keys off (see <see cref="Migrate(string, Action{SqliteConnection, string}?)"/>).</summary>
     public const string ForeignKeysOffMarker = "-- yawble:foreign-keys-off";

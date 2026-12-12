@@ -308,7 +308,7 @@ public sealed class NetworkAskGroupTests : IDisposable
         store.SetHosts(card, []);
         Assert.Empty(store.Hosts(card));
         store.SetHosts(card, ["pypi.org"]);
-        store.DeleteTeam("Alpha");
+        store.DeleteTeam(_alpha);
         Assert.Empty(store.Hosts(card));
     }
 }

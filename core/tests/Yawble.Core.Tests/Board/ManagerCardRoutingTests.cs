@@ -40,7 +40,7 @@ public class ManagerCardRoutingTests
 
     private static (TempDb Db, BoardStore Store, BoardProjector P) Board()
     {
-        var db = new TempDb();
+        var db = new TempDb().WithTeams("payments");
         var store = new BoardStore(db.ConnectionString);
         return (db, store, new BoardProjector(store));
     }
