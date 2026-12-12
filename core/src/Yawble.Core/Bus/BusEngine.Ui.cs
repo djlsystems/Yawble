@@ -141,14 +141,32 @@ public sealed partial class BusEngine
             if (_store.Teams().Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
             if (given is { } g) RefuseKeyHeldByAnother(g.Key, null);
-            var team = _store.CreateTeam(name.Trim(), given?.Key, given?.Confirmed ?? false, uid);
+            // The team's folder is named after its key, never after its name: a digit is added when a team or a folder on
+            // disk already has it.
+            var teamKey = given?.Key ?? Teams.TeamKeys.Suggest(name.Trim(), _store.KeyTaken);
+            var folder = Teams.TeamFolderNames.Pick(teamKey, f => _store.FolderTaken(f) || Repos?.FolderOnDisk(f) == true);
+            var team = _store.CreateTeam(name.Trim(), teamKey, given?.Confirmed ?? false, uid, folder);
+            Teams.TeamRepos.KeepBranchPart(name.Trim(), null);
             var m = AddMember(team, managerName, MemberRole.Manager, CheckHireCli(managerCli));
             _store.SetTeamRepo(team, string.IsNullOrWhiteSpace(repoPath) ? null : repoPath.Trim());
             manager = _store.MemberRows(memberId: m.Id).Single();
             return team;
         }), ct);
+        WriteTeamMarker(name.Trim(), uid);
         LogFirstAgent(manager!, Agents.Profiles.AgentChangeLog.HowTeamCreate);
         return id;
+    }
+
+    /// <summary>A new team's folder is made with its marker (team.json, the uid) in it. A failure is logged: the folder is
+    /// made again at the team's first run, without the marker.</summary>
+    private void WriteTeamMarker(string team, Guid uid)
+    {
+        if (Repos is not { } repos) return;
+        try { Teams.TeamFolderNames.WriteMarker(repos.TeamRoot(team), uid); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log($"team {team}: its folder's {Teams.TeamFolderNames.MarkerFile} was not written: {e.Message}");
+        }
     }
 
     /// <summary>

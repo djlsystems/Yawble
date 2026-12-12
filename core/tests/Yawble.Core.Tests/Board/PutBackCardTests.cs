@@ -48,7 +48,7 @@ public class PutBackCardTests
     [InlineData(true, Lanes.InProgress)]
     public void ARunEndedQueuedForTheLease_LeavesTheCardQueued_InItsWorkingLane(bool reportedProgress, string lane)
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         var tell = Tell("Cy", "build the image", 60, 0);
@@ -65,7 +65,7 @@ public class PutBackCardTests
     [Fact]
     public void ARunEndedWithoutAPutBack_StillPutsTheCardInDone()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(Tell("Cy", "build the image", 61, 0));
@@ -80,7 +80,7 @@ public class PutBackCardTests
     [Fact]
     public void ThePutBackWait_IsWaitingForASlot_UntilTheNextRunStarts_ThenAgentWorking()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         var timeline = new BoardTimeline(store);

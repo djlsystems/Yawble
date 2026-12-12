@@ -320,7 +320,7 @@ public class CodeEventsTests
     [Fact]
     public void TheRead_IsOldestFirst_AndFiltersByTeamSinceUntilAndCursor()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha", "Beta");
         var store = new CodeEvents(db.ConnectionString);
         var t0 = new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero);
         CodeEvent E(string sha, int minutes, string team = "Alpha") =>
@@ -359,7 +359,7 @@ public class CodeEventsTests
     [Fact]
     public async Task TheRemoteRead_ReturnsTheSameEvents_ForAReadOnlyViewerToo()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha");
         var appRoot = Path.Combine(db.Dir, "app");
         Directory.CreateDirectory(appRoot);
         var terminals = new TerminalHub(new AppEvents());

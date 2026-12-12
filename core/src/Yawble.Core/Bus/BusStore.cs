@@ -93,14 +93,21 @@ public sealed partial class BusStore : IDisposable
     /// <summary>
     /// A new team's row with its uid (a UUIDv7 of now) and its key: <paramref name="key"/> as checked by the caller
     /// (stored upper case), or the suggestion for the name. <paramref name="uid"/> when the caller made it already.
+    /// <paramref name="folder"/>: the team's folder name as the caller chose it (<see cref="Yawble.Core.Teams.TeamFolderNames.Pick"/>);
+    /// null: the name, with a digit added when another team has that folder.
     /// </summary>
-    public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null)
+    public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null, string? folder = null)
     {
         var now = Now();
         var k = key?.Trim().ToUpperInvariant() ?? KeyRules.Suggest(name, KeyTaken);
-        return Scalar<long>("INSERT INTO teams (name, created_at, uid, key, key_confirmed) VALUES ($n, $t, $u, $k, $c) RETURNING id;",
-            ("$n", name), ("$t", now), ("$u", KeyRules.UidBytes(uid ?? KeyRules.NewUid(_clock.GetUtcNow()))), ("$k", k), ("$c", keyConfirmed ? 1 : 0));
+        var f = folder ?? Yawble.Core.Teams.TeamFolderNames.Pick(name, FolderTaken);
+        return Scalar<long>("INSERT INTO teams (name, created_at, uid, key, key_confirmed, folder) VALUES ($n, $t, $u, $k, $c, $f) RETURNING id;",
+            ("$n", name), ("$t", now), ("$u", KeyRules.UidBytes(uid ?? KeyRules.NewUid(_clock.GetUtcNow()))), ("$k", k), ("$c", keyConfirmed ? 1 : 0), ("$f", f));
     }
+
+    /// <summary>Whether a team has this folder name (ignoring case).</summary>
+    public bool FolderTaken(string folder) =>
+        Scalar<long>("SELECT count(*) FROM teams WHERE folder = $f COLLATE NOCASE;", ("$f", folder)) > 0;
 
     /// <param name="givenName">The member's first name (0046 members.given_name): the words after its job word, or null.</param>
     public MemberRef AddMember(long teamId, string name, MemberRole role, string cli = "claude", string? givenName = null)
@@ -318,11 +325,12 @@ public sealed partial class BusStore : IDisposable
             ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
         Exec(
             """
-            INSERT OR IGNORE INTO deliverable_teams (team, deliverable)
-            SELECT lower(substr($source, 1, instr($source, '/') - 1)), $c WHERE instr($source, '/') > 1
-            UNION
-            SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1)), $c
-            WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1;
+            INSERT OR IGNORE INTO deliverable_teams (team, deliverable, team_id)
+            SELECT n.team, $c, (SELECT id FROM teams WHERE name = n.team) FROM (
+                SELECT lower(substr($source, 1, instr($source, '/') - 1)) AS team WHERE instr($source, '/') > 1
+                UNION
+                SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1))
+                WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1) n;
             """,
             ("$c", correlation), ("$type", type), ("$source", source));
     }
@@ -340,8 +348,9 @@ public sealed partial class BusStore : IDisposable
     {
         using var cmd = Command(
             """
-            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
-            WHERE t.team = lower($team) ORDER BY h.max_seq DESC LIMIT $n;
+            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_heads h
+            WHERE h.id IN (SELECT t.deliverable FROM deliverable_teams t WHERE t.team_id = (SELECT id FROM teams WHERE name = $team))
+            ORDER BY h.max_seq DESC LIMIT $n;
             """,
             ("$team", team), ("$n", limit));
         using var r = cmd.ExecuteReader();
@@ -356,8 +365,8 @@ public sealed partial class BusStore : IDisposable
     {
         using var cmd = Command(
             """
-            SELECT h.id FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
-            WHERE t.team = lower($team) AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
+            SELECT h.id FROM deliverable_heads h
+            WHERE h.id IN (SELECT t.deliverable FROM deliverable_teams t WHERE t.team_id = (SELECT id FROM teams WHERE name = $team)) AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
             ORDER BY h.id;
             """,
             ("$team", team));

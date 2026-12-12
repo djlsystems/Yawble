@@ -77,6 +77,7 @@ public sealed partial class TeamRepos
         _clock = clock ?? TimeProvider.System;
         _log = log;
         Git = new HostGit(Path.Combine(AppDataRoot, "data", "git", "empty.gitconfig")) { Log = log };
+        LoadBranchParts(connectionString);
     }
 
     public string AppDataRoot { get; }
@@ -84,8 +85,29 @@ public sealed partial class TeamRepos
 
     // ------------------------------------------------------------------ layout (matches Policy.RunLayout.Standard)
 
-    public string TeamRoot(string team) => Path.Combine(AppDataRoot, "teams", Segment(team));
+    /// <summary>The team's folder: &lt;app data&gt;/teams/&lt;its stored folder name&gt; (<see cref="FolderOf"/>).</summary>
+    public string TeamRoot(string team) => Path.Combine(AppDataRoot, "teams", Segment(FolderOf(team)));
     public string DefaultRepoPath(string team) => Path.Combine(TeamRoot(team), "repo");
+
+    /// <summary>
+    /// The name of the team's folder as teams.folder stores it (<see cref="TeamFolderNames"/>), found by the team's name in
+    /// any letter case; the name itself for a name no team has yet (a team being made) or a database that cannot say.
+    /// Read on its own connection, so a team row not yet committed is not seen.
+    /// </summary>
+    public string FolderOf(string team)
+    {
+        try
+        {
+            using var c = Open();
+            using var cmd = c.Command("SELECT folder FROM teams WHERE name = $n;", ("$n", team));
+            return cmd.ExecuteScalar() is string folder && folder.Length > 0 ? folder : team;
+        }
+        catch (SqliteException) { return team; }
+    }
+
+    /// <summary>Whether a folder of this name is already on disk where a team's folder or its clone would go.</summary>
+    public bool FolderOnDisk(string folder) =>
+        Directory.Exists(Path.Combine(AppDataRoot, "teams", folder)) || Directory.Exists(Path.Combine(AppDataRoot, "repos", folder));
 
     /// <summary>
     /// The team's shared view: a bare repository the host keeps in step with the team repository's branches, granted
@@ -106,7 +128,40 @@ public sealed partial class TeamRepos
     public static string BranchFor(string team, string memberName) => MemberBranchPrefix(team) + SlugOf(memberName);
 
     /// <summary>members/&lt;team&gt;/: where every branch of the team's members is.</summary>
-    public static string MemberBranchPrefix(string team) => BranchPrefix + SlugOf(team) + "/";
+    public static string MemberBranchPrefix(string team) => BranchPrefix + BranchPartOf(team) + "/";
+
+    /// <summary>
+    /// The team's part of its branch names: <see cref="SlugOf"/> its name, or, for a renamed team, the part its branches
+    /// had before (teams.branch_name, 0100): a rename keeps every branch where it is.
+    /// </summary>
+    public static string BranchPartOf(string team) =>
+        KeptBranchParts.TryGetValue(team.Trim(), out var kept) ? kept : SlugOf(team);
+
+    /// <summary>The renamed teams' kept branch parts, by their names now (ignoring case). Loaded with each
+    /// <see cref="TeamRepos"/> from teams.branch_name and kept up to date by a rename and a delete.</summary>
+    private static readonly ConcurrentDictionary<string, string> KeptBranchParts = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The team <paramref name="team"/>'s branches keep <paramref name="part"/> (a rename); null forgets it (a delete,
+    /// or a name whose own part is that).
+    /// </summary>
+    public static void KeepBranchPart(string team, string? part)
+    {
+        if (part is null || string.Equals(part, SlugOf(team), StringComparison.Ordinal)) KeptBranchParts.TryRemove(team.Trim(), out _);
+        else KeptBranchParts[team.Trim()] = part;
+    }
+
+    /// <summary>Reads every renamed team's kept branch part (teams.branch_name). Never throws.</summary>
+    public static void LoadBranchParts(string connectionString)
+    {
+        try
+        {
+            using var c = Storage.Db.Open(connectionString);
+            foreach (var (name, part) in c.Query("SELECT name, branch_name FROM teams WHERE branch_name IS NOT NULL;", r => (r.GetString(0), r.GetString(1))))
+                KeepBranchPart(name, part);
+        }
+        catch (SqliteException) { /* a database without the column: no team was renamed */ }
+    }
 
     /// <summary>The old-style member branch: members/&lt;name&gt;, without the team. Moved at the member's next start.</summary>
     public static string LegacyBranchFor(string memberName) => BranchPrefix + SlugOf(memberName);
@@ -130,7 +185,7 @@ public sealed partial class TeamRepos
     /// The team's delivery branch, team/&lt;team&gt;: the Manager's own branch, into which it
     /// merges accepted work. Landing it on the base branch is the person's.
     /// </summary>
-    public static string TeamBranchFor(string team) => TeamBranchPrefix + SlugOf(team);
+    public static string TeamBranchFor(string team) => TeamBranchPrefix + BranchPartOf(team);
 
     public const string TeamBranchPrefix = "team/";
 
@@ -257,8 +312,8 @@ public sealed partial class TeamRepos
     }
 
     /// <summary>Where a repository cloned from a URL for a team lives: outside the teams folder, so deleting the team
-    /// never takes work that was not pushed.</summary>
-    public string ClonePathFor(string team) => Path.Combine(AppDataRoot, "repos", Segment(team));
+    /// never takes work that was not pushed. Named by the team's stored folder name (<see cref="FolderOf"/>).</summary>
+    public string ClonePathFor(string team) => Path.Combine(AppDataRoot, "repos", Segment(FolderOf(team)));
 
     /// <summary>
     /// Clones a repository from a URL (https or ssh) for a new team, with the person's own git and sign-in (no prompt:

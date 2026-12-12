@@ -948,7 +948,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         foreach (var d in RunningIn(who.MemberId))
             if (DeliverableOpen(d)) return new OpenWork(d, OpenCardIn(who, d));
         using var c = _asks.Open();
-        using var cmd = c.Command("SELECT id, deliverable FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE " +
+        using var cmd = c.Command("SELECT id, deliverable FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE " +
                                   "AND lane <> 'done' AND deliverable IS NOT NULL ORDER BY updated_at DESC, id DESC;", ("$t", who.Team), ("$m", who.Name));
         using var r = cmd.ExecuteReader();
         var open = new List<(long Card, long Deliverable)>();
@@ -957,7 +957,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     }
 
     private long? OpenCardIn(Who who, long deliverable) =>
-        _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d AND lane <> 'done' " +
+        _asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE AND deliverable = $d AND lane <> 'done' " +
                      "ORDER BY id DESC LIMIT 1;", ("$t", who.Team), ("$m", who.Name), ("$d", deliverable)) as long?;
 
     private List<long> RunningIn(long memberId)
@@ -981,10 +981,10 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     private long? BlockedCardOf(Who who, IReadOnlyList<long> deliverables)
     {
         foreach (var d in deliverables)
-            if (_asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d ORDER BY id DESC LIMIT 1;",
+            if (_asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE AND deliverable = $d ORDER BY id DESC LIMIT 1;",
                     ("$t", who.Team), ("$m", who.Name), ("$d", d)) is long card)
                 return card;
-        return _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE ORDER BY updated_at DESC, id DESC LIMIT 1;",
+        return _asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE ORDER BY updated_at DESC, id DESC LIMIT 1;",
             ("$t", who.Team), ("$m", who.Name)) as long?;
     }
 

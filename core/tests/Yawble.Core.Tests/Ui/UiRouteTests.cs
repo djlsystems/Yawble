@@ -148,6 +148,7 @@ public class UiRouteTests
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change
+        teams.rename: change
         teams.repos: read
         teams.reset: change
         teams.resume: change

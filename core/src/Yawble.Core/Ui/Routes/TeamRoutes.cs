@@ -34,6 +34,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(p.Long("teamId"), p.OptStr("key"), ct)));
         routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
         routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
+        // Settings > Team > Rename: {teamId, name} -> {teamId, name, key, folder} (audited, a full viewer's). The key, the
+        // folder and the branches stay; refused while anything of the team runs (busy), or when another team has the name.
+        routes.Change("teams.rename", async (p, ct) => await RenameAsync(p.Long("teamId"), p.OptStr("name"), ct));
         // Settings > Teams: the default agents for new teams, the member-name list and its country.
         routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
@@ -91,6 +94,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["keyConfirmed"] = k.KeyConfirmed,
         ["aliases"] = new JsonArray(k.Aliases.Select(a => (JsonNode?)a).ToArray()),
     };
+
+    /// <summary>teams.rename: the team renamed, as {teamId, name, key, folder}.</summary>
+    private async Task<JsonObject> RenameAsync(long teamId, string? name, CancellationToken ct)
+    {
+        var row = await bus.RenameTeamAsync(teamId, name, ct);
+        var key = await bus.TeamKeysAsync(ct);
+        return new JsonObject
+        {
+            ["teamId"] = row.Id,
+            ["name"] = row.Name,
+            ["key"] = key.FirstOrDefault(k => k.TeamId == row.Id)?.Key,
+            ["folder"] = await bus.TeamFolderAsync(row.Id, ct),
+        };
+    }
 
     /// <summary>{teams: [team key]} (teams.keys, teams.keyNotice).</summary>
     private static JsonObject KeysJson(IReadOnlyList<TeamKeyRow> rows) => new() { ["teams"] = new JsonArray(rows.Select(r => (JsonNode?)KeyJson(r)).ToArray()) };
