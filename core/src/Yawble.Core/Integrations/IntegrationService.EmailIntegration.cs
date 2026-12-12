@@ -277,13 +277,17 @@ public sealed partial class IntegrationService
             using (var find = c.CreateCommand())
             {
                 find.Transaction = tx;
-                find.CommandText = """
+                // the member's row by the team's id and the member's name: a row written before the team was renamed still
+                // says the old "Team/Name", and is still this member's row of this hour
+                find.CommandText = $"""
                     SELECT id, args, duration_ms FROM integration_calls
-                    WHERE integration = $i AND member = $m AND via = $via AND exit_code = 0 AND at >= $hour AND json_extract(args, '$[0]') = $list
+                    WHERE integration = $i AND {Storage.TeamLink.Is("team_id", "$team")} AND substr(member, instr(member, '/') + 1) = $name
+                      AND via = $via AND exit_code = 0 AND at >= $hour AND json_extract(args, '$[0]') = $list
                     ORDER BY id DESC LIMIT 1;
                     """;
                 find.Parameters.AddWithValue("$i", integration);
-                find.Parameters.AddWithValue("$m", member);
+                find.Parameters.AddWithValue("$team", team);
+                find.Parameters.AddWithValue("$name", member[(member.IndexOf('/', StringComparison.Ordinal) + 1)..]);
                 find.Parameters.AddWithValue("$via", ScriptVia);
                 find.Parameters.AddWithValue("$hour", hourStart);
                 find.Parameters.AddWithValue("$list", MailOperations.List);

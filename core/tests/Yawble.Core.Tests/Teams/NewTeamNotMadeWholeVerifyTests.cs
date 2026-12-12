@@ -196,6 +196,9 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
         Assert.Equal(0, Count("SELECT COUNT(*) FROM team_extra_repos;"));
         Assert.False(Directory.Exists(_repos.TeamRoot(name)), "the team's folder is left");
         Assert.False(Directory.Exists(_repos.ClonePathFor(name)), "a clone of the main repository is left");
+        // A clone goes by the team's folder (its key), not its name: nothing at all is left where clones go.
+        var clones = Path.Combine(_db.Dir, "repos");
+        Assert.True(!Directory.Exists(clones) || !Directory.EnumerateFileSystemEntries(clones).Any(), "a clone is left in " + clones);
     }
 
     private static void AssertEmptyNoGit(string folder)
@@ -315,8 +318,9 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
     {
         var mainUrl = Origin("svc");
         var extraUrl = Origin("lib");
-        // Where teams.create clones the extra: its name is the address's last part (persons-origin), not "lib".
-        var extraClone = _repos.ExtraClonePathFor("payments", NewTeamRepos.NameOf(new NewTeamRepo(extraUrl, null)));
+        // Where teams.create clones the extra: under the team's folder (named after its key, PAY, not its name), and its
+        // name is the address's last part (persons-origin), not "lib".
+        var extraClone = _repos.ExtraClonePathForFolder("PAY", NewTeamRepos.NameOf(new NewTeamRepo(extraUrl, null)));
         Sql(FailAt(step));
 
         var e = await Assert.ThrowsAnyAsync<Exception>(() => TeamsCreateAsync("payments", Urls(mainUrl, extraUrl)));
@@ -330,7 +334,9 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
         Heal();
         await TeamsCreateAsync("payments", Urls(mainUrl, extraUrl));
         Assert.NotNull(await TeamIdAsync("payments"));
+        Assert.Equal(_repos.ClonePathForFolder("PAY"), _repos.ClonePathFor("payments"));
         Assert.True(File.Exists(Path.Combine(_repos.ClonePathFor("payments"), "README.md")));
+        Assert.Equal(extraClone, _repos.ExtraClonePathFor("payments", NewTeamRepos.NameOf(new NewTeamRepo(extraUrl, null))));
         Assert.True(File.Exists(Path.Combine(extraClone, "README.md")));
     }
 

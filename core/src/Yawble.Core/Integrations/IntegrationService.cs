@@ -1019,9 +1019,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private void InsertCall(string integration, string? team, string? member, long? deliverable, IReadOnlyList<string> args, string decision, string? rule,
         CliOutput? output, Provenance.Actor? who, SqliteConnection? within, SqliteTransaction? tx, string? commit = null) =>
         Exec(within, tx,
-            """
-            INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name, commit_sha)
-            VALUES ($at, $i, $team, $m, $w, $a, $d, $r, $x, $ms, $b, $via, $u, $commit);
+            $"""
+            INSERT INTO integration_calls (at, integration, team, team_id, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name, commit_sha)
+            VALUES ($at, $i, $team, {TeamLink.IdOf("$team")}, $m, $w, $a, $d, $r, $x, $ms, $b, $via, $u, $commit);
             """,
             ("$commit", commit),
             // every call's arguments keep their names and only the values that are not message content (CallArgsRedaction)
@@ -1033,7 +1033,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private JsonNode Calls(int limit)
     {
         using var c = Open();
-        using var cmd = c.Command("SELECT at, integration, team, member, args, decision, rule, exit_code, duration_ms, commit_sha FROM integration_calls ORDER BY id DESC LIMIT $n;",
+        using var cmd = c.Command($"SELECT at, integration, {TeamLink.NameOf("team_id", "team")}, member, args, decision, rule, exit_code, duration_ms, commit_sha FROM integration_calls ORDER BY id DESC LIMIT $n;",
             ("$n", Math.Clamp(limit, 1, 500)));
         using var r = cmd.ExecuteReader();
         var list = new JsonArray();

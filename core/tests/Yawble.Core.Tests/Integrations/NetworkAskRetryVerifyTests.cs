@@ -254,7 +254,7 @@ public sealed class NetworkAskRetryVerifyTests : IDisposable
         store.AddRetry(card, 90, "t");
         store.AddRetry(card, 90, "t2"); // once per (card, deliverable)
         Assert.Equal(1, Count("SELECT COUNT(*) FROM board_card_retries"));
-        store.DeleteTeam("Alpha");
+        store.DeleteTeam(_alpha);
         Assert.Equal(0, Count("SELECT COUNT(*) FROM board_card_retries"));
     }
 

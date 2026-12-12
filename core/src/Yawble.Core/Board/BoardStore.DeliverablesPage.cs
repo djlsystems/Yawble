@@ -56,7 +56,7 @@ public sealed partial class BoardStore
     {
         var map = new Dictionary<long, ItemRow>();
         if (deliverables.Count == 0) return map;
-        var columns = string.Join(", ", ItemColumns.Split(", ").Select(c => "i." + c));
+        var columns = ItemColumnsOf("i.");
         foreach (var (w, item) in Query(
                      $"SELECT d.deliverable, {columns} FROM backlog_dispatches d JOIN backlog_items i ON i.id = d.item_id WHERE d.deliverable IN (SELECT value FROM json_each($ids)) ORDER BY d.id;",
                      r => (r.GetInt64(0), ReadItemAt(r, 1)), ("$ids", Ids(deliverables))))

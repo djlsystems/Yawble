@@ -9,12 +9,13 @@ import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import HireListEditor from './HireListEditor.vue';
 import RolesSection from './RolesSection.vue';
+import TeamKeysSection from './TeamKeysSection.vue';
 import InfoTip from './InfoTip.vue';
 import { teamsTips } from '../settingsTips';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
 
-// Settings > Teams: the agents a new team starts with (the Manager, and member rows that start in the New Team
+// Settings > Teams: each team's key (TeamKeysSection, saved row by row), the agents a new team starts with (the Manager, and member rows that start in the New Team
 // dialog's list or are offered there), and the list of first names new members are named from. One Save for the tab.
 // Generate fills the names box with names for a country; nothing is kept until Save. The default hire list (who the
 // Manager of a new team may hire) is kept by that Save too; the Roles below it save each change at once.
@@ -137,6 +138,7 @@ async function generate() {
   <section class="teams-settings" data-test="settings-teams">
     <p v-if="loadError" class="error" data-test="team-defaults-error">{{ loadError }}</p>
     <LoadingNote v-if="!loaded && !loadError" text="Loading settings…" />
+    <TeamKeysSection :api="api" />
     <template v-if="loaded">
       <h3>Default agents <InfoTip :text="teamsTips.defaultAgents" label="Default agents" test="tip-teams-default-agents" /></h3>
       <p class="muted small">What the New Team dialog starts with. Rows ticked "On new teams" start in its member list; the others are

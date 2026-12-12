@@ -76,7 +76,7 @@ public sealed class DeliverableHeadsTests
     [Fact]
     public void AfterAppends_TheRowsSayWhatTheMessagesSay()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha", "Beta_1");
         var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 18, 9, 0, 0, TimeSpan.Zero));
         using var store = new BusStore(db.ConnectionString, clock);
 
@@ -92,7 +92,7 @@ public sealed class DeliverableHeadsTests
     [Fact]
     public void Ended_IsAnEndWithNoInstructionAfterIt()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha", "Beta_1");
         var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 18, 9, 0, 0, TimeSpan.Zero));
         using var store = new BusStore(db.ConnectionString, clock);
 
@@ -120,7 +120,7 @@ public sealed class DeliverableHeadsTests
     [InlineData("Gamma")]
     public void ATeamsDeliverables_AreTheOnesItsMessagesTouch_NewestActivityFirst(string team)
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha", "Beta_1");
         var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 18, 9, 0, 0, TimeSpan.Zero));
         using var store = new BusStore(db.ConnectionString, clock);
         Seed(store, clock);
@@ -136,7 +136,7 @@ public sealed class DeliverableHeadsTests
     [Fact]
     public void EveryHead_CarriesItsRootItsFirstMemberAndItsEnd()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("Alpha", "Beta_1");
         var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 18, 9, 0, 0, TimeSpan.Zero));
         using var store = new BusStore(db.ConnectionString, clock);
         var (a, b, c) = Seed(store, clock);
@@ -187,6 +187,7 @@ public sealed class DeliverableHeadsTests
                     Exec($"INSERT INTO schema_migrations (name, applied_at) VALUES ('{name}', 'then');");
                 }
                 Exec("""
+                    INSERT INTO teams (name, created_at) VALUES ('Alpha', 'then'), ('Beta', 'then');
                     INSERT INTO messages (seq, type, payload, source, correlation_id, causation_seq, depth, occurred_at) VALUES
                         (1, 'agent.instruction.Alpha/Manager', '{}', 'user', 1, NULL, 0, '2026-11-01T09:00:00.0000000+00:00'),
                         (2, 'agent.instruction.Alpha/Dev', '{}', 'Alpha/Manager', 1, 1, 1, '2026-11-01T09:05:00.0000000+00:00'),

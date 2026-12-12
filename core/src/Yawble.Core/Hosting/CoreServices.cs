@@ -356,7 +356,7 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver);
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver) { FolderOf = Bus.Repos is { } layoutRepos ? layoutRepos.FolderOf : null };
         // The app-private host Grok home and its keeper: the launcher's own when it is on, so there is one keeper per Grok
         // home. The host panes and the keeper run the person's own CLI by the absolute path detection found, never through PATH.
         _grokHome = Launch.GrokHome ?? Yawble.Core.Credentials.GrokHome.InDataDir(Layouts.AppDataRoot).EnsureCreated();
@@ -755,7 +755,9 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
                 new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
                 seen: Launch.ModelsSeen),
-            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
+            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
+            // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
+            cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.

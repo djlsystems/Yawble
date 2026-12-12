@@ -506,6 +506,47 @@ for (const size of PHONES) {
       expect(errors).toEqual([]);
     });
 
+    // The chip is fixed at the top right, above everything; the drawer opens from the left over that corner. While the
+    // drawer is open the chip must not lie over it (hidden, or clear of its box); once it closes the chip is back.
+    test('Visitor (read-only): the chip is off the open drawer and back when it closes', async ({ browser }) => {
+      const { page, errors } = await open(browser, size, { access: 'read', asks: false });
+      const chip = page.locator('[data-test=remote-access-chip]');
+      await expect(chip).toBeVisible();
+      const before = (await chip.boundingBox())!;
+      await drawer(page);
+      await settled(page);
+      const m = await page.evaluate(() => {
+        const rect = (b: DOMRect) => ({ l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) });
+        const el = document.querySelector<HTMLElement>('[data-test=remote-access-chip]');
+        const c = el?.getBoundingClientRect();
+        const shown = !!el && !!c && c.width > 0 && c.height > 0 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+        const side = document.querySelector('[data-test=sidebar]')!.getBoundingClientRect();
+        const ow = shown ? Math.max(0, Math.min(side.right, c!.right) - Math.max(side.left, c!.left)) : 0;
+        const oh = shown ? Math.max(0, Math.min(side.bottom, c!.bottom) - Math.max(side.top, c!.top)) : 0;
+        // The chip has pointer-events: none (elementFromPoint looks through it), so drawer items under it are found by box.
+        const corner = shown ? [...document.querySelectorAll<HTMLElement>('[data-test=sidebar] button, [data-test=sidebar] a')].filter((e) => {
+          const b = e.getBoundingClientRect();
+          return b.width > 0 && !(b.right <= c!.left || c!.right <= b.left || b.bottom <= c!.top || c!.bottom <= b.top);
+        }).map((e) => e.getAttribute('data-test') ?? e.textContent?.trim()) : [];
+        return { shown, chip: c ? rect(c) : null, side: rect(side), overlap: Math.round(ow * oh), corner };
+      });
+      results.push({ screen: 'visitor-drawer-chip', size: tag(size), audit: m as unknown as Audit });
+      await page.screenshot({ path: path.resolve(__dirname, '..', '..', 'test-results', `visitor-drawer-chip-${tag(size)}.png`) });
+      expect.soft(m.overlap, `drawer open @${tag(size)}: the chip (${JSON.stringify(m.chip)}, shown ${m.shown}) does not lie over the drawer ${JSON.stringify(m.side)}`).toBe(0);
+      expect.soft(m.corner, `drawer open @${tag(size)}: no drawer item under the chip`).toEqual([]);
+      // Close by the scrim right of the drawer (below the top bar's strip): the chip is back at its place.
+      await page.locator('[data-test=drawer-scrim]').click({ position: { x: Math.round((m.side.r + size.w) / 2), y: Math.round(size.h / 2) } });
+      await expect(page.locator('[data-test=sidebar]')).toHaveAttribute('data-drawer', 'closed');
+      await expect(chip).toBeVisible();
+      const after = (await chip.boundingBox())!;
+      expect.soft([Math.round(after.x), Math.round(after.y), Math.round(after.width), Math.round(after.height)], `drawer closed @${tag(size)}: the chip back at its place`)
+        .toEqual([Math.round(before.x), Math.round(before.y), Math.round(before.width), Math.round(before.height)]);
+      // The top bar keeps its strip for the chip.
+      const padT = await page.locator('.app.phone > .main > header.bar').evaluate((e) => parseFloat(getComputedStyle(e).paddingTop));
+      expect.soft(padT, "the shell's top bar keeps its strip above the buttons for the chip").toBeGreaterThanOrEqual(32);
+      expect(errors).toEqual([]);
+    });
+
     // Every phone sheet a Visitor can open keeps Close and its title clear of the chip; with full access the sheet
     // header has 6 px right padding and Close at the right edge.
     test('every sheet - Close and title clear of the Visitor chip; with full access Close is at the right edge', async ({ browser }) => {

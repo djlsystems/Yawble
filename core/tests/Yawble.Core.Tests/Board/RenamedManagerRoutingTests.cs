@@ -43,7 +43,7 @@ public class RenamedManagerRoutingTests
     /// <summary>A board whose team "payments" has Boss as its Manager, as BoardService builds the lookup from the members.</summary>
     private static (TempDb Db, BoardStore Store, BoardProjector P) Board()
     {
-        var db = new TempDb();
+        var db = new TempDb().WithTeams(Team, "search");
         var store = new BoardStore(db.ConnectionString);
         var managers = BoardService.ManagersByTeam([Row(1, Team, "Boss", "manager"), Row(2, Team, "DeveloperPriya", "member"), Row(3, Team, "Manager", "member")]);
         return (db, store, new BoardProjector(store) { ManagerOf = t => managers.TryGetValue(t, out var n) ? n : null });

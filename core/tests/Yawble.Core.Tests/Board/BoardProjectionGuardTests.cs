@@ -90,7 +90,7 @@ public class BoardProjectionGuardTests
     [Fact]
     public void AUnitThatThrows_IsUndoneAlone_AndTheBatchGoesOn()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments");
         var store = new BoardStore(db.ConnectionString);
 
         store.InBatch(() =>

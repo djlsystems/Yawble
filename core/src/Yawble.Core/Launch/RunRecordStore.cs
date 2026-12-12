@@ -48,7 +48,7 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
     /// <summary>The newest records first, optionally one member's.</summary>
     /// <param name="excludeTeam">A team whose runs are left out (before the limit is applied).</param>
     public IReadOnlyList<Record> Recent(string? team, string? member, int limit, string? excludeTeam = null) =>
-        Query(team is null ? "" : member is null ? "WHERE team = $t COLLATE NOCASE" : "WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE",
+        Query(team is null ? "" : member is null ? $"WHERE {TeamLink.Is("team_id", "$t")}" : $"WHERE {TeamLink.Is("team_id", "$t")} AND member = $m COLLATE NOCASE",
             [.. (team is null ? [] : new[] { ("$t", (object)team) }), .. (member is null ? [] : new[] { ("$m", (object)member) })])
             .Where(r => excludeTeam is null || !string.Equals(r.Team, excludeTeam, StringComparison.OrdinalIgnoreCase))
             .TakeLast(Math.Clamp(limit, 1, 500)).Reverse().ToList();
@@ -60,9 +60,9 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
     public void Started(string runKey, long? busRunId, string team, string member, string cli, string kind, string backend)
     {
         var actor = busRunId is null ? Provenance.Actor.Current ?? new Provenance.Actor(Provenance.Actor.Host, null) : null;
-        Exec("""
-            INSERT INTO run_records (run_key, bus_run_id, team, member, cli, kind, backend, started_at, via, user_name)
-            VALUES ($k, $b, $t, $m, $c, $kind, $be, $s, $via, $user);
+        Exec($"""
+            INSERT INTO run_records (run_key, bus_run_id, team, team_id, member, cli, kind, backend, started_at, via, user_name)
+            VALUES ($k, $b, $t, {TeamLink.IdOf("$t")}, $m, $c, $kind, $be, $s, $via, $user);
             """,
             ("$k", runKey), ("$b", (object?)busRunId ?? DBNull.Value), ("$t", team), ("$m", member), ("$c", cli),
             ("$kind", kind), ("$be", backend), ("$s", Now()), ("$via", (object?)actor?.Via ?? DBNull.Value), ("$user", (object?)actor?.User ?? DBNull.Value));
@@ -98,7 +98,7 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
     {
         using var c = Open();
         using var cmd = c.Command($"""
-            SELECT run_key, bus_run_id, team, member, cli, kind, backend, sandbox_pid, end_class, exit_code, sandbox_timed_out,
+            SELECT run_key, bus_run_id, {TeamLink.NameOf("team_id", "team")}, member, cli, kind, backend, sandbox_pid, end_class, exit_code, sandbox_timed_out,
                    kill_latency_ms, tree_survived, duration_ms, reason, guardrails, started_at, ended_at,
                    agent, model, model_source, cli_version, argv, base_commit
             FROM run_records {where} ORDER BY id;

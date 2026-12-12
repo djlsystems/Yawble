@@ -3,9 +3,10 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LinkDevicesSection from '../../src/renderer/src/components/LinkDevicesSection.vue';
 import DeviceApprovalDialog from '../../src/renderer/src/components/DeviceApprovalDialog.vue';
-import { laterKids, reviewKid } from '../../src/renderer/src/linkDevices';
+import { allowKid, devicesOf, laterKids, reviewKid } from '../../src/renderer/src/linkDevices';
+import { when } from '../../src/renderer/src/api';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
-import type { LinkDevices, LinkPendingDevice } from '../../src/shared/methods';
+import type { LinkDeniedDevice, LinkDevices, LinkPendingDevice } from '../../src/shared/methods';
 
 // Signed Cloud Link calls in the window (card 1063): the signing mode, the enrolled devices per person (Settings ›
 // Cloud Link) and the approval dialog a browser's request opens. The fake core answers like core Link/DeviceKeys.cs:
@@ -32,6 +33,14 @@ function start(): LinkDevices {
     ],
     pending: [],
     yuriRequests: [],
+    denied: [],
+  };
+}
+
+function deniedOf(kid: string, over: Partial<LinkDeniedDevice> = {}): LinkDeniedDevice {
+  return {
+    kid, fingerprint: 'F1F2-F3F4-F5F6-F7F8', name: 'Old Laptop', user: 'ana@example.com', cloudAccess: 'full',
+    deniedAt: '2026-12-02T11:58:00Z', retryAt: '2026-12-02T12:08:00Z', ...over,
   };
 }
 
@@ -43,9 +52,12 @@ function fake(initial: LinkDevices = start()) {
   const listeners = new Set<(e: CoreEvent) => void>();
   /** The next call's refusal, when set. */
   let refuse: Error | null = null;
+  /** When set, the next call waits for this gate before it answers (or is refused through it). */
+  let gate: Promise<void> | null = null;
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
+      if (gate) { const g = gate; gate = null; await g; }
       if (refuse) { const e = refuse; refuse = null; throw e; }
       switch (method) {
         case 'link.devices': break;
@@ -53,6 +65,16 @@ function fake(initial: LinkDevices = start()) {
         case 'link.setDeviceAccess': state = { ...state, people: state.people.map((p) => (p.user === params.user ? { ...p, access: params.access } : p)) }; break;
         case 'link.removeDevice': state = { ...state, people: state.people.map((p) => ({ ...p, devices: p.devices.filter((d) => d.kid !== params.kid) })) }; break;
         case 'link.approveDevice': case 'link.denyDevice': state = { ...state, pending: state.pending.filter((p) => p.kid !== params.kid) }; break;
+        case 'link.allowDeniedDevice': {
+          const d = state.denied.find((x) => x.kid === params.kid);
+          if (!d) throw coded('not_found', 'no such denied request');
+          state = {
+            ...state,
+            denied: state.denied.filter((x) => x.kid !== params.kid),
+            people: [...state.people, { user: d.user, access: params.access, devices: [{ kid: d.kid, fingerprint: d.fingerprint, name: d.name, enrolledAt: new Date().toISOString(), lastUsedAt: null }] }],
+          };
+          break;
+        }
         default: throw new Error(`unexpected ${method}`);
       }
       return structuredClone(state) as any;
@@ -63,10 +85,15 @@ function fake(initial: LinkDevices = start()) {
     state = { ...state, ...next };
     for (const l of listeners) l({ event: 'link.devicesChanged', data: structuredClone(state) });
   };
-  return { api, calls, push, refuseNext: (e: Error) => { refuse = e; } };
+  const holdNext = () => {
+    let open!: () => void;
+    gate = new Promise<void>((r) => { open = r; });
+    return open;
+  };
+  return { api, calls, push, holdNext, refuseNext: (e: Error) => { refuse = e; } };
 }
 
-beforeEach(() => { laterKids.value = new Set(); reviewKid.value = null; document.body.innerHTML = ''; });
+beforeEach(() => { laterKids.value = new Set(); reviewKid.value = null; allowKid.value = null; document.body.innerHTML = ''; });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Settings › Cloud Link: the signing mode', () => {
@@ -134,7 +161,7 @@ describe('Settings › Cloud Link: the enrolled devices', () => {
   });
 
   it('says when nobody is enrolled', async () => {
-    const f = fake({ signing: 'warn', people: [], pending: [], yuriRequests: [] });
+    const f = fake({ signing: 'warn', people: [], pending: [], yuriRequests: [], denied: [] });
     const w = mount(LinkDevicesSection, { props: { api: f.api } });
     await flushPromises();
     expect(w.get('[data-test=link-devices-none]').text()).toBe('No browser is enrolled on this computer yet.');
@@ -305,5 +332,161 @@ describe('the approval dialog', () => {
     f.push({ pending: [pendingOf(KID_P), pendingOf(KID_Q, { name: 'New one' })] });
     await flushPromises();
     expect(w.get('[data-test=device-approval]').attributes('data-kid')).toBe(KID_Q);
+  });
+});
+
+describe('Settings › Cloud Link: Denied recently', () => {
+  const NOW = new Date('2026-12-02T12:00:00Z');
+  const clock = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); vi.setSystemTime(NOW); };
+
+  it('an older core without denied reads as [] and shows no list', async () => {
+    expect(devicesOf({ signing: 'warn', people: [], pending: [], yuriRequests: [] }).denied).toEqual([]);
+    const f = fake();
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=link-denied]').exists()).toBe(false);
+  });
+
+  it('lists each entry: the person as the site names them, the device, its fingerprint and when it was denied', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P), deniedOf(KID_Q, { user: 'bo@example.com', name: 'Tablet', fingerprint: '0000-1111-2222-3333' })] });
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-denied]').text()).toContain('Denied recently');
+    const rows = w.findAll('[data-test=link-denied-row]');
+    expect(rows.map((r) => r.attributes('data-kid'))).toEqual([KID_P, KID_Q]);
+    expect(rows[0].get('[data-test=link-denied-user]').text()).toBe('ana@example.com');
+    expect(rows[0].get('[data-test=link-denied-name]').text()).toBe('Old Laptop');
+    expect(rows[0].get('[data-test=link-denied-fingerprint]').text()).toBe('F1F2-F3F4-F5F6-F7F8');
+    expect(rows[0].get('[data-test=link-denied-at]').text()).toBe(`denied ${when('2026-12-02T11:58:00Z')}`);
+    expect(rows[1].get('[data-test=link-denied-user]').text()).toBe('bo@example.com');
+    expect(rows[0].get('[data-test=link-denied-allow]').text()).toBe('Allow it after all');
+    // A row whose retryAt has passed already is not listed.
+    f.push({ denied: [deniedOf(KID_P, { retryAt: '2026-12-02T11:59:00Z' })] });
+    await flushPromises();
+    expect(w.find('[data-test=link-denied]').exists()).toBe(false);
+  });
+
+  it('a row leaves the list at its retryAt by the view\'s clock, with no push and no call', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P, { retryAt: '2026-12-02T12:03:00Z' }), deniedOf(KID_Q, { retryAt: '2026-12-02T12:08:00Z' })] });
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.findAll('[data-test=link-denied-row]')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(3 * 60_000 - 1000);
+    expect(w.findAll('[data-test=link-denied-row]')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(w.findAll('[data-test=link-denied-row]').map((r) => r.attributes('data-kid'))).toEqual([KID_Q]);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(w.find('[data-test=link-denied]').exists()).toBe(false);
+    expect(f.calls.map((c) => c.method)).toEqual(['link.devices']);
+  });
+
+  it('Allow it after all opens the approval dialog for it; Approve sends link.allowDeniedDevice with the access chosen', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P)] });
+    const s = mount(LinkDevicesSection, { props: { api: f.api } });
+    const d = mount(DeviceApprovalDialog, { props: { api: f.api } });
+    await flushPromises();
+    // A denied entry never opens the dialog by itself.
+    expect(d.find('[data-test=device-approval]').exists()).toBe(false);
+    await s.get('[data-test=link-denied-allow]').trigger('click');
+    const dlg = d.get('[data-test=device-approval]');
+    expect(dlg.attributes('data-mode')).toBe('denied');
+    expect(dlg.attributes('data-kid')).toBe(KID_P);
+    expect(d.get('[data-test=device-approval-fingerprint]').text()).toBe('F1F2-F3F4-F5F6-F7F8');
+    expect(d.get('[data-test=device-approval-name]').text()).toBe('Old Laptop');
+    expect(d.get('[data-test=device-approval-user]').text()).toContain('ana@example.com');
+    expect(d.get('[data-test=device-approval-denied-at]').text()).toBe(when('2026-12-02T11:58:00Z'));
+    expect(d.find('[data-test=device-approval-deny]').exists()).toBe(false);
+    expect(d.find('[data-test=device-approval-later]').exists()).toBe(false);
+    const sel = d.get('[data-test=device-approval-access]');
+    expect((sel.element as HTMLSelectElement).value).toBe('full');
+    expect(sel.findAll('option').map((o) => o.attributes('value'))).toEqual(['full', 'read']);
+    await sel.setValue('read');
+    await d.get('[data-test=device-approval-approve]').trigger('click');
+    await flushPromises();
+    expect(f.calls.at(-1)).toEqual({ method: 'link.allowDeniedDevice', params: { kid: KID_P, access: 'read' } });
+    expect(d.find('[data-test=device-approval]').exists()).toBe(false);
+    expect(allowKid.value).toBeNull();
+  });
+
+  it('never offers more than cloudAccess: read only, and read is sent', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P, { cloudAccess: 'read' })] });
+    const s = mount(LinkDevicesSection, { props: { api: f.api } });
+    const d = mount(DeviceApprovalDialog, { props: { api: f.api } });
+    await flushPromises();
+    await s.get('[data-test=link-denied-allow]').trigger('click');
+    const sel = d.get('[data-test=device-approval-access]');
+    expect(sel.findAll('option').map((o) => o.attributes('value'))).toEqual(['read']);
+    expect(d.find('[data-test=device-approval-read-only]').exists()).toBe(true);
+    await d.get('[data-test=device-approval-approve]').trigger('click');
+    await flushPromises();
+    expect(f.calls.at(-1)).toEqual({ method: 'link.allowDeniedDevice', params: { kid: KID_P, access: 'read' } });
+  });
+
+  it('is shown before a request that waits, and after Cancel the request that waits is shown', async () => {
+    clock();
+    const f = fake({ ...start(), pending: [pendingOf(KID_Q)], denied: [deniedOf(KID_P)] });
+    const s = mount(LinkDevicesSection, { props: { api: f.api } });
+    const d = mount(DeviceApprovalDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(d.get('[data-test=device-approval]').attributes('data-kid')).toBe(KID_Q);
+    await s.get('[data-test=link-denied-allow]').trigger('click');
+    expect(d.get('[data-test=device-approval]').attributes('data-kid')).toBe(KID_P);
+    await d.get('[data-test=device-approval-cancel]').trigger('click');
+    expect(allowKid.value).toBeNull();
+    expect(d.get('[data-test=device-approval]').attributes('data-mode')).toBe('pending');
+    expect(d.get('[data-test=device-approval]').attributes('data-kid')).toBe(KID_Q);
+    expect(f.calls.map((c) => c.method)).toEqual(['link.devices', 'link.devices']);
+  });
+
+  it('while Approve runs, Escape, the close button and the backdrop do nothing; a refusal is shown in the dialog', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P)] });
+    const s = mount(LinkDevicesSection, { props: { api: f.api } });
+    const d = mount(DeviceApprovalDialog, { props: { api: f.api }, attachTo: document.body });
+    await flushPromises();
+    await s.get('[data-test=link-denied-allow]').trigger('click');
+    const open = f.holdNext();
+    f.refuseNext(coded('not_found', 'no such denied request'));
+    await d.get('[data-test=device-approval-approve]').trigger('click');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await d.get('[data-test=modal-close]').trigger('click');
+    await d.get('.backdrop').trigger('mousedown');
+    await flushPromises();
+    expect(d.find('[data-test=device-approval]').exists()).toBe(true);
+    expect(allowKid.value).toBe(KID_P);
+    expect((d.get('[data-test=device-approval-cancel]').element as HTMLButtonElement).disabled).toBe(true);
+    open();
+    await flushPromises();
+    expect(d.get('[data-test=device-approval-error]').text()).toBe('This denied request is no longer listed: its time to ask again has come, or it was allowed. no such denied request');
+    expect(d.find('[data-test=device-approval]').exists()).toBe(true);
+    // Once the call has answered, Escape closes it.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(d.find('[data-test=device-approval]').exists()).toBe(false);
+    d.unmount();
+  });
+
+  it('closes when the entry reaches its retryAt, and when a push drops it', async () => {
+    clock();
+    const f = fake({ ...start(), denied: [deniedOf(KID_P, { retryAt: '2026-12-02T12:02:00Z' }), deniedOf(KID_Q)] });
+    const s = mount(LinkDevicesSection, { props: { api: f.api } });
+    const d = mount(DeviceApprovalDialog, { props: { api: f.api } });
+    await flushPromises();
+    await s.find(`[data-kid="${KID_P}"] [data-test=link-denied-allow]`).trigger('click');
+    expect(d.find('[data-test=device-approval]').exists()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2 * 60_000 + 100);
+    expect(d.find('[data-test=device-approval]').exists()).toBe(false);
+    expect(allowKid.value).toBeNull();
+
+    await s.find(`[data-kid="${KID_Q}"] [data-test=link-denied-allow]`).trigger('click');
+    expect(d.get('[data-test=device-approval]').attributes('data-kid')).toBe(KID_Q);
+    f.push({ denied: [] });
+    await flushPromises();
+    expect(d.find('[data-test=device-approval]').exists()).toBe(false);
+    expect(allowKid.value).toBeNull();
   });
 });

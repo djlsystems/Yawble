@@ -104,7 +104,7 @@ public sealed class DeviceKeys
     private readonly Lock _lock = new();
     private Store _store = new();
     private readonly Dictionary<string, Pending> _pending = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string User, DateTimeOffset At)> _denied = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Denied> _denied = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, DateTimeOffset>> _nonces = new(StringComparer.Ordinal);
     private readonly Dictionary<(string User, string Method), (DateTimeOffset At, int Skipped)> _warned = new();
     private DateTimeOffset _usageSavedAt = DateTimeOffset.MinValue;
@@ -161,6 +161,15 @@ public sealed class DeviceKeys
     }
 
     private sealed record Pending(string Kid, string Name, string PublicKey, string User, string CloudAccess, DateTimeOffset RequestedAt);
+
+    /// <summary>A request the window denied, kept whole for <see cref="DeniedFor"/> so the window can still allow it.</summary>
+    private sealed record Denied(string Kid, string Name, string PublicKey, string User, string CloudAccess, DateTimeOffset DeniedAt)
+    {
+        public DateTimeOffset RetryAt => DeniedAt + DeniedFor;
+    }
+
+    /// <summary>The window allows a browser it denied less than 10 minutes ago: <c>link.allowDeniedDevice {kid, access}</c>.</summary>
+    public const string AllowDeniedMethod = "link.allowDeniedDevice";
 
     /// <summary>A file read back: an unknown mode is warn, an unknown access read, entries with no kid or key are dropped.</summary>
     private static Store Normalize(Store? s)
@@ -385,6 +394,7 @@ public sealed class DeviceKeys
         var kid = Hex(SHA256.HashData(der));
         var now = Clock.GetUtcNow();
         string state;
+        Denied? denial = null;
         lock (_lock)
         {
             Prune(now);
@@ -403,6 +413,7 @@ public sealed class DeviceKeys
             else if (_denied.TryGetValue(kid, out var denied) && denied.User == user)
             {
                 state = "denied";
+                denial = denied;
             }
             else
             {
@@ -413,24 +424,39 @@ public sealed class DeviceKeys
             }
         }
         if (state == "pending") Publish();
-        return new JsonObject { ["kid"] = kid, ["fingerprint"] = Fingerprint(kid), ["state"] = state };
+        return WithDenial(new JsonObject { ["kid"] = kid, ["fingerprint"] = Fingerprint(kid), ["state"] = state }, denial);
     }
 
-    /// <summary>device.status {kid}: pending | enrolled | denied | unknown, for the calling user's own keys only.</summary>
+    /// <summary>
+    /// device.status {kid}: pending | enrolled | denied | unknown, for the calling user's own keys only, and the computer's
+    /// signing mode (off | warn | required) on every answer.
+    /// </summary>
     public JsonObject Status(string user, JsonObject? parameters)
     {
         var kid = Text(parameters?["kid"]) ?? throw new RpcException("bad_params", "kid is required");
         var now = Clock.GetUtcNow();
         string state;
+        string signing;
+        Denied? denial = null;
         lock (_lock)
         {
             Prune(now);
+            signing = _store.Signing;
             if (_store.People.Any(p => p.User == user && p.Devices.Any(d => d.Kid == kid))) state = "enrolled";
             else if (_pending.TryGetValue(kid, out var w) && w.User == user) state = "pending";
-            else if (_denied.TryGetValue(kid, out var d) && d.User == user) state = "denied";
+            else if (_denied.TryGetValue(kid, out var d) && d.User == user) (state, denial) = ("denied", d);
             else state = "unknown";
         }
-        return new JsonObject { ["state"] = state };
+        return WithDenial(new JsonObject { ["state"] = state, ["signing"] = signing }, denial);
+    }
+
+    /// <summary>A denied answer says when it was denied and when the browser may ask again (UTC); other answers carry neither.</summary>
+    private static JsonObject WithDenial(JsonObject answer, Denied? denial)
+    {
+        if (denial is null) return answer;
+        answer["deniedAt"] = denial.DeniedAt.ToUniversalTime();
+        answer["retryAt"] = denial.RetryAt.ToUniversalTime();
+        return answer;
     }
 
     // ---------- Yuri calls from a browser not approved yet ----------
@@ -573,7 +599,7 @@ public sealed class DeviceKeys
     private void Prune(DateTimeOffset now)
     {
         foreach (var kid in _pending.Where(kv => now - kv.Value.RequestedAt > PendingFor).Select(kv => kv.Key).ToList()) _pending.Remove(kid);
-        foreach (var kid in _denied.Where(kv => now - kv.Value.At > DeniedFor).Select(kv => kv.Key).ToList()) _denied.Remove(kid);
+        foreach (var kid in _denied.Where(kv => now - kv.Value.DeniedAt > DeniedFor).Select(kv => kv.Key).ToList()) _denied.Remove(kid);
     }
 
     // ---------- the window ----------
@@ -603,6 +629,11 @@ public sealed class DeviceKeys
                     ["kid"] = w.Kid, ["fingerprint"] = Fingerprint(w.Kid), ["name"] = w.Name, ["user"] = w.User,
                     ["cloudAccess"] = w.CloudAccess, ["requestedAt"] = w.RequestedAt,
                 }).ToArray()),
+                ["denied"] = new JsonArray(_denied.Values.OrderBy(d => d.DeniedAt).Select(d => (JsonNode)new JsonObject
+                {
+                    ["kid"] = d.Kid, ["fingerprint"] = Fingerprint(d.Kid), ["name"] = d.Name, ["user"] = d.User,
+                    ["cloudAccess"] = d.CloudAccess, ["deniedAt"] = d.DeniedAt.ToUniversalTime(), ["retryAt"] = d.RetryAt.ToUniversalTime(),
+                }).ToArray()),
                 ["yuriRequests"] = new JsonArray(_yuri.Values.OrderBy(r => r.RequestedAt).Select(r => (JsonNode)new JsonObject
                 {
                     ["id"] = r.Id, ["user"] = r.User, ["method"] = r.Method, ["params"] = r.P, ["kid"] = r.Kid,
@@ -625,7 +656,8 @@ public sealed class DeviceKeys
             if (person is null) _store.People.Add(person = new Person { User = w.User });
             person.Access = access;
             person.Devices.Add(new Device { Kid = w.Kid, Name = w.Name, PublicKey = w.PublicKey, EnrolledAt = Clock.GetUtcNow() });
-            _denied.Remove(kid);
+            // Another person's denial of the same key stays listed: allowing it then is refused, as the key is taken.
+            if (_denied.TryGetValue(kid, out var denial) && denial.User == w.User) _denied.Remove(kid);
             Save();
         }
         return Publish();
@@ -640,8 +672,41 @@ public sealed class DeviceKeys
             var now = Clock.GetUtcNow();
             Prune(now);
             if (!_pending.Remove(kid, out var w)) throw new RpcException("not_found", "no device with that key waits for approval");
-            _denied[kid] = (w.User, now);
+            _denied[kid] = new Denied(w.Kid, w.Name, w.PublicKey, w.User, w.CloudAccess, now);
         }
+        return Publish();
+    }
+
+    /// <summary>
+    /// link.allowDeniedDevice {kid, access}: a browser denied less than <see cref="DeniedFor"/> ago is enrolled for its person
+    /// after all, as <see cref="Approve"/> enrols a pending one; the access never exceeds the cloud access its request came
+    /// with. Its device.status then reads enrolled. A kid not denied (or past its 10 minutes) is not_found; a key enrolled
+    /// meanwhile for someone else is refused and nothing changes.
+    /// </summary>
+    public JsonObject AllowDenied(JsonObject? parameters)
+    {
+        var kid = Kid(parameters);
+        var asked = AccessParam(parameters);
+        Denied d;
+        string access;
+        lock (_lock)
+        {
+            var now = Clock.GetUtcNow();
+            Prune(now);
+            if (!_denied.TryGetValue(kid, out d!)) throw new RpcException("not_found", "no device with that key was denied in the last 10 minutes");
+            var owner = _store.People.FirstOrDefault(p => p.Devices.Any(x => x.Kid == kid));
+            if (owner is not null && owner.User != d.User)
+                throw new RpcException("bad_params", "this device key is already enrolled for someone else on this computer");
+            access = Lower(asked, d.CloudAccess);
+            var person = owner ?? _store.People.FirstOrDefault(p => p.User == d.User);
+            if (person is null) _store.People.Add(person = new Person { User = d.User });
+            person.Access = access;
+            if (owner is null) person.Devices.Add(new Device { Kid = d.Kid, Name = d.Name, PublicKey = d.PublicKey, EnrolledAt = now });
+            _denied.Remove(kid);
+            if (_pending.TryGetValue(kid, out var w) && w.User == d.User) _pending.Remove(kid);
+            Save();
+        }
+        Audit?.Invoke(d.User, AllowDeniedMethod, $"allowed the denied browser {Fingerprint(kid)} with {access} access");
         return Publish();
     }
 
