@@ -114,6 +114,99 @@ describe('the Rename dialog', () => {
     expect(calls).toEqual([]);
   });
 
+  describe('while the rename runs, the dialog stays open', () => {
+    function pending() {
+      let reject!: (reason: Error) => void;
+      let resolve!: (value: unknown) => void;
+      const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+      return { answer: () => promise, reject, resolve };
+    }
+    async function start(answer: Answer) {
+      const o = open({ 'teams.rename': answer });
+      await flushPromises();
+      await o.w.get('[data-test=team-rename-name]').setValue('Payments');
+      await save(o.w).trigger('click');
+      await flushPromises();
+      return o;
+    }
+    const busyText = "'Web Platform' cannot be renamed while Developer is running. Wait for that to finish, or stop it, then try again. Nothing was changed.";
+    const tries: [string, (w: VueWrapper) => Promise<void>][] = [
+      ['Escape', async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }],
+      ['a backdrop click', async () => {
+        const backdrop = document.body.querySelector('.backdrop') as HTMLElement;
+        expect(backdrop).not.toBeNull();
+        backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      }],
+      ['the close button', async () => {
+        const x = document.body.querySelector('[data-test=modal-close]') as HTMLButtonElement;
+        expect(x).not.toBeNull();
+        x.click();
+      }],
+      ['Cancel', async (w) => {
+        const cancel = w.get('[data-test=team-rename-cancel]');
+        expect((cancel.element as HTMLButtonElement).disabled).toBe(true);
+        await cancel.trigger('click');
+        (cancel.element as HTMLButtonElement).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }],
+    ];
+
+    it.each(tries)('%s does not close it, and a busy refusal is then shown in it', async (_name, attempt) => {
+      const p = pending();
+      const { w } = await start(p.answer);
+      expect(save(w).attributes('aria-busy')).toBe('true');
+      await attempt(w);
+      await flushPromises();
+      expect(w.emitted('close')).toBeUndefined();
+      p.reject(new Error(`CoreRpcError[busy]: ${busyText}`));
+      await flushPromises();
+      expect(w.emitted('close')).toBeUndefined();
+      expect(w.emitted('renamed')).toBeUndefined();
+      expect(w.get('[data-test=team-rename-error]').text()).toBe(busyText);
+      expect(document.body.querySelector('[data-test=team-rename-error]')?.closest('[role=dialog]')).not.toBeNull();
+      // Once refused, Cancel works again.
+      expect((w.get('[data-test=team-rename-cancel]').element as HTMLButtonElement).disabled).toBe(false);
+      await w.get('[data-test=team-rename-cancel]').trigger('click');
+      expect(w.emitted('close')).toHaveLength(1);
+    });
+
+    it('Escape during the rename does not close it; when the rename succeeds it closes once', async () => {
+      const p = pending();
+      const { w } = await start(p.answer);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushPromises();
+      expect(w.emitted('close')).toBeUndefined();
+      p.resolve({ teamId: 4, name: 'Payments', key: 'WP', folder: 'Web Platform' });
+      await flushPromises();
+      expect(w.emitted('renamed')).toEqual([['Payments']]);
+      expect(w.emitted('close')).toHaveLength(1);
+    });
+
+    it('inside Settings > Team, Escape during the rename keeps the dialog, which then shows the refusal', async () => {
+      const p = pending();
+      const team = { id: 4, name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+      const f = fakeApi({
+        'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
+        'teams.rename': p.answer,
+      });
+      const w = mount(TeamManageDialog, { props: { team, api: f.api }, attachTo: document.body, global: { stubs: { IntegrationDialog: true } } });
+      wrappers.push(w);
+      await flushPromises();
+      await w.get('[data-test=team-rename-open]').trigger('click');
+      await flushPromises();
+      const dialog = w.getComponent(TeamRenameDialog);
+      await dialog.get('[data-test=team-rename-name]').setValue('Payments');
+      await dialog.get('[data-test=team-rename-save]').trigger('click');
+      await flushPromises();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushPromises();
+      p.reject(new Error(`CoreRpcError[busy]: ${busyText}`));
+      await flushPromises();
+      expect(w.findComponent(TeamRenameDialog).exists()).toBe(true);
+      expect(document.body.querySelector('[data-test=team-rename-error]')?.textContent).toBe(busyText);
+      expect(w.emitted('close')).toBeUndefined();
+    });
+  });
+
   it('a Visitor over the Cloud Link cannot rename', async () => {
     applyRemoteAccess('read');
     const { w, calls } = open({});

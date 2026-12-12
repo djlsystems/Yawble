@@ -23,6 +23,10 @@ onMounted(async () => { await nextTick(); input.value?.select(); });
 const changed = computed(() => draft.value.trim() !== props.team.name);
 function typed() { error.value = teamNameProblem(draft.value); }
 
+// While the rename runs the dialog stays open (Escape, the backdrop, ✕ and Cancel do nothing), so a refusal that comes
+// back later is still shown in it.
+function close() { if (!busy.value) emit('close'); }
+
 async function rename() {
   if (busy.value || readOnly.value) return;
   error.value = teamNameProblem(draft.value);
@@ -41,7 +45,7 @@ async function rename() {
 </script>
 
 <template>
-  <Modal :title="`Rename ${team.name}`" @close="emit('close')">
+  <Modal :title="`Rename ${team.name}`" @close="close">
     <div class="rename" data-test="team-rename">
       <label class="field">New name
         <input ref="input" v-model="draft" spellcheck="false" data-test="team-rename-name" :aria-invalid="error ? 'true' : 'false'"
@@ -51,7 +55,7 @@ async function rename() {
         branches stay as they are. A team cannot be renamed while one of its members or host tasks is running.</p>
       <div class="buttons">
         <span class="grow" />
-        <button data-test="team-rename-cancel" @click="emit('close')">Cancel</button>
+        <button data-test="team-rename-cancel" :disabled="busy" @click="close">Cancel</button>
         <button v-change class="primary" data-test="team-rename-save" :disabled="busy || !changed || !!teamNameProblem(draft)" :aria-busy="busy" @click="rename">
           <BusyLabel :busy="busy" text="Renaming…">Rename</BusyLabel></button>
       </div>
