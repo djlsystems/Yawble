@@ -32,16 +32,33 @@ public sealed class MemberLayouts(string dataDir, string installDir, string home
     public string AppDataRoot { get; } = Path.GetDirectoryName(Path.GetFullPath(dataDir).TrimEnd(Path.DirectorySeparatorChar))
         ?? Path.GetFullPath(dataDir);
 
-    public RunLayout For(MemberRow member, IEnumerable<MemberRow> everyone) =>
-        RunLayout.Standard(_os, home, AppDataRoot, installDir,
-            new PolicyMember(member.Team, member.Name), CliOf(member.Cli), PolicyCli(CliOf(member.Cli).Id()),
-            everyone.Select(m => new PolicyMember(m.Team, m.Name))) with { UserTempDir = _userTemp };
+    /// <summary>A team's folder name under teams/ by its name (TeamRepos.FolderOf); null: the team's name.</summary>
+    public Func<string, string>? FolderOf { get; init; }
+
+    public RunLayout For(MemberRow member, IEnumerable<MemberRow> everyone)
+    {
+        var folders = Folders(everyone.Append(member));
+        return RunLayout.Standard(_os, home, AppDataRoot, installDir,
+            Place(member.Team, member.Name, folders), CliOf(member.Cli), PolicyCli(CliOf(member.Cli).Id()),
+            everyone.Select(m => Place(m.Team, m.Name, folders))) with { UserTempDir = _userTemp };
+    }
 
     /// <summary>A representative member for saving the global policy (its dry run compiles this run).</summary>
-    public RunLayout Sample(IEnumerable<MemberRow> everyone) =>
-        RunLayout.Standard(_os, home, AppDataRoot, installDir,
+    public RunLayout Sample(IEnumerable<MemberRow> everyone)
+    {
+        var folders = Folders(everyone);
+        return RunLayout.Standard(_os, home, AppDataRoot, installDir,
             new PolicyMember("policy-sample", "member"), AgentCli.Claude, PolicyCli("claude"),
-            everyone.Select(m => new PolicyMember(m.Team, m.Name))) with { UserTempDir = _userTemp };
+            everyone.Select(m => Place(m.Team, m.Name, folders))) with { UserTempDir = _userTemp };
+    }
+
+    /// <summary>Each team's folder name, read once per team.</summary>
+    private Dictionary<string, string?> Folders(IEnumerable<MemberRow> members) =>
+        members.Select(m => m.Team).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(t => t, t => FolderOf?.Invoke(t), StringComparer.OrdinalIgnoreCase);
+
+    private static PolicyMember Place(string team, string name, Dictionary<string, string?> folders) =>
+        new(team, name) { Folder = folders.GetValueOrDefault(team) };
 
     /// <summary>The CLI behind a member's cli: a built-in's id or a custom agent's name (its base CLI).</summary>
     public AgentCli CliOf(string cli) => Agents.Profiles.AgentResolvers.Resolve(agents, cli).Cli;

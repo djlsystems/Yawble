@@ -22,7 +22,7 @@ function yuriOf(id: string, over: Partial<LinkYuriRequest> = {}): LinkYuriReques
 }
 
 function start(yuriRequests: LinkYuriRequest[] = []): LinkDevices {
-  return { signing: 'warn', people: [], pending: [], yuriRequests };
+  return { signing: 'warn', people: [], pending: [], yuriRequests, denied: [] };
 }
 
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });

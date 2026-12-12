@@ -2215,10 +2215,21 @@ export type TeamCreateParams = {
   repos?: TeamNewRepo[];
   repoUrl?: string; repoPath?: string;
   noRepo?: boolean;
+  /** The team's key (any case; saved upper case). Absent or blank: the suggestion for the name. Refused (bad_key,
+   *  key_taken) before anything is made. */
+  key?: string;
 };
 
-/** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the other repositories got. */
-export interface TeamCreateResult { teamId: number; main: string | null; added: string[] }
+/** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the
+ *  other repositories got; key = the team's key (absent from an older core). */
+export interface TeamCreateResult { teamId: number; key?: string | null; main: string | null; added: string[] }
+
+/**
+ * A team's key (teams.keys, teams.setKey, teams.keyNotice): uid never changes; key is 2-10 letters and digits, upper
+ * case; keyConfirmed = the organization reserved it (false on a computer that is not linked); aliases = its old keys,
+ * oldest first, still reserved for it.
+ */
+export interface TeamKeyInfo { teamId: number; name: string; uid: string; key: string; keyConfirmed: boolean; aliases: string[] }
 
 /** teams.githubRepos: the person's GitHub repositories from their own gh ([] when gh is missing or signed out), and the addresses the teams already use (redacted). */
 export interface TeamGitHubRepos { github: { nameWithOwner: string; url: string }[]; recent: string[] }

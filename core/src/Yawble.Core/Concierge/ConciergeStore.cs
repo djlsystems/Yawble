@@ -93,7 +93,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     public IReadOnlyList<ConciergeMessageRow> Messages(string conversationId)
     {
         using var c = Open();
-        using var cmd = c.Command("SELECT id, conversation_id, role, text, at, state, error, tools, cli, run_key, team, kind, seq FROM concierge_messages WHERE conversation_id = $c ORDER BY id;",
+        using var cmd = c.Command($"SELECT id, conversation_id, role, text, at, state, error, tools, cli, run_key, {TeamLink.NameOf("team_id", "team")}, kind, seq FROM concierge_messages WHERE conversation_id = $c ORDER BY id;",
             ("$c", conversationId));
         using var r = cmd.ExecuteReader();
         var list = new List<ConciergeMessageRow>();
@@ -113,9 +113,9 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     {
         var now = Now();
         Exec("UPDATE concierge_conversations SET updated_at = $now, unread = unread + 1 WHERE id = $id;", ("$now", now), ("$id", conversationId));
-        return Scalar("""
-            INSERT INTO concierge_messages (conversation_id, role, text, at, team, kind, seq)
-            VALUES ($c, 'update', $t, $at, $team, $kind, $seq) RETURNING id;
+        return Scalar($"""
+            INSERT INTO concierge_messages (conversation_id, role, text, at, team, team_id, kind, seq)
+            VALUES ($c, 'update', $t, $at, $team, {TeamLink.IdOf("$team")}, $kind, $seq) RETURNING id;
             """,
             ("$c", conversationId), ("$t", text), ("$at", now), ("$team", team), ("$kind", kind), ("$seq", (object?)seq ?? DBNull.Value));
     }
@@ -128,9 +128,9 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     // ---------------------------------------------------------------- watches
 
     public WatchRow AddWatch(string conversationId, string team, long? deliverable, string what, bool followUp, long sinceSeq, DateTimeOffset expires) =>
-        Watches("WHERE id = $id", ("$id", Scalar("""
-            INSERT INTO concierge_watches (conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state)
-            VALUES ($c, $team, $wf, $what, $fu, $since, $now, $exp, 'active') RETURNING id;
+        Watches("WHERE id = $id", ("$id", Scalar($"""
+            INSERT INTO concierge_watches (conversation_id, team, team_id, deliverable, what, follow_up, since_seq, created_at, expires_at, state)
+            VALUES ($c, $team, {TeamLink.IdOf("$team")}, $wf, $what, $fu, $since, $now, $exp, 'active') RETURNING id;
             """,
             ("$c", conversationId), ("$team", team), ("$wf", (object?)deliverable ?? DBNull.Value), ("$what", what), ("$fu", followUp ? 1 : 0),
             ("$since", sinceSeq), ("$now", Now()), ("$exp", expires.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))))).Single();
@@ -155,7 +155,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     private IReadOnlyList<WatchRow> Watches(string where, params (string, object?)[] args)
     {
         using var c = Open();
-        using var cmd = c.Command($"SELECT id, conversation_id, team, deliverable, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};",
+        using var cmd = c.Command($"SELECT id, conversation_id, {TeamLink.NameOf("team_id", "team")}, deliverable, what, follow_up, since_seq, created_at, expires_at, state, ended_at FROM concierge_watches {where};",
             args);
         using var r = cmd.ExecuteReader();
         var list = new List<WatchRow>();

@@ -26,6 +26,24 @@ internal sealed class TempDb : IDisposable
 
     public BusStore OpenStore() => new(ConnectionString);
 
+    /// <summary>
+    /// Teams' rows (a name already there is skipped), for tests that write board cards, runs or other rows straight to a
+    /// store: those rows find their team by its id, and a name no team has links to nothing.
+    /// </summary>
+    public TempDb WithTeams(params string[] names)
+    {
+        using var c = new SqliteConnection(ConnectionString);
+        c.Open();
+        foreach (var name in names)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT OR IGNORE INTO teams (name, created_at) VALUES ($n, '2026-01-01T00:00:00.0000000+00:00');";
+            cmd.Parameters.AddWithValue("$n", name);
+            cmd.ExecuteNonQuery();
+        }
+        return this;
+    }
+
     public void Dispose()
     {
         // TestFiles.DeleteTree: the team repo tests leave git clones here, whose read-only object files a plain

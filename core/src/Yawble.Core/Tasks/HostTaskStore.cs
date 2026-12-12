@@ -182,9 +182,9 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
 
     public void Call(HostTask task, string? member, long? deliverable, string decision, string? rule, TaskRunRow? run, Provenance.Actor? who) =>
         Exec("""
-            INSERT INTO integration_calls (at, integration, team, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
-            VALUES ($at, $i, $team, $m, $w, '[]', $d, $r, $x, $ms, $b, $via, $u);
-            """, ("$at", Now()), ("$i", "task:" + task.Def.Name), ("$team", TeamName(task.TeamId)), ("$m", member), ("$w", deliverable), ("$d", decision), ("$r", rule),
+            INSERT INTO integration_calls (at, integration, team, team_id, member, deliverable, args, decision, rule, exit_code, duration_ms, output_bytes, via, user_name)
+            VALUES ($at, $i, $team, $tid, $m, $w, '[]', $d, $r, $x, $ms, $b, $via, $u);
+            """, ("$at", Now()), ("$i", "task:" + task.Def.Name), ("$team", TeamName(task.TeamId)), ("$tid", task.TeamId), ("$m", member), ("$w", deliverable), ("$d", decision), ("$r", rule),
             ("$x", run?.ExitCode), ("$ms", run?.EndedAt is { } e ? (long)(DateTimeOffset.Parse(e, CultureInfo.InvariantCulture) - DateTimeOffset.Parse(run.StartedAt, CultureInfo.InvariantCulture)).TotalMilliseconds : null),
             ("$b", run?.OutputBytes), ("$via", who?.Via), ("$u", who?.User));
 

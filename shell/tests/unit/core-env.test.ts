@@ -32,6 +32,12 @@ describe('the core environment', () => {
     expect(env.YAWBLE_FAKE_EXIT).toBe('1');
   });
 
+  it('marks a development run for the core, and never a packaged one', () => {
+    expect(coreEnv(base, false, 'tok').YAWBLE_DEV_RUN).toBe('1');
+    expect(coreEnv({ ...base, YAWBLE_DEV_RUN: '1', yawble_dev_run: '1' }, true, 'tok')).not.toHaveProperty('YAWBLE_DEV_RUN');
+    expect(coreEnv({ ...base, yawble_dev_run: '1' }, true, 'tok')).not.toHaveProperty('yawble_dev_run');
+  });
+
   it.each([true, false])('passes other variables through and sets the token and telemetry opt-out (packaged %s)', (packaged) => {
     const env = coreEnv(base, packaged, 'tok');
     expect(env.PATH).toBe('/usr/bin');

@@ -395,6 +395,259 @@ public class SignedCallTests
         Assert.Equal("unknown", (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!["state"]!.GetValue<string>());
     }
 
+    // ---------- denied browsers: when to ask again, and allowing one after all ----------
+
+    [Fact]
+    public async Task ADeniedAnswer_SaysWhenItWasDenied_AndWhenToAskAgain_ThenANewRequestIsPending()
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        var start = fx.Clock.GetUtcNow();
+        var first = (await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full")))["result"]!;
+        Assert.Null(first["deniedAt"]);
+        Assert.Null(first["retryAt"]);
+        Assert.Null((await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!["deniedAt"]);
+        fx.Clock.Advance(TimeSpan.FromSeconds(30));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        var deniedAt = start + TimeSpan.FromSeconds(30);
+        var retryAt = deniedAt + TimeSpan.FromMinutes(10);
+        fx.Clock.Advance(TimeSpan.FromMinutes(3));
+
+        var status = (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!;
+        Assert.Equal("denied", status["state"]!.GetValue<string>());
+        Assert.Equal(deniedAt, status["deniedAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(retryAt, status["retryAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(TimeSpan.Zero, status["retryAt"]!.GetValue<DateTimeOffset>().Offset);
+        var enrol = (await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full")))["result"]!;
+        Assert.Equal("denied", enrol["state"]!.GetValue<string>());
+        Assert.Equal(deniedAt, enrol["deniedAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(retryAt, enrol["retryAt"]!.GetValue<DateTimeOffset>());
+        Assert.Empty(fx.Link.Devices.ToJson()["pending"]!.AsArray());
+        // Another person hears nothing of it.
+        var other = (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Bo, "full")))["result"]!;
+        Assert.Equal("unknown", other["state"]!.GetValue<string>());
+        Assert.Null(other["retryAt"]);
+
+        // Exactly at retryAt it is still denied; past it, unknown, and enrolling makes a new pending request.
+        fx.Clock.Advance(retryAt - fx.Clock.GetUtcNow());
+        Assert.Equal("denied", (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!["state"]!.GetValue<string>());
+        fx.Clock.Advance(TimeSpan.FromSeconds(1));
+        var after = (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!;
+        Assert.Equal("unknown", after["state"]!.GetValue<string>());
+        Assert.Null(after["deniedAt"]);
+        Assert.Empty(fx.Link.Devices.ToJson()["denied"]!.AsArray());
+        var again = (await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full")))["result"]!;
+        Assert.Equal("pending", again["state"]!.GetValue<string>());
+        Assert.Null(again["retryAt"]);
+        Assert.Single(fx.Link.Devices.ToJson()["pending"]!.AsArray());
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("warn")]
+    [InlineData("required")]
+    public async Task DeviceStatus_SaysTheSigningMode_OnEveryAnswer(string mode)
+    {
+        await using var fx = new Fixture();
+        await fx.Window("link.setSigning", new JsonObject { ["mode"] = mode });
+        using var enrolled = new DeviceKey();
+        using var pending = new DeviceKey();
+        using var denied = new DeviceKey();
+        using var unknown = new DeviceKey();
+        fx.Enrol(enrolled, Ada, "full");
+        fx.Link.Devices.Enroll(Ada, "full", pending.EnrollParams("p"));
+        fx.Link.Devices.Enroll(Ada, "full", denied.EnrollParams("d"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = denied.Kid });
+        foreach (var (key, state) in new[] { (enrolled, "enrolled"), (pending, "pending"), (denied, "denied"), (unknown, "unknown") })
+        {
+            var r = (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "read")))["result"]!;
+            Assert.Equal(state, r["state"]!.GetValue<string>());
+            Assert.Equal(mode, r["signing"]!.GetValue<string>());
+            Assert.Equal(fx.Link.Devices.ToJson()["signing"]!.GetValue<string>(), r["signing"]!.GetValue<string>());
+        }
+    }
+
+    [Fact]
+    public async Task TheDevicesAnswer_ListsTheDeniedRequests_OldestFirst_ForTenMinutes()
+    {
+        await using var fx = new Fixture();
+        using var a = new DeviceKey();
+        using var b = new DeviceKey();
+        var start = fx.Clock.GetUtcNow();
+        fx.Link.Devices.Enroll(Ada, "read", a.EnrollParams("Ada's phone"));
+        fx.Link.Devices.Enroll(Bo, "full", b.EnrollParams("Bo's laptop"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = a.Kid });
+        fx.Clock.Advance(TimeSpan.FromMinutes(2));
+        var devices = await fx.Window("link.denyDevice", new JsonObject { ["kid"] = b.Kid });
+
+        var denied = devices["denied"]!.AsArray();
+        Assert.Equal(2, denied.Count);
+        Assert.Equal(a.Kid, denied[0]!["kid"]!.GetValue<string>());
+        Assert.Equal(DeviceKeys.Fingerprint(a.Kid), denied[0]!["fingerprint"]!.GetValue<string>());
+        Assert.Equal("Ada's phone", denied[0]!["name"]!.GetValue<string>());
+        Assert.Equal(Ada, denied[0]!["user"]!.GetValue<string>());
+        Assert.Equal("read", denied[0]!["cloudAccess"]!.GetValue<string>());
+        Assert.Equal(start, denied[0]!["deniedAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(start + DeviceKeys.DeniedFor, denied[0]!["retryAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(b.Kid, denied[1]!["kid"]!.GetValue<string>());
+        Assert.Equal("full", denied[1]!["cloudAccess"]!.GetValue<string>());
+        Assert.Null(denied[0]!["publicKey"]);
+
+        fx.Clock.Advance(TimeSpan.FromMinutes(8) + TimeSpan.FromSeconds(1));
+        Assert.Equal(b.Kid, Assert.Single((await fx.Window("link.devices", new JsonObject()))["denied"]!.AsArray())!["kid"]!.GetValue<string>());
+        fx.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Empty((await fx.Window("link.devices", new JsonObject()))["denied"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task AllowingADeniedBrowser_EnrolsIt_AndItsStatusReadsEnrolled()
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Ada's laptop"), Ada, "full"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        await fx.AssertRefusedAsync(fx.Signed(key, "board.list", "{}", Ada, "full"), DeviceKeys.UnknownKey);
+        fx.Clock.Advance(TimeSpan.FromMinutes(4));
+
+        var answer = await fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = key.Kid, ["access"] = "full" });
+        Assert.Empty(answer["denied"]!.AsArray());
+        Assert.Empty(answer["pending"]!.AsArray());
+        var person = Assert.Single(answer["people"]!.AsArray())!;
+        Assert.Equal(Ada, person["user"]!.GetValue<string>());
+        Assert.Equal("full", person["access"]!.GetValue<string>());
+        var device = Assert.Single(person["devices"]!.AsArray())!;
+        Assert.Equal(key.Kid, device["kid"]!.GetValue<string>());
+        Assert.Equal("Ada's laptop", device["name"]!.GetValue<string>());
+
+        var status = (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!;
+        Assert.Equal("enrolled", status["state"]!.GetValue<string>());
+        Assert.Null(status["retryAt"]);
+        Assert.Null((await fx.AnswerAsync(fx.Signed(key, "board.list", "{}", Ada, "full")))["error"]);
+        // Saved: a new link reads it back.
+        Assert.Equal(key.Kid, new DeviceKeys(fx.Dir).ToJson()["people"]![0]!["devices"]![0]!["kid"]!.GetValue<string>());
+        // The audit log says so, never the key itself.
+        var audit = File.ReadAllText(fx.Link.AuditFile);
+        Assert.Contains($"\t{Ada}\t{DeviceKeys.AllowDeniedMethod}\tallowed the denied browser {DeviceKeys.Fingerprint(key.Kid)} with full access", audit);
+        Assert.DoesNotContain(key.PublicKey, audit);
+        // Once allowed it is no longer denied: a second allow is not_found.
+        var twice = await Assert.ThrowsAsync<RpcException>(() => fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = key.Kid, ["access"] = "full" }));
+        Assert.Equal("not_found", twice.Code);
+    }
+
+    [Theory]
+    [InlineData("read", "full", "read")]
+    [InlineData("read", "read", "read")]
+    [InlineData("full", "read", "read")]
+    [InlineData("full", "full", "full")]
+    public async Task AllowingADeniedBrowser_NeverGivesMoreThanItsCloudAccess(string cloudAccess, string asked, string given)
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, cloudAccess));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        var answer = await fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = key.Kid, ["access"] = asked });
+        Assert.Equal(given, Assert.Single(answer["people"]!.AsArray())!["access"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AllowingADeniedBrowser_IsTheWindowsAlone()
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        var p = new JsonObject { ["kid"] = key.Kid, ["access"] = "full" };
+
+        // The site, for any viewer, in its own session too.
+        foreach (var access in new[] { "full", "read" })
+        {
+            var fromCloud = await fx.AnswerAsync(fx.Call(DeviceKeys.AllowDeniedMethod, (JsonObject)p.DeepClone(), Ada, access));
+            Assert.Equal("remote_refused", fromCloud["error"]!["code"]!.GetValue<string>());
+            Assert.Equal(access == "full" ? RemoteAccess.LinkLocalOnly : Visitor, fromCloud["error"]!["message"]!.GetValue<string>());
+        }
+        Assert.Equal("remote_refused", (await fx.AnswerAsync(fx.Call(DeviceKeys.AllowDeniedMethod, (JsonObject)p.DeepClone(), "org dashboard", "read", session: CloudLink.HubSession)))["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(RemoteAccess.LinkLocalOnly, RemoteAccess.Refusal(DeviceKeys.AllowDeniedMethod, p, RemoteAccess.Full));
+
+        // The Concierge, a companion, an agent and a cloud viewer through the dispatcher.
+        var dispatcher = fx.Dispatcher();
+        foreach (var actor in new[] { new Actor(Actor.Concierge, "person"), Actor.ExternalClient("companion-1"), new Actor(Actor.Agent, "DeveloperX"), Actor.CloudViewer(Ada) })
+        {
+            var refused = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(actor, DeviceKeys.AllowDeniedMethod, (JsonObject)p.DeepClone(), Ct));
+            Assert.Equal("person_only", refused.Code);
+        }
+
+        // Nothing changed: still denied, nobody enrolled.
+        var devices = fx.Link.Devices.ToJson();
+        Assert.Single(devices["denied"]!.AsArray());
+        Assert.Empty(devices["people"]!.AsArray());
+        Assert.Equal("denied", (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!["state"]!.GetValue<string>());
+        Assert.False(File.Exists(fx.Link.AuditFile) && File.ReadAllText(fx.Link.AuditFile).Contains("allowed the denied browser", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AllowingADeniedBrowser_AfterItsTenMinutes_OrAnUnknownKid_IsNotFound()
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        using var never = new DeviceKey();
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        Assert.Equal("not_found", (await Assert.ThrowsAsync<RpcException>(() =>
+            fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = never.Kid, ["access"] = "full" }))).Code);
+        // A pending (not denied) key is not allowed this way either.
+        await fx.AnswerAsync(fx.Call("device.enroll", never.EnrollParams("Tablet"), Ada, "full"));
+        Assert.Equal("not_found", (await Assert.ThrowsAsync<RpcException>(() =>
+            fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = never.Kid, ["access"] = "full" }))).Code);
+
+        fx.Clock.Advance(DeviceKeys.DeniedFor + TimeSpan.FromSeconds(1));
+        Assert.Equal("not_found", (await Assert.ThrowsAsync<RpcException>(() =>
+            fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = key.Kid, ["access"] = "full" }))).Code);
+        Assert.Empty(fx.Link.Devices.ToJson()["people"]!.AsArray());
+    }
+
+    [Theory]
+    [InlineData(null, "full")]
+    [InlineData("not-a-kid", "full")]
+    [InlineData("KID", "full")]
+    [InlineData("ok", null)]
+    [InlineData("ok", "admin")]
+    [InlineData("ok", "FULL")]
+    public async Task AllowingADeniedBrowser_NeedsAKidAndAnAccess(string? kid, string? access)
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Phone"), Ada, "full"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        var p = new JsonObject
+        {
+            ["kid"] = kid switch { "ok" => key.Kid, "KID" => key.Kid.ToUpperInvariant(), _ => kid },
+            ["access"] = access,
+        };
+        Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => fx.Window(DeviceKeys.AllowDeniedMethod, p))).Code);
+        Assert.Single(fx.Link.Devices.ToJson()["denied"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task AllowingADeniedBrowser_EnrolledMeanwhileForSomeoneElse_IsRefused_AndNothingChanges()
+    {
+        await using var fx = new Fixture();
+        using var key = new DeviceKey();
+        // Ada's request is denied; the same key then comes from Bo and the window approves Bo's.
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Ada's"), Ada, "full"));
+        await fx.Window("link.denyDevice", new JsonObject { ["kid"] = key.Kid });
+        await fx.AnswerAsync(fx.Call("device.enroll", key.EnrollParams("Bo's"), Bo, "full"));
+        await fx.Window("link.approveDevice", new JsonObject { ["kid"] = key.Kid, ["access"] = "read" });
+        var before = fx.Link.Devices.ToJson().ToJsonString();
+
+        var refused = await Assert.ThrowsAsync<RpcException>(() => fx.Window(DeviceKeys.AllowDeniedMethod, new JsonObject { ["kid"] = key.Kid, ["access"] = "full" }));
+        Assert.Equal("bad_params", refused.Code);
+        Assert.Equal(before, fx.Link.Devices.ToJson().ToJsonString());
+        var bo = Assert.Single(fx.Link.Devices.ToJson()["people"]!.AsArray())!;
+        Assert.Equal(Bo, bo["user"]!.GetValue<string>());
+        Assert.Equal("read", bo["access"]!.GetValue<string>());
+        Assert.Equal("denied", (await fx.AnswerAsync(fx.Call("device.status", new JsonObject { ["kid"] = key.Kid }, Ada, "full")))["result"]!["state"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task PendingRequests_AreLimited_AndExpire()
     {

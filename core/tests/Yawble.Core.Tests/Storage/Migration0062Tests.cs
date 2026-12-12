@@ -166,7 +166,8 @@ public sealed class Migration0062Tests : IDisposable
     [InlineData("SELECT id FROM runs WHERE correlation_id = 7 ORDER BY id;", "ix_runs_correlation")]
     [InlineData("SELECT sum(u.input_tokens) FROM usage_events u JOIN runs r ON r.id = u.run_number WHERE r.correlation_id = 7;", "ix_usage_events_run_number")]
     [InlineData("SELECT id FROM board_cards WHERE deliverable = 7;", "ix_board_cards_deliverable")]
-    [InlineData("SELECT id FROM board_cards WHERE team = 'a' COLLATE NOCASE AND member = 'b' COLLATE NOCASE AND deliverable = 7;", "ix_board_cards_team_member")]
+    // Since 0099 the index reads a card's team by its id.
+    [InlineData("SELECT id FROM board_cards WHERE team_id = 1 AND member = 'b' COLLATE NOCASE AND deliverable = 7;", "ix_board_cards_team_member")]
     [InlineData("SELECT item_id FROM backlog_dispatches WHERE deliverable = 7;", "ix_backlog_dispatches_deliverable")]
     public void The_lookups_of_one_deliverable_use_their_index(string sql, string index)
     {
