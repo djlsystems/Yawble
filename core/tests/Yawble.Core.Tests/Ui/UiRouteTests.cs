@@ -270,6 +270,7 @@ public class UiRouteTests
         link.answerYuriRequest: change, window only
         link.approveDevice: change, window only
         link.denyDevice: change, window only
+        link.allowDeniedDevice: change, window only
         link.devices: read, window only
         link.removeDevice: change, window only
         link.setDeviceAccess: change, window only
