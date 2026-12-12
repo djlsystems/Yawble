@@ -356,7 +356,7 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver);
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver) { FolderOf = Bus.Repos is { } layoutRepos ? layoutRepos.FolderOf : null };
         // The app-private host Grok home and its keeper: the launcher's own when it is on, so there is one keeper per Grok
         // home. The host panes and the keeper run the person's own CLI by the absolute path detection found, never through PATH.
         _grokHome = Launch.GrokHome ?? Yawble.Core.Credentials.GrokHome.InDataDir(Layouts.AppDataRoot).EnsureCreated();

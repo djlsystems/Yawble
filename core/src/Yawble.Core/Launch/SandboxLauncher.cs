@@ -596,7 +596,11 @@ public sealed record AgentCommandLines(CommandLineDescription Headless, CommandL
 /// <param name="AgentModel">The custom agent's own default model; null for a built-in (its default is in agent_defaults).</param>
 /// <param name="AllowLocalhost">The team's "Allow localhost (macOS)" (0054; off by default): given to the run's request input.</param>
 public sealed record LaunchMember(long Id, string Team, string Name, AgentCli Cli, IReadOnlyDictionary<string, string>? TeamEnv = null,
-    string? Model = null, string? Agent = null, ArgvCustomization? Custom = null, string? AgentModel = null, bool AllowLocalhost = false);
+    string? Model = null, string? Agent = null, ArgvCustomization? Custom = null, string? AgentModel = null, bool AllowLocalhost = false)
+{
+    /// <summary>The team's folder name under teams/ (teams.folder); null: the team's name.</summary>
+    public string? Folder { get; init; }
+}
 
 public interface IMemberDirectory
 {
@@ -614,12 +618,12 @@ public sealed class SqliteMemberDirectory(string connectionString, Agents.Profil
     public LaunchMember? Find(string team, string member) =>
         Query("WHERE t.name = $t COLLATE NOCASE AND m.name = $m COLLATE NOCASE", ("$t", team), ("$m", member)).SingleOrDefault();
 
-    public IReadOnlyList<PolicyMember> All() => Query("").Select(m => new PolicyMember(m.Team, m.Name)).ToList();
+    public IReadOnlyList<PolicyMember> All() => Query("").Select(m => new PolicyMember(m.Team, m.Name) { Folder = m.Folder }).ToList();
 
     private List<LaunchMember> Query(string where, params (string, object?)[] args)
     {
         using var c = Storage.Db.Open(connectionString);
-        using var cmd = c.Command($"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;",
+        using var cmd = c.Command($"SELECT m.id, t.name, m.name, m.cli, t.env, s.model, t.allow_localhost, t.folder FROM members m JOIN teams t ON t.id = m.team_id LEFT JOIN member_settings s ON s.member_id = m.id {where} ORDER BY m.id;",
             args);
         using var r = cmd.ExecuteReader();
         var list = new List<LaunchMember>();
@@ -629,7 +633,7 @@ public sealed class SqliteMemberDirectory(string connectionString, Agents.Profil
             var agent = Agents.Profiles.AgentResolvers.Resolve(_agents, r.GetString(3));
             list.Add(new LaunchMember(r.GetInt64(0), r.GetString(1), r.GetString(2), agent.Cli, Teams.TeamEnvVault.Read(envVault, r.StringOrNull(4)).Values,
                 r.StringOrNull(5), agent.RecordedAgent, agent.Argv, agent.Custom ? agent.DefaultModel : null,
-                AllowLocalhost: !r.IsDBNull(6) && r.GetInt64(6) != 0));
+                AllowLocalhost: !r.IsDBNull(6) && r.GetInt64(6) != 0) { Folder = r.StringOrNull(7) });
         }
         return list;
     }
@@ -966,8 +970,10 @@ public sealed class SandboxLauncher(
             string Root(string p) => host.Canonicalize is { } c ? c(p) : p;
             var tools = host.ToolsNow?.Invoke();
             layout = RunLayout.Standard(host.Os, Root(host.Home), Root(host.AppDataRoot), Root(host.InstallDir),
-                new PolicyMember(member.Team, member.Name), member.Cli, cliInstall,
-                probe is null ? members.All() : [.. members.All(), .. probe.ExtraMembers]) with
+                new PolicyMember(member.Team, member.Name) { Folder = member.Folder }, member.Cli, cliInstall,
+                // A probe's stand-in of the member's own team lives in the member's team folder.
+                probe is null ? members.All() : [.. members.All(), .. probe.ExtraMembers.Select(e =>
+                    e.Folder is null && string.Equals(e.Team, member.Team, StringComparison.OrdinalIgnoreCase) ? e with { Folder = member.Folder } : e)]) with
                 {
                     HostToolFolders = tools?.PathFolders ?? host.ToolFoldersNow?.Invoke() ?? host.ToolFolders ?? [],
                     HostToolGrants = tools?.ReadOnly,
