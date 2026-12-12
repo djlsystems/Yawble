@@ -1,21 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, when } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { linkTips } from '../settingsTips';
 import {
-  DEVICES_CHANGED, SIGNING_LABEL, SIGNING_MODES, SIGNING_TEXT, USER_MAX, capped, deviceErrorText, devicesOf, methodText,
-  review, visible, yuriErrorText, yuriStillWaiting,
+  DEVICES_CHANGED, SIGNING_LABEL, SIGNING_MODES, SIGNING_TEXT, USER_MAX, allowAfterAll, capped, deviceErrorText, devicesOf,
+  methodText, nextRetryIn, review, stillDenied, visible, yuriErrorText, yuriStillWaiting,
   type LinkDevices, type SigningMode,
 } from '../linkDevices';
 
 // Settings › Cloud Link, signed calls (docs/cloud-link.md, "Signed calls"): the signing mode as three choices, then the
 // browsers enrolled on this computer per person, with that person's access and a Remove per device, the requests
 // that wait (each opens the approval dialog), and Yuri's calls from a browser not approved yet, each answered here as in
-// its prompt (YuriRequestDialog.vue). Everything follows the link.devicesChanged push. The window only: every link.*
-// call is refused from the site.
+// its prompt (YuriRequestDialog.vue). Requests denied lately are listed until the device may ask again (retryAt), each
+// with "Allow it after all", which opens the approval dialog for it. Everything follows the link.devicesChanged push.
+// The window only: every link.* call is refused from the site.
 const props = defineProps<{ api: YawbleApi }>();
 
 const state = ref<LinkDevices | null>(null);
@@ -62,12 +63,23 @@ async function answerYuri(id: string, approve: boolean) {
   } finally { doing.value = null; now.value = Date.now(); }
 }
 
+/** The requests denied lately, until each one's retryAt by this view's clock (not only on the next push). */
+const deniedRecently = computed(() => (state.value?.denied ?? []).filter((d) => stillDenied(d, now.value)));
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+// A timer to the next retryAt still ahead: the clock moves on then, and that row leaves.
+watch([() => state.value?.denied, now], () => {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+  const ms = nextRetryIn(state.value?.denied ?? [], now.value);
+  if (ms !== null) retryTimer = setTimeout(() => { now.value = Date.now(); }, ms + 50);
+}, { immediate: true });
+
 onMounted(async () => {
   off = props.api.onEvent?.((e) => { if (e.event === DEVICES_CHANGED) { state.value = devicesOf(e.data); now.value = Date.now(); } }) ?? null;
-  try { state.value = devicesOf(await props.api.call('link.devices')); }
+  try { state.value = devicesOf(await props.api.call('link.devices')); now.value = Date.now(); }
   catch (e) { error.value = deviceErrorText(e, 'device'); }
 });
-onBeforeUnmount(() => off?.());
+onBeforeUnmount(() => { off?.(); if (retryTimer) clearTimeout(retryTimer); });
 </script>
 
 <template>
@@ -91,6 +103,17 @@ onBeforeUnmount(() => off?.());
           <span class="grow"><b>{{ p.user }}</b> asks to enrol <b>{{ p.name }}</b> <code>{{ p.fingerprint }}</code></span>
           <button data-test="link-pending-review" @click="review(p.kid)">Review</button>
         </p>
+      </div>
+
+      <div v-if="deniedRecently.length" class="pending" data-test="link-denied">
+        <p class="muted small sub">Denied recently</p>
+        <div v-for="d in deniedRecently" :key="d.kid" class="row denied-row" data-test="link-denied-row" :data-kid="d.kid">
+          <span class="grow">
+            <span><b data-test="link-denied-user">{{ d.user }}</b> · <span data-test="link-denied-name">{{ d.name }}</span> <code data-test="link-denied-fingerprint">{{ d.fingerprint }}</code></span>
+            <span class="muted small" data-test="link-denied-at">denied {{ when(d.deniedAt) }}</span>
+          </span>
+          <button :disabled="!!doing" data-test="link-denied-allow" @click="allowAfterAll(d.kid)">Allow it after all</button>
+        </div>
       </div>
 
       <div v-if="yuriWaiting.length" class="pending" data-test="link-yuri">
@@ -148,6 +171,9 @@ onBeforeUnmount(() => off?.());
 .pending { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--side); }
 .pending p { margin: 4px 0; }
 .yuri-row { margin: 4px 0; }
+.sub { margin: 2px 0; font-weight: 600; }
+.denied-row { margin: 4px 0; }
+.denied-row .grow { display: flex; flex-direction: column; gap: 2px; }
 .yuri-row .grow { display: flex; flex-direction: column; gap: 2px; }
 .person { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
 .access { display: flex; gap: 6px; align-items: center; }

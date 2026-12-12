@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode } from '../../shared/methods';
+import type { LinkDeniedDevice, LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode } from '../../shared/methods';
 import { errorCode, errorText } from './api';
 
 // Signed Cloud Link calls, the window's side (docs/cloud-link.md, "Signed calls"): Settings › Cloud Link shows the
@@ -27,8 +27,32 @@ export function devicesOf(d: unknown): LinkDevices {
     people: Array.isArray(o.people) ? o.people.map((p) => ({ ...p, devices: Array.isArray(p.devices) ? p.devices : [] })) : [],
     pending: Array.isArray(o.pending) ? o.pending : [],
     yuriRequests: Array.isArray(o.yuriRequests) ? o.yuriRequests : [],
+    denied: Array.isArray(o.denied) ? o.denied : [],
   };
 }
+
+/** Whether a denied request is still listed by the clock (until its retryAt; one without a readable time is left to the core). */
+export function stillDenied(d: LinkDeniedDevice, now = Date.now()): boolean {
+  const t = Date.parse(d.retryAt);
+  return Number.isNaN(t) || now < t;
+}
+
+/** The ms until the earliest retryAt still ahead among these (null: none), for a timer that moves the view's clock on. */
+export function nextRetryIn(denied: LinkDeniedDevice[], now = Date.now()): number | null {
+  let next: number | null = null;
+  for (const d of denied) {
+    const t = Date.parse(d.retryAt);
+    if (!Number.isNaN(t) && t > now && (next === null || t < next)) next = t;
+  }
+  return next === null ? null : next - now;
+}
+
+/**
+ * The denied request "Allow it after all" asked for (by kid): the approval dialog shows it, and Approve sends
+ * link.allowDeniedDevice. Cleared when the dialog closes or the request is allowed.
+ */
+export const allowKid = ref<string | null>(null);
+export function allowAfterAll(kid: string) { allowKid.value = kid; }
 
 /** Whether a Yuri request is still waiting by the clock (its expiresAt; one without a readable time is left to the core). */
 export function yuriStillWaiting(r: LinkYuriRequest, now = Date.now()): boolean {
@@ -91,7 +115,7 @@ export const closedYuriIds = ref<Set<string>>(new Set());
 export function closeYuri(id: string) { closedYuriIds.value = new Set([...closedYuriIds.value, id]); }
 
 /** The access a request may be given: never more than the cloud said. */
-export function accessChoices(p: LinkPendingDevice): ('full' | 'read')[] {
+export function accessChoices(p: { cloudAccess: 'full' | 'read' }): ('full' | 'read')[] {
   return p.cloudAccess === 'full' ? ['full', 'read'] : ['read'];
 }
 
@@ -102,10 +126,11 @@ export function stillWaiting(p: LinkPendingDevice, now = Date.now()): boolean {
 }
 
 /** A refused device call, in the person's words. */
-export function deviceErrorText(e: unknown, what: 'request' | 'device' | 'person' | 'mode'): string {
+export function deviceErrorText(e: unknown, what: 'request' | 'denied' | 'device' | 'person' | 'mode'): string {
   const code = errorCode(e);
   if (code === 'not_found') {
     if (what === 'request') return 'This request is no longer waiting: it expired or was answered. ' + errorText(e);
+    if (what === 'denied') return 'This denied request is no longer listed: its time to ask again has come, or it was allowed. ' + errorText(e);
     if (what === 'person') return 'That person has no enrolled device on this computer any more. ' + errorText(e);
     return 'That device is no longer enrolled on this computer. ' + errorText(e);
   }
@@ -129,4 +154,4 @@ export function review(kid: string) {
   reviewKid.value = kid;
 }
 
-export type { LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode };
+export type { LinkDeniedDevice, LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode };

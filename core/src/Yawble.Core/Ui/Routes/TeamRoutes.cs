@@ -34,6 +34,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(p.Long("teamId"), p.OptStr("key"), ct)));
         routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
         routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
+        // Settings > Team > Rename: {teamId, name} -> {teamId, name, key, folder} (audited, a full viewer's). The key, the
+        // folder and the branches stay; refused while anything of the team runs (busy), or when another team has the name.
+        routes.Change("teams.rename", async (p, ct) => await RenameAsync(p.Long("teamId"), p.OptStr("name"), ct));
         // Settings > Teams: the default agents for new teams, the member-name list and its country.
         routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
@@ -91,6 +94,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["keyConfirmed"] = k.KeyConfirmed,
         ["aliases"] = new JsonArray(k.Aliases.Select(a => (JsonNode?)a).ToArray()),
     };
+
+    /// <summary>teams.rename: the team renamed, as {teamId, name, key, folder}.</summary>
+    private async Task<JsonObject> RenameAsync(long teamId, string? name, CancellationToken ct)
+    {
+        var row = await bus.RenameTeamAsync(teamId, name, ct);
+        var key = await bus.TeamKeysAsync(ct);
+        return new JsonObject
+        {
+            ["teamId"] = row.Id,
+            ["name"] = row.Name,
+            ["key"] = key.FirstOrDefault(k => k.TeamId == row.Id)?.Key,
+            ["folder"] = await bus.TeamFolderAsync(row.Id, ct),
+        };
+    }
 
     /// <summary>{teams: [team key]} (teams.keys, teams.keyNotice).</summary>
     private static JsonObject KeysJson(IReadOnlyList<TeamKeyRow> rows) => new() { ["teams"] = new JsonArray(rows.Select(r => (JsonNode?)KeyJson(r)).ToArray()) };
@@ -169,8 +186,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         if (list.Count == 0 && !noRepo) throw new RpcException("no_repo", Teams.NewTeamRepos.NoneGiven);
         if (list.Count > 0 && noRepo) throw new RpcException("bad_params", "give repositories or choose No repository, not both");
 
+        // The team's folder is chosen once, before anything is made: the clones go by it, are checked by it, and the
+        // team's row stores it.
+        var folder = await bus.PickNewTeamFolderAsync(team, key, ct);
         // Every repository is checked before anything is made: a refusal leaves no team, no folder and no clone.
-        var checks = await Teams.NewTeamRepos.CheckAsync(list, team, bus.Repos, ct);
+        var checks = await Teams.NewTeamRepos.CheckAsync(list, team, bus.Repos, ct, folder: folder);
         var refused = list.Zip(checks).Where(x => !x.Second.Ok).Select(x => x.Second.Reason!).ToList();
         if (refused.Count > 0) throw new RpcException("repo_refused", string.Join("; ", refused));
         var repos = bus.Repos;
@@ -186,18 +206,18 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             string? repoPath = null;
             if (list.FirstOrDefault() is { } main)
             {
-                if (main.Url is { } url) made.Add(repoPath = await repos!.CloneForTeamAsync(team, url, ct));
+                if (main.Url is { } url) made.Add(repoPath = await repos!.CloneForTeamAsync(team, url, ct, folder));
                 else
                 {
                     repoPath = main.Path;
                     await Teams.NewTeamRepos.InitIfEmptyAsync(team, main.Path!, checks[0], repos!, inited, ct);
                 }
             }
-            teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct, key);
+            teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct, key, folder);
             for (var i = 1; i < list.Count; i++)
             {
                 var r = list[i];
-                if (r.Path is { } folder) await Teams.NewTeamRepos.InitIfEmptyAsync(team, folder, checks[i], repos!, inited, ct);
+                if (r.Path is { } picked) await Teams.NewTeamRepos.InitIfEmptyAsync(team, picked, checks[i], repos!, inited, ct);
                 var extra = await repos!.AddExtraAsync(teamId.Value, team, Teams.NewTeamRepos.NameOf(r), r.Path, r.Url, writable: true, ct);
                 if (r.Url is not null) made.Add(extra.Path);
                 added.Add(extra.Name);
@@ -208,7 +228,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             // Not made whole: what this call made goes again, so the person can fix the list and try once more.
             if (teamId is not null) { try { await bus.DeleteTeamAsync(team, CancellationToken.None); } catch (Exception) { /* left for the person: logged by the delete */ } }
             var left = new List<string>();
-            foreach (var folder in made.Concat(inited)) Teams.TeamRepos.RemoveMade(folder, left);
+            foreach (var path in made.Concat(inited)) Teams.TeamRepos.RemoveMade(path, left);
             if (e is ArgumentException or InvalidOperationException) throw new RpcException("clone_failed", e.Message);
             throw;
         }
@@ -229,9 +249,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
     }
 
-    /// <summary>teams.checkRepos {repos, name?} -> {results: [{ok, reason?}]}: each repository checked as teams.create checks it, nothing made.</summary>
-    private async Task<JsonNode?> CheckReposAsync(RpcArgs p, CancellationToken ct) =>
-        Teams.NewTeamRepos.Json(await Teams.NewTeamRepos.CheckAsync(RepoList(p), p.OptStr("name"), bus.Repos, ct));
+    /// <summary>teams.checkRepos {repos, name?, key?} -> {results: [{ok, reason?}]}: each repository checked as teams.create
+    /// checks it (an address's clone where the new team's folder would be: named after key, or the name's suggestion), nothing made.</summary>
+    private async Task<JsonNode?> CheckReposAsync(RpcArgs p, CancellationToken ct)
+    {
+        var name = p.OptStr("name");
+        var folder = string.IsNullOrWhiteSpace(name) ? null : await bus.PickNewTeamFolderAsync(name, p.OptStr("key"), ct);
+        return Teams.NewTeamRepos.Json(await Teams.NewTeamRepos.CheckAsync(RepoList(p), name, bus.Repos, ct, folder: folder));
+    }
 
     /// <summary>The person's CLIs on this computer (gh for teams.githubRepos). Tests set a fake.</summary>
     public Teams.HostCliRunner HostCli { get; set; } = Teams.PullRequestProviders.RunOnHostAsync;

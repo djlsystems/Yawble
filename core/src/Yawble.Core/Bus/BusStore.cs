@@ -93,14 +93,21 @@ public sealed partial class BusStore : IDisposable
     /// <summary>
     /// A new team's row with its uid (a UUIDv7 of now) and its key: <paramref name="key"/> as checked by the caller
     /// (stored upper case), or the suggestion for the name. <paramref name="uid"/> when the caller made it already.
+    /// <paramref name="folder"/>: the team's folder name as the caller chose it (<see cref="Yawble.Core.Teams.TeamFolderNames.Pick"/>);
+    /// null: the name, with a digit added when another team has that folder.
     /// </summary>
-    public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null)
+    public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null, string? folder = null)
     {
         var now = Now();
         var k = key?.Trim().ToUpperInvariant() ?? KeyRules.Suggest(name, KeyTaken);
-        return Scalar<long>("INSERT INTO teams (name, created_at, uid, key, key_confirmed) VALUES ($n, $t, $u, $k, $c) RETURNING id;",
-            ("$n", name), ("$t", now), ("$u", KeyRules.UidBytes(uid ?? KeyRules.NewUid(_clock.GetUtcNow()))), ("$k", k), ("$c", keyConfirmed ? 1 : 0));
+        var f = folder ?? Yawble.Core.Teams.TeamFolderNames.Pick(name, FolderTaken);
+        return Scalar<long>("INSERT INTO teams (name, created_at, uid, key, key_confirmed, folder) VALUES ($n, $t, $u, $k, $c, $f) RETURNING id;",
+            ("$n", name), ("$t", now), ("$u", KeyRules.UidBytes(uid ?? KeyRules.NewUid(_clock.GetUtcNow()))), ("$k", k), ("$c", keyConfirmed ? 1 : 0), ("$f", f));
     }
+
+    /// <summary>Whether a team has this folder name (ignoring case).</summary>
+    public bool FolderTaken(string folder) =>
+        Scalar<long>("SELECT count(*) FROM teams WHERE folder = $f COLLATE NOCASE;", ("$f", folder)) > 0;
 
     /// <param name="givenName">The member's first name (0046 members.given_name): the words after its job word, or null.</param>
     public MemberRef AddMember(long teamId, string name, MemberRole role, string cli = "claude", string? givenName = null)

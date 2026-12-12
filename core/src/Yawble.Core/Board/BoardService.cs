@@ -605,11 +605,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             if (!folder.Ok) throw new RpcException("repo_refused", folder.Reason!);
             if (folder.Empty && bus.Repos is null) throw new RpcException("unavailable", "making a repository in an empty folder needs the app's data folder");
         }
+        // The team's folder is chosen once, before anything is made: the clone goes by it and the team's row stores it.
+        var teamFolder = await bus.PickNewTeamFolderAsync(team, null, ct);
         var made = new List<string>();   // the clone this call made from repoUrl
         if (repoUrl is not null)
         {
             var repos = bus.Repos ?? throw new RpcException("unavailable", "cloning needs the app's data folder");
-            try { made.Add(repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct)); }
+            try { made.Add(repoPath = await repos.CloneForTeamAsync(team, repoUrl, ct, teamFolder)); }
             catch (ArgumentException e) { throw new RpcException("clone_failed", e.Message); }
         }
         var inited = new List<string>(); // the .git this call made in an empty folder
@@ -618,7 +620,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         {
             if (folder is not null) await Teams.NewTeamRepos.InitIfEmptyAsync(team, repoPath!, folder, bus.Repos!, inited, ct);
             // A team not made whole is deleted again by CreatePlannedTeamAsync itself.
-            teamId = await bus.CreatePlannedTeamAsync(team, plan, repoPath, ct);
+            teamId = await bus.CreatePlannedTeamAsync(team, plan, repoPath, ct, folder: teamFolder);
         }
         catch (Exception) when (inited.Count > 0 || made.Count > 0)
         {
