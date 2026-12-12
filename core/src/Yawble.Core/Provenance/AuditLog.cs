@@ -118,6 +118,9 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
+        // Team keys as shown, the suggestion for a new team's name and the one-time notice (teams.setKey and
+        // teams.dismissKeyNotice are audited).
+        "teams.keys", "teams.suggestKey", "teams.keyNotice",
         // Opening and closing the read-only Code view change nothing (a download is recorded).
         "code.open", "code.close",
         // Settings > Scripts read-out (tellOtherTeams, runLimit); scripts.setAppSettings is audited.

@@ -80,7 +80,13 @@ export type DeviceState = 'pending' | 'enrolled' | 'denied' | 'unknown';
  * device.enroll's answer: kid is the hex SHA-256 of the SPKI key; fingerprint A1B2-C3D4-E5F6-0718. Never unknown: the
  * key is enrolled already, waits (a new or an earlier request), or was denied in the last 10 minutes.
  */
-export interface DeviceEnrollAnswer { kid: string; fingerprint: string; state: Exclude<DeviceState, 'unknown'> }
+export interface DeviceEnrollAnswer {
+  kid: string; fingerprint: string; state: Exclude<DeviceState, 'unknown'>;
+  /** With state denied (UTC ISO): when the person denied it, and when the device may ask again. Absent from an older computer. */
+  deniedAt?: string; retryAt?: string;
+}
+/** device.status's answer: deniedAt / retryAt as in device.enroll's; signing is the computer's mode (absent from an older computer). */
+export interface DeviceStatusAnswer { state: DeviceState; deniedAt?: string; retryAt?: string; signing?: SigningMode }
 /** One enrolled device of a person. Times are ISO 8601; lastUsedAt null until a signed call used it. */
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
@@ -100,6 +106,12 @@ export interface LinkDevices {
   pending: LinkPendingDevice[];
   /** Absent from an older core: the screens read it as []. */
   yuriRequests: LinkYuriRequest[];
+  /** The requests denied in the last 10 minutes, until their retryAt. Absent from an older core: the screens read it as []. */
+  denied: LinkDeniedDevice[];
+}
+/** A denied request, until the device may ask again (retryAt); user and cloudAccess are the cloud's word. Times UTC ISO. */
+export interface LinkDeniedDevice {
+  kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; deniedAt: string; retryAt: string;
 }
 
 /** "Actions from my organization": run and tell me, ask me first, or never (the core's link.setOrgActions {value}). */
@@ -246,7 +258,7 @@ export const CORE_METHODS = {
 
   // Signed Cloud Link calls: a browser's own key, asked from the remote view (deviceEnrol.ts), always unsigned.
   'device.enroll': m<{ deviceName: string; publicKey: string }, DeviceEnrollAnswer>(),
-  'device.status': m<{ kid: string }, { state: DeviceState }>(),
+  'device.status': m<{ kid: string }, DeviceStatusAnswer>(),
 
   'docs.delete': m<{ teamId: number; path: string }, { ok: true }>(),
   'docs.list': m<{ teamId: number; path?: string }, DocList>(),
@@ -357,6 +369,7 @@ export const CORE_METHODS = {
   'link.devices': m<None, LinkDevices>(),
   'link.approveDevice': m<{ kid: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.denyDevice': m<{ kid: string }, LinkDevices>(),
+  'link.allowDeniedDevice': m<{ kid: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.removeDevice': m<{ kid: string }, LinkDevices>(),
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
@@ -511,6 +524,15 @@ export const CORE_METHODS = {
   'teams.env': m<{ teamId: number }, Record<string, string>>(),
   'teams.generateNames': m<{ country: string }, { names: string[] }>(),
   'teams.hireList': m<TeamHireListTeam, TeamHireRow[]>(),
+  // Team keys: every team's, the suggestion for a new team's name, a change (bad_key, key_taken), and the one-time
+  // notice of the keys the update gave (empty once dismissed).
+  'teams.keys': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
+  'teams.suggestKey': m<{ name: string }, { key: string; rule: string }>(),
+  'teams.setKey': m<{ teamId: number; key: string }, import('./coreTypes').TeamKeyInfo>(),
+  'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
+  'teams.dismissKeyNotice': m<None, { ok: true }>(),
+  // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
+  'teams.rename': m<{ teamId: number; name: string }, { teamId: number; name: string; key: string | null; folder: string | null }>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
   // Without on: whether it is on.
   'teams.localhost': m<{ teamId: number; on?: boolean }, { on: boolean }>(),

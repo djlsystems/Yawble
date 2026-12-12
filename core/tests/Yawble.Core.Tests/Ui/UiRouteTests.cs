@@ -125,10 +125,13 @@ public class UiRouteTests
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
+        teams.dismissKeyNotice: change
         teams.env: read
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
+        teams.keyNotice: read
+        teams.keys: read
         teams.lessons: read
         teams.list: read
         teams.localhost: read, change with on
@@ -145,14 +148,17 @@ public class UiRouteTests
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change
+        teams.rename: change
         teams.repos: read
         teams.reset: change
         teams.resume: change
         teams.setDefaults: change
         teams.setEnv: change
         teams.setHireList: change
+        teams.setKey: change
         teams.setRepo: change
         teams.setRepoPullRequests: change
+        teams.suggestKey: read
         teams.syncToBase: read, change with on
         teams.unarchive: change
         terminal.attach: read

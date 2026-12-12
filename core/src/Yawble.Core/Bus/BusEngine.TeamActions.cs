@@ -98,7 +98,8 @@ public sealed partial class BusEngine
             var root = Repos?.TeamRoot(row.Name);
             Integrations?.ForgetTeam(row.Id, row.Name);
             _store.InTransaction(() => _store.DeleteTeam(row.Id));
-            Board?.ForgetTeam(row.Name);
+            Teams.TeamRepos.KeepBranchPart(row.Name, null);
+            Board?.ForgetTeam(row.Id);
             if (root is not null) _teamFoldersGoing.Add(row.Name);
             return (row.Name, root);
         }, ct);

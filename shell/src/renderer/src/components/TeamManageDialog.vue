@@ -18,6 +18,7 @@ import RepoPullRequestsField from './RepoPullRequestsField.vue';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
+import TeamRenameDialog from './TeamRenameDialog.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamReadWeb from './TeamReadWeb.vue';
@@ -205,11 +206,17 @@ const doReset = () => act('teams.reset', { members: [...resetPick.value], ...res
   resetDone.value = `Done: ${r.done.join('; ') || 'nothing to clear'}.` + (r.left.length ? ` Not removed: ${r.left.join('; ')}.` : '');
 });
 
+// ---- Rename (its own dialog, TeamRenameDialog): the name shown here follows at once; the pages read it again (changed).
+const renaming = ref(false);
+const renamedTo = ref<string | null>(null);
+const shownName = computed(() => renamedTo.value ?? props.team.name);
+function renamed(name: string) { renamedTo.value = name; emit('changed'); }
+
 onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
 </script>
 
 <template>
-  <Modal :title="`Settings · ${team.name}`" wide @close="emit('close')">
+  <Modal :title="`Settings · ${shownName}`" wide @close="emit('close')">
     <div ref="root" class="manage" :class="{ phone }" :data-phone-screen="phone ? (sectionOpen ? 'section' : 'list') : undefined">
     <div v-if="phone && sectionOpen" class="section-head">
       <button class="back" data-test="manage-back" aria-label="Back to the team's Settings" @click="sectionOpen = false"><span class="back-icon" aria-hidden="true">‹</span>Settings</button>
@@ -225,7 +232,8 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     <section v-if="tab === 'general'" class="pane" data-test="team-general">
       <div class="block">
         <h4>Team</h4>
-        <p><b>{{ team.name }}</b> <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span></p>
+        <p><b data-test="team-general-name">{{ shownName }}</b> <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span>
+          <button v-change class="rename-open" data-test="team-rename-open" :disabled="busy" @click="renaming = true">Rename…</button></p>
       </div>
       <div class="block">
         <h4>Repository</h4>
@@ -465,7 +473,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 
     <section v-else class="pane" data-test="team-delete-pane">
       <p>
-        Deleting <b>{{ team.name }}</b> removes its members, their settings, schedules and Board cards, and its folder in the app's
+        Deleting <b>{{ shownName }}</b> removes its members, their settings, schedules and Board cards, and its folder in the app's
         data: the members' working copies and, if the app made it, the team's repository with any work not pushed anywhere.
         A repository folder you picked yourself is left alone. The record of what was said stays in the app's history.
       </p>
@@ -473,14 +481,15 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
       <div class="buttons">
         <span class="grow" />
         <button class="danger" data-test="team-delete" :disabled="busy"
-          @click="act('teams.delete', { confirm: team.name }, (r) => { if (r?.left?.length) note = 'Some files could not be removed: ' + r.left.join('; '); emit('deleted'); })">
-          <BusyLabel :busy="doing('teams.delete')" text="Deleting…">Delete {{ team.name }}</BusyLabel>
+          @click="act('teams.delete', { confirm: shownName }, (r) => { if (r?.left?.length) note = 'Some files could not be removed: ' + r.left.join('; '); emit('deleted'); })">
+          <BusyLabel :busy="doing('teams.delete')" text="Deleting…">Delete {{ shownName }}</BusyLabel>
         </button>
       </div>
       <p v-if="note" class="warn">{{ note }}</p>
     </section>
     </template>
     </div>
+    <TeamRenameDialog v-if="renaming" :api="api" :team="{ id: team.id, name: shownName }" @renamed="renamed" @close="renaming = false" />
   </Modal>
 </template>
 
@@ -491,6 +500,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .block { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
+.rename-open { margin-left: 8px; }
 .block h4 { margin: 0 0 4px; font-size: 14px; }
 .block p { margin: 0 0 8px; }
 .check { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
