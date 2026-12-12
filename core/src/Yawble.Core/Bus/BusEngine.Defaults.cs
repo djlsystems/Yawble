@@ -162,11 +162,12 @@ public sealed partial class BusEngine
     /// Makes the planned team: its Manager, its hire list, then its members (team_create in the change log). All or
     /// nothing: when anything after the team's row throws (a member refused, the hire list, a cancel) the half-made team
     /// is deleted again and the exception goes on, so a caller that never got the team's id has nothing to clean up in
-    /// the database (backlog.dispatchNew, teams.create).
+    /// the database (backlog.dispatchNew, teams.create). <paramref name="folder"/>: the team's folder name as chosen
+    /// before anything was made (<see cref="PickNewTeamFolderAsync"/>); null: picked with the row.
     /// </summary>
-    public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default, string? key = null)
+    public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default, string? key = null, string? folder = null)
     {
-        var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct, key);
+        var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct, key, folder);
         try
         {
             await RecordRepoAtCreationAsync(teamId, name, repoPath, ct);
