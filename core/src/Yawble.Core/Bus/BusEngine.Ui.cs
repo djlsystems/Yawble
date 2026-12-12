@@ -128,15 +128,20 @@ public sealed partial class BusEngine
     }
 
     /// <summary>The team's row, its Manager and its picked folder, in one transaction (the first part of <see cref="CreateTeamAsync(string, string, string, string?, CancellationToken)"/>).</summary>
-    private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct)
+    /// <param name="key">The team's key as typed (checked: the rule, no team holding it, the org's reservation); null:
+    /// the suggestion for the name, saved unconfirmed.</param>
+    private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct, string? key = null)
     {
         MemberRow? manager = null;
+        var uid = Teams.TeamKeys.NewUid(_store.Clock.GetUtcNow());
+        (string Key, bool Confirmed)? given = string.IsNullOrWhiteSpace(key) ? null : await CheckNewTeamKeyAsync(key, uid, ct);
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             if (string.IsNullOrWhiteSpace(name) || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");
             if (_store.Teams().Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
-            var team = _store.CreateTeam(name.Trim());
+            if (given is { } g) RefuseKeyHeldByAnother(g.Key, null);
+            var team = _store.CreateTeam(name.Trim(), given?.Key, given?.Confirmed ?? false, uid);
             var m = AddMember(team, managerName, MemberRole.Manager, CheckHireCli(managerCli));
             _store.SetTeamRepo(team, string.IsNullOrWhiteSpace(repoPath) ? null : repoPath.Trim());
             manager = _store.MemberRows(memberId: m.Id).Single();
