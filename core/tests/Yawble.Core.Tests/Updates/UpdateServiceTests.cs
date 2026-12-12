@@ -169,6 +169,28 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ADevelopmentRun_DownloadsNothing_AndAnInstallerLeftFromBefore_IsNotReady()
+    {
+        Assert.True(UpdateService.IsDevRun("1"));
+        Assert.False(UpdateService.IsDevRun(null));
+        Assert.False(UpdateService.IsDevRun("0"));
+
+        var (feed, check) = Release();
+        // An earlier run of the same data folder that could install downloaded and verified it.
+        await Service(feed, check).CheckAsync(download: true, Ct);
+        Assert.Single(feed.Downloads);
+
+        var dev = new UpdateService(_db.Dir, _db.ConnectionString, "2026.11.12.1+dev.abc1234", feed, check, canInstall: false, "x64",
+            installProblem: UpdateService.DevRunProblem);
+        var s = await dev.CheckAsync(download: true, Ct);
+        Assert.Equal("available", s["state"]!.GetValue<string>());
+        Assert.False(s["canInstall"]!.GetValue<bool>());
+        Assert.Equal(UpdateService.DevRunProblem, s["installProblem"]!.GetValue<string>());
+        Assert.Single(feed.Downloads);
+        Assert.Throws<InvalidOperationException>(() => dev.InstallerToRun());
+    }
+
+    [Fact]
     public async Task WhenTheOrganizationManagesUpdates_NothingIsCheckedDownloadedOrInstalled()
     {
         var (feed, check) = Release();
