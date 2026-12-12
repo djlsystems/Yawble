@@ -26,7 +26,7 @@ public class PlacedCardReportTests
 
     private static (TempDb Db, BoardStore Store, BoardProjector P) Board()
     {
-        var db = new TempDb();
+        var db = new TempDb().WithTeams("payments");
         var store = new BoardStore(db.ConnectionString);
         var testers = new HashSet<string>(["TesterWren"], StringComparer.OrdinalIgnoreCase);
         return (db, store, new BoardProjector(store) { TestersOf = team => team == "payments" ? testers : new HashSet<string>() });

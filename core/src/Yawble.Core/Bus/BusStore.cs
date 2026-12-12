@@ -308,11 +308,12 @@ public sealed partial class BusStore : IDisposable
             ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
         Exec(
             """
-            INSERT OR IGNORE INTO deliverable_teams (team, deliverable)
-            SELECT lower(substr($source, 1, instr($source, '/') - 1)), $c WHERE instr($source, '/') > 1
-            UNION
-            SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1)), $c
-            WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1;
+            INSERT OR IGNORE INTO deliverable_teams (team, deliverable, team_id)
+            SELECT n.team, $c, (SELECT id FROM teams WHERE name = n.team) FROM (
+                SELECT lower(substr($source, 1, instr($source, '/') - 1)) AS team WHERE instr($source, '/') > 1
+                UNION
+                SELECT lower(substr(substr($type, 19), 1, instr(substr($type, 19), '/') - 1))
+                WHERE $type LIKE 'agent.instruction.%' AND instr(substr($type, 19), '/') > 1) n;
             """,
             ("$c", correlation), ("$type", type), ("$source", source));
     }
@@ -330,8 +331,9 @@ public sealed partial class BusStore : IDisposable
     {
         using var cmd = Command(
             """
-            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
-            WHERE t.team = lower($team) ORDER BY h.max_seq DESC LIMIT $n;
+            SELECT h.id, h.first_at, h.last_at, h.n FROM deliverable_heads h
+            WHERE h.id IN (SELECT t.deliverable FROM deliverable_teams t WHERE t.team_id = (SELECT id FROM teams WHERE name = $team))
+            ORDER BY h.max_seq DESC LIMIT $n;
             """,
             ("$team", team), ("$n", limit));
         using var r = cmd.ExecuteReader();
@@ -346,8 +348,8 @@ public sealed partial class BusStore : IDisposable
     {
         using var cmd = Command(
             """
-            SELECT h.id FROM deliverable_teams t JOIN deliverable_heads h ON h.id = t.deliverable
-            WHERE t.team = lower($team) AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
+            SELECT h.id FROM deliverable_heads h
+            WHERE h.id IN (SELECT t.deliverable FROM deliverable_teams t WHERE t.team_id = (SELECT id FROM teams WHERE name = $team)) AND NOT (h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end))
             ORDER BY h.id;
             """,
             ("$team", team));
