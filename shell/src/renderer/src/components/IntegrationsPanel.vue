@@ -38,7 +38,7 @@ const newCli = ref('');
 const note = ref<string | null>(null);
 /** Signing in through a terminal on the computer: not in a read-only view (a Visitor). */
 const remote = computed(() => readOnly.value);
-/** A CLI the app does not know (not in its catalog, not added yet) runs a program on the computer: "Host terminals and programs". */
+/** A CLI the app does not know (not in its catalog, not added yet) runs a program on the computer, so it may be added here only from a view that is not read-only (a cloud viewer: with full access, not a read-only Workgroup Visitor). */
 const unknownCli = computed(() => !!newCli.value.trim() && !list.value.some((i) => i.name === newCli.value.trim()));
 const mayAddCli = computed(() => !unknownCli.value || !readOnly.value);
 const loaded = ref(false); // the first integrations.list answered (or failed)
