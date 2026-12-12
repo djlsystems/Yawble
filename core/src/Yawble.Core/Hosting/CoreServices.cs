@@ -681,6 +681,9 @@ public sealed class CoreServices : IAsyncDisposable
         // change (MacSelfUpdate), its zip verified in a staging folder first (MacBundleCheck).
         var linuxSelfUpdate = OperatingSystem.IsLinux() && Yawble.Core.Updates.LinuxSelfUpdate.InstallFolder(AppContext.BaseDirectory) is not null;
         var macTarget = OperatingSystem.IsMacOS() ? Yawble.Core.Updates.MacSelfUpdate.ForThisApp(AppContext.BaseDirectory) : null;
+        // A development run (the shell not packaged: scripts/run-dev.cmd) is updated by building its source again: it
+        // checks for releases but downloads and installs none.
+        var devRun = Yawble.Core.Updates.UpdateService.IsDevRun(Environment.GetEnvironmentVariable(Yawble.Core.Updates.UpdateService.DevRunVariable));
         var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Yawble-Updater/1");
         Yawble.Core.Updates.IInstallerCheck updateCheck = OperatingSystem.IsLinux() ? new Yawble.Core.Updates.LinuxTarballCheck()
@@ -689,14 +692,14 @@ public sealed class CoreServices : IAsyncDisposable
         Updates = new Yawble.Core.Updates.UpdateService(_dataDir, _database, CoreInfo.Version,
             new Yawble.Core.Updates.GitHubReleaseFeed(updateHttp),
             updateCheck,
-            canInstall: OperatingSystem.IsWindows() || linuxSelfUpdate || macTarget?.App is not null,
+            canInstall: !devRun && (OperatingSystem.IsWindows() || linuxSelfUpdate || macTarget?.App is not null),
             // macOS: the running app's architecture (an x64 app under Rosetta updates to the x64 zip).
             arch: (OperatingSystem.IsMacOS() ? System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture : System.Runtime.InteropServices.RuntimeInformation.OSArchitecture)
                 == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64",
             log: _log, managed: Yawble.Core.Updates.UpdatePolicy.Managed, os: OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "mac" : "win",
             // Linux has no signed installer, so its checksum file is signed instead; macOS's SHA256SUMS-mac is signed with the same key.
             sumsKeys: OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? Yawble.Core.Updates.ReleaseSignature.PinnedKeys : null,
-            installProblem: macTarget?.Problem);
+            installProblem: devRun ? Yawble.Core.Updates.UpdateService.DevRunProblem : macTarget?.Problem);
         // Every log, for the Logs dialog, its pruning and the daily retention sweep.
         Logs = new Yawble.Core.Logs.LogService(_dataDir, _database, log: _log);
         // logs.tail: new entries pushed to who tails them (the Diagnostics log as written, the activity log while a tail is open).
