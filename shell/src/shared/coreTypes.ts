@@ -355,9 +355,10 @@ export interface AgentProfileRow {
   argsBefore: string[]; argsAfter: string[]; removedArgs: string[]; createdAt?: string; updatedAt?: string;
 }
 export interface ArgRefusal { argument: string; reason: string }
-/** agents.test {cli, agent?, diagnostic}: the CLI's (or a custom agent's) TUI in a sandbox, on this terminal channel.
- *  agent: the name it runs as; commandLine: the exact interactive command line (also the terminal's first line). */
-export interface AgentTestStarted { channel: string; diagnostic: boolean; agent?: string; commandLine?: string; runId?: string }
+/** agents.test {cli, agent?, model?, diagnostic}: the CLI's (or a custom agent's) TUI in a sandbox, on this terminal channel.
+ *  agent: the name it runs as; commandLine: the exact interactive command line (also the terminal's first line);
+ *  model: the model picked for this session (null or absent: the agent's default). */
+export interface AgentTestStarted { channel: string; diagnostic: boolean; agent?: string; commandLine?: string; runId?: string; model?: string | null }
 /** A live agent Terminal / Test session (agents.testSessions; window only). agent: the custom agent's name, or the CLI id. */
 export interface AgentTestSession { cli: string; agent: string; kind: 'terminal' | 'test'; startedAt: string; runId?: string }
 /** The push when one starts or ends (agents.testChanged; never over the Cloud Link). */

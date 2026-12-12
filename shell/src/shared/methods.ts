@@ -170,7 +170,7 @@ export const CORE_METHODS = {
   'agents.install': m<{ cli: string }, AgentTerminalOpened | AgentInstalled>(),
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
-  'agents.test': m<{ cli: string; agent?: string | null; diagnostic?: boolean }, AgentTestStarted>(),
+  'agents.test': m<{ cli: string; agent?: string | null; model?: string; diagnostic?: boolean }, AgentTestStarted>(),
   'agents.testSessions': m<None, AgentTestSession[]>(),
   // yawble-agent only: the core downloads the newest release when it is newer than the one installed.
   'agents.update': m<{ cli: 'yawble-agent' }, AgentUpdated>(),
