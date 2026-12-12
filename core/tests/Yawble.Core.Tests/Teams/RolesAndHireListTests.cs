@@ -771,10 +771,15 @@ public class RolesAndHireListTests
                 }
             }
             long team;
-            using (var store = new BusStore(cs)) team = store.CreateTeam("Alpha");
             using (var c = new Microsoft.Data.Sqlite.SqliteConnection(cs))
             {
                 c.Open();
+                // The team goes in as a database of that age held it: the store's CreateTeam needs later tables.
+                using (var insert = c.CreateCommand())
+                {
+                    insert.CommandText = "INSERT INTO teams (name, created_at) VALUES ('Alpha', '2026-12-01T00:00:00Z') RETURNING id;";
+                    team = (long)insert.ExecuteScalar()!;
+                }
                 Sql(c, $"INSERT INTO team_hire_list (team_id, role, agent, model, position) VALUES ({team}, 'Developer', 'codex', 'gpt-5', 0), ({team}, 'Tester', 'claude', NULL, 1);");
             }
             Assert.Contains("0083_hire_list_balance", Yawble.Core.Storage.SchemaMigrator.Migrate(cs));
