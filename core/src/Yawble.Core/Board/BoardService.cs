@@ -20,7 +20,7 @@ namespace Yawble.Core.Board;
 public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>? log = null)
 {
     /// <summary>A deleted team's cards go with it.</summary>
-    public void ForgetTeam(string team) => store.DeleteTeam(team);
+    public void ForgetTeam(long teamId) => store.DeleteTeam(teamId);
 
     public const string ChangedEvent = "board.changed";
 

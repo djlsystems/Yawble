@@ -30,8 +30,9 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   NOT and always fail with "Unable to connect", even for an allowed host. Never test the network with them: run the
   real command (`dotnet restore`, `npm ci`) or `curl.exe -sS -o NUL -w "%{http_code}" <url>`. Only a 403 "host not on
   this agent's allowlist" means the person must allow a host: call `request_host` once with every host the card needs
-  (`hosts`, and a reason), then hand back as `blocked` on those hosts. Never retry in a loop or try another site (the
-  `dev-tools` skill, Network).
+  (`hosts`, and a reason), then hand back as `blocked` on those hosts. A 502 with "name did not resolve" is an allowed
+  host whose name does not exist in DNS, not a missing allowance: never ask for it again, report it. Never retry in a
+  loop or try another site (the `dev-tools` skill, Network).
 - If the team has more repositories, your run's prompt lists them with their paths. A writable one is your own clone
   too, on the same branch: commit there the same way, and it comes back the same way. A read-only one is a reference
   you can read but never change.
