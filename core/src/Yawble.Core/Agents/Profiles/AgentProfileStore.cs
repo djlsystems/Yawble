@@ -85,7 +85,7 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
         var model = defaultModel ?? BuiltInRow(baseCli).DefaultModel;
         var now = Now();
         Exec("INSERT INTO agent_profiles (name, base_cli, custom, default_model, created_at, updated_at) VALUES ($n, $c, 1, $m, $t, $t);",
-            ("$n", name), ("$c", baseCli.ToString()), ("$m", model), ("$t", now));
+            ("$n", name), ("$c", BuiltInName(baseCli)), ("$m", model), ("$t", now));
         return Get(name)!;
     }
 
@@ -181,10 +181,17 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     {
         using var c = Open();
         return c.Query("SELECT id, name, base_cli, custom, default_model, args_before, args_after, removed_args, created_at, updated_at FROM agent_profiles WHERE " + where + ";",
-            r => new AgentProfile(r.GetInt64(0), r.GetString(1), Enum.Parse<AgentCli>(r.GetString(2)), r.GetInt64(3) != 0, r.GetString(4),
+            r => new AgentProfile(r.GetInt64(0), r.GetString(1), StoredCli(r.GetString(2)), r.GetInt64(3) != 0, r.GetString(4),
                 List(r.GetString(5)), List(r.GetString(6)), List(r.GetString(7)), r.GetString(8), r.GetString(9)),
             args);
     }
+
+    /// <summary>
+    /// A stored base_cli: the CLI's id ("yawble-agent", written now) or the enum name older versions wrote ("YawbleAgent").
+    /// </summary>
+    internal static AgentCli StoredCli(string stored) =>
+        BuiltIn(stored) ?? (Enum.TryParse<AgentCli>(stored, ignoreCase: true, out var cli) && Enum.IsDefined(cli) ? cli
+            : throw new InvalidOperationException($"'{stored}' is not a built-in agent"));
 
     private void Exec(string sql, params (string, object?)[] args)
     {
