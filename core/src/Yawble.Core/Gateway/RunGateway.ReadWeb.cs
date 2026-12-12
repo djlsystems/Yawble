@@ -55,12 +55,12 @@ public sealed partial class RunGateway
         }
         catch (SocketException e)
         {
-            await refuse("name did not resolve: " + e.SocketErrorCode, null);
+            await NameDidNotResolveAsync(s, head.Target, host, e.SocketErrorCode, ct);
             return;
         }
         if (addresses.Length == 0)
         {
-            await refuse("name did not resolve", null);
+            await NameDidNotResolveAsync(s, head.Target, host, SocketError.NoData, ct);
             return;
         }
         foreach (var a in addresses)
@@ -167,8 +167,7 @@ public sealed partial class RunGateway
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            Write(GatewayEventKinds.UpstreamError, false, null, "CONNECT", head.Target, 502, e.Message);
-            await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("could not connect"), false, ct);
+            await CouldNotConnectAsync(s, head.Target, e.Message, ct);
             return;
         }
         await using var _ = up;
