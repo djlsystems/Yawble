@@ -53,6 +53,17 @@ reached through the run's proxy) and the run's own token in `YAWBLE_AGENT_GATEWA
 The variables older builds read (`YAWBLE_AGENT_BASE_URL`, `YAWBLE_AGENT_API_KEY`, `YAWBLE_AGENT_AUTH_MODE`) are never
 set, and a run that would carry one is refused.
 
+## Terminal and Test
+
+Yawble Agent's tile (and each of your own agents based on it) has a **Terminal / Test model** picker: the models
+`agents.models` lists for yawble-agent, its default first, and Custom… for any other name. Terminal and Test run the
+picked model (`agents.test { model }`, as `--model` and `YAWBLE_AGENT_MODEL`); the default leaves the model as before.
+The pick is for these sessions only: the agent's own default model is not changed.
+
+A Terminal or Test session is not a team member, so it has no bus run. Its bus MCP server (yawble-bridge) is still
+started, and the session's gateway answers it as an MCP server with no tools: `initialize` succeeds and no error is
+printed.
+
 ## The computer policy
 
 While the organization this computer is attached to (Settings → Cloud Link) has a computer policy applied here, every

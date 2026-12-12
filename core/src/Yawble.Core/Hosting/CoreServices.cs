@@ -755,7 +755,9 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
                 new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
                 seen: Launch.ModelsSeen),
-            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
+            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
+            // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
+            cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.

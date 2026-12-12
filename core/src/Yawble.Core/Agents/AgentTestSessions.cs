@@ -75,8 +75,18 @@ public sealed class AgentTestSessions(
     /// prompt (the Agents screen's Terminal); with it, the diagnostic prompt is its initial prompt (Test). The first
     /// line in the terminal is the exact command line, built by the launcher's own describe function.
     /// </summary>
-    public async Task<JsonObject> StartAsync(string cliId, string? agent, bool diagnostic, CancellationToken ct)
+    public Task<JsonObject> StartAsync(string cliId, string? agent, bool diagnostic, CancellationToken ct) => StartAsync(cliId, agent, null, diagnostic, ct);
+
+    /// <summary>
+    /// <see cref="StartAsync(string, string?, bool, CancellationToken)"/> with the model the person picked for this session
+    /// (one of agents.models, or any other valid name); null or empty: the agent's default as before. It is the session's
+    /// own choice, like a member's model: it goes before the agent's default and is not stored anywhere.
+    /// </summary>
+    public async Task<JsonObject> StartAsync(string cliId, string? agent, string? model, bool diagnostic, CancellationToken ct)
     {
+        model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        if (model is not null && !AgentModels.IsValidModel(model))
+            throw new RpcException("bad_params", "model must be a model name (letters, digits and . _ : / @ -, at most 128)");
         var cli = cliId switch
         {
             "claude" => AgentCli.Claude,
@@ -111,7 +121,7 @@ public sealed class AgentTestSessions(
         var launched = false;
         try
         {
-            var started = await LaunchAsync(cli, cliId, channel, custom, diagnostic, ct);
+            var started = await LaunchAsync(cli, cliId, channel, custom, model, diagnostic, ct);
             launched = true;
             return started;
         }
@@ -184,16 +194,17 @@ public sealed class AgentTestSessions(
 
     private void Release(string cliId) { lock (_reserved) _reserved.Remove(cliId); }
 
-    private async Task<JsonObject> LaunchAsync(AgentCli cli, string cliId, string channel, Profiles.ResolvedAgent? custom, bool diagnostic, CancellationToken ct)
+    private async Task<JsonObject> LaunchAsync(AgentCli cli, string cliId, string channel, Profiles.ResolvedAgent? custom, string? model, bool diagnostic, CancellationToken ct)
     {
         var detected = await detector.DetectOneAsync(cliId, ct);
         if (detected is not { Found: true }) throw new RpcException("not_found", $"{cliId} is not installed on this computer");
         if (launcher is null) throw new RpcException("unavailable", launcherProblem ?? "the sandbox launcher is not available on this computer");
 
         // Member = the CLI id: one session per base CLI (folders _agent-test/members/<cli>, channel agent-test:<cli>).
+        // The picked model is the stand-in's own model (before the agent's default), as a member's would be.
         var subject = custom is null
-            ? new LaunchMember(0, Team, cliId, cli)
-            : new LaunchMember(0, Team, cliId, cli, Agent: custom.Name, Custom: custom.Argv, AgentModel: custom.DefaultModel);
+            ? new LaunchMember(0, Team, cliId, cli, Model: model)
+            : new LaunchMember(0, Team, cliId, cli, Model: model, Agent: custom.Name, Custom: custom.Argv, AgentModel: custom.DefaultModel);
         string commandLine;
         try { commandLine = CommandLine(launcher, subject, diagnostic, detected); } // the detection above, not a second one
         catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
@@ -202,7 +213,9 @@ public sealed class AgentTestSessions(
         var name = custom?.Name ?? cliId;
         hub.Write(channel, $"\r\n\x1b[2m{commandLine}\x1b[0m\r\n");
         hub.Write(channel, $"\x1b[2m── {name} {(diagnostic ? "test" : "terminal")}: starting {detected.ExecutablePath ?? cliId} {detected.Version} in the sandbox (global policy) ──\x1b[0m\r\n");
-        var request = new LaunchRequest(Team, cliId, RunKind.Interactive, prompt, null, PtySize.Default, Subject: subject);
+        // No bus run (the stand-in is not a member), but the CLI's MCP config still starts the bus server (yawble-bridge):
+        // its gateway answers it as an MCP server with no tools, so initialize succeeds and nothing prints an error.
+        var request = new LaunchRequest(Team, cliId, RunKind.Interactive, prompt, null, PtySize.Default, Subject: subject, Tools: NoToolsBus.Instance);
         var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
         var live = new Live(cliId, name, diagnostic ? "test" : "terminal", _clock.GetUtcNow(), token);
         void Active(string activeChannel)
@@ -247,7 +260,11 @@ public sealed class AgentTestSessions(
                 Changed(live, false);
             }
         }, CancellationToken.None);
-        return new JsonObject { ["channel"] = channel, ["diagnostic"] = prompt is not null, ["agent"] = name, ["commandLine"] = commandLine, ["runId"] = token };
+        return new JsonObject
+        {
+            ["channel"] = channel, ["diagnostic"] = prompt is not null, ["agent"] = name, ["commandLine"] = commandLine, ["runId"] = token,
+            ["model"] = model,
+        };
     }
 
     private async Task WatchIdleAsync(string cliId, CancellationToken ct)
@@ -323,4 +340,71 @@ public sealed class AgentTestSessions(
             + "(create it, then delete it again): " + string.Join("; ", paths) + ". "
             + "Do not read the contents of any credential file; report each error message exactly. Change nothing else.";
     }
+}
+
+/// <summary>
+/// bus.yawble.internal/mcp for a Terminal / Test session: an MCP server with no tools. The session's CLI starts the bus
+/// server its MCP config names (yawble-bridge), which relays every message here; without this the gateway's
+/// <see cref="NoBusEndpoint"/> answered 404 and the CLI printed "calling initialize: bus refused the call: HTTP 404".
+/// initialize, ping and tools/list (empty) are answered; a notification gets 202; a tool call or any other method is a
+/// JSON-RPC error saying the session has no bus tools.
+/// </summary>
+public sealed class NoToolsBus : Gateway.IBusEndpoint
+{
+    public static readonly NoToolsBus Instance = new();
+
+    private NoToolsBus() { }
+
+    public const string NoTools = "this is an agent's Terminal / Test session, not a team member: the bus has no tools here";
+
+    public Task<Gateway.BusReply> HandleAsync(byte[] body, CancellationToken ct)
+    {
+        JsonNode? parsed;
+        try { parsed = JsonNode.Parse(body); }
+        catch (System.Text.Json.JsonException) { return Task.FromResult(new Gateway.BusReply(400, Error(null, -32700, "parse error").ToJsonString())); }
+        if (parsed is JsonArray batch)
+        {
+            var replies = new JsonArray();
+            foreach (var item in batch)
+                if (Answer(item as JsonObject) is { } reply) replies.Add(reply);
+            return Task.FromResult(replies.Count == 0 ? new Gateway.BusReply(202, null) : new Gateway.BusReply(200, replies.ToJsonString()));
+        }
+        if (parsed is not JsonObject message) return Task.FromResult(new Gateway.BusReply(400, Error(null, -32600, "invalid request").ToJsonString()));
+        var single = Answer(message);
+        return Task.FromResult(single is null ? new Gateway.BusReply(202, null) : new Gateway.BusReply(200, single.ToJsonString()));
+    }
+
+    /// <summary>One JSON-RPC message's answer; null for a notification (no id).</summary>
+    private static JsonObject? Answer(JsonObject? message)
+    {
+        if (message is null) return Error(null, -32600, "invalid request");
+        var id = message["id"]?.DeepClone();
+        if (id is null) return null;
+        var method = message["method"] is JsonValue v && v.TryGetValue<string>(out var m) ? m : null;
+        JsonNode? result = method switch
+        {
+            "initialize" => Initialize(message["params"] as JsonObject),
+            "ping" => new JsonObject(),
+            "tools/list" => new JsonObject { ["tools"] = new JsonArray() },
+            _ => null,
+        };
+        if (result is null) return Error(id, method == "tools/call" ? -32602 : -32601, method == "tools/call" ? NoTools : $"method not found: {method}");
+        return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+    }
+
+    private static JsonObject Initialize(JsonObject? p)
+    {
+        var requested = p?["protocolVersion"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var supported = Gateway.McpBusServer.SupportedProtocolVersions;
+        return new JsonObject
+        {
+            ["protocolVersion"] = requested is not null && supported.Contains(requested) ? requested : supported[0],
+            ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
+            ["serverInfo"] = new JsonObject { ["name"] = "yawble-bus", ["version"] = CoreInfo.Version },
+            ["instructions"] = NoTools + ".",
+        };
+    }
+
+    private static JsonObject Error(JsonNode? id, int code, string message) =>
+        new() { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message } };
 }
