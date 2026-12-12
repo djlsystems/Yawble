@@ -164,9 +164,9 @@ public sealed partial class BusEngine
     /// is deleted again and the exception goes on, so a caller that never got the team's id has nothing to clean up in
     /// the database (backlog.dispatchNew, teams.create).
     /// </summary>
-    public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default)
+    public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default, string? key = null)
     {
-        var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct);
+        var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct, key);
         try
         {
             await RecordRepoAtCreationAsync(teamId, name, repoPath, ct);

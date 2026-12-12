@@ -115,6 +115,26 @@ public sealed class LogServiceTests : IDisposable
         Assert.Equal(times.OrderDescending(StringComparer.Ordinal), times);
     }
 
+    /// <summary>A tool call's row keeps "web/DeveloperAda" as written; renamed by hand, the team still finds it in All activity, by its id.</summary>
+    [Fact]
+    public void AfterTheTeamIsRenamedByHand_AllActivity_StillFindsItsToolCalls_UnderTheNewName()
+    {
+        Exec("UPDATE teams SET name = 'frontend' WHERE id = 1;");
+        var toolCalls = new Dictionary<string, string> { ["source"] = "Tool calls" };
+
+        var byTeam = Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Team: "frontend", Filters: toolCalls))));
+        Assert.Equal("gh allow", byTeam["event"]!.GetValue<string>());
+        Assert.Equal("frontend", byTeam["team"]!.GetValue<string>());
+        Assert.Equal("DeveloperAda", byTeam["member"]!.GetValue<string>());
+        Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Member: "frontend/DeveloperAda", Filters: toolCalls))));
+
+        // the old name is no team now: it finds none of them
+        Assert.Empty(Rows(Q(new LogQuery(LogSources.Activity, Team: "web", Filters: toolCalls))));
+        // a row no team is linked to still shows as written
+        Exec("INSERT INTO integration_calls (at, integration, team, member, args, decision) VALUES (@a, 'gh', 'gone', 'gone/Bo', '[]', 'allow');", ("@a", Ago(1)));
+        Assert.Equal("Bo", Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Member: "gone/Bo", Filters: toolCalls))))["member"]!.GetValue<string>());
+    }
+
     [Fact]
     public void TheManagersActivity_IncludesTheInstructionsItSent()
     {

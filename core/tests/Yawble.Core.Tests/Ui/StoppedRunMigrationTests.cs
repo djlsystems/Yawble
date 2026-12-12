@@ -43,6 +43,7 @@ public partial class StoppedRunTests
                 // (Its column is still named workflow here: 0060 renames it to deliverable.)
                 Assert.Throws<SqliteException>(() => Exec(c, "INSERT INTO board_cards (team, title, status, created_at, updated_at) VALUES ('w','x','stopped','t','t');"));
                 Exec(c, """
+                    INSERT INTO teams (name, created_at) VALUES ('web', 't0');
                     INSERT INTO board_cards (team, member, item, title, body, status, lane, placed, awaiting_manager, workflow, created_at, updated_at,
                                              cleared_at, ended_at, ended_how, started_at, timeline_rebuild, timeline_rebuilt)
                         VALUES ('web', 'Tomas', 'B007', 'A', 'body a', 'running', 'in-progress', 0, 1, 5, 't0', 't1', NULL, NULL, NULL, 't0', 0, 1),
@@ -73,7 +74,10 @@ public partial class StoppedRunTests
             Assert.Contains("0048_board_card_stopped", applied);
 
             using var db = Open(cs);
-            Assert.Equal(cardsBefore, Dump(db, "SELECT * FROM board_cards ORDER BY id;"));
+            // The columns a later step added (0099: the team's id) are not the 0047 database's.
+            var columns = string.Join(", ", Rows(db, "SELECT name FROM pragma_table_info('board_cards') WHERE name <> 'team_id' ORDER BY cid;"));
+            Assert.Equal(cardsBefore, Dump(db, $"SELECT {columns} FROM board_cards ORDER BY id;"));
+            Assert.Equal(["0"], Rows(db, "SELECT count(*) FROM board_cards WHERE team_id IS NULL;")); // each card found its team
             Assert.Equal(trailBefore, Dump(db, "SELECT * FROM board_trail ORDER BY id;"));
             Assert.Equal(timelineBefore, Dump(db, "SELECT * FROM board_timeline ORDER BY id;"));
             Assert.Equal(seqBefore, Dump(db, "SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'board_%' ORDER BY name;"));

@@ -51,7 +51,11 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
 
     // ---------------------------------------------------------------- cards
 
-    private const string CardColumns = "id, team, member, item, title, body, status, lane, placed, awaiting_manager, deliverable, created_at, updated_at, cleared_at, ended_at, ended_how, started_at, timeline_rebuilt";
+    // A card's team is read through its team id (0099): the team's name as it is now.
+    private static readonly string CardColumns = $"id, {TeamLink.NameOf("team_id", "team")}, member, item, title, body, status, lane, placed, awaiting_manager, deliverable, created_at, updated_at, cleared_at, ended_at, ended_how, started_at, timeline_rebuilt";
+
+    /// <summary>The card's team is the team the parameter $t names (in any letter case), by its id.</summary>
+    private static readonly string OfTeam = TeamLink.Is("team_id", "$t");
 
     private static CardRow ReadCard(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3),
@@ -61,19 +65,19 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
         r.StringOrNull(16), r.GetInt64(17) != 0);
 
     public IReadOnlyList<CardRow> Cards(string? team = null) =>
-        Query($"SELECT {CardColumns} FROM board_cards {(team is null ? "" : "WHERE team = $t COLLATE NOCASE")} ORDER BY updated_at DESC, id DESC;",
+        Query($"SELECT {CardColumns} FROM board_cards {(team is null ? "" : "WHERE " + OfTeam)} ORDER BY updated_at DESC, id DESC;",
             ReadCard, team is null ? [] : [("$t", team)]);
 
     public CardRow? Card(long id) => Query($"SELECT {CardColumns} FROM board_cards WHERE id = $id;", ReadCard, ("$id", id)).FirstOrDefault();
 
     /// <summary>The member's card in this deliverable (the newest, when there are several).</summary>
     public CardRow? CardOf(string team, string member, long deliverable) =>
-        Query($"SELECT {CardColumns} FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;",
+        Query($"SELECT {CardColumns} FROM board_cards WHERE {OfTeam} AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;",
             ReadCard, ("$t", team), ("$m", member), ("$w", deliverable)).FirstOrDefault();
 
     /// <summary>The member's card it is most likely working on: its newest card not in Done.</summary>
     public CardRow? OpenCardOf(string team, string member) =>
-        Query($"SELECT {CardColumns} FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND lane <> 'done' ORDER BY updated_at DESC, id DESC LIMIT 1;",
+        Query($"SELECT {CardColumns} FROM board_cards WHERE {OfTeam} AND member = $m COLLATE NOCASE AND lane <> 'done' ORDER BY updated_at DESC, id DESC LIMIT 1;",
             ReadCard, ("$t", team), ("$m", member)).FirstOrDefault();
 
     public IReadOnlyList<CardRow> CardsOfDeliverable(long deliverable) =>
@@ -83,9 +87,9 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     {
         var now = at ?? Now();
         var id = Scalar(
-            """
-            INSERT INTO board_cards (team, member, item, title, body, status, lane, deliverable, created_at, updated_at)
-            VALUES ($t, $m, $i, $title, $body, $s, $l, $w, $now, $now) RETURNING id;
+            $"""
+            INSERT INTO board_cards (team, team_id, member, item, title, body, status, lane, deliverable, created_at, updated_at)
+            VALUES ($t, {TeamLink.IdOf("$t")}, $m, $i, $title, $body, $s, $l, $w, $now, $now) RETURNING id;
             """,
             ("$t", team), ("$m", (object?)member ?? DBNull.Value), ("$i", (object?)item ?? DBNull.Value), ("$title", Clip(title, 80)),
             ("$body", body), ("$s", status), ("$l", lane), ("$w", (object?)deliverable ?? DBNull.Value), ("$now", now));
@@ -317,7 +321,7 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
 
     /// <summary>The team's cards wait on its Manager, or no longer do.</summary>
     public void SetAwaitingManager(string team, bool awaiting, long? cardId = null) =>
-        Exec($"UPDATE board_cards SET awaiting_manager = $a WHERE team = $t COLLATE NOCASE {(cardId is null ? "" : "AND id = $id")};",
+        Exec($"UPDATE board_cards SET awaiting_manager = $a WHERE {OfTeam} {(cardId is null ? "" : "AND id = $id")};",
             cardId is null ? [("$a", awaiting ? 1 : 0), ("$t", team)] : [("$a", awaiting ? 1 : 0), ("$t", team), ("$id", cardId)]);
 
     public void AddTrail(long cardId, string source, string kind, string text, string? at = null) =>
@@ -354,22 +358,34 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public IReadOnlyList<string> Hosts(long cardId) =>
         Query("SELECT host FROM board_card_hosts WHERE card_id = $c ORDER BY position;", r => r.GetString(0), ("$c", cardId));
 
-    /// <summary>A deleted team's cards go with it, and their trails, timelines, retries and hosts: all of them, or none.</summary>
-    public void DeleteTeam(string team) =>
-        Together("delete_team", [("$t", team)],
-            "DELETE FROM board_card_hosts WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
-            "DELETE FROM board_card_retries WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
-            "DELETE FROM board_trail WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
-            "DELETE FROM board_timeline WHERE card_id IN (SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE);",
-            "DELETE FROM board_cards WHERE team = $t COLLATE NOCASE;");
+    /// <summary>
+    /// A deleted team's cards go with it, and their trails, timelines, retries and hosts: all of them, or none. By the
+    /// team's id, so it works after the team's own row is gone.
+    /// </summary>
+    public void DeleteTeam(long teamId) =>
+        Together("delete_team", [("$id", teamId)],
+            "DELETE FROM board_card_hosts WHERE card_id IN (SELECT id FROM board_cards WHERE team_id = $id);",
+            "DELETE FROM board_card_retries WHERE card_id IN (SELECT id FROM board_cards WHERE team_id = $id);",
+            "DELETE FROM board_trail WHERE card_id IN (SELECT id FROM board_cards WHERE team_id = $id);",
+            "DELETE FROM board_timeline WHERE card_id IN (SELECT id FROM board_cards WHERE team_id = $id);",
+            "DELETE FROM board_cards WHERE team_id = $id;");
 
     /// <summary>A removed member's cards become unassigned.</summary>
     public void Unassign(string team, string member) =>
-        Exec("UPDATE board_cards SET member = NULL WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE;", ("$t", team), ("$m", member));
+        Exec($"UPDATE board_cards SET member = NULL WHERE {OfTeam} AND member = $m COLLATE NOCASE;", ("$t", team), ("$m", member));
 
     // ---------------------------------------------------------------- backlog
 
-    private const string ItemColumns = "id, team, title, body, state, position, archived_at, dispatched_team, dispatched_deliverable, dispatched_at, created_at, updated_at, type";
+    private static readonly string ItemColumns = ItemColumnsOf("");
+
+    /// <summary>
+    /// An item's columns, each with the table's <paramref name="alias"/> ("i." or none). Its team and the team it was
+    /// dispatched to are read through their ids (0099): their names as they are now.
+    /// </summary>
+    private static string ItemColumnsOf(string alias) =>
+        $"{alias}id, {TeamLink.NameOf(alias + "team_id", alias + "team")}, {alias}title, {alias}body, {alias}state, {alias}position, {alias}archived_at, " +
+        $"{TeamLink.NameOf(alias + "dispatched_team_id", alias + "dispatched_team")}, {alias}dispatched_deliverable, {alias}dispatched_at, " +
+        $"{alias}created_at, {alias}updated_at, {alias}type";
 
     private static ItemRow ReadItem(SqliteDataReader r) => new(
         r.GetInt64(0), r.StringOrNull(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5),
@@ -390,16 +406,16 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
         var kind = BacklogTypes.Canonical(type) ?? throw new ArgumentException(BacklogTypes.Refusal, nameof(type));
         var now = Now();
         var position = ScalarDouble("SELECT coalesce(max(position), 0) + 1 FROM backlog_items;");
-        var id = Scalar("INSERT INTO backlog_items (team, title, body, type, position, created_at, updated_at) VALUES ($t, $title, $b, $type, $p, $now, $now) RETURNING id;",
+        var id = Scalar($"INSERT INTO backlog_items (team, team_id, title, body, type, position, created_at, updated_at) VALUES ($t, {TeamLink.IdOf("$t")}, $title, $b, $type, $p, $now, $now) RETURNING id;",
             ("$t", (object?)team ?? DBNull.Value), ("$title", Clip(title, 200)), ("$b", body), ("$type", kind), ("$p", position), ("$now", now));
         return Item(id)!;
     }
 
     public void SaveItem(ItemRow i) =>
         Exec(
-            """
-            UPDATE backlog_items SET team = $t, title = $title, body = $b, state = $s, type = $type, position = $p, archived_at = $ar,
-                   dispatched_team = $dt, dispatched_deliverable = $dw, dispatched_at = $da, updated_at = $now WHERE id = $id;
+            $"""
+            UPDATE backlog_items SET team = $t, team_id = {TeamLink.IdOf("$t")}, title = $title, body = $b, state = $s, type = $type, position = $p, archived_at = $ar,
+                   dispatched_team = $dt, dispatched_team_id = {TeamLink.IdOf("$dt")}, dispatched_deliverable = $dw, dispatched_at = $da, updated_at = $now WHERE id = $id;
             """,
             ("$t", (object?)i.Team ?? DBNull.Value), ("$title", Clip(i.Title, 200)), ("$b", i.Body), ("$s", i.State),
             ("$type", BacklogTypes.Canonical(i.Type) ?? throw new ArgumentException(BacklogTypes.Refusal, nameof(i))), ("$p", i.Position),
@@ -435,11 +451,11 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public sealed record DispatchRow(long Id, long ItemId, string Team, long Deliverable, string DispatchedAt, string? DispatchedBy);
 
     public void AddDispatch(long itemId, string team, long deliverable, string? by) =>
-        Exec("INSERT INTO backlog_dispatches (item_id, team, deliverable, dispatched_at, dispatched_by) VALUES ($i, $t, $w, $at, $by);",
+        Exec($"INSERT INTO backlog_dispatches (item_id, team, team_id, deliverable, dispatched_at, dispatched_by) VALUES ($i, $t, {TeamLink.IdOf("$t")}, $w, $at, $by);",
             ("$i", itemId), ("$t", team), ("$w", deliverable), ("$at", Now()), ("$by", (object?)by ?? DBNull.Value));
 
     public IReadOnlyList<DispatchRow> Dispatches(long itemId) =>
-        Query("SELECT id, item_id, team, deliverable, dispatched_at, dispatched_by FROM backlog_dispatches WHERE item_id = $i ORDER BY id DESC;",
+        Query($"SELECT id, item_id, {TeamLink.NameOf("team_id", "team")}, deliverable, dispatched_at, dispatched_by FROM backlog_dispatches WHERE item_id = $i ORDER BY id DESC;",
             r => new DispatchRow(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.StringOrNull(5)),
             ("$i", itemId));
 

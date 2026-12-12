@@ -159,6 +159,33 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void TeamKeys_AreReadByAnyViewer_AndChangedOrTheNoticeDismissedOnlyByAFullOne()
+    {
+        foreach (var read in new[] { "teams.keys", "teams.suggestKey", "teams.keyNotice" })
+        {
+            Assert.True(RemoteAccess.OnAllowList(read));
+            Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds[read]);
+            Assert.Null(RemoteAccess.Refusal(read, new JsonObject { ["name"] = "Web Platform" }, RemoteAccess.Read));
+        }
+        foreach (var change in new[] { "teams.setKey", "teams.dismissKeyNotice" })
+        {
+            Assert.True(RemoteAccess.OnAllowList(change));
+            Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[change]);
+            Assert.Equal(Visitor, RemoteAccess.Refusal(change, new JsonObject { ["teamId"] = 1, ["key"] = "WEB" }, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(change, new JsonObject { ["teamId"] = 1, ["key"] = "WEB" }, RemoteAccess.Full));
+        }
+    }
+
+    [Fact]
+    public void RenamingATeam_IsAFullViewersChange()
+    {
+        Assert.True(RemoteAccess.OnAllowList("teams.rename"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.rename"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.rename", new JsonObject { ["teamId"] = 1, ["name"] = "Web" }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.rename", new JsonObject { ["teamId"] = 1, ["name"] = "Web" }, RemoteAccess.Full));
+    }
+
+    [Fact]
     public void TheDeliverableExpirySetting_ReadsWithoutDays_ChangesWithThem_AndExtendIsAChange()
     {
         // teams.deliverableExpiry is a get-or-set on "days"; bus.deliverableExtend changes the deliverable.
