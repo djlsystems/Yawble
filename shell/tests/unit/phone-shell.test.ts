@@ -217,7 +217,7 @@ describe('the shell on a phone: the drawer', () => {
     // No Terminal for a Visitor (the core refuses every terminal call to a read-only viewer).
     expect(items).toEqual(['drawer-theme:system', 'drawer-theme:light', 'drawer-theme:dark', 'drawer-checkUpdates', 'drawer-about', 'drawer-go:settings-agents']);
     expect(w.get('[data-test="drawer-theme:system"]').attributes('aria-checked')).toBeDefined();
-    // The read-only chip is on the page, outside the drawer, so it shows whether the drawer is open or not.
+    // The read-only chip is on the page, outside the drawer (the stylesheet hides it while the drawer is open).
     const chip = document.querySelector('[data-test=remote-access-chip]');
     expect(chip?.textContent).toBe('Read-only (Workgroup Visitor)');
     expect(w.get('[data-test=sidebar]').element.contains(chip)).toBe(false);
@@ -594,6 +594,31 @@ describe('the phone shell around the view', () => {
     setWidth(390);
     const f = keep(mount(host, { attachTo: document.body }));
     expect(f.get('.modal > header.row').element.matches(selector)).toBe(false);
+  });
+
+  it('the Visitor chip hides while the phone drawer is open, inside the phone block only; the top strip stays', async () => {
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/styles.css'), 'utf8');
+    const at = css.indexOf('@media (max-width: 759.98px) {');
+    const end = at + css.slice(at).search(/\r?\n\}\r?\n/); // the block's closing brace
+    expect(end).toBeGreaterThan(at);
+    const m = /(:root\[data-remote-access="read"\]:has\([^{]*\.drawer-open[^{]*\)[^{]*\.remote-access-chip)\s*\{\s*display: none;?\s*\}/.exec(css);
+    expect(m).not.toBeNull();
+    expect(m!.index).toBeGreaterThan(at); // inside the phone block only
+    expect(m!.index).toBeLessThan(end);
+    expect(m![1]).toContain('.app.phone.drawer-open'); // the phone shell's own drawer, not an embedded one
+    // The strip above the top bar's buttons is not tied to the drawer: it is there open or closed.
+    expect(css.slice(at, end)).toMatch(/:root\[data-remote-access="read"\] \.app\.phone > \.main > header\.bar \{ padding-top: calc\(32px/);
+    // The class the rule keys on follows the drawer.
+    setWidth(390);
+    const { w } = await mountApp({ remote: true });
+    applyRemoteAccess('read');
+    await nextTick();
+    const app = w.get('.app');
+    expect(app.classes()).not.toContain('drawer-open');
+    await w.get('[data-test=drawer-toggle]').trigger('click');
+    expect(app.classes()).toEqual(expect.arrayContaining(['phone', 'drawer-open']));
+    await w.get('[data-test=drawer-scrim]').trigger('click');
+    expect(app.classes()).not.toContain('drawer-open');
   });
 });
 
