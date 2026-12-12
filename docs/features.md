@@ -356,7 +356,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   member's home, and the agent is told to read that whole file first and follow it as its prompt. The member's next
   long prompt replaces the file. A prompt that cannot be written there fails the run, saying why.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
-  is logged.
+  is logged. A host that is not allowed is answered 403 Forbidden "host not on this agent's allowlist": only that
+  means the person must allow it. An allowed host whose name does not resolve is answered 502 Bad Gateway with the
+  header `X-Yawble-Gateway: name did not resolve: <host>` and a body saying the host is allowed and its name does not
+  exist in DNS (yet); an allowed host that does not answer gives 502 with `X-Yawble-Gateway: could not connect:
+  <host:port>`. Neither is a refusal: the agent does not ask for the host again, it reports the missing name (a
+  subdomain not created yet, a typo) or the silent host.
 - **Network requests**: when a run is refused a host name that is not on its allowlist, the person is asked in
   **Needs you**. There is one request per team, member and host (repeats only count up). The agent can add why with
   its `request_host` tool. One member's waiting requests that share a registrable domain (the eTLD+1, by the bundled
@@ -1039,6 +1044,8 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     host. The run's other successful model requests are not rows here: they are counted in **Model usage**. Rows
     written one per model request before this are removed when the app updates by the same rule, so an old run still
     shows the success that followed a problem.
+    An allowed host whose name does not resolve is logged as an `upstream-error` row with status 502, not
+    `connect-denied`: only a host off the allowlist is a refusal.
     A plain-http request to a host that is not allowed (`host-denied`) and a refused HTTPS connection
     (`connect-denied`), refused again in the same run, are both counted on one row: that run's first row for the host
     (for `connect-denied`, the host and port it asked for). A host's plain-http and HTTPS refusals stay two rows. Its

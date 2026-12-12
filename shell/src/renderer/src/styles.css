@@ -194,11 +194,15 @@ code, .mono { font-family: ui-monospace, monospace; font-size: 12px; }
      its one-line min-width 0). The row rule is :where(.row), so a component's own nowrap row still wins too. */
   :is(input, select, textarea).grow { min-width: min(12rem, 100%); }
   :where(.row):has(> :is(input, select, textarea).grow) { flex-wrap: wrap; }
-  /* The read-only chip moves to the top bar's right end (the top bar keeps that room free), clear of the message box. */
-  .remote-access-chip { left: auto; bottom: auto; right: calc(8px + env(safe-area-inset-right, 0px)); top: calc(15px + env(safe-area-inset-top, 0px)); }
-  /* Only the shell's own top bar (App.vue's main > header.bar): a bare .bar also matched the Composer's, the Documents'
-     and the Logs' bars, and squeezed the Composer's pickers for a Visitor. */
-  :root[data-remote-access="read"] .app.phone > .main > header.bar { padding-right: calc(150px + env(safe-area-inset-right, 0px)); }
+  /* The read-only chip moves to the top right, clear of the message box: 4 px from the top, 24 px tall. */
+  .remote-access-chip { left: auto; bottom: auto; right: calc(8px + env(safe-area-inset-right, 0px)); top: calc(4px + env(safe-area-inset-top, 0px));
+    line-height: 16px; box-sizing: border-box; height: 24px; white-space: nowrap; }
+  /* The shell's top bar keeps a strip above its buttons for the chip (4 + 24 + 4 px). Room at the right end did not fit:
+     the chip is about 183 px wide, and a team page's menu, Ask the Concierge, theme, bell and gear need about 240 px, so
+     the gear (390 px wide) or the bell and gear (360 px) sat under the chip and the title was squeezed to nothing. The
+     strip keeps the whole width for the buttons and the title. Only App.vue's main > header.bar: a bare .bar also matched the Composer's, the
+     Documents' and the Logs' bars. */
+  :root[data-remote-access="read"] .app.phone > .main > header.bar { padding-top: calc(32px + env(safe-area-inset-top, 0px)); }
   /* A dialog's sheet (Modal.vue) covers the top bar, so its own header keeps the chip's room: Close stays left of the
      chip. The chip ("Read-only (Workgroup Visitor)", remoteAccess.ts) is about 183 px wide and 8 px from the edge, so
      the room is 196 px (150 px left 51% of Close under it); a 360 px phone still gives the title about 98 px. Only a
