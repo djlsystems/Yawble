@@ -18,9 +18,9 @@ import { usePhone } from '../phone';
  * One tool ask in Needs you: a developer tool from the app's catalog that a member asked for, with who asked, why, and
  * the exact command. Install calls tools.install (winget on Windows, pkexec on Linux) and shows its progress; a
  * cancelled or refused install keeps the item open. Where the app cannot install, the item shows the command and
- * Check again. A remote view installs only while "Installs and updates" is allowed for the Cloud Link (the install
- * still runs on the computer, where Windows may ask for permission). Everything shown is agent-influenced text: always
- * plain text ({{ }}), never HTML.
+ * Check again. A cloud viewer may install with full access, not as a read-only Workgroup Visitor (the install still
+ * runs on the computer, where Windows may ask for permission). Everything shown is agent-influenced text: always plain
+ * text ({{ }}), never HTML.
  */
 const props = defineProps<{ ask: ToolAsk; api: YawbleApi }>();
 const emit = defineEmits<{ installed: [r: ToolInstallResult]; answered: [r: ToolInstallResult | ToolNotNowResult] }>();
