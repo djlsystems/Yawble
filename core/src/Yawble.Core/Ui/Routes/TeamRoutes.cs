@@ -27,6 +27,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // they use the person's own git and gh sign-in, so a Cloud Link Visitor may not (RemoteAccess).
         routes.Change("teams.checkRepos", async (p, ct) => await CheckReposAsync(p, ct));
         routes.Change("teams.githubRepos", async (p, ct) => await GitHubReposAsync(ct));
+        // Team keys: every team's key and old keys (Settings > Teams), the suggestion for a new team's name (the New team
+        // dialog), a key change (audited, a full viewer's), and the one-time notice of the keys the update gave.
+        routes.Read("teams.keys", async (p, ct) => KeysJson(await bus.TeamKeysAsync(ct)));
+        routes.Read("teams.suggestKey", async (p, ct) => new JsonObject { ["key"] = await bus.SuggestTeamKeyAsync(p.OptStr("name"), ct), ["rule"] = Teams.TeamKeys.RuleText });
+        routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(p.Long("teamId"), p.OptStr("key"), ct)));
+        routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
+        routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
         // Settings > Teams: the default agents for new teams, the member-name list and its country.
         routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
@@ -74,6 +81,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)));
     }
 
+    /// <summary>A team's key as the window shows it: {teamId, name, uid, key, keyConfirmed, aliases}.</summary>
+    private static JsonObject KeyJson(TeamKeyRow k) => new()
+    {
+        ["teamId"] = k.TeamId,
+        ["name"] = k.Name,
+        ["uid"] = k.Uid,
+        ["key"] = k.Key,
+        ["keyConfirmed"] = k.KeyConfirmed,
+        ["aliases"] = new JsonArray(k.Aliases.Select(a => (JsonNode?)a).ToArray()),
+    };
+
+    /// <summary>{teams: [team key]} (teams.keys, teams.keyNotice).</summary>
+    private static JsonObject KeysJson(IReadOnlyList<TeamKeyRow> rows) => new() { ["teams"] = new JsonArray(rows.Select(r => (JsonNode?)KeyJson(r)).ToArray()) };
+
     /// <summary>teams.hireList / teams.setHireList name the team as team (its id or name) or teamId.</summary>
     private async Task<long> HireListTeamAsync(RpcArgs p, CancellationToken ct)
     {
@@ -119,7 +140,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     /// <summary>
     /// teams.create {name, managerName?, managerCli?, members?: [{name, cli, model?, role?}], hireList?: [{role, agent, model}],
-    /// repos?: [{url} | {path}], noRepo?} -> {teamId, main, added}. The repositories: the first is the main one, the rest are
+    /// repos?: [{url} | {path}], noRepo?, key?} -> {teamId, key, main, added}. key: the team's key (any case; absent or
+    /// blank: the suggestion for the name), refused before anything is made when the rule does not allow it (bad_key) or
+    /// another team holds it (key_taken). The repositories: the first is the main one, the rest are
     /// added (writable); repoUrl or repoPath alone still work as a one-item list. Neither a repository nor noRepo is refused
     /// (<see cref="Teams.NewTeamRepos.NoneGiven"/>); noRepo makes the app's own empty repository at the first run. Every
     /// repository is checked first (teams.checkRepos) and any refusal makes nothing; a failure after that takes back what
@@ -139,6 +162,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         var team = name.Trim();
         if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
             throw new RpcException("exists", $"a team named {team} already exists");
+        // The key, when given, is checked before anything is made (bad_key, key_taken); absent or blank: the suggestion.
+        var key = p.OptStr("key") is { } typedKey && !string.IsNullOrWhiteSpace(typedKey) ? await bus.CheckTeamKeyAsync(typedKey, null, ct) : null;
         var list = RepoList(p);
         var noRepo = p.Flag("noRepo");
         if (list.Count == 0 && !noRepo) throw new RpcException("no_repo", Teams.NewTeamRepos.NoneGiven);
@@ -168,7 +193,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
                     await Teams.NewTeamRepos.InitIfEmptyAsync(team, main.Path!, checks[0], repos!, inited, ct);
                 }
             }
-            teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct);
+            teamId = await bus.CreatePlannedTeamAsync(name, plan, repoPath, ct, key);
             for (var i = 1; i < list.Count; i++)
             {
                 var r = list[i];
@@ -191,6 +216,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         return new JsonObject
         {
             ["teamId"] = teamId.Value,
+            ["key"] = (await bus.TeamKeysAsync(ct)).FirstOrDefault(k => k.TeamId == teamId.Value)?.Key,
             ["main"] = list.FirstOrDefault()?.Text,
             ["added"] = added,
         };
