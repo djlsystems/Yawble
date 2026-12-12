@@ -5,8 +5,9 @@ import { when } from '../api';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import {
-  DEVICES_CHANGED, PENDING_MS, accessChoices, decideLater, deviceErrorText, devicesOf, laterKids, reviewKid, stillWaiting,
-  type LinkPendingDevice,
+  DEVICES_CHANGED, PENDING_MS, accessChoices, allowKid, decideLater, deviceErrorText, devicesOf, laterKids, reviewKid,
+  stillDenied, stillWaiting,
+  type LinkDeniedDevice, type LinkPendingDevice,
 } from '../linkDevices';
 
 // A browser asks to enrol its key on this computer (device.enroll from the remote view): the window shows the request
@@ -14,10 +15,16 @@ import {
 // the one the browser shows) and the access to give, never more than the cloud said. Approve / Deny answer it; Decide
 // later closes it (Settings › Cloud Link lists it with Review). A request that leaves the list (a push, or answered
 // elsewhere) or passes its 10 minutes closes the dialog. The window only: mounted when the app is not a remote view.
+//
+// "Allow it after all" on a denied request (Settings › Cloud Link, Denied recently) opens the same dialog for it: the
+// same facts and access choice, Approve sends link.allowDeniedDevice, Cancel closes it. It closes when the entry leaves
+// the list or reaches its retryAt.
+// While Approve or Deny runs, Escape, the close button and the backdrop do nothing, so a refusal is shown here.
 const props = defineProps<{ api: YawbleApi }>();
 
 const pending = ref<LinkPendingDevice[]>([]);
-/** The clock, moved on when the request shown reaches its 10 minutes. */
+const denied = ref<LinkDeniedDevice[]>([]);
+/** The clock, moved on when the entry shown reaches its end. */
 const now = ref(Date.now());
 const access = ref<'full' | 'read'>('read');
 const error = ref<string | null>(null);
@@ -26,42 +33,74 @@ let off: (() => void) | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const waiting = computed(() => pending.value.filter((p) => stillWaiting(p, now.value) && !laterKids.value.has(p.kid)));
+/** The denied request "Allow it after all" asked for, while it is still listed. */
+const allow = computed(() => (allowKid.value
+  ? denied.value.find((d) => d.kid === allowKid.value && stillDenied(d, now.value)) ?? null : null));
 /** The request shown: the one Review asked for, else the oldest. */
 const request = computed(() => waiting.value.find((p) => p.kid === reviewKid.value) ?? waiting.value[0] ?? null);
-const choices = computed(() => (request.value ? accessChoices(request.value) : []));
+/** What the dialog shows: the person's own "Allow it after all" first, else a request that waits. */
+const entry = computed(() => allow.value ?? request.value);
+const choices = computed(() => (entry.value ? accessChoices(entry.value) : []));
 
-function set(d: unknown) { pending.value = devicesOf(d).pending; now.value = Date.now(); }
+function set(d: unknown) {
+  const all = devicesOf(d);
+  pending.value = all.pending;
+  denied.value = all.denied;
+  now.value = Date.now();
+}
 
-// A new request shown: its default access (the cloud's word, never higher), no old error, and a timer for its end.
-watch(() => request.value?.kid, () => {
-  const r = request.value;
+/** When the entry shown ends by the clock: a request's 10 minutes, a denied entry's retryAt. */
+function endOf(): number {
+  if (allow.value) return Date.parse(allow.value.retryAt);
+  return request.value ? Date.parse(request.value.requestedAt) + PENDING_MS : NaN;
+}
+
+// A new entry shown: its default access (the cloud's word, never higher), no old error, and a timer for its end.
+watch(() => `${allow.value ? 'allow' : 'request'}:${entry.value?.kid ?? ''}`, () => {
+  const r = entry.value;
   error.value = null;
   if (r) access.value = r.cloudAccess === 'full' ? 'full' : 'read';
   if (timer) clearTimeout(timer);
   timer = null;
-  const t = r ? Date.parse(r.requestedAt) : NaN;
-  if (!Number.isNaN(t)) timer = setTimeout(() => { now.value = Date.now(); }, Math.max(0, t + PENDING_MS - Date.now()) + 50);
+  const t = endOf();
+  if (!Number.isNaN(t)) timer = setTimeout(() => { now.value = Date.now(); }, Math.max(0, t - Date.now()) + 50);
 }, { immediate: true });
 
+// The denied entry asked for left the list (allowed, or its time came): the ask is over.
+watch(allow, (a, old) => { if (!a && old && allowKid.value === old.kid) allowKid.value = null; });
+
 async function answer(how: 'approve' | 'deny') {
-  const r = request.value;
+  const r = entry.value;
   if (!r || doing.value) return;
+  const allowing = !!allow.value;
   error.value = null;
   doing.value = how;
   try {
     // Never more than the cloud said, whatever the select holds.
     const given = accessChoices(r).includes(access.value) ? access.value : 'read';
-    set(how === 'approve'
-      ? await props.api.call('link.approveDevice', { kid: r.kid, access: given })
-      : await props.api.call('link.denyDevice', { kid: r.kid }));
+    if (allowing) {
+      set(await props.api.call('link.allowDeniedDevice', { kid: r.kid, access: given }));
+      allowKid.value = null;
+    } else {
+      set(how === 'approve'
+        ? await props.api.call('link.approveDevice', { kid: r.kid, access: given })
+        : await props.api.call('link.denyDevice', { kid: r.kid }));
+    }
   } catch (e) {
-    error.value = deviceErrorText(e, 'request');
+    error.value = deviceErrorText(e, allowing ? 'denied' : 'request');
   } finally {
     doing.value = null;
   }
 }
 
 function later() { if (request.value) decideLater(request.value.kid); }
+function cancelAllow() { allowKid.value = null; }
+/** Escape, the close button and the backdrop: nothing while an answer runs. */
+function close() {
+  if (doing.value) return;
+  if (allow.value) cancelAllow();
+  else later();
+}
 
 onMounted(async () => {
   off = props.api.onEvent?.((e) => { if (e.event === DEVICES_CHANGED) set(e.data); }) ?? null;
@@ -72,27 +111,34 @@ onBeforeUnmount(() => { off?.(); if (timer) clearTimeout(timer); });
 </script>
 
 <template>
-  <Modal v-if="request" title="Approve a browser?" @close="later">
-    <div class="approval" data-test="device-approval" :data-kid="request.kid">
-      <p>A browser asks to sign Cloud Link calls on this computer. Approve it only if it is yours and the fingerprint below matches the one the browser shows.</p>
+  <Modal v-if="entry" :title="allow ? 'Allow this browser after all?' : 'Approve a browser?'" @close="close">
+    <div class="approval" data-test="device-approval" :data-kid="entry.kid" :data-mode="allow ? 'denied' : 'pending'">
+      <p v-if="allow" data-test="device-approval-denied-lead">This browser's request was denied on this computer. Allow it only if it is yours and the fingerprint below matches the one the browser shows.</p>
+      <p v-else>A browser asks to sign Cloud Link calls on this computer. Approve it only if it is yours and the fingerprint below matches the one the browser shows.</p>
       <dl class="facts">
-        <dt>Person</dt><dd data-test="device-approval-user">{{ request.user }} <span class="muted small">(as the site names them: check it)</span></dd>
-        <dt>Device</dt><dd data-test="device-approval-name">{{ request.name }}</dd>
-        <dt>Fingerprint</dt><dd><code class="fp" data-test="device-approval-fingerprint">{{ request.fingerprint }}</code></dd>
-        <dt>Asked</dt><dd class="muted">{{ when(request.requestedAt) }}</dd>
+        <dt>Person</dt><dd data-test="device-approval-user">{{ entry.user }} <span class="muted small">(as the site names them: check it)</span></dd>
+        <dt>Device</dt><dd data-test="device-approval-name">{{ entry.name }}</dd>
+        <dt>Fingerprint</dt><dd><code class="fp" data-test="device-approval-fingerprint">{{ entry.fingerprint }}</code></dd>
+        <template v-if="allow"><dt>Denied</dt><dd class="muted" data-test="device-approval-denied-at">{{ when(allow.deniedAt) }}</dd></template>
+        <template v-else-if="request"><dt>Asked</dt><dd class="muted">{{ when(request.requestedAt) }}</dd></template>
         <dt>Access</dt>
         <dd>
           <select v-model="access" :disabled="!!doing" data-test="device-approval-access">
             <option v-for="c in choices" :key="c" :value="c">{{ c === 'full' ? 'Full' : 'Read only' }}</option>
           </select>
-          <span v-if="request.cloudAccess === 'read'" class="muted small" data-test="device-approval-read-only"> The site gives this person read access only.</span>
+          <span v-if="entry.cloudAccess === 'read'" class="muted small" data-test="device-approval-read-only"> The site gives this person read access only.</span>
         </dd>
       </dl>
       <p v-if="error" class="error" role="alert" data-test="device-approval-error">{{ error }}</p>
       <div class="buttons">
         <button class="primary" :disabled="!!doing" data-test="device-approval-approve" @click="answer('approve')"><BusyLabel :busy="doing === 'approve'" text="Approving…">Approve</BusyLabel></button>
-        <button :disabled="!!doing" data-test="device-approval-deny" @click="answer('deny')"><BusyLabel :busy="doing === 'deny'" text="Denying…">Deny</BusyLabel></button>
-        <button class="ghost" :disabled="!!doing" data-test="device-approval-later" @click="later">Decide later</button>
+        <template v-if="allow">
+          <button :disabled="!!doing" data-test="device-approval-cancel" @click="cancelAllow">Cancel</button>
+        </template>
+        <template v-else>
+          <button :disabled="!!doing" data-test="device-approval-deny" @click="answer('deny')"><BusyLabel :busy="doing === 'deny'" text="Denying…">Deny</BusyLabel></button>
+          <button class="ghost" :disabled="!!doing" data-test="device-approval-later" @click="later">Decide later</button>
+        </template>
       </div>
     </div>
   </Modal>

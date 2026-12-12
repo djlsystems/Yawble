@@ -313,15 +313,20 @@ public sealed partial class TeamRepos
 
     /// <summary>Where a repository cloned from a URL for a team lives: outside the teams folder, so deleting the team
     /// never takes work that was not pushed. Named by the team's stored folder name (<see cref="FolderOf"/>).</summary>
-    public string ClonePathFor(string team) => Path.Combine(AppDataRoot, "repos", Segment(FolderOf(team)));
+    public string ClonePathFor(string team) => ClonePathForFolder(FolderOf(team));
+
+    /// <summary>Where the main clone of a team whose folder name is <paramref name="folder"/> lives (a new team's
+    /// folder is chosen before its row exists: <see cref="Bus.BusEngine.PickNewTeamFolderAsync"/>).</summary>
+    public string ClonePathForFolder(string folder) => Path.Combine(AppDataRoot, "repos", Segment(folder));
 
     /// <summary>
     /// Clones a repository from a URL (https or ssh) for a new team, with the person's own git and sign-in (no prompt:
     /// a missing credential fails with git's reason). Its origin stays the URL, so the team's branches are pushed back
-    /// there after runs, as for a folder the person picked. Returns the clone's folder.
+    /// there after runs, as for a folder the person picked. Returns the clone's folder. <paramref name="folder"/>: the
+    /// new team's folder name as chosen before anything is made; null: the team's stored folder (<see cref="FolderOf"/>).
     /// </summary>
-    public Task<string> CloneForTeamAsync(string team, string url, CancellationToken ct = default) =>
-        CloneFromAddressAsync(team, url, ClonePathFor(team), ct);
+    public Task<string> CloneForTeamAsync(string team, string url, CancellationToken ct = default, string? folder = null) =>
+        CloneFromAddressAsync(team, url, folder is null ? ClonePathFor(team) : ClonePathForFolder(folder), ct);
 
     /// <summary>What a clone of something that is not a repository's address is refused with.</summary>
     public const string NotAnAddress = "give the repository's address, e.g. https://git.example.com/owner/repo.git or git@git.example.com:owner/repo.git";

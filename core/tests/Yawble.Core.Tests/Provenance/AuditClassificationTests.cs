@@ -131,7 +131,7 @@ public class AuditClassificationTests
         "link.pair",
         "link.setAllows",
         // Signed calls: a device approved, denied or removed, a person's access, the signing mode; and a browser's request to enrol.
-        "link.approveDevice", "link.denyDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
+        "link.approveDevice", "link.denyDevice", "link.allowDeniedDevice", "link.removeDevice", "link.setDeviceAccess", "link.setSigning",
         // The window's answer to a Yuri call from a browser not approved yet.
         "link.answerYuriRequest",
         // Org actions: trusting a re-pinned key, the notice's OK or Not now, the setting, an Ask me first's answer.

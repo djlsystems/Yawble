@@ -173,9 +173,10 @@ public sealed class NewTeamNotMadeWholeTests : IAsyncLifetime
     {
         NewTeamRepos.ReachSeam.Value = (_, _) => Task.FromResult(new NewTeamRepoCheck(true, null));
         var urls = new[] { "https://git.example.invalid/owner/svc.git", "https://git.example.invalid/owner/lib.git", "https://git.example.invalid/owner/docs.git" };
-        var main = _repos.ClonePathFor("payments");
-        var lib = _repos.ExtraClonePathFor("payments", "lib");
-        var docs = _repos.ExtraClonePathFor("payments", "docs");
+        // The clones go by the team's folder, named after its key (PAY), chosen before the team's row exists.
+        var main = _repos.ClonePathForFolder("PAY");
+        var lib = _repos.ExtraClonePathForFolder("PAY", "lib");
+        var docs = _repos.ExtraClonePathForFolder("PAY", "docs");
         Sql(step switch
         {
             "laterMember" => "CREATE TRIGGER fail_940 BEFORE INSERT ON members WHEN NEW.name LIKE '%Bob%' BEGIN SELECT RAISE(ABORT, 'injected-940'); END;",
@@ -204,6 +205,8 @@ public sealed class NewTeamNotMadeWholeTests : IAsyncLifetime
         await Create();
         Assert.NotNull(await TeamIdAsync("payments"));
         foreach (var clone in new[] { main, lib, docs }) Assert.True(File.Exists(Path.Combine(clone, "README.md")), "no clone at " + clone);
+        Assert.Equal(main, _repos.ClonePathFor("payments"));
+        Assert.Equal(lib, _repos.ExtraClonePathFor("payments", "lib"));
     }
 
     /// <summary>

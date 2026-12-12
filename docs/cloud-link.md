@@ -245,8 +245,16 @@ the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6
    the access to give. **Approve** or **Deny** there. Only the window can approve: `link.` calls are refused from the
    site, and the Concierge, a companion or an agent is refused too (`person_only`).
 3. The remote view asks `device.status {kid}` until it reads `enrolled`, then signs every call. The answer is
-   `pending`, `enrolled`, `denied` (kept for 10 minutes) or `unknown`, and only for the calling user's own requests
-   and keys: anyone else's is `unknown`.
+   `{state, signing}`: `state` is `pending`, `enrolled`, `denied` (kept for 10 minutes) or `unknown`, and only for the
+   calling user's own requests and keys: anyone else's is `unknown`. `signing` is the computer's signing mode (`off`,
+   `warn` or `required`, the same value `link.devices` gives), on every answer.
+4. A `denied` answer, from `device.status` or `device.enroll`, also carries `deniedAt` and `retryAt` (UTC ISO times):
+   `retryAt` is 10 minutes after `deniedAt`. Until then `device.enroll` with the same key answers `denied` again and
+   makes no request; after it the state is `unknown` and `device.enroll` makes a new pending request. Other answers
+   carry neither field.
+5. Within those 10 minutes the window can still allow the browser (**Denied recently**, `link.allowDeniedDevice`
+   below): the key is enrolled at once and the browser's next `device.status` reads `enrolled`, with no second
+   `device.enroll`.
 
 `device.enroll` and `device.status` are open to every viewer, with any access and unsigned, in every mode; the site's
 own session cannot call them.
@@ -360,7 +368,8 @@ own reads for its org dashboard, which come in the site's session `org-hub` with
 
 `cloud-link-devices.json`, next to `cloud-link.json` in the app's data folder, holds the mode and, per person, their
 access and enrolled devices (kid, public key, name, when enrolled, when last used; the last use is written at most once
-a minute). Pending requests, denials, held Yuri calls and seen nonces live in memory only. Detaching the computer (here or on the site)
+a minute). Pending requests, denials (each keeps the whole request: name, public key, user, cloud access, when
+denied), held Yuri calls and seen nonces live in memory only. Detaching the computer (here or on the site)
 deletes the file. With no file, the mode is `warn` and no one is enrolled.
 
 ### The window's calls
@@ -369,10 +378,20 @@ The window reads and changes all of this; every one of these is refused from the
 
 - `link.devices` answers `{signing, people: [{user, access, devices: [{kid, fingerprint, name, enrolledAt, lastUsedAt}]}],
   pending: [{kid, fingerprint, name, user, cloudAccess, requestedAt}],
+  denied: [{kid, fingerprint, name, user, cloudAccess, deniedAt, retryAt}],
   yuriRequests: [{id, user, method, params, kid, fingerprint, requestedAt, expiresAt}]}`. A Yuri request's `params` is the
-  signed `p` as JSON text; `expiresAt` is 10 minutes after `requestedAt`.
+  signed `p` as JSON text; `expiresAt` is 10 minutes after `requestedAt`. `denied` (**Denied recently** in the window)
+  lists the requests denied in the last 10 minutes, oldest first; `retryAt` is 10 minutes after `deniedAt`.
 - `link.approveDevice {kid, access: "full" | "read"}`, `link.denyDevice {kid}`, `link.removeDevice {kid}`,
   `link.setDeviceAccess {user, access}` and `link.setSigning {mode: "off" | "warn" | "required"}` each answer the same.
+- `link.allowDeniedDevice {kid, access: "full" | "read"}` allows a browser denied in the last 10 minutes after all: as
+  `link.approveDevice` does, the key is enrolled for the request's person (created if new, their access set), with
+  `access` lowered to never exceed the `cloudAccess` the request came with. The denial is dropped, the change saved and
+  `cloud-link-audit.log` gets `allowed the denied browser <fingerprint> with <access> access`. It answers the same. A
+  `kid` not denied, or denied more than 10 minutes ago, fails with `not_found`; a key enrolled meanwhile for someone
+  else is refused (`bad_params`) and nothing changes; a `kid` that is not 64 lowercase hex or an `access` other than
+  `full` or `read` fails with `bad_params`. Approving another person's request for the same key leaves this denial
+  listed.
 - `link.answerYuriRequest {id, approve: true | false}` answers a Yuri request ("Approve this browser and run" or "Not
   now", above) and answers the same. An id that is not waiting (unknown, answered, or past its 10 minutes) fails with
   `not_found`; a missing `id` or an `approve` that is not a boolean with `bad_params`.

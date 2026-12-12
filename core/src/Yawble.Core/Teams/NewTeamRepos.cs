@@ -60,11 +60,14 @@ public static class NewTeamRepos
     /// <summary>
     /// Checks every item, in order (one result each). <paramref name="team"/> (when known) also refuses an address whose
     /// clone folder is already there; <paramref name="host"/> (the app's data folder) also refuses a folder inside the
-    /// app's own folders. Nothing is changed.
+    /// app's own folders. Nothing is changed. <paramref name="folder"/>: the new team's folder name as chosen before
+    /// anything is made (<see cref="Bus.BusEngine.PickNewTeamFolderAsync"/>), where its clones would go; null: the
+    /// team's stored folder, or its name when it has none.
     /// </summary>
     public static async Task<IReadOnlyList<NewTeamRepoCheck>> CheckAsync(IReadOnlyList<NewTeamRepo> repos, string? team, TeamRepos? host, CancellationToken ct,
-        PersonGitPush? git = null)
+        PersonGitPush? git = null, string? folder = null)
     {
+        var cloneFolder = folder ?? (host is not null && !string.IsNullOrWhiteSpace(team) ? host.FolderOf(team.Trim()) : null);
         var results = new NewTeamRepoCheck[repos.Count];
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -81,9 +84,9 @@ public static class NewTeamRepos
             if (repo.Url is { } url)
             {
                 if (!TeamRepos.IsAddress(url)) { results[i] = Refused($"{repo.Text}: {TeamRepos.NotAnAddress}"); continue; }
-                if (host is not null && !string.IsNullOrWhiteSpace(team))
+                if (host is not null && cloneFolder is not null)
                 {
-                    var target = i == 0 ? host.ClonePathFor(team.Trim()) : host.ExtraClonePathFor(team.Trim(), NameOf(repo));
+                    var target = i == 0 ? host.ClonePathForFolder(cloneFolder) : host.ExtraClonePathForFolder(cloneFolder, NameOf(repo));
                     if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
                     {
                         results[i] = Refused($"{repo.Text}: its clone would go to {target}, which is already there; choose that folder instead, or remove it first");
