@@ -13,16 +13,15 @@ import CompanionPanel from './CompanionPanel.vue';
 import ConciergeSettings from './ConciergeSettings.vue';
 import TeamsSettings from './TeamsSettings.vue';
 import ScriptsSettings from './ScriptsSettings.vue';
-import NetworkSettings from './NetworkSettings.vue';
 import type { MenuItem } from './Sidebar.vue';
 import LoadingNote from './LoadingNote.vue';
 
 /**
  * Settings, one page with tabs: General (how the app runs on this computer), Agents, Concierge (its default agent), Teams
  * (New Team defaults and the member-name list), Skills, Guardrails (the global
- * policy), Network (the built-in certificate-check hosts, read-only), Integrations, Scripts (what applies to every script), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
+ * policy), Integrations, Scripts (what applies to every script), Cloud Link, Health, Companion (yawble-companion; this computer only), System. Each tab shows its screen in place.
  */
-export type SettingsTab = 'general' | 'health' | 'companion' | 'concierge' | 'teams' | 'scripts' | 'network' | MenuItem;
+export type SettingsTab = 'general' | 'health' | 'companion' | 'concierge' | 'teams' | 'scripts' | MenuItem;
 
 const props = defineProps<{
   api?: YawbleApi; tab: SettingsTab; teams: TeamSummary[]; pollMs?: number; integrationsTab?: 'cli' | 'api' | 'mcp' | 'connections' | null;
@@ -52,7 +51,6 @@ const tabs = computed(() => [
   { id: 'teams' as const, label: 'Teams', test: 'open-teams' },
   { id: 'skills' as const, label: 'Skills', test: 'open-skills' },
   { id: 'globalPolicy' as const, label: 'Guardrails', test: 'open-global-policy' },
-  { id: 'network' as const, label: 'Network', test: 'open-network' },
   { id: 'integrations' as const, label: 'Integrations', test: 'open-integrations' },
   { id: 'scripts' as const, label: 'Scripts', test: 'open-scripts-settings' },
   ...(api.remote ? [] : [{ id: 'link' as const, label: 'Cloud Link', test: 'open-link' }]),
@@ -68,6 +66,7 @@ const fill = computed(() => props.tab === 'skills' && !phone.value);
 const shell = ref<ShellSettings | null>(null);
 const shellError = ref<string | null>(null);
 const desktop = computed(() => typeof api.shellSettings === 'function');
+const generalTab = ref<'running' | 'updates' | 'backups'>('running');
 
 onMounted(async () => {
   if (!desktop.value) return;
@@ -93,8 +92,12 @@ async function set(patch: Partial<ShellSettings>) {
     </nav>
     <div v-if="showPane" class="pane" :class="{ fill }" data-test="settings-pane">
       <section v-if="tab === 'general'" class="general" data-test="settings-general">
-        <h3>Running on this computer</h3>
-        <template v-if="desktop">
+        <nav class="subtabs" role="tablist" aria-label="General sections">
+          <button role="tab" data-test="general-tab-running" :aria-selected="generalTab === 'running'" :class="{ on: generalTab === 'running' }" @click="generalTab = 'running'">Running</button>
+          <button role="tab" data-test="general-tab-updates" :aria-selected="generalTab === 'updates'" :class="{ on: generalTab === 'updates' }" @click="generalTab = 'updates'">Updates</button>
+          <button role="tab" data-test="general-tab-backups" :aria-selected="generalTab === 'backups'" :class="{ on: generalTab === 'backups' }" @click="generalTab = 'backups'">Backups</button>
+        </nav>
+        <template v-if="generalTab === 'running' && desktop">
           <p v-if="shellError" class="error">{{ shellError }}</p>
           <LoadingNote v-if="!shell && !shellError" text="Loading settings…" />
           <label v-if="shell" class="check">
@@ -117,9 +120,9 @@ async function set(patch: Partial<ShellSettings>) {
             </span>
           </label>
         </template>
-        <p v-else class="muted">These are set on the computer itself.</p>
-        <UpdatesSection :api="api" />
-        <BackupsSection :api="api" />
+        <p v-else-if="generalTab === 'running'" class="muted">These are set on the computer itself.</p>
+        <UpdatesSection v-if="generalTab === 'updates'" :api="api" />
+        <BackupsSection v-if="generalTab === 'backups'" :api="api" />
       </section>
       <HealthPanel v-else-if="tab === 'health'" :api="api" @open="emit('connections')" @changed="emit('changed')" />
       <CompanionPanel v-else-if="tab === 'companion' && !api.remote" :api="api" />
@@ -127,7 +130,6 @@ async function set(patch: Partial<ShellSettings>) {
       <ConciergeSettings v-else-if="tab === 'concierge'" :api="api" />
       <TeamsSettings v-else-if="tab === 'teams'" :api="api" />
       <ScriptsSettings v-else-if="tab === 'scripts'" :api="api" />
-      <NetworkSettings v-else-if="tab === 'network'" :api="api" />
       <SkillsDialog v-else-if="tab === 'skills'" inline :fill="fill" :api="api" :teams="teams" />
       <GlobalPolicyDialog v-else-if="tab === 'globalPolicy'" inline :api="api" :poll-ms="pollMs" @changed="emit('changed')" />
       <IntegrationsPanel v-else-if="tab === 'integrations'" :key="integrationsTab ?? 'cli'" :api="api" :teams="teams" :initial-tab="integrationsTab ?? null" />
@@ -151,6 +153,9 @@ async function set(patch: Partial<ShellSettings>) {
 .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 8px 12px; color: var(--ink-soft); font-weight: 600; }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { max-width: 980px; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.subtabs button { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink-soft); padding: 5px 10px; font-weight: 600; }
+.subtabs button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .general h3 { margin: 0 0 12px; font-size: 15px; }
 .check { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
 .check input { margin-top: 3px; }
