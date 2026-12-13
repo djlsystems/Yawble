@@ -99,8 +99,7 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
             return new RunResult(false, NoBusToolsReason(run.Member.Name), FailureClasses.Failed, outcome.Details());
         if (outcome.End == RunEnd.Completed) return new RunResult(true, null, null, outcome.Details());
         if (outcome.RateLimitedUntil is not null)
-            return new RunResult(false, $"the model's usage limit was reached; it said to come back at {outcome.RateLimitedUntil:yyyy-MM-dd HH:mm} UTC",
-                FailureClasses.Rate, outcome.Details());
+            return RateLimitedResult(outcome);
         var failureClass = outcome.End switch
         {
             RunEnd.Timeout => FailureClasses.Timeout,
@@ -111,6 +110,19 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
             _ => FailureClasses.Failed,
         };
         return new RunResult(false, outcome.Reason, failureClass, outcome.Details());
+    }
+
+    /// <summary>
+    /// A rate-limited run's bus result. A reason that says "rate limited" is the transcript's and is kept; any other
+    /// keeps the usage-limit sentence for a time the gateway set.
+    /// </summary>
+    internal static RunResult RateLimitedResult(LaunchOutcome outcome)
+    {
+        var until = outcome.RateLimitedUntil!.Value;
+        var reason = outcome.Reason is { } recorded && recorded.Contains("rate limited", StringComparison.Ordinal)
+            ? recorded
+            : $"the model's usage limit was reached; it said to come back at {until:yyyy-MM-dd HH:mm} UTC";
+        return new RunResult(false, reason, FailureClasses.Rate, outcome.Details());
     }
 
     /// <summary>The failed run's reason when its agent never reached the bus's tools.</summary>
