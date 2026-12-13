@@ -9,7 +9,6 @@ import {
   fieldToMb, memoryToField, MemoryUnits, runMemoryPlaceholder, runMemoryProblem, switchUnit, type MemoryUnit,
 } from '../runMemory';
 import { kernelPoolProblem, KernelPoolHoldDefault, KernelPoolWarnDefault } from '../kernelMemory';
-import { addEntries, hasEntries } from '../listEntries';
 import { useHostProblems } from '../hostChecks';
 import GuardrailPanel from './GuardrailPanel.vue';
 import ListEditor from './ListEditor.vue';
@@ -43,9 +42,6 @@ const f = reactive({
 });
 /** Seconds is offered as a unit only for a timeout that was saved as a number of seconds no minute count gives. */
 const secondsUnit = reactive({ wall: false, idle: false });
-/** Text typed in a list editor's Add field and not added yet: a change too, added by Save before it saves. */
-type ListKey = 'allowHosts' | 'grantableRoots' | 'readonly' | 'readwrite' | 'denied';
-const LIST_KEYS: ListKey[] = ['allowHosts', 'grantableRoots', 'readonly', 'readwrite', 'denied'];
 /** A timeout as the duration it stands for (seconds), so a unit switch that keeps the duration is no change. */
 const duration = (t: string, unit: TimeUnit) => {
   const s = t.trim() === '' ? NaN : toSeconds(Number(t), unit);
@@ -121,7 +117,6 @@ function fill(d: GlobalPolicyDoc) {
     wallTimeout: String(wall.value), wallUnit: wall.unit, idleTimeout: String(idle.value), idleUnit: idle.unit,
     clipboard: d.ui.clipboard,
   });
-  for (const k of LIST_KEYS) pending[k] = '';
   pristine.value = snapshot();
 }
 
@@ -136,10 +131,6 @@ async function save() {
   error.value = null;
   saved.value = false;
   saving.value = true;
-  for (const k of LIST_KEYS) {
-    f[k] = addEntries(f[k], pending[k]);
-    pending[k] = '';
-  }
   try {
     const compute: NonNullable<PolicyGlobalInput['compute']> = {
       wallTimeoutSec: seconds(f.wallTimeout, f.wallUnit, 'Wall-clock timeout'),
@@ -262,7 +253,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
           <div class="plabel"><span class="ptitle">Allowed hosts <InfoTip :text="guardrailsTips.allowHosts" label="Allowed hosts" test="tip-guardrails-allow-hosts" /></span>
             <span class="hint">beyond the model API and the team bus</span></div>
           <div class="pctl col">
-            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" sorted add-label="Add host" placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
+            <ListEditor v-model="f.allowHosts" sorted add-label="Add host" placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
             <NetworkSettings :api="api" />
             <span class="hint">A host, or a domain allow: <code>*.digicert.com</code> is every subdomain of digicert.com (list digicert.com itself separately).</span>
             <p v-for="p in hostProblems" :key="p.host" class="problem" data-test="global-allowHosts-problem">{{ p.problem }}</p>
@@ -281,19 +272,19 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         <div class="prow">
           <div class="plabel"><span class="ptitle">Folders agents may be granted <InfoTip :text="guardrailsTips.grantableRoots" label="Folders agents may be granted" test="tip-guardrails-grantable-roots" /></span>
             <span class="hint">a team's settings can grant folders inside these</span></div>
-          <div class="pctl col"><ListEditor v-model="f.grantableRoots" v-model:draft="pending.grantableRoots" mono add-label="Add folder" placeholder="Add folder" data-test="global-grantableRoots" /></div>
+          <div class="pctl col"><ListEditor v-model="f.grantableRoots" mono add-label="Add folder" placeholder="Add folder" data-test="global-grantableRoots" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Read-only for every agent <InfoTip :text="guardrailsTips.readonly" label="Read-only for every agent" test="tip-guardrails-readonly" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.readonly" v-model:draft="pending.readonly" mono add-label="Add folder" placeholder="Add folder" data-test="global-readonly" /></div>
+          <div class="pctl col"><ListEditor v-model="f.readonly" mono add-label="Add folder" placeholder="Add folder" data-test="global-readonly" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Read/write for every agent <InfoTip :text="guardrailsTips.readwrite" label="Read/write for every agent" test="tip-guardrails-readwrite" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.readwrite" v-model:draft="pending.readwrite" mono add-label="Add folder" placeholder="Add folder" data-test="global-readwrite" /></div>
+          <div class="pctl col"><ListEditor v-model="f.readwrite" mono add-label="Add folder" placeholder="Add folder" data-test="global-readwrite" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Denied for every agent <InfoTip :text="guardrailsTips.denied" label="Denied for every agent" test="tip-guardrails-denied" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.denied" v-model:draft="pending.denied" mono add-label="Add folder" placeholder="Add folder" data-test="global-denied" /></div>
+          <div class="pctl col"><ListEditor v-model="f.denied" mono add-label="Add folder" placeholder="Add folder" data-test="global-denied" /></div>
         </div>
       </section>
 
