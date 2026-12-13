@@ -105,9 +105,18 @@ describe('settingsTips: every text explains and gives an example', () => {
 });
 
 describe('Settings tabs: each (i) renders with its text and opens', () => {
-  it('General', async () => {
+  it('General: each sub-tab, Running first', async () => {
     const t = settingsTips.general;
-    await expectTips(await open('general'), { 'tip-general-updates-auto': t.updatesAuto, 'tip-general-keep-daily': t.keepDaily });
+    const w = await open('general');
+    expect(w.get('[data-test=general-tab-running]').attributes('role')).toBe('tab');
+    expect(w.get('[data-test=general-tab-running]').attributes('aria-selected')).toBe('true');
+    expect(w.find('button.infotip-btn').exists()).toBe(false);
+    await w.get('[data-test=general-tab-updates]').trigger('click');
+    expect(w.get('[data-test=general-tab-updates]').attributes('aria-selected')).toBe('true');
+    await expectTips(w, { 'tip-general-updates-auto': t.updatesAuto });
+    await w.get('[data-test=general-tab-backups]').trigger('click');
+    expect(w.get('[data-test=general-tab-backups]').attributes('aria-selected')).toBe('true');
+    await expectTips(w, { 'tip-general-keep-daily': t.keepDaily });
   });
 
   it('Agents', async () => {
@@ -137,9 +146,17 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
     await expectTips(await open('scripts'), { 'tip-scripts-tell-other-teams': t.tellOtherTeams, 'tip-scripts-run-limit': t.runLimit });
   });
 
-  it('Network', async () => {
+  it('Settings has no Network tab; the certificate-check tips are on Guardrails > Network', async () => {
+    const w = await open('globalPolicy');
+    expect(w.find('[data-test=open-network]').exists()).toBe(false);
+    await w.get('[data-test=guardrails-tab-network]').trigger('click');
     const t = settingsTips.network;
-    await expectTips(await open('network'), { 'tip-network-cert-checks': t.certChecks, 'tip-network-hosts': t.hosts });
+    const g = settingsTips.guardrails;
+    await expectTips(w, {
+      'tip-guardrails-allow-hosts': g.allowHosts, 'tip-network-cert-checks': t.certChecks, 'tip-network-hosts': t.hosts,
+      'tip-guardrails-check': g.guardrailCheck,
+    });
+    expect(w.get('[data-test=settings-network]').text()).toContain('Certificate checks');
   });
 
   it('Skills: the new-skill form', async () => {
@@ -150,14 +167,28 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
     await expectTips(w, { 'tip-skills-name': t.name, 'tip-skills-description': t.description, 'tip-skills-roles': t.roles, 'tip-skills-body': t.body });
   });
 
-  it('Guardrails', async () => {
+  it('Guardrails: each sub-tab shows its own (i), and the check stays on every tab', async () => {
     const t = settingsTips.guardrails;
-    await expectTips(await open('globalPolicy'), {
-      'tip-guardrails-max-concurrent': t.maxConcurrent, 'tip-guardrails-heavy-work': t.heavyWork, 'tip-guardrails-wall-timeout': t.wallTimeout,
-      'tip-guardrails-idle-timeout': t.idleTimeout, 'tip-guardrails-allow-hosts': t.allowHosts, 'tip-guardrails-grantable-roots': t.grantableRoots,
-      'tip-guardrails-readonly': t.readonly, 'tip-guardrails-readwrite': t.readwrite, 'tip-guardrails-denied': t.denied,
-      'tip-guardrails-clipboard': t.clipboard, 'tip-guardrails-backend': t.backend, 'tip-guardrails-check': t.guardrailCheck,
+    const n = settingsTips.network;
+    const w = await open('globalPolicy');
+    const check = { 'tip-guardrails-check': t.guardrailCheck };
+    await expectTips(w, {
+      'tip-guardrails-max-concurrent': t.maxConcurrent, 'tip-guardrails-heavy-work': t.heavyWork,
+      'tip-guardrails-wall-timeout': t.wallTimeout, 'tip-guardrails-idle-timeout': t.idleTimeout, ...check,
     });
+    await w.get('[data-test=guardrails-tab-network]').trigger('click');
+    await expectTips(w, {
+      'tip-guardrails-allow-hosts': t.allowHosts, 'tip-network-cert-checks': n.certChecks, 'tip-network-hosts': n.hosts, ...check,
+    });
+    await w.get('[data-test=guardrails-tab-files]').trigger('click');
+    await expectTips(w, {
+      'tip-guardrails-grantable-roots': t.grantableRoots, 'tip-guardrails-readonly': t.readonly,
+      'tip-guardrails-readwrite': t.readwrite, 'tip-guardrails-denied': t.denied, ...check,
+    });
+    await w.get('[data-test=guardrails-tab-desktop]').trigger('click');
+    await expectTips(w, { 'tip-guardrails-clipboard': t.clipboard, ...check });
+    await w.get('[data-test=guardrails-tab-sandbox]').trigger('click');
+    await expectTips(w, { 'tip-guardrails-backend': t.backend, ...check });
   });
 
   it('Integrations: CLIs, APIs, MCP servers, Connections', async () => {
@@ -182,7 +213,7 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
   it('System', async () => {
     const t = settingsTips.system;
     await expectTips(await open('system'), {
-      'tip-system-sandbox-sdk': t.sandboxSdk, 'tip-system-request-contract': t.requestContract, 'tip-system-schema': t.schema, 'tip-system-backends': t.backends,
+      'tip-system-sandbox-sdk': t.sandboxSdk, 'tip-system-request-contract': t.requestContract, 'tip-system-schema': t.schema,
     });
   });
 
