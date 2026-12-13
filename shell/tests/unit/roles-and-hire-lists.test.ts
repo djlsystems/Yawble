@@ -75,6 +75,7 @@ describe('Settings > Teams > Roles', () => {
   async function open(f: ReturnType<typeof rolesApi>) {
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] } }));
     await flushPromises();
+    if (w.find('[data-test=teams-tab-roles]').exists()) await w.get('[data-test=teams-tab-roles]').trigger('click');
     return w;
   }
 
@@ -137,6 +138,7 @@ describe('Settings > Teams > Roles', () => {
   it('an older core without roles shows no Roles section', async () => {
     const f = rolesApi({ 'roles.list': () => { throw new Error('unknown method roles.list'); } });
     const w = await open(f);
+    expect(w.find('[data-test=teams-tab-roles]').exists()).toBe(false);
     expect(w.find('[data-test=roles]').exists()).toBe(false);
   });
 });
@@ -154,15 +156,22 @@ describe('Settings > Teams: the default hire list', () => {
     const f = api();
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] } }));
     await flushPromises();
-    expect(val(w, 'default-hire-role-0')).toBe('Developer');
-    expect(val(w, 'default-hire-model-0')).toBe('opus');
+    await w.get('[data-test=teams-tab-hire]').trigger('click');
+    expect(w.get('[data-test=default-hire-summary-0]').text()).toContain('Developer');
+    expect(w.get('[data-test=default-hire-summary-0]').text()).toContain('opus');
     expect(w.find('[data-test=default-hire-max-0]').exists()).toBe(false);
-    expect(w.find('[data-test=default-hire-number-0]').exists()).toBe(false); // no setting: no number
+    await w.get('[data-test=default-hire-edit-0]').trigger('click');
+    await flushPromises();
+    expect(val(w, 'default-hire-role')).toBe('Developer');
+    expect(val(w, 'default-hire-model')).toBe('opus');
+    expect(w.find('[data-test=default-hire-number]').exists()).toBe(false); // no setting: no number
+    await w.get('[data-test=default-hire-cancel]').trigger('click');
     await w.get('[data-test=default-hire-add]').trigger('click');
     await flushPromises();
     // The first role not on the list yet, with its suggested agent and model.
-    expect(val(w, 'default-hire-role-1')).toBe('Tester');
-    expect(val(w, 'default-hire-agent-1')).toBe('codex');
+    expect(val(w, 'default-hire-role')).toBe('Tester');
+    expect(val(w, 'default-hire-agent')).toBe('codex');
+    await w.get('[data-test=default-hire-save]').trigger('click');
     await w.get('[data-test=team-defaults-save]').trigger('click');
     await flushPromises();
     expect(f.of('teams.setDefaults')[0].params.hireList).toEqual([
@@ -174,6 +183,7 @@ describe('Settings > Teams: the default hire list', () => {
   it('an empty list says the Manager may hire any agent', async () => {
     const w = keep(mount(SettingsView, { props: { api: api(defaults({ hireList: [] })).api, tab: 'teams', teams: [] } }));
     await flushPromises();
+    await w.get('[data-test=teams-tab-hire]').trigger('click');
     expect(w.get('[data-test=default-hire-empty]').text()).toContain('the Manager may hire any agent');
   });
 
@@ -181,7 +191,9 @@ describe('Settings > Teams: the default hire list', () => {
     const f = api(defaults({ hireList: undefined }));
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] } }));
     await flushPromises();
+    expect(w.find('[data-test=teams-tab-hire]').exists()).toBe(false);
     expect(w.find('[data-test=default-hire]').exists()).toBe(false);
+    await w.get('[data-test=teams-tab-agents]').trigger('click');
     await w.get('[data-test=team-defaults-save]').trigger('click');
     await flushPromises();
     expect('hireList' in f.of('teams.setDefaults')[0].params).toBe(false);
@@ -432,9 +444,15 @@ describe('Team settings > Hiring', () => {
     });
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] } }));
     await flushPromises();
-    expect([val(w, 'default-hire-balance-0'), val(w, 'default-hire-number-0')]).toEqual(['count', '3']);
-    expect(val(w, 'default-hire-ratio-of-1')).toBe('Developer');
-    await w.get('[data-test=default-hire-number-0]').setValue('5');
+    await w.get('[data-test=teams-tab-hire]').trigger('click');
+    await w.get('[data-test=default-hire-edit-0]').trigger('click');
+    await flushPromises();
+    expect([val(w, 'default-hire-balance'), val(w, 'default-hire-number')]).toEqual(['count', '3']);
+    await w.get('[data-test=default-hire-number]').setValue('5');
+    await w.get('[data-test=default-hire-save]').trigger('click');
+    await w.get('[data-test=default-hire-edit-1]').trigger('click');
+    expect(val(w, 'default-hire-ratio-of')).toBe('Developer');
+    await w.get('[data-test=default-hire-cancel]').trigger('click');
     await w.get('[data-test=team-defaults-save]').trigger('click');
     await flushPromises();
     expect(f.of('teams.setDefaults')[0].params.hireList).toEqual([
