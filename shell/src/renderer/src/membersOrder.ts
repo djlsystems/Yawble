@@ -1,0 +1,72 @@
+import type { AgentCard } from '../../shared/coreTypes';
+import { hireRoleOf } from './agentModels';
+import { displayName, memberStateLabel } from './faces/faces';
+import { agentPillText } from './memberModel';
+import type { MembersSort, MembersSortKey } from './membersSort';
+
+/**
+ * The order the members table shows: the kept sort (membersSort.ts) applied with one comparer per column. No sort
+ * is the order given. The tiles stay in the order given; they do not use this.
+ */
+
+/** The role the row shows: the hire role when the member has one, otherwise the role. */
+export function shownRole(c: AgentCard): string {
+  return hireRoleOf(c.member) ?? c.member.role;
+}
+
+/** The last report line the row shows; empty when the member has not said one. */
+export function reportOf(c: AgentCard): string {
+  return (c.statusLine ?? '').trim();
+}
+
+/** The newest line's time, or null when none of the times parse. A later time wins, whatever the list's order. */
+export function newestAt(rows: readonly { at: string }[] | undefined): string | null {
+  let best: string | null = null;
+  let bestMs = -Infinity;
+  for (const r of rows ?? []) {
+    const ms = Date.parse(r.at);
+    if (Number.isFinite(ms) && ms >= bestMs) { bestMs = ms; best = r.at; }
+  }
+  return best;
+}
+
+/** Milliseconds of the newest line; 0 when there is none (it sorts as the oldest). */
+export function newestMs(rows: readonly { at: string }[] | undefined): number {
+  const at = newestAt(rows);
+  if (!at) return 0;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+
+/**
+ * The members in the sort's order. `activityOf` is that member's Monitor lines (the feed the tile's Activity tab
+ * uses). The given array itself when no sort is chosen; otherwise a sorted copy, where the name breaks ties of the
+ * other columns and the whole order (ties included) reverses for desc.
+ */
+export function orderMembers(
+  cards: AgentCard[],
+  sort: MembersSort,
+  activityOf: (name: string) => readonly { at: string }[] = () => [],
+): AgentCard[] {
+  if (!sort) return cards;
+  const name = (a: AgentCard, b: AgentCard) => text(displayName(a.member.name), displayName(b.member.name));
+  const by: Record<MembersSortKey, (a: AgentCard, b: AgentCard) => number> = {
+    name,
+    role: (a, b) => text(shownRole(a), shownRole(b)),
+    report: (a, b) => text(reportOf(a), reportOf(b)),
+    agent: (a, b) => text(agentPillText(a.member.cli, a.agentModel), agentPillText(b.member.cli, b.agentModel)),
+    status: (a, b) => text(memberStateLabel(a), memberStateLabel(b)),
+    activity: (a, b) => newestMs(activityOf(a.member.name)) - newestMs(activityOf(b.member.name)),
+  };
+  const cmp = by[sort.key];
+  if (!cmp) return cards;
+  const sign = sort.dir === 'desc' ? -1 : 1;
+  return [...cards].sort((a, b) => sign * (cmp(a, b) || (sort.key === 'name' ? 0 : name(a, b))));
+}
+
+/** The sort after a click on a column's header: that column ascending, or the other direction when it is already the sort. */
+export function nextMembersSort(current: MembersSort, key: MembersSortKey): MembersSort {
+  return current?.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' };
+}

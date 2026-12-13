@@ -1,10 +1,10 @@
 // The team page's members as a grid of equal tiles, in headless Chrome against
-// the phone-remote fake core (remote.html, tests/e2e/phone). At 1280 px: two tiles per row by default with New member
-// last; the w / h handles resize every tile together and the size is kept in yawble.memberTiles across a reload (apart
-// from the Teams list's size); each MemberPane fills its tile, its view scrolling inside; at the narrowest tile the title
-// chips ellipsize, the tabs stay on one line and the ☰ menu is not clipped (light and dark); the New member form
-// (validation, Adding…, a refused add keeps the form, Cancel). A Visitor's New member is disabled. A phone (375 px): one
-// full-width tile per row, no handles, New member last.
+// the phone-remote fake core (remote.html, tests/e2e/phone). At 1280 px: two tiles per row by default; New member is
+// the header button, not a tile; the w / h handles resize every tile together and the size is kept in yawble.memberTiles
+// across a reload (apart from the Teams list's size); each MemberPane fills its tile, its view scrolling inside; at the
+// narrowest tile the title chips ellipsize, the tabs stay on one line and the ☰ menu is not clipped (light and dark);
+// the New member form (validation, Adding…, a refused add keeps the form, Cancel). A Visitor's New member is disabled.
+// A phone (375 px): one full-width tile per row, no handles, and the header targets are 44 px.
 //
 //   npx playwright test team-grid      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 import { expect, test, type Browser, type Page } from './phone/fixtures';
@@ -83,7 +83,7 @@ async function goTeam(page: Page, phone: boolean) {
   await settled(page);
 }
 
-/** Every cell of the grid (members and New member), in order, with its rect. */
+/** Every cell of the member grid, in order, with its rect. */
 const cells = (page: Page) => page.evaluate(() => [...document.querySelectorAll('[data-test=member-grid] > .member-cell')].map((c) => {
   const r = c.getBoundingClientRect();
   return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), isNew: c.classList.contains('new-cell'),
@@ -105,17 +105,15 @@ async function drag(page: Page, sel: string, dx: number, dy: number) {
   await settled(page);
 }
 
-test('1280: two equal tiles per row by default, New member last, handles on every tile', async ({ browser }) => {
+test('1280: two equal tiles per row by default, no New member tile, handles on every tile', async ({ browser }) => {
   const { page, ctx, errors } = await open(browser);
   const cs = await cells(page);
-  expect(cs.length, 'three members + New member').toBe(4);
-  expect(cs[cs.length - 1].isNew, 'New member is the last tile').toBe(true);
-  expect(cs.filter((c) => c.isNew).length).toBe(1);
+  expect(cs.length, 'three members').toBe(3);
+  expect(cs.some((c) => c.isNew), 'no New member tile').toBe(false);
   expect(cs[0].y, 'tiles 1, 2 on row 1').toBe(cs[1].y);
-  expect(cs[2].y, 'tiles 3, 4 on row 2').toBe(cs[3].y);
-  expect(cs[2].y).toBeGreaterThan(cs[0].y);
+  expect(cs[2].y, 'tile 3 on row 2').toBeGreaterThan(cs[0].y);
   for (const c of cs) { expect(c.w, 'default width 460').toBe(460); expect(c.h, 'default height 340').toBe(340); }
-  for (const c of cs.filter((x) => !x.isNew)) expect(c.handles, 'w and h handles on a member tile').toBe(2);
+  for (const c of cs) expect(c.handles, 'w and h handles on a member tile').toBe(2);
   await expect(page.locator('.add.row'), 'old add row gone').toHaveCount(0);
   expect(await stored(page), 'nothing stored until a drag').toBeNull();
   expect(errors).toEqual([]);
@@ -136,7 +134,7 @@ test('1280: w and h handles resize every tile together; kept in yawble.memberTil
   await drag(page, '[data-test=member-tile-handle-w]', -60, 0);
   cs = await cells(page);
   for (const c of cs) expect(c.w).toBe(280);
-  expect(rows(cs), '3 x 280 + 28 = 868 fits in 964: three per row').toBe(2);
+  expect(rows(cs), '3 x 280 + 28 = 868 fits in 964: the three members on one row').toBe(1);
   expect(cs[0].y).toBe(cs[2].y);
   // The Teams list's size is its own.
   expect(await page.evaluate(() => localStorage.getItem('yawble.teamTiles'))).toBe(teamsBefore);
@@ -301,8 +299,8 @@ test('remote Visitor at 1280: same grid, New member last and disabled with the r
   const { page, ctx, errors, core } = await open(browser, { access: 'read' });
   await expect(page.locator('[data-test=remote-access-chip]')).toBeVisible();
   const cs = await cells(page);
-  expect(cs.length).toBe(4);
-  expect(cs[3].isNew).toBe(true);
+  expect(cs.length).toBe(3);
+  expect(cs.some((c) => c.isNew)).toBe(false);
   expect(rows(cs)).toBe(2);
   const btn = page.locator('[data-test=member-card-new]');
   await expect(btn).toBeDisabled();
@@ -315,13 +313,13 @@ test('remote Visitor at 1280: same grid, New member last and disabled with the r
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`phone 375 ${theme}: one full-width tile per row, no handles, New member last, a saved size ignored`, async ({ browser }) => {
+  test(`phone 375 ${theme}: one full-width tile per row, no handles, header targets 44 px, a saved size ignored`, async ({ browser }) => {
     const { page, ctx, errors } = await open(browser, { w: 375, h: 812, theme, tiles: { w: 280, h: 200 } });
     const cs = await cells(page);
     const gridW = await page.evaluate(() => Math.round(document.querySelector('[data-test=member-grid]')!.getBoundingClientRect().width));
-    expect(cs.length).toBe(4);
-    expect(cs[3].isNew, 'New member last').toBe(true);
-    expect(rows(cs), 'one per row').toBe(4);
+    expect(cs.length).toBe(3);
+    expect(cs.some((c) => c.isNew), 'no New member tile').toBe(false);
+    expect(rows(cs), 'one per row').toBe(3);
     for (const c of cs) { expect(c.w, 'full width').toBe(gridW); expect(c.handles, 'no handles').toBe(0); }
     await expect(page.locator('[data-test^=member-tile-handle]')).toHaveCount(0);
     // Each pane as tall as its content (not the saved 200): the view is not cut, the page scrolls.
@@ -332,8 +330,11 @@ for (const theme of ['light', 'dark'] as const) {
     for (const x of p) { expect.soft(x.display).toBe('block'); expect.soft(x.bodyOverflow).toBe('visible'); expect.soft(x.clipped).toBe(false); }
     const sw = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(sw, 'no sideways scroll').toBeLessThanOrEqual(375);
-    // The New member tile: a 64 px target; the form's fields 44 px.
-    expect(cs[3].h).toBeGreaterThanOrEqual(64);
+    // The header's New member button and the view switch are 44 px; the form's fields are too.
+    for (const s of ['member-card-new', 'member-view-tiles', 'member-view-details']) {
+      const hh = await page.locator(`[data-test=${s}]`).evaluate((e) => e.getBoundingClientRect().height);
+      expect.soft(hh, `${s} 44 px`).toBeGreaterThanOrEqual(44);
+    }
     await page.locator('[data-test=member-card-new]').click();
     for (const s of ['add-agent-name', 'add-agent-cli', 'add-agent', 'add-agent-cancel']) {
       const hh = await page.locator(`[data-test=${s}]`).evaluate((e) => e.getBoundingClientRect().height);
@@ -404,7 +405,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect.soft(o.hits.filter((h) => !h.ok), `${where} tile ${i}: the menu is on top of every tile / grip it overlaps (${JSON.stringify(o)})`).toEqual([]);
         // Stacking probe: the real menu never reaches the next row, so move it straight down (test-only transform) into
         // the tile right below its own; it must still be on top there (the focused
-        // cell's z-index 6). No probe when nothing is below (1280, tile 1).
+        // cell's z-index 6). No probe when nothing is below.
         const probe = await menu.evaluate((el) => {
           const own = el.closest('.member-cell')!;
           const ownR = own.getBoundingClientRect();
@@ -434,7 +435,7 @@ for (const theme of ['light', 'dark'] as const) {
         if (probe) {
           expect.soft(probe.hits.length, `${where} tile ${i}: the moved menu overlaps the tile below`).toBeGreaterThan(0);
           expect.soft(probe.hits.filter((h) => !h.ok), `${where} tile ${i}: the moved menu is on top of the tile below and its grips (${JSON.stringify(probe)})`).toEqual([]);
-        } else expect.soft(vw === 1280 && i === 1, `${where} tile ${i}: a tile below`).toBe(true);
+        }
         // Every item is clickable (on top).
         const items = await menu.evaluate((el) => [...el.querySelectorAll('button')].map((b) => { const q = b.getBoundingClientRect(); const e = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!e && b.contains(e); }));
         expect.soft(items.every(Boolean), `${where} tile ${i}: every menu item is on top`).toBe(true);
