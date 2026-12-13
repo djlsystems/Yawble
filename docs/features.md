@@ -311,6 +311,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     that member on another CLI, so a member whose agent you change never finds it. A link there is removed itself, never
     what it points at. If the copy cannot be removed, the app logs it and does not start the member's run on another
     CLI until it is gone.
+- A member may keep files in its own home, including an agent's config. When you change which agent a member runs,
+  Yawble removes only the config files it wrote for the other agents. It does not remove chat history, sessions, or
+  a file it did not write, and it never changes your own home. The agent you run is set up again, so the next
+  Windows Claude Code run denies the Bash tool once more.
 - Claude Code on macOS keeps its sign-in in the login Keychain item "Claude Code-credentials". The app's gateway reads
   it there with macOS's own `security` tool, the same tool Claude Code uses to keep the item, so macOS shows no
   Keychain prompt. The gateway keeps the token in memory and reads the item again only shortly before the token
