@@ -46,7 +46,6 @@ const secondsUnit = reactive({ wall: false, idle: false });
 /** Text typed in a list editor's Add field and not added yet: a change too, added by Save before it saves. */
 type ListKey = 'allowHosts' | 'grantableRoots' | 'readonly' | 'readwrite' | 'denied';
 const LIST_KEYS: ListKey[] = ['allowHosts', 'grantableRoots', 'readonly', 'readwrite', 'denied'];
-const pending = reactive<Record<ListKey, string>>({ allowHosts: '', grantableRoots: '', readonly: '', readwrite: '', denied: '' });
 /** A timeout as the duration it stands for (seconds), so a unit switch that keeps the duration is no change. */
 const duration = (t: string, unit: TimeUnit) => {
   const s = t.trim() === '' ? NaN : toSeconds(Number(t), unit);
@@ -72,7 +71,7 @@ function changeMemoryUnit(unit: MemoryUnit) {
   f.runMemory = switchUnit(f.runMemory, f.runMemoryUnit, unit);
   f.runMemoryUnit = unit;
 }
-const dirty = computed(() => doc.value !== null && (snapshot() !== pristine.value || LIST_KEYS.some((k) => hasEntries(pending[k]))));
+const dirty = computed(() => doc.value !== null && snapshot() !== pristine.value);
 watch(dirty, (d) => { if (d) saved.value = false; });
 /** The save bar shows only with something to save, while a save runs, or with a save's error. */
 const showBar = computed(() => dirty.value || saving.value || !!error.value);
