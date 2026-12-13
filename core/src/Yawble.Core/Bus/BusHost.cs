@@ -87,6 +87,8 @@ public static class BusHost
             EnvVault = envVault,
             StallWatch = true,
         });
+        // The same database as the bus. A refused start is marked here, and a policy save clears that mark.
+        engine.Policies = new Policy.PolicyStore(connectionString);
         await engine.StartAsync();
         return engine;
     }

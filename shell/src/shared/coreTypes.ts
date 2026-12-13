@@ -1427,6 +1427,11 @@ export interface AgentCard {
    */
   attention?: 'decision' | 'blocked' | 'failed' | 'stopped' | null;
   /**
+   * True while a start was refused by the effective policy, until a policy save. The last run's class and reason
+   * stay after that save, so this is what the row reads. Absent on an older core: not marked.
+   */
+  policyRefusedStart?: boolean;
+  /**
    * The open decision this member waits on (its Decision.seq), null when none. While set the tile says "Waiting on
    * you" (status and report chip) and links to that decision card, not the last report.
    */
@@ -1671,7 +1676,7 @@ export interface BoardCard {
   endedAt?: string | null; endedHow?: TimeEndedHow | null;
   /** The hosts the Manager named on the card, asked in one Needs you entry when a member is told it; none: []. Older cores: absent. */
   hosts?: string[];
-  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass']; lastRunReason?: AgentCard['lastRunReason'] };
+  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass']; lastRunReason?: AgentCard['lastRunReason']; policyRefusedStart?: boolean };
   /** The heavy-work lease of the card's member, on the card it is working on only: held, or waited for (queue position). */
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */

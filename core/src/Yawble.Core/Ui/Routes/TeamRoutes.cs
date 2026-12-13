@@ -358,6 +358,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         {
             var node = S(card)!.AsObject();
             node["attention"] = Attention(card, asking, reports);
+            // Cleared by a policy save even though the last run's class and reason stay on the card.
+            node["policyRefusedStart"] = policies.PolicyRefusedStart(card.Member.Id) is not null;
             node["hasClone"] = Code.CodeHost.HasClone(bus.Repos, card.Member);
             // A script's member's tile is the script's (scripts.get), not an agent's.
             node["kind"] = bus.ScriptMembers?.IsScriptMember(card.Member.Id) == true ? "script" : "agent";
