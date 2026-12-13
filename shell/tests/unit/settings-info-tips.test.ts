@@ -136,9 +136,16 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
 
   it('Teams', async () => {
     const t = settingsTips.teams;
-    await expectTips(await open('teams'), {
-      'tip-teams-default-agents': t.defaultAgents, 'tip-teams-hire-list': t.hireList, 'tip-teams-country': t.country, 'tip-teams-roles': t.roles,
-    });
+    const w = await open('teams');
+    expect(w.get('[data-test=teams-tab-keys]').attributes('aria-selected')).toBe('true');
+    await w.get('[data-test=teams-tab-agents]').trigger('click');
+    await expectTips(w, { 'tip-teams-default-agents': t.defaultAgents });
+    await w.get('[data-test=teams-tab-hire]').trigger('click');
+    await expectTips(w, { 'tip-teams-hire-list': t.hireList });
+    await w.get('[data-test=teams-tab-names]').trigger('click');
+    await expectTips(w, { 'tip-teams-country': t.country });
+    await w.get('[data-test=teams-tab-roles]').trigger('click');
+    await expectTips(w, { 'tip-teams-roles': t.roles });
   });
 
   it('Scripts', async () => {
