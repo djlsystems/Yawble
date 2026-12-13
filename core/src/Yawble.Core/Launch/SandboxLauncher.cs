@@ -653,7 +653,7 @@ public sealed record LaunchOutcome(
     SupervisedExit? Exit,
     IReadOnlyList<GuardrailEvent> Guardrails)
 {
-    /// <summary>The model API's usage limit stopped the run: when it said to come back (null otherwise).</summary>
+    /// <summary>When this run is rate limited: the instant it said to come back (null otherwise). The gateway's usage limit, or the transcript's own rate limit.</summary>
     public DateTimeOffset? RateLimitedUntil { get; init; }
 
     /// <summary>A probe launch's own output (<see cref="LaunchRequest.Probe"/>); null for an agent run.</summary>
@@ -1247,8 +1247,22 @@ public sealed class SandboxLauncher(
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
                     if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && exit.Limit is null && verdict.CredentialRejected) end = RunEnd.Credential;
                     var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    // A usage limit the gateway already recorded keeps its time and the reason above. A transcript that
+                    // ends on a rate limit, and only that, sets the same instant on the record and the bus before Finish.
+                    DateTimeOffset? limitedUntil = null;
+                    if (end == RunEnd.Failed && refusal is null && exit.Limit is null)
+                    {
+                        limitedUntil = verdict.RateLimitedUntil;
+                        if (limitedUntil is null
+                            && TranscriptRateLimit.Read(System.Text.Encoding.UTF8.GetString(output.Snapshot()), end, exit.ExitCode,
+                                exit.Limit is not null, refusal is not null, gatewayUntil: null, _clock.GetUtcNow()) is { } rate)
+                        {
+                            limitedUntil = rate.Until;
+                            reason = rate.Reason;
+                        }
+                    }
                     var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
-                        with { RateLimitedUntil = end == RunEnd.Failed && refusal is null && exit.Limit is null ? verdict.RateLimitedUntil : null };
+                        with { RateLimitedUntil = limitedUntil };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
