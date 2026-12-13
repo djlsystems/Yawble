@@ -199,6 +199,7 @@ public sealed class DecisionReachesNeedsYouTests : IAsyncDisposable
     [InlineData(Yawble.Core.Board.Lanes.InProgress)]
     public void AQuestionOnAPlacedCard_PutsItInNeedsYou(string placedIn)
     {
+        _db.WithTeams("Alpha");
         var store = new Yawble.Core.Board.BoardStore(_db.ConnectionString);
         var p = new Yawble.Core.Board.BoardProjector(store);
         var card = store.AddCard("Alpha", null, null, "Rewrite the test", "spec", "queued", Yawble.Core.Board.Lanes.Todo, 50);

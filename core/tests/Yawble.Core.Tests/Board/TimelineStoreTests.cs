@@ -30,7 +30,7 @@ public class TimelineStoreTests
 
     private static (TempDb Db, BoardStore Store, BoardProjector P, ManualClock Clock) Rig(DateTimeOffset start)
     {
-        var db = new TempDb();
+        var db = new TempDb().WithTeams("web");
         var clock = new ManualClock(start);
         var store = new BoardStore(db.ConnectionString, clock);
         return (db, store, new BoardProjector(store), clock);

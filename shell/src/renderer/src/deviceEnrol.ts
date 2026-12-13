@@ -2,11 +2,18 @@ import { reactive } from 'vue';
 import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
 import type { YawbleApi } from '../../shared/ipc';
+import type { SigningMode } from '../../shared/methods';
 
 // The remote view's device enrolment and call signing. On each connection the view asks the computer device.status for its key: "enrolled" turns
 // signing on (every call but device.enroll / device.status goes out with `sig`); anything else leaves calls unsigned
 // and shows the Enrol banner (DeviceEnrolBanner.vue). Enrol sends device.enroll and then asks device.status every 3 s,
 // for at most 10 minutes, until the person approves or denies it in the Yawble window on the computer.
+//
+// Denied with a retryAt (a computer that sends one): the banner says when it was denied and when the device may ask
+// again, Enrol waits until then, and the view keeps asking device.status every 3 s meanwhile, so an "Allow it after all"
+// on the computer turns signing on with no second Enrol. At retryAt the denial is over: back to not enrolled. Without a
+// retryAt (an older computer) a denial reads as before: Enrol at once, no polling.
+// With the computer's signing mode off, a device that is not enrolled shows no banner (nothing asks for a signature).
 //
 // The key is a DeviceSigner: the local IndexedDB key, or in the cloud site's frame the site's page (parentSigner.ts);
 // the view enrols and signs the same way with either. A call the signer cannot sign now goes out unsigned.
@@ -49,6 +56,17 @@ export interface DeviceView {
   computer: string | null;
   deviceName: string;
   message: string | null;
+  /** While denied (UTC ISO, the computer's word): when, and when the device may ask again; null from an older computer. */
+  deniedAt: string | null;
+  retryAt: string | null;
+  /** The computer's signing mode (device.status); null until known or from an older computer. */
+  signing: SigningMode | null;
+}
+
+/** A time of day in the browser's own zone and locale (9:58 AM); the text as sent when it does not parse. */
+export function clockTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 export interface DeviceSigningOptions {
@@ -83,21 +101,34 @@ export interface DeviceSigning {
   stop(): void;
 }
 
-function stateOf(answer: unknown): string | null {
-  const s = (answer as { state?: unknown } | null)?.state;
-  return typeof s === 'string' ? s : null;
+/** A device.status / device.enroll answer as the view reads it: anything missing or of the wrong kind is null. */
+interface StateAnswer { state: string | null; deniedAt: string | null; retryAt: string | null; signing: SigningMode | null }
+
+function readAnswer(answer: unknown): StateAnswer {
+  const o = (answer ?? {}) as { state?: unknown; deniedAt?: unknown; retryAt?: unknown; signing?: unknown };
+  const text = (v: unknown) => (typeof v === 'string' ? v : null);
+  const s = o.signing;
+  return {
+    state: text(o.state), deniedAt: text(o.deniedAt), retryAt: text(o.retryAt),
+    signing: s === 'off' || s === 'warn' || s === 'required' ? s : null,
+  };
 }
+
+/** The phases whose banner says "This device is not enrolled": none shows while the computer's signing is off. */
+const NOT_ENROLLED: ReadonlySet<DevicePhase> = new Set<DevicePhase>(['unknown', 'denied', 'expired']);
 
 export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   const now = opts.now ?? (() => Date.now());
   const view = reactive<DeviceView>({
     phase: 'checking', show: false, fingerprint: null, computer: opts.computer ?? null,
-    deviceName: defaultDeviceName(opts.userAgent), message: null,
+    deviceName: defaultDeviceName(opts.userAgent), message: null, deniedAt: null, retryAt: null, signing: null,
   });
   let call: YawbleApi['call'] | null = null;
   let key: DeviceSigner | null = null;
   let keyLoad: Promise<DeviceSigner | null> | null = null;
   let poll: ReturnType<typeof setTimeout> | null = null;
+  /** Ends a denial at its retryAt. */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   // A newer check or enrolment makes an older one's answers stale.
   let round = 0;
 
@@ -114,20 +145,42 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     return keyLoad;
   };
 
-  const stopPoll = () => { if (poll !== null) { clearTimeout(poll); poll = null; } };
-
-  const set = (phase: DevicePhase, show: boolean, message: string | null = null) => {
-    view.phase = phase;
-    view.show = show;
-    view.message = message;
-    if (phase !== 'pending') stopPoll();
+  const stopTimers = () => {
+    if (poll !== null) { clearTimeout(poll); poll = null; }
+    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
   };
 
-  /** Applies a device.status / device.enroll state. */
-  const apply = (state: string | null, whilePending = false) => {
-    if (state === 'enrolled') set('enrolled', false);
-    else if (state === 'pending') set('pending', true);
-    else if (state === 'denied') set('denied', true);
+  /** Whether a phase may show its banner under the computer's signing mode. */
+  const allowed = (phase: DevicePhase) => !(view.signing === 'off' && NOT_ENROLLED.has(phase));
+
+  /** Moves to a phase: any poll or denial timer of the old one stops (follow starts the new one's). */
+  const set = (phase: DevicePhase, show: boolean, message: string | null = null) => {
+    stopTimers();
+    view.phase = phase;
+    view.show = show && allowed(phase);
+    view.message = message;
+    if (phase !== 'denied') { view.deniedAt = null; view.retryAt = null; }
+  };
+
+  const takeSigning = (a: StateAnswer) => {
+    if (!a.signing) return;
+    view.signing = a.signing;
+    if (!allowed(view.phase)) view.show = false;
+  };
+
+  /** Applies a device.status / device.enroll answer. */
+  const apply = (a: StateAnswer, whilePending = false) => {
+    takeSigning(a);
+    if (a.state === 'enrolled') set('enrolled', false);
+    else if (a.state === 'pending') set('pending', true);
+    else if (a.state === 'denied') {
+      const until = a.retryAt ? Date.parse(a.retryAt) : NaN;
+      // An older computer sends no retryAt: denied as before (Enrol at once, no polling).
+      if (Number.isNaN(until)) set('denied', true);
+      // Its time to ask again has come already.
+      else if (now() >= until) set('unknown', true);
+      else { set('denied', true); view.deniedAt = a.deniedAt; view.retryAt = a.retryAt; }
+    }
     // A pending request the computer no longer knows has expired (10 minutes) or was cleared.
     else if (whilePending) set('expired', true);
     else set('unknown', true);
@@ -141,9 +194,10 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
       try {
         const answer = await call('device.status', { kid: key.kid });
         if (mine !== round) return;
-        const state = stateOf(answer);
-        if (state === 'pending') { pollStatus(mine, until); return; }
-        apply(state, true);
+        const a = readAnswer(answer);
+        if (a.state === 'pending') { takeSigning(a); pollStatus(mine, until); return; }
+        apply(a, true);
+        follow(mine);
       } catch {
         // A closed connection or a passing failure: ask again on the next tick.
         if (mine === round && view.phase === 'pending') pollStatus(mine, until);
@@ -151,9 +205,44 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     }, POLL_MS);
   };
 
+  /** While denied until retryAt: asks device.status every 3 s, so an approval on the computer turns signing on. */
+  const pollDenied = (mine: number) => {
+    poll = setTimeout(async () => {
+      poll = null;
+      if (mine !== round || view.phase !== 'denied' || !key || !call) return;
+      let answer: unknown;
+      try {
+        answer = await call('device.status', { kid: key.kid });
+      } catch {
+        if (mine === round && view.phase === 'denied') pollDenied(mine);
+        return;
+      }
+      if (mine !== round || view.phase !== 'denied') return;
+      const a = readAnswer(answer);
+      // Still the same denial: keep asking, and keep the banner as the person left it (Not now stays hidden).
+      if (a.state === 'denied' && a.retryAt === view.retryAt) { takeSigning(a); pollDenied(mine); return; }
+      apply(a);
+      follow(mine);
+    }, POLL_MS);
+  };
+
+  /** Starts what the phase just applied waits on: the approval poll, or the denial's poll and its end at retryAt. */
+  const follow = (mine: number) => {
+    if (view.phase === 'pending') { pollStatus(mine, now() + POLL_LIMIT_MS); return; }
+    if (view.phase !== 'denied' || !view.retryAt) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (mine !== round || view.phase !== 'denied') return;
+      // The denial is over: not enrolled, Enrol works again; a running status call's answer is stale.
+      round++;
+      set('unknown', view.show);
+    }, Math.max(0, Date.parse(view.retryAt) - now()));
+    pollDenied(mine);
+  };
+
   const check = async (): Promise<void> => {
     const mine = ++round;
-    stopPoll();
+    stopTimers();
     if (!source) { set('no-instance', false); return; }
     const k = await loadKey();
     if (mine !== round) return;
@@ -167,16 +256,18 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
       return;
     }
     if (mine !== round) return;
-    apply(stateOf(answer));
-    if (view.phase === 'pending') pollStatus(mine, now() + POLL_LIMIT_MS);
+    apply(readAnswer(answer));
+    follow(mine);
   };
 
   const enrol = async (name: string): Promise<void> => {
+    // Denied with a time to ask again: Enrol waits until then.
+    if (view.phase === 'denied' && view.retryAt) return;
     const problem = deviceNameProblem(name);
     if (problem) { view.message = problem; return; }
     if (!source) return;
     const mine = ++round;
-    stopPoll();
+    stopTimers();
     const k = await loadKey();
     if (mine !== round) return;
     if (!k) { set('no-storage', true); return; }
@@ -191,8 +282,8 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
       return;
     }
     if (mine !== round) return;
-    apply(stateOf(answer));
-    if (view.phase === 'pending') pollStatus(mine, now() + POLL_LIMIT_MS);
+    apply(readAnswer(answer));
+    follow(mine);
   };
 
   const signer: CallSigner = {
@@ -216,6 +307,6 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     check,
     enrol,
     dismiss: () => { view.show = false; },
-    stop: () => { round++; stopPoll(); },
+    stop: () => { round++; stopTimers(); },
   };
 }

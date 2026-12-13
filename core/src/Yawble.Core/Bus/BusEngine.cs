@@ -288,6 +288,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             RefuseWhileFolderGoes(name);
             var team = _store.CreateTeam(name);
+            Teams.TeamRepos.KeepBranchPart(name, null);
             var m = AddMember(team, managerName, MemberRole.Manager, "claude");
             manager = _store.MemberRows(memberId: m.Id).Single();
             return team;

@@ -56,7 +56,7 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
 
     private static JsonNode Json(AgentProfile a) => new JsonObject
     {
-        ["id"] = a.Id, ["name"] = a.Name, ["baseCli"] = a.BaseCli.ToString().ToLowerInvariant(), ["custom"] = a.Custom, ["defaultModel"] = a.DefaultModel,
+        ["id"] = a.Id, ["name"] = a.Name, ["baseCli"] = a.BaseCli.Id(), ["custom"] = a.Custom, ["defaultModel"] = a.DefaultModel,
         ["argsBefore"] = new JsonArray([.. a.ArgsBefore.Select(s => (JsonNode)s)]), ["argsAfter"] = new JsonArray([.. a.ArgsAfter.Select(s => (JsonNode)s)]),
         ["removedArgs"] = new JsonArray([.. a.RemovedArgs.Select(s => (JsonNode)s)]), ["createdAt"] = a.CreatedAt, ["updatedAt"] = a.UpdatedAt,
     };
