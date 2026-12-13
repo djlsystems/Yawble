@@ -45,10 +45,12 @@ describe('Settings > Guardrails: allowed hosts take a domain allow', () => {
     });
     const w = mount(GlobalPolicyDialog, { props: { api, inline: true } });
     await settle();
+    await w.get('[data-test=guardrails-tab-network]').trigger('click');
+    await w.get('[data-test=global-allowHosts] [data-test=list-add]').trigger('click');
     expect(w.get('[data-test=global-allowHosts] [data-test=list-input]').attributes('placeholder')).toContain('*.digicert.com');
 
     await w.get('[data-test=global-allowHosts] [data-test=list-input]').setValue('*.digicert.com, *.com');
-    await w.get('[data-test=global-allowHosts] [data-test=list-add]').trigger('click');
+    await w.get('[data-test=global-allowHosts] [data-test=list-save]').trigger('click');
     await settle();
 
     // shown in alphabetical order (a domain allow by its domain); the list itself keeps the order typed

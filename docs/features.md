@@ -468,7 +468,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     naming another host, another port, CONNECT and other methods are handled as for any host. Each forward is a
     counted `cert-check` row in the gateway log, never a refusal. The list is read with `network.certCheckHosts`.
     A certificate check is never a network ask: it adds nothing to Needs you or to the Monitor's "need you" count.
-  - **Certificate-check list in Settings:** Settings > Network shows the list read-only: each host's pattern (an exact
+  - **Certificate-check list in Settings:** Settings > Guardrails > Network shows the list read-only: each host's pattern (an exact
     name, or `*.suffix` for any name under it), its certificate authority, and "only /pki/" where a path limit applies,
     with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
     checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
@@ -1866,8 +1866,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Concierge | **Default agent** for new Concierge conversations: an agent, or **First available on this computer** (the first CLI that is installed and signed in) |
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
-| Guardrails | The global policy and the global run limit |
-| Network | The built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
+| Guardrails | The global policy and the global run limit, including the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
 | Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
