@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Yawble.Core.Bus;
 
@@ -323,6 +325,13 @@ public static class BatchText
                     sb.Append(who).Append("'s run was interrupted: the app stopped while it ran, so its work is unfinished. Tell it again if the work is still needed.");
                 else if (S("failureClass") == FailureClasses.NotBroughtIn)
                     sb.Append(who).Append("'s run finished, but ").Append(S("reason")).Append('.');
+                else if (RateLimitedRun.Is(S("failureClass"), S("reason")))
+                {
+                    // The member waits until the time in the reason. This is not a failed try.
+                    sb.Append(who).Append("'s run is rate limited: ").Append(S("reason"))
+                        .Append(". The member waits until the time in that reason; do not tell the member to resume before then.");
+                    return sb.ToString();
+                }
                 else sb.Append(who).Append("'s run failed: ").Append(S("reason")).Append('.');
                 if (root.TryGetProperty("handedBack", out var hb) && hb.ValueKind == JsonValueKind.False)
                 {
@@ -389,6 +398,31 @@ public static class BatchText
           .Append("Each item is yours: do it, or give up just that one with blocked and its item number.\n");
         for (var i = 0; i < items.Count; i++) sb.Append('\n').Append(i + 1).Append(". ").Append(TextOf(items[i])).Append('\n');
         return sb.ToString();
+    }
+}
+
+/// <summary>
+/// A transcript rate limit, as distinct from a usage limit. Both record failure class "rate".
+/// The transcript's reason says "rate limited"; run.retryAfter is the instant to come back.
+/// A usage limit's reason does not say that, and is not held.
+/// </summary>
+public static class RateLimitedRun
+{
+    /// <summary>The words a transcript rate limit's reason contains.</summary>
+    public const string Marker = "rate limited";
+
+    public static bool Is(string? failureClass, string? reason) =>
+        failureClass == FailureClasses.Rate
+        && reason is not null
+        && reason.Contains(Marker, StringComparison.Ordinal);
+
+    /// <summary>run.retryAfter on a failed row, when it parses.</summary>
+    public static bool TryRetryAfter(JsonObject? payload, out DateTimeOffset retryAt)
+    {
+        retryAt = default;
+        if (payload?["run"]?["retryAfter"] is not JsonValue v || !v.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+            return false;
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out retryAt);
     }
 }
 
