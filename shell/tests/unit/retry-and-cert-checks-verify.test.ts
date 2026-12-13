@@ -9,7 +9,7 @@ import type { BoardCard, NetworkAsk } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // A tester's verify of the shell side of retry in place and the certificate-check list: the retry chip for every shape
-// of "retries", Settings > Network for good, failed and malformed replies, and Needs you counting only pending asks.
+// of "retries", Settings > Guardrails > Network for good, failed and malformed replies, and Needs you counting only pending asks.
 // Fakes only, no core.
 
 const at = '2026-12-02T20:00:00Z';
@@ -63,7 +63,7 @@ describe('the retry chip: every shape of retries', () => {
   });
 });
 
-// ------------------------------------------------------------------ Settings > Network
+// ------------------------------------------------------------------ Settings > Guardrails > Network
 
 function certApi(answer: () => unknown) {
   const calls: string[] = [];
@@ -82,7 +82,7 @@ const settled = async (w: ReturnType<typeof mount>) => {
   await flushPromises();
 };
 
-describe('Settings > Network', () => {
+describe('Settings > Guardrails > Network', () => {
   it('shows the core shape: every pattern, authority, the /pki/ limit, port and methods; read-only', async () => {
     const reply = {
       port: 80, methods: ['GET', 'POST'], hosts: [
