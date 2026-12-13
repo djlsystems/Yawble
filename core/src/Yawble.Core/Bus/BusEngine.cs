@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Yawble.Core.Scheduling;
 using Yawble.Core.Triggers;
@@ -878,7 +879,9 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// Every member with undelivered work and no run joins the back of the queue, oldest work first. True when a member
     /// joined. <paramref name="queue"/> is the queue as it stands. The undelivered rows carry what is asked of their
     /// messages, and the members and the held teams are read once each, only when work waits: no statement per row or
-    /// per member, but the insert of a member that joins.
+    /// per member, but the insert of a member that joins. A member whose latest run is a transcript rate limit is
+    /// not admitted while that run's retryAfter is still in the future (one read of each waiting team, and the recent
+    /// failures only when one of those runs is that case).
     /// </summary>
     private bool EnqueueEligible(IReadOnlyList<BusStore.QueueRow> queue)
     {
@@ -899,6 +902,19 @@ public sealed partial class BusEngine : IAsyncDisposable
         var queued = queue.Select(q => q.MemberId).ToHashSet();
         var joined = false;
         var leasePlaces = _leaseWaiters.Count == 0 ? 0 : LeasePlacesFree();
+        var now = _store.Clock.GetUtcNow();
+        var lastByTeam = new Dictionary<long, IReadOnlyDictionary<long, BusStore.RunRow>>();
+        Dictionary<long, DateTimeOffset>? retryByRun = null;
+        // Latest run only: an older transcript rate limit does not hold a member whose later run was something else.
+        bool HeldForRateLimitedRun(MemberRef member)
+        {
+            if (!lastByTeam.TryGetValue(member.TeamId, out var lasts))
+                lastByTeam[member.TeamId] = lasts = _store.LastRuns(member.TeamId);
+            if (!lasts.TryGetValue(member.Id, out var run) || !RateLimitedRun.Is(run.FailureClass, run.Reason))
+                return false;
+            retryByRun ??= TranscriptRetryByRun();
+            return retryByRun.TryGetValue(run.Id, out var retryAt) && now < retryAt;
+        }
         foreach (var (group, retroOnly) in waiting)
         {
             // A subscriber is "<team>/<name>", the team ending at the first '/'.
@@ -913,6 +929,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 if (DateTime.UtcNow < until) continue; // a run that could not start waits a moment before it goes again
                 _notStartedUntil.Remove(member.Id);
             }
+            if (HeldForRateLimitedRun(member)) continue; // retryAfter still ahead: the work stays unstarted
             var waiter = _leaseWaiters.FindIndex(w => w.MemberId == member.Id);
             if (waiter >= 0 && !queued.Contains(member.Id))
             {
@@ -929,6 +946,26 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         return joined;
     }
+
+    /// <summary>
+    /// retryAfter of each recent transcript rate limit, by the run it ended. A usage-limit failure is class "rate"
+    /// too and is left out. The caller holds the gate.
+    /// </summary>
+    private Dictionary<long, DateTimeOffset> TranscriptRetryByRun()
+    {
+        var map = new Dictionary<long, DateTimeOffset>();
+        foreach (var failed in _store.RecentOfType(MessageTypes.Failed, 400))
+        {
+            if (Payload(failed) is not { } p || !RateLimitedRun.Is(PayloadText(p, "failureClass"), PayloadText(p, "reason"))) continue;
+            if (p["runId"] is not JsonValue id || !id.TryGetValue<long>(out var runId)) continue;
+            if (!RateLimitedRun.TryRetryAfter(p, out var retryAt)) continue;
+            map[runId] = retryAt;
+        }
+        return map;
+    }
+
+    private static string? PayloadText(JsonObject? p, string name) =>
+        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// <summary>
     /// A hand-back waits for the end of the run that sent it: the host fetches the member's branch back (and pushes)

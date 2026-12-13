@@ -403,16 +403,25 @@ internal sealed class TriggerSweep
     /// <summary>
     /// Automatic resume after a usage limit: for each run the model's usage limit stopped whose time to come back has
     /// passed, the deliverable's Manager is told to pick it up, at most <see cref="MaxAutomaticResumes"/> times per deliverable.
+    /// A transcript rate limit (the reason says "rate limited") is not one of those: it does not tell the Manager and
+    /// does not count toward that cap. When its retryAfter has passed, this sweep wakes the scheduler so work waiting
+    /// for that member can be admitted even if nothing else does.
     /// </summary>
     private void ResumeRateLimited(DateTimeOffset now)
     {
         var held = _store.HeldTeams();
+        var release = false;
         foreach (var failed in _store.RecentOfType(MessageTypes.Failed, 400))
         {
             if (Payload(failed) is not { } p || p["failureClass"]?.GetValue<string>() != FailureClasses.Rate) continue;
             if (p["run"]?["retryAfter"] is not JsonValue rv || !rv.TryGetValue<string>(out var retryText)
                 || !DateTimeOffset.TryParse(retryText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var retryAt)
                 || retryAt > now) continue;
+            if (RateLimitedRun.Is(FailureClasses.Rate, p["reason"] is JsonValue reason && reason.TryGetValue<string>(out var said) ? said : null))
+            {
+                if (_store.Pending(failed.Source, started: false).Count > 0) release = true;
+                continue;
+            }
             var correlation = failed.CorrelationId;
             if (_store.DeliverableEnded(correlation)) continue;
             if (_store.MemberBySubscriber(failed.Source) is not { } member || held.Contains(member.TeamId)) continue;
@@ -433,6 +442,7 @@ internal sealed class TriggerSweep
                 MessageTypes.HostSource, failed.Seq));
             Log($"deliverable {correlation}: automatic resume {attempts + 1} after {member.Qualified}'s usage limit");
         }
+        if (release) Signal();
     }
 
     /// <summary>
