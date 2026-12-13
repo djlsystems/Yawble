@@ -260,10 +260,10 @@ public sealed partial class BusEngine
         if (closedAsks.FolderAsks > 0) FolderAsks?.Changed?.Invoke();
     }
 
-    public async Task<MemberRow> UpdateMemberAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct = default)
+    public async Task<MemberRow> UpdateMemberAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct = default, bool removeConflictingGrants = false)
     {
         var before = _store.MemberRows(memberId: memberId).SingleOrDefault();
-        var after = await UpdateMemberCoreAsync(memberId, cli, instructions, model, credential, ct);
+        var after = await UpdateMemberCoreAsync(memberId, cli, instructions, model, credential, removeConflictingGrants, ct);
         // The change log: one agent_changes row when the agent or model changed (written after the transaction, never inside it).
         if (before is not null && AgentChanges is { } changes)
         {
@@ -278,26 +278,44 @@ public sealed partial class BusEngine
     /// <summary>Where member and Manager agent or model changes are logged (set by the app; null when nothing looks).</summary>
     public Agents.Profiles.AgentChangeLog? AgentChanges { get; set; }
 
-    private Task<MemberRow> UpdateMemberCoreAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct) =>
-        WithGate(() => _store.InTransaction(() =>
+    private Task<MemberRow> UpdateMemberCoreAsync(long memberId, string cli, string instructions, string model, string credential, bool removeConflictingGrants, CancellationToken ct) =>
+        WithGate(() =>
         {
             var row = _store.MemberRows(memberId: memberId).SingleOrDefault()
                 ?? throw new BusRefusal("no_such_member", $"there is no member {memberId}");
             // A member moved onto Yawble Agent is hired onto it: refused while it cannot run; one already on it keeps it.
             cli = OnYawbleAgent(row.Cli) ? CheckCli(cli) : CheckHireCli(cli);
-            credential = string.IsNullOrWhiteSpace(credential) ? "default" : credential;
-            var allowed = AgentResolver.Resolve(cli).Cli.Id() switch
+            credential = CheckedCredential(cli, credential);
+            // A different CLI is checked the way a launch is. The same CLI (instructions or model only) is saved as it is.
+            if (AgentResolver is AgentProfileStore profiles
+                && !string.Equals(profiles.Canonical(row.Cli), cli, StringComparison.Ordinal))
             {
-                "claude" => new[] { "default", "subscription", "apiKey" },
-                "grok" => ["default", "login", "apiKey"],
-                _ => ["default"], // the CLI's own sign-in on this computer, nothing else
-            };
-            if (!allowed.Contains(credential))
-                throw new BusRefusal("bad_credential", $"'{credential}' is not a credential mode for {cli} (one of: {string.Join(", ", allowed)})");
-            _ = row;
-            _store.UpdateMember(memberId, cli, instructions ?? "", (model ?? "").Trim(), credential);
-            return _store.MemberRows(memberId: memberId).Single();
-        }), ct);
+                try { profiles.GuardMemberCli(memberId, cli, removeConflictingGrants); }
+                catch (CliSwitchRefusal e) { throw new BusRefusal("cli_guardrail", e.Message); }
+            }
+            return _store.InTransaction(() =>
+            {
+                if (_store.MemberRows(memberId: memberId).SingleOrDefault() is null)
+                    throw new BusRefusal("no_such_member", $"there is no member {memberId}");
+                _store.UpdateMember(memberId, cli, instructions ?? "", (model ?? "").Trim(), credential);
+                return _store.MemberRows(memberId: memberId).Single();
+            });
+        }, ct);
+
+    /// <summary>The credential mode for <paramref name="cli"/>, or a refusal naming the modes that CLI accepts.</summary>
+    private string CheckedCredential(string cli, string credential)
+    {
+        credential = string.IsNullOrWhiteSpace(credential) ? "default" : credential;
+        var allowed = AgentResolver.Resolve(cli).Cli.Id() switch
+        {
+            "claude" => new[] { "default", "subscription", "apiKey" },
+            "grok" => new[] { "default", "login", "apiKey" },
+            _ => new[] { "default" }, // the CLI's own sign-in on this computer, nothing else
+        };
+        if (!allowed.Contains(credential))
+            throw new BusRefusal("bad_credential", $"'{credential}' is not a credential mode for {cli} (one of: {string.Join(", ", allowed)})");
+        return credential;
+    }
 
     /// <summary>The team list, under the gate: what the tools, the Concierge and every change look a team up in.</summary>
     public async Task<IReadOnlyList<TeamSummary>> TeamsAsync(CancellationToken ct = default) =>

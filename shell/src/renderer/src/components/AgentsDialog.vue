@@ -4,7 +4,8 @@ import { createPoll, setIfChanged, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
 import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi } from '../api';
+import { errorCode, errorText, resolveApi } from '../api';
+import { confirmDialog } from '../confirm';
 import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';
@@ -371,19 +372,27 @@ async function saved(message: string) {
 
 // Which delete button was clicked (Delete, or Move … and delete): that one shows the spinner.
 const deletingMove = ref(false);
-async function remove(moveToBase: boolean) {
+async function remove(moveToBase: boolean, removeConflictingGrants = false) {
   const d = dialog.value;
   if (d?.kind !== 'delete' || d.busy) return;
   d.busy = true;
   deletingMove.value = moveToBase;
   try {
-    await api.call('agentProfiles.delete', { id: d.profile.id, moveToBase });
+    await api.call('agentProfiles.delete', removeConflictingGrants
+      ? { id: d.profile.id, moveToBase, removeConflictingGrants: true }
+      : { id: d.profile.id, moveToBase });
     await saved(`${d.profile.name} deleted.`);
   } catch (e) {
+    d.busy = false;
+    // A base CLI the launch would refuse moves nobody. Cancel leaves the agent and every member as they are.
+    if (moveToBase && errorCode(e) === 'cli_guardrail') {
+      if (!await confirmDialog({ message: errorText(e), okLabel: 'Remove the conflicting grants', danger: true })) return;
+      await remove(true, true);
+      return;
+    }
     // In use: the core names the members; offer to move them to the base agent. Any other error is only shown.
     d.error = errorText(e);
     d.inUse = isInUse(d.error);
-    d.busy = false;
   }
 }
 
