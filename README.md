@@ -220,8 +220,11 @@ pipe (Windows) or unix socket, and nothing of it is reachable over the Cloud Lin
 2. **Add it to Claude Code.** Settings > Companion shows the exact command with a Copy button:
 
    ```bash
-   claude mcp add --scope user yawble -- "<install>\resources\bin\yawble-companion.exe" mcp
+   claude mcp add --scope user yawble -- "<install>\resources\bin\yawble-companion.exe" --client claude-code mcp
    ```
+
+   Several programs can be paired at once, each with its own name and level. Each one starts the MCP server with its
+   own name: `yawble-companion --client <name> mcp`. Once two are paired, a launch that names no program is refused.
 
 Levels are cumulative: `read` (status, activity, documents, backlog, board, git state), `act` (also tell a team,
 answer its questions, edit the backlog and board), `destructive` (also push, merge, delete, restore and other
