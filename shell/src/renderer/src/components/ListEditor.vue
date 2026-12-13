@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { addEntries } from '../listEntries';
+import Modal from './Modal.vue';
 
 // A list of strings edited one entry at a time (Settings > Guardrails: hosts and folders): each entry a row with ×,
 // and an input that adds what is typed on Enter (or the Add button, or leaving the field). Entries are trimmed; a
@@ -12,13 +13,31 @@ const props = defineProps<{ modelValue: string[]; draft?: string; placeholder?: 
 const emit = defineEmits<{ 'update:modelValue': [value: string[]]; 'update:draft': [value: string] }>();
 
 const text = ref(props.draft ?? '');
+const adding = ref(false);
+const problem = ref<string | null>(null);
+const input = ref<HTMLInputElement | null>(null);
 watch(() => props.draft, (d) => { if (d !== undefined && d !== text.value) text.value = d; });
 watch(text, (t) => { if (t !== props.draft) emit('update:draft', t); });
 
+function open() {
+  adding.value = true;
+  problem.value = null;
+  nextTick(() => input.value?.focus());
+}
+function close() {
+  adding.value = false;
+  text.value = '';
+  problem.value = null;
+}
 function add() {
+  if (!text.value.trim()) {
+    problem.value = 'Enter a value.';
+    return;
+  }
   const next = addEntries(props.modelValue, text.value);
   text.value = '';
   if (next !== props.modelValue) emit('update:modelValue', next);
+  close();
 }
 
 // A domain allow ("*.digicert.com") sorts by its domain, just after that domain's own host.
@@ -41,10 +60,17 @@ function remove(v: string) {
       </li>
     </ul>
     <p v-else class="none" data-test="list-none">None</p>
-    <div class="add">
-      <input v-model="text" :placeholder="placeholder" data-test="list-input" @keydown.enter.prevent="add" @blur="add" />
-      <button type="button" data-test="list-add" :disabled="!text.trim()" @mousedown.prevent @click="add">{{ addLabel ?? 'Add' }}</button>
-    </div>
+    <button type="button" data-test="list-add" @click="open">{{ addLabel ?? 'Add' }}</button>
+    <Modal v-if="adding" :title="addLabel === 'Add host' ? 'Add host' : 'Add folder'" @close="close">
+      <div class="add">
+        <input ref="input" v-model="text" :placeholder="placeholder" data-test="list-input" @keydown.enter.prevent="add" />
+        <p v-if="problem" class="problem" data-test="list-problem">{{ problem }}</p>
+      </div>
+      <footer class="actions">
+        <button type="button" @click="close">Cancel</button>
+        <button type="button" class="primary" data-test="list-save" :disabled="!text.trim()" @click="add">Save</button>
+      </footer>
+    </Modal>
   </div>
 </template>
 
@@ -58,6 +84,8 @@ function remove(v: string) {
 .remove { border: 0; background: transparent; padding: 0 6px; line-height: 1.2; color: var(--muted); border-radius: 10px; }
 .remove:hover:not(:disabled) { color: var(--bad); background: var(--hover); }
 .none { margin: 0; color: var(--muted); font-size: 12.5px; }
-.add { display: flex; gap: 6px; }
-.add input { flex: 1; min-width: 0; }
+.add { display: flex; flex-direction: column; gap: 6px; }
+.add input { min-width: 0; }
+.problem { margin: 0; color: var(--bad); font-size: 12.5px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 </style>

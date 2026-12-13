@@ -730,7 +730,7 @@ test.describe('the 759 / 760 px edges and rotation', () => {
 // iPhone SE sizes, portrait 375 x 501 and landscape 667 x 263 (both the phone layout). Per page:
 // where the first content row starts (px from the top of the frame, the browser window; ~120 px is the portrait target,
 // on screen in landscape), no nested vertical scrollers, no sideways scroll, every field 16 px / 44 px, the Settings
-// back control after scrolling Guardrails to its bottom, and a picked skill in view.
+// back control on Guardrails, and a picked skill in view.
 const SE: Size[] = [{ w: 375, h: 501 }, { w: 667, h: 263 }];
 type PageMeasure = { first: { sel: string; top: number; bottom: number } | null; rows: Record<string, { top: number; bottom: number } | null>; topBar: number;
   scrollers: string[]; inputs: { what: string; font: number; h: number }[]; overflow: boolean; sw: number };
