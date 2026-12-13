@@ -32,6 +32,8 @@ public class AuditClassificationTests
         "app.setTeamTiles",
         "app.setTeamsView",
         "app.setTeamsSort",
+        "app.setMembersView",
+        "app.setMembersSort",
         "backlog.detach",
         "backlog.delete",
         "backlog.dispatch",
