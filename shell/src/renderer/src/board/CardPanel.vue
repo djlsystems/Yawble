@@ -145,7 +145,7 @@ defineExpose({ load });
         <ol>
           <li v-for="t in card.trail" :key="t.id" :title="trailKind(t)" data-test="card-trail-line">
             <span class="who">{{ t.source === 'you' ? 'You' : displayName(t.source) }}</span>
-            <span class="kind" :class="{ stopped: trailKind(t) === 'stopped' }">{{ trailKind(t) }}</span>
+            <span class="kind" :class="{ stopped: trailKind(t) === 'stopped' || trailKind(t) === 'rate limited' }">{{ trailKind(t) }}</span>
             <span class="muted when">{{ ago(t.at) }}</span>
             <div class="txt"><CommitText :text="t.text" :team="card.team" /></div>
           </li>
