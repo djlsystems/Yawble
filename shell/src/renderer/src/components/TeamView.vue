@@ -13,7 +13,12 @@ import { errorText, resolveApi } from '../api';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
+import MembersAgentDialog from './MembersAgentDialog.vue';
+import MembersTable from './MembersTable.vue';
+import MembersToolbar from './MembersToolbar.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
+import { membersViewMode, setMembersViewMode, syncMembersViewMode, type MembersViewMode } from '../membersViewMode';
+import { syncMembersSort } from '../membersSort';
 import { useTeamActivity } from '../monitor/teamActivity';
 import { LogsDialog, TriggersDialog, GitDialog, TeamManageDialog, DocumentsDialog, CodeDialog } from '../lazy';
 import TileGrip from './TileGrip.vue';
@@ -259,6 +264,33 @@ const addAgent = () => busy.run('add-agent', async () => {
 });
 const canAdd = computed(() => !!newAgent.value.name.trim() && !busy.is('add-agent'));
 
+// Tiles or Details, one setting for every team (membersViewMode.ts / membersSort.ts): kept on the computer and read
+// again each time this page is shown. The tiles stay in the order given; only the table sorts.
+const memberViews: { mode: MembersViewMode; label: string; tip: string }[] = [
+  { mode: 'tiles', label: 'Tiles', tip: 'Tiles: one tile per member' },
+  { mode: 'details', label: 'Details', tip: 'Details: one row per member, to compare members and select several' },
+];
+const memberSelection = ref<number[]>([]);
+/** The members Change agent / model was opened for. Kept after the selection clears, so the dialog stays up. */
+const agentBatch = ref<Card[] | null>(null);
+watch(membersViewMode, (mode) => { if (mode !== 'details') { memberSelection.value = []; agentBatch.value = null; } });
+watch(cards, () => {
+  const shown = new Set(cards.value.map((c) => c.member.id));
+  const ids = memberSelection.value.filter((id) => shown.has(id));
+  if (ids.length !== memberSelection.value.length) memberSelection.value = ids;
+});
+function openAgentChange() {
+  const ids = new Set(memberSelection.value);
+  agentBatch.value = cards.value.filter((c) => ids.has(c.member.id));
+}
+function onAgentApplied() {
+  memberSelection.value = [];
+  void act(() => Promise.resolve());
+}
+function memberPending(id: number): 'stop' | 'remove' | null {
+  return busy.is(`member-${id}`, 'stop') ? 'stop' : busy.is(`member-${id}`, 'remove') ? 'remove' : null;
+}
+
 // The member grid: equal tiles that wrap, the shared size (memberTileSize.ts) as --tile-w / --tile-h, never
 // wider than the grid (measured, so a drag starts from the width the tiles really have).
 const grid = ref<HTMLElement | null>(null);
@@ -319,6 +351,8 @@ async function bottleneckOnEvent() {
 }
 let offBottleneckEvents: (() => void) | null = null;
 onMounted(() => {
+  void syncMembersViewMode(api);
+  void syncMembersSort(api);
   offBottleneckEvents = api.onEvent?.((e) => {
     if (sendsChangeEvents(api) && (e.event === TEAMS_CHANGED || e.event === OVERVIEW_CHANGED || e.event === RECONNECTED)) {
       void bottleneckOnEvent();
@@ -328,8 +362,15 @@ onMounted(() => {
   }) ?? null;
 });
 onBeforeUnmount(() => { offBottleneckEvents?.(); offBottleneckEvents = null; });
+watch(() => props.api, (next) => {
+  const resolved = resolveApi(next);
+  void syncMembersViewMode(resolved);
+  void syncMembersSort(resolved);
+});
 watch(() => props.team.id, () => {
   cancelAdd();
+  memberSelection.value = [];
+  agentBatch.value = null;
   told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
@@ -481,10 +522,28 @@ defineExpose({ refresh, openDocuments });
     <!-- Questions left in deliverables that have ended: collapsed, apart from the open ones (not in Needs You). -->
     <OldQuestions :decisions="oldDecisions" :team-id="team.id" :api="api" @changed="oldAnswered" @closed="oldClosed" />
 
-    <!-- The members: equal tiles in a wrapping grid, like the Teams list; the 14px gaps right of and below each
-         tile are the width and height handles for every tile (memberTileSize.ts). The last tile is New member. A phone:
-         one full-width tile per row, as tall as its content, no handles. -->
-    <div ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
+    <!-- The members, under their own header (not the team title). New member, then Tiles or Details. Tiles stay in
+         the order given. Details is one row per member. A phone: one full-width tile per row, no handles. -->
+    <div class="members-head">
+      <span class="members-label">Members</span>
+      <span class="head-actions">
+        <button v-change type="button" class="head-btn" data-test="member-card-new" title="Add a member to this team" aria-label="New member" @click="openAdd"><Icon name="plus" :size="16" /><span>New member</span></button>
+        <div class="view-switch" role="group" aria-label="Show the members as" data-test="member-view-switch">
+          <button v-for="v in memberViews" :key="v.mode" type="button" class="view-btn" :class="{ on: membersViewMode === v.mode }" :aria-pressed="membersViewMode === v.mode"
+            :title="v.tip" :aria-label="v.label" :data-test="`member-view-${v.mode}`" @click="setMembersViewMode(v.mode)">
+            <svg v-if="v.mode === 'tiles'" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
+            <svg v-else viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12 M2 8h12 M2 12.5h12" /></svg>
+          </button>
+        </div>
+      </span>
+    </div>
+    <template v-if="membersViewMode === 'details'">
+      <MembersToolbar v-if="memberSelection.length" @change-agent="openAgentChange" />
+      <MembersTable :cards="cards" :selected="memberSelection" :api="api" :pending="memberPending" :activity-of="activity.of"
+        @update:selected="memberSelection = $event" @code="openCode($event.member.team, $event.member.name)" @settings="emit('settings', $event.member.id)"
+        @logs="logsFor = `${$event.member.team}/${$event.member.name}`" @stop="stop($event)" @remove="remove($event)" />
+    </template>
+    <div v-else ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
       <div v-for="c in cards" :key="c.member.id" class="member-cell" data-test="member-cell">
         <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" />
         <MemberPane v-else :ref="(p) => setPaneRef(c.member.name, p)" :card="c" :api="api" :poll-ms="pollMs"
@@ -494,14 +553,9 @@ defineExpose({ refresh, openDocuments });
           @logs="logsFor = `${c.member.team}/${c.member.name}`" @stop="stop(c)" @remove="remove(c)" />
         <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
       </div>
-      <div class="member-cell new-cell">
-        <div class="new-tile" data-test="member-card-new-tile">
-          <button v-change class="new-open" data-test="member-card-new" title="Add a member to this team" @click="openAdd"><Icon name="plus" />New member</button>
-        </div>
-        <template v-if="!phone"><TileGrip axis="w" :store="memberTilesStore" /><TileGrip axis="h" :store="memberTilesStore" /></template>
-      </div>
     </div>
     <LogsDialog v-if="logsFor" :api="api" source="activity" :member="logsFor" @close="logsFor = null" />
+    <MembersAgentDialog v-if="agentBatch" :cards="agentBatch" :api="api" @close="agentBatch = null" @applied="onAgentApplied" />
     <Modal v-if="adding" :title="`New member · ${team.name}`" @close="cancelAdd">
       <form class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()">
         <label>Job and first name
@@ -550,10 +604,21 @@ h2 { font-size: 16px; margin: 0; }
   .member-cell > :deep(.pane > .body) { flex: 1 1 0; min-height: 0; height: auto !important; }
   .member-cell:focus-within { z-index: 6; }
 }
-.new-tile { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; border: 1px dashed var(--line); border-radius: 6px; background: var(--surface); overflow: auto; }
-.new-tile:hover { border-color: var(--line-strong); }
-.new-open { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: var(--muted); }
-.new-open:hover:not(:disabled) { color: var(--accent); }
+/* New member, then Tiles | Details: the same head button and icon switch as the Teams list, on the right. */
+.members-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.members-label { font-size: 13px; font-weight: 600; color: var(--ink); }
+.head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.head-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; font-size: 12.5px; line-height: 1;
+  white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.head-btn:hover:not(:disabled) { background: var(--hover); }
+.view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.view-btn { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 0; background: var(--surface); color: var(--muted); cursor: pointer; }
+.view-btn + .view-btn { border-left: 1px solid var(--line); }
+.view-btn:hover { background: var(--hover); color: var(--ink); }
+.view-btn.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.phone .view-btn { width: 44px; height: 44px; }
+.phone .head-btn { height: 44px; min-width: 44px; }
 .add { display: flex; flex-direction: column; gap: 8px; }
 .add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .add input, .add select { font: inherit; font-size: 13px; }
@@ -600,10 +665,10 @@ h2 { font-size: 16px; margin: 0; }
 }
 /* A phone: one column of member panes (each stacked, MemberPane); the actions, Tell and the asks wrap; tap targets 44 px. */
 @media (max-width: 759.98px) {
-  /* One full-width tile per row, as tall as its content, the New member tile last; no handles (the template). */
+  /* One full-width tile per row, as tall as its content; no handles (the template). The header's targets are 44 px. */
   .member-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; }
-  .new-tile { min-height: 64px; overflow: visible; }
-  .new-open { min-height: 64px; }
+  .view-btn { width: 44px; height: 44px; }
+  .head-btn { height: 44px; min-width: 44px; }
   .add-buttons button { flex: 1 1 0; }
   .team > * { margin-bottom: 6px; }
   /* The header: one 44 px row, the title (cut with …) and the icon actions; it scrolls away with the page. */
