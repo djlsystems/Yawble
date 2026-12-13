@@ -196,9 +196,6 @@ export const systemTips = {
   schema:
     "The changes (migrations) the core has made to the layout of Yawble's database, by name. " +
     'For example, after an update a new name at the end shows the update changed the database.',
-  backends:
-    'The sandbox technologies the core found on this computer: how strong each is (Tier), what it can do (Capabilities) and what is missing (Warnings). ' +
-    'For example, on Windows you should see ProcessContainer with no warnings.',
 };
 
 export const healthTips = {

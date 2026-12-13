@@ -238,6 +238,10 @@ native library.
   If it is not set, Windows PowerShell adds the relative `WindowsPowerShell\Modules` first, because the container's
   Documents folder does not resolve, and a cloned repo's own module could load. A team variable cannot set it in any
   case, and the invariants refuse any other value. Linux, macOS and the other CLIs are unchanged.
+- **Other CLIs' seed files.** A member may keep files in its own home, including a CLI's config. Before a run, Yawble
+  removes only the seed files it wrote for the other CLIs. It does not remove sessions, history, or a file at a path
+  it does not seed, and it never changes the person's own home. The CLI being run is seeded again, and a JSON seed's
+  keys still win on merge, so the next Windows Claude run puts `permissions.deny: ["Bash"]` back.
 - **Allow localhost (macOS).** The request input has `AllowLocalhost`, set from the team's setting. The setting is off
   by default and set per team; turning it on or off is in the audit log, and a Cloud Link Workgroup Visitor cannot set it (the
   core refuses the change).
