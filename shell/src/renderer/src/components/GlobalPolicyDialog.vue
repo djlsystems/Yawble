@@ -13,6 +13,7 @@ import { addEntries, hasEntries } from '../listEntries';
 import { useHostProblems } from '../hostChecks';
 import GuardrailPanel from './GuardrailPanel.vue';
 import ListEditor from './ListEditor.vue';
+import NetworkSettings from './NetworkSettings.vue';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -31,6 +32,7 @@ const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const saved = ref(false);
 const saving = ref(false);
+const activeTab = ref<'limits' | 'network' | 'files' | 'desktop' | 'sandbox'>('limits');
 const doc = ref<GlobalPolicyDoc | null>(null);
 const f = reactive({
   maxConcurrentAgents: '', heavyWorkAtOnce: '1', runMemory: '', runMemoryUnit: 'GB' as MemoryUnit,
@@ -189,7 +191,14 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
     <p v-if="loadError" class="error" data-test="global-error">{{ loadError }}</p>
     <LoadingNote v-if="!doc && !loadError" text="Loading the global policy…" />
     <div v-if="doc" class="gp" data-test="global-form">
-      <section class="card rows" data-test="global-section-limits">
+      <nav class="subtabs" role="tablist" aria-label="Guardrails sections">
+        <button role="tab" data-test="guardrails-tab-limits" :aria-selected="activeTab === 'limits'" :class="{ on: activeTab === 'limits' }" @click="activeTab = 'limits'">Limits</button>
+        <button role="tab" data-test="guardrails-tab-network" :aria-selected="activeTab === 'network'" :class="{ on: activeTab === 'network' }" @click="activeTab = 'network'">Network</button>
+        <button role="tab" data-test="guardrails-tab-files" :aria-selected="activeTab === 'files'" :class="{ on: activeTab === 'files' }" @click="activeTab = 'files'">Files and folders</button>
+        <button role="tab" data-test="guardrails-tab-desktop" :aria-selected="activeTab === 'desktop'" :class="{ on: activeTab === 'desktop' }" @click="activeTab = 'desktop'">Desktop</button>
+        <button role="tab" data-test="guardrails-tab-sandbox" :aria-selected="activeTab === 'sandbox'" :class="{ on: activeTab === 'sandbox' }" @click="activeTab = 'sandbox'">Sandbox</button>
+      </nav>
+      <section v-if="activeTab === 'limits'" class="card rows" data-test="global-section-limits">
         <h3>Limits</h3>
         <p class="lead">How many agents run at once, and how long a run may take.</p>
         <div class="prow">
@@ -247,14 +256,15 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         </div>
       </section>
 
-      <section class="card rows" data-test="global-section-network">
+      <section v-if="activeTab === 'network'" class="card rows" data-test="global-section-network">
         <h3>Network</h3>
         <p class="lead">The hosts every agent's sandbox may connect to (the CONNECT allowlist).</p>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Allowed hosts <InfoTip :text="guardrailsTips.allowHosts" label="Allowed hosts" test="tip-guardrails-allow-hosts" /></span>
             <span class="hint">beyond the model API and the team bus</span></div>
           <div class="pctl col">
-            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" sorted placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
+            <ListEditor v-model="f.allowHosts" v-model:draft="pending.allowHosts" sorted add-label="Add host" placeholder="Add host, e.g. api.github.com or *.digicert.com" data-test="global-allowHosts" />
+            <NetworkSettings :api="api" />
             <span class="hint">A host, or a domain allow: <code>*.digicert.com</code> is every subdomain of digicert.com (list digicert.com itself separately).</span>
             <p v-for="p in hostProblems" :key="p.host" class="problem" data-test="global-allowHosts-problem">{{ p.problem }}</p>
             <div class="presets">
@@ -266,29 +276,29 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         </div>
       </section>
 
-      <section class="card rows" data-test="global-section-files">
+      <section v-if="activeTab === 'files'" class="card rows" data-test="global-section-files">
         <h3>Files and folders</h3>
         <p class="lead">What every agent may read and write on this computer, on top of its team's own folders.</p>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Folders agents may be granted <InfoTip :text="guardrailsTips.grantableRoots" label="Folders agents may be granted" test="tip-guardrails-grantable-roots" /></span>
             <span class="hint">a team's settings can grant folders inside these</span></div>
-          <div class="pctl col"><ListEditor v-model="f.grantableRoots" v-model:draft="pending.grantableRoots" mono placeholder="Add folder" data-test="global-grantableRoots" /></div>
+          <div class="pctl col"><ListEditor v-model="f.grantableRoots" v-model:draft="pending.grantableRoots" mono add-label="Add folder" placeholder="Add folder" data-test="global-grantableRoots" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Read-only for every agent <InfoTip :text="guardrailsTips.readonly" label="Read-only for every agent" test="tip-guardrails-readonly" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.readonly" v-model:draft="pending.readonly" mono placeholder="Add folder" data-test="global-readonly" /></div>
+          <div class="pctl col"><ListEditor v-model="f.readonly" v-model:draft="pending.readonly" mono add-label="Add folder" placeholder="Add folder" data-test="global-readonly" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Read/write for every agent <InfoTip :text="guardrailsTips.readwrite" label="Read/write for every agent" test="tip-guardrails-readwrite" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.readwrite" v-model:draft="pending.readwrite" mono placeholder="Add folder" data-test="global-readwrite" /></div>
+          <div class="pctl col"><ListEditor v-model="f.readwrite" v-model:draft="pending.readwrite" mono add-label="Add folder" placeholder="Add folder" data-test="global-readwrite" /></div>
         </div>
         <div class="prow">
           <div class="plabel"><span class="ptitle">Denied for every agent <InfoTip :text="guardrailsTips.denied" label="Denied for every agent" test="tip-guardrails-denied" /></span></div>
-          <div class="pctl col"><ListEditor v-model="f.denied" v-model:draft="pending.denied" mono placeholder="Add folder" data-test="global-denied" /></div>
+          <div class="pctl col"><ListEditor v-model="f.denied" v-model:draft="pending.denied" mono add-label="Add folder" placeholder="Add folder" data-test="global-denied" /></div>
         </div>
       </section>
 
-      <section class="card rows" data-test="global-section-desktop">
+      <section v-if="activeTab === 'desktop'" class="card rows" data-test="global-section-desktop">
         <h3>Desktop</h3>
         <p class="lead">What an agent's sandbox may share with your desktop session.</p>
         <div class="prow">
@@ -300,7 +310,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         </div>
       </section>
 
-      <section class="card rows" data-test="global-section-sandbox">
+      <section v-if="activeTab === 'sandbox'" class="card rows" data-test="global-section-sandbox">
         <h3>Sandbox</h3>
         <p class="lead">How runs are isolated on this computer.</p>
         <div class="prow">
@@ -333,6 +343,9 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 
 <style scoped>
 .gp { display: flex; flex-direction: column; gap: 12px; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.subtabs button { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink-soft); padding: 5px 10px; font-weight: 600; }
+.subtabs button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 /* Only the cards of rows are size containers (for the narrow rule below): none holds a Modal, whose position: fixed
    would otherwise be placed against the card instead of the window. */
 .card.rows { container-type: inline-size; }
