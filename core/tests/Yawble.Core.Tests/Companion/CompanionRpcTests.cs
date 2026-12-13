@@ -389,7 +389,7 @@ public class CompanionRpcTests : IDisposable
             Assert.Equal(address, status["endpoint"]!.GetValue<string>());
             Assert.Equal(ControlDiscovery.FilePath(_home), status["controlFile"]!.GetValue<string>());
             Assert.Equal(bin, status["binaryPath"]!.GetValue<string>());
-            Assert.Equal($"claude mcp add --scope user yawble -- \"{bin}\" mcp", status["claudeCommand"]!.GetValue<string>());
+            Assert.Equal($"claude mcp add --scope user yawble -- \"{bin}\" --client claude-code mcp", status["claudeCommand"]!.GetValue<string>());
             Assert.Null(status["problem"]);
         }
         Assert.Null(ControlDiscovery.Read(_home));

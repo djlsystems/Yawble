@@ -141,7 +141,8 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// names it is the one shown):
 /// <list type="number">
 /// <item>the CLI's own listing (<see cref="ICliModelListing"/>: Grok's keeper's last <c>grok models</c>, Codex's models
-/// cache, <c>copilot --help</c>); never a prompt or a sign-in, with a timeout;</item>
+/// cache, <c>copilot --help</c>); never a prompt or a sign-in, with a timeout. For Yawble Agent, when its CLI gives none,
+/// Yawble Cloud's model list instead (<see cref="IYawbleCloudModels"/>, with the Cloud Link's access), which counts as its listing;</item>
 /// <item>the model the person's own CLI settings name (<see cref="ICliModelSettings"/>, read only);</item>
 /// <item>the models this CLI's runs used over the last 90 days (<see cref="IModelsUsed"/>, usage_events);</item>
 /// <item>the built-in list (<see cref="Known"/>).</item>
@@ -156,7 +157,8 @@ public sealed class ModelCatalog(
     ICliModelListing? listing = null,
     ICliModelSettings? settings = null,
     IModelsUsed? used = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IYawbleCloudModels? cloud = null)
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RunsWithin = TimeSpan.FromDays(90);
@@ -197,6 +199,10 @@ public sealed class ModelCatalog(
             }
         }
         Add(await Safe(async () => listing is null ? null : await listing.ListAsync(cli, ct)), ModelListFrom.Cli);
+        // Yawble Agent's CLI on this computer may not be signed in (its runs go through the Cloud Link's access): then the
+        // linked site's own model list is its listing.
+        if (items.Count == 0 && cli == AgentCli.YawbleAgent && cloud is not null)
+            Add(await Safe(() => cloud.ListAsync(ct)), ModelListFrom.Cloud);
         var listed = items.Count > 0;
         // The CLI's own listing says what it offers now: every other source (the settings' model, the runs' models, the
         // built-in list) could only add a name it does not list, so with a listing they add nothing.
@@ -256,7 +262,7 @@ public sealed class ModelCatalog(
     /// </summary>
     public static bool IsOffered(Listing listing, string model, AgentCli cli) =>
         !IsRetired(cli, model)
-        && (!listing.Listed || listing.Items.Any(i => i.From == ModelListFrom.Cli && string.Equals(i.Model, model, StringComparison.Ordinal)));
+        && (!listing.Listed || listing.Items.Any(i => ModelListFrom.IsListing(i.From) && string.Equals(i.Model, model, StringComparison.Ordinal)));
 
     /// <summary><see cref="IsOffered"/> against this CLI's list (from the cache when fresh); a list that fails leaves only the retired check.</summary>
     public async Task<Func<string, bool>> OfferedAsync(AgentCli cli, CancellationToken ct)

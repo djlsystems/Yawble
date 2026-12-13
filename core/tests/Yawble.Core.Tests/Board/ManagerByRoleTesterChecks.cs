@@ -78,7 +78,7 @@ public class ManagerByRoleTesterChecks
     [InlineData("MANAGER")]
     public void AMemberNamedManager_AnyCase_OnBossTeam_IsOrdinaryAtAllThreeUses(string name)
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((false, true, false), ThreeUses(store, p, Team, name, "Boss", 100));
@@ -90,7 +90,7 @@ public class ManagerByRoleTesterChecks
     [InlineData("BOSS")]
     public void TheRoleManager_MatchedInAnyCase_IsTheManagerAtAllThreeUses(string name)
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, Team, name, "Boss", 200));
@@ -99,7 +99,7 @@ public class ManagerByRoleTesterChecks
     [Fact]
     public void TheTeamName_MatchesTheLookupInAnyCase()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, "PAYMENTS", "Boss", "Boss", 300));
@@ -110,7 +110,7 @@ public class ManagerByRoleTesterChecks
     [InlineData("manager")]
     public void AProjectorWithNoLookup_KeepsTheNameManager_AtAllThreeUses(string name)
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, Team, name, "Manager", 400));
@@ -119,7 +119,7 @@ public class ManagerByRoleTesterChecks
     [Fact]
     public void AProjectorWithNoLookup_AMemberNamedBoss_IsOrdinary()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         Assert.Equal((false, true, false), ThreeUses(store, p, Team, "Boss", "Manager", 500));
@@ -128,7 +128,7 @@ public class ManagerByRoleTesterChecks
     [Fact]
     public void ATeamTheLookupDoesNotName_KeepsTheNameManager_AtAllThreeUses()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, "search", "Manager", "Manager", 600));

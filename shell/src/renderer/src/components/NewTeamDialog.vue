@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -11,6 +11,7 @@ import AgentModelPicker from './AgentModelPicker.vue';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
+import { TEAM_KEY_RULE, teamKeyOf, teamKeyProblem } from '../teamKey';
 
 // Team creation: the repositories, the Manager and the members, each with its agent CLI. It starts from the saved
 // defaults (Settings > Teams, teams.defaults): the Manager's name and agent, the rows ticked "On new teams" in the
@@ -22,6 +23,35 @@ const api = resolveApi(props.api);
 const agentOptions = useAgentOptions(api);
 
 const form = reactive({ name: '', managerName: 'Manager', managerCli: 'claude' as AgentCliId, managerModel: '' });
+
+// ---- The team's key (ENG): suggested from the name (teams.suggestKey: initials, or a word's first 3 letters, with a
+// number when another team has it) until the person types their own; checked by the rule as they type. Blank (or an
+// older core without keys): the core picks the suggestion itself.
+const key = ref('');
+const keyEdited = ref(false);
+const keyProblem = computed(() => (key.value.trim() ? teamKeyProblem(key.value) : null));
+let suggestSeq = 0;
+let suggestTimer: ReturnType<typeof setTimeout> | null = null;
+async function suggestKey() {
+  const seq = ++suggestSeq;
+  const name = form.name.trim();
+  if (!name) { if (!keyEdited.value) key.value = ''; return; }
+  try {
+    const r = await api.call('teams.suggestKey', { name });
+    // A later keystroke's answer wins; a key the person typed is never replaced.
+    if (seq === suggestSeq && !keyEdited.value) key.value = r.key;
+  } catch { /* an older core: no suggestion, the core picks one on create */ }
+}
+watch(() => form.name, () => {
+  if (keyEdited.value) return;
+  if (suggestTimer) clearTimeout(suggestTimer);
+  suggestTimer = setTimeout(() => { suggestTimer = null; void suggestKey(); }, 250);
+});
+onBeforeUnmount(() => { if (suggestTimer) clearTimeout(suggestTimer); });
+function keyTyped() {
+  keyEdited.value = key.value.trim() !== '';
+  if (!keyEdited.value) void suggestKey(); // cleared: back to the suggestion
+}
 
 // ---- Repositories: one list, the first is the team's main one, the others are added (writable). Each is an address
 // (cloned with the person's own git) or a folder on this computer; GitHub repositories (the person's gh) and the
@@ -119,6 +149,7 @@ async function create() {
   error.value = null;
   if (!noRepo.value) addEntry(); // an address typed but not yet added counts
   if (!noRepo.value && repos.length === 0) { error.value = 'Add a repository or choose No repository.'; return; }
+  if (keyProblem.value) { error.value = `Team key: ${keyProblem.value}`; return; }
   busy.value = true;
   try {
     if (!noRepo.value) {
@@ -133,6 +164,7 @@ async function create() {
       managerCli: form.managerCli, ...(form.managerModel ? { managerModel: form.managerModel } : {}),
       members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, ...(m.model ? { model: m.model } : {}), ...(m.role ? { role: m.role } : {}) })),
       hireList: hireList.map(hireRowOf),
+      ...(key.value.trim() ? { key: teamKeyOf(key.value) } : {}),
     });
     emit('created', r.teamId);
   } catch (e) {
@@ -147,6 +179,11 @@ async function create() {
   <Modal title="New team" @close="emit('close')">
     <p v-if="error" class="error" data-test="team-error">{{ error }}</p>
     <label>Team name <input v-model="form.name" data-test="team-name" placeholder="payments-refactor" /></label>
+    <label>Team key <input v-model="key" class="key" data-test="team-key" placeholder="ENG" maxlength="10" autocapitalize="characters" spellcheck="false"
+      :aria-invalid="keyProblem ? 'true' : 'false'" @input="keyTyped" /></label>
+    <p v-if="keyProblem" class="error small key-note" data-test="team-key-error">{{ keyProblem }}</p>
+    <p v-else class="muted small key-note" data-test="team-key-hint">{{ TEAM_KEY_RULE }} Suggested from the name;
+      you can change it later in Settings &gt; Teams.</p>
     <h3>Repositories</h3>
     <template v-if="!noRepo">
       <ul v-if="repos.length" class="repos" data-test="team-repos">
@@ -224,4 +261,7 @@ h3 { font-size: 13px; margin: 8px 0 6px; }
 .repo .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .add { gap: 6px; }
 .offers { gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.key { width: 120px; text-transform: uppercase; font-family: var(--mono, monospace); }
+.key-note { margin: -6px 0 10px; }
+.error { color: var(--bad); }
 </style>

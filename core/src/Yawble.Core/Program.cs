@@ -95,7 +95,7 @@ Yawble.Core.Companion.UserOnlyFile.CreateEmptyIfMissing(dbPath);
 IReadOnlyList<string> applied;
 try
 {
-    applied = SchemaMigrator.Migrate($"Data Source={dbPath}", backupService.BeforeMigration);
+    applied = SchemaMigrator.Migrate($"Data Source={dbPath}", backupService.BeforeMigration, line => Console.Error.WriteLine(line));
 }
 catch (MigrationBackupException e)
 {

@@ -52,6 +52,12 @@ public static class LogSources
     private static string NameOf(string key) => $"substr({key}, instr({key}, '/') + 1)";
     private static string IsTeamOf(string key) => $"substr({key}, 1, length(@team) + 1) = @team || '/'";
 
+    /// <summary>A row's team, of a table that keeps the team's id beside its name (0099): its name now, by the id.</summary>
+    private static string TeamNow(string alias) => Storage.TeamLink.NameOf(alias + ".team_id", alias + ".team");
+
+    /// <summary>The row is the chosen team's, by the team's id (a name no team has matches nothing).</summary>
+    private static string TeamIs(string alias) => $"{alias}.team_id = @teamId";
+
     public static readonly IReadOnlyList<LogSource> All =
     [
         new(Activity, "All activity", "Activity",
@@ -110,7 +116,7 @@ public static class LogSources
             "run_records t", "t.id", "t.started_at",
             [
                 new("at", "Started", "t.started_at", "time"),
-                new("team", "Team", "t.team", Filter: true),
+                new("team", "Team", TeamNow("t"), Filter: true),
                 new("member", "Member", "t.member"),
                 new("cli", "CLI", "t.cli", Filter: true),
                 new("model", "Model", "t.model", Filter: true),
@@ -120,7 +126,7 @@ public static class LogSources
                 new("duration", "Seconds", "ROUND(t.duration_ms / 1000.0, 1)", "number"),
                 new("reason", "Reason", "t.reason"),
             ],
-            "t.team = @team", "t.team = @team AND t.member = @name",
+            TeamIs("t"), TeamIs("t") + " AND t.member = @name",
             // An ended interactive terminal session (sessions) goes by when it ended; one still going is never touched.
             new("run_records", "started_at", 365, "how each run before the cutoff ended. The agent's last run and the Settings > Agents run history lose those runs, and ended terminal sessions from before the cutoff leave each team's count of runs and waits.",
                 Also: [new("sessions", "ended_at", null, "", Where: "state <> 'running' AND ended_at IS NOT NULL")])),
@@ -130,7 +136,7 @@ public static class LogSources
             "integration_calls t", "t.id", "t.at",
             [
                 new("at", "Time", "t.at", "time"),
-                new("team", "Team", "t.team", Filter: true),
+                new("team", "Team", TeamNow("t"), Filter: true),
                 new("member", "Member", NameOf("t.member")),
                 new("integration", "Tool", "t.integration", Filter: true),
                 new("args", "Arguments", "t.args"),
@@ -142,7 +148,7 @@ public static class LogSources
                 new("via", "Via", "t.via", Filter: true),
                 new("deliverable", "Deliverable", "t.deliverable", "number"),
             ],
-            "t.team = @team", "t.member = @member",
+            TeamIs("t"), "t.member = @member",
             new("integration_calls", "at", 365, "the record of which tool calls agents made and which rule allowed or refused each.")),
 
         new("approvals", "Approvals", "Accountability",
@@ -335,7 +341,7 @@ public static class LogSources
             "code_events t", "t.id", "t.at",
             [
                 new("at", "Time", "t.at", "time"),
-                new("team", "Team", "t.team", Filter: true),
+                new("team", "Team", TeamNow("t"), Filter: true),
                 new("member", "Member", "t.member"),
                 new("kind", "Event", "t.kind", Filter: true),
                 new("branch", "Branch", "t.branch"),
@@ -343,7 +349,7 @@ public static class LogSources
                 new("message", "Message", "t.message"),
                 new("deliverable", "Deliverable", "t.deliverable_id", "number"),
             ],
-            "t.team = @team", "t.team = @team AND t.member = @name",
+            TeamIs("t"), TeamIs("t") + " AND t.member = @name",
             // An event goes by when the app recorded it: a commit's own time can be much older than its arrival.
             new("code_events", "recorded_at", 365,
                 "the code events recorded before the cutoff: the Monitor's code feed starts after it, and a commit's page no longer says which member made it or which deleted branch it was on.")),
@@ -378,13 +384,13 @@ public static class LogSources
             "board_trail t JOIN board_cards c ON c.id = t.card_id", "t.id", "t.at",
             [
                 new("at", "Time", "t.at", "time"),
-                new("team", "Team", "c.team", Filter: true),
+                new("team", "Team", TeamNow("c"), Filter: true),
                 new("card", "Card", "c.title"),
                 new("source", "By", "t.source", Filter: true),
                 new("kind", "Event", "t.kind", Filter: true),
                 new("text", "Text", "t.text"),
             ],
-            "c.team = @team", "c.team = @team AND t.source = @name",
+            TeamIs("c"), TeamIs("c") + " AND t.source = @name",
             // Only a card in Done loses old lines; a card on the board keeps all of its history. A card whose timeline is still to
             // be filled in from its lines (TimelineRebuild) keeps them. A card in Done, cleared or not, with nothing newer than
             // the cutoff and nothing that still needs it (DoneCardGoes) goes whole: its lines, its timeline, its retries and
@@ -604,10 +610,12 @@ public static class LogSources
     /// A run's row is dated by its end once it has ended (what it says, "run failed", happened then), by its start while it
     /// runs: so a run that started hours ago and failed just now is in the last hour (org.summary problems) and is new to an
     /// open logs.tail.
+    /// A run's and a tool call's member name their team by the team's id (its name now), so a renamed team still finds them.
     /// </summary>
     private const string ActivityFrom = """
         (
-          SELECT COALESCE(r.ended_at, r.started_at) AS at, 'Runs' AS source, r.team || '/' || r.member AS member, 'run ' || COALESCE(r.end_class, 'running') AS event,
+          SELECT COALESCE(r.ended_at, r.started_at) AS at, 'Runs' AS source,
+                 coalesce((SELECT tn.name FROM teams tn WHERE tn.id = r.team_id), r.team) || '/' || r.member AS member, 'run ' || COALESCE(r.end_class, 'running') AS event,
                  trim(COALESCE(r.cli, '') || ' ' || COALESCE(r.model, '') || ' ' || COALESCE(r.kind, '') || COALESCE(' exit ' || r.exit_code, '')
                       || COALESCE(' ' || r.reason, '')) AS details,
                  'r' || r.id AS rid
@@ -616,7 +624,10 @@ public static class LogSources
           SELECT g.at, 'Network', g.member, g.kind, trim(COALESCE(g.method, '') || ' ' || COALESCE(g.target, g.vhost, '') || COALESCE(' ' || g.status, '') || COALESCE(' ' || g.detail, '') || CASE WHEN g.count > 1 THEN ' (' || g.count || 'x)' ELSE '' END), 'g' || g.id
             FROM gateway_events g
           UNION ALL
-          SELECT c.at, 'Tool calls', c.member, c.integration || ' ' || COALESCE(c.decision, ''), trim(COALESCE(c.args, '') || COALESCE(' exit ' || c.exit_code, '')), 'c' || c.id
+          SELECT c.at, 'Tool calls',
+                 CASE WHEN c.team_id IS NULL THEN c.member
+                      ELSE coalesce((SELECT tn.name FROM teams tn WHERE tn.id = c.team_id), c.team) || '/' || substr(c.member, instr(c.member, '/') + 1) END,
+                 c.integration || ' ' || COALESCE(c.decision, ''), trim(COALESCE(c.args, '') || COALESCE(' exit ' || c.exit_code, '')), 'c' || c.id
             FROM integration_calls c
           UNION ALL
           SELECT a.at, 'Approvals', a.member, a.integration || ' ' || a.state, trim(COALESCE(a.args, '') || COALESCE(' by ' || a.decided_by, '')), 'a' || a.id

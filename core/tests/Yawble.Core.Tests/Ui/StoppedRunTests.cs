@@ -97,7 +97,7 @@ public partial class StoppedRunTests
     [Fact]
     public void AStoppedRunLeavesTheCardOutOfNeedsYou_AFailedRunStillPutsItThere()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Build it" }, source: "web/Manager", seq: 1, deliverable: 5));
@@ -132,7 +132,7 @@ public partial class StoppedRunTests
     [Fact]
     public void AQueuedCardStopped_SaysStopped_AndStaysInToDo()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Build it" }, source: "web/Manager", seq: 1, deliverable: 5));
@@ -144,7 +144,7 @@ public partial class StoppedRunTests
     [Fact]
     public void ANewInstructionAfterAStop_ReQueuesTheCard()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Build it" }, source: "web/Manager", seq: 1, deliverable: 5));
@@ -162,7 +162,7 @@ public partial class StoppedRunTests
     [Fact]
     public void AStopKeeps_AQuestionStillOpen_AndAHandedBackCard()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Build it" }, source: "web/Manager", seq: 1, deliverable: 5));
@@ -180,7 +180,7 @@ public partial class StoppedRunTests
     [Fact]
     public void AStopKeeps_ABlockedCard()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Build it" }, source: "web/Manager", seq: 1, deliverable: 5));
@@ -193,7 +193,7 @@ public partial class StoppedRunTests
     [Fact]
     public void AStopMarksOnlyThatRunsCard_NotTheMembersOlderCard()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("web");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
         p.Apply(M("agent.instruction.web/Tomas", new { text = "Old work" }, source: "web/Manager", seq: 1, deliverable: 4));

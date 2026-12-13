@@ -392,13 +392,13 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     // ------------------------------------------------------------------ waiting tells
 
     public void TellSent(long runId, int ordinal, string fingerprint, long deliverable, string team, string member) =>
-        Execute("INSERT INTO script_tells (run_id, ordinal, fingerprint, deliverable, team, member) VALUES ($r, $o, $f, $d, $t, $m);",
+        Execute($"INSERT INTO script_tells (run_id, ordinal, fingerprint, deliverable, team, team_id, member) VALUES ($r, $o, $f, $d, $t, {TeamLink.IdOf("$t")}, $m);",
             ("$r", runId), ("$o", ordinal), ("$f", fingerprint), ("$d", deliverable), ("$t", team), ("$m", member));
 
     public IReadOnlyList<ScriptTellRow> TellsOf(long runId)
     {
         using var c = Storage.Db.Open(connectionString);
-        return c.Query("SELECT run_id, ordinal, fingerprint, deliverable, team, member FROM script_tells WHERE run_id = $r ORDER BY ordinal;",
+        return c.Query($"SELECT run_id, ordinal, fingerprint, deliverable, {TeamLink.NameOf("team_id", "team")}, member FROM script_tells WHERE run_id = $r ORDER BY ordinal;",
             r => new ScriptTellRow(r.GetInt64(0), r.GetInt32(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5)),
                 ("$r", runId));
     }

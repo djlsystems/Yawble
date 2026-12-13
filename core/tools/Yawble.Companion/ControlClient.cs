@@ -298,7 +298,9 @@ internal static class ControlSession
         {
             1 => names[0],
             0 => throw new NotPairedException(NotPairedText),
-            _ => throw new UsageException($"several clients are paired on this computer ({string.Join(", ", names)}); choose one with --client <name>"),
+            _ => throw new UsageException(
+                $"several programs are paired on this computer ({string.Join(", ", names)}); say which one this is with --client <name> " +
+                $"before the command, for example: yawble-companion --client {names[0]} mcp"),
         };
     }
 

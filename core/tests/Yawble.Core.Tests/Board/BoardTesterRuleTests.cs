@@ -35,7 +35,7 @@ public class BoardTesterRuleTests
 
     private static (TempDb Db, BoardStore Store, BoardProjector P) Board(params string[] testers)
     {
-        var db = new TempDb();
+        var db = new TempDb().WithTeams("payments");
         var store = new BoardStore(db.ConnectionString);
         var set = testers.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return (db, store, new BoardProjector(store) { TestersOf = team => team == "payments" ? set : new HashSet<string>() });

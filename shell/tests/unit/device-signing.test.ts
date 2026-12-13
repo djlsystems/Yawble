@@ -9,7 +9,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRemoteApi } from '../../src/renderer/src/remoteApi';
-import { createDeviceSigning, POLL_LIMIT_MS, POLL_MS, type DeviceSigning } from '../../src/renderer/src/deviceEnrol';
+import { clockTime, createDeviceSigning, POLL_LIMIT_MS, POLL_MS, type DeviceSigning } from '../../src/renderer/src/deviceEnrol';
 import { loadDeviceKey, type DeviceKey } from '../../src/renderer/src/deviceKey';
 import DeviceEnrolBanner from '../../src/renderer/src/components/DeviceEnrolBanner.vue';
 import { asLoose } from './loose-call';
@@ -305,6 +305,20 @@ describe('enrolling', () => {
     expect(device.view.show).toBe(false);
   });
 
+  it('denied by an older computer (no retryAt): the plain line, Enrol at once, and no polling', async () => {
+    vi.useFakeTimers();
+    const { device, sent } = enrolView('pending', ['denied']);
+    await device.check();
+    await device.enrol('Laptop');
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    const w = mount(DeviceEnrolBanner, { props: { device } });
+    expect(w.get('[data-test=device-enrol-denied]').text()).toBe('The request was denied on the computer.');
+    expect((w.get('[data-test=device-enrol-submit]').element as HTMLButtonElement).disabled).toBe(false);
+    const n = sent().filter((m) => m.method === 'device.status').length;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(sent().filter((m) => m.method === 'device.status').length).toBe(n);
+  });
+
   it('a refused enrolment (too many requests) shows its message', async () => {
     const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: async () => key, subtle });
     const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
@@ -318,5 +332,168 @@ describe('enrolling', () => {
     expect(device.view.phase).toBe('error');
     const w = mount(DeviceEnrolBanner, { props: { device } });
     expect(w.get('[data-test=device-enrol-message]').text()).toBe('Too many devices are waiting for approval.');
+  });
+});
+
+/** A view whose computer answers device.status with `status()` and device.enroll with `enroll()` (kid and fingerprint added). */
+function statusView(status: () => Record<string, unknown>, enroll: () => Record<string, unknown> = () => ({ state: 'pending' })) {
+  const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: async () => key, subtle });
+  const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
+  device.attach(api.call);
+  sock().reply = (m) => {
+    if (m.method === 'device.status') return { result: status() };
+    if (m.method === 'device.enroll') return { result: { kid: key.kid, fingerprint: key.fingerprint, ...enroll() } };
+    return { result: null };
+  };
+  sock().open();
+  const count = (method: string) => sock().sent.filter((m) => m.method === method).length;
+  return { device, count };
+}
+
+describe('denied with a time to ask again', () => {
+  const DENIED_AT = '2026-12-02T09:58:00Z';
+  const RETRY_AT = '2026-12-02T10:08:00Z';
+  const local = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+  it('clockTime gives the time of day in the browser\'s own zone, and the text as sent when it does not parse', () => {
+    expect(clockTime(DENIED_AT)).toBe(local(DENIED_AT));
+    expect(clockTime(DENIED_AT)).toMatch(/\d{1,2}\D\d{2}/);
+    // Not the UTC hour unless the zone is UTC: the hour shown is the local one.
+    const h = new Date(DENIED_AT).getHours();
+    expect(clockTime(DENIED_AT)).toMatch(new RegExp(`(^|\\D)0?(${h}|${h % 12 === 0 ? 12 : h % 12})\\D`));
+    expect(clockTime('soon')).toBe('soon');
+  });
+
+  it('the banner says when it was denied and when to ask again (local times); Enrol is disabled until retryAt, then the line clears and Enrol works', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
+    const { device, count } = statusView(() => (Date.now() < Date.parse(RETRY_AT)
+      ? { state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT, signing: 'warn' }
+      : { state: 'unknown', signing: 'warn' }));
+    await device.check();
+    expect(device.view.phase).toBe('denied');
+    expect(device.view.retryAt).toBe(RETRY_AT);
+    const w = mount(DeviceEnrolBanner, { props: { device } });
+    expect(w.get('[data-test=device-enrol-denied]').text())
+      .toBe(`The request was denied on the computer at ${local(DENIED_AT)}. You can ask again after ${local(RETRY_AT)}.`);
+    const submit = () => w.get('[data-test=device-enrol-submit]').element as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    // Enrol does nothing meanwhile, even called directly.
+    await w.get('form').trigger('submit');
+    await device.enrol('Laptop');
+    await flushPromises();
+    expect(count('device.enroll')).toBe(0);
+
+    // At retryAt (9 minutes on): the line clears, Enrol works.
+    await vi.advanceTimersByTimeAsync(9 * 60_000 - 1000);
+    expect(device.view.phase).toBe('denied');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(device.view.phase).toBe('unknown');
+    expect(device.view.show).toBe(true);
+    expect(device.view.retryAt).toBeNull();
+    await flushPromises();
+    expect(w.find('[data-test=device-enrol-denied]').exists()).toBe(false);
+    expect(submit().disabled).toBe(false);
+    // The denial poll has stopped.
+    const n = count('device.status');
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(count('device.status')).toBe(n);
+    await w.get('form').trigger('submit');
+    await flushPromises();
+    expect(count('device.enroll')).toBe(1);
+  });
+
+  it('a retryAt already passed reads as not enrolled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:09:00Z'));
+    const { device } = statusView(() => ({ state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT }));
+    await device.check();
+    expect(device.view.phase).toBe('unknown');
+    expect(device.view.show).toBe(true);
+  });
+
+  it('while denied the view asks device.status every 3 s and turns signing on when it reads enrolled, with no second Enrol', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T09:57:00Z'));
+    let state: Record<string, unknown> = { state: 'unknown', signing: 'warn' };
+    const { device, count } = statusView(() => state);
+    await device.check();
+    await device.enrol('Laptop');
+    expect(device.view.phase).toBe('pending');
+    // Denied on the computer: the pending poll reads it.
+    state = { state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT, signing: 'warn' };
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(device.view.phase).toBe('denied');
+    const atDenied = count('device.status');
+    await vi.advanceTimersByTimeAsync(POLL_MS - 1);
+    expect(count('device.status')).toBe(atDenied);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(count('device.status')).toBe(atDenied + 1);
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    expect(count('device.status')).toBe(atDenied + 4);
+    expect(device.signer.active('teams.list')).toBe(false);
+
+    // "Allow it after all" on the computer.
+    state = { state: 'enrolled', signing: 'warn' };
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(device.view.phase).toBe('enrolled');
+    expect(device.view.show).toBe(false);
+    expect(device.signer.active('teams.list')).toBe(true);
+    expect(count('device.enroll')).toBe(1);
+    const n = count('device.status');
+    await vi.advanceTimersByTimeAsync(POLL_MS * 5);
+    expect(count('device.status')).toBe(n);
+  });
+
+  it('Not now stays hidden while the denial polls go on', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
+    const { device, count } = statusView(() => ({ state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT, signing: 'warn' }));
+    await device.check();
+    device.dismiss();
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    expect(count('device.status')).toBe(4);
+    expect(device.view.show).toBe(false);
+  });
+});
+
+describe('the banner and the computer\'s signing mode', () => {
+  it('signing off: no "not enrolled" banner (unknown or denied); warn and required keep it', async () => {
+    for (const [signing, shown] of [['off', false], ['warn', true], ['required', true]] as const) {
+      const { device } = statusView(() => ({ state: 'unknown', signing }));
+      await device.check();
+      expect(device.view.signing).toBe(signing);
+      expect(device.view.phase).toBe('unknown');
+      expect(device.view.show).toBe(shown);
+      const w = mount(DeviceEnrolBanner, { props: { device } });
+      expect(w.find('[data-test=device-enrol]').exists()).toBe(shown);
+      if (shown) expect(w.get('[data-test=device-enrol-lead]').text()).toBe('This device is not enrolled on this computer');
+      w.unmount();
+    }
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
+    const { device } = statusView(() => ({ state: 'denied', deniedAt: '2026-12-02T09:58:00Z', retryAt: '2026-12-02T10:08:00Z', signing: 'off' }));
+    await device.check();
+    expect(device.view.phase).toBe('denied');
+    expect(device.view.show).toBe(false);
+  });
+
+  it('an older computer that sends no signing keeps today\'s banner', async () => {
+    const { device } = statusView(() => ({ state: 'unknown' }));
+    await device.check();
+    expect(device.view.signing).toBeNull();
+    expect(device.view.show).toBe(true);
+  });
+
+  it('signing turned off while denied hides the banner at the next poll', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
+    let signing = 'warn';
+    const { device } = statusView(() => ({ state: 'denied', deniedAt: '2026-12-02T09:58:00Z', retryAt: '2026-12-02T10:08:00Z', signing }));
+    await device.check();
+    expect(device.view.show).toBe(true);
+    signing = 'off';
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(device.view.show).toBe(false);
   });
 });
