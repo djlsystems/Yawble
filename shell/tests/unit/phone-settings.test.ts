@@ -124,7 +124,7 @@ function fakeApi(): YawbleApi {
 const Sections: { tab: SettingsTab; open: string }[] = [
   { tab: 'general', open: 'open-general' }, { tab: 'agents', open: 'open-agents' }, { tab: 'concierge', open: 'open-concierge' },
   { tab: 'teams', open: 'open-teams' }, { tab: 'skills', open: 'open-skills' },
-  { tab: 'globalPolicy', open: 'open-global-policy' }, { tab: 'network', open: 'open-network' }, { tab: 'integrations', open: 'open-integrations' }, { tab: 'link', open: 'open-link' },
+  { tab: 'globalPolicy', open: 'open-global-policy' }, { tab: 'integrations', open: 'open-integrations' }, { tab: 'link', open: 'open-link' },
   { tab: 'health', open: 'open-health' }, { tab: 'companion', open: 'open-companion' }, { tab: 'system', open: 'open-system' },
 ];
 const Phones = [{ name: 'portrait 375 x 501', width: 375, height: 501 }, { name: 'landscape 667 x 263', width: 667, height: 263 }];
@@ -201,8 +201,12 @@ describe.each(Phones)('Settings on a phone, $name', ({ width, height }) => {
     });
   });
 
-  it('Guardrails has its fields, and they are not the 12 px "Files and folders" inputs', async () => {
+  it('Guardrails files selects that sub-tab, and its folder field is not the 12 px input', async () => {
     const w = await openSection('globalPolicy');
+    await w.get('[data-test=guardrails-tab-files]').trigger('click');
+    expect(w.find('[data-test=global-section-limits]').exists()).toBe(false);
+    expect(w.find('[data-test=global-section-files]').exists()).toBe(true);
+    await w.get('[data-test=global-section-files] [data-test=list-add]').trigger('click');
     const inputs = w.findAll('[data-test=global-section-files] input');
     expect(inputs.length).toBeGreaterThan(0);
     for (const i of inputs) expect(getComputedStyle(i.element).fontSize).toBe('16px');
@@ -255,17 +259,16 @@ describe.each(Phones)('Settings on a phone, $name', ({ width, height }) => {
     expect(getComputedStyle(w.get('[data-test=integration-new]').element).minWidth).not.toBe('260px');
   });
 
-  it('System: each backend is a stack of labelled lines, Capabilities and Warnings included', async () => {
+  it('System shows Core and no backends table', async () => {
     const w = await openSection('system');
-    const table = w.get('[data-test=backends] table').element;
-    expect(getComputedStyle(table).display).toBe('block');
-    expect(scrolls(getComputedStyle(table).overflowX)).toBe(false);
-    expect(getComputedStyle(table.querySelector('thead')!).display).toBe('none');
-    const cells = w.findAll('[data-test=backend-row] td');
-    expect(cells.map((c) => c.attributes('data-label'))).toEqual(['Backend', 'Tier', 'Capabilities', 'Warnings']);
-    for (const c of cells) expect(getComputedStyle(c.element).display).toBe('block');
-    expect(w.get('[data-test=backend-row]').text()).toContain('ui-isolation');
-    expect(w.get('[data-test=backend-row]').text()).toContain('a long warning');
+    expect(w.get('[data-test=core]').text()).toContain('Core');
+    expect(w.get('[data-test=core-version]').text()).toBe('1.0.0');
+    expect(w.get('[data-test=sandbox-sdk]').exists()).toBe(true);
+    expect(w.find('[data-test=backends]').exists()).toBe(false);
+    expect(w.find('[data-test=backend-row]').exists()).toBe(false);
+    expect(w.find('[data-test=no-backends]').exists()).toBe(false);
+    expect(w.find('[data-test=backends-json]').exists()).toBe(false);
+    expect(w.find('table').exists()).toBe(false);
   });
 });
 
@@ -465,8 +468,10 @@ describe('Settings at 1280 px: the desktop layout', () => {
     expect(w.find('[data-test=skills-pane]').exists()).toBe(true);
   });
 
-  it('fields keep their own sizes; the Integrations tabs stay one row; System keeps its table', async () => {
+  it('fields keep their own sizes; the Integrations tabs stay one row; System shows Core and no backends table', async () => {
     const policy = await openSection('globalPolicy');
+    await policy.get('[data-test=guardrails-tab-files]').trigger('click');
+    await policy.get('[data-test=global-section-files] [data-test=list-add]').trigger('click');
     const files = policy.findAll('[data-test=global-section-files] input');
     expect(files.length).toBeGreaterThan(0);
     for (const i of files) {
@@ -478,9 +483,9 @@ describe('Settings at 1280 px: the desktop layout', () => {
     expect(getComputedStyle(integ.get('[data-test=integration-new]').element).fontSize).toBe('13px');
     expect(getComputedStyle(integ.get('[data-test=integration-new]').element).minWidth).toBe('260px');
     const sys = await openSection('system');
-    const table = sys.get('[data-test=backends] table').element;
-    expect(getComputedStyle(table).display).toBe('table');
-    expect(getComputedStyle(table.querySelector('thead')!).display).not.toBe('none');
-    expect(getComputedStyle(sys.get('[data-test=backend-row] td').element).display).not.toBe('block');
+    expect(sys.get('[data-test=core-version]').text()).toBe('1.0.0');
+    expect(sys.find('[data-test=backends]').exists()).toBe(false);
+    expect(sys.find('[data-test=backend-row]').exists()).toBe(false);
+    expect(sys.find('table').exists()).toBe(false);
   });
 });
