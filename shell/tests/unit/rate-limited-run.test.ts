@@ -212,6 +212,12 @@ describe('the board: the ring follows the member, the card status stays the core
     expect(cardFace(boardCard({ memberState: { state: 'idle', attention: 'failed', lastRunFailureClass: 'rate', lastRunReason: Usage } }))).toBe('failed');
     expect(cardStatusLook(boardCard({ memberState: { state: 'idle', attention: 'failed', lastRunFailureClass: 'rate', lastRunReason: Reason } })).label).toBe('Failed');
   });
+  it('the ring is the neutral one for the keys board.list sends, and a usage limit or a state without them stays failed', () => {
+    const listed = { state: 'idle' as const, attention: 'failed' as const, decisionId: null, lastRunFailureClass: 'rate' as const, lastRunReason: Reason };
+    expect(cardFace(boardCard({ memberState: listed }))).toBe('stopped');
+    expect(cardFace(boardCard({ memberState: { state: 'idle', attention: 'failed', decisionId: null, lastRunFailureClass: 'rate', lastRunReason: Usage } }))).toBe('failed');
+    expect(cardFace(boardCard({ memberState: { state: 'idle', attention: 'failed', decisionId: null } }))).toBe('failed');
+  });
   it('a failed trail whose text is the rate-limited reason reads "rate limited"; a usage-limit line stays failed', () => {
     expect(trailKind({ kind: 'failed', text: Reason })).toBe('rate limited');
     expect(trailKind({ kind: 'failed', text: `  RATE LIMITED; next run no sooner than ${When}  ` })).toBe('rate limited');
