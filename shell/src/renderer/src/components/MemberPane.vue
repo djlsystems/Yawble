@@ -12,7 +12,8 @@ import Icon from './Icon.vue';
 import MemberActivity from './MemberActivity.vue';
 import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
-import { displayName, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
+import { displayName, isPolicyRefusedStart, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
+import MemberSettingsDialog from './MemberSettingsDialog.vue';
 import { renderMarkdown } from '../markdown';
 import { memberReport, WaitingLabel } from '../reportFormat';
 import { leaseText } from '../heavyLease';
@@ -45,6 +46,15 @@ const phone = useNarrow();
 // The wait state in either shape (in `state`, or `waitState` beside a queued / idle `state`).
 const state = computed(() => cardState(props.card));
 // The details after the state's own word (the label says Running, Needs you, Idle...); what the agent said is the Report.
+/** The refusal text while the mark is set. Empty once a policy save clears it, even if the last run still says this. */
+const cannotStartReason = computed(() => {
+  if (!isPolicyRefusedStart(props.card)) return '';
+  const face = memberStateOf(props.card);
+  if (face === 'running' || face === 'decision' || face === 'blocked') return '';
+  return (props.card.lastRunReason ?? '').trim();
+});
+const guardrailsOpen = ref(false);
+function openGuardrails() { guardrailsOpen.value = true; }
 const stateLine = computed(() => {
   const c = { ...props.card, state: state.value };
   // A rate-limited wait (class "rate" and the reason says so) names itself and the time in the reason. It stays on
@@ -67,6 +77,8 @@ const stateLine = computed(() => {
   // The agent finished; the app could not bring its branch into the team repository (the reason says why).
   if (c.lastRunState === 'failed' && c.lastRunFailureClass === NotBroughtIn) return `last run finished, but ${c.lastRunReason ?? 'its branch was not brought into the team repository'}`;
   if (rate) return rate;
+  // The reason is drawn as a link. This line must not also say the last run failed.
+  if (cannotStartReason.value) return '';
   if (c.lastRunState === 'failed' || c.lastRunState === 'interrupted') return `last run ${c.lastRunState}: ${c.lastRunReason ?? ''}`;
   if (c.lastRunState === 'completed') return 'last run completed';
   return '';
@@ -104,7 +116,7 @@ function openDecision() {
 // The core keeps what a member said only while it runs (and seeds it from the log at start); a member that has run
 // but shows nothing has not reported since then.
 const emptyText = computed(() => (props.card.lastRunState ? 'No report since the app started.' : 'Nothing said yet.'));
-const hasDetails = computed(() => !!(report.value.label || hostWaitText.value || stateLine.value || lease.value || props.card.policyProblems?.length));
+const hasDetails = computed(() => !!(report.value.label || hostWaitText.value || stateLine.value || cannotStartReason.value || lease.value || props.card.policyProblems?.length));
 
 // Report, Activity or Terminal, per member (shared with the entry points: the Monitor, the palette, the remote view).
 // A phone has its own choice: one member's terminal at a time, none when the page opens (memberPaneView.ts).
@@ -211,12 +223,14 @@ defineExpose({ el: () => root.value });
         <a v-if="waiting" href="#" class="kind waiting" data-test="agent-report-kind" title="Go to the decision" @click.prevent="openDecision">{{ report.label }}</a>
         <span v-else-if="report.label" class="kind" :class="report.kind" data-test="agent-report-kind">{{ report.label }}</span>
         <a v-if="hostWaitText" href="#" class="host-wait" data-test="agent-host-run-wait" :data-run="hostWait?.runId" title="Open the run's live view"
-          @click.prevent="openHostRun(hostWait?.runId)">{{ hostWaitText }}</a><template v-if="hostWaitText && stateLine"> · </template>
+          @click.prevent="openHostRun(hostWait?.runId)">{{ hostWaitText }}</a><template v-if="hostWaitText && (stateLine || cannotStartReason)"> · </template>
         <!-- The network / timeout summary is in the member's settings (Policy tab); only what needs action stays here. -->
+        <a v-if="cannotStartReason" href="#" class="run-link" data-test="cannot-start-reason" title="Open this member's settings on the Guardrails tab"
+          @click.prevent="openGuardrails">cannot start: {{ cannotStartReason }}</a>
         <template v-if="stateLine">{{ stateLine }}</template>
-        <template v-if="stateLine && lease"> · </template>
+        <template v-if="(stateLine || cannotStartReason) && lease"> · </template>
         <span v-if="lease" class="lease" :class="card.lease" data-test="agent-lease">{{ lease }}</span>
-        <span v-if="card.policyProblems?.length" class="error" data-test="agent-policy-problems"><template v-if="stateLine || lease"> · </template>policy: {{ card.policyProblems.join('; ') }}</span>
+        <span v-if="card.policyProblems?.length" class="error" data-test="agent-policy-problems"><template v-if="stateLine || cannotStartReason || lease"> · </template>policy: {{ card.policyProblems.join('; ') }}</span>
       </div>
       <span v-if="error" class="error small" data-test="member-pane-error">{{ error }}</span>
     </div>
@@ -249,6 +263,7 @@ defineExpose({ el: () => root.value });
         <TerminalApp :key="m.id" embedded in-pane :member-id="m.id" :api="api" :poll-ms="pollMs" @live="termLive = $event" />
       </div>
     </div>
+    <MemberSettingsDialog v-if="guardrailsOpen" :member-id="m.id" initial-tab="guardrails" :api="api" :poll-ms="pollMs" @close="guardrailsOpen = false" />
   </section>
 </template>
 
