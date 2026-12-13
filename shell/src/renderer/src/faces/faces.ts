@@ -134,7 +134,20 @@ export function cardState(card: Pick<AgentCard, 'state'> & Partial<Pick<AgentCar
   return card.state;
 }
 
-export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'lastRunReason' | 'decisionId' | 'waitState'>>): MemberState {
+/** The sentence a launch returns when the effective policy is refused. */
+export const PolicyRefusedPhrase = 'the effective policy is refused';
+
+/**
+ * A start the effective policy refused, still marked: the class, the reason, and the mark a policy save clears.
+ * The last run's text stays after the save, so the mark has to be set or the row would keep saying this.
+ */
+export function isPolicyRefusedStart(card: Partial<Pick<AgentCard, 'policyRefusedStart' | 'lastRunFailureClass' | 'lastRunReason'>>): boolean {
+  return card.policyRefusedStart === true
+    && card.lastRunFailureClass === 'start_failed'
+    && (card.lastRunReason ?? '').includes(PolicyRefusedPhrase);
+}
+
+export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'lastRunReason' | 'decisionId' | 'waitState' | 'policyRefusedStart'>>): MemberState {
   const card = { ...input, state: cardState(input) };
   // An open decision (decisionId) waits on the person whatever else the card says.
   if (card.attention === 'decision' || card.decisionId != null) return 'decision';
@@ -168,6 +181,9 @@ export function memberStateLabel(card: Parameters<typeof memberStateOf>[0]): str
   const state = memberStateOf(card);
   // The ring reuses the neutral stopped colour. The label says which wait it is, including while the member waits to start.
   if ((state === 'stopped' || state === 'waiting') && isRateLimitedText(card.lastRunFailureClass, card.lastRunReason)) return 'Rate limited';
+  // The ring stays the failed one. The words are the refusal, until a policy save clears the mark.
+  if (isPolicyRefusedStart(card) && state !== 'running' && state !== 'decision' && state !== 'blocked')
+    return `cannot start: ${(card.lastRunReason ?? '').trim()}`;
   return state === 'failed' && card.lastRunFailureClass === NotBroughtIn ? 'Work not brought in' : MemberStateLabel[state];
 }
 
