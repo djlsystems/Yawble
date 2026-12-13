@@ -97,19 +97,27 @@ public class DoctorLastTests
         Assert.True(DoctorRpc.Handles("ops.doctorLast"));
         Assert.True(AuditLog.IsReadOnly("ops.doctorLast", null));
         Assert.True(RemoteAccess.Reads("ops.doctorLast", null));
-        Assert.Null(RemoteAccess.Refusal("ops.doctorLast", null, CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("ops.doctorLast", null, RemoteAccess.Read));
 
         var rpc = new DoctorRpc(Doctor(new CountingSystem(), new Clock(Start)));
         await rpc.DispatchAsync("ops.doctor", null, Ct);
         var last = (await rpc.DispatchAsync("ops.doctorLast", null, Ct))!;
-        RemoteAccess.ShapeResult("ops.doctorLast", last, showCode: true, RemoteAccess.Full, CloudAllows.None);
+        var forVisitor = last.DeepClone();
+        // A full viewer: everything but the Cloud Link's own check.
+        RemoteAccess.ShapeResult("ops.doctorLast", last, RemoteAccess.Full);
         var ids = last["checks"]!.AsArray().Select(c => c!["id"]!.GetValue<string>()).ToList();
         Assert.DoesNotContain("cloudLink", ids);
-        Assert.DoesNotContain("connections", ids);
+        Assert.Contains("connections", ids);
         Assert.Contains("logs", ids);
+        // A Visitor: the Connections check is left out too.
+        RemoteAccess.ShapeResult("ops.doctorLast", forVisitor, RemoteAccess.Read);
+        var visitorIds = forVisitor["checks"]!.AsArray().Select(c => c!["id"]!.GetValue<string>()).ToList();
+        Assert.DoesNotContain("cloudLink", visitorIds);
+        Assert.DoesNotContain("connections", visitorIds);
+        Assert.Contains("logs", visitorIds);
         // Before any run there is no list to shape.
         var none = (await new DoctorRpc(Doctor(new CountingSystem(), new Clock(Start))).DispatchAsync("ops.doctorLast", null, Ct))!;
-        RemoteAccess.ShapeResult("ops.doctorLast", none, showCode: true, RemoteAccess.Full, CloudAllows.None);
+        RemoteAccess.ShapeResult("ops.doctorLast", none, RemoteAccess.Full);
         Assert.Null(none["checks"]);
     }
 

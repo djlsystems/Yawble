@@ -7,10 +7,8 @@ import { errorText } from '../api';
 import { COMPANION_LEVEL_TEXT, levelsUpTo } from '../companionLevels';
 import { askedAgo } from '../companionAge';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
 import { usePhone } from '../phone';
-import { cloudAllowed } from '../cloudAllows';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 
 /**
  * yawble-companion's asks, on the main window: a program that wants to pair (with the code its terminal shows), and
@@ -23,8 +21,8 @@ import { vChange } from '../remoteAccess';
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
 // A phone (or a narrow desktop window): full-width cards, Approve and Deny stacked.
 const phone = usePhone();
-/** Whether this view may answer the Concierge's requests (the window always; a remote view under "Concierge actions"). */
-const mayDecide = computed(() => cloudAllowed(props.api, 'conciergeActions'));
+/** Whether this view may answer the Concierge's requests (not a read-only view: a Visitor). */
+const mayDecide = computed(() => !readOnly.value);
 
 const pairings = ref<CompanionPairing[]>([]);
 const actions = ref<CompanionAction[]>([]);
@@ -155,7 +153,6 @@ onBeforeUnmount(() => { off?.(); });
       <p v-else class="muted">This runs exactly what is listed, once, only if you approve it.</p>
       <p v-for="w in warnings(a.plan)" :key="w" class="plan-warning" role="alert" data-test="companion-warning"><b>Warning.</b> {{ w }}</p>
       <pre class="plan" data-test="companion-plan">{{ a.plan }}</pre>
-      <OnlyOnComputer :api="api" group="conciergeActions" />
       <div class="buttons">
         <button class="danger" v-change :disabled="!mayDecide || a.state === 'running' || deciding.has(a.id)" data-test="companion-approve" @click="decideAction(a, true)"><BusyLabel :busy="answering[a.id] === 'approve'" text="Approving…">Approve</BusyLabel></button>
         <button v-change :disabled="!mayDecide || a.state === 'running' || deciding.has(a.id)" data-test="companion-deny" @click="decideAction(a, false)"><BusyLabel :busy="answering[a.id] === 'deny'" text="Answering…">Don't approve</BusyLabel></button>

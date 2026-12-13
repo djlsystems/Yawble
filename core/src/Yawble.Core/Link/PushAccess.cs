@@ -36,7 +36,6 @@ public static class PushAccess
             OrgSummaryService.ChangedEvent,
             Logs.LogTail.EntryEvent,
             // A change in a member's code, for a code browser session a cloud viewer opened (code.open, code.read: reads).
-            // It goes up at all only while members' code is shown (CloudLink.Forwards).
             Yawble.CodeBrowser.CodeBrowserService.ChangedEvent,
             // A script run's state and its output as it prints: what scripts.runs and scripts.runGet read.
             Ui.ScriptsRpc.RunEvent,
@@ -62,6 +61,8 @@ public static class PushAccess
             Ui.TerminalHub.StateEvent,
             // The Cloud Link's own state (the site, who is viewing): link. calls are the computer's alone.
             CloudLink.StateEvent,
+            // How an attach request ended (the window's notice): only while not attached, so it never reaches a viewer.
+            CloudLink.EndedEvent,
             // The enrolled devices (fingerprints per person) and the enrol requests waiting: approving a device is the
             // person's own, in the window. It never goes up (CloudLink.Forwards); full should that ever change.
             DeviceKeys.ChangedEvent,
@@ -72,8 +73,8 @@ public static class PushAccess
             Connections.ConnectionService.ChangedEvent,
             // An installer's progress on this computer (tools.install is the window's alone).
             Integrations.ToolAskService.ProgressEvent,
-            // For the app's own window: the install was removed, a website action to run, companion clients, an agent's
-            // Terminal / Test session. (The last three never go up: CloudLink.Forwards, and a channel of their own.)
+            // For the app's own window: the install was removed, a website action to run, companion clients (which never go
+            // up: CloudLink.Forwards); an agent's Terminal / Test sessions starting and ending, for a full viewer.
             Lifetime.RemovalWatch.EventName,
             Integrations.ShellWebsiteHost.RequestEvent,
             Companion.CompanionService.ChangedEvent,

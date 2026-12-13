@@ -294,38 +294,24 @@ public class ProgramRequestTests
     // ------------------------------------------------------------------ the Cloud Link
 
     [Fact]
-    public async Task OverTheCloudLink_AProgramAnAgentAskedForIsAllowedOnlyUnderTheRuleForDefiningOne()
+    public async Task OverTheCloudLink_AFullViewerAllowsAProgramAnAgentAskedFor_WithoutConfirmingItOnTheComputer()
     {
         using var f = new TaskFixture();
         var asked = await Ask(f);
         var viewer = Actor.CloudViewer("remote");
 
-        var refused = await Assert.ThrowsAsync<ArgumentException>(() => Allow(f, asked.AskId!.Value, who: viewer));
-        Assert.Contains("on the computer itself", refused.Message);
-        Assert.Single(f.Svc.Store.PendingAsks(f.TeamId)); // it still waits
         // Run now is no way around the request: not from the site, and not at the computer before the request is answered.
         var name = f.Svc.Store.Tasks(f.TeamId)[0].Def.Name;
         using (Actor.Use(viewer)) await Assert.ThrowsAsync<ArgumentException>(() => f.Svc.RunNowAsync(f.TeamId, name, Ct));
         using (Actor.Use(Actor.Window)) await Assert.ThrowsAsync<ArgumentException>(() => f.Svc.RunNowAsync(f.TeamId, name, Ct));
         Assert.Empty(f.Svc.Store.Runs(f.Svc.Store.Tasks(f.TeamId)[0].Id));
 
-        // Allowed once at the computer: the entry is the person's from then on, and the next request is answered from the site as today.
-        await f.Finish(await Allow(f, asked.AskId!.Value));
+        // A full viewer allows the agent's request the first time; the entry is not "allowed on the computer" by it.
+        await f.Finish(await Allow(f, asked.AskId!.Value, who: viewer));
+        Assert.False(f.Svc.Store.Tasks(f.TeamId)[0].Confirmed);
+        // The next request is answered from the site too.
         var next = await Ask(f);
         await f.Finish(await Allow(f, next.AskId!.Value, who: viewer));
-
-        // With host terminals allowed for the Cloud Link, a viewer may define a program, so it may allow an agent's.
-        using var g = new TaskFixture();
-        g.Svc.CloudMayDefine = () => true;
-        var there = await Ask(g);
-        await g.Finish(await Allow(g, there.AskId!.Value, who: viewer));
-        Assert.False(g.Svc.Store.Tasks(g.TeamId)[0].Confirmed);
-        // Allowed from the site only: with host terminals off again, the site can neither run it nor allow the next request.
-        g.Svc.CloudMayDefine = () => false;
-        var gName = g.Svc.Store.Tasks(g.TeamId)[0].Def.Name;
-        using (Actor.Use(viewer)) await Assert.ThrowsAsync<ArgumentException>(() => g.Svc.RunNowAsync(g.TeamId, gName, Ct));
-        var again = await Ask(g);
-        await Assert.ThrowsAsync<ArgumentException>(() => Allow(g, again.AskId!.Value, who: viewer));
     }
 
     // ------------------------------------------------------------------ a secret from a Connection

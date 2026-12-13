@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { usePhone } from '../phone';
 import type { YawbleApi } from '../../../shared/ipc';
 import type { Skill, SkillVersion, TeamSummary } from '../../../shared/coreTypes';
@@ -11,6 +11,8 @@ import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
+import TileGrip from './TileGrip.vue';
+import { renderedSkillsList, skillsListStore, skillsRowWidth } from '../skillsPaneSize';
 import { skillsTips } from '../settingsTips';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
@@ -68,6 +70,24 @@ async function revealPane() {
   const el = paneEl.value;
   if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' });
 }
+// Beside an open skill the list is as wide as its handle was dragged (skillsPaneSize.ts); the skill's text has the
+// rest and never less than its minimum: the row is measured so the list gives way in a narrow window. A phone keeps
+// one view at a time and has no handle; with no skill open there is nothing beside the list to resize against.
+const layoutEl = ref<HTMLElement | null>(null);
+let layoutObserver: ResizeObserver | null = null;
+watch(layoutEl, (el) => {
+  layoutObserver?.disconnect();
+  layoutObserver = null;
+  if (!el) { skillsRowWidth.value = Infinity; return; }
+  const measure = () => { skillsRowWidth.value = el.clientWidth > 0 ? el.clientWidth : Infinity; };
+  measure();
+  if (typeof ResizeObserver !== 'undefined') { layoutObserver = new ResizeObserver(measure); layoutObserver.observe(el); }
+});
+onBeforeUnmount(() => { layoutObserver?.disconnect(); layoutObserver = null; });
+const layoutColumns = computed(() => (phone.value ? undefined : { gridTemplateColumns: `${renderedSkillsList.value}px minmax(0, 1fr)` }));
+const showHandle = computed(() => !phone.value && detailOpen.value);
+const handleStyle = computed(() => ({ left: `${renderedSkillsList.value}px`, right: 'auto' }));
+
 function backToList() {
   selected.value = null;
   editing.value = false;
@@ -226,7 +246,7 @@ onMounted(load);
     <p class="muted small">Agents see the list of skills offered to their role and load one when it applies (skills_list, skills_get).
       Every agent CLI gets the same skills the same way.</p>
     <p v-if="error" class="error" data-test="skills-error">{{ error }}</p>
-    <div class="layout" :class="{ fill: inline && fill, phone }" data-test="skills-layout" :data-phone-view="phone ? (detailOpen ? 'detail' : 'list') : undefined">
+    <div ref="layoutEl" class="layout" :class="{ fill: inline && fill, phone }" :style="layoutColumns" data-test="skills-layout" :data-phone-view="phone ? (detailOpen ? 'detail' : 'list') : undefined">
       <aside v-if="showList" class="list" data-test="skills-list">
         <div v-if="loaded && skills.length > 0" class="filter" role="tablist" aria-label="Show skills" data-test="skills-filter">
           <button v-for="c in choices" :key="c.id" type="button" role="tab" :class="{ on: filter === c.id }" :aria-selected="filter === c.id"
@@ -243,6 +263,7 @@ onMounted(load);
         </button>
         <button class="primary new" data-test="skill-new" @click="startNew()">+ New skill</button>
       </aside>
+      <TileGrip v-if="showHandle" axis="w" :store="skillsListStore" :style="handleStyle" />
 
       <section v-if="showPane" ref="paneEl" class="pane" data-test="skills-pane">
         <button v-if="phone" class="back" data-test="skills-back" aria-label="Back to the skills" @click="backToList"><span class="back-icon" aria-hidden="true">‹</span>Skills</button>
@@ -317,7 +338,8 @@ onMounted(load);
 
 <style scoped>
 .small { font-size: 12px; }
-.layout { display: grid; grid-template-columns: 300px 1fr; gap: 14px; min-height: 420px; }
+/* The list's width comes from its handle (layoutColumns); the handle sits in the gap, out of the grid's flow. */
+.layout { position: relative; display: grid; grid-template-columns: 300px 1fr; gap: 14px; min-height: 420px; }
 .list { display: flex; flex-direction: column; gap: 4px; overflow: auto; max-height: 560px; }
 .item { text-align: left; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .item.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }

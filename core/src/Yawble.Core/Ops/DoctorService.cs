@@ -438,9 +438,9 @@ public sealed class DoctorService(
             var what = s.State == "missing" ? "Install" : "Update";
             if (!confirmed)
                 return new DoctorFixResult(false, true, $"{what} Git for Windows with winget? It downloads it from the winget catalog and installs it for everyone on this computer, so Windows asks for permission.", [s.State]);
-            if (Provenance.Actor.Current is { Via: not Provenance.Actor.App } who && !Yawble.Core.Link.CloudAllows.Permit(who, Yawble.Core.Link.CloudGroup.Installs))
+            if (Provenance.Actor.Current is { Via: not Provenance.Actor.App } who && !Yawble.Core.Link.RemoteAccess.Permits(who))
                 return new DoctorFixResult(false, false,
-                    who.Via == Provenance.Actor.Cloud ? Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs) : Yawble.Core.Teams.GitRpc.InstallRefusal, []);
+                    who.Via == Provenance.Actor.Cloud ? Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal : Yawble.Core.Teams.GitRpc.InstallRefusal, []);
             var r = await git.InstallAsync(ct).ConfigureAwait(false);
             return new DoctorFixResult(r.Done, false, r.Message, []);
         }

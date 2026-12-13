@@ -2,7 +2,7 @@
 import { readOnly, vChange } from '../remoteAccess';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BacklogAttachment, BacklogItem, BacklogItemDetail as ItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogAttachment, BacklogItem, BacklogItemDetail as ItemDetail, BacklogType, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
@@ -16,9 +16,10 @@ import TileGrip from '../components/TileGrip.vue';
 import { backlogPane } from './backlogPaneSize';
 import type { DispatchChoice } from './BacklogDispatch.vue';
 import { useNarrow } from '../narrowScreen';
-import { backlogDraft } from './backlogDraft';
+import { backlogDraft, emptyNewItem, type NewItemDraft } from './backlogDraft';
 import { formatSize, MaxAttachments, pastedImages, readFiles, saveFile, thumbUrl, type ReadyFile } from './backlogAttachments';
-import { ShownOrder, TitleMax, shownState, type Sort, type SortKey } from './backlogStates';
+import { BacklogTypes, ShownOrder, TitleMax, isBacklogType, shownState, type Sort, type SortKey } from './backlogStates';
+import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import { type BacklogRequest } from '../deliverables/page';
 
 /**
@@ -143,6 +144,7 @@ const shown = computed(() => {
       case 'pos': return position.value.get(i.id) ?? 0;
       case 'label': return i.id;
       case 'title': return i.title.toLowerCase();
+      case 'type': { const n = BacklogTypes.indexOf(i.type); return n < 0 ? BacklogTypes.length : n; }
       case 'state': return ShownOrder.indexOf(shownState(i));
       case 'team': return (i.dispatchedTeam ?? '~').toLowerCase();
       case 'created': return i.createdAt;
@@ -189,7 +191,7 @@ async function bulkDone(keep: number[]) { picked.value = new Set(keep); pickedLa
 // opened item takes the page (Back returns to the list).
 const phone = useNarrow();
 const sortKeys = computed<{ key: SortKey; label: string }[]>(() => [
-  { key: 'pos', label: 'Priority' }, { key: 'label', label: 'Id' }, { key: 'title', label: 'Title' }, { key: 'state', label: 'Status' }, { key: 'team', label: 'Team' },
+  { key: 'pos', label: 'Priority' }, { key: 'label', label: 'Id' }, { key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'state', label: 'Status' }, { key: 'team', label: 'Team' },
   tab.value === 'archived' ? { key: 'archived', label: 'Archived' } : { key: 'updated', label: 'Modified' },
 ]);
 function pickSort(key: SortKey) { sort.value = { key, desc: false }; }
@@ -222,7 +224,9 @@ async function move(id: number, target: BacklogItem) {
 // ---- add (typed, or from a document: the first # heading is the title, the whole file the spec), in the New backlog
 // item dialog. Kept in backlogDraft, so leaving the page and coming back finds the dialog open with what was typed.
 const adding = computed({ get: () => backlogDraft.adding, set: (v: boolean) => { backlogDraft.adding = v; } });
-const draft = computed({ get: () => backlogDraft.draft, set: (v: { title: string; body: string }) => { backlogDraft.draft = v; } });
+const draft = computed({ get: () => backlogDraft.draft, set: (v: NewItemDraft) => { backlogDraft.draft = v; } });
+// Add needs a title and a type: no type is picked for the person.
+const canAdd = computed(() => !!draft.value.title.trim() && isBacklogType(draft.value.type));
 const picker = ref<HTMLInputElement | null>(null);
 // The dialog's own error: a failed add keeps the dialog open with it. Each opening starts without one.
 const addError = ref<string | null>(null);
@@ -233,16 +237,17 @@ watch(adding, (on) => {
   void nextTick(() => newTitle.value?.focus());
 }, { immediate: true });
 async function add() {
-  if (busy.value || !draft.value.title.trim()) return;
+  const type = draft.value.type;
+  if (busy.value || !draft.value.title.trim() || !isBacklogType(type)) return;
   busy.value = true;
   doing.value = 'backlog.add';
   addError.value = null;
   let item: BacklogItem;
-  try { item = await callByName<BacklogItem>(api, 'backlog.add', { title: draft.value.title.trim(), body: draft.value.body }); }
+  try { item = await callByName<BacklogItem>(api, 'backlog.add', { title: draft.value.title.trim(), body: draft.value.body, type }); }
   catch (e) { addError.value = errorText(e); return; }
   finally { busy.value = false; doing.value = null; }
   const files = newFiles.value;
-  draft.value = { title: '', body: '' };
+  draft.value = emptyNewItem();
   newFiles.value = [];
   newProblem.value = null;
   adding.value = false;
@@ -253,7 +258,7 @@ async function add() {
 }
 // While an add is running the dialog stays open (Cancel, Escape, the close button and the backdrop do nothing), so
 // its error shows in it and a late success still sends the attachments typed with it.
-function cancelAdd() { if (doing.value === 'backlog.add') return; adding.value = false; draft.value = { title: '', body: '' }; newFiles.value = []; newProblem.value = null; addError.value = null; }
+function cancelAdd() { if (doing.value === 'backlog.add') return; adding.value = false; draft.value = emptyNewItem(); newFiles.value = []; newProblem.value = null; addError.value = null; }
 async function upload(files: FileList | null) {
   const f = files?.[0];
   if (picker.value) picker.value.value = '';
@@ -263,8 +268,17 @@ async function upload(files: FileList | null) {
   if (text.includes('\u0000')) { error.value = `${f.name} is not a text file`; return; }
   const heading = text.split(/\r?\n/).find((l) => /^#\s+\S/.test(l));
   const title = (heading ? heading.replace(/^#\s+/, '') : f.name.replace(/\.[^.]+$/, '')).trim().slice(0, TitleMax);
-  draft.value = { title, body: text };
+  draft.value = { title, body: text, type: draft.value.type };
   adding.value = true;
+}
+
+// ---- an item's type, picked in its row or in the opened item: saved at once with backlog.edit; a refusal shows in
+// the page's error line and the select goes back to the saved type.
+async function saveType(item: BacklogItem, type: BacklogType): Promise<boolean> {
+  const saved = await act<BacklogItem>('backlog.edit', { id: item.id, type }, 'type');
+  if (!saved) return false;
+  patch(saved);
+  return true;
 }
 
 // ---- the open item
@@ -482,6 +496,10 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
       <div class="itemform" :class="{ dropping: dropTarget === 'new' }" data-test="backlog-new"
         @paste="pasted($event, 'new')" @dragover="dragOver($event, 'new')" @dragleave="dropTarget = null" @drop="dropped($event, 'new')">
         <input ref="newTitle" v-model="draft.title" placeholder="Title" aria-label="Title" :maxlength="TitleMax" data-test="backlog-new-title" @keydown.enter.prevent="add" />
+        <div class="type-row" data-test="backlog-new-type-row">
+          <span class="small">Type <span class="muted">(required)</span></span>
+          <BacklogTypeSelect :value="draft.type" help data-test="backlog-new-type" aria-label="Type" aria-required="true" @pick="draft.type = $event" />
+        </div>
         <textarea v-model="draft.body" rows="8" placeholder="The spec, in Markdown: what, why, and how you will know it is done" data-test="backlog-new-body"></textarea>
         <div class="attach" data-test="backlog-new-attachments">
           <div class="attach-head">
@@ -506,7 +524,8 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         <p v-if="addError" class="error" data-test="backlog-new-error">{{ addError }}</p>
         <div class="buttons foot">
           <button type="button" data-test="backlog-new-cancel" :disabled="doing === 'backlog.add'" @click="cancelAdd">Cancel</button>
-          <button type="button" class="primary" :disabled="busy || !draft.title.trim()" v-change data-test="backlog-new-save" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button>
+          <button type="button" class="primary" :disabled="busy || !canAdd" v-change data-test="backlog-new-save"
+            :title="canAdd ? undefined : draft.title.trim() ? 'Choose a type first' : 'Give it a title first'" :aria-busy="doing === 'backlog.add'" @click="add"><BusyLabel :busy="doing === 'backlog.add'" text="Adding…">Add</BusyLabel></button>
         </div>
       </div>
       </Modal>
@@ -516,13 +535,13 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 
       <div ref="splitEl" class="split" :class="{ withItem: !!open }" :style="splitColumns" data-test="backlog-split">
         <BacklogList v-show="!(phone && open)" :tab="tab" :items="items" :shown="shown" :position="position" :sort="sort" :open-id="openId" :picked="picked"
-          :picked-count="pickedRows.length" :all-picked="allPicked" :can-drag="canDrag" :busy="busy" :loaded="loaded" :error="error" :phone="phone"
+          :picked-count="pickedRows.length" :all-picked="allPicked" :can-drag="canDrag" :busy="busy" :loaded="loaded" :error="error" :phone="phone" :save-type="saveType"
           @select="select" @pick="pick" @pick-all="pickAll" @sort-by="sortBy" @step="step" @move="move" />
 
         <div v-if="open" class="item-side" data-test="backlog-item-side">
         <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
           v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
-          :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload"
+          :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType"
           @close="openId = null" @open-team="(id: number) => emit('openTeam', id)" @board="(id: number | null) => emit('board', id)"
           @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">
           <div class="attach" data-test="backlog-attachments">
@@ -591,6 +610,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 .mini { padding: 0 6px; font-size: 12px; }
 .itemform { display: flex; flex-direction: column; gap: 8px; border-radius: 6px; }
 .itemform .error { margin: 0; }
+.type-row { display: flex; flex-direction: column; gap: 4px; }
 .foot { margin-top: 4px; }
 .itemform input, .itemform textarea { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .itemform textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }

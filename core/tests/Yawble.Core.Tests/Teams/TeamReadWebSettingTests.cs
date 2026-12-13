@@ -324,24 +324,23 @@ public class TeamReadWebSettingTests
     [Fact]
     public void AVisitorMayReadIt_ButNeitherSetItNorChangeAPassthroughHost_AFullViewerMay()
     {
-        var none = Yawble.Core.Link.CloudAllows.None;
         foreach (var m in new[] { "teams.readWeb", "teams.readWebSites", "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough", "monitor.readWeb" })
             Assert.True(RemoteAccess.OnAllowList(m), m);
-        Assert.Null(RemoteAccess.Refusal("teams.readWeb", new JsonObject { ["teamId"] = 1 }, none, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("teams.readWeb", new JsonObject { ["teamId"] = 1, ["confirm"] = true }, none, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("teams.readWebSites", new JsonObject { ["teamId"] = 1 }, none, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("monitor.readWeb", new JsonObject(), none, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.readWeb", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.readWeb", new JsonObject { ["teamId"] = 1, ["confirm"] = true }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.readWebSites", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("monitor.readWeb", new JsonObject(), RemoteAccess.Read));
         foreach (var on in new[] { true, false })
         {
             var set = new JsonObject { ["teamId"] = 1, ["on"] = on, ["confirm"] = true };
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.readWeb", set, none, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("teams.readWeb", set, none, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.readWeb", set, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal("teams.readWeb", set, RemoteAccess.Full));
         }
         foreach (var m in new[] { "teams.addReadWebPassthrough", "teams.removeReadWebPassthrough" })
         {
             var p = new JsonObject { ["teamId"] = 1, ["host"] = "pinned.example.com" };
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(m, p, none, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal(m, p, none, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(m, p, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(m, p, RemoteAccess.Full));
         }
     }
 

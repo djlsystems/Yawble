@@ -5,16 +5,14 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
 import InfoTip from './InfoTip.vue';
 import { generalTips } from '../settingsTips';
-import { cloudAllowed } from '../cloudAllows';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 
 /** Settings > General: backups of the app's database. Restore is the person's alone, from this window. */
 const props = defineProps<{ api: YawbleApi }>();
-/** Whether this view may back up, restore and set how many are kept (the window always; a remote view under "Backups and restore"). */
-const may = computed(() => cloudAllowed(props.api, 'backups'));
+/** Whether this view may back up, restore and set how many are kept (not a read-only view: a Visitor). */
+const may = computed(() => !readOnly.value);
 
 const keepDaily = ref(7);
 const backups = ref<BackupItem[]>([]);
@@ -96,7 +94,6 @@ onMounted(load);
       <span>Daily backups to keep <InfoTip :text="generalTips.keepDaily" label="Daily backups to keep" test="tip-general-keep-daily" /></span>
       <input type="number" min="1" :value="keepDaily" :disabled="!may" data-test="keep-daily" @change="setKeep(Number(($event.target as HTMLInputElement).value))" />
     </label>
-    <OnlyOnComputer :api="api" group="backups" />
     <button v-change :disabled="busy || !may" data-test="backup-now" :aria-busy="doing === 'backup'" @click="backupNow"><BusyLabel :busy="doing === 'backup'" text="Backing up…">Back up now</BusyLabel></button>
     <LoadingNote v-if="!loaded" text="Loading backups…" />
     <table v-else-if="backups.length" class="list">

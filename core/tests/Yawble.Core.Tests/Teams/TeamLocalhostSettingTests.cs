@@ -126,12 +126,12 @@ public class TeamLocalhostSettingTests
     {
         Assert.True(RemoteAccess.OnAllowList("teams.localhost"));
         var read = new JsonObject { ["teamId"] = 1 };
-        Assert.Null(RemoteAccess.Refusal("teams.localhost", read, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.localhost", read, RemoteAccess.Read));
         foreach (var on in new[] { true, false })
         {
             var set = new JsonObject { ["teamId"] = 1, ["on"] = on };
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.localhost", set, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("teams.localhost", set, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("teams.localhost", set, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal("teams.localhost", set, RemoteAccess.Full));
         }
     }
 

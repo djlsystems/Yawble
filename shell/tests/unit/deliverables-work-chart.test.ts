@@ -10,7 +10,6 @@ import type { YawbleApi } from '../../src/shared/ipc';
 import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { rememberBucket } from '../../src/renderer/src/charts/workChart';
-import { applyCloudAllows, cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 const NOW = Date.parse('2026-11-19T10:00:00Z');
@@ -59,7 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); cloudAllows.value = null; applyRemoteAccess('full'); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); applyRemoteAccess('full'); });
 
 describe('the work chart on the Deliverables page', () => {
   it('asks stats.workSeries with the list\'s filter, the range, the default bucket and this computer\'s zone, and draws it', async () => {
@@ -223,33 +222,21 @@ describe('the work chart on the Deliverables page', () => {
     expect(countOf(f, 'stats.workSeries')).toBe(1);
   });
 
-  it('in a remote view (a Visitor too) only while Work statistics is on: off, it is not asked and the page says where to turn it on', async () => {
-    applyRemoteAccess('read');
-    const f = fake();
-    (f.api as unknown as { remote: boolean }).remote = true;
-    const w = await page(f);
-    expect(countOf(f, 'stats.workSeries')).toBe(0);
-    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
-    expect(w.get('[data-test=only-on-computer][data-group=workStats]').text()).toBe(onlyOnComputerText('workStats'));
-    expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
-
-    // Turned on at the computer: the next overview says so (a Visitor's shows the on read groups), and the chart is asked at once.
-    applyCloudAllows({ cloudAllows: { hostPrograms: false, workStats: true } });
-    await flushPromises();
-    expect(countOf(f, 'stats.workSeries')).toBe(1);
-    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
-    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
-
-    // And off again: the chart goes, the line comes back.
-    applyCloudAllows({ cloudAllows: { workStats: false } });
-    await flushPromises();
-    expect(countOf(f, 'stats.workSeries')).toBe(1);
-    expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
-    expect(w.find('[data-test=only-on-computer][data-group=workStats]').exists()).toBe(true);
+  it('a remote view draws it too, a Visitor as well as full access: it only reads', async () => {
+    for (const access of ['read', 'full'] as const) {
+      applyRemoteAccess(access);
+      const f = fake();
+      (f.api as unknown as { remote: boolean }).remote = true;
+      const w = await page(f);
+      expect(countOf(f, 'stats.workSeries'), access).toBe(1);
+      expect(w.find('[data-test=deliverables-work-chart]').exists(), access).toBe(true);
+      expect(w.find('[data-test=only-on-computer]').exists(), access).toBe(false);
+      expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
+      w.unmount();
+    }
   });
 
-  it('the desktop window draws it whatever the Cloud Link groups say', async () => {
-    applyCloudAllows({ cloudAllows: { workStats: false } });
+  it('the desktop window draws it', async () => {
     const f = fake();
     const w = await page(f);
     expect(countOf(f, 'stats.workSeries')).toBe(1);

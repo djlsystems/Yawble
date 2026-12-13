@@ -8,7 +8,7 @@ import CompanionPanel from '../../src/renderer/src/components/CompanionPanel.vue
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import { type CoreEvent, type YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
-import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 // A fake API only: no core, no network. Each method answers from `answers`; anything else fails the call.
 function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Partial<YawbleApi> = {}) {
@@ -279,14 +279,14 @@ describe('CompanionAsks', () => {
     expect(listeners).toHaveLength(0);
   });
 
-  it('InARemoteView_ListsTheConciergesRequests_AndAnswersThemOnlyUnderConciergeActions', async () => {
+  it('InARemoteView_ListsTheConciergesRequests_AVisitorCannotAnswer_FullAccessCan', async () => {
     const concierge = { ...action('Merge pull request #3'), id: 'c1', client: 'Concierge', tool: 'git_pr_merge', team: 'alpha' };
     const { api, calls } = fakeApi({
       // The core lists a cloud viewer the Concierge's requests only (no pairing, no client).
       'companion.list': () => list({ actions: [concierge] }),
       'companion.decideAction': () => ({ id: 'c1', state: 'denied', plan: concierge.plan, result: null, nextId: null }),
     }, { remote: true });
-    cloudAllows.value = { hostPrograms: true, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false };
+    applyRemoteAccess('read');
     try {
       const w = mount(CompanionAsks, { props: { api, pollMs: 60_000 } });
       await flushPromises();
@@ -294,17 +294,16 @@ describe('CompanionAsks', () => {
       expect(card.get('h3').text()).toContain('The Concierge asks to run git_pr_merge');
       expect(card.get('[data-test=companion-approve]').attributes('disabled')).toBeDefined();
       expect(card.get('[data-test=companion-deny]').attributes('disabled')).toBeDefined();
-      expect(card.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('conciergeActions'));
-      expect(onlyOnComputerText('conciergeActions')).toBe("This can only be done on the computer. Turn on 'Concierge actions' in Settings › Cloud Link on the computer to allow it here.");
+      expect(card.find('[data-test=only-on-computer]').exists()).toBe(false);
 
-      cloudAllows.value = { ...cloudAllows.value, conciergeActions: true };
+      applyRemoteAccess('full');
       await flushPromises();
-      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+      expect(card.get('[data-test=companion-approve]').attributes('disabled')).toBeUndefined();
       await w.get('[data-test=companion-deny]').trigger('click');
       await flushPromises();
       expect(calls.find((c) => c.method === 'companion.decideAction')?.params).toEqual({ id: 'c1', approve: false });
       w.unmount();
-    } finally { cloudAllows.value = null; }
+    } finally { applyRemoteAccess('full'); }
   });
 
   it('ShowsNothingWhenTheCoreHasNoCompanion', async () => {
@@ -320,7 +319,7 @@ const status = (over: Record<string, unknown> = {}) => ({
   endpoint: '\\\\.\\pipe\\yawble-ctl-0123456789abcdef',
   controlFile: 'C:\\Users\\me\\AppData\\Roaming\\yawble-companion\\control.json',
   binaryPath: 'C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe',
-  claudeCommand: 'claude mcp add --scope user yawble -- "C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe" mcp',
+  claudeCommand: 'claude mcp add --scope user yawble -- "C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe" --client claude-code mcp',
   problem: null,
   ...over,
 });
@@ -419,6 +418,7 @@ describe('CompanionPanel', () => {
       expect(other.text()).not.toMatch(/[<>]/);
       expect(w.get('[data-test=companion-pair-other-ps]').text()).toBe(`& '${s.binaryPath}' pair --name my-tool --level act`);
       expect(w.get('[data-test=companion-pair-other-plain]').text()).toBe(`"${s.binaryPath}" pair --name my-tool --level act`);
+      expect(w.get('[data-test=companion-mcp-other]').text()).toBe(`"${s.binaryPath}" --client my-tool mcp`); // names itself: two paired programs
       w.unmount();
     });
   });

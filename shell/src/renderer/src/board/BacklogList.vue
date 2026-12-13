@@ -2,10 +2,11 @@
 // The Backlog's list: the items in priority order (or sorted by a column), each with its status and team, ticked for
 // the selection bar, and moved up or down (the arrows, a drag, or on a phone the row's ⋯ menu) while sorted by #
 // with no filter.
-import { computed, ref } from 'vue';
-import type { BacklogItem } from '../../../shared/coreTypes';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type { BacklogItem, BacklogType } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from '../components/LoadingNote.vue';
+import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import { ago } from './cards';
 import { ShownLabel, shownState, type Sort, type SortKey } from './backlogStates';
 
@@ -27,6 +28,8 @@ const props = defineProps<{
   loaded: boolean;
   error: string | null;
   phone: boolean;
+  /** Saves an item's type picked in its row (true when saved; a refusal shows on the page). */
+  saveType: (item: BacklogItem, type: BacklogType) => Promise<boolean>;
 }>();
 const emit = defineEmits<{
   select: [item: BacklogItem];
@@ -40,9 +43,19 @@ const emit = defineEmits<{
 
 const arrow = (key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' ▾' : ' ▴') : '');
 /** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
-const columns = computed(() => (readOnly.value ? 7 : 8));
+const columns = computed(() => (readOnly.value ? 8 : 9));
 /** On a phone, the row whose ⋯ menu is open. */
 const menuFor = ref<number | null>(null);
+// The open menu closes on Escape and on a tap anywhere outside a row's ⋯ and its menu (it lies over the row's own
+// lines, so a tap there would otherwise land on the menu). A tap on another row's ⋯ opens that row's menu instead.
+function onDocDown(e: Event) { if (!(e.target instanceof Element && e.target.closest('.row-menu'))) menuFor.value = null; }
+function onKey(e: KeyboardEvent) { if (e.key === 'Escape') menuFor.value = null; }
+function unlisten() { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
+watch(() => menuFor.value !== null, (open) => {
+  if (open) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey); }
+  else unlisten();
+});
+onBeforeUnmount(unlisten);
 
 function step(item: BacklogItem, direction: 'up' | 'down') {
   menuFor.value = null;
@@ -69,6 +82,7 @@ function drop(target: BacklogItem) {
         <th class="sortable" @click="emit('sortBy', 'pos')">#{{ arrow('pos') }}</th>
         <th class="sortable" @click="emit('sortBy', 'label')">Id{{ arrow('label') }}</th>
         <th class="sortable" @click="emit('sortBy', 'title')">Title{{ arrow('title') }}</th>
+        <th class="sortable" data-test="backlog-type-head" @click="emit('sortBy', 'type')">Type{{ arrow('type') }}</th>
         <th class="sortable" @click="emit('sortBy', 'state')">Status{{ arrow('state') }}</th>
         <th class="sortable" @click="emit('sortBy', 'team')">Team{{ arrow('team') }}</th>
         <th class="sortable" @click="emit('sortBy', tab === 'archived' ? 'archived' : 'updated')">{{ tab === 'archived' ? 'Archived' : 'Modified' }}{{ arrow(tab === 'archived' ? 'archived' : 'updated') }}</th>
@@ -83,6 +97,10 @@ function drop(target: BacklogItem) {
         <td class="muted pos">{{ position.get(i.id) }}</td>
         <td class="mono lbl">{{ i.label }}</td>
         <td class="ttl">{{ i.title }}</td>
+        <td class="ty" @click.stop>
+          <BacklogTypeSelect :value="i.type" small :save="(t) => saveType(i, t)" :disabled="readOnly || busy || !!i.archivedAt" data-test="backlog-type"
+            :aria-label="`Type of ${i.label}`" :title="i.archivedAt ? 'Restore it to change its type' : 'Its type'" />
+        </td>
         <td class="st"><span class="state" :class="shownState(i)" data-test="backlog-status" :title="shownState(i) === 'flight' ? 'Its cards are being worked on' : shownState(i) === 'dispatched' ? 'Sent to ' + (i.dispatchedTeam ?? 'a team') + '; nothing is being worked right now' : ''">{{ ShownLabel[shownState(i)] }}</span></td>
         <td class="muted tm">{{ i.dispatchedTeam ?? '—' }}<span v-if="i.dispatchCount > 1" class="muted small"> ×{{ i.dispatchCount }}</span></td>
         <td class="muted small when">{{ ago(tab === 'archived' ? (i.archivedAt ?? i.updatedAt) : i.updatedAt) }}</td>
@@ -130,6 +148,7 @@ function drop(target: BacklogItem) {
 .small { font-size: 12px; }
 .empty { padding: 18px 6px; }
 .acts { white-space: nowrap; }
+.list td.ty { padding-top: 4px; padding-bottom: 4px; white-space: nowrap; cursor: default; }
 .mini { padding: 0 6px; font-size: 12px; }
 .state { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
 .state.ready { background: var(--pill-info-bg); color: var(--pill-info-ink); }
@@ -142,8 +161,10 @@ function drop(target: BacklogItem) {
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
 .menu button { text-align: left; border: 0; background: transparent; padding: 0 10px; min-height: 44px; font-size: 13px; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
-/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the team and when);
-   the list grows with its rows (the page scrolls); tap targets 44 px. */
+/* A phone: each row wraps (number, id, status and its ⋯ menu on top, the title under them, then the type, the team
+   and when); the list grows with its rows (the page scrolls); tap targets 44 px. The type's select is on the last line:
+   on the top line its 16 px select pushed the ⋯ to a line of its own at the left, and its right-anchored menu opened
+   off the screen's left edge. */
 @media (max-width: 759.98px) {
   .listwrap { overflow: visible; }
   .list thead { display: none; }
@@ -154,7 +175,7 @@ function drop(target: BacklogItem) {
   .list tr.sel { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
   .list td.st { flex: 1; }
   .list td.ttl { order: 5; flex: 1 1 100%; font-weight: 600; overflow-wrap: anywhere; }
-  .list td.tm, .list td.when { order: 6; }
+  .list td.ty, .list td.tm, .list td.when { order: 6; }
   .list td.acts { order: 4; }
   .list tr[data-test=backlog-row] td.pk { width: 44px; height: 44px; display: grid; place-items: center; order: 0; }
   .list td.pk input { width: 20px; height: 20px; }

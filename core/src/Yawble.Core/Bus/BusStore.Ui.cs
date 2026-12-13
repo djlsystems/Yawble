@@ -97,8 +97,8 @@ public sealed partial class BusStore
             Exec("DELETE FROM member_policy WHERE member_id = $id;", ("$id", m.Id));
         }
         Exec("DELETE FROM run_queue WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$t", teamId));
-        // The Monitor's code events name the team, not its id: they go with it.
-        Exec("DELETE FROM code_events WHERE team = (SELECT name FROM teams WHERE id = $t) COLLATE NOCASE;", ("$t", teamId));
+        // The Monitor's code events go with the team.
+        Exec("DELETE FROM code_events WHERE team_id = $t;", ("$t", teamId));
         Exec("DELETE FROM teams WHERE id = $t;", ("$t", teamId));
     }
 
@@ -138,7 +138,7 @@ public sealed partial class BusStore
 
     /// <summary>
     /// Deletes a member with everything that addresses it: subscriptions, cursor, pending deliveries, queue entry,
-    /// runs (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
+    /// runs and their items (cascade), settings and policy. Its messages stay in the log. Its network and folder asks still waiting for the
     /// person are closed (a later hire with the same name starts with none); returns how many of each.
     /// </summary>
     public (int NetworkAsks, int FolderAsks) DeleteMember(MemberRef member)

@@ -294,7 +294,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             switch (r.Outcome)
             {
                 case HostAskOutcome.AllowedNextRun:
-                    lines.Add($"{r.Host}: already allowed for you from your next run; not asked again.");
+                    lines.Add(AllowedNextRunLine(r.Host));
                     break;
                 case HostAskOutcome.Denied:
                     lines.Add($"{r.Host}: refused: the person denied it for you; it is not asked again before {r.QuietUntil:yyyy-MM-dd HH:mm} UTC.");
@@ -353,11 +353,25 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
             HostAskOutcome.Denied =>
                 $"refused: the person denied {r.Host} for you; it is not asked again before {r.QuietUntil:yyyy-MM-dd HH:mm} UTC. " +
                 "Do not try another site: carry on without it, or hand back blocked on it.",
-            HostAskOutcome.AllowedNextRun =>
-                $"{r.Host} is already allowed for you from your next run. If this run was refused it, hand back blocked on {r.Host} so the work is retried in a new run.",
+            HostAskOutcome.AllowedNextRun => AllowedNextRunText(r.Host),
             _ => $"refused: {r.Problem}. The person is not asked about it; do not try to reach it another way.",
         };
     }
+
+    /// <summary>
+    /// What a request_host for a host already allowed says: a 403 "host not on this agent's allowlist" in this run is
+    /// retried in a new run; a 502 "name did not resolve" is not a refusal and is not asked about again.
+    /// </summary>
+    public static string AllowedNextRunText(string host) =>
+        $"{host} is already allowed for you (from your next run at the latest); it is not asked again. " +
+        $"If this run got 403 \"{Gateway.RunGateway.NotOnAllowlist}\" for {host}, hand back blocked on {host} so the work is retried in a new run. " +
+        $"A 502 \"name did not resolve\" means {host} IS allowed and its name does not exist in DNS: do not ask for it again; report it to the Manager.";
+
+    /// <summary>The line request_host with several hosts gives a host already allowed (<see cref="AllowedNextRunText"/>, short).</summary>
+    public static string AllowedNextRunLine(string host) =>
+        $"{host}: already allowed for you (from your next run at the latest); not asked again. If this run got 403 \"{Gateway.RunGateway.NotOnAllowlist}\" for it, " +
+        "hand back blocked on it so the work is retried in a new run; a 502 \"name did not resolve\" means it IS allowed and its name does not exist in DNS: " +
+        "do not ask again, report it to the Manager.";
 
     /// <param name="group">What the ask is grouped by in Needs you (<see cref="GroupOf"/>); null: an item alone (or by its domain).</param>
     private Raised Raise(Who who, string host, string? reason, string? method, string? sample, long? deliverable, long? causation, string? group = null)
@@ -934,7 +948,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         foreach (var d in RunningIn(who.MemberId))
             if (DeliverableOpen(d)) return new OpenWork(d, OpenCardIn(who, d));
         using var c = _asks.Open();
-        using var cmd = c.Command("SELECT id, deliverable FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE " +
+        using var cmd = c.Command("SELECT id, deliverable FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE " +
                                   "AND lane <> 'done' AND deliverable IS NOT NULL ORDER BY updated_at DESC, id DESC;", ("$t", who.Team), ("$m", who.Name));
         using var r = cmd.ExecuteReader();
         var open = new List<(long Card, long Deliverable)>();
@@ -943,7 +957,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     }
 
     private long? OpenCardIn(Who who, long deliverable) =>
-        _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d AND lane <> 'done' " +
+        _asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE AND deliverable = $d AND lane <> 'done' " +
                      "ORDER BY id DESC LIMIT 1;", ("$t", who.Team), ("$m", who.Name), ("$d", deliverable)) as long?;
 
     private List<long> RunningIn(long memberId)
@@ -967,10 +981,10 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     private long? BlockedCardOf(Who who, IReadOnlyList<long> deliverables)
     {
         foreach (var d in deliverables)
-            if (_asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $d ORDER BY id DESC LIMIT 1;",
+            if (_asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE AND deliverable = $d ORDER BY id DESC LIMIT 1;",
                     ("$t", who.Team), ("$m", who.Name), ("$d", d)) is long card)
                 return card;
-        return _asks.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE ORDER BY updated_at DESC, id DESC LIMIT 1;",
+        return _asks.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE ORDER BY updated_at DESC, id DESC LIMIT 1;",
             ("$t", who.Team), ("$m", who.Name)) as long?;
     }
 

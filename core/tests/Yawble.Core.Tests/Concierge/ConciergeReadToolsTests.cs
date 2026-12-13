@@ -75,17 +75,18 @@ public class ConciergeReadToolsTests : IDisposable
     [Fact]
     public async Task BacklogListShowsLiveAndArchivedItems_AndBacklogItemShowsTheSpecAndDispatchHistory()
     {
-        var one = _store.AddItem("Concierge sees all", $"the spec; key {Token}", "alpha");
-        var two = _store.AddItem("Old idea", "stale", null);
+        var one = _store.AddItem("Concierge sees all", $"the spec; key {Token}", "alpha", BacklogTypes.Fix);
+        var two = _store.AddItem("Old idea", "stale", null, BacklogTypes.Research);
         _store.SaveItem(two with { ArchivedAt = _store.Now() });
         var tools = Tools();
 
         var live = await Run(tools, "backlog_list");
-        Assert.Contains("B001 [pending] Concierge sees all (meant for alpha)", live);
+        Assert.Contains("B001 [pending] [Fix] Concierge sees all (meant for alpha)", live);
         Assert.DoesNotContain("Old idea", live);
-        Assert.Contains("Old idea", await Run(tools, "backlog_list", new() { ["archived"] = true }));
+        Assert.Contains("B002 [pending] [Research] Old idea", await Run(tools, "backlog_list", new() { ["archived"] = true }));
 
         var detail = await Run(tools, "backlog_item", new() { ["item"] = "B001" });
+        Assert.StartsWith("B001 [pending] [Fix] Concierge sees all", detail);
         Assert.Contains("the spec; key", detail);
         Assert.Contains("Never dispatched.", detail);
         NoSecret(detail);

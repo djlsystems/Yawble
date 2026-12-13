@@ -12,7 +12,7 @@ is no endpoint and key of your own, and no separate sign-in: no code to approve,
 
 The site then gives this computer its yawble-agent access on the link, renews it by itself, and bills every model call
 to the computer's organization and workgroup, attributed to the person who connected the computer (the person who
-attached it, or who later confirmed it on Yawble Cloud).
+attached it, whose request an Org Admin approved).
 
 The access is kept in the app's memory only, never on disk, in a run's files, logs or prompts. A run's model calls go to
 the app's gateway, which adds the access to each request to the proxy; the agent never sees it.
@@ -38,14 +38,13 @@ The site ends the access, and tells this computer on its link, when:
 - the computer is detached (by itself, or on Yawble Cloud by an Org Admin, a Workgroup Owner or a Workgroup Member);
 - the computer moves to another organization (the new organization's access follows);
 - the organization is suspended or deleted;
-- the person who connected the computer leaves the organization: an Org Admin, or a Workgroup Owner or Workgroup Member
-  of its workgroup, can confirm the computer again on Yawble Cloud;
-- nobody has confirmed a computer attached before this change yet (the same people can confirm it);
+- the person who attached the computer leaves the organization ("The person who attached this computer is no longer in
+  the organization, so yawble-agent is not available. Detach it and attach it again to use yawble-agent.");
 - an Org Admin turns yawble-agent off for the organization. The item in Settings → Cloud Link is then greyed, with
   "Turned off by your organization", until an Org Admin turns it back on; the access then comes back by itself.
 
 The person who connected the computer signing out of Yawble Cloud, or changing their password, does not end it: the
-access is the computer's. Workgroup Visitors cannot attach or confirm a computer.
+access is the computer's. Workgroup Visitors cannot attach a computer.
 
 While there is no access, Yawble Agent cannot be hired and cannot run; the refusal says why in one sentence.
 
@@ -53,6 +52,17 @@ A run starts yawble-agent with `YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yaw
 reached through the run's proxy) and the run's own token in `YAWBLE_AGENT_GATEWAY_TOKEN`, which it sends as its bearer.
 The variables older builds read (`YAWBLE_AGENT_BASE_URL`, `YAWBLE_AGENT_API_KEY`, `YAWBLE_AGENT_AUTH_MODE`) are never
 set, and a run that would carry one is refused.
+
+## Terminal and Test
+
+Yawble Agent's tile (and each of your own agents based on it) has a **Terminal / Test model** picker: the models
+`agents.models` lists for yawble-agent, its default first, and Custom… for any other name. Terminal and Test run the
+picked model (`agents.test { model }`, as `--model` and `YAWBLE_AGENT_MODEL`); the default leaves the model as before.
+The pick is for these sessions only: the agent's own default model is not changed.
+
+A Terminal or Test session is not a team member, so it has no bus run. Its bus MCP server (yawble-bridge) is still
+started, and the session's gateway answers it as an MCP server with no tools: `initialize` succeeds and no error is
+printed.
 
 ## The computer policy
 
@@ -110,7 +120,7 @@ The screen reads it once when Yawble Agent's card is shown, and again every few 
 `waiting` (and the window is visible).
 
 `link.status` → `allows.yawbleAgent` (boolean, on by default) is the yawble-agent item; `link.setAllows { yawbleAgent }`
-turns it on or off. It is not a cloud viewers' group: **Allow everything** leaves it as it is.
+turns it on or off, from the window only. It is the one allowance `link.status` still carries.
 
 The own key's fields (`configured`, `endpointHost`, `key`) and the device-code sign-in's fields (`userCode`,
 `verificationUrl`) are gone, and so are `credentials.startYawbleCloudSignIn` and `credentials.cancelYawbleCloudSignIn`.

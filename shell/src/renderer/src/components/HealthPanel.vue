@@ -5,11 +5,10 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
 import InfoTip from './InfoTip.vue';
 import KernelMemoryRow from './KernelMemoryRow.vue';
 import { healthTips } from '../settingsTips';
-import { cloudAllowed } from '../cloudAllows';
+import { readOnly } from '../remoteAccess';
 import { openDeliverablesPage } from '../deliverables/page';
 import { openLogsRetention } from '../logsLink';
 import { checkedText } from '../healthTime';
@@ -20,8 +19,8 @@ import { checkedText } from '../healthTime';
  * row's watchdog (KernelMemoryRow).
  */
 const props = defineProps<{ api: YawbleApi }>();
-/** Whether this view may apply a fix (the window always; a remote view under "Installs and updates": one installs git). */
-const mayFix = computed(() => cloudAllowed(props.api, 'installs'));
+/** Whether this view may apply a fix (not a read-only view: a Visitor). */
+const mayFix = computed(() => !readOnly.value);
 const emit = defineEmits<{ open: [fix: DoctorFix]; changed: [] }>();
 
 const checks = ref<DoctorCheck[] | null>(null);
@@ -152,7 +151,6 @@ onMounted(readLast);
       <button :disabled="running" data-test="health-run" :aria-busy="running" @click="load"><BusyLabel :busy="running" text="Checking…">Run checks</BusyLabel></button>
     </div>
     <p v-if="checks && checkedLine" class="muted when" data-test="health-checked-at" :title="checkedAt ?? undefined">{{ checkedLine }}</p>
-    <OnlyOnComputer v-if="checks?.some((c) => c.fixes?.some((f) => f.kind !== 'open'))" :api="api" group="installs" />
     <p v-if="error" class="error" data-test="health-error">{{ error }}</p>
     <p v-if="message" class="muted" data-test="health-message">{{ message }}</p>
     <LoadingNote v-if="!lastRead && !checks && !error" text="Loading health checks…" />

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yawble.Core.Board;
 
 namespace Yawble.Companion;
 
@@ -11,15 +12,16 @@ namespace Yawble.Companion;
 internal static class Commands
 {
     /// <summary>The tool commands, for the usage text.</summary>
-    public const string Usage = """
+    public static readonly string Usage = $$"""
           status                                   the whole system at a glance
           doctor                                   the app's health check
           teams                                    every team
           team [show] <name>                       one team's agents, queue and open decisions
-          backlog [list] [--archived]              the backlog
+          backlog [list] [--archived]              the backlog, each item with its state and type
           backlog show <B>                         one backlog item in full
-          backlog add [--body T] [--team T] <title>   (options first: the rest is the title)
-          backlog edit <B> [--title T] [--body T] [--team T]
+          {{BacklogAdd}}   (options first: the rest is the title)
+          {{BacklogEdit}}
+                                                   --type is one of: {{string.Join(", ", BacklogTypes.All)}}
           backlog ready|archive|restore <B>
           backlog dispatch <B> --team <team>
           board [--team T]                         board cards by lane
@@ -172,24 +174,26 @@ internal static class Commands
             case "add":
             {
                 // Options first: from the title's first word on, everything is the title.
-                var p = Parse(g, args, 2, ["--body", "--team"], [], textAfter: 1);
-                p.Need(1, int.MaxValue, "backlog add [--body T] [--team T] <title>");
+                var p = Parse(g, args, 2, ["--type", "--body", "--team"], [], textAfter: 1);
+                p.Need(1, int.MaxValue, BacklogAdd);
                 // "Fix login --team alpha" almost surely means the option, not a title ending in it: say where options go.
-                if (p.Pos.Skip(1).Any(w => w is "--body" or "--team" or "--"))
-                    throw new UsageException("options go before the title (backlog add [--body T] [--team T] <title>)");
-                var o = new JsonObject { ["title"] = p.Join(0) };
+                if (p.Pos.Skip(1).Any(w => w is "--type" or "--body" or "--team" or "--"))
+                    throw new UsageException($"options go before the title ({BacklogAdd})");
+                if (!p.Values.ContainsKey("--type")) throw new UsageException($"backlog add needs --type: {BacklogTypes.Refusal}");
+                var o = new JsonObject { ["title"] = p.Join(0), ["type"] = ItemType(p.Values["--type"]) };
                 p.Copy(o, "--body", "body");
                 p.Copy(o, "--team", "team");
                 return ("backlog_add", o);
             }
             case "edit":
             {
-                var p = Parse(g, args, 2, ["--title", "--body", "--team"], []);
-                p.Need(1, 1, "backlog edit <B> [--title T] [--body T] [--team T]");
+                var p = Parse(g, args, 2, ["--title", "--body", "--team", "--type"], []);
+                p.Need(1, 1, BacklogEdit);
                 var o = new JsonObject { ["item"] = p.Pos[0] };
                 p.Copy(o, "--title", "title");
                 p.Copy(o, "--body", "body");
                 p.Copy(o, "--team", "team");
+                if (p.Values.TryGetValue("--type", out var type)) o["type"] = ItemType(type);
                 return ("backlog_edit", o);
             }
             case "dispatch":
@@ -203,6 +207,12 @@ internal static class Commands
                 throw new UsageException($"'backlog {sub}' is not a command: list, show, add, edit, ready, dispatch, archive or restore");
         }
     }
+
+    private const string BacklogAdd = "backlog add --type T [--body T] [--team T] <title>";
+    private const string BacklogEdit = "backlog edit <B> [--title T] [--body T] [--team T] [--type T]";
+
+    /// <summary>A backlog item type as typed (any letter case), in its canonical spelling; anything else is refused with the list.</summary>
+    private static string ItemType(string given) => BacklogTypes.Canonical(given) ?? throw new UsageException(BacklogTypes.Refusal);
 
     private static (string, JsonObject) Board(string[] args, GlobalOptions g)
     {

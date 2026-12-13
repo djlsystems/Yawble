@@ -322,7 +322,7 @@ public class DecisionOptionsTests
         var question = Assert.Single(await rig.Decisions());
         // The Cloud Link already refuses bus.answer for a Visitor (RemoteAccess)...
         Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, Yawble.Core.Link.RemoteAccess.Refusal("bus.answer",
-            new JsonObject { ["teamId"] = rig.TeamId, ["seq"] = question.Seq, ["optionIndex"] = 0 }, Yawble.Core.Link.CloudAllows.None, Yawble.Core.Link.RemoteAccess.Read));
+            new JsonObject { ["teamId"] = rig.TeamId, ["seq"] = question.Seq, ["optionIndex"] = 0 }, Yawble.Core.Link.RemoteAccess.Read));
         // ...and the core refuses the action itself when a Visitor's call reaches it anyway.
         var e = await Assert.ThrowsAsync<RpcException>(() =>
             rig.Call("bus.answer", new { teamId = rig.TeamId, seq = question.Seq, optionIndex = 0 }, Actor.CloudViewer("vic@example.com", "read")));

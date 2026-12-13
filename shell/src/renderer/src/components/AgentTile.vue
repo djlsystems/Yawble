@@ -7,6 +7,8 @@ import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import { vChange } from '../remoteAccess';
+import AgentModelPicker from './AgentModelPicker.vue';
+import type { ModelOption } from '../modelOptions';
 
 // One agent on Settings > Agents: a built-in CLI (as detected on this computer) or one of the person's own agents
 // (shown right after the built-in it is based on). Everything the agent has is here; every action opens a dialog.
@@ -18,13 +20,13 @@ const props = withDefaults(defineProps<{
   detected: DetectedCli | null;
   version?: AgentVersionStatus | null;
   defaultModel?: string | null;
-  /** A cloud viewer (what it may do comes in the three props below). */
+  /** A cloud viewer (what it may do comes in the three props below, from its org role). */
   remote?: boolean;
-  /** Terminal / Test may be used here (a cloud viewer: under "Agent terminals and Debug runs"). Default: yes. */
+  /** Terminal / Test may be used here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayTerminal?: boolean;
-  /** Install / Update may be used here (a cloud viewer: under "Installs and updates"). Default: yes. */
+  /** Install / Update may be used here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayInstall?: boolean;
-  /** The agent's model and the person's own agents may be changed here (a cloud viewer: under "Host terminals and programs"). Default: yes. */
+  /** The agent's model and the person's own agents may be changed here (a cloud viewer: with full access, not a read-only Workgroup Visitor). Default: yes. */
   mayChange?: boolean;
   /** The default model / version status are still loading: their line is kept (a faint "…"), so nothing jumps. */
   loading?: boolean;
@@ -42,12 +44,19 @@ const props = withDefaults(defineProps<{
   modelSource?: YawbleAgentCredentials | null;
   /** credentials.status is still being read: the Yawble Cloud line shows a faint "…". */
   modelSourceLoading?: boolean;
-}>(), { mayTerminal: true, mayInstall: true, mayChange: true });
+  /** The models Terminal / Test may run (agents.models' list for its CLI): a picker for the session's model. None: no picker. */
+  sessionModels?: ModelOption[] | null;
+  /** The model picked for the next Terminal / Test ("" = the agent's default). */
+  sessionModel?: string;
+}>(), { mayTerminal: true, mayInstall: true, mayChange: true, sessionModels: null, sessionModel: '' });
 const emit = defineEmits<{
   terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [];
   /** Settings → Cloud Link: to link this computer, or to turn its yawble-agent allowance back on. */
   openLink: [];
+  /** The model picked for the next Terminal / Test ("" = the default). */
+  'update:sessionModel': [string];
 }>();
+const sessionDefault = computed(() => (props.defaultModel ? `Its default (${props.defaultModel})` : 'Its default'));
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
@@ -146,6 +155,13 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
         <span v-if="!source && modelSourceLoading" class="muted faint" data-test="yawble-cloud-status">…</span>
         <span v-else-if="line" :class="line.tone" data-test="yawble-cloud-status">{{ line.text }}</span>
         <button v-if="linkButton" class="small-btn" data-test="yawble-cloud-link" @click="emit('openLink')">Open Settings → Cloud Link</button>
+      </div>
+      <!-- The model Terminal and Test run (this session only; the agent's own model stays as it is). -->
+      <div v-if="runnable && sessionModels && terminalOk" class="key-row" data-test="tile-session-model"
+        title="The model the next Terminal or Test session runs; the agent's default model is not changed">
+        <span class="muted">Terminal / Test model</span>
+        <AgentModelPicker :model-value="sessionModel" :models="sessionModels" :test-id="`session-model-${cliId}`"
+          :default-label="sessionDefault" :note="false" @update:model-value="(m: string) => emit('update:sessionModel', m)" />
       </div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>

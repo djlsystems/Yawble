@@ -104,6 +104,8 @@ and `curl.exe` use it; PowerShell's `Invoke-WebRequest` does not and always repo
 allowed host. Never ask a member to "check the host is reachable" with it, and do not take that error as a blocked
 network: have the member run the real command. Only a 403 "host not on this agent's allowlist" means the person
 must allow a host: the person is asked in Needs you (the member adds why with `request_host` and hands back blocked).
+A 502 "name did not resolve" is an allowed host whose name does not exist in DNS (a subdomain not created yet, a
+typo), not a missing allowance: do not have it asked for again.
 When you know the hosts a card's work needs, name them on it (`board` plan or edit with `hosts`): those not already
 allowed are asked in one Needs you entry when you tell the member the card, before its run is refused them.
 When the person allows a host, the member that was blocked is told "<host> is now allowed for <member>; retry what was

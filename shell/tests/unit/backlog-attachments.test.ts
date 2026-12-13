@@ -64,7 +64,7 @@ describe('the attach and paste logic', () => {
 // ---- the view
 const item = (id: number, over: Record<string, unknown> = {}) => ({
   id, label: `B00${id}`, team: null, title: `Item ${id}`, body: `Spec ${id}`, state: 'pending', position: id, createdAt: '', updatedAt: '',
-  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, attachments: [] as { name: string; size: number; image: boolean }[], ...over,
+  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature', attachments: [] as { name: string; size: number; image: boolean }[], ...over,
 });
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -250,6 +250,7 @@ describe('attachments on a new item', () => {
     const w = await show(c.api);
     await w.get('[data-test=backlog-add]').trigger('click');
     await w.get('[data-test=backlog-new-title]').setValue('With files');
+    await w.get('[data-test=backlog-new-type]').setValue('Feature');
     await pick(w, 'backlog-new-attach-input', [new File(['one'], 'one.txt'), new File(['two'], 'two.txt')]);
     pasteOn(w.get('[data-test=backlog-new-body]').element, [{ file: png() }]);
     await settle();

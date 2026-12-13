@@ -2,7 +2,7 @@
 import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cloudAllows, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,19 +198,19 @@ describe('LogsDialog', () => {
     plain.unmount();
   });
 
-  it('ACloudViewerReads_AndPrunesOrSetsRetentionOnlyUnderLogsCleanUp', async () => {
+  it('ACloudViewerReads_AndWithFullAccessPrunesOrSetsRetention_AVisitorOnlyReads', async () => {
     const { api } = fakeApi(true);
     const w = mount(LogsDialog, { props: { api, source: 'audit' }, attachTo: document.body });
     await flushPromises();
     expect(w.findAll('[data-test=logs-row]').length).toBeGreaterThan(0);
-    expect(w.get('[data-test=logs-retention-open]').attributes('disabled')).toBeDefined();
-    expect(w.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('logs'));
-    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: true, agentTerminals: false };
+    expect(w.get('[data-test=logs-retention-open]').attributes('disabled')).toBeUndefined();
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+    applyRemoteAccess('read');
     try {
       await flushPromises();
-      expect(w.get('[data-test=logs-retention-open]').attributes('disabled')).toBeUndefined();
-      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
-    } finally { cloudAllows.value = null; w.unmount(); }
+      expect(w.findAll('[data-test=logs-row]').length).toBeGreaterThan(0);
+      expect(w.find('[data-test=logs-retention-open]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); w.unmount(); }
   });
 
   it('ARowOpensToShowEveryField', async () => {

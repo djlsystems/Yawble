@@ -356,7 +356,7 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver);
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver) { FolderOf = Bus.Repos is { } layoutRepos ? layoutRepos.FolderOf : null };
         // The app-private host Grok home and its keeper: the launcher's own when it is on, so there is one keeper per Grok
         // home. The host panes and the keeper run the person's own CLI by the absolute path detection found, never through PATH.
         _grokHome = Launch.GrokHome ?? Yawble.Core.Credentials.GrokHome.InDataDir(Layouts.AppDataRoot).EnsureCreated();
@@ -558,7 +558,6 @@ public sealed class CoreServices : IAsyncDisposable
             (team, member, text, causation, ct) => Bus.PersonTellAsync(team, member, text, causation, ct),
             canonicalize: Yawble.Core.Policy.HostPathCanonicalizer.Canonicalize);
         BindFolderAsksToBus();
-        BindIntegrationsToLink();
         // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
@@ -623,7 +622,6 @@ public sealed class CoreServices : IAsyncDisposable
             TeamFoldersOf = teamId => hostTasks!.Store.TeamName(teamId) is { } teamName
                 ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. Policies.TeamFolders(teamId).Select(f => f.Path)]
                 : [],
-            CloudMayDefine = () => Link.AllowsHostTerminals,
         };
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
@@ -683,6 +681,9 @@ public sealed class CoreServices : IAsyncDisposable
         // change (MacSelfUpdate), its zip verified in a staging folder first (MacBundleCheck).
         var linuxSelfUpdate = OperatingSystem.IsLinux() && Yawble.Core.Updates.LinuxSelfUpdate.InstallFolder(AppContext.BaseDirectory) is not null;
         var macTarget = OperatingSystem.IsMacOS() ? Yawble.Core.Updates.MacSelfUpdate.ForThisApp(AppContext.BaseDirectory) : null;
+        // A development run (the shell not packaged: scripts/run-dev.cmd) is updated by building its source again: it
+        // checks for releases but downloads and installs none.
+        var devRun = Yawble.Core.Updates.UpdateService.IsDevRun(Environment.GetEnvironmentVariable(Yawble.Core.Updates.UpdateService.DevRunVariable));
         var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Yawble-Updater/1");
         Yawble.Core.Updates.IInstallerCheck updateCheck = OperatingSystem.IsLinux() ? new Yawble.Core.Updates.LinuxTarballCheck()
@@ -691,14 +692,14 @@ public sealed class CoreServices : IAsyncDisposable
         Updates = new Yawble.Core.Updates.UpdateService(_dataDir, _database, CoreInfo.Version,
             new Yawble.Core.Updates.GitHubReleaseFeed(updateHttp),
             updateCheck,
-            canInstall: OperatingSystem.IsWindows() || linuxSelfUpdate || macTarget?.App is not null,
+            canInstall: !devRun && (OperatingSystem.IsWindows() || linuxSelfUpdate || macTarget?.App is not null),
             // macOS: the running app's architecture (an x64 app under Rosetta updates to the x64 zip).
             arch: (OperatingSystem.IsMacOS() ? System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture : System.Runtime.InteropServices.RuntimeInformation.OSArchitecture)
                 == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64",
             log: _log, managed: Yawble.Core.Updates.UpdatePolicy.Managed, os: OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "mac" : "win",
             // Linux has no signed installer, so its checksum file is signed instead; macOS's SHA256SUMS-mac is signed with the same key.
             sumsKeys: OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? Yawble.Core.Updates.ReleaseSignature.PinnedKeys : null,
-            installProblem: macTarget?.Problem);
+            installProblem: devRun ? Yawble.Core.Updates.UpdateService.DevRunProblem : macTarget?.Problem);
         // Every log, for the Logs dialog, its pruning and the daily retention sweep.
         Logs = new Yawble.Core.Logs.LogService(_dataDir, _database, log: _log);
         // logs.tail: new entries pushed to who tails them (the Diagnostics log as written, the activity log while a tail is open).
@@ -754,7 +755,9 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
                 new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
                 seen: Launch.ModelsSeen),
-            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database));
+            _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
+            // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
+            cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.
@@ -992,13 +995,6 @@ public sealed class CoreServices : IAsyncDisposable
     /// <summary>The backup service is made before the database is migrated; it copies the Connections through their service from here on.</summary>
     private void BindConnectionsToBackups() => _host.ConnectionsForBackups.Bind(Connections);
 
-    /// <summary>A remote viewer may detect or discover a CLI that is already added, not a new unknown one.</summary>
-    private void BindIntegrationsToLink()
-    {
-        Link.IsIntegration = Integrations.HasIntegration;
-        Link.IsRemoteMcp = Integrations.IsRemoteMcp;
-    }
-
     /// <summary>The Diagnostics log is open before any service: what it writes reaches who tails the logs from here on.</summary>
     private void BindLogTailToDiagnostics() => _host.Diagnostics.Tail = _logTail;
 
@@ -1099,13 +1095,10 @@ public sealed class CoreServices : IAsyncDisposable
             .RequiredWhen(Launch.Launcher is not null, "LaunchWiring.HostRefusals", Launch.HostRefusals, nameof(BindNetworkAsksToBusAndGateway), NoLauncher)
             .Required("BusEngine.ToolAsks", Bus.ToolAsks, nameof(BindToolAsksToBus))
             .Required("BusEngine.FolderAsks", Bus.FolderAsks, nameof(BindFolderAsksToBus))
-            .Required("CloudLink.IsIntegration", Link.IsIntegration, nameof(BindIntegrationsToLink))
-            .Required("CloudLink.IsRemoteMcp", Link.IsRemoteMcp, nameof(BindIntegrationsToLink))
             .RequiredWhen(repositories, "IntegrationService.HostTasks", Integrations.HostTasks, nameof(BindHostTasksToIntegrations), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.ShimDir", hostTasks?.ShimDir, nameof(MakeHostTasks), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.RepoNamesOf", hostTasks?.RepoNamesOf, nameof(MakeHostTasks), NoRepositories)
             .RequiredWhen(repositories, "HostTaskService.TeamFoldersOf", hostTasks?.TeamFoldersOf, nameof(MakeHostTasks), NoRepositories)
-            .RequiredWhen(repositories, "HostTaskService.CloudMayDefine", hostTasks?.CloudMayDefine, nameof(MakeHostTasks), NoRepositories)
             .Required("ScriptCalls.HostTasks", _scriptHostTasksReady.Task.IsCompleted ? this : null, nameof(BindHostTasksToScripts))
             .Required("BusEngine.Board", Bus.Board, nameof(BindBoardToBus))
             .Required("BusEngine.TranscriptOf", Bus.TranscriptOf, nameof(MakeBoard))

@@ -12,7 +12,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 const archived = {
   id: 1, label: 'B001', team: null, title: 'Old item', body: 'Spec', state: 'pending', position: 1, createdAt: '', updatedAt: '',
-  archivedAt: '2026-11-30T10:00:00Z', dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0,
+  archivedAt: '2026-11-30T10:00:00Z', dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature',
   attachments: [{ name: 'shot.png', size: 4, image: true }, { name: 'notes.txt', size: 5, image: false }],
 };
 

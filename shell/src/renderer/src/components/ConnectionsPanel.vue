@@ -10,7 +10,8 @@ import InfoTip from './InfoTip.vue';
 import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
-import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
+import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
  * Connections: the sign-ins (API keys and tokens) that APIs share, kept on this computer. Values are shown masked, never in full.
@@ -19,7 +20,7 @@ import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 const props = defineProps<{ api?: YawbleApi; teams?: TeamSummary[] }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 const api = resolveApi(props.api);
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
+const remote = computed(() => readOnly.value);
 
 const list = ref<Connection[]>([]);
 const error = ref<string | null>(null);
@@ -144,7 +145,7 @@ onBeforeUnmount(() => off?.());
 
 <template>
   <section class="connections" data-test="connections">
-    <p v-if="remote" class="muted" data-test="connections-remote">{{ cloudLine('credentials') }}</p>
+    <p v-if="remote" class="muted" data-test="connections-remote">{{ READ_ONLY_TITLE }}</p>
     <template v-else>
       <p class="muted small">
         The keys and tokens your APIs sign in with, your website logins, and your email accounts. They stay on this computer, are shown masked, and are never given to an agent.

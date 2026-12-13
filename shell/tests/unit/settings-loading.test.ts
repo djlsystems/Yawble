@@ -208,7 +208,7 @@ describe('settings tabs: a loading state until the first answer', () => {
     expect(notes(w)).toEqual(['Loading the Cloud Link…']);
     await f.answer('link.status', {
       state: 'off', url: null, defaultUrl: 'https://cloud.example/', pairUrl: null, machineName: 'DESK', code: null, codeExpiresAt: null,
-      instanceId: null, instanceName: null, org: null, workgroup: null, allowHostTerminals: false, viewers: [], error: null,
+      awaiting: null, ended: null, instanceId: null, instanceName: null, org: null, workgroup: null, viewers: [], error: null,
     });
     expect(notes(w)).toEqual([]);
   });

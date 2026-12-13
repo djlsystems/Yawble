@@ -16,7 +16,14 @@ public enum AgentCli
 }
 
 /// <summary>A member's place in the app's folder layout, used for implicit grants and denials.</summary>
-public sealed record MemberRef(string Team, string Member);
+public sealed record MemberRef(string Team, string Member)
+{
+    /// <summary>The team's folder name under teams/ (teams.folder); null: the team's name.</summary>
+    public string? Folder { get; init; }
+
+    /// <summary>The folder name the layout uses for the team.</summary>
+    public string TeamFolder => string.IsNullOrEmpty(Folder) ? Team : Folder;
+}
 
 /// <summary>
 /// The folders one member run touches, in the target OS's path form.
@@ -191,7 +198,7 @@ public sealed record RunLayout
     {
         var p = new PolicyPaths(os, home);
         var everyone = allMembers.ToList();
-        foreach (var segment in everyone.Append(member).SelectMany(m => new[] { m.Team, m.Member }))
+        foreach (var segment in everyone.Append(member).SelectMany(m => new[] { m.TeamFolder, m.Member }))
             if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." || segment.IndexOfAny(['/', '\\', ':', '\0']) >= 0)
                 throw new ArgumentException($"'{segment}' cannot be a folder name in the app's layout");
         string N(string path) => p.Normalize(path) ?? throw new ArgumentException($"not an absolute {os} path: {path}");
@@ -199,7 +206,7 @@ public sealed record RunLayout
         var install = N(installDir);
         var teams = p.Combine(root, "teams");
         var data = p.Combine(root, "data");
-        var memberRoot = p.Combine(teams, member.Team, "members", member.Member);
+        var memberRoot = p.Combine(teams, member.TeamFolder, "members", member.Member);
         return new RunLayout
         {
             Os = os,
@@ -211,7 +218,7 @@ public sealed record RunLayout
             CredentialDir = p.Combine(data, "credentials"),
             HostGrokHome = p.Combine(root, "grok-home"),
             MemberRoot = memberRoot,
-            TeamRoot = p.Combine(teams, member.Team),
+            TeamRoot = p.Combine(teams, member.TeamFolder),
             ClonePath = p.Combine(memberRoot, "repo"),
             Workspace = p.Combine(memberRoot, "home"),
             Tmp = p.Combine(memberRoot, "tmp"),
@@ -220,11 +227,11 @@ public sealed record RunLayout
             RoleTextDir = p.Combine(install, "roles"),
             OtherMemberRoots = everyone
                 .Where(m => string.Equals(m.Team, member.Team, p.Comparison) && !string.Equals(m.Member, member.Member, p.Comparison))
-                .Select(m => p.Combine(teams, m.Team, "members", m.Member))
+                .Select(m => p.Combine(teams, m.TeamFolder, "members", m.Member))
                 .Distinct(p.Comparer).ToList(),
             OtherTeamRoots = everyone
                 .Where(m => !string.Equals(m.Team, member.Team, p.Comparison))
-                .Select(m => p.Combine(teams, m.Team))
+                .Select(m => p.Combine(teams, m.TeamFolder))
                 .Distinct(p.Comparer).ToList(),
         };
     }

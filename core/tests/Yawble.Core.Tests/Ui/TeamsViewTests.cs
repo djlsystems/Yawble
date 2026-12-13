@@ -138,11 +138,11 @@ public sealed class TeamsViewTests : IAsyncLifetime
     {
         Assert.True(AuditLog.IsReadOnly("app.teamsView", new JsonObject()));
         Assert.False(AuditLog.IsReadOnly("app.setTeamsView", Set("details")));
-        // A full viewer reads and keeps it with no group turned on; a Visitor reads it only.
-        Assert.Null(RemoteAccess.Refusal("app.teamsView", null, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.setTeamsView", Set("details"), CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("app.teamsView", null, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsView", Set("details"), CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsView", Set("tiles"), CloudAllows.None, RemoteAccess.Read));
+        // A full viewer reads and keeps it; a Visitor reads it only.
+        Assert.Null(RemoteAccess.Refusal("app.teamsView", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.setTeamsView", Set("details"), RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("app.teamsView", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsView", Set("details"), RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("app.setTeamsView", Set("tiles"), RemoteAccess.Read));
     }
 }

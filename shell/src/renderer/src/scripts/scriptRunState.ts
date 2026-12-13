@@ -4,7 +4,6 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText } from '../api';
 import type { Busy } from '../busy';
-import { cloudAllowed, cloudBlocked } from '../cloudAllows';
 import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';
 import { debugMoveOf, errorPlace, holdsBreakpoints, type Breakpoint, type DebugMove, type DebugState, type ScriptDetail, type ScriptRun } from './scripts';
@@ -116,12 +115,8 @@ export function useScriptRun(d: ScriptRunDeps) {
 
   // ---------------------------------------------------------------- breakpoints and a Debug run
 
-  /**
-   * Breakpoints are set, and a Debug run is started and controlled, in the app's window, or in a full remote view under
-   * "Agent terminals and Debug runs" (Settings › Cloud Link); a remote view without it shows Debug disabled with the line.
-   */
-  const canDebug = computed(() => !readOnly.value && cloudAllowed(api, 'agentTerminals'));
-  const debugLine = computed(() => cloudBlocked(api, 'agentTerminals'));
+  /** Breakpoints are set, and a Debug run is started and controlled, in the app's window or a full-access remote view. */
+  const canDebug = computed(() => !readOnly.value);
   const breakpoints = ref<Breakpoint[]>([]);
   /** The script's going Debug run and where it is paused (scripts.debugState); null when it has none. */
   const debug = ref<DebugState | null>(null);
@@ -215,7 +210,7 @@ export function useScriptRun(d: ScriptRunDeps) {
 
   return {
     runs, run, log, loadRuns, showRun, runForReal, stop, going, place,
-    canDebug, debugLine, breakpoints, debug, moving, shownFrame, fileBreakpoints, pausedLine, pauseKey,
+    canDebug, breakpoints, debug, moving, shownFrame, fileBreakpoints, pausedLine, pauseKey,
     forgetDebug, loadBreakpoints, setBreakpoints, loadDebug, startDebug, debugMove, stopDebug, showFrame, debugKey,
   };
 }

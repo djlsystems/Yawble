@@ -5,17 +5,15 @@ import type { UpdateStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
 import InfoTip from './InfoTip.vue';
 import { generalTips } from '../settingsTips';
-import { cloudAllowed } from '../cloudAllows';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy } from '../updateActivity';
 
 /** Settings > General, Updates: this version, the newest release, automatic checks, Check now. */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
-/** Whether this view may check, download and set updates (the window always; a remote view under "Installs and updates"). */
-const may = computed(() => cloudAllowed(props.api, 'installs'));
+/** Whether this view may check, download and set updates (not a read-only view: a Visitor). */
+const may = computed(() => !readOnly.value);
 
 const status = ref<UpdateStatus | null>(null);
 const checking = ref(false);
@@ -92,7 +90,6 @@ usePoll(async () => {
           it is installed only when you choose Restart to update.</span>
       </span>
     </label>
-    <OnlyOnComputer :api="api" group="installs" />
     <button v-if="!status?.managed" type="button" v-change :disabled="checking || !may" data-test="updates-check" @click="check"><BusyLabel :busy="checking" text="Checking…">Check now</BusyLabel></button>
     <p v-if="error" class="error" data-test="updates-error">{{ error }}</p>
   </section>

@@ -131,32 +131,44 @@ export type GuardrailState =
   | { state: 'done'; report: GuardrailReport };
 
 /** The Cloud Link's state (core Link/CloudLink.cs, link.status and the link.state push). */
+export type LinkState = 'off' | 'starting' | 'awaiting' | 'connecting' | 'connected' | 'offline';
+
+/**
+ * While awaiting: the attach request an Org Admin of org must approve, who asked for it and when it expires (requestedAt:
+ * when it was asked, only when the core says).
+ */
+export interface LinkAwaiting { org: string | null; workgroup: string | null; requestedBy: string | null; expiresAt: string | null; requestedAt?: string | null }
+
+/**
+ * How the last attach request ended without attaching (denied, expired, cancelled, refused by a policy rule: rule names
+ * it). Shown once, until link.dismissEnded.
+ */
+export interface LinkEnded { outcome: 'denied' | 'expired' | 'cancelled' | 'refused' | string; reason: string | null; rule?: string | null; at: string | null }
+
 export interface LinkStatus {
-  state: 'off' | 'pairing' | 'confirm' | 'connecting' | 'connected' | 'offline';
+  state: LinkState;
   url: string | null;
-  /**
-   * State confirm: the site attached this computer and the core waits for the person's Connect (link.confirm) or Do not
-   * connect (link.cancel) in this window. Who attached it (account: null when the site does not say) and where.
-   */
-  confirm?: { account: string | null; org: string | null; workgroup: string | null; instanceName: string | null } | null;
   /** The cloud site the dialog offers first (https://cloud.yawble.ai/). */
   defaultUrl?: string;
-  /** While pairing: the site's pair page with the code filled in, opened in the person's browser. */
+  /** While starting: the site's attach page with the code filled in, opened in the person's browser. */
   pairUrl?: string | null;
   /** This computer's name, the name the site suggests for it. */
   machineName?: string;
+  /** This app's version. */
+  appVersion?: string | null;
   code: string | null;
   codeExpiresAt: string | null;
+  awaiting?: LinkAwaiting | null;
+  ended?: LinkEnded | null;
   instanceId: string | null;
   instanceName: string | null;
   org: string | null;
   workgroup: string | null;
-  /** "Host terminals and programs", under its stored name (the same as allows.hostPrograms). */
-  allowHostTerminals: boolean;
-  /** Every group cloud viewers may be allowed, and the yawble-agent allowance (link.setAllows sets them); absent from an older core. */
+  /** While attached: who attached it (the person who asked) and since when. */
+  attachedBy?: string | null;
+  attachedAt?: string | null;
+  /** The yawble-agent allowance (link.setAllows {yawbleAgent} sets it). */
   allows?: LinkAllows;
-  /** "Show members' code to cloud viewers" (link.setShowCode {show}; on unless the person turned it off). */
-  showCode?: boolean;
   viewers: string[];
   /** The cloud site's version while connected (newer sites say it in their welcome); null otherwise. */
   cloudVersion?: string | null;
@@ -343,9 +355,10 @@ export interface AgentProfileRow {
   argsBefore: string[]; argsAfter: string[]; removedArgs: string[]; createdAt?: string; updatedAt?: string;
 }
 export interface ArgRefusal { argument: string; reason: string }
-/** agents.test {cli, agent?, diagnostic}: the CLI's (or a custom agent's) TUI in a sandbox, on this terminal channel.
- *  agent: the name it runs as; commandLine: the exact interactive command line (also the terminal's first line). */
-export interface AgentTestStarted { channel: string; diagnostic: boolean; agent?: string; commandLine?: string; runId?: string }
+/** agents.test {cli, agent?, model?, diagnostic}: the CLI's (or a custom agent's) TUI in a sandbox, on this terminal channel.
+ *  agent: the name it runs as; commandLine: the exact interactive command line (also the terminal's first line);
+ *  model: the model picked for this session (null or absent: the agent's default). */
+export interface AgentTestStarted { channel: string; diagnostic: boolean; agent?: string; commandLine?: string; runId?: string; model?: string | null }
 /** A live agent Terminal / Test session (agents.testSessions; window only). agent: the custom agent's name, or the CLI id. */
 export interface AgentTestSession { cli: string; agent: string; kind: 'terminal' | 'test'; startedAt: string; runId?: string }
 /** The push when one starts or ends (agents.testChanged; never over the Cloud Link). */
@@ -756,7 +769,7 @@ export interface TaskAskDetail {
   asker?: string | null;
   /** 'request': an agent asked for this program; 'person': the person set it up and an agent asks to run it. */
   origin?: 'person' | 'request';
-  /** Whether the person set it up or allowed it on the computer (a cloud viewer answers it otherwise only under "Host terminals and programs"). */
+  /** Whether the person set it up or allowed it on the computer (otherwise a cloud viewer may allow it only with full access, not as a read-only Workgroup Visitor). */
   confirmed?: boolean;
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
@@ -858,7 +871,7 @@ export interface HostTaskInfo {
   origin?: 'person' | 'request'; askedBy?: string | null; reason?: string | null;
   /** False while a request's entry waits for the person's first answer. */
   allowed?: boolean;
-  /** Whether the person set it up or allowed it on the computer (a cloud viewer runs it otherwise only under "Host terminals and programs"). */
+  /** Whether the person set it up or allowed it on the computer (otherwise a cloud viewer may run it or turn on Always allow only with full access, not as a read-only Workgroup Visitor). */
   confirmed?: boolean;
   /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
   envFromConnectionsShown?: string[];
@@ -892,27 +905,15 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  */
 export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
 /**
- * A group of things the desktop window can do that a cloud viewer may do only when the person at the computer turns it on
- * (Settings › Cloud Link; core Link/CloudAllows.cs). Labels: renderer cloudAllows.ts.
+ * link.status allows / link.setAllows: yawbleAgent, whether agents on this computer may use yawble-agent with the access
+ * the Cloud Link gives (billed to the organization; on unless the person turned it off).
  */
-export type CloudGroup = 'hostPrograms' | 'conciergeActions' | 'installs' | 'credentials' | 'backups' | 'logs' | 'agentTerminals' | 'workStats';
-/**
- * Which groups are on (link.status allows; app.overview cloudAllows for a cloud viewer: a Visitor's shows the read groups
- * that are on, every other group as off).
- */
-export type CloudAllows = Record<CloudGroup, boolean>;
-/**
- * link.status allows / link.setAllows: the cloud viewers' groups, and yawbleAgent: whether agents on this computer may use
- * yawble-agent with the access the Cloud Link gives (billed to the organization; on unless the person turned it off;
- * absent from an older core).
- */
-export type LinkAllows = CloudAllows & { yawbleAgent?: boolean };
+export type LinkAllows = { yawbleAgent?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
- * cloudAllows: only in a cloud viewer's answer, which groups the person at the computer allows (a Visitor's are all off).
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
  */
-export interface Overview { changeEvents?: boolean; cloudAllows?: CloudAllows; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
  * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the
@@ -1252,7 +1253,7 @@ export interface BranchRealignResult {
  * made: the member, card and deliverable that made it; absent when unknown. merge: what a merge brought in
  * (intoBranch / fromBranch null when unknown). where: inMain; branches (the team branch first, then member branches,
  * never main); otherBranches (other local branches that hold it; absent from an older core); onlyOnMember; pushed;
- * tags. codeShown=false: a cloud viewer who may not see code gets the file list only, no diffs.
+ * tags.
  */
 export interface CommitPerson { name: string; email: string; date: string }
 export type CommitFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
@@ -1268,7 +1269,6 @@ export interface CommitFound {
   /** deletedFrom: the deleted branch it was on (absent otherwise). */
   where: { inMain: boolean; branches: string[]; otherBranches?: string[]; onlyOnMember?: string | null; pushed: boolean; tags: string[]; deletedFrom?: string };
   files: CommitFile[];
-  codeShown: boolean;
 }
 export type CommitShow = CommitGone | CommitFound;
 /**
@@ -1720,8 +1720,11 @@ export interface BoardClearedPage {
   /** The opaque cursor for the following page (board.list's `before`); null at the end. */
   next: string | null;
 }
+/** A backlog item's kind of work, as the core names it (exactly these). */
+export type BacklogType = 'Fix' | 'Feature' | 'Infrastructure' | 'Research' | 'Other';
 export interface BacklogItem {
   id: number; label: string; team: string | null; title: string; body: string; state: 'pending' | 'ready' | 'declared' | 'implemented';
+  type: BacklogType;
   archivedAt: string | null; dispatchedTeam: string | null; dispatchedDeliverable: number | null; dispatchedAt: string | null; inFlight: boolean;
   createdAt: string; updatedAt: string; dispatchCount: number;
   /** Files the person attached (by stored name, the key for backlog.detach and backlog.attachment). An older core has none. */
@@ -1778,7 +1781,9 @@ export interface TeamsSortAnswer { sort: TeamsSort }
 // ---- backlog ----
 
 /** backlog.edit params. A field that is absent, "" or blank keeps what is saved. */
-export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null };
+export type BacklogEditParams = { id: number; title?: string; body?: string; state?: 'pending' | 'ready' | 'implemented'; team?: string | null; type?: BacklogType };
+/** backlog.add params: the type is required (the core refuses an item without one). */
+export type BacklogAddParams = { title: string; body?: string; team?: string | null; type: BacklogType };
 /** backlog.dispatchNew params: a new team named name (Manager on managerCli), on a folder (repoPath) or a clone of repoUrl (repoUrl wins). */
 export type BacklogDispatchNewParams = { id: number; name: string; managerCli?: string; repoPath?: string; repoUrl?: string };
 /** backlog.delete's answer: false when there was no such archived item (only archived items are deleted). */
@@ -2211,10 +2216,21 @@ export type TeamCreateParams = {
   repos?: TeamNewRepo[];
   repoUrl?: string; repoPath?: string;
   noRepo?: boolean;
+  /** The team's key (any case; saved upper case). Absent or blank: the suggestion for the name. Refused (bad_key,
+   *  key_taken) before anything is made. */
+  key?: string;
 };
 
-/** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the other repositories got. */
-export interface TeamCreateResult { teamId: number; main: string | null; added: string[] }
+/** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the
+ *  other repositories got; key = the team's key (absent from an older core). */
+export interface TeamCreateResult { teamId: number; key?: string | null; main: string | null; added: string[] }
+
+/**
+ * A team's key (teams.keys, teams.setKey, teams.keyNotice): uid never changes; key is 2-10 letters and digits, upper
+ * case; keyConfirmed = the organization reserved it (false on a computer that is not linked); aliases = its old keys,
+ * oldest first, still reserved for it.
+ */
+export interface TeamKeyInfo { teamId: number; name: string; uid: string; key: string; keyConfirmed: boolean; aliases: string[] }
 
 /** teams.githubRepos: the person's GitHub repositories from their own gh ([] when gh is missing or signed out), and the addresses the teams already use (redacted). */
 export interface TeamGitHubRepos { github: { nameWithOwner: string; url: string }[]; recent: string[] }

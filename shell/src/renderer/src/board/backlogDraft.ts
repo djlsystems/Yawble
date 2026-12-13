@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import type { BacklogType } from '../../../shared/coreTypes';
 
 /**
  * What the person typed on the Backlog page and has not saved yet, kept here (not in the page) so that leaving the
@@ -6,21 +7,25 @@ import { reactive } from 'vue';
  * unsaved title and spec. Add or Cancel clears the new item; Save, Discard, closing the item, or the item leaving the
  * list (archived, deleted) clears its edits.
  */
+/** The Add item form: its title, spec and type ('' until the person picks one). */
+export type NewItemDraft = { title: string; body: string; type: BacklogType | '' };
+export const emptyNewItem = (): NewItemDraft => ({ title: '', body: '', type: '' });
+
 export interface BacklogDraft {
   adding: boolean;
-  draft: { title: string; body: string };
+  draft: NewItemDraft;
   /** The opened item's unsaved edits (null when it has none). */
   edit: { id: number; title: string; body: string } | null;
   /** The last Item link the page acted on: coming back does not act on it again over the unsaved edits. */
   focusSeq: number | null;
 }
 
-export const backlogDraft = reactive<BacklogDraft>({ adding: false, draft: { title: '', body: '' }, edit: null, focusSeq: null });
+export const backlogDraft = reactive<BacklogDraft>({ adding: false, draft: emptyNewItem(), edit: null, focusSeq: null });
 
 /** Forget everything kept (tests start from an empty page). */
 export function resetBacklogDraft() {
   backlogDraft.adding = false;
-  backlogDraft.draft = { title: '', body: '' };
+  backlogDraft.draft = emptyNewItem();
   backlogDraft.edit = null;
   backlogDraft.focusSeq = null;
 }

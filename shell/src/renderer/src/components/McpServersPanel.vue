@@ -9,9 +9,7 @@ import LoadingNote from './LoadingNote.vue';
 import InfoTip from './InfoTip.vue';
 import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
-import { cloudAllowed } from '../cloudAllows';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 
 /**
  * MCP servers: local servers the person runs on this computer, their tools offered to the teams chosen. Edit opens the same
@@ -21,10 +19,10 @@ import { vChange } from '../remoteAccess';
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
 const emit = defineEmits<{ (e: 'count', n: number): void }>();
 const api = resolveApi(props.api);
-/** A remote server's sign-in, its Connection and checking it need "Credentials, connections and sign-ins" in a remote view. */
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
-/** Adding a server defines a program this computer runs: "Host terminals and programs". */
-const mayAdd = computed(() => cloudAllowed(api, 'hostPrograms'));
+/** A remote server's sign-in, its Connection and checking it: not in a read-only view (a Visitor). */
+const remote = computed(() => readOnly.value);
+/** Adding a server defines a program this computer runs: not in a read-only view. */
+const mayAdd = computed(() => !readOnly.value);
 
 const servers = ref<McpServerInfo[]>([]);
 const error = ref<string | null>(null);
@@ -131,7 +129,6 @@ onMounted(load);
       </header>
     </div>
     <div class="row"><button v-change data-test="mcp-add-open" :disabled="!mayAdd" @click="adding = true">+ Add MCP server</button></div>
-    <OnlyOnComputer :api="api" group="hostPrograms" />
     <McpAddDialog v-if="adding" :api="api" @close="adding = false; load()" @saved="load" @discover="discoverNew" />
     <IntegrationDialog v-if="editing" :api="api" kind="mcp" :name="editing" :teams="teams" :initial-scope="null" @close="closed" @saved="load" />
   </section>

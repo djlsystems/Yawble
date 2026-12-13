@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
 import type { McpServerInfo } from '../../src/shared/coreTypes';
@@ -174,8 +175,11 @@ describe('Replace secrets on an existing server', () => {
     expect(f.calls.some((c) => c.method === 'integrations.mcpSave')).toBe(false);
   });
 
-  it('remoteViewHidesReplaceBoxes', async () => {
-    const { w } = await openEdit(server({ auth: { type: 'bearer', header: null } }), true);
-    expect(w.find('[data-test=mcp-secrets]').exists()).toBe(false);
+  it('visitorViewHidesReplaceBoxes', async () => {
+    applyRemoteAccess('read');
+    try {
+      const { w } = await openEdit(server({ auth: { type: 'bearer', header: null } }), true);
+      expect(w.find('[data-test=mcp-secrets]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
   });
 });

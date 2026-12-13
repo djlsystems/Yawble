@@ -155,15 +155,15 @@ public class BusLimitsTests
         var comment = await Call(rig.Ada, "board", new { action = "comment", card, text = Chars(BusLimits.CardCommentChars + 1) });
         Assert.True(comment.Error);
         Assert.Contains("board's text is 20,001 characters; the limit is 20,000", comment.Text);
-        var add = await Call(rig.Manager, "backlog", new { action = "add", title = "Follow-up", body = Chars(BusLimits.BacklogBodyChars + 1) });
+        var add = await Call(rig.Manager, "backlog", new { action = "add", title = "Follow-up", body = Chars(BusLimits.BacklogBodyChars + 1), type = "Fix" });
         Assert.True(add.Error);
         Assert.Contains("backlog's body is 100,001 characters; the limit is 100,000", add.Text);
-        var title = await Call(rig.Manager, "backlog", new { action = "add", title = Chars(BusLimits.TitleChars + 1) });
+        var title = await Call(rig.Manager, "backlog", new { action = "add", title = Chars(BusLimits.TitleChars + 1), type = "Fix" });
         Assert.Contains("backlog's title is 501 characters; the limit is 500", title.Text);
 
         Assert.Equal((cards, trail, items), (board.Cards("Alpha").Count, board.Trail(card).Count, board.Items().Count));
         Assert.False((await Call(rig.Ada, "board", new { action = "comment", card, text = Chars(BusLimits.CardCommentChars) })).Error);
-        Assert.False((await Call(rig.Manager, "backlog", new { action = "add", title = "Follow-up", body = Chars(BusLimits.BacklogBodyChars) })).Error);
+        Assert.False((await Call(rig.Manager, "backlog", new { action = "add", title = "Follow-up", body = Chars(BusLimits.BacklogBodyChars), type = "Fix" })).Error);
     }
 
     [Fact]

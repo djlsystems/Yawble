@@ -695,18 +695,16 @@ public class FoundInUseTests
     }
 
     [Fact]
-    public async Task ARuleSavedForAnUnknownCli_DoesNotMakeItAnIntegrationTheCloudLinkMayRun()
+    public async Task ARuleSavedForAnUnknownCli_DoesNotMakeItAnIntegration()
     {
-        // Saving a rule adds a row with no path; only a CLI detected here (a stored path to a program) counts for the Cloud Link.
+        // Saving a rule adds a row with no path; only a CLI detected here (a stored path to a program) counts.
         await using var rig = await Rig.Make();
         await rig.Rpc("integrations.saveRule", new JsonObject { ["name"] = "mytool", ["pattern"] = "x *", ["decision"] = "allow" });
         Assert.Equal(1, rig.Scalar("SELECT count(*) FROM integrations WHERE name = 'mytool'"));
         Assert.False(rig.Integrations.HasIntegration("mytool"));
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("integrations.detect", new JsonObject { ["name"] = "mytool" }, Yawble.Core.Link.CloudAllows.None, rig.Integrations.HasIntegration));
         await rig.AddFakeCli(); // detected: a stored path that exists
         Assert.True(rig.Integrations.HasIntegration("fk"));
         Assert.True(rig.Integrations.HasIntegration(" FK "));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("integrations.detect", new JsonObject { ["name"] = "fk" }, Yawble.Core.Link.CloudAllows.None, rig.Integrations.HasIntegration));
         File.Delete(Path.Combine(rig.Db.Dir, OperatingSystem.IsWindows() ? "fk.cmd" : "fk")); // its program is gone
         Assert.False(rig.Integrations.HasIntegration("fk"));
     }

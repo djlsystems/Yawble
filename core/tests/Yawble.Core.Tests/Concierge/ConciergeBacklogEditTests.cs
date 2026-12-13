@@ -46,7 +46,7 @@ public class ConciergeBacklogEditTests : IAsyncLifetime
 
     private async Task<long> Item()
     {
-        var added = await _board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Fix the login form", ["body"] = "The spec text", ["team"] = "alpha" }, Ct);
+        var added = await _board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Fix the login form", ["body"] = "The spec text", ["team"] = "alpha", ["type"] = "Fix" }, Ct);
         return added!["id"]!.GetValue<long>();
     }
 
@@ -114,7 +114,7 @@ public class ConciergeBacklogEditTests : IAsyncLifetime
     {
         var id = await Item();
 
-        Assert.Contains("give a new title, body or team", await Edit(id, new JsonObject { ["body"] = null, ["team"] = null }));
+        Assert.Contains("give a new title, body, team or type", await Edit(id, new JsonObject { ["body"] = null, ["team"] = null }));
 
         Assert.Empty(_boardCalls);
         Assert.Equal(("Fix the login form", "The spec text", "alpha"), await ReadBack(id));

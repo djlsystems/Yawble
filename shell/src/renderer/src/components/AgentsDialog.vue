@@ -17,8 +17,8 @@ import AgentCommandLineDialog from './AgentCommandLineDialog.vue';
 import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { cloudAllowed } from '../cloudAllows';
+import { readOnly } from '../remoteAccess';
+import { modelOptions, type ModelOption } from '../modelOptions';
 
 // Settings > Agents: ONE list of agent tiles. Each built-in CLI as detected live on this computer (agents.detect, no
 // cache; not found: the install instructions or Install), each of the person's own agents right after the built-in it is
@@ -38,10 +38,10 @@ const versions = ref<Record<string, AgentVersionStatus>>({});
 const signInModes = ref<Record<string, string>>({});
 /** The tiles' version status / default model is still being fetched (agentProfiles.list, then agents.versionStatus). */
 const agentsLoading = ref(true);
-/** What this view may do with the agents (the window all of it; a remote view what the Cloud Link allows). */
-const mayTerminal = computed(() => cloudAllowed(api, 'agentTerminals'));
-const mayInstall = computed(() => cloudAllowed(api, 'installs'));
-const mayChange = computed(() => cloudAllowed(api, 'hostPrograms'));
+/** What this view may do with the agents: the window and a full-access remote view all of it; a Visitor reads only. */
+const mayTerminal = computed(() => !readOnly.value);
+const mayInstall = mayTerminal;
+const mayChange = mayTerminal;
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const detecting = ref(false);
@@ -185,6 +185,25 @@ async function stopSession(s: AgentTestSession) {
   if (testing.value?.cliId === s.cli) testing.value = null;
 }
 
+// The model a Terminal / Test session runs, picked on the tile (Yawble Agent's tiles, built-in and custom): the list is
+// agents.models' for its CLI, asked once when such a tile is shown, as every model picker has it. Nothing picked (or no
+// answer): the agent's default, as before.
+const SESSION_MODEL_CLIS = ['yawble-agent'];
+const sessionModelLists = ref<Record<string, ModelOption[]>>({});
+const sessionModels = ref<Record<string, string>>({});
+async function loadSessionModels(cliId: string) {
+  if (cliId in sessionModelLists.value) return;
+  sessionModelLists.value = { ...sessionModelLists.value, [cliId]: [] };
+  try {
+    const answer = await api.call('agents.models', { cli: cliId });
+    sessionModelLists.value = { ...sessionModelLists.value, [cliId]: modelOptions(answer) };
+  } catch { /* the default and Custom… only */ }
+}
+watch(() => (mayTerminal.value ? tiles.value.filter((t) => SESSION_MODEL_CLIS.includes(t.cliId) && t.detected?.found).map((t) => t.cliId) : []),
+  (ids) => { for (const id of new Set(ids)) void loadSessionModels(id); }, { immediate: true });
+const sessionModelsFor = (t: Tile): ModelOption[] | null => (SESSION_MODEL_CLIS.includes(t.cliId) ? sessionModelLists.value[t.cliId] ?? [] : null);
+function pickSessionModel(t: Tile, model: string) { sessionModels.value = { ...sessionModels.value, [t.key]: model }; }
+
 /** Terminal (diagnostic false: the CLI's own startup, no prompt) or Test (diagnostic true) for a tile's agent. */
 async function session(t: Tile, diagnostic: boolean) {
   const cliId = t.cliId;
@@ -194,8 +213,9 @@ async function session(t: Tile, diagnostic: boolean) {
   // One session per CLI: one already running for this CLI is stopped first. Another CLI's keeps running.
   if (testing.value?.cliId === cliId) await stop();
   else if (sessions.value.some((s) => s.cli === cliId)) await stopper(cliId)();
+  const model = SESSION_MODEL_CLIS.includes(cliId) ? (sessionModels.value[t.key] ?? '').trim() : '';
   try {
-    const started = await api.call('agents.test', { cli: cliId, diagnostic, ...(t.custom ? { agent: t.profile.name } : {}) });
+    const started = await api.call('agents.test', { cli: cliId, diagnostic, ...(t.custom ? { agent: t.profile.name } : {}), ...(model ? { model } : {}) });
     testing.value = { cliId, channel: started.channel, runId: started.runId };
     // Shown in the window's terminal pane, like every other terminal; its Stop (and ✕) ends this session.
     showChannelTerminal(started.channel, paneTitle(diagnostic, t.title), stopper(cliId, started.runId));
@@ -413,11 +433,9 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
-        :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink" />
+        :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink"
+        :session-models="sessionModelsFor(t)" :session-model="sessionModels[t.key] ?? ''" @update:session-model="(m: string) => pickSessionModel(t, m)" />
     </div>
-    <OnlyOnComputer :api="api" group="agentTerminals" />
-    <OnlyOnComputer :api="api" group="installs" />
-    <OnlyOnComputer :api="api" group="hostPrograms" />
     <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there. Yawble Agent's need no terminal: the computer installs and updates it by itself.</p>
 
     <AgentCommandLineDialog v-if="dialog?.kind === 'cmd'" :api="api" :cli="dialog.tile.custom ? dialog.tile.profile.name : dialog.tile.cliId"

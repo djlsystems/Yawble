@@ -134,7 +134,7 @@ public class AlwaysAllowSwitchVerifyTests
     }
 
     [Fact]
-    public async Task ACloudViewer_OnAnEntryNotAllowedOnTheComputer_IsRefusedUnlessHostProgramsIsOn_TheWindowIsNot()
+    public async Task AFullCloudViewer_TurnsItOn_OnAnEntryNotAllowedOnTheComputer_WithoutConfirmingIt()
     {
         using var f = new TaskFixture();
         // An entry an agent asked for, allowed over the Cloud Link only: allowed, never confirmed on the computer.
@@ -149,12 +149,6 @@ public class AlwaysAllowSwitchVerifyTests
         var viewer = Actor.CloudViewer("remote@example.com");
         var key = await Key(rpc, f.TeamId);
 
-        f.Svc.CloudMayDefine = () => false;
-        var e = await Assert.ThrowsAsync<RpcException>(() => Switch(rpc, Call(f.TeamId, on: true, key: key), viewer));
-        Assert.Equal("bad_params", e.Code);
-        Assert.Null(f.Svc.Store.Approval(id));
-
-        f.Svc.CloudMayDefine = () => true;
         Assert.True((await Switch(rpc, Call(f.TeamId, on: true, key: key), viewer))["on"]!.GetValue<bool>());
         Assert.Equal(Actor.Cloud, f.Svc.Store.Approval(id)!.Via);
         Assert.False(f.Svc.Store.Task(f.TeamId, "build")!.Confirmed); // a cloud viewer does not make it "allowed on the computer"

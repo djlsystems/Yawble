@@ -328,7 +328,7 @@ public class ConciergeTests
             (m, _, _) => { calls.Add("ui:" + m); return Task.FromResult<JsonNode?>(null); },
             () => (m, _, _) => { calls.Add("board:" + m); return Task.FromResult<JsonNode?>(new JsonObject { ["label"] = "B006" }); });
 
-        var added = await route("backlog.add", new JsonObject { ["title"] = "t" }, Ct);
+        var added = await route("backlog.add", new JsonObject { ["title"] = "t", ["type"] = "Other" }, Ct);
         await route("board.list", null, Ct);
         await route("teams.repos", null, Ct);
 

@@ -23,6 +23,25 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   **Settings > Teams**: the default Manager and the default members ticked **On new teams**; the others are offered as
   one-click **+ name** buttons. The same defaults make the team when the Concierge or the companion creates one, or a
   backlog item is dispatched to a new team, unless the caller names its own Manager, agent or members.
+- Every team has a uid (a UUIDv7 made when the team is made, never changed) and a short **key** such as `ENG`: 2 to 10
+  letters A-Z and digits, starting with a letter, compared ignoring case and kept upper case; never B and a number
+  (a backlog label) and never TEAM, CARD, RUN or NEW. New team suggests one from the name (the initials of 2 or more
+  words, or the first 3 letters of one word, with a number added when another team has it) and it can be edited
+  there before **Create team**; a team made without one (the Concierge, a dispatch to a new team) gets the
+  suggestion. **Settings > Teams > Team keys** changes a team's key; the rule's reason shows under the field. A key
+  another team has, now or as an old key, is refused. The old key stays reserved for the team and is listed as an old
+  key; the team's own old key can be taken back. A key change renumbers nothing and renames no folder. On a computer
+  not linked to an organization a key is checked on this computer only. After the update that added keys, a one-time
+  line lists the keys given to the teams already there, with **Change keys** (Settings > Teams) and **Dismiss**.
+- A team's folder in the app's data (its members' working copies and homes, its documents) has a stored name. A team
+  made before the name was stored keeps the folder it has, named after the team. A new team's folder is named after its
+  key (`ENG`, or `ENG2` when a team or a folder on disk already has that name) and holds `team.json` with the team's uid.
+- **Settings > Team > Rename** opens a dialog for the team's new name: not empty, no `/`, and no other team's name in
+  any letter case; the reason for a refusal shows in the dialog. The name changes everywhere it is shown (the sidebar,
+  the Teams page, the board, the backlog, the Concierge and the agents' tools). The team's key, its folder on this
+  computer and its branches stay as they are, and its work waiting to start stays waiting. A team cannot be renamed
+  while one of its members runs, has a terminal session or is being reset, or one of its host tasks runs: the dialog
+  says which.
 - A member's name is a job and a first name, for example "Developer Priya". Its id names its folder and branch.
 - How members get their first names:
   - A Manager hires with the job word alone ("Developer"). The app picks a random first name from the member-name
@@ -185,7 +204,12 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     should act on, merging them into team_retros with the Manager-only tool **team_retros_write** (the whole new text).
     Only an eventful deliverable gets one: a small, uneventful deliverable gets no retrospective, and a deliverable that was
     closed or expired instead of completed never does (nor does a retrospective's own deliverable).
-    A retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
+    When the Manager declares the deliverable complete, it does the retrospective right then, in the same run: the
+    answer to deliverable_complete says so, and the retrospective counts as done when that run reads the deliverable's
+    digest and ends normally. Otherwise a separate retrospective follows, at most one per deliverable: when a member
+    declared the deliverable (scheduled work), or when the Manager's run failed, was stopped or cut off, or ended
+    without reading the digest.
+    A separate retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
     dashboard and the Deliverables page's counts. On the Deliverables page, tick **Retrospectives** (shown with how many
     there are) to list them, each marked "Retro of #N" with the deliverable it looks back on.
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
@@ -301,7 +325,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     says where the access stands and why: not linked ("Connect this computer to Yawble Cloud to use yawble-agent",
     with **Open Settings → Cloud Link**), "Turned off for this computer" (the yawble-agent item in Settings → Cloud
     Link is off; with the same button), "Turned off by your organization", ended (with the site's sentence on why:
-    detached, moved to another organization, organization suspended, the connecting person left, not confirmed yet),
+    detached, moved to another organization, organization suspended or deleted, the connecting person left),
     waiting for the access, ready (billed to the organization), or Yawble Cloud's refusal as it is.
   - **Install** (not installed) and **Update** (installed) open no terminal: the app downloads Yawble Agent from Yawble
     Cloud, checks it and puts it in place, showing **Installing…** or **Updating…** while it works. Then the card says
@@ -351,7 +375,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   member's home, and the agent is told to read that whole file first and follow it as its prompt. The member's next
   long prompt replaces the file. A prompt that cannot be written there fails the run, saying why.
 - Network: model and team traffic go through the gateway. Other hosts are reachable only if allowed; every refusal
-  is logged.
+  is logged. A host that is not allowed is answered 403 Forbidden "host not on this agent's allowlist": only that
+  means the person must allow it. An allowed host whose name does not resolve is answered 502 Bad Gateway with the
+  header `X-Yawble-Gateway: name did not resolve: <host>` and a body saying the host is allowed and its name does not
+  exist in DNS (yet); an allowed host that does not answer gives 502 with `X-Yawble-Gateway: could not connect:
+  <host:port>`. Neither is a refusal: the agent does not ask for the host again, it reports the missing name (a
+  subdomain not created yet, a typo) or the silent host.
 - **Network requests**: when a run is refused a host name that is not on its allowlist, the person is asked in
   **Needs you**. There is one request per team, member and host (repeats only count up). The agent can add why with
   its `request_host` tool. One member's waiting requests that share a registrable domain (the eTLD+1, by the bundled
@@ -464,8 +493,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   command. The choices:
   - **Install** runs exactly `winget install --id <id> --exact --source winget --silent --accept-package-agreements
     --accept-source-agreements --disable-interactivity` (plus `--scope user` for Python), in the app on this computer,
-    the same way as installing Git. From the window, or over the Cloud Link while **Installs and updates** is allowed in
-    Settings > Cloud Link; never from `yawble-companion`.
+    the same way as installing Git. From the window, or over the Cloud Link by a viewer with full access; never from
+    `yawble-companion`.
     Afterwards the app looks for the program again. When it is found, every open request for that tool closes and each
     team's Manager is told "<tool> is installed; retry what was blocked". When it is not, the item stays open with
     winget's message and **Try again**.
@@ -501,9 +530,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   is open (its team and member filters apply). On Windows a machine-wide tool says "Windows may ask for permission". While
   winget runs the item says what it is doing (installing, then looking for the program) and its buttons wait; when the
   program is found the item goes and a line says the tool is installed. **Not now** takes an optional note for the
-  agent. A remote view shows **Install** disabled, with a line that says to turn on **Installs and updates** in
-  Settings > Cloud Link on the computer, until that is allowed; it shows **Not now**, and on Linux and macOS
-  **Check again** too.
+  agent. A remote view with full access shows **Install** and **Not now** as the window does, and on Linux and macOS
+  **Check again** too; a Workgroup Visitor's view shows them turned off.
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
@@ -686,10 +714,15 @@ public https sites that are not on their allowlist, without a network request fo
 - It can read a team's code to answer a question about it: a folder's files, a file's lines, and a search for a
   text. It reads what is committed in the team's repository, at the base branch or at a branch or commit you name,
   and never a member's working folder, so work a member has not committed is not there. It only reads. Files whose
-  names may hold secrets (the ones the Code dialog hides) are not read or searched. Over the Cloud Link it reads
-  code only while **Show members' code to cloud viewers** is on. Paired companion apps do not have these tools.
+  names may hold secrets (the ones the Code dialog hides) are not read or searched. Paired companion apps do not have these tools.
 - It can tell a Manager, answer a team's question, create a team, pause or resume a team, nudge, close or extend a
   deliverable, and add, dispatch, move or comment on backlog items and cards.
+- Its `backlog_add` needs a type, one of Fix, Feature, Infrastructure, Research or Other (the tool lists what each
+  means, and the Concierge picks the type that best fits the work); `backlog_edit` can change it. `backlog_list` and
+  `backlog_item` show it next to the state, e.g. `B006 [pending] [Fix] …`. A paired companion app gets the same
+  tools, and the `yawble` command line has `backlog add --type T …` (needed) and `backlog edit <B> --type T`; its
+  help lists the types. An unknown type is refused with "type must be one of: Fix, Feature, Infrastructure, Research,
+  Other".
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
   GitLab with your `glab`, Azure DevOps with your `az repos`; see [Repositories and git](#repositories-and-git)),
   archive or delete a team, set environment variables, change an agent.
@@ -814,10 +847,17 @@ public https sites that are not on their allowlist, without a network request fo
   - Time only: no tokens or cost.
 - **Backlog**: work you want done, most important first.
   - Add an item, read it and mark it ready, then dispatch it to a team's Manager or to **A new team…**.
-  - **+ Add item** opens the **New backlog item** dialog: a title, the spec in Markdown and its attachments (attach,
-    drop or paste them on the dialog). **Upload document** opens the same dialog filled from a Markdown or text file
-    (its first `#` heading is the title). Cancel, Escape or the close button closes it without adding; if the add
-    fails, the dialog stays open with the error. What you typed is kept while you visit other pages.
+  - Every item has a type: **Fix**, **Feature**, **Infrastructure**, **Research** or **Other** (items made before
+    types existed are Other). The table has a **Type** column before **Status**; click its header to sort by type (on
+    a phone, Type is one of the sort choices). The select in an item's Type cell, and the one next to its label in the
+    opened item, changes its type at once; a refused change shows the error and the select goes back to the saved
+    type. It is disabled for an archived item (restore it to change its type) and for a Workgroup Visitor.
+  - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
+    with what each type means listed under the select), the spec in Markdown and its attachments (attach, drop or
+    paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same
+    dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
+    button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept
+    while you visit other pages.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
@@ -905,9 +945,8 @@ public https sites that are not on their allowlist, without a network request fo
     and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
     moment (a run ending as another starts does not overlap it).
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
-  - Over the Cloud Link it needs **Work statistics** in Settings > Cloud Link (on until you turn it off). It is a read
-    group: while it is on, a Workgroup Visitor reads the statistics too, as a Workgroup Visitor reads the Deliverables page; off, every
-    viewer is told to turn it on on the computer. Reading them is not in the audit log.
+  - Over the Cloud Link every viewer reads it, a Workgroup Visitor too, as a Workgroup Visitor reads the Deliverables
+    page. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's
   size and when it was last modified.
   - Every member reads and writes it as plain files.
@@ -923,9 +962,13 @@ public https sites that are not on their allowlist, without a network request fo
   - **Open with default program** (the desktop window only) opens the file with the program this computer uses for
     its type: an HTML file in your browser, a PDF in your PDF reader. A file that would run as a program or a script
     (`.exe`, `.cmd`, `.ps1`, a shortcut, a file with no extension) is shown in its folder and not opened.
-  - **Move to Backlog** (in a text document's menu): after you confirm, the document becomes a backlog
-    item for that team and leaves the team's documents; a note "Moved to the backlog as B…" links to the item in the
-    Backlog. A Workgroup Visitor can't use it.
+  - **Move to Backlog** (in a text document's menu) opens the **Move to Backlog** dialog: it asks whether to move
+    the document and has a required **Type** select (Fix, Feature, Infrastructure, Research or Other, each with its
+    meaning listed; none is picked for you). Its **Move to Backlog** button is enabled once a type is picked. The
+    document then becomes a backlog item of that type for that team and leaves the team's documents; the dialog and
+    the preview close and a note "Moved to the backlog as B…" links to the item in the Backlog. A refused move keeps
+    the dialog open with the reason and the document unchanged. Cancel, Escape or the close button moves nothing. A
+    Workgroup Visitor can't use it.
 
 ## Monitor
 
@@ -1020,6 +1063,8 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     host. The run's other successful model requests are not rows here: they are counted in **Model usage**. Rows
     written one per model request before this are removed when the app updates by the same rule, so an old run still
     shows the success that followed a problem.
+    An allowed host whose name does not resolve is logged as an `upstream-error` row with status 502, not
+    `connect-denied`: only a host off the allowlist is a refusal.
     A plain-http request to a host that is not allowed (`host-denied`) and a refused HTTPS connection
     (`connect-denied`), refused again in the same run, are both counted on one row: that run's first row for the host
     (for `connect-denied`, the host and port it asked for). A host's plain-http and HTTPS refusals stay two rows. Its
@@ -1483,9 +1528,8 @@ when none is found, or with the version it found when that is older. Where the a
     - Closing the app ends a Debug run; it is not started again.
     - Debug needs a Node.js with its built-in inspector. A Debug run on one without it fails with that reason; it
       never runs the script without breakpoints.
-    - Breakpoints and Debug are in the app's own window, and over the Cloud Link while **Agent terminals and Debug
-      runs** is allowed in Settings > Cloud Link. Without it a Cloud Link viewer sees the breakpoints, that the run is
-      paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
+    - Breakpoints and Debug are in the app's own window, and over the Cloud Link for a viewer with full access. A
+      Workgroup Visitor sees the breakpoints, that the run is paused and on which line; it cannot set breakpoints, start a Debug run, step or read the values.
     - Where the editor is the plain text box, there are no breakpoints.
   - **The output** arrives as the script prints. A failed run names its error, with a link to the file and line. A
     list shows earlier runs. An ended run is deleted, with its output, once it is older than 30 days (the Script runs
@@ -1678,7 +1722,8 @@ when none is found, or with the version it found when that is older. Where the a
 `yawble-companion` is a small program installed with the app. It lets a program on this computer, such as Claude Code, see and
 work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 
-- It pairs once per program, with a code you approve in the window.
+- It pairs once per program, with a code you approve in the window. Several programs can be paired at the same time,
+  each with its own name and level; each starts the MCP server with its name (`yawble-companion --client <name> mcp`).
 - Access levels: `read`, `act` and `destructive`. Destructive calls wait for your approval in the window.
 - An approval request stays pending until you approve or deny it, however long that takes. The window shows when each
   one was asked. When you approve, Yawble works the plan out again: the same plan runs, and a plan that changed becomes a

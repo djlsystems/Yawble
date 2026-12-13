@@ -85,6 +85,6 @@ public sealed class MonitorSnapshotTests
     {
         Assert.True(Yawble.Core.Provenance.AuditLog.IsReadOnly("monitor.snapshot"));
         Assert.True(Yawble.Core.Link.RemoteAccess.Reads("monitor.snapshot", null));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("monitor.snapshot", null, Yawble.Core.Link.CloudAllows.None, access: "read"));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("monitor.snapshot", null, access: "read"));
     }
 }

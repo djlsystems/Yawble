@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import { cloudAllows, INSTALL_AT_COMPUTER, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { INSTALL_AT_COMPUTER } from '../../src/renderer/src/atComputer';
+import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import GitBanner from '../../src/renderer/src/components/GitBanner.vue';
 import type { GitStatus } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -83,18 +84,19 @@ describe('GitBanner', () => {
     expect(a.find('[data-test=git-install]').exists()).toBe(false);
     expect(a.find('[data-test=git-download]').exists()).toBe(true);
 
-    // A cloud viewer: Install is shown, and works only under "Installs and updates" (Settings › Cloud Link on the computer).
+    // A cloud viewer: Install is shown; a Visitor cannot use it, a viewer with full access can (it installs on the computer).
     const viewer = fakeApi({ 'git.check': () => status('missing') }, true);
-    const b = mount(GitBanner, { props: { api: viewer.api } });
-    await flushPromises();
-    expect(b.get('[data-test=git-install]').attributes('disabled')).toBeDefined();
-    expect(b.get('[data-test=git-remote-note]').text()).toBe(onlyOnComputerText('installs'));
-    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: true, credentials: false, backups: false, logs: false, agentTerminals: false };
+    applyRemoteAccess('read');
     try {
+      const b = mount(GitBanner, { props: { api: viewer.api } });
+      await flushPromises();
+      expect(b.get('[data-test=git-install]').attributes('disabled')).toBeDefined();
+      expect(b.get('[data-test=git-remote-note]').text()).toBe(READ_ONLY_TITLE);
+      applyRemoteAccess('full');
       await flushPromises();
       expect(b.get('[data-test=git-install]').attributes('disabled')).toBeUndefined();
       expect(b.get('[data-test=git-remote-note]').text()).toBe(INSTALL_AT_COMPUTER);
-    } finally { cloudAllows.value = null; }
+    } finally { applyRemoteAccess('full'); }
   });
 
   it('CheckAgainAsksTheCoreAgain', async () => {

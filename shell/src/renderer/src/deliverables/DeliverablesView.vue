@@ -12,8 +12,6 @@ import Icon from '../components/Icon.vue';
 import { useNarrow } from '../narrowScreen';
 import { pushEscape } from '../escapeClose';
 import { readOnly } from '../remoteAccess';
-import { cloudAllowed } from '../cloudAllows';
-import OnlyOnComputer from '../components/OnlyOnComputer.vue';
 import DeliverablePane from './DeliverablePane.vue';
 import DeliverablesTable from './DeliverablesTable.vue';
 import TileGrip from '../components/TileGrip.vue';
@@ -142,13 +140,7 @@ const seriesBucket = ref<WorkBucketSize>(chartBucket.value);
 let chartAsked = 0;
 let chartLast = '';
 let chartAt = 0;
-/**
- * Whether this view may ask for the chart: the window always; a remote view (a full viewer or a Visitor) only while
- * 'Work statistics' is on in Settings › Cloud Link, else the core refuses it and the page shows that line instead.
- */
-const mayChart = computed(() => cloudAllowed(api, 'workStats'));
 async function loadChart(filter: Record<string, unknown> = listFilter()) {
-  if (!mayChart.value) { ++chartAsked; chartLast = ''; series.value = null; return; }
   const key = JSON.stringify([filter, chartRange.value, chartBucket.value]);
   if (key === chartLast && Date.now() - chartAt < 60_000) return; // the same question, asked less than a minute ago
   chartLast = key; chartAt = Date.now();
@@ -175,8 +167,6 @@ function setChartRange(v: string) {
   void loadChart();
 }
 function setChartBucket(b: WorkBucketSize) { chartBucket.value = b; void loadChart(); }
-// Turned on or off at the computer (the next app.overview says so): asked at once, or the chart goes.
-watch(mayChart, () => { void loadChart(); });
 
 // ---- the goals every row's picker offers: one goals.list with each load (an older core without goals: none) ----
 const goals = ref<Goal[] | null>(null);
@@ -403,7 +393,6 @@ const paneStore = deliverablePane.store;
           </div>
           <WorkChart :buckets="series" :bucket="seriesBucket" :storage-key="ChartKey" @bucket-change="setChartBucket" />
         </section>
-        <OnlyOnComputer v-if="!mayChart" v-show="!(phone && open)" :api="api" group="workStats" />
         <p v-if="error" class="error" data-test="deliverables-error">{{ error }}</p>
         <p v-if="notFound" class="note" role="status" data-test="deliverables-not-found">{{ notFound }}
           <button class="link" data-test="deliverables-not-found-dismiss" @click="notFound = null">Dismiss</button></p>

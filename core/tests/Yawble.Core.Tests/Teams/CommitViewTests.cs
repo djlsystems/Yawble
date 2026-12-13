@@ -14,7 +14,7 @@ namespace Yawble.Core.Tests.Teams;
 /// The commit view's core: git.commitShow and git.commitDiff on a fixture repository built here (the
 /// person's repository, base trunk): an ordinary commit, a renamed file, a binary file, a merge (first-parent diff, its
 /// commit count), an unpushed commit against one in origin's refs, a commit in tags, a deleted branch's commit (still
-/// there, then gone after git cleans up), and the Cloud Link's view with members' code shown and hidden. Local
+/// there, then gone after git cleans up), and the Cloud Link's view (a Visitor's too). Local
 /// repositories only (origin is a bare folder whose refs are set as a fetch would): no network, no git transport.
 /// The last section uses a second repository (base main, origin a bare folder whose branches move as a push moves
 /// them) for pushed against not pushed, the where facts, merges nobody can name and the team's repository against an
@@ -397,29 +397,26 @@ public class CommitViewTests
     // ------------------------------------------------------------------ the Cloud Link's view
 
     [Fact]
-    public void BothAreReads_ForAVisitorToo_AndTheDiffIsRefusedWhenCodeIsHidden()
+    public void BothAreReads_ForAVisitorToo()
     {
         foreach (var m in new[] { "git.commitShow", "git.commitDiff" })
         {
             Assert.True(RemoteAccess.Reads(m, new JsonObject()));
-            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: true));
+            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(m, new JsonObject(), RemoteAccess.Full));
             Assert.True(AuditLog.IsReadOnly(m));
         }
-        Assert.Null(RemoteAccess.Refusal("git.commitShow", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
-        Assert.Equal(RemoteAccess.CodeHidden, RemoteAccess.Refusal("git.commitDiff", new JsonObject(), Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read, showCode: false));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OverTheLink_TheCommitAndItsFilesAreShown_AndItsDiffsFollowTheSetting(bool showCode)
+    [Fact]
+    public async Task OverTheLink_TheCommitItsFilesAndItsDiffsAreShown_ToAVisitorToo()
     {
         using var f = new TeamsFixture();
         var r = await RigAsync(f);
         var data = Path.Combine(f.Db.Dir, "link");
         Directory.CreateDirectory(data);
         File.WriteAllText(Path.Combine(data, "cloud-link.json"),
-            $$"""{"url":"https://cloud.example.test/","instanceId":"i1","secret":"s","instanceName":"pc","org":"o","workgroup":"w","allowHostTerminals":false,"showCode":{{(showCode ? "true" : "false")}}}""");
+            """{"url":"https://cloud.example.test/","instanceId":"i1","secret":"s","instanceName":"pc","org":"o","workgroup":"w"}""");
         var dispatched = new List<string>();
         await using var link = new CloudLink(data, async (method, p, ct) =>
         {
@@ -442,33 +439,30 @@ public class CommitViewTests
 
         var show = await Call("git.commitShow", new JsonObject { ["team"] = "Alpha", ["sha"] = r.Ordinary });
         var commit = show["result"]!.AsObject();
-        Assert.Equal(showCode, (bool)commit["codeShown"]!);
+        Assert.True((bool)commit["codeShown"]!);
         Assert.Equal("Card 5: README line 2", (string)commit["title"]!);
         Assert.Equal(2, commit["files"]!.AsArray().Count);
 
         var diff = await Call("git.commitDiff", new JsonObject { ["team"] = "Alpha", ["sha"] = r.Ordinary, ["path"] = "README.md" });
-        if (showCode)
-        {
-            Assert.Equal(4, diff["result"]!["hunks"]![0]!["lines"]!.AsArray().Count);
-            Assert.Equal(["git.commitShow", "git.commitDiff"], dispatched);
-        }
-        else
-        {
-            Assert.Equal("remote_refused", (string)diff["error"]!["code"]!);
-            Assert.Equal(RemoteAccess.CodeHidden, (string)diff["error"]!["message"]!);
-            Assert.Equal(["git.commitShow"], dispatched);
-        }
+        Assert.Equal(4, diff["result"]!["hunks"]![0]!["lines"]!.AsArray().Count);
+        Assert.Equal(["git.commitShow", "git.commitDiff"], dispatched);
     }
 
     [Fact]
-    public void ShapingLeavesEveryOtherAnswerAlone()
+    public void ShapingLeavesTheCommitAndEveryOtherAnswerAlone()
     {
-        var other = new JsonObject { ["codeShown"] = true };
-        RemoteAccess.ShapeResult("git.status", other, showCode: false);
-        Assert.True((bool)other["codeShown"]!);
-        var gone = new JsonObject { ["found"] = false, ["sha"] = "abcd" };
-        RemoteAccess.ShapeResult("git.commitShow", gone, showCode: false);
-        Assert.False(gone.ContainsKey("codeShown"));
+        foreach (var access in new[] { RemoteAccess.Full, RemoteAccess.Read })
+        {
+            var other = new JsonObject { ["codeShown"] = true };
+            RemoteAccess.ShapeResult("git.status", other, access);
+            Assert.True((bool)other["codeShown"]!);
+            var shown = new JsonObject { ["found"] = true, ["sha"] = "abcd", ["codeShown"] = true };
+            RemoteAccess.ShapeResult("git.commitShow", shown, access);
+            Assert.True((bool)shown["codeShown"]!);
+            var gone = new JsonObject { ["found"] = false, ["sha"] = "abcd" };
+            RemoteAccess.ShapeResult("git.commitShow", gone, access);
+            Assert.False(gone.ContainsKey("codeShown"));
+        }
     }
 
     /// <summary>A merge with git's own message (no "into": git leaves it out for main, or for any branch with merge.suppressDest).</summary>

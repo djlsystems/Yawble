@@ -11,16 +11,23 @@ namespace Yawble.Core.Agents;
 /// <summary>Where a model in a picker's list comes from (<see cref="ModelCatalog"/>), in the order the sources are merged.</summary>
 public static class ModelListFrom
 {
-    public const string Cli = "cli", Settings = "settings", Runs = "runs", Builtin = "builtin";
+    public const string Cli = "cli", Cloud = "cloud", Settings = "settings", Runs = "runs", Builtin = "builtin";
 
-    /// <summary>What the picker says about the source: "the CLI", "your Codex settings", "your runs", "built-in".</summary>
+    /// <summary>
+    /// What the picker says about the source: "the CLI", "Yawble Cloud" (Yawble Agent's models from the linked site, its
+    /// own listing when the CLI gives none), "your Codex settings", "your runs", "built-in".
+    /// </summary>
     public static string Label(string from, AgentCli cli) => from switch
     {
         Cli => "the CLI",
+        Cloud => "Yawble Cloud",
         Settings => $"your {cli.DisplayName()} settings",
         Runs => "your runs",
         _ => "built-in",
     };
+
+    /// <summary>Whether a source is the agent's own listing (the CLI's, or Yawble Cloud's for Yawble Agent).</summary>
+    public static bool IsListing(string from) => from is Cli or Cloud;
 }
 
 /// <summary>The model the person's own CLI settings name as its default. Read only, read fresh at each call.</summary>

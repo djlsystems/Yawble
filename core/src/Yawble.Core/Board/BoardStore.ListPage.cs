@@ -1,11 +1,12 @@
 using System.Globalization;
 using System.Text;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Board;
 
 /// <summary>
 /// The board view's reads (board.list), filtered, ordered and capped in SQL so a board with years of cleared cards
-/// reads only what it shows. The index ix_board_cards_lane_cleared (lane, cleared_at, updated_at, team; 0095) answers
+/// reads only what it shows. The index ix_board_cards_lane_cleared (lane, cleared_at, updated_at, team_id; 0099) answers
 /// which cards, in what order and how many from the index alone; only the shown cards' rows (bodies included) are read.
 /// A cleared card is always in Done: <see cref="Save"/> unclears a card that leaves Done, and only a Done card is cleared.
 /// </summary>
@@ -19,9 +20,9 @@ public sealed partial class BoardStore
 
     private static readonly string OpenLanes = string.Join(", ", Lanes.All.Where(l => l.Id != Lanes.Done).Select(l => $"'{l.Id}'"));
 
-    // The unary + keeps the team from choosing the (team, member) index, whose matches would be read row by row (cleared
+    // The unary + keeps the team from choosing the (team id, member) index, whose matches would be read row by row (cleared
     // bodies too) to check their lane: the team is checked from ix_board_cards_lane_cleared's own column instead.
-    private static string TeamFilter(string? team) => team is null ? "" : "AND +team = $t COLLATE NOCASE";
+    private static string TeamFilter(string? team) => team is null ? "" : $"AND +team_id = {TeamLink.IdOf("$t")}";
 
     /// <summary>
     /// The board view's cards: every uncleared card not in Done, and the newest <paramref name="doneLimit"/> uncleared

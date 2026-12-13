@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
 import McpServersPanel from '../../src/renderer/src/components/McpServersPanel.vue';
@@ -26,7 +26,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
   };
   return { api, calls };
 }
-afterEach(() => { stopConfirmStubs(); });
+afterEach(() => { stopConfirmStubs(); applyRemoteAccess('full'); });
 
 const cand = (o: Record<string, unknown> = {}) => ({
   key: 'k1', name: 'files', transport: 'stdio', command: 'npx', args: ['-y', 'files-mcp'], url: null, env: [{ name: 'TOKEN', secret: true, shown: 'ab••••yz' }],
@@ -202,14 +202,15 @@ describe('McpAddDialog', () => {
     expect(w.emitted('discover')).toBeUndefined();
   });
 
-  it('remoteViewHidesImportAndSignIn', async () => {
+  it('visitorViewHidesImportAndSignIn', async () => {
+    applyRemoteAccess('read');
     const { w, calls } = await open(base({ 'integrations.mcpImportScan': () => [cand()] }), true);
     expect(calls.some((c) => c.method === 'integrations.mcpImportScan')).toBe(false);
     expect(t(w, 'mcp-import').exists()).toBe(false);
-    expect(t(w, 'mcp-import-remote').text()).toBe(onlyOnComputerText('credentials'));
+    expect(t(w, 'mcp-import-remote').text()).toBe(READ_ONLY_TITLE);
     await t(w, 'mode-remote').setValue(true);
     expect(t(w, 'f-signin').exists()).toBe(false);
-    expect(t(w, 'f-signin-remote').text()).toBe(onlyOnComputerText('credentials'));
+    expect(t(w, 'f-signin-remote').text()).toBe(READ_ONLY_TITLE);
     await t(w, 'mode-local').setValue(true);
     await t(w, 'env-add').trigger('click');
     await t(w, 'env-secret').setValue(true);
@@ -257,6 +258,26 @@ describe('McpServersPanel remote cards', () => {
     await flushPromises();
     expect(ask).toHaveBeenCalledWith("Also delete the connection 'linear sign-in'?");
     expect(calls.find((c) => c.method === 'integrations.mcpRemove')!.params).toEqual({ name: 'linear', removeConnection: true });
+  });
+
+  it('readOnlyViewRemoveAsksOnlyTheRemoveConfirmAndKeepsTheConnection', async () => {
+    applyRemoteAccess('read');
+    const ask = stubConfirm(() => true);
+    const { api, calls } = fakeApi({
+      'integrations.mcpList': () => [remoteServer()],
+      'integrations.connections': () => [{ id: 5, name: 'linear sign-in', kind: 'oauth', fields: [], status: 'works', statusReason: null, testedAt: null, usedBy: ['MCP: linear'] }],
+      'integrations.mcpRemove': () => ({ ok: true }),
+    }, true);
+    const w = mount(McpServersPanel, { props: { api, teams: [] } });
+    await flushPromises();
+    await w.find('[data-test=mcp-remove-linear]').trigger('click');
+    await flushPromises();
+    expect(ask.mock.calls.map((c) => c[0])).toEqual(['Remove linear? Agents can no longer use it.']);
+    expect(ask).not.toHaveBeenCalledWith("Also delete the connection 'linear sign-in'?");
+    expect(calls.some((c) => c.method === 'integrations.connections')).toBe(false);
+    const sent = calls.find((c) => c.method === 'integrations.mcpRemove')!.params;
+    expect(sent).toEqual({ name: 'linear' });
+    expect('removeConnection' in sent).toBe(false);
   });
 
   it('removeSendsNoRemoveConnectionKeyUnlessTrueAndNeverRemotely', async () => {

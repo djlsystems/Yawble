@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import ApisPanel from '../../src/renderer/src/components/ApisPanel.vue';
@@ -161,15 +162,18 @@ describe('OAuth API', () => {
     expect(panel.find('[data-test=api-missing-scopes]').text()).toContain('Sign in again to allow the new actions');
   });
 
-  it('RemoteViewHasNoSignIn', async () => {
-    const { api } = fakeApi(apiDialogAnswers(apiRow()), true);
-    const w = mount(IntegrationDialog, { props: { api, kind: 'api', name: 'acme', teams } });
-    await flushPromises();
-    expect(w.find('[data-test=api-oauth-signin]').exists()).toBe(false);
-    expect(w.find('[data-test=api-oauth-remote]').text()).toContain('acme sign-in: works');
-    const c = mount(ConnectionDialog, { props: { api, connection: oauthConn() } });
-    expect(c.find('[data-test=oauth-signin]').exists()).toBe(false);
-    expect(c.find('[data-test=oauth-remote]').exists()).toBe(true);
+  it('VisitorViewHasNoSignIn', async () => {
+    applyRemoteAccess('read');
+    try {
+      const { api } = fakeApi(apiDialogAnswers(apiRow()), true);
+      const w = mount(IntegrationDialog, { props: { api, kind: 'api', name: 'acme', teams } });
+      await flushPromises();
+      expect(w.find('[data-test=api-oauth-signin]').exists()).toBe(false);
+      expect(w.find('[data-test=api-oauth-remote]').text()).toContain('acme sign-in: works');
+      const c = mount(ConnectionDialog, { props: { api, connection: oauthConn() } });
+      expect(c.find('[data-test=oauth-signin]').exists()).toBe(false);
+      expect(c.find('[data-test=oauth-remote]').exists()).toBe(true);
+    } finally { applyRemoteAccess('full'); }
   });
 });
 
@@ -210,9 +214,12 @@ describe('OAuth Connection final fixes', () => {
     await flushPromises();
     expect(two.calls[0].params).toEqual({ id: 9, name: 'acme sign-in', secrets: { client_secret: 'new-secret' } });
 
-    // no Save for a new sign-in, nor in the remote view
+    // no Save for a new sign-in, nor in a Visitor's view
     expect(mount(ConnectionDialog, { props: { api, startKind: 'oauth' } }).find('[data-test=oauth-save]').exists()).toBe(false);
     const remote = fakeApi({}, true);
-    expect(mount(ConnectionDialog, { props: { api: remote.api, connection: oauthConn() } }).find('[data-test=oauth-save]').exists()).toBe(false);
+    applyRemoteAccess('read');
+    try {
+      expect(mount(ConnectionDialog, { props: { api: remote.api, connection: oauthConn() } }).find('[data-test=oauth-save]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
   });
 });

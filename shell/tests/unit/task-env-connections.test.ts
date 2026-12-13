@@ -2,9 +2,9 @@
 // "Environment from a Connection" in the host task editor, and the in-use note in Connections.
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import { onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
-afterEach(() => { stopConfirmStubs(); });
+afterEach(() => { stopConfirmStubs(); applyRemoteAccess('full'); });
 import ConnectionsPanel from '../../src/renderer/src/components/ConnectionsPanel.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
 import type { Connection, HostTaskInfo } from '../../src/shared/coreTypes';
@@ -151,7 +151,8 @@ describe('a program agents may run: a secret from a Connection', () => {
     expect(v.find('[data-test=task-save]').attributes('disabled')).toBeDefined();
   });
 
-  it('over the Cloud Link the bindings show by name only and cannot be changed, and Save waits for Host terminals and programs', async () => {
+  it('for a Visitor in the cloud the bindings show by name only and cannot be changed, and Save is off', async () => {
+    applyRemoteAccess('read');
     const { api, calls } = fakeApi({ 'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview }, true);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
@@ -159,12 +160,23 @@ describe('a program agents may run: a secret from a Connection', () => {
     await flushPromises();
     const box = w.find('[data-test=task-bindings]');
     expect(box.find('[data-test=task-binding-text]').text()).toBe("GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)");
-    expect(box.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('credentials'));
+    expect(box.find('[data-test=only-on-computer]').exists()).toBe(false);
     expect(box.find('[data-test=binding-add]').exists()).toBe(false);
     expect(box.find('select').exists()).toBe(false);
     expect(calls.some((c) => c.method === 'integrations.connections')).toBe(false);
     expect(w.get('[data-test=task-save]').attributes('disabled')).toBeDefined();
-    expect(w.find('[data-group=hostPrograms]').text()).toBe(onlyOnComputerText('hostPrograms'));
+  });
+
+  it('over the Cloud Link with full access the bindings are changed as in the window', async () => {
+    const { api } = fakeApi({ 'tasks.list': () => ({ tasks: [task], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.preview': preview }, true);
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-linux-release] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    const box = w.find('[data-test=task-bindings]');
+    expect(box.find('[data-test=binding-add]').exists()).toBe(true);
+    expect(box.find('[data-test=task-binding-text]').exists()).toBe(false);
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
   });
 });
 

@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
-import OnlyOnComputer from './OnlyOnComputer.vue';
-import { cloudAllowed } from '../cloudAllows';
 import { usePhone } from '../phone';
 import { alwaysAllowParamsLine, markedArgs, paramKindWords, paramsOf, paramValueShort, programAskTitle, secretWords, timeLimitWords } from '../programAsks';
 import type { IntegrationAsk, TaskParam } from '../../../shared/coreTypes';
@@ -14,19 +12,18 @@ import type { IntegrationAsk, TaskParam } from '../../../shared/coreTypes';
  * one line of warning, and the three answers. When "Always allow" stopped covering the command, what changed since.
  * Everything from the repository or the agent is shown as plain (escaped) text. Allow once approves one run of exactly
  * what is shown; Always allow for this team remembers the command and the contents of the files it names. A program an
- * agent defined that the person has not allowed on the computer yet is allowed from a remote view only under "Host
- * terminals and programs" (Settings › Cloud Link); Don't allow works anywhere.
+ * agent defined that the person has not allowed on the computer yet is not allowed from a read-only view (a Visitor);
+ * Don't allow works anywhere.
  */
 /**
  * busy: an answer to this ask is being sent (every button held); pending: which one, which shows the spinner. api: the
- * view (a remote one may not allow an agent's program while its group is off); absent: the window.
+ * view; absent: the window.
  */
 const props = defineProps<{ ask: IntegrationAsk; team?: string | null; busy?: boolean; pending?: 'once' | 'always' | 'decline' | null; api?: { remote?: boolean } }>();
-const view = computed(() => props.api ?? {});
 /** An agent defined this program and the person has not allowed it on the computer yet (an older core says only its origin). */
 const agentDefined = computed(() => (props.ask.detail?.confirmed ?? props.ask.detail?.origin !== 'request') === false);
 /** Whether this view may allow it. */
-const mayAllow = computed(() => !agentDefined.value || cloudAllowed(view.value, 'hostPrograms'));
+const mayAllow = computed(() => !agentDefined.value || !readOnly.value);
 const emit = defineEmits<{ (e: 'once'): void; (e: 'always'): void; (e: 'decline', note: string): void }>();
 const note = ref('');
 // A phone: the card takes the full width and the note and its buttons stack, each a full-width tap target.
@@ -108,7 +105,6 @@ const secrets = computed(() => {
     </template>
     <p class="small caution" data-test="task-ask-warning">It runs outside the sandbox, as you. Allow it only if you know what this command does.</p>
     <p v-if="paramsLine" class="small" data-test="task-ask-params-line">{{ paramsLine }}</p>
-    <OnlyOnComputer v-if="agentDefined" :api="view" group="hostPrograms" />
     <div class="row buttons" data-test="task-ask-buttons">
       <input v-model="note" class="grow" placeholder="A note if you don't allow it (optional)" />
       <button class="primary" :disabled="busy || !mayAllow" v-change data-test="task-ask-once" @click="emit('once')"><BusyLabel :busy="pending === 'once'" text="Allowing…">Allow once</BusyLabel></button>

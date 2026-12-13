@@ -158,7 +158,7 @@ test('1280 dark: the board\'s Deliverables button opens the page', async ({ brow
 // The Backlog answers the two items the rows point at (one live, one archived), so an Item link can land on its item.
 const bItem = (id: number, label: string, archivedAt: string | null) => ({
   id, label, team: null, title: label === String(ID.spec) ? 'Deliverables page' : 'Old item', body: '# x', state: archivedAt ? 'done' : 'declared', archivedAt,
-  dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z', dispatchCount: 1,
+  dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z', dispatchCount: 1, type: 'Feature',
 });
 const B_LIVE = [bItem(901, String(ID.spec), null)];
 const B_ARCH = [bItem(902, String(ID.old), '2026-11-03T00:00:00Z')];

@@ -115,6 +115,26 @@ public sealed class LogServiceTests : IDisposable
         Assert.Equal(times.OrderDescending(StringComparer.Ordinal), times);
     }
 
+    /// <summary>A tool call's row keeps "web/DeveloperAda" as written; renamed by hand, the team still finds it in All activity, by its id.</summary>
+    [Fact]
+    public void AfterTheTeamIsRenamedByHand_AllActivity_StillFindsItsToolCalls_UnderTheNewName()
+    {
+        Exec("UPDATE teams SET name = 'frontend' WHERE id = 1;");
+        var toolCalls = new Dictionary<string, string> { ["source"] = "Tool calls" };
+
+        var byTeam = Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Team: "frontend", Filters: toolCalls))));
+        Assert.Equal("gh allow", byTeam["event"]!.GetValue<string>());
+        Assert.Equal("frontend", byTeam["team"]!.GetValue<string>());
+        Assert.Equal("DeveloperAda", byTeam["member"]!.GetValue<string>());
+        Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Member: "frontend/DeveloperAda", Filters: toolCalls))));
+
+        // the old name is no team now: it finds none of them
+        Assert.Empty(Rows(Q(new LogQuery(LogSources.Activity, Team: "web", Filters: toolCalls))));
+        // a row no team is linked to still shows as written
+        Exec("INSERT INTO integration_calls (at, integration, team, member, args, decision) VALUES (@a, 'gh', 'gone', 'gone/Bo', '[]', 'allow');", ("@a", Ago(1)));
+        Assert.Equal("Bo", Assert.Single(Rows(Q(new LogQuery(LogSources.Activity, Member: "gone/Bo", Filters: toolCalls))))["member"]!.GetValue<string>());
+    }
+
     [Fact]
     public void TheManagersActivity_IncludesTheInstructionsItSent()
     {
@@ -384,15 +404,18 @@ public sealed class LogServiceTests : IDisposable
     // ---------------------------------------------------------------- calls
 
     [Fact]
-    public async Task OnlyThePersonsWindowPrunesOrSetsRetention_AndPruningNeedsAYes()
+    public async Task AReadOnlyViewerNeverPrunesOrSetsRetention_AndPruningNeedsAYes()
     {
         var rpc = new LogRpc(_logs);
         var ct = TestContext.Current.CancellationToken;
-        using (Actor.Use(new Actor(Actor.Cloud, "viewer@example.com")))
+        using (Actor.Use(Actor.CloudViewer("viewer@example.com", "read")))
         {
             Assert.NotNull(await rpc.DispatchAsync("logs.query", new JsonObject { ["source"] = "audit" }, ct));
             foreach (var m in new[] { "logs.prunePreview", "logs.prune", "logs.setRetention" })
-                Assert.Equal("forbidden", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["source"] = "audit", ["all"] = true }, ct))).Code);
+            {
+                var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync(m, new JsonObject { ["source"] = "audit", ["all"] = true }, ct));
+                Assert.Equal(("forbidden", RemoteAccess.ReadOnlyRefusal), (e.Code, e.Message));
+            }
         }
         using (Actor.Use(Actor.Window))
         {
@@ -406,21 +429,19 @@ public sealed class LogServiceTests : IDisposable
     }
 
     [Fact]
-    public void ACloudViewerReadsLogs_NeverChangesThem()
+    public void ACloudViewerReadsLogs_AFullViewerPrunesThem_AVisitorOnlyReads()
     {
-        Assert.Null(RemoteAccess.Refusal("logs.query", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(RemoteAccess.Refusal("logs.sources", null, Yawble.Core.Link.CloudAllows.None));
-        var logsOff = Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Logs);
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prune", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.setRetention", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Equal(logsOff, RemoteAccess.Refusal("logs.prunePreview", null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
-        // "Logs clean-up" on: a full viewer prunes and sets retention; a Visitor still only reads (the preview too).
-        var logsOn = new Yawble.Core.Link.CloudAllows(Logs: true);
-        Assert.Null(RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("logs.setRetention", null, logsOn, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Full));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prune", null, logsOn, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prunePreview", null, logsOn, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("logs.query", null));
+        Assert.Null(RemoteAccess.Refusal("logs.sources", null));
+        Assert.Null(RemoteAccess.Refusal("logs.query", null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("logs.sources", null, RemoteAccess.Read));
+        // A full viewer prunes and sets retention; a Visitor still only reads (not the prune preview either).
+        Assert.Null(RemoteAccess.Refusal("logs.prune", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.setRetention", null, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("logs.prunePreview", null, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prune", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.setRetention", null, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("logs.prunePreview", null, RemoteAccess.Read));
     }
 
     [Fact]

@@ -405,7 +405,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
     // ------------------------------------------------------------------ who may do what
 
     [Fact]
-    public async Task ADebugRunIsThePersonsAtTheWindow_ARemoteViewSeesThatItIsPausedAndNoMore()
+    public async Task ADebugRunIsTheWindowsOrAFullViewers_AVisitorOrAnotherCallerSeesThatItIsPausedAndNoMore()
     {
         var id = await NewScript();
         await Call("scripts.breakpointsSet", new JsonObject { ["id"] = id, ["path"] = "main.js", ["lines"] = new JsonArray(2) });
@@ -418,7 +418,8 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         await Wait.UntilAsync(() => _runner.DebugOf(runId)?.Paused is not null, "the run to pause");
 
         var args = new JsonObject { ["id"] = id, ["runId"] = runId, ["path"] = "main.js", ["lines"] = new JsonArray(5), ["command"] = "resume", ["frame"] = 0, ["expression"] = "1", ["ref"] = "o1" };
-        var others = new[] { Actor.CloudViewer("owner@example.test"), Actor.CloudViewer("visitor@example.test", "read"), new Actor(Actor.Agent, "Photos/Dev"),
+        // A full cloud viewer may do what the window does (the Cloud Link lets the calls through, below).
+        var others = new[] { Actor.CloudViewer("visitor@example.test", "read"), new Actor(Actor.Agent, "Photos/Dev"),
             new Actor(Actor.Concierge, null), new Actor(Actor.Trigger, null), Actor.ExternalClient("a paired program") };
         foreach (var actor in others)
         {
@@ -435,16 +436,15 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         Assert.Equal([new("main.js", 2)], _store.Breakpoints(id));
         Assert.NotNull(_runner.DebugOf(runId)!.Paused); // nobody moved it
 
-        // The Cloud Link refuses them before they reach the core's scripts at all, for a full viewer too; the reads pass.
+        // The Cloud Link lets a full viewer's calls through and refuses a Visitor's before they reach the core's scripts; the reads pass.
         foreach (var method in ScriptsRpc.WindowOnly)
         {
-            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.AgentTerminals), RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
-            Assert.Null(RemoteAccess.Refusal(method, null, new Yawble.Core.Link.CloudAllows(AgentTerminals: true), RemoteAccess.Full));
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
             Assert.DoesNotContain(method, ScriptsRpc.Changes);
         }
         foreach (var read in new[] { "scripts.breakpoints", "scripts.debugState" })
-            Assert.Null(RemoteAccess.Refusal(read, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(read, null, RemoteAccess.Read));
         string[] pushes = [ScriptsRpc.DebugPausedEvent, ScriptsRpc.DebugResumedEvent, ScriptsRpc.BreakpointsEvent];
         Assert.All(pushes, e => Assert.Equal(RemoteAccess.Read, PushAccess.Of(e)));
 

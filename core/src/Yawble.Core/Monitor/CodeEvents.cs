@@ -88,9 +88,9 @@ public sealed class CodeEvents(string connectionString, TimeProvider? clock = nu
         var now = Text(_clock.GetUtcNow());
         foreach (var e in events)
         {
-            using var cmd = c.Command(tx, """
-                INSERT OR IGNORE INTO code_events (kind, team, member, branch, sha, message, files, at, recorded_at, deliverable_id, extra)
-                VALUES ($k, $t, $m, $b, $s, $msg, $f, $at, $r, $w, $x);
+            using var cmd = c.Command(tx, $"""
+                INSERT OR IGNORE INTO code_events (kind, team, team_id, member, branch, sha, message, files, at, recorded_at, deliverable_id, extra)
+                VALUES ($k, $t, {TeamLink.IdOf("$t")}, $m, $b, $s, $msg, $f, $at, $r, $w, $x);
                 """);
             var extra = new JsonObject();
             if (e.Into is not null) extra["into"] = e.Into;
@@ -124,12 +124,12 @@ public sealed class CodeEvents(string connectionString, TimeProvider? clock = nu
         using var cmd = c.CreateCommand();
         var where = new List<string> { "id > $after", "kind <> '" + CodeEvent.BranchDeleted + "'" };
         cmd.Parameters.AddWithValue("$after", after);
-        if (team is not null) { where.Add("team = $t"); cmd.Parameters.AddWithValue("$t", team); }
+        if (team is not null) { where.Add(TeamLink.Is("team_id", "$t")); cmd.Parameters.AddWithValue("$t", team); }
         // The times are all written as UTC round-trip strings, so they compare as text.
         if (since is { } s) { where.Add("at >= $since"); cmd.Parameters.AddWithValue("$since", Text(s)); }
         if (until is { } u) { where.Add("at <= $until"); cmd.Parameters.AddWithValue("$until", Text(u)); }
         cmd.CommandText = $"""
-            SELECT id, kind, team, member, branch, sha, message, files, at, recorded_at, deliverable_id, extra FROM code_events
+            SELECT id, kind, {TeamLink.NameOf("team_id", "team")}, member, branch, sha, message, files, at, recorded_at, deliverable_id, extra FROM code_events
             WHERE {string.Join(" AND ", where)} ORDER BY at, id LIMIT $limit;
             """;
         cmd.Parameters.AddWithValue("$limit", limit);

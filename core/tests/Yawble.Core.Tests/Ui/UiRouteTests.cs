@@ -125,10 +125,13 @@ public class UiRouteTests
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
+        teams.dismissKeyNotice: change
         teams.env: read
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
+        teams.keyNotice: read
+        teams.keys: read
         teams.lessons: read
         teams.list: read
         teams.localhost: read, change with on
@@ -145,14 +148,17 @@ public class UiRouteTests
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change
+        teams.rename: change
         teams.repos: read
         teams.reset: change
         teams.resume: change
         teams.setDefaults: change
         teams.setEnv: change
         teams.setHireList: change
+        teams.setKey: change
         teams.setRepo: change
         teams.setRepoPullRequests: change
+        teams.suggestKey: read
         teams.syncToBase: read, change with on
         teams.unarchive: change
         terminal.attach: read
@@ -264,6 +270,7 @@ public class UiRouteTests
         link.answerYuriRequest: change, window only
         link.approveDevice: change, window only
         link.denyDevice: change, window only
+        link.allowDeniedDevice: change, window only
         link.devices: read, window only
         link.removeDevice: change, window only
         link.setDeviceAccess: change, window only
@@ -281,8 +288,8 @@ public class UiRouteTests
         var expected = PinnedDeviceMethods.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         var actual = expected.Select(l => l[..l.IndexOf(':')]).Select(m =>
         {
-            var full = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Full);
-            var read = RemoteAccess.Refusal(m, null, CloudAllows.None, RemoteAccess.Read);
+            var full = RemoteAccess.Refusal(m, null, RemoteAccess.Full);
+            var read = RemoteAccess.Refusal(m, null, RemoteAccess.Read);
             var remote = full is null && read is null && RemoteAccess.Kinds.TryGetValue(m, out var k) && k == RemoteAccess.Kind.Reads ? "remote any viewer"
                 : full == RemoteAccess.LinkLocalOnly && read is RemoteAccess.LinkLocalOnly or RemoteAccess.ReadOnlyRefusal ? "window only"
                 : $"other ({full} / {read})";

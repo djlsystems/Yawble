@@ -29,6 +29,23 @@ public sealed partial class BusStore
             ("$c", correlation)) > 0;
 
     /// <summary>
+    /// Whether this deliverable's retrospective was ever taken care of: a retro item queued for it (<see cref="RetroQueued"/>), or a
+    /// Manager's run that declared it, read its digest and ended well (its agent.completed payload's retroDone names it).
+    /// </summary>
+    public bool RetroHandled(long correlation) =>
+        RetroQueued(correlation) || Scalar<long>(
+            "SELECT count(*) FROM messages WHERE type = 'agent.completed' AND instr(payload, '\"retroDone\"') > 0 AND json_valid(payload) " +
+            "AND json_extract(payload, '$.retroDone') = $c;", ("$c", correlation)) > 0;
+
+    /// <summary>
+    /// The deliverables an ended run declared complete: deliverable.completed rows of its deliverable sent by its member under its
+    /// causation. Used for the runs a stop cut off, whose retrospective in the run cannot have been done.
+    /// </summary>
+    public IReadOnlyList<long> DeclaredBy(RunRow run, string qualified) =>
+        Deliverable(run.CorrelationId).Where(m => m.Type == MessageTypes.DeliverableCompleted && m.CausationSeq == run.CausationSeq
+            && string.Equals(m.Source, qualified, StringComparison.OrdinalIgnoreCase)).Select(m => m.CorrelationId).Distinct().ToList();
+
+    /// <summary>
     /// Which of these deliverables are retrospectives (their root is a retro item), each with the deliverable it looks back on.
     /// One statement: the roots by seq.
     /// </summary>

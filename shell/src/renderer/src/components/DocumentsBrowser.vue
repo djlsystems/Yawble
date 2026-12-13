@@ -1,20 +1,23 @@
 <script setup lang="ts">
 // The documents browser, shared by a team's Documents dialog and the Documents page.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { BacklogItem, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { BacklogItem, BacklogType, DocEntry, DocFile, DocList, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
-import { confirmDialog } from '../confirm';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
+import BacklogTypeSelect from '../board/BacklogTypeSelect.vue';
+import { isBacklogType } from '../board/backlogStates';
 import { openBacklogItem } from '../deliverables/page';
 import { renderMarkdown } from '../markdown';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import Modal from './Modal.vue';
+import TileGrip from './TileGrip.vue';
 import { useBusy } from '../busy';
 import { useNarrow } from '../narrowScreen';
+import { DOCS_GAP, docsListStore } from '../documentsPaneSize';
 
 /**
  * A team's documents: what its agents write for the person (reports, specs, plans) and anything the person adds. Browse
@@ -169,26 +172,33 @@ const remove = (path: string) => work.run('docs', async () => {
 }, 'delete');
 
 // Move to Backlog (docs.moveToBacklog): the open text document becomes a backlog item for this team and leaves the
-// team's documents. After the move the preview closes, the list reloads and a note links to the item in the Backlog.
+// team's documents. A dialog asks first, with the item's type to choose (required, nothing picked for the person).
+// After the move the dialog and the preview close, the list reloads and a note links to the item in the Backlog; a
+// refusal stays in the dialog with the document still open.
 const moved = ref<string | null>(null);
-async function moveToBacklog() {
+const moving = ref<{ path: string; name: string; type: BacklogType | ''; error: string | null } | null>(null);
+function moveToBacklog() {
   const doc = open.value;
   fileMenu.value = false;
-  if (!doc || acting.value) return;
-  const ok = await confirmDialog({
-    message: `Move ${doc.name} to the backlog? It becomes a backlog item for ${props.team.name} and is removed from the team's documents.`,
-    okLabel: 'Move to Backlog',
-  });
-  if (!ok) return;
-  await work.run('docs', async () => {
-    moved.value = null;
-    const item = await call<BacklogItem>('docs.moveToBacklog', { path: doc.path });
-    if (!item) return;
-    if (open.value?.path === doc.path) { open.value = null; editing.value = false; }
-    await load();
-    moved.value = item.label;
-  }, 'backlog');
+  if (!doc || acting.value || readOnly.value) return;
+  moving.value = { path: doc.path, name: doc.name, type: '', error: null };
+  void nextTick(() => document.querySelector<HTMLElement>('[data-test=docs-move-type]')?.focus());
 }
+/** Cancel, Escape, the close button or the backdrop: nothing moves. A move still running keeps the dialog open. */
+function closeMove() { if (!doing('backlog')) moving.value = null; }
+const confirmMove = () => work.run('docs', async () => {
+  const m = moving.value;
+  const type = m?.type;
+  if (!m || !isBacklogType(type)) return;
+  m.error = null;
+  moved.value = null;
+  const item = await call<BacklogItem>('docs.moveToBacklog', { path: m.path, type });
+  if (!item) { m.error = error.value; error.value = null; return; }
+  moving.value = null;
+  if (open.value?.path === m.path) { open.value = null; editing.value = false; }
+  await load();
+  moved.value = item.label;
+}, 'backlog');
 
 const upload = (files: FileList | null) => work.run('docs', () => doUpload(files), 'upload');
 async function doUpload(files: FileList | null) {
@@ -216,6 +226,25 @@ const shownCrumbs = computed<{ label: string; path: string; title?: string }[]>(
 });
 const addOpen = ref(false);
 function backToList() { open.value = null; editing.value = false; }
+
+// The file list is as wide as its handle was dragged (documentsPaneSize.ts, one width for the dialog and the page); the
+// reader has the rest and never less than its minimum: the row is measured so the list gives way in a narrow window.
+const split = ref<HTMLElement | null>(null);
+const rowWidth = ref(Infinity);
+const listStore = docsListStore(rowWidth);
+let splitObserver: ResizeObserver | null = null;
+watch(split, (el) => {
+  splitObserver?.disconnect();
+  splitObserver = null;
+  if (!el) { rowWidth.value = Infinity; return; }
+  const measure = () => { rowWidth.value = el.clientWidth > 0 ? el.clientWidth : Infinity; };
+  measure();
+  if (typeof ResizeObserver !== 'undefined') { splitObserver = new ResizeObserver(measure); splitObserver.observe(el); }
+});
+onBeforeUnmount(() => { splitObserver?.disconnect(); splitObserver = null; });
+const splitColumns = computed(() => (phone.value ? undefined : { gridTemplateColumns: `${listStore.width.value}px minmax(0, 1fr)` }));
+/** The handle fills the gap right of the list (the list's border box starts at the row's left edge). */
+const gripPlace = computed(() => ({ left: `${listStore.width.value}px`, right: 'auto', width: `${DOCS_GAP}px` }));
 
 /** When an entry was last changed, short (the year only when it is not this year); the full time is its tooltip. */
 function when(iso: string | null | undefined): string {
@@ -278,11 +307,27 @@ onMounted(() => void load(''));
         </div>
       </form>
     </Modal>
+    <Modal v-if="moving" title="Move to Backlog" @close="closeMove">
+      <form class="create" data-test="docs-move" @submit.prevent="confirmMove">
+        <p class="move-q" data-test="docs-move-message">Move {{ moving.name }} to the backlog? It becomes a backlog item for {{ team.name }} and is removed from the team's documents.</p>
+        <div class="move-type">
+          <span>Type <span class="muted small">(required)</span></span>
+          <BacklogTypeSelect :value="moving.type" help data-test="docs-move-type" aria-label="Type" aria-required="true" :disabled="doing('backlog')" @pick="moving.type = $event" />
+        </div>
+        <p v-if="moving.error" class="error" data-test="docs-move-error">{{ moving.error }}</p>
+        <div class="foot">
+          <button type="button" data-test="docs-move-cancel" :disabled="doing('backlog')" @click="closeMove">Cancel</button>
+          <button class="primary" type="submit" data-test="docs-move-ok" :disabled="acting || !isBacklogType(moving.type)"
+            :title="isBacklogType(moving.type) ? undefined : 'Choose a type first'"><BusyLabel :busy="doing('backlog')" text="Moving…">Move to Backlog</BusyLabel></button>
+        </div>
+      </form>
+    </Modal>
     <p v-if="error" class="error" data-test="docs-error">{{ error }}</p>
     <p v-if="note" class="muted small" data-test="docs-note">{{ note }}</p>
     <p v-if="moved" class="muted small" data-test="docs-moved">Moved to the backlog as
       <a href="#" data-test="docs-moved-link" @click.prevent="openBacklogItem(moved)">{{ moved }}</a></p>
-    <div class="split" :class="{ reading: phone && fileShown }" data-test="docs-split">
+    <div ref="split" class="split" :class="{ reading: phone && fileShown }" :style="splitColumns" data-test="docs-split">
+      <TileGrip v-if="!phone" axis="w" :store="listStore" :style="gripPlace" />
       <ul v-show="!(phone && fileShown)" class="files" data-test="docs-list">
         <li v-if="!list && !error" class="loading"><LoadingNote text="Loading documents…" /></li>
         <li v-for="e in list?.entries ?? []" :key="e.path" :class="{ on: open?.path === e.path }">
@@ -354,7 +399,10 @@ onMounted(() => void load(''));
 .create input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .create .error { margin: 0; }
 .create .foot { display: flex; justify-content: flex-end; gap: 6px; }
-.split { display: grid; grid-template-columns: minmax(300px, 400px) 1fr; gap: 12px; min-height: 380px; }
+.create .move-q { margin: 0; }
+.move-type { display: flex; flex-direction: column; gap: 4px; }
+/* The list's column is set from its dragged width (documentsPaneSize.ts); the handle sits in the gap (TileGrip, placed absolutely). */
+.split { position: relative; display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 12px; min-height: 380px; }
 .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; overflow: auto; max-height: 60vh; }
 .files li { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--line-soft); }
 .files li.on { background: var(--hover); }

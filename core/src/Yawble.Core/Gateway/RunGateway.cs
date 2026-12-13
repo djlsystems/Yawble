@@ -689,10 +689,18 @@ public sealed partial class RunGateway : IAsyncDisposable
         var target = Redact(check.PathAndQuery);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timer.CancelAfter(CertCheckTimeout);
-        async Task Fail(string why)
+        async Task Fail(string why, string? reason = null)
         {
             Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, 502, "certificate check: " + why);
-            await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error($"the certificate check at {check.Host} could not be reached"), false, ct);
+            var message = $"the certificate check at {check.Host} could not be reached";
+            if (reason is null)
+            {
+                await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error(message), false, ct);
+                return;
+            }
+            await HttpWire.RespondAsync(s, 502, "Bad Gateway", "application/json",
+                Encoding.UTF8.GetBytes(Error($"{message}: {reason}. The host is allowed; this is not a refusal.")), false, ct,
+                [new(GatewayReasonHeader, reason)]);
         }
 
         IPAddress[] addresses;
@@ -702,10 +710,15 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            await Fail("name did not resolve");
+            await Fail("name did not resolve", "name did not resolve: " + check.Host);
             return;
         }
-        if (addresses.Length == 0 || (!_host.Options.AllowPrivateConnectTargets && addresses.Any(IsPrivate)))
+        if (addresses.Length == 0)
+        {
+            await Fail("name did not resolve", "name did not resolve: " + check.Host);
+            return;
+        }
+        if (!_host.Options.AllowPrivateConnectTargets && addresses.Any(IsPrivate))
         {
             await Fail("host resolves to a loopback, private or link-local address");
             return;
@@ -720,7 +733,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (Exception e) when (e is SocketException or IOException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            await Fail("could not connect");
+            await Fail("could not connect", $"could not connect: {check.Host}:{CertCheckHosts.Port}");
             return;
         }
         await using var _ = up;
@@ -866,7 +879,12 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (SocketException e)
         {
-            await Refuse("name did not resolve: " + e.SocketErrorCode);
+            await NameDidNotResolveAsync(s, head.Target, host, e.SocketErrorCode, ct);
+            return;
+        }
+        if (addresses.Length == 0)
+        {
+            await NameDidNotResolveAsync(s, head.Target, host, SocketError.NoData, ct);
             return;
         }
         if (!_host.Options.AllowPrivateConnectTargets && addresses.Any(IsPrivate))
@@ -883,8 +901,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            Write(GatewayEventKinds.UpstreamError, false, null, "CONNECT", head.Target, 502, e.Message);
-            await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("could not connect"), false, ct);
+            await CouldNotConnectAsync(s, head.Target, e.Message, ct);
             return;
         }
         await using var _ = up;
@@ -897,6 +914,31 @@ public sealed partial class RunGateway : IAsyncDisposable
     }
 
     private IConnectDialer Dialer => _host.Options.ConnectDialer ?? SocketConnectDialer.Instance;
+
+    /// <summary>The response header that says why the gateway answered 502 for a host it lets in.</summary>
+    public const string GatewayReasonHeader = "X-Yawble-Gateway";
+
+    /// <summary>
+    /// An allowed host whose name does not resolve: 502 (never a refusal, never a network ask), logged as
+    /// <see cref="GatewayEventKinds.UpstreamError"/>, with <see cref="GatewayReasonHeader"/> naming the host.
+    /// </summary>
+    private async Task NameDidNotResolveAsync(Stream s, string target, string host, SocketError code, CancellationToken ct)
+    {
+        Write(GatewayEventKinds.UpstreamError, false, null, "CONNECT", target, 502, "name did not resolve: " + code);
+        await HttpWire.RespondAsync(s, 502, "Bad Gateway", "application/json", Encoding.UTF8.GetBytes(Error(
+                $"CONNECT {target} failed: name did not resolve: {host}. The host is allowed; its name does not exist in DNS (yet) or " +
+                "could not be looked up. This is not a refusal: do not ask for the host again.")), false, ct,
+            [new(GatewayReasonHeader, "name did not resolve: " + host)]);
+    }
+
+    /// <summary>An allowed host that resolved but did not answer: 502 with <see cref="GatewayReasonHeader"/> naming host:port.</summary>
+    private async Task CouldNotConnectAsync(Stream s, string target, string detail, CancellationToken ct)
+    {
+        Write(GatewayEventKinds.UpstreamError, false, null, "CONNECT", target, 502, detail);
+        await HttpWire.RespondAsync(s, 502, "Bad Gateway", "application/json", Encoding.UTF8.GetBytes(Error(
+                $"CONNECT {target} failed: could not connect. The host is allowed but did not answer. This is not a refusal: do not ask for the host again.")),
+            false, ct, [new(GatewayReasonHeader, "could not connect: " + target)]);
+    }
 
     /// <summary>
     /// A CONNECT target split into host and port. Host and Port are null when the authority is malformed (no ':port',

@@ -399,4 +399,309 @@ public class RetroTests
             Assert.Empty(Retros(store));
         }
     }
+
+    // ------------------------------------------------------------------ the retrospective in the completing run
+
+    /// <summary>
+    /// The Manager splits the work in two (eventful) and declares it through the tool when both handed back; then
+    /// <paramref name="afterDeclare"/> runs in the same run and decides how it ends. A retro item's run declares "nothing worth
+    /// keeping"; the person reopening the deliverable gets a second declaration through the tool.
+    /// </summary>
+    private static ScriptedRunner FoldedTwoPieces(Func<RunContext, string, Task<RunResult>> afterDeclare, List<string> answers)
+    {
+        var handbacks = 0;
+        return new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => BusStore.RetroOf(m) is not null))
+                {
+                    await run.DeliverableCompleteAsync("nothing worth keeping", ct);
+                    return RunResult.Ok;
+                }
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource && m.CausationSeq is not null))
+                {
+                    answers.Add((await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "the one more thing is done" })).Text);
+                    return RunResult.Ok;
+                }
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource))
+                {
+                    await run.TellAsync("Ada", "part one", ct);
+                    await run.TellAsync("Bo", "part two", ct);
+                    return RunResult.Ok;
+                }
+                handbacks += run.Items.Count(m => m.Type == MessageTypes.Handback);
+                if (handbacks < 2) return RunResult.Ok;
+                var answer = await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "both parts done" });
+                Assert.False(answer.IsError, answer.Text);
+                answers.Add(answer.Text);
+                return await afterDeclare(run, answer.Text);
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("part one done", ct); return RunResult.Ok; })
+            .On("Alpha/Bo", async (run, ct) => { await run.HandbackAsync("part two done", ct); return RunResult.Ok; });
+    }
+
+    private static async Task<(TempDb Db, BusEngine Engine)> QuietTeam(ScriptedRunner runner)
+    {
+        var db = new TempDb();
+        var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200), IdleOffer = false });
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Bo", ct: Ct);
+        return (db, engine);
+    }
+
+    /// <summary>The deliverable a run's agent.completed records as its retrospective done in the run (retroDone), or null.</summary>
+    private static long? RetroDoneOf(Message m)
+    {
+        var node = JsonNode.Parse(m.Payload)?["retroDone"];
+        return node is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
+    }
+
+    [Fact]
+    public async Task TheManagersDeclaringRun_DoesTheRetro_ReadsTheDigest_AndNoRetroItemIsEverQueued()
+    {
+        TempDb? dbRef = null;
+        var queuedDuringRun = -1;
+        (string Text, bool IsError)? digest = null;
+        var answers = new List<string>();
+        var runner = FoldedTwoPieces(async (run, _) =>
+        {
+            using (var look = dbRef!.OpenStore()) queuedDuringRun = Retros(look).Length; // nothing queued at the declaration
+            digest = await Call(run, "deliverable_digest", []);
+            return RunResult.Ok;
+        }, answers);
+        var (db, engine) = await QuietTeam(runner);
+        dbRef = db;
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "ship both parts", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+
+            using var store = db.OpenStore();
+            var answer = Assert.Single(answers);
+            Assert.Contains(McpBusServer.DeclaredNext, answer);
+            Assert.EndsWith(BusEngine.RetroInRunText(root.Seq), answer);
+            Assert.Contains($"Deliverable {root.Seq} was eventful: before you end your turn, do its retrospective in this run (skills_get retrospective); " +
+                "do not call deliverable_complete again for it.", answer);
+            Assert.Equal(0, queuedDuringRun);
+            Assert.False(digest!.Value.IsError, digest.Value.Text);
+            Assert.StartsWith($"Deliverable {root.Seq} of team Alpha: completed,", digest.Value.Text);
+            // Read after the declaration and the run ended well: done, recorded on the run's end, and no retro item.
+            Assert.Empty(Retros(store));
+            var ended = Assert.Single(store.Deliverable(root.Seq), m => m.Type == MessageTypes.Completed && RetroDoneOf(m) is not null);
+            Assert.Equal("Alpha/Manager", ended.Source);
+            Assert.Equal(root.Seq, RetroDoneOf(ended));
+            Assert.True(store.RetroHandled(root.Seq));
+
+            // Reopened and declared again: the retrospective was done once, so no sentence and still no item.
+            await engine.PersonTellAsync("Alpha", "Manager", "one more thing", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet again");
+            Assert.Equal(2, answers.Count);
+            Assert.DoesNotContain("was eventful", answers[1]);
+            Assert.Equal(2, store.Deliverable(root.Seq).Count(m => m.Type == MessageTypes.DeliverableCompleted));
+            Assert.Empty(Retros(store));
+        }
+    }
+
+    public static TheoryData<string> FallbackEndings => ["no digest", "failed after the digest", "digest before the declaration"];
+
+    [Theory]
+    [MemberData(nameof(FallbackEndings))]
+    public async Task TheManagersDeclaringRun_WithoutTheDigestOrAGoodEnd_LeavesExactlyOneRetroItem_NeverTwo(string ending)
+    {
+        var answers = new List<string>();
+        var runner = FoldedTwoPieces(async (run, _) =>
+        {
+            switch (ending)
+            {
+                case "failed after the digest":
+                    await Call(run, "deliverable_digest", []);
+                    return RunResult.Fail("the agent crashed");
+                default:
+                    return RunResult.Ok;
+            }
+        }, answers);
+        if (ending == "digest before the declaration")
+        {
+            // The digest read before the declaration does not count: the retrospective comes after it.
+            var handbacks = 0;
+            runner.On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => BusStore.RetroOf(m) is not null)) { await run.DeliverableCompleteAsync("nothing worth keeping", ct); return RunResult.Ok; }
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource && m.CausationSeq is not null))
+                {
+                    answers.Add((await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "the one more thing is done" })).Text);
+                    return RunResult.Ok;
+                }
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource))
+                {
+                    await run.TellAsync("Ada", "part one", ct);
+                    await run.TellAsync("Bo", "part two", ct);
+                    return RunResult.Ok;
+                }
+                handbacks += run.Items.Count(m => m.Type == MessageTypes.Handback);
+                if (handbacks < 2) return RunResult.Ok;
+                await Call(run, "deliverable_digest", []);
+                answers.Add((await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "both parts done" })).Text);
+                return RunResult.Ok;
+            });
+        }
+        var (db, engine) = await QuietTeam(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "ship both parts", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+
+            using var store = db.OpenStore();
+            Assert.EndsWith(BusEngine.RetroInRunText(root.Seq), answers[0]);
+            var retro = Assert.Single(Retros(store));
+            Assert.Equal(root.Seq, BusStore.RetroOf(retro));
+            Assert.Equal(BusEngine.RetroText(root.Seq), Payload.Field(retro, "text"));
+            Assert.DoesNotContain(store.AllMessages(), m => m.Type == MessageTypes.Completed && RetroDoneOf(m) is not null);
+            // The retro item's own run ran and declared its deliverable: it triggers no retrospective of its own.
+            Assert.True(store.DeliverableDeclared(retro.Seq));
+
+            // Reopened and declared again: no sentence, still one item.
+            await engine.PersonTellAsync("Alpha", "Manager", "one more thing", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet again");
+            Assert.Equal(2, answers.Count);
+            Assert.DoesNotContain("was eventful", answers[1]);
+            Assert.Single(Retros(store));
+        }
+    }
+
+    [Fact]
+    public async Task AMemberDeclaring_QueuesTheRetroItemAtOnce_AndOnlyOne()
+    {
+        TempDb? dbRef = null;
+        var adaRuns = 0;
+        var queuedRightAfter = -1;
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", (_, _) => Task.FromResult(RunResult.Ok))
+            .On("Alpha/Ada", async (run, ct) =>
+            {
+                if (run.Items.Any(m => BusStore.RetroOf(m) is not null)) return RunResult.Ok;
+                if (adaRuns++ == 0) { await run.BlockedAsync("the build server is down", ct: ct); return RunResult.Ok; }
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource))
+                {
+                    await run.DeliverableCompleteAsync("report written", ct);
+                    using var look = dbRef!.OpenStore();
+                    queuedRightAfter = Retros(look).Length; // while the member's run is still running
+                }
+                return RunResult.Ok;
+            });
+        var (db, engine) = await QuietTeam(runner);
+        dbRef = db;
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Ada", "write the report", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            await engine.PersonTellAsync("Alpha", "Ada", "the server is back, finish it", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet again");
+
+            using var store = db.OpenStore();
+            Assert.True(store.DeliverableDeclared(root.Seq));
+            Assert.Equal(1, queuedRightAfter);
+            var retro = Assert.Single(Retros(store));
+            Assert.Equal(root.Seq, BusStore.RetroOf(retro));
+            Assert.Equal("agent.instruction.Alpha/Manager", retro.Type);
+        }
+    }
+
+    [Fact]
+    public async Task ASmallUneventfulDeliverable_DeclaredThroughTheTool_GetsNoSentenceAndNoItem()
+    {
+        string? answer = null;
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource)) await run.TellAsync("Ada", "fix the typo", ct);
+                else if (run.Items.Any(m => m.Type == MessageTypes.Handback))
+                    answer = (await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "typo fixed" })).Text;
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("fixed", ct); return RunResult.Ok; });
+        var (db, engine) = await QuietTeam(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "fix the typo in the readme", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            using var store = db.OpenStore();
+            Assert.True(store.DeliverableDeclared(root.Seq));
+            Assert.EndsWith(McpBusServer.DeclaredNext, answer!);
+            Assert.DoesNotContain("retrospective", answer!);
+            Assert.Empty(Retros(store));
+            Assert.False(store.RetroHandled(root.Seq));
+        }
+    }
+
+    [Fact]
+    public async Task TheManagersDeclaringRun_CutOffByAStop_GetsOneRetroItemAtTheNextStart_AndNoSecondAfterAnother()
+    {
+        using var db = new TempDb();
+        var declared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handbacks = 0;
+        string? answer = null;
+        var first = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource))
+                {
+                    await run.TellAsync("Ada", "part one", ct);
+                    await run.TellAsync("Bo", "part two", ct);
+                    return RunResult.Ok;
+                }
+                handbacks += run.Items.Count(m => m.Type == MessageTypes.Handback);
+                if (handbacks < 2) return RunResult.Ok;
+                answer = (await Call(run, "deliverable_complete", new JsonObject { ["delivered"] = "both parts done" })).Text;
+                await Call(run, "deliverable_digest", []); // read, but the run never ends well
+                declared.SetResult();
+                await Task.Delay(Timeout.Infinite, ct); // the core stops while it is still running
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("part one done", ct); return RunResult.Ok; })
+            .On("Alpha/Bo", async (run, ct) => { await run.HandbackAsync("part two done", ct); return RunResult.Ok; });
+        long root;
+        var engine = new BusEngine(db.OpenStore(), first, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200), IdleOffer = false });
+        await using (engine)
+        {
+            await engine.CreateTeamAsync("Alpha", ct: Ct);
+            await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+            await engine.AddMemberAsync("Alpha", "Bo", ct: Ct);
+            await engine.StartAsync(Ct);
+            root = (await engine.PersonTellAsync("Alpha", "Manager", "ship both parts", ct: Ct)).Seq;
+            await declared.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            using var look = db.OpenStore();
+            Assert.Empty(Retros(look));
+        }
+        Assert.EndsWith(BusEngine.RetroInRunText(root), answer!);
+
+        var retroRuns = 0;
+        ScriptedRunner Later() => new ScriptedRunner().On("Alpha/Manager", async (run, ct) =>
+        {
+            if (run.Items.Any(m => BusStore.RetroOf(m) is not null)) { retroRuns++; await run.DeliverableCompleteAsync("nothing worth keeping", ct); }
+            return RunResult.Ok;
+        });
+        for (var start = 1; start <= 2; start++)
+        {
+            var again = new BusEngine(db.OpenStore(), Later(), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(200), IdleOffer = false });
+            await using (again)
+            {
+                await again.StartAsync(Ct);
+                await Wait.UntilAsync(() => again.IsQuiescentAsync(Ct), $"quiet after start {start}");
+                using var store = db.OpenStore();
+                var retro = Assert.Single(Retros(store));
+                Assert.Equal(root, BusStore.RetroOf(retro));
+            }
+        }
+        Assert.Equal(1, retroRuns);
+    }
 }

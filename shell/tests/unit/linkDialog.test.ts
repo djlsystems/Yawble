@@ -2,20 +2,31 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
-import type { CloudAllows, LinkStatus } from '../../src/shared/coreTypes';
+import { awaitingText, endedText } from '../../src/renderer/src/linkEnded';
+import type { LinkStatus } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
+// The Cloud Link dialog against a fake core with the link.status contract: off | starting | awaiting | connecting |
+// connected | offline, awaiting {org, workgroup, requestedBy, expiresAt}, the one-shot ended {outcome, reason, rule, at},
+// link.pair / link.cancel / link.forget / link.dismissEnded / link.setAllows {yawbleAgent}.
+
+const HAND_OVER = "Attaching hands control of this computer's org-managed settings to the organization. Its Org Admins decide what runs here. You can detach at any time.";
+
 const base: LinkStatus = {
-  state: 'off', url: null, defaultUrl: 'https://cloud.yawble.ai/', pairUrl: null, machineName: 'DESK', code: null, codeExpiresAt: null,
-  instanceId: null, instanceName: null, org: null, workgroup: null, allowHostTerminals: false, viewers: [], error: null,
+  state: 'off', url: null, defaultUrl: 'https://cloud.yawble.ai/', pairUrl: null, machineName: 'DESK', appVersion: '1.42.0', code: null, codeExpiresAt: null,
+  awaiting: null, ended: null, instanceId: null, instanceName: null, org: null, workgroup: null, attachedBy: null, attachedAt: null, viewers: [], error: null,
 };
 
-const NONE: CloudAllows = { hostPrograms: false, conciergeActions: false, installs: false, credentials: false, backups: false, logs: false, agentTerminals: false, workStats: false };
+const AWAITING = { org: 'Acme', workgroup: 'Platform', requestedBy: 'pat@example.com', expiresAt: '2026-12-12T18:00:00Z' };
+const ATTACHED: Partial<LinkStatus> = {
+  state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK-cloud', org: 'Acme', workgroup: 'Platform',
+  attachedBy: 'pat@example.com', attachedAt: '2026-12-11T09:30:00Z', awaiting: null, code: null, pairUrl: null,
+};
 
-function fake() {
+function fake(start: Partial<LinkStatus> = {}) {
   const calls: { method: string; params: any }[] = [];
   const listeners = new Set<(e: CoreEvent) => void>();
-  let status: LinkStatus = { ...base };
+  let status: LinkStatus = { ...base, ...start };
   // yawble-agent's state as credentials.status says it (null: a core that sends no yawbleAgent).
   const agent: { state: string | null } = { state: null };
   const api = {
@@ -24,226 +35,261 @@ function fake() {
       if (method === 'credentials.status')
         return { claude: { mode: 'subscription' }, grok: { mode: 'login' }, ...(agent.state ? { yawbleAgent: { mode: 'yawbleCloud', cloud: { state: agent.state, message: null, siteHost: 'cloud.yawble.ai', orgName: 'Acme' } } } : {}) };
       if (method === 'link.pair') {
-        status = { ...status, state: 'pairing', url: params.url, code: 'ABCD-2345', pairUrl: `${params.url}pair?code=ABCD-2345` };
-      } else if (method === 'link.cancel') status = { ...base };
-      else if (method === 'link.confirm') status = { ...status, state: 'connecting', confirm: null, instanceId: 'i1', instanceName: 'DESK', org: 'Acme', workgroup: 'Platform' };
+        status = { ...status, state: 'starting', url: params.url, code: 'ABCD-2345', pairUrl: 'https://cloud.yawble.ai/attach?code=ABCD-2345', ended: null };
+      } else if (method === 'link.cancel') status = { ...base, ended: { outcome: 'cancelled', reason: 'You cancelled the request.', rule: null, at: '2026-12-11T10:00:00Z' } };
+      else if (method === 'link.dismissEnded') status = { ...status, ended: null };
+      else if (method === 'link.forget') status = { ...base };
       else if (method === 'link.setAllows') {
         if (!status.instanceId) throw new Error('bad_state: this computer is not attached to a cloud site');
-        const allows = { ...(status.allows ?? NONE), ...params };
-        status = { ...status, allows, allowHostTerminals: allows.hostPrograms };
-      } else if (method === 'link.setShowCode') {
-        // As the core: refused while this computer is not attached (no link settings to keep it in).
-        if (!status.instanceId) throw new Error('bad_state: this computer is not attached to a cloud site');
-        status = { ...status, showCode: params.show };
-      }
+        status = { ...status, allows: { ...status.allows, ...params } };
+      } else if (method !== 'link.status') throw new Error(`unexpected ${method}`);
       return status as any;
     },
     onEvent: (l: (e: CoreEvent) => void) => { listeners.add(l); return () => listeners.delete(l); },
   } as unknown as YawbleApi;
   const push = (s: Partial<LinkStatus>) => { status = { ...status, ...s }; for (const l of listeners) l({ event: 'link.state', data: status }); };
-  return { api, calls, push, agent };
+  return { api, calls, push, agent, methods: () => calls.map((c) => c.method) };
 }
 
-describe('the Cloud Link dialog', () => {
-  it('offers yawble.ai, pairs, opens the pair page in the browser and follows the pairing to connected', async () => {
+describe('the Cloud Link dialog: attach with the hand-over statement', () => {
+  it('Attach to an organization shows the statement first; Continue pairs, shows the code and opens the attach page', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const f = fake();
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
-    expect(w.text()).toContain('Attach this computer to yawble.ai so you (and your team) can see and control it from a browser.');
+    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
     expect((w.get('[data-test=link-url]').element as HTMLInputElement).value).toBe('https://cloud.yawble.ai/');
-    expect(w.get('[data-test=link-connect]').text()).toBe('Pair');
+    expect(w.get('[data-test=link-attach]').text()).toBe('Attach to an organization');
 
-    await w.get('[data-test=link-connect]').trigger('click');
+    await w.get('[data-test=link-attach]').trigger('click');
+    expect(w.get('[data-test=link-hand-over-text]').text()).toBe(HAND_OVER);
+    expect(w.get('[data-test=link-hand-over-continue]').text()).toBe('Continue');
+    expect(w.get('[data-test=link-hand-over-cancel]').text()).toBe('Cancel');
+    expect(f.methods()).toEqual(['link.status']);
+
+    await w.get('[data-test=link-hand-over-continue]').trigger('click');
     await flushPromises();
     expect(f.calls.find((c) => c.method === 'link.pair')!.params).toEqual({ url: 'https://cloud.yawble.ai/' });
-    expect(open).toHaveBeenCalledWith('https://cloud.yawble.ai/pair?code=ABCD-2345', '_blank');
+    expect(open).toHaveBeenCalledWith('https://cloud.yawble.ai/attach?code=ABCD-2345', '_blank');
+    expect(w.find('[data-test=link-hand-over]').exists()).toBe(false);
     expect(w.get('[data-test=link-code]').text()).toBe('ABCD-2345');
-    expect(w.get('[data-test=link-phase]').text()).toBe('Waiting for the cloud connection');
+    expect(w.get('[data-test=link-phase]').text()).toBe('Waiting for the request on the site');
     expect(w.get('[data-test=link-phase-detail]').text()).toContain('cloud.yawble.ai');
 
-    f.push({ state: 'pairing', error: 'cannot reach the cloud site: refused' });
+    // Unreachable while starting: said, still the code.
+    f.push({ error: 'cannot reach the cloud site: refused' });
     await flushPromises();
-    expect(w.get('[data-test=link-phase]').attributes('data-phase')).toBe('offline');
-
-    f.push({ state: 'connecting', error: null, code: null, pairUrl: null, instanceId: 'i1', instanceName: 'DESK', org: 'My Org', workgroup: 'My Workgroup' });
-    await flushPromises();
-    expect(w.get('[data-test=link-phase]').text()).toBe('Attached. Connecting to the cloud…');
-
-    f.push({ state: 'connected' });
-    await flushPromises();
-    expect(w.get('[data-test=link-phase]').text()).toBe('Connected');
-    expect(w.get('[data-test=link-phase-detail]').text()).toContain('DESK in My Org › My Workgroup');
-    await w.get('[data-test=link-done]').trigger('click');
-    expect(w.get('[data-test=link-name]').text()).toBe('DESK');
+    expect(w.get('[data-test=link-phase]').text()).toBe('Cannot reach the cloud, still trying');
+    expect(w.get('[data-test=link-code]').text()).toBe('ABCD-2345');
     open.mockRestore();
   });
 
-  it('can cancel a pairing and go back', async () => {
-    vi.spyOn(window, 'open').mockImplementation(() => null);
+  it('Cancel on the statement sends nothing and goes back', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const f = fake();
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
-    await w.get('[data-test=link-connect]').trigger('click');
+    await w.get('[data-test=link-attach]').trigger('click');
+    await w.get('[data-test=link-hand-over-cancel]').trigger('click');
+    await flushPromises();
+    expect(f.methods()).toEqual(['link.status']);
+    expect(open).not.toHaveBeenCalled();
+    expect(w.find('[data-test=link-hand-over]').exists()).toBe(false);
+    expect(w.find('[data-test=link-attach]').exists()).toBe(true);
+    open.mockRestore();
+  });
+
+  it('a refused link.pair shows the core\'s error and no code', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const f = fake();
+    const call = f.api.call;
+    Object.assign(f.api, { call: async (m: string, p?: unknown) => { if (m === 'link.pair') throw new Error('cannot reach the cloud site'); return (call as any)(m, p); } });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    await w.get('[data-test=link-attach]').trigger('click');
+    await w.get('[data-test=link-hand-over-continue]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=link-error]').text()).toContain('cannot reach the cloud site');
+    expect(w.find('[data-test=link-code]').exists()).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('Cancel while starting calls link.cancel', async () => {
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+    const f = fake({ state: 'starting', code: 'ABCD-2345', pairUrl: 'https://cloud.yawble.ai/attach?code=ABCD-2345' });
+    const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     await w.get('[data-test=link-cancel]').trigger('click');
     await flushPromises();
-    expect(w.find('[data-test=link-pairing]').exists()).toBe(false);
-    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
-  });
-
-  it('hides "Show members\' code" while this computer is not paired', async () => {
-    const f = fake();
-    const w = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
-    expect(w.find('[data-test=link-show-code]').exists()).toBe(false);
-    expect(f.calls.some((c) => c.method === 'link.setShowCode')).toBe(false);
-  });
-
-  it('shows "Show members\' code" when paired and toggles it with link.setShowCode', async () => {
-    const f = fake();
-    f.push({ state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK' });
-    const w = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    const box = () => w.get('[data-test=link-show-code]').element as HTMLInputElement;
-    expect(box().checked).toBe(true); // on unless turned off
-
-    await w.get('[data-test=link-show-code]').setValue(false);
-    await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setShowCode').map((c) => c.params)).toEqual([{ show: false }]);
-    expect(w.find('[data-test=link-error]').exists()).toBe(false);
-    expect(box().checked).toBe(false);
-
-    await w.get('[data-test=link-show-code]').setValue(true);
-    await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setShowCode').map((c) => c.params)).toEqual([{ show: false }, { show: true }]);
-    expect(box().checked).toBe(true);
-
-    // Detached by a status push: the box goes away with the attached view.
-    f.push({ ...base });
-    await flushPromises();
-    expect(w.find('[data-test=link-show-code]').exists()).toBe(false);
+    expect(f.methods()).toEqual(['link.status', 'link.cancel']);
+    expect(w.find('[data-test=link-starting]').exists()).toBe(false);
   });
 });
 
-describe('the Cloud Link dialog: what people may do from the browser', () => {
-  const attached: Partial<LinkStatus> = { state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK', allows: { ...NONE } };
-  const box = (w: ReturnType<typeof mount>, g: string) => w.get(`[data-test=link-allow-${g}]`).element as HTMLInputElement;
-
-  it('has a checkbox per group, with what it allows, all off at first, and says who gets them and what always stays here', async () => {
+describe('the Cloud Link dialog: awaiting an Org Admin', () => {
+  it('says whose approval it waits for, who asked and when it expires; Cancel request calls link.cancel', async () => {
     const f = fake();
-    f.push(attached);
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
-    const labels = w.findAll('label.check.group').map((l) => l.text());
-    expect(labels.map((t) => t.split(' ').slice(0, 2).join(' '))).toEqual(['Host terminals', 'Concierge actions', 'Installs and', 'Credentials, connections', 'Backups and', 'Logs clean-up', 'Agent terminals', 'Work statistics']);
-    for (const g of ['hostPrograms', 'conciergeActions', 'installs', 'credentials', 'backups', 'logs', 'agentTerminals', 'workStats']) expect(box(w, g).checked, g).toBe(false);
-    expect(w.get('[data-test=link-allow-credentials-text]').text()).toContain('Secret values are never written to the audit log or any other log.');
-    expect(w.get('[data-test=link-allow-installs-text]').text()).toContain("Windows may ask for an administrator's permission");
-    expect(w.get('[data-test=link-allow-who]').text()).toContain("everyone with full access in this computer's workgroup (its Workgroup Owners and Workgroup Members, and the Org Admins), not only you");
-    expect(w.get('[data-test=link-allow-who]').text()).toContain('Workgroup Visitors only look');
-    const local = w.get('[data-test=link-always-local]').text();
-    expect(local).toContain('changing these Cloud Link settings');
-    expect(local).toContain('pairing, approving and revoking yawble-companion programs');
-    expect(box(w, 'all').checked).toBe(false);
+    f.push({ state: 'awaiting', code: null, pairUrl: null, awaiting: AWAITING });
+    await flushPromises();
+    const text = w.get('[data-test=link-awaiting-text]').text();
+    expect(text).toBe(awaitingText(AWAITING));
+    expect(text.startsWith('Waiting for an Org Admin of Acme to approve (requested by pat@example.com')).toBe(true);
+    expect(text).toContain('; expires ');
+    expect(text).not.toContain('unknown');
+    expect(w.get('[data-test=link-awaiting-workgroup]').text()).toBe('Workgroup: Platform');
+    expect(w.find('[data-test=link-code]').exists()).toBe(false);
+    expect(w.get('[data-test=link-cancel-request]').text()).toBe('Cancel request');
+
+    await w.get('[data-test=link-cancel-request]').trigger('click');
+    await flushPromises();
+    expect(f.methods()).toEqual(['link.status', 'link.cancel']);
+    expect(w.find('[data-test=link-awaiting]').exists()).toBe(false);
+    // The core keeps "cancelled" as ended: said once in the dialog.
+    expect(w.get('[data-test=link-ended-text]').text()).toBe('You cancelled the request.');
   });
 
-  it('turns one group on with link.setAllows, and Allow everything sets every group', async () => {
-    const f = fake();
-    f.push(attached);
+  it('the text with the request time when the core gives one, and with unknown parts', () => {
+    expect(awaitingText({ ...AWAITING, requestedAt: '2026-12-11T09:00:00Z' })).toMatch(/^Waiting for an Org Admin of Acme to approve \(requested by pat@example\.com, .+; expires .+\)$/);
+    expect(awaitingText({ org: null, workgroup: null, requestedBy: null, expiresAt: null })).toBe('Waiting for an Org Admin of the organization to approve (requested by someone; expires unknown)');
+    expect(awaitingText(null)).toBe('Waiting for an Org Admin of the organization to approve (requested by someone; expires unknown)');
+    expect(awaitingText({ ...AWAITING, expiresAt: 'soon' })).toContain('expires soon');
+  });
+
+  it('approved: goes straight to the attached view (no Connect step)', async () => {
+    const f = fake({ state: 'awaiting', awaiting: AWAITING });
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
-    await w.get('[data-test=link-allow-backups]').setValue(true);
+    expect(w.find('[data-test=link-awaiting]').exists()).toBe(true);
+    f.push({ ...ATTACHED, state: 'connecting' });
     await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ backups: true }]);
-    expect(box(w, 'backups').checked).toBe(true);
-    expect(box(w, 'all').indeterminate).toBe(true);
-
-    await w.get('[data-test=link-allow-all]').setValue(true);
+    expect(w.find('[data-test=link-awaiting]').exists()).toBe(false);
+    expect(w.get('[data-test=link-state]').text()).toBe('Connecting…');
+    expect(w.find('[data-test=link-confirm-connect]').exists()).toBe(false);
+    f.push({ state: 'connected' });
     await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setAllows').at(-1)!.params).toEqual({
-      hostPrograms: true, conciergeActions: true, installs: true, credentials: true, backups: true, logs: true, agentTerminals: true, workStats: true });
-    expect(box(w, 'all').checked).toBe(true);
-    expect(box(w, 'agentTerminals').checked).toBe(true);
-    expect(box(w, 'workStats').checked).toBe(true);
-
-    await w.get('[data-test=link-allow-all]').setValue(false);
-    await flushPromises();
-    expect(box(w, 'hostPrograms').checked).toBe(false);
-    expect(box(w, 'workStats').checked).toBe(false);
-    expect(box(w, 'all').checked).toBe(false);
+    expect(w.get('[data-test=link-state]').text()).toBe('Connected');
+    expect(f.methods().filter((m) => ['link.pair', 'link.cancel', 'link.status'].includes(m))).toEqual(['link.status']);
   });
+});
 
-  it('offers Work statistics, off by default, says what the cloud may read, and turns it on alone', async () => {
-    const f = fake();
-    f.push(attached);
-    const w = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    expect(box(w, 'workStats').checked).toBe(false);
-    expect(w.get('[data-test=link-allow-workStats]').element.closest('label')!.textContent).toContain('Work statistics');
-    const text = w.get('[data-test=link-allow-workStats-text]').text();
-    expect(text).toContain('deliverables were open, completed and closed');
-    expect(text).toContain('agent and script hours');
-    expect(text).toContain('Nothing else');
-    expect(text).toContain('read-only access may see it too');
-    await w.get('[data-test=link-allow-workStats]').setValue(true);
-    await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ workStats: true }]);
-    expect(box(w, 'workStats').checked).toBe(true);
-    expect(box(w, 'all').indeterminate).toBe(true);
-  });
-
-  it('takes Work statistics as off unless link.status says exactly workStats: true', async () => {
-    for (const given of [{ WorkStats: true }, { workStats: 'true' }, { workStats: 1 }, {}]) {
-      const f = fake();
-      f.push({ ...attached, allows: { ...NONE, workStats: undefined, ...given } as unknown as CloudAllows });
+describe('the Cloud Link dialog: a request that ended', () => {
+  for (const [outcome, reason, rule, expected] of [
+    ['denied', 'Robin denied the request', null, 'Robin denied the request'],
+    ['expired', 'No Org Admin answered within 72 hours', null, 'No Org Admin answered within 72 hours'],
+    ['refused', 'The plan allows 3 computers', 'computer-limit', 'The plan allows 3 computers (rule: computer-limit)'],
+    ['refused', 'Update Yawble to attach (rule: min-version)', 'min-version', 'Update Yawble to attach (rule: min-version)'],
+    ['denied', null, null, 'An Org Admin denied the request to attach this computer.'],
+    ['expired', '  ', null, 'No Org Admin answered the request to attach this computer in time.'],
+    ['other', null, null, 'The request to attach this computer ended.'],
+  ] as const) {
+    it(`${outcome} (${reason ?? 'no reason'}): shown once, then dismissed with link.dismissEnded`, async () => {
+      const f = fake({ ended: { outcome, reason, rule, at: '2026-12-11T10:00:00Z' } });
       const w = mount(LinkDialog, { props: { api: f.api } });
       await flushPromises();
-      expect(box(w, 'workStats').checked, JSON.stringify(given)).toBe(false);
+      expect(w.get('[data-test=link-ended-text]').text()).toBe(expected);
+      expect(endedText({ outcome, reason, rule, at: null })).toBe(expected);
+      // The attach button is still there: attach again at once if wanted.
+      expect(w.find('[data-test=link-attach]').exists()).toBe(true);
+      await w.get('[data-test=link-ended-ok]').trigger('click');
+      await flushPromises();
+      expect(f.methods()).toEqual(['link.status', 'link.dismissEnded']);
+      expect(w.find('[data-test=link-ended]').exists()).toBe(false);
       w.unmount();
-    }
-  });
 
-  it('reads an older core that says only whether host terminals are allowed', async () => {
-    const f = fake();
-    f.push({ ...attached, allows: undefined, allowHostTerminals: true });
+      // The next open does not show it again.
+      const v = mount(LinkDialog, { props: { api: f.api } });
+      await flushPromises();
+      expect(v.find('[data-test=link-ended]').exists()).toBe(false);
+      v.unmount();
+    });
+  }
+
+  it('emits each status it gets, so the window follows a dismissal', async () => {
+    const f = fake({ ended: { outcome: 'denied', reason: 'Robin denied the request', rule: null, at: null } });
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
-    expect(box(w, 'hostPrograms').checked).toBe(true);
-    expect(box(w, 'installs').checked).toBe(false);
-    expect(box(w, 'yawbleAgent').checked).toBe(true); // the yawble-agent item: on unless the core says it is off
+    await w.get('[data-test=link-ended-ok]').trigger('click');
+    await flushPromises();
+    const changed = w.emitted('changed') as LinkStatus[][];
+    expect(changed.at(-1)![0].ended).toBeNull();
+  });
+});
+
+describe('the Cloud Link dialog: attached', () => {
+  it('shows status, organization, workgroup, attached by, since, computer and version, and Detach', async () => {
+    const f = fake(ATTACHED);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-state]').text()).toBe('Connected');
+    expect(w.get('[data-test=link-org]').text()).toBe('Acme');
+    expect(w.get('[data-test=link-workgroup]').text()).toBe('Platform');
+    expect(w.get('[data-test=link-attached-by]').text()).toBe('pat@example.com');
+    expect(w.get('[data-test=link-attached-at]').text()).not.toBe('—');
+    expect(w.get('[data-test=link-attached-at]').text()).toContain('2026');
+    expect(w.get('[data-test=link-computer]').text()).toBe('DESK');
+    expect(w.get('[data-test=link-version]').text()).toBe('1.42.0');
+    expect(w.get('[data-test=link-forget]').text()).toBe('Detach this computer');
+
+    await w.get('[data-test=link-forget]').trigger('click');
+    await flushPromises();
+    expect(f.methods()).toContain('link.forget');
+    expect(w.find('[data-test=link-attached]').exists()).toBe(false);
+    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
+  });
+
+  it('offline says so with the error; missing facts read as a dash', async () => {
+    const f = fake({ ...ATTACHED, state: 'offline', error: 'connection refused', attachedBy: null, attachedAt: null, appVersion: null, machineName: undefined, org: null, workgroup: null });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-state]').text()).toBe('Offline (retrying)');
+    expect(w.get('[data-test=link-detail]').text()).toContain('connection refused');
+    for (const t of ['link-org', 'link-workgroup', 'link-attached-by', 'link-attached-at', 'link-version']) expect(w.get(`[data-test=${t}]`).text(), t).toBe('—');
+    expect(w.get('[data-test=link-computer]').text()).toBe('DESK-cloud');
+    expect(w.text()).not.toMatch(/null|undefined/);
+  });
+
+  it('the removed parts are gone: Connect step, members\' code, what people may do from the browser', async () => {
+    for (const s of [{}, ATTACHED, { state: 'awaiting' as const, awaiting: AWAITING }, { state: 'starting' as const, code: 'ABCD-2345' }]) {
+      const f = fake(s);
+      const w = mount(LinkDialog, { props: { api: f.api } });
+      await flushPromises();
+      for (const gone of ['link-confirm', 'link-confirm-connect', 'link-confirm-decline', 'link-show-code', 'link-allow-all', 'link-allow-who', 'link-always-local',
+        'link-allow-hostPrograms', 'link-allow-workStats', 'tip-link-show-code', 'tip-link-allows'])
+        expect(w.find(`[data-test=${gone}]`).exists(), `${gone} in ${JSON.stringify(s)}`).toBe(false);
+      expect(w.text()).not.toContain("Show members' code");
+      expect(w.text()).not.toContain('What people may do here from the browser');
+      expect(w.text()).not.toContain('Connect this computer');
+      w.unmount();
+    }
   });
 });
 
 describe('the Cloud Link dialog: the yawble-agent item', () => {
-  const attached: Partial<LinkStatus> = { state: 'connected', url: 'https://cloud.yawble.ai/', instanceId: 'i1', instanceName: 'DESK', org: 'Acme', allows: { ...NONE, yawbleAgent: true } };
+  const attached: Partial<LinkStatus> = { ...ATTACHED, allows: { yawbleAgent: true } };
   const box = (w: ReturnType<typeof mount>) => w.get('[data-test=link-allow-yawbleAgent]').element as HTMLInputElement;
 
   it('is on by default and says agents here use yawble-agent, billed to the organization of the link', async () => {
-    for (const allows of [{ ...NONE, yawbleAgent: true }, { ...NONE }, undefined]) {
-      const f = fake();
+    for (const allows of [{ yawbleAgent: true }, {}, undefined]) {
+      const f = fake({ ...attached, allows });
       f.agent.state = 'ready';
-      f.push({ ...attached, allows });
       const w = mount(LinkDialog, { props: { api: f.api } });
       await flushPromises();
       expect(box(w).checked, JSON.stringify(allows)).toBe(true);
       expect(box(w).disabled).toBe(false);
       expect(w.get('[data-test=link-allow-yawbleAgent-text]').text()).toBe('Agents on this computer use yawble-agent, billed to Acme');
-      expect(w.find('[data-test=link-allow-yawbleAgent-org-off]').exists()).toBe(false);
       w.unmount();
     }
-    // No organization named: the line still reads.
-    const f = fake();
-    f.push({ ...attached, org: null });
+    const f = fake({ ...attached, org: null });
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     expect(w.get('[data-test=link-allow-yawbleAgent-text]').text()).toBe('Agents on this computer use yawble-agent, billed to your organization');
   });
 
-  it('toggles with link.setAllows { yawbleAgent }, alone; Allow everything leaves it as it is', async () => {
-    const f = fake();
-    f.push(attached);
+  it('toggles with link.setAllows { yawbleAgent } only', async () => {
+    const f = fake(attached);
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     await w.get('[data-test=link-allow-yawbleAgent]').setValue(false);
@@ -253,100 +299,23 @@ describe('the Cloud Link dialog: the yawble-agent item', () => {
     await w.get('[data-test=link-allow-yawbleAgent]').setValue(true);
     await flushPromises();
     expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ yawbleAgent: false }, { yawbleAgent: true }]);
-    expect(box(w).checked).toBe(true);
-
-    await w.get('[data-test=link-allow-all]').setValue(true);
-    await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setAllows').at(-1)!.params).not.toHaveProperty('yawbleAgent');
-    expect(w.findAll('label.check.group').some((l) => l.find('[data-test=link-allow-yawbleAgent]').exists())).toBe(false);
   });
 
-  it('turned off by the organization: greyed and disabled with the reason, until it comes back on', async () => {
-    const f = fake();
+  it('turned off by the organization: greyed and disabled with the reason', async () => {
+    const f = fake(attached);
     f.agent.state = 'orgOff';
-    f.push(attached);
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     expect(box(w).disabled).toBe(true);
     expect(w.get('[data-test=link-yawble-agent]').classes()).toContain('off');
     expect(w.get('[data-test=link-allow-yawbleAgent-org-off]').text()).toBe('Turned off by your organization');
-    w.unmount();
-
-    // Back on: the next open reads it again and the item is usable.
-    f.agent.state = 'ready';
-    const v = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    expect(box(v).disabled).toBe(false);
-    expect(v.get('[data-test=link-yawble-agent]').classes()).not.toContain('off');
-    expect(v.find('[data-test=link-allow-yawbleAgent-org-off]').exists()).toBe(false);
   });
 
-  it('a failed or missing yawble-agent read leaves the item usable; not attached: no item and no read', async () => {
+  it('not attached: no item and no read', async () => {
     const f = fake();
     const w = mount(LinkDialog, { props: { api: f.api } });
     await flushPromises();
     expect(w.find('[data-test=link-allow-yawbleAgent]').exists()).toBe(false);
     expect(f.calls.some((c) => c.method === 'credentials.status')).toBe(false);
-    w.unmount();
-
-    const g = fake();
-    g.push(attached);
-    const call = g.api.call;
-    Object.assign(g.api, { call: async (method: string, params?: unknown) => { if (method === 'credentials.status') throw new Error('no'); return (call as any)(method, params); } });
-    const v = mount(LinkDialog, { props: { api: g.api } });
-    await flushPromises();
-    expect(box(v).disabled).toBe(false);
-    expect(v.find('[data-test=link-error]').exists()).toBe(false);
-  });
-});
-
-describe('the Cloud Link dialog: an attachment waits for the answer', () => {
-  const waiting: Partial<LinkStatus> = {
-    state: 'confirm', code: null, pairUrl: null, url: 'https://cloud.yawble.ai/',
-    confirm: { account: 'pat@example.com', org: 'Acme', workgroup: 'Platform', instanceName: 'DESK' },
-  };
-
-  it('shows who attached the computer and what that allows, and connects only on Connect', async () => {
-    const f = fake();
-    const w = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    f.push(waiting);
-    await flushPromises();
-
-    expect(w.get('[data-test=link-phase]').text()).toBe('Connect this computer?');
-    expect(w.find('[data-test=link-code]').exists()).toBe(false);
-    expect(w.get('[data-test=link-confirm-account]').text()).toBe('pat@example.com');
-    expect(w.get('[data-test=link-confirm-org]').text()).toBe('Acme');
-    expect(w.get('[data-test=link-confirm-workgroup]').text()).toBe('Platform');
-    expect(w.get('[data-test=link-confirm-name]').text()).toBe('DESK');
-    expect(w.get('[data-test=link-confirm-site]').text()).toBe('cloud.yawble.ai');
-    const warning = w.get('[data-test=link-confirm-warning]').text();
-    expect(warning).toContain('Everyone with full access in Acme › Platform (its Workgroup Owners and Workgroup Members, and the Org Admins, not only you)');
-    expect(warning).toContain('stay on this computer until you allow them in Settings › Cloud Link');
-    expect(f.calls.map((c) => c.method)).toEqual(['link.status']);
-
-    await w.get('[data-test=link-confirm-connect]').trigger('click');
-    await flushPromises();
-    // Attached now: yawble-agent's state is read once, for its item.
-    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.confirm', 'credentials.status']);
-    expect(w.find('[data-test=link-confirm]').exists()).toBe(false);
-    expect(w.get('[data-test=link-phase]').text()).toBe('Attached. Connecting to the cloud…');
-  });
-
-  it('Do not connect declines it: nothing is attached', async () => {
-    const f = fake();
-    const w = mount(LinkDialog, { props: { api: f.api } });
-    await flushPromises();
-    f.push({ ...waiting, confirm: { account: null, org: null, workgroup: null, instanceName: null } });
-    await flushPromises();
-    // A site that does not name the account: said plainly, and the warning names the site.
-    expect(w.get('[data-test=link-confirm-account]').text()).toBe('an account the site does not name');
-    expect(w.get('[data-test=link-confirm-warning]').text()).toContain('Everyone with full access in cloud.yawble.ai');
-
-    await w.get('[data-test=link-confirm-decline]').trigger('click');
-    await flushPromises();
-    expect(f.calls.map((c) => c.method)).toEqual(['link.status', 'link.cancel']);
-    expect(w.find('[data-test=link-confirm]').exists()).toBe(false);
-    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
   });
 });

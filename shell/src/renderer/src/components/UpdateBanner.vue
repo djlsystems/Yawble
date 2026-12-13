@@ -6,7 +6,7 @@ import type { UpdateStatus } from '../../../shared/coreTypes';
 import { HOST_TASKS_UNREAD, hostTasksOf, hostTasksRunning, whenWaitEnds, type HostTask } from '../../../shared/hostTasks';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
-import { cloudAllowed, cloudLine } from '../cloudAllows';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy } from '../updateActivity';
 
 /**
@@ -161,9 +161,9 @@ defineExpose({ checkNow, refresh });
     </template>
     <template v-else-if="api.remote">
       <span class="text">Yawble {{ status!.latest }} is available. The app restarts on the computer to install it.</span>
-      <button v-if="status!.canInstall && status!.state === 'available'" type="button" :disabled="busy === 'download' || !cloudAllowed(api, 'installs')"
+      <button v-if="status!.canInstall && status!.state === 'available'" type="button" :disabled="busy === 'download' || readOnly"
         data-test="update-download" @click="download"><BusyLabel :busy="busy === 'download'" text="Downloading…">Download</BusyLabel></button>
-      <span v-if="!cloudAllowed(api, 'installs')" class="small" data-test="update-remote-note">{{ cloudLine('installs') }}</span>
+      <span v-if="readOnly" class="small" data-test="update-remote-note">{{ READ_ONLY_TITLE }}</span>
     </template>
     <template v-else-if="adminOnly">
       <span class="text" data-test="update-admin-only">Yawble {{ status!.latest }} is available. It is installed for everyone on this computer, so your administrator installs updates.</span>

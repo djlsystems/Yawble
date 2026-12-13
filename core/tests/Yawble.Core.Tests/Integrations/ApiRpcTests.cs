@@ -128,7 +128,7 @@ public class ApiRpcTests
         var made = (await r.Rpc("integrations.connectionSave", Again(false)))!; // not asked: a new one
         Assert.NotEqual(first["id"]!.GetValue<long>(), made["id"]!.GetValue<long>());
         Assert.Null(made["reused"]);
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), RemoteAccess.Refusal("integrations.connectionSave", Again(true), new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("integrations.connectionSave", Again(true), RemoteAccess.Read));
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public class ApiRpcTests
         var id = Other().Single()!["id"]!.GetValue<long>();
         await r.Rpc("integrations.apiDeleteRule", new JsonObject { ["id"] = id });
         Assert.Empty(Other());
-        Assert.Null(RemoteAccess.Refusal("integrations.apiDeleteRule", new JsonObject { ["id"] = 1 }, Yawble.Core.Link.CloudAllows.None)); // as mcpDeleteRule is
+        Assert.Null(RemoteAccess.Refusal("integrations.apiDeleteRule", new JsonObject { ["id"] = 1 })); // as mcpDeleteRule is
     }
 
     static JsonNode await_(Task<JsonNode?> t) => t.GetAwaiter().GetResult()!;
@@ -246,22 +246,19 @@ public class ApiRpcTests
     }
 
     [Theory]
-    [InlineData("integrations.connections", null)]
-    [InlineData("integrations.connectionSave", null)]
-    [InlineData("integrations.connectionRemove", null)]
-    [InlineData("integrations.connectionTest", null)]
-    [InlineData("integrations.connectionAttention", null)]
-    [InlineData("integrations.apiSave", null)]
-    [InlineData("integrations.apiRemove", null)]
-    [InlineData("integrations.discover", "api")]
-    public void RemoteAccess_RefusesConnectionsAndApiSetup(string method, string? kind)
+    [InlineData("integrations.connections", null, true)]
+    [InlineData("integrations.connectionSave", null, false)]
+    [InlineData("integrations.connectionRemove", null, false)]
+    [InlineData("integrations.connectionTest", null, false)]
+    [InlineData("integrations.connectionAttention", null, true)]
+    [InlineData("integrations.apiSave", null, false)]
+    [InlineData("integrations.apiRemove", null, false)]
+    [InlineData("integrations.discover", "api", false)]
+    public void RemoteAccess_AllowsConnectionsAndApiSetupToAFullViewer_AVisitorOnlyReads(string method, string? kind, bool reads)
     {
         var p = kind is null ? null : new JsonObject { ["kind"] = kind, ["name"] = "pets" };
-        foreach (var terminals in new[] { true, false })
-            Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: terminals)));
-        // "Credentials, connections and sign-ins" on: a full viewer may; a Visitor still only reads.
-        Assert.Null(RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(Credentials: true), RemoteAccess.Full));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, p, Yawble.Core.Link.CloudAllows.All, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, p, RemoteAccess.Full));
+        Assert.Equal(reads ? null : RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
     }
 
     [Theory]
@@ -274,7 +271,6 @@ public class ApiRpcTests
     public void RemoteAccess_AllowsApiListEnableAndChecklist(string method, string? kind)
     {
         var p = kind is null ? null : new JsonObject { ["kind"] = kind, ["name"] = "pets" };
-        foreach (var terminals in new[] { true, false })
-            Assert.Null(RemoteAccess.Refusal(method, p, new Yawble.Core.Link.CloudAllows(HostPrograms: terminals)));
+        Assert.Null(RemoteAccess.Refusal(method, p));
     }
 }

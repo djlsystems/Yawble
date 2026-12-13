@@ -9,7 +9,7 @@ namespace Yawble.Core.Code;
 /// <summary>
 /// The code browser's RPCs (code.open / list / read / download / close) and its code.changed push, wired to the
 /// members' clones. The work is in the Yawble.CodeBrowser library; this maps its refusals to RPC errors and lets
-/// only the person's window and cloud viewers (RemoteAccess, and the Cloud Link's "Show members' code" setting) call.
+/// only the person's window and cloud viewers (RemoteAccess) call.
 /// </summary>
 public sealed class CodeBrowserRpc(CodeBrowserService service)
 {

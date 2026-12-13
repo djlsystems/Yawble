@@ -359,7 +359,7 @@ public class DeliverableExpiryTests
     [Fact]
     public void ClosingOrCompletingADeliverable_EndsEveryCardNotEndedYet_WithHowItEnded()
     {
-        using var db = new TempDb();
+        using var db = new TempDb().WithTeams("payments");
         var board = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(board);
         var at = Start.AddHours(5);

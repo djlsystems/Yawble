@@ -2,7 +2,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
-afterEach(() => { stopConfirmStubs(); });
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
+afterEach(() => { stopConfirmStubs(); applyRemoteAccess('full'); });
 import IntegrationsPanel from '../../src/renderer/src/components/IntegrationsPanel.vue';
 import IntegrationDialog from '../../src/renderer/src/components/IntegrationDialog.vue';
 import type { IntegrationInfo } from '../../src/shared/coreTypes';
@@ -98,13 +99,17 @@ describe('integrations page and dialog', () => {
     w.unmount();
   });
 
-  it('login via terminal calls openLogin, and is replaced by the command text in a remote view', async () => {
+  it('login via terminal calls openLogin (the window and full remote access), and is replaced by the command text for a Visitor', async () => {
     const local = fakeApi(base({ 'integrations.openLogin': () => ({ ok: true, command: 'gh auth login' }) }));
     const w = mount(IntegrationDialog, { props: { api: local.api, kind: 'cli', name: 'gh', teams } });
     await flushPromises();
     await w.find('[data-test=dialog-login]').trigger('click');
     expect(local.calls.find((c) => c.method === 'integrations.openLogin')!.params).toMatchObject({ name: 'gh' });
     const remote = fakeApi(base(), true);
+    const full = mount(IntegrationDialog, { props: { api: remote.api, kind: 'cli', name: 'gh', teams } });
+    await flushPromises();
+    expect(full.find('[data-test=dialog-login]').exists()).toBe(true);
+    applyRemoteAccess('read');
     const r = mount(IntegrationDialog, { props: { api: remote.api, kind: 'cli', name: 'gh', teams } });
     await flushPromises();
     expect(r.find('[data-test=dialog-login]').exists()).toBe(false);

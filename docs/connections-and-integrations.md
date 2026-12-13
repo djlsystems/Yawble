@@ -363,8 +363,8 @@ example, takes it from a Connection that holds a GitHub token.
 - **When it cannot be read.** If the Connection is gone, its field is empty, or it needs reconnecting, the program
   does not start. The asker is told which secret is missing, by variable and Connection name, and the run record
   notes it. Fix the Connection and ask again.
-- **Over Cloud Link** secrets show by name only. They can be added, removed or re-pointed from the browser only while
-  **Credentials, connections and sign-ins** is allowed in Settings > Cloud Link.
+- **Over Cloud Link** secrets show by name only. A viewer with full access can add, remove or re-point them from the
+  browser.
 - **A secret's value must be at least 8 characters**, so the log can hide it; a shorter one stops the run as above. A
   value over several lines (a key file) is hidden line by line.
 
@@ -445,7 +445,7 @@ companion, can ask to allow the action with `integration_action_allow { team, in
   **Always allow** for this team saves. It never allows a whole API or a pattern.
 - It always waits for your yes in the window.
 - It is refused for an unknown API or action, an API that is not turned on for the team, or a sign-in action. When the action is already allowed it answers "already allowed" and changes nothing.
-- Over [Cloud Link](#over-cloud-link) it runs only in a Concierge turn while **Concierge actions** is allowed.
+- Over [Cloud Link](#over-cloud-link) it runs in a Concierge turn a viewer with full access started.
 - The rule is an ordinary rule: you can see, edit or remove it in the API's checklist for the team.
 
 ### The checklist
@@ -574,8 +574,8 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
 - Editing keeps the stored password when you leave the box empty. A new address, server, port or user name with no
   new password makes the Connection **untested** again.
 - An email account cannot sign in a web API or an MCP server.
-- Over [Cloud Link](#over-cloud-link) an email account is shown and changed only while **Credentials, connections and
-  sign-ins** is allowed, like every Connection.
+- Over [Cloud Link](#over-cloud-link) an email account is shown and changed by a viewer with full access, like every
+  Connection.
 
 ## What agents see
 
@@ -590,20 +590,12 @@ Agents never see a Connection, a secret, a session, a rule they could change, or
 
 ## Over Cloud Link
 
-A remote viewer through [Cloud Link](cloud-link.md) can see integrations, approve or decline requests, answer network
-requests, and run Discover and save rules for CLIs the app knows or that are already set up on this computer. The
-rest follows the groups in Settings > Cloud Link (see
-[What people may do from the browser](cloud-link.md#what-people-may-do-from-the-browser)); while a group is off, the
-browser shows its buttons disabled with a line that names the group:
-
-- **Credentials, connections and sign-ins**: seeing or changing Connections, and setting or changing the secret a
-  program agents may run takes from a Connection; every sign-in (OAuth, website logins, MCP server sign-ins, and
-  opening a terminal to sign a CLI in), each finished on the computer, where the browser or terminal opens; adding,
-  removing or discovering an API; importing MCP servers, and adding, changing or reading a remote MCP server.
-- **Host terminals and programs**: adding an MCP server, setting up a program agents may run, allowing or running for
-  the first time a program an agent asked for, or adding a CLI the app does not know.
-- **Concierge actions**: a Concierge's `integration_action_allow` (a team allow rule for one API action) in a turn
-  started from the browser.
-- **Installs and updates**: **Install** for a tool an agent asked for.
+A remote viewer through [Cloud Link](cloud-link.md) with full access (an Org Admin, or a Workgroup Owner or Workgroup
+Member of the computer's workgroup) can do here what the window does: see integrations, approve or decline requests,
+answer network requests, see and change Connections and the secrets programs take from them, sign in (OAuth, website
+logins, MCP server sign-ins, a terminal to sign a CLI in; each finished on the computer, where the browser or terminal
+opens), add, remove or discover APIs, import and change MCP servers, set up programs agents may run, add CLIs, and
+**Install** a tool an agent asked for. A Workgroup Visitor sees integrations and changes nothing (see
+[What people may do from the browser](cloud-link.md#what-people-may-do-from-the-browser)).
 
 See also: [Features](features.md).

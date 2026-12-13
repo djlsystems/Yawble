@@ -110,8 +110,8 @@ public sealed class CommitsResolveRpcTests : IAsyncLifetime
         foreach (var p in new[] { new JsonObject { ["ids"] = Ids("cafe123") }, new JsonObject { ["team"] = "web", ["ids"] = Ids("cafe123") } })
         {
             Assert.True(RemoteAccess.Reads("git.commitsResolve", p));
-            Assert.Null(RemoteAccess.Refusal("git.commitsResolve", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("git.commitsResolve", p, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+            Assert.Null(RemoteAccess.Refusal("git.commitsResolve", p, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal("git.commitsResolve", p, RemoteAccess.Full));
         }
         Assert.True(AuditLog.IsReadOnly("git.commitsResolve"));
     }

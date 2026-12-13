@@ -43,7 +43,7 @@ public class BacklogAttachmentsContractTests
         public async Task<JsonObject> Call(string method, object p) =>
             (await Service.DispatchAsync(method, JsonSerializer.SerializeToNode(p)!.AsObject(), Ct))!.AsObject();
 
-        public async Task<long> Item() => (await Call("backlog.add", new { title = "Fix the login form", body = "It fails" }))["id"]!.GetValue<long>();
+        public async Task<long> Item() => (await Call("backlog.add", new { title = "Fix the login form", body = "It fails", type = "Fix" }))["id"]!.GetValue<long>();
 
         public async ValueTask DisposeAsync()
         {
@@ -93,12 +93,12 @@ public class BacklogAttachmentsContractTests
     public void AViewer_ReadsAnItemsFile_ButCannotAttachOrRemoveOne()
     {
         var p = new JsonObject { ["id"] = 1, ["name"] = "a.txt" };
-        Assert.Null(RemoteAccess.Refusal("backlog.attachment", p, CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("backlog.attachment", p, CloudAllows.None, RemoteAccess.Full));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("backlog.attach", p, CloudAllows.None, RemoteAccess.Read));
-        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("backlog.detach", p, CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal("backlog.attach", p, CloudAllows.None, RemoteAccess.Full));
-        Assert.Null(RemoteAccess.Refusal("backlog.detach", p, CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("backlog.attachment", p, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("backlog.attachment", p, RemoteAccess.Full));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("backlog.attach", p, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("backlog.detach", p, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("backlog.attach", p, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("backlog.detach", p, RemoteAccess.Full));
         Assert.True(AuditLog.IsReadOnly("backlog.attachment"));
         Assert.False(AuditLog.IsReadOnly("backlog.attach"));
         Assert.False(AuditLog.IsReadOnly("backlog.detach"));

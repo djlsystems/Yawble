@@ -116,7 +116,7 @@ public sealed class McpBusServer : IBusEndpoint
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalLong(a, "card"), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
-                "deliverable_complete" => Sent(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)) + DeclaredNextFor(run.Engine, run.Member.TeamId),
+                "deliverable_complete" => DeclaredText(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)),
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
                 "hire" => Hired(await run.HireAsync(a.OptText("name", trim: false), a.OptText("cli", trim: false), a.OptText("job", trim: false), a.OptText("role", trim: false), ct)),
@@ -220,6 +220,11 @@ public sealed class McpBusServer : IBusEndpoint
         var (auto, never) = engine.PullRequestModesOf(teamId);
         return Teams.RepoPullRequests.DeclaredNext(DeclaredNext, auto, never);
     }
+
+    /// <summary>deliverable_complete's answer: what happens next, then the retrospective when it is due in this run.</summary>
+    private string DeclaredText(Message completed) =>
+        Sent(completed) + DeclaredNextFor(run.Engine, run.Member.TeamId)
+        + (run.RetroDue == completed.CorrelationId ? Bus.BusEngine.RetroInRunText(completed.CorrelationId) : "");
 
     private static string Woken(DateTimeOffset due) =>
         $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
@@ -365,7 +370,9 @@ public sealed class McpBusServer : IBusEndpoint
                                        "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
         Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add a follow-up item for the person to review.",
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
-            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false)),
+            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false),
+            ("type", "string", "add (needed): what kind of work it is; pick the type that best fits the work. " +
+                               string.Join(" ", Yawble.Core.Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")), false)),
         Tool("lease", "The computer's heavy-work lease: take it (acquire) before the repository's full test suite, a full build, an image build or anything else heavy, " +
                       "and release it as soon as that command finishes. When busy you are queued in order: call wait and repeat it until you hold the lease; " +
                       "never end your turn or start a timer to wait for it.",
@@ -411,7 +418,8 @@ public sealed class McpBusServer : IBusEndpoint
         Tool("request_host", "Ask the person to allow the hosts your work needs (a 403 \"host not on this agent's allowlist\", e.g. api.nuget.org for dotnet restore). " +
                              "Name every host the card needs in ONE call (hosts): they are one Needs you entry the person answers with one click. " +
                              "The person answers in Needs you; an allowed host is reachable from your next run. Then hand back blocked on those hosts: " +
-                             "never retry in a loop, never try another site.",
+                             "never retry in a loop, never try another site. A 502 \"name did not resolve\" (header X-Yawble-Gateway) is not a refusal: " +
+                             "the host is allowed and its name does not exist in DNS; do not ask for it, report it to the Manager.",
             ("host", "string", "One exact host name, e.g. api.nuget.org (no scheme, port, path or wildcard). Give host or hosts.", false),
             ToolParam.Strings("hosts", $"Several exact host names in one call, e.g. [\"api.nuget.org\", \"registry.npmjs.org\"] (at most {Integrations.NetworkAskFilter.MaxHostsPerRequest}).", false),
             ("reason", "string", "One line on what you need it for, e.g. 'restore NuGet packages for the xUnit test project'.", true)),

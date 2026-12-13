@@ -5,7 +5,7 @@ import type {
   AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { readOnly } from '../remoteAccess';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
@@ -17,7 +17,6 @@ import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
 import ProgramOptionsForm from './ProgramOptionsForm.vue';
 import TaskAskCard from './TaskAskCard.vue';
-import { cloudAllowed, onlyOnComputerText } from '../cloudAllows';
 
 /**
  * Programs agents may run: per team, what the person allowed to run on this computer, outside the sandbox. Each entry
@@ -109,8 +108,8 @@ const askEachTime = (t: HostTaskInfo) => act(async () => {
  * the new cover is shown instead. Turning it off is Ask me each time.
  */
 const covering = ref<{ name: string; answer: AlwaysAllowAnswer } | null>(null);
-/** An entry an agent asked for and the person never allowed on the computer: over the Cloud Link only under "Host terminals and programs". */
-const onlyHere = (t: HostTaskInfo) => t.confirmed === false && !cloudAllowed(api, 'hostPrograms');
+/** An entry an agent asked for and the person never allowed on the computer: not from a read-only view (a Visitor). */
+const onlyHere = (t: HostTaskInfo) => t.confirmed === false && readOnly.value;
 function toggleAlways(t: HostTaskInfo) {
   const name = t.def.name;
   if (t.approval === 'always') {
@@ -273,10 +272,10 @@ onMounted(load);
           </div>
         </div>
         <button v-if="t.runningRunId" :disabled="busy" data-test="task-stop" @click="cancel(t.runningRunId)"><BusyLabel :busy="doing === `stop:${t.runningRunId}`" text="Stopping…">Stop</BusyLabel></button>
-        <button v-else :disabled="busy || (t.confirmed === false && !cloudAllowed(api, 'hostPrograms'))" data-test="task-run-now"
-          :title="t.confirmed === false && !cloudAllowed(api, 'hostPrograms') ? onlyOnComputerText('hostPrograms') : 'Run it now yourself'" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
+        <button v-else :disabled="busy || onlyHere(t)" data-test="task-run-now"
+          :title="onlyHere(t) ? READ_ONLY_TITLE : 'Run it now yourself'" @click="runNow(t)"><BusyLabel :busy="doing === `run:${t.def.name}`" text="Starting…">Run now</BusyLabel></button>
         <button :disabled="busy" data-test="task-advanced" aria-haspopup="dialog" @click="openForm(t.def.name)">Advanced</button>
-        <label v-if="!readOnly" class="switch" data-test="task-always" :title="onlyHere(t) ? onlyOnComputerText('hostPrograms') : t.approval === 'always' ? 'On: agents run it without asking you. Turn off to be asked before each run.' : 'Off: you are asked before each run.'">
+        <label v-if="!readOnly" class="switch" data-test="task-always" :title="onlyHere(t) ? READ_ONLY_TITLE : t.approval === 'always' ? 'On: agents run it without asking you. Turn off to be asked before each run.' : 'Off: you are asked before each run.'">
           <input type="checkbox" role="switch" data-test="task-always-switch" :checked="t.approval === 'always'" :disabled="busy || onlyHere(t)" @click.prevent="onSwitch($event, t)" />
           <BusyLabel :busy="doing === `always:${t.def.name}`" text="Always allow…">Always allow</BusyLabel>
         </label>

@@ -54,8 +54,8 @@ public sealed record CommitInfo(
 {
     public bool IsMerge => Parents is { Count: > 1 };
 
-    /// <summary>The window's contract (git.commitShow); absent optional fields are left out. <paramref name="codeShown"/>: false for a cloud viewer when members' code is not shown.</summary>
-    public JsonObject ToJson(bool codeShown = true)
+    /// <summary>The window's contract (git.commitShow); absent optional fields are left out. codeShown is always true (every viewer sees the diffs).</summary>
+    public JsonObject ToJson()
     {
         if (!Found) return new JsonObject { ["found"] = false, ["goneReason"] = GoneReason, ["sha"] = Sha };
         var o = new JsonObject
@@ -93,7 +93,7 @@ public sealed record CommitInfo(
         where["tags"] = new JsonArray([.. w.Tags.Select(t => (JsonNode?)t)]);
         o["where"] = where;
         o["files"] = new JsonArray([.. (Files ?? []).Select(f => (JsonNode)f.ToJson())]);
-        o["codeShown"] = codeShown;
+        o["codeShown"] = true;
         return o;
     }
 }
@@ -429,7 +429,7 @@ public sealed partial class TeamRepos
         // A short ID matches by prefix (the IDs are stored in full, lower case).
         cmd.CommandText = """
             SELECT kind, member, branch, deliverable_id, extra FROM code_events
-            WHERE team = $t COLLATE NOCASE AND kind IN ('commit', 'merge-team', 'branch-deleted') AND (sha = $s OR (length($s) < 40 AND substr(sha, 1, length($s)) = $s))
+            WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND kind IN ('commit', 'merge-team', 'branch-deleted') AND (sha = $s OR (length($s) < 40 AND substr(sha, 1, length($s)) = $s))
             ORDER BY CASE kind WHEN 'commit' THEN 0 WHEN 'merge-team' THEN 1 ELSE 2 END, CASE kind WHEN 'branch-deleted' THEN -id ELSE id END LIMIT 1;
             """;
         cmd.Parameters.AddWithValue("$t", team);
@@ -449,7 +449,7 @@ public sealed partial class TeamRepos
     private string? DeletedFromOf(string team, string sha)
     {
         using var c = Open();
-        return c.Scalar("SELECT branch FROM code_events WHERE team = $t COLLATE NOCASE AND kind = 'branch-deleted' AND sha = $s ORDER BY id DESC LIMIT 1;",
+        return c.Scalar("SELECT branch FROM code_events WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND kind = 'branch-deleted' AND sha = $s ORDER BY id DESC LIMIT 1;",
             ("$t", team), ("$s", sha.ToLowerInvariant())) as string;
     }
 
@@ -493,7 +493,7 @@ public sealed partial class TeamRepos
     private long? CardOf(string team, string member, long deliverable)
     {
         using var c = Open();
-        return c.Scalar("SELECT id FROM board_cards WHERE team = $t COLLATE NOCASE AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;",
+        return c.Scalar("SELECT id FROM board_cards WHERE team_id = (SELECT id FROM teams WHERE name = $t) AND member = $m COLLATE NOCASE AND deliverable = $w ORDER BY id DESC LIMIT 1;",
             ("$t", team), ("$m", member), ("$w", deliverable)) is long id ? id : null;
     }
 

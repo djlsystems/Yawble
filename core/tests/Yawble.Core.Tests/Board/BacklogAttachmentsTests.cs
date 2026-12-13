@@ -47,7 +47,7 @@ public class BacklogAttachmentsTests
 
         public async Task<long> ReadyItem(string title = "Fix the login form", string body = "It fails on Safari")
         {
-            var id = (await Call("backlog.add", new { title, body }))["id"]!.GetValue<long>();
+            var id = (await Call("backlog.add", new { title, body, type = "Fix" }))["id"]!.GetValue<long>();
             await Call("backlog.edit", new { id, state = "ready" });
             return id;
         }
@@ -181,7 +181,7 @@ public class BacklogAttachmentsTests
         Assert.Equal(Png, File.ReadAllBytes(paths[0]));
         var list = "\n\nThe person attached 2 files to this item. Open each with your file-reading tool to read it:\n- " + paths[0] + "\n- " + paths[1];
         Assert.EndsWith(list, await rig.ToldManager());
-        Assert.Equal("B001: Fix the login form\n\nIt fails on Safari" + list, await rig.Show("B001"));
+        Assert.Equal("B001 [ready] [Fix]: Fix the login form\n\nIt fails on Safari" + list, await rig.Show("B001"));
 
         // Again with one file: the folder is replaced, and one file reads in the singular.
         await rig.Call("backlog.detach", new { id, name = "log.txt" });
@@ -197,7 +197,7 @@ public class BacklogAttachmentsTests
         var id = await rig.ReadyItem();
         await rig.Call("backlog.dispatch", new { id, teamId = rig.TeamId });
         Assert.EndsWith("Declare the work complete with deliverable_complete when every card is done.", await rig.ToldManager());
-        Assert.Equal("B001: Fix the login form\n\nIt fails on Safari", await rig.Show("B001"));
+        Assert.Equal("B001 [ready] [Fix]: Fix the login form\n\nIt fails on Safari", await rig.Show("B001"));
         Assert.False(Directory.Exists(Path.Combine(rig.Docs, "attachments", "B001")));
     }
 }

@@ -60,7 +60,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 
 const item = (id: number, title: string): BacklogItem => ({
   id, label: `B00${id}`, title, body: `# ${title}`, state: 'pending', createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
-  archivedAt: null, dispatchedAt: null, dispatchedTeam: null, dispatchCount: 0, inFlight: false,
+  archivedAt: null, dispatchedAt: null, dispatchedTeam: null, dispatchCount: 0, inFlight: false, type: 'Feature',
 } as BacklogItem);
 const backlogApi = () => fakeApi({
   'backlog.list': () => [item(1, 'First'), item(2, 'Second'), item(3, 'Third')],

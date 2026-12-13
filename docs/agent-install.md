@@ -69,8 +69,8 @@ Runs still start yawble-agent with `YAWBLE_AGENT_NO_UPDATE=1`: it never updates 
 ## The RPCs (the contract the shell builds on)
 
 Permission for `agents.install` and `agents.update` is unchanged from `agents.install`: the person in the window, or a
-Cloud Link full viewer while **Installs and updates** is on (`CloudGroup.Installs`); anyone else gets `forbidden`
-(a cloud viewer with the group off gets the group's refusal text). Both are audited.
+Cloud Link viewer with full access; anyone else gets `forbidden` (a Workgroup Visitor gets the read-only refusal).
+Both are audited.
 
 ### `agents.install` `{cli: "yawble-agent"}`
 

@@ -219,7 +219,7 @@ describe('the Kanban board on a phone', () => {
 
 const item = (id: number, title: string, over: Partial<BacklogItem> = {}): BacklogItem => ({
   id, label: `B00${id}`, title, body: `# ${title}`, state: 'pending', createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
-  archivedAt: null, dispatchedAt: null, dispatchedTeam: null, dispatchCount: 0, inFlight: false, ...over,
+  archivedAt: null, dispatchedAt: null, dispatchedTeam: null, dispatchCount: 0, inFlight: false, type: 'Feature', ...over,
 } as BacklogItem);
 function backlogApi() {
   let items = [item(1, 'First'), item(2, 'Second'), item(3, 'Third')];
@@ -294,7 +294,7 @@ describe('the Backlog on a phone', () => {
     const row = w.findAll('[data-test=backlog-row]')[1]!;
     expect(row.attributes('draggable')).toBe('true');
     expect(row.find('[title="Higher priority"]').exists()).toBe(true);
-    expect(w.findAll('thead th').length).toBe(8); // the pick checkbox, #, Id, Title, Status, Team, Modified, the row's actions
+    expect(w.findAll('thead th').length).toBe(9); // the pick checkbox, #, Id, Title, Type, Status, Team, Modified, the row's actions
     await row.trigger('click');
     await settle();
     expect(w.find('[data-test=backlog-item-back]').exists()).toBe(false);

@@ -10,7 +10,7 @@ const wf = (id: number, title: string, state: string, lastAt: string) =>
 const deliverables = [wf(402, 'Backlog item B002', 'completed', '2026-11-11T10:00:00Z'), wf(413, 'Backlog item B009', 'completed', '2026-11-11T12:00:00Z'), wf(77, 'Told directly', 'open', '2026-11-11T09:00:00Z')];
 const backlog = [1, 2, 3].map((id) => ({
   id, label: `B00${id}`, team: 'payments', title: `Item ${id}`, body: '', state: 'ready', position: id, createdAt: '', updatedAt: '',
-  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0,
+  archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature',
 }));
 
 /** The Deliverables page's rows (deliverables.list / deliverables.get) for the same deliverables. */

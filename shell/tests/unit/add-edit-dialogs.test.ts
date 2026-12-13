@@ -50,7 +50,7 @@ afterEach(() => { document.body.innerHTML = ''; resetBacklogDraft(); });
 
 describe('Backlog: + Add item', () => {
   const item = { id: 11, label: 'B011', team: null, title: 'Faster search', body: '', state: 'pending', position: 1, createdAt: '', updatedAt: '',
-    archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0 };
+    archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature' };
   function backlog(add: () => unknown = () => item) {
     return fakeApi({ 'backlog.list': () => [], 'backlog.item': () => ({ ...item, dispatches: [] }), 'backlog.add': add });
   }
@@ -61,6 +61,7 @@ describe('Backlog: + Add item', () => {
     await flushPromises();
     return w;
   }
+  const pickType = (w: VueWrapper, type: string) => w.get('[data-test=backlog-new-type]').setValue(type);
 
   it('opens the New backlog item dialog with the focus in the title; nothing is inline on the page', async () => {
     const { api } = backlog();
@@ -78,10 +79,44 @@ describe('Backlog: + Add item', () => {
     const w = await open(api);
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
     await w.get('[data-test=backlog-new-body]').setValue('Under a second.');
+    await pickType(w, 'Feature');
     await w.get('[data-test=backlog-new-save]').trigger('click');
     await flushPromises();
-    expect(sent('backlog.add').map((c) => c.params)).toEqual([{ title: 'Faster search', body: 'Under a second.' }]);
+    expect(sent('backlog.add').map((c) => c.params)).toEqual([{ title: 'Faster search', body: 'Under a second.', type: 'Feature' }]);
     expect(dialog(w).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('needs a type: none is chosen at first, Add stays disabled until one is, and each type says what it means', async () => {
+    const { api, sent } = backlog();
+    const w = await open(api);
+    const select = w.get('[data-test=backlog-new-type]').element as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(select.selectedOptions[0]?.textContent).toBe('Choose a type…');
+    expect([...select.options].filter((o) => !o.disabled).map((o) => o.value)).toEqual(['Fix', 'Feature', 'Infrastructure', 'Research', 'Other']);
+    const help = dialog(w).get('[data-test=backlog-type-help]').text();
+    for (const words of ['Fix: broken or wrong today: bugs, regressions, flaky or wrong tests, leaks', 'Feature: new or changed behaviour people use',
+      'Infrastructure: build, release, deploy, cloud/Azure, CI tooling, migrations-only or plumbing with no user-visible change',
+      'Research: design docs, measurements, investigations, throwaway prototypes, no product code', 'Other: fits none of these']) expect(help).toContain(words);
+
+    await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    const save = () => w.get('[data-test=backlog-new-save]').element as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    expect(save().title).toBe('Choose a type first');
+    await w.get('[data-test=backlog-new-title]').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(sent('backlog.add')).toHaveLength(0);
+
+    await pickType(w, 'Infrastructure');
+    expect(save().disabled).toBe(false);
+    await w.get('[data-test=backlog-new-save]').trigger('click');
+    await flushPromises();
+    expect(sent('backlog.add').map((c) => c.params)).toEqual([{ title: 'Faster search', body: '', type: 'Infrastructure' }]);
+
+    // The next new item starts without a type again.
+    await w.get('[data-test=backlog-add]').trigger('click');
+    await flushPromises();
+    expect((w.get('[data-test=backlog-new-type]').element as HTMLSelectElement).value).toBe('');
     w.unmount();
   });
 
@@ -108,6 +143,7 @@ describe('Backlog: + Add item', () => {
     const { api } = backlog(() => { throw new Error('The title is taken.'); });
     const w = await open(api);
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    await pickType(w, 'Fix');
     await w.get('[data-test=backlog-new-save]').trigger('click');
     await flushPromises();
     expect(dialog(w).find('[data-test=backlog-new-error]').text()).toContain('The title is taken.');
@@ -121,6 +157,7 @@ describe('Backlog: + Add item', () => {
     const { api } = backlog(() => call.promise);
     const w = await open(api);
     await w.get('[data-test=backlog-new-title]').setValue('Faster search');
+    await pickType(w, 'Fix');
     await w.get('[data-test=backlog-new-save]').trigger('click');
     await escape();
     expect(dialog(w).exists()).toBe(true);
@@ -153,6 +190,7 @@ describe('Backlog: + Add item', () => {
     input.dispatchEvent(new Event('change'));
     await settle();
     expect(w.findAll('[data-test=backlog-new-attachment]')).toHaveLength(1);
+    await pickType(w, 'Feature');
     await w.get('[data-test=backlog-new-save]').trigger('click');
     await escape();
     expect(dialog(w).exists()).toBe(true);

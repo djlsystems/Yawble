@@ -5,9 +5,8 @@ import { CodeBrowser, type CodeBrowserApi } from '@yawble/code-browser';
 import AgentCardView from '../../src/renderer/src/components/MemberPane.vue';
 import CodeDialog from '../../src/renderer/src/components/CodeDialog.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
-import LinkDialog from '../../src/renderer/src/components/LinkDialog.vue';
 import { closeCode, codeTarget, openCode } from '../../src/renderer/src/codeDialog';
-import type { AgentCard, LinkStatus } from '../../src/shared/coreTypes';
+import type { AgentCard } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 
@@ -206,44 +205,5 @@ describe('the Code browser in the shell', () => {
     await flushPromises();
     expect(w2.get('[data-test=code-not-shown]').text()).toContain("This file isn't shown (binary / 3.4 MB)");
     expect(w2.find('[data-test=code-not-shown-download]').exists()).toBe(true);
-  });
-});
-
-describe('Settings > Cloud Link: "Show members\' code to cloud viewers"', () => {
-  const base: LinkStatus = {
-    state: 'connected', url: 'https://cloud.yawble.ai/', code: null, codeExpiresAt: null, instanceId: 'i1', instanceName: 'DESK', org: null, workgroup: null,
-    allowHostTerminals: false, viewers: [], error: null,
-  };
-  function fake(status: LinkStatus) {
-    const calls: { method: string; params: any }[] = [];
-    let s = status;
-    const api = {
-      call: async (method: string, params?: any) => {
-        calls.push({ method, params });
-        if (method === 'link.setShowCode') s = { ...s, showCode: params.show };
-        return s as any;
-      },
-      onEvent: () => () => {},
-    } as unknown as YawbleApi;
-    return { api, calls };
-  }
-
-  it('is on by default and turning it off calls link.setShowCode', async () => {
-    const f = fake({ ...base });
-    const w = mount(LinkDialog, { props: { api: f.api, inline: true } });
-    await flushPromises();
-    const box = w.get('[data-test=link-show-code]');
-    expect((box.element as HTMLInputElement).checked).toBe(true);
-    expect(w.text()).toContain("Show members' code to cloud viewers");
-    await box.setValue(false);
-    await flushPromises();
-    expect(f.calls.find((c) => c.method === 'link.setShowCode')!.params).toEqual({ show: false });
-    expect((w.get('[data-test=link-show-code]').element as HTMLInputElement).checked).toBe(false);
-  });
-
-  it('shows the setting as the core says it', async () => {
-    const w = mount(LinkDialog, { props: { api: fake({ ...base, showCode: false }).api, inline: true } });
-    await flushPromises();
-    expect((w.get('[data-test=link-show-code]').element as HTMLInputElement).checked).toBe(false);
   });
 });

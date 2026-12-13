@@ -21,6 +21,11 @@ public class AgentProfileTests
         public void Move(AgentUser user, string toAgent) => Moved.Add((user, toAgent));
     }
 
+    private sealed class NoTerminal : Yawble.Core.Agents.IUpdateTerminal
+    {
+        public void Open(string title, IReadOnlyList<string> command) => throw new InvalidOperationException("no terminal in tests");
+    }
+
     private static (TempDb Db, AgentProfileStore Store, AgentChangeLog Log) Make(IAgentUsage? usage = null)
     {
         var db = new TempDb();
@@ -230,14 +235,15 @@ public class AgentProfileTests
     }
 
     [Fact]
-    public async Task TheRpcListsDuplicatesChecksAndShowsHistory_AndOnlyItsReadsAreAllowedRemotely()
+    public async Task TheRpcListsDuplicatesChecksAndShowsHistory_AndARemoteVisitorOnlyReads()
     {
         var (db, store, log) = Make();
         using var _ = db;
         var rpc = new AgentProfileRpc(store, log);
         Assert.True(AgentProfileRpc.Handles("agentProfiles.list"));
-        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.history", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.history", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agentProfiles.duplicate", null));
         var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = "claude", ["name"] = "Mine" }, Ct))!.AsObject();
         Assert.Equal("claude", (string?)made["baseCli"]);
         var bad = (await rpc.DispatchAsync("agentProfiles.check", new() { ["baseCli"] = "claude", ["argsBefore"] = new System.Text.Json.Nodes.JsonArray("--mcp-config") }, Ct))!.AsArray();
@@ -246,5 +252,88 @@ public class AgentProfileTests
         var history = (await rpc.DispatchAsync("agentProfiles.history", new() { ["agent"] = "claude" }, Ct))!.AsArray();
         Assert.Equal("opus", (string?)history[0]!["effectiveModel"]);
         Assert.Equal(8, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task TheRpcSendsEachAgentsCliId_TheIdAgentsModelsTakes()
+    {
+        var (db, store, log) = Make();
+        using var _ = db;
+        var rpc = new AgentProfileRpc(store, log);
+        var rows = (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Select(r => r!.AsObject()).ToList();
+        var builtIns = rows.Where(r => !(bool)r["custom"]!).ToList();
+        Assert.Equal(AgentClis.Ids.Order(), builtIns.Select(r => (string)r["baseCli"]!).Order());
+        Assert.All(builtIns, r => Assert.Equal((string?)r["name"], (string?)r["baseCli"]));
+        Assert.Contains(builtIns, r => (string?)r["baseCli"] == "yawble-agent");
+        Assert.Contains(builtIns, r => (string?)r["baseCli"] == "grok-unified");
+
+        // A duplicate of each sends its base CLI's id too, and that id is what the RPC's own calls take back.
+        foreach (var id in new[] { "yawble-agent", "grok-unified" })
+        {
+            var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = id, ["name"] = "Mine " + id }, Ct))!.AsObject();
+            Assert.Equal(id, (string?)made["baseCli"]);
+            var set = (await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = (string?)made["baseCli"], ["model"] = "m-" + id }, Ct))!.AsObject();
+            Assert.Equal(id, (string?)set["baseCli"]);
+        }
+    }
+
+    [Fact]
+    public async Task AgentsModelsAnswersForTheIdsTheProfileRpcSends()
+    {
+        var (db, store, log) = Make();
+        using var _ = db;
+        var sent = (await new AgentProfileRpc(store, log).DispatchAsync("agentProfiles.list", null, Ct))!.AsArray()
+            .Select(r => (string)r!["baseCli"]!).ToList();
+        await using var kit = await Yawble.Core.Tests.Launch.LaunchKit.StartAsync();
+        var info = new Yawble.Core.Agents.AgentInfoRpc(kit.Launcher, kit.Defaults, new Yawble.Core.Agents.ModelCatalog(), kit.Clis, kit.Records,
+            new Yawble.Core.Launch.SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        foreach (var id in new[] { "yawble-agent", "grok-unified" })
+        {
+            Assert.Contains(id, sent);
+            var models = await info.DispatchAsync("agents.models", new() { ["cli"] = id }, Ct);
+            Assert.NotNull(models!["models"]);
+        }
+        // The old form ("yawbleagent") is what the picker used to send: not an agent.
+        await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => info.DispatchAsync("agents.models", new() { ["cli"] = "yawbleagent" }, Ct));
+    }
+
+    [Theory]
+    [InlineData("YawbleAgent", AgentCli.YawbleAgent)]
+    [InlineData("GrokUnified", AgentCli.GrokUnified)]
+    [InlineData("Claude", AgentCli.Claude)]
+    [InlineData("yawble-agent", AgentCli.YawbleAgent)]
+    [InlineData("grok-unified", AgentCli.GrokUnified)]
+    [InlineData("codex", AgentCli.Codex)]
+    public async Task ACustomAgentStoredInTheOldOrTheNewFormStillReads(string stored, AgentCli cli)
+    {
+        var (db, store, log) = Make();
+        using var _ = db;
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection(db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO agent_profiles (name, base_cli, custom, default_model, created_at, updated_at) VALUES ('Stored', $c, 1, '', 't', 't');";
+            cmd.Parameters.AddWithValue("$c", stored);
+            cmd.ExecuteNonQuery();
+        }
+        Assert.Equal(cli, store.Get("Stored")!.BaseCli);
+        Assert.Equal(cli, store.CliOf("Stored"));
+        var row = (await new AgentProfileRpc(store, log).DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Single(r => (string?)r!["name"] == "Stored")!;
+        Assert.Equal(cli.Id(), (string?)row["baseCli"]);
+    }
+
+    [Fact]
+    public void ADuplicateIsStoredWithTheCliId()
+    {
+        var (db, store, _) = Make();
+        using var __ = db;
+        store.Duplicate(AgentCli.YawbleAgent, "Mine");
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT base_cli FROM agent_profiles WHERE name = 'Mine';";
+        Assert.Equal("yawble-agent", cmd.ExecuteScalar());
+        Assert.Equal(AgentCli.YawbleAgent, store.Get("Mine")!.BaseCli);
+        Assert.Throws<InvalidOperationException>(() => AgentProfileStore.StoredCli("yawbleagent-gone"));
     }
 }

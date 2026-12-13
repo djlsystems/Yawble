@@ -11,8 +11,7 @@ import LocalMark from './LocalMark.vue';
 
 // One commit, explained (git.commitShow): what it is, where it is, the files it changed and their diffs
 // (git.commitDiff, shown by the code browser's read-only DiffView), and three read-only actions. teams: where to look,
-// in order (the first whose repository has it). A commit git no longer has says so and why. A cloud viewer with
-// members' code hidden (codeShown=false) gets the commit and its file list only: no diff opens.
+// in order (the first whose repository has it). A commit git no longer has says so and why.
 // repo: the repository a confirmed link named, in teams[0]; the other teams are asked about their main repository.
 const props = defineProps<{ api?: YawbleApi; teams: string[]; sha: string; repo?: string | null }>();
 const repoOf = (t: string) => (props.repo && t === props.teams[0] ? { repo: props.repo } : {});
@@ -63,7 +62,7 @@ const diffLoading = ref(false);
 const diffError = ref<string | null>(null);
 async function openFile(file: CommitFile) {
   const shown = known.value;
-  if (!shown?.codeShown) return;
+  if (!shown) return;
   if (openPath.value === file.path) { openPath.value = null; diff.value = null; return; }
   openPath.value = file.path;
   diff.value = null;
@@ -134,16 +133,15 @@ function askGit(focus: 'compare' | 'branch') {
       <section class="files" data-test="commit-files">
         <h4>{{ c.files.length }} file{{ c.files.length === 1 ? '' : 's' }} changed <span class="add">+{{ totals.added }}</span> <span class="del">−{{ totals.deleted }}</span>
           <span v-if="c.isMerge" class="small muted"> (against its first parent: what this merge brought in)</span></h4>
-        <p v-if="!c.codeShown" class="small muted" data-test="commit-code-hidden">Members' code is not shown to cloud viewers, so the diffs are not opened here.</p>
         <ul>
           <li v-for="f in c.files" :key="f.path" data-test="commit-file" :data-path="f.path" :data-status="f.status">
-            <component :is="c.codeShown ? 'button' : 'div'" :type="c.codeShown ? 'button' : undefined" class="file" :class="{ open: openPath === f.path }"
-              :aria-expanded="c.codeShown ? openPath === f.path : undefined" data-test="commit-file-open" @click="openFile(f)">
+            <button type="button" class="file" :class="{ open: openPath === f.path }"
+              :aria-expanded="openPath === f.path" data-test="commit-file-open" @click="openFile(f)">
               <span class="path"><template v-if="f.oldPath && f.oldPath !== f.path">{{ f.oldPath }} → </template>{{ f.path }}</span>
               <span class="chip" :class="f.status" data-test="commit-file-status">{{ fileStatusWord(f.status) }}</span>
               <span v-if="f.binary" class="chip" data-test="commit-file-binary">binary</span>
               <span v-else class="counts"><span class="add">+{{ f.added }}</span> <span class="del">−{{ f.deleted }}</span></span>
-            </component>
+            </button>
             <div v-if="openPath === f.path" class="diff">
               <LoadingNote v-if="diffLoading" text="Reading the diff…" />
               <p v-else-if="diffError" class="error" data-test="commit-diff-error">The diff could not be read: {{ diffError }}</p>

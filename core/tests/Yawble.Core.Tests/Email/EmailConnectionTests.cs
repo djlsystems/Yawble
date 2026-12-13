@@ -388,14 +388,15 @@ public class EmailConnectionTests
     // ------------------------------------------------------------------ Cloud Link
 
     [Theory]
-    [InlineData("integrations.connections")]
-    [InlineData("integrations.connectionSave")]
-    [InlineData("integrations.connectionTest")]
-    [InlineData("integrations.connectionRemove")]
-    public void CloudLinkNeverSeesOrChangesAnEmailAccount(string method)
+    [InlineData("integrations.connections", true)]
+    [InlineData("integrations.connectionSave", false)]
+    [InlineData("integrations.connectionTest", false)]
+    [InlineData("integrations.connectionRemove", false)]
+    public void OverTheCloudLinkAFullViewerManagesAnEmailAccount_AVisitorOnlyLists(string method, bool reads)
     {
-        var refusal = RemoteAccess.Refusal(method, new JsonObject { ["kind"] = "email", ["id"] = 1 }, new Yawble.Core.Link.CloudAllows(HostPrograms: true));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Credentials), refusal);
+        var p = new JsonObject { ["kind"] = "email", ["id"] = 1 };
+        Assert.Null(RemoteAccess.Refusal(method, p));
+        Assert.Equal(reads ? null : RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, (JsonObject)p.DeepClone(), RemoteAccess.Read));
     }
 
     [Fact]

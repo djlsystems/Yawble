@@ -46,7 +46,7 @@ public class ConciergeBacklogEditVerifyTests : IAsyncLifetime
 
     private async Task<long> Item(string? team = "alpha")
     {
-        var o = new JsonObject { ["title"] = "Fix the login form", ["body"] = "The spec text" };
+        var o = new JsonObject { ["title"] = "Fix the login form", ["body"] = "The spec text", ["type"] = "Fix" };
         if (team is not null) o["team"] = team;
         var added = await _board.DispatchAsync("backlog.add", o, Ct);
         return added!["id"]!.GetValue<long>();
@@ -96,11 +96,12 @@ public class ConciergeBacklogEditVerifyTests : IAsyncLifetime
     [InlineData("""{"body":null,"team":null,"title":null}""")]
     [InlineData("""{"title":"","body":null}""")]
     [InlineData("""{"title":"  ","team":null}""")]
+    [InlineData("""{"type":null}""")]
     public async Task NothingToEdit_IsRefused_WithoutABoardCall(string json)
     {
         var id = await Item();
 
-        Assert.Contains("give a new title, body or team", await Edit(id, json));
+        Assert.Contains("give a new title, body, team or type", await Edit(id, json));
 
         Assert.Empty(_boardCalls);
         Assert.Equal(("Fix the login form", "The spec text", "alpha"), await ReadBack(id));

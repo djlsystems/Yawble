@@ -175,17 +175,11 @@ export const integrationsTips = {
 
 export const linkTips = {
   url:
-    'The address of the Yawble cloud site this computer pairs with. Keep the usual address unless your organization runs its own site. ' +
+    'The address of the Yawble cloud site this computer attaches to. Keep the usual address unless your organization runs its own site. ' +
     'For example, https://cloud.yawble.ai/.',
   group:
-    "The group of your organization on the site that this computer belongs to; everyone with full access in it can use this computer from a browser. " +
-    'For example, the group Platform in the organization Contoso.',
-  showCode:
-    "Lets people viewing from the browser open the Code browser and read the files in each member's working copy. They cannot change them, and " +
-    'files that may hold secrets (such as .env) are never shown. For example, turn it off when the code must not leave this computer.',
-  allows:
-    'Each line below is a kind of action that otherwise only this computer may do. Ticked, anyone with full access in the workgroup may do it from ' +
-    'the browser. For example, tick "Installs and updates" to let a colleague update the agent CLIs from home.',
+    "The workgroup of your organization on the site that this computer belongs to. Its Owners and Members and the Org Admins can use this " +
+    'computer from a browser; its Visitors can only look. For example, the workgroup Platform in the organization Contoso.',
   signing:
     "A signed call proves an action from the browser came from a person's own approved browser, not from the site alone. Off: not checked. " +
     'Warn: checked, and unsigned calls are noted. Required: only approved browsers may act. Access per person: Full may act, Read only may only look. ' +

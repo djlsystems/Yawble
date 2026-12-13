@@ -97,17 +97,17 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
 
     /// <summary>
     /// Null when the current actor may save <paramref name="def"/> over <paramref name="existing"/>; otherwise why not. A Cloud Link viewer
-    /// defines or changes a task's environment from Connections only under "Credentials, connections and sign-ins": without it, adding,
-    /// removing or re-pointing a binding is refused; a save that keeps the bindings exactly as they are is not.
+    /// defines or changes a task's environment from Connections only with full access: a read-only one adding, removing or
+    /// re-pointing a binding is refused; a save that keeps the bindings exactly as they are is not.
     /// </summary>
     public static string? BindingRefusal(Actor? actor, HostTaskDef def, HostTaskDef? existing)
     {
-        if (actor?.Via != Actor.Cloud || Link.CloudAllows.Permit(actor, Link.CloudGroup.Credentials)) return null;
+        if (actor?.Via != Actor.Cloud || Link.RemoteAccess.Permits(actor)) return null;
         static IEnumerable<(string, string, string)> Keys(IEnumerable<EnvBinding> list) =>
             list.Select(b => (b.Name, b.ConnectionId, b.Field)).OrderBy(k => k.Name, StringComparer.Ordinal);
         return Keys(def.EnvFromConnections).SequenceEqual(Keys(existing?.EnvFromConnections ?? []))
             ? null
-            : Link.CloudAllows.Refusal(Link.CloudGroup.Credentials);
+            : Link.RemoteAccess.ReadOnlyRefusal;
     }
 
     /// <summary>

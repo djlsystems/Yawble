@@ -196,7 +196,7 @@ public class GitProgramTests
     // ---------------------------------------------------------------- calls, the doctor, the Cloud Link
 
     [Fact]
-    public async Task OnlyThePersonsWindowInstalls()
+    public async Task TheWindowInstalls_NeverAVisitorTheConciergeOrAnotherProgram()
     {
         var host = new FakeGitHost { Git = null };
         var rpc = new GitRpc(new GitService(host));
@@ -204,12 +204,13 @@ public class GitProgramTests
         Assert.Equal("missing", check["state"]!.GetValue<string>());
         Assert.Equal(GitProgram.DownloadUrl, check["downloadUrl"]!.GetValue<string>());
 
-        foreach (var actor in new[] { new Actor(Actor.Cloud, null), new Actor(Actor.Concierge, null), new Actor(Actor.External, "claude-code") })
+        foreach (var actor in new[] { Actor.CloudViewer("visitor@example.test", "read"), new Actor(Actor.Concierge, null), new Actor(Actor.External, "claude-code") })
         {
             using (Actor.Use(actor))
             {
                 var e = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("git.install", null, Ct));
                 Assert.Equal("forbidden", e.Code);
+                Assert.Equal(actor.Via == Actor.Cloud ? RemoteAccess.ReadOnlyRefusal : GitRpc.InstallRefusal, e.Message);
             }
         }
         Assert.DoesNotContain(host.Calls, c => c.Exe == host.Winget);
@@ -223,11 +224,12 @@ public class GitProgramTests
     }
 
     [Fact]
-    public void ACloudViewerSeesTheCheck_NeverTheInstall()
+    public void EveryCloudViewerSeesTheCheck_OnlyAFullViewerInstalls()
     {
-        Assert.Null(RemoteAccess.Refusal("git.check", null, Yawble.Core.Link.CloudAllows.None));
-        Assert.Equal(Yawble.Core.Link.CloudAllows.Refusal(Yawble.Core.Link.CloudGroup.Installs), RemoteAccess.Refusal("git.install", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.Null(RemoteAccess.Refusal("git.install", null, new Yawble.Core.Link.CloudAllows(Installs: true)));
+        Assert.Null(RemoteAccess.Refusal("git.check", null));
+        Assert.Null(RemoteAccess.Refusal("git.check", null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("git.install", null));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("git.install", null, RemoteAccess.Read));
     }
 
     [Fact]

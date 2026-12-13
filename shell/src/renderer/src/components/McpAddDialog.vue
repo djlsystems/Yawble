@@ -7,7 +7,8 @@ import type { Connection, McpSaveParams } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
-import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
+import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
  * Add an MCP server: import what Claude Code, Claude Desktop, Cursor or VS Code already have, or fill a simple form (on this computer, or
@@ -17,9 +18,9 @@ import { cloudAllowed, cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
 const props = defineProps<{ api?: YawbleApi }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void; (e: 'discover', name: string): void }>();
 const api = resolveApi(props.api);
-/** Imports, a remote server's sign-in and secret values need "Credentials, connections and sign-ins" in a remote view. */
-const remote = computed(() => !cloudAllowed(api, 'credentials'));
-const remoteSentence = computed(() => cloudLine('credentials'));
+/** Imports, a remote server's sign-in and secret values: not in a read-only view (a Visitor). */
+const remote = computed(() => readOnly.value);
+const remoteSentence = READ_ONLY_TITLE;
 
 interface Candidate {
   key: string; name: string; transport: 'stdio' | 'http'; command: string; args: string[]; url: string | null;

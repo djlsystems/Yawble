@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import { cloudAllows, INSTALL_AT_COMPUTER, onlyOnComputerText } from '../../src/renderer/src/cloudAllows';
+import { INSTALL_AT_COMPUTER } from '../../src/renderer/src/atComputer';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import ToolAskCard from '../../src/renderer/src/components/ToolAskCard.vue';
 import ToolAsks from '../../src/renderer/src/components/ToolAsks.vue';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
@@ -134,29 +135,26 @@ describe('ToolAskCard', () => {
     expect(w.emitted('answered')).toHaveLength(1);
   });
 
-  it('ARemoteView_WithoutInstalls_ShowsInstallDisabled_WithTheLine_AndCanSayNotNow', async () => {
-    const { api, calls } = fakeApi({ 'tools.notNow': (p) => ({ ok: true, id: p.id, tool: 'dotnet-sdk-10', told: null }) }, { remote: true } as Partial<YawbleApi>);
-    const w = mount(ToolAskCard, { props: { ask: ask({ error: 'winget failed' }), api } });
-    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
-    expect(w.findAll('button:not(.discuss)').map((b) => b.text())).toEqual(['Try again', 'Not now']);
-    expect(w.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('installs'));
-    expect(w.find('[data-test=tool-ask-remote]').exists()).toBe(false);
-    await w.get('[data-test=tool-ask-notNow]').trigger('click');
-    await flushPromises();
-    expect(calls[0].method).toBe('tools.notNow');
+  it('AVisitor_ShowsInstallDisabled_WithoutTheInstallLine', () => {
+    const { api } = fakeApi({}, { remote: true } as Partial<YawbleApi>);
+    applyRemoteAccess('read');
+    try {
+      const w = mount(ToolAskCard, { props: { ask: ask({ error: 'winget failed' }), api } });
+      expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
+      expect(w.findAll('button:not(.discuss)').map((b) => b.text())).toEqual(['Try again', 'Not now']);
+      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+      expect(w.find('[data-test=tool-ask-remote]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
   });
 
-  it('ARemoteView_UnderInstallsAndUpdates_Installs_AndSaysItRunsOnTheComputer', async () => {
+  it('ARemoteViewWithFullAccess_Installs_AndSaysItRunsOnTheComputer', async () => {
     const { api, calls } = fakeApi({ 'tools.install': () => ({ done: true, id: 3, tool: 'dotnet-sdk-10', message: 'installed', result: 'installed' }) }, { remote: true } as Partial<YawbleApi>);
-    cloudAllows.value = { hostPrograms: false, conciergeActions: false, installs: true, credentials: false, backups: false, logs: false, agentTerminals: false };
-    try {
-      const w = mount(ToolAskCard, { props: { ask: ask(), api } });
-      expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
-      expect(w.get('[data-test=tool-ask-remote]').text()).toBe(INSTALL_AT_COMPUTER);
-      await w.get('[data-test=tool-ask-install]').trigger('click');
-      await flushPromises();
-      expect(calls[0].method).toBe('tools.install');
-    } finally { cloudAllows.value = null; }
+    const w = mount(ToolAskCard, { props: { ask: ask(), api } });
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
+    expect(w.get('[data-test=tool-ask-remote]').text()).toBe(INSTALL_AT_COMPUTER);
+    await w.get('[data-test=tool-ask-install]').trigger('click');
+    await flushPromises();
+    expect(calls[0].method).toBe('tools.install');
   });
 
   it('OffWindows_ShowsTheCommandToRunAndOnlyNotNow', () => {
@@ -327,12 +325,12 @@ describe('ToolAskCard on Linux', () => {
     expect(again.get('[data-test=tool-ask-failed]').text()).toBe(HOME_ONLY);
   });
 
-  it('ARemoteView_ShowsCheckAgainAndNotNow_AndInstallDisabled', async () => {
+  it('ARemoteView_ShowsInstallCheckAgainAndNotNow', async () => {
     const { api, calls } = fakeApi({ 'tools.checkAgain': () => result('notFound', NOT_FOUND) }, { remote: true } as Partial<YawbleApi>);
     const w = mount(ToolAskCard, { props: { ask: linuxAsk(), api } });
-    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeUndefined();
     expect(w.findAll('button:not(.discuss)').map((b) => b.text())).toEqual(['Install', 'Check again', 'Not now']);
-    expect(w.get('[data-test=only-on-computer]').text()).toBe(onlyOnComputerText('installs'));
+    expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
     await w.get('[data-test=tool-ask-checkAgain]').trigger('click');
     await flushPromises();
     expect(calls).toEqual([{ method: 'tools.checkAgain', params: { id: 4 } }]);
@@ -397,11 +395,18 @@ describe('ToolAskCard on Linux', () => {
     expect(w.text()).not.toContain(MANUAL);
   });
 
-  it('ARemoteView_HasThePasswordInstallButtonDisabled_AndTheLineIsShownOnce', () => {
+  it('AVisitor_HasThePasswordInstallButtonDisabled_AndFullAccessHasTheInstallLineOnce', async () => {
     const { api } = fakeApi({}, { remote: true } as Partial<YawbleApi>);
-    const w = mount(ToolAskCard, { props: { ask: linuxAsk(), api } });
-    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
-    expect(w.findAll('[data-test=only-on-computer]')).toHaveLength(1);
+    applyRemoteAccess('read');
+    try {
+      const w = mount(ToolAskCard, { props: { ask: linuxAsk(), api } });
+      expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
+      expect(w.find('[data-test=tool-ask-remote]').exists()).toBe(false);
+      applyRemoteAccess('full');
+      await flushPromises();
+      expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeUndefined();
+      expect(w.findAll('[data-test=tool-ask-remote]')).toHaveLength(1);
+    } finally { applyRemoteAccess('full'); }
   });
 
   it('CheckAgain_HomeOnlyResult_ShowsTheHomeTextOnce', async () => {
@@ -470,7 +475,7 @@ describe('ToolAskCard on Linux', () => {
   it.each([
     ['cancelled', CANCELLED],
     ['notAuthorized', NOT_AUTHORIZED],
-  ] as const)('%s_InARemoteView_IsAHint_NotRed_AndItsInstallWaitsForTheGroup', (code, words) => {
+  ] as const)('%s_InARemoteView_IsAHint_NotRed_AndItsInstallIsOffOnlyForAVisitor', async (code, words) => {
     const { api } = fakeApi({}, { remote: true } as Partial<YawbleApi>);
     const w = mount(ToolAskCard, { props: { ask: linuxAsk({ error: words, attempts: 1, lastResult: code }), api } });
     const shown = w.get('[data-test=tool-ask-failed]');
@@ -478,7 +483,12 @@ describe('ToolAskCard on Linux', () => {
     expect(shown.classes()).not.toContain('error');
     expect(shown.attributes('data-result')).toBe(code);
     expect(w.findAll('button:not(.discuss)').map((b) => b.text())).toEqual(['Install', 'Check again', 'Not now']);
-    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeUndefined();
+    applyRemoteAccess('read');
+    try {
+      await flushPromises();
+      expect(w.get('[data-test=tool-ask-install]').attributes('disabled')).toBeDefined();
+    } finally { applyRemoteAccess('full'); }
   });
 
   it.each([

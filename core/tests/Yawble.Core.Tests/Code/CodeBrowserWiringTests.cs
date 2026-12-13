@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Yawble.Core.Tests.Code;
 
-/// <summary>The code browser's core wiring: the code. RPCs through the dispatcher, the Cloud Link allowing and refusing them, and "Show members' code to cloud viewers".</summary>
+/// <summary>The code browser's core wiring: the code. RPCs through the dispatcher, and the Cloud Link allowing them and sending up a cloud session's changes.</summary>
 public sealed class CodeBrowserWiringTests : IAsyncDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -53,30 +53,22 @@ public sealed class CodeBrowserWiringTests : IAsyncDisposable
     [InlineData("code.close")]
     public void ACloudViewerMayUseTheCodeBrowser(string method)
     {
-        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), Yawble.Core.Link.CloudAllows.None));
-        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), Yawble.Core.Link.CloudAllows.None, showCode: true));
-    }
-
-    [Theory]
-    [InlineData("code.open")]
-    [InlineData("code.read")]
-    [InlineData("code.download")]
-    public void WithTheSettingOffEveryCodeCallIsRefused(string method)
-    {
-        var refusal = RemoteAccess.Refusal(method, new JsonObject(), new Yawble.Core.Link.CloudAllows(HostPrograms: true), showCode: false);
-        Assert.NotNull(refusal);
-        Assert.Contains("Settings > Cloud Link", refusal);
-        // The setting is the person's at the computer: link. stays refused from the cloud.
-        Assert.NotNull(RemoteAccess.Refusal("link.setShowCode", new JsonObject { ["show"] = true }, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
+        Assert.Null(RemoteAccess.Refusal(method, new JsonObject()));
+        Assert.Null(RemoteAccess.Refusal(method, new JsonObject(), RemoteAccess.Read));
     }
 
     [Fact]
-    public void CodeChangedGoesUpOnlyWhenTheSettingIsOn()
+    public void TheCloudLinksOwnSettingsStayRefusedFromTheCloud()
+    {
+        Assert.Equal(RemoteAccess.LinkLocalOnly, RemoteAccess.Refusal("link.status", new JsonObject()));
+    }
+
+    [Fact]
+    public void ACloudSessionsCodeChangedGoesUp()
     {
         var e = new JsonObject { ["event"] = CodeBrowserService.ChangedEvent, ["data"] = new JsonObject { ["path"] = "a.cs", ["cloud"] = true } };
-        Assert.True(CloudLink.Forwards(e, showCode: true));
-        Assert.False(CloudLink.Forwards(e, showCode: false));
-        Assert.True(CloudLink.Forwards(new JsonObject { ["event"] = "board.changed" }, showCode: false));
+        Assert.True(CloudLink.Forwards(e));
+        Assert.True(CloudLink.Forwards(new JsonObject { ["event"] = "board.changed" }));
     }
 
     [Theory]
@@ -86,9 +78,9 @@ public sealed class CodeBrowserWiringTests : IAsyncDisposable
     {
         var data = new JsonObject { ["session"] = "cb-1", ["path"] = "a.cs" };
         if (cloud is { } c) data["cloud"] = c;
-        Assert.False(CloudLink.Forwards(new JsonObject { ["event"] = CodeBrowserService.ChangedEvent, ["data"] = data }, showCode: true));
+        Assert.False(CloudLink.Forwards(new JsonObject { ["event"] = CodeBrowserService.ChangedEvent, ["data"] = data }));
         // A string "true" is not true.
-        Assert.False(CloudLink.Forwards(new JsonObject { ["event"] = CodeBrowserService.ChangedEvent, ["data"] = new JsonObject { ["cloud"] = "true" } }, showCode: true));
+        Assert.False(CloudLink.Forwards(new JsonObject { ["event"] = CodeBrowserService.ChangedEvent, ["data"] = new JsonObject { ["cloud"] = "true" } }));
     }
 
     [Fact]
@@ -249,39 +241,6 @@ public sealed class CodeBrowserWiringTests : IAsyncDisposable
         Assert.True(denied.IsDenied(Path.Combine(_clone, "src", "a.cs")));
         var bad = new DeniedPaths(() => throw new Microsoft.Data.Sqlite.SqliteException("corrupt", 11));
         Assert.True(bad.IsDenied(Path.Combine(_clone, "src", "a.cs")));
-    }
-
-    [Fact]
-    public void TheSettingIsOnByDefaultAndKept()
-    {
-        var data = Path.Combine(_tmp, "data");
-        Directory.CreateDirectory(data);
-        // Written before the setting existed: no showCode key at all.
-        File.WriteAllText(Path.Combine(data, "cloud-link.json"),
-            """{"url":"https://cloud.example.test/","instanceId":"i1","secret":"s","instanceName":"pc","org":"o","workgroup":"w","allowHostTerminals":false}""");
-        var link = new CloudLink(data, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
-        Assert.True(link.ShowCode);
-        Assert.True(link.Status()["showCode"]!.GetValue<bool>());
-        link.SetShowCode(false);
-        Assert.False(new CloudLink(data, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents()).ShowCode);
-
-        var unattached = Path.Combine(_tmp, "fresh");
-        Directory.CreateDirectory(unattached);
-        var fresh = new CloudLink(unattached, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
-        Assert.True(fresh.Status()["showCode"]!.GetValue<bool>());
-        Assert.Equal("bad_state", Assert.Throws<RpcException>(() => fresh.SetShowCode(false)).Code);
-    }
-
-    [Fact]
-    public async Task TheWindowTurnsTheSettingOffThroughTheDispatcher()
-    {
-        var data = Path.Combine(_tmp, "data2");
-        Directory.CreateDirectory(data);
-        File.WriteAllText(Path.Combine(data, "cloud-link.json"), """{"url":"https://cloud.example.test/","instanceId":"i1","secret":"s"}""");
-        var link = new CloudLink(data, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
-        var status = await Dispatcher(link).DispatchAsAsync(Actor.Window, "link.setShowCode", new JsonObject { ["show"] = false }, Ct);
-        Assert.False(status!["showCode"]!.GetValue<bool>());
-        Assert.False(link.ShowCode);
     }
 
     [Fact]

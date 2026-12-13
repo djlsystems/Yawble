@@ -92,6 +92,15 @@ public sealed class UpdateService(
 
     public const string ManagedMessage = "updates to this app are managed by your organization";
 
+    /// <summary>Set to 1 by the shell when it is not packaged (a development run); a packaged shell never passes it on.</summary>
+    public const string DevRunVariable = "YAWBLE_DEV_RUN";
+
+    /// <summary>Why a development run installs no release (its installProblem).</summary>
+    public const string DevRunProblem = "this is a development run, started from its source, and it is updated by building the source again";
+
+    /// <summary>Whether <see cref="DevRunVariable"/>'s value marks a development run.</summary>
+    public static bool IsDevRun(string? value) => value == "1";
+
     /// <summary>Whether the organization manages updates (<see cref="UpdatePolicy"/>): then the app checks nothing.</summary>
     public bool Managed => managed?.Invoke() ?? false;
 
@@ -196,7 +205,8 @@ public sealed class UpdateService(
                 _checkedAt = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
             }
             if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) { Set("upToDate"); return Status(); }
-            if (Ready(latest.Version)) { Set("ready"); return Status(); }
+            // Where this copy cannot install (a development run, say) an installer left from before is not "ready" either.
+            if (canInstall && Ready(latest.Version)) { Set("ready"); return Status(); }
             // macOS: a release without this Mac's zip, SHA256SUMS-mac or its signature is not offered for install.
             if (Mac && canInstall && MissingFiles(latest) is { } missing) { Set("error", missing); return Status(); }
             Set("available");

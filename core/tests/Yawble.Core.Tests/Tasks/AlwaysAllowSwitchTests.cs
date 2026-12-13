@@ -268,8 +268,8 @@ public class AlwaysAllowSwitchTests
         // The Cloud Link's check before the call reaches the core: a Visitor is refused looking, turning on and turning off.
         foreach (var p in new[] { Call(f), Call(f, on: true, key: "k"), Call(f, on: false) })
         {
-            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("tasks.alwaysAllow", p, CloudAllows.None, RemoteAccess.Read));
-            Assert.Null(RemoteAccess.Refusal("tasks.alwaysAllow", p, CloudAllows.None, RemoteAccess.Full));
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("tasks.alwaysAllow", p, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal("tasks.alwaysAllow", p, RemoteAccess.Full));
         }
         Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["tasks.alwaysAllow"]);
 

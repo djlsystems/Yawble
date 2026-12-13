@@ -1,17 +1,26 @@
 ---
 name: retrospective
-description: How to do a retro item ("Deliverable N is complete - do its retrospective") - read the deliverable's digest, keep at most 3 concrete lessons in team_retros, end without telling anyone.
+description: How to do a deliverable's retrospective, right after deliverable_complete in the same run or as a retro item ("Deliverable N is complete - do its retrospective") - read the deliverable's digest, keep at most 3 concrete lessons in team_retros, end without telling anyone.
 roles: [manager]
 ---
 # Retrospective
 
-The app gave you a retro item because a deliverable of your team finished and something in it cost time: a failure, a
-retry, work sent back, a question to the person. Your job is to keep what a later run of this team should do
-differently, in a few lines every later run reads. You are not doing the work again and not judging anyone.
+A deliverable of your team finished and something in it cost time: a failure, a retry, work sent back, a question to
+the person. Your job is to keep what a later run of this team should do differently, in a few lines every later run
+reads. You are not doing the work again and not judging anyone.
+
+It comes one of two ways:
+
+- **Right after `deliverable_complete`, in the same run.** Its answer says the deliverable was eventful and to do its
+  retrospective in this run. Do steps 1 to 4 now, then just end the run: never call `deliverable_complete` again
+  for it. It counts as done when you read the digest (step 1) and the run ends normally; otherwise the app gives
+  you a retro item for it later.
+- **As a separate retro item.** Do steps 1 to 4, then finish as step 5 says.
 
 ## 1. Read what happened
 
-1. `deliverable_digest` with the deliverable's number from the item (without one it reads the deliverable the item is for):
+1. `deliverable_digest` with the deliverable's number (from the item or the `deliverable_complete` answer; without
+   one it reads the deliverable this run works in, or in a retro item's run the deliverable the item is for):
    the runs by member and card, how each ended, failed and repeated commands, tests that failed and then passed and
    what changed between, lease waits, host and tool asks, blocked reports, questions to the person, work sent back.
 2. Only where the digest leaves the cause unclear: `deliverable_show` for the same deliverable (the hand-backs and
@@ -75,5 +84,6 @@ its list of skills and loads one with `skills_get` when its work touches it.
 
 - No `tell`, no cards, no `board` changes, no backlog items: the retro tells nobody anything. Members read the
   lessons in their next run's prompt.
-- Finish with `deliverable_complete` in the retro item's own deliverable, one line: what you kept ("kept 2 lessons:
-  build before e2e, fetch before merging") or "nothing worth keeping".
+- In the run that completed the deliverable: just end the run; its `deliverable_complete` already happened.
+- In a retro item's run: finish with `deliverable_complete` in the retro item's own deliverable, one line: what you
+  kept ("kept 2 lessons: build before e2e, fetch before merging") or "nothing worth keeping".

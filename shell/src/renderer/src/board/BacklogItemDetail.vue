@@ -1,9 +1,11 @@
 <script setup lang="ts">
-// An opened backlog item: its toolbar (Read / Edit the spec; mark ready, dispatch, mark implemented, archive; or
+// An opened backlog item: its type (saved when picked), its toolbar (Read / Edit the spec; mark ready, dispatch, mark implemented, archive; or
 // restore and delete when archived), the dispatch form, the title and spec with Save and Discard, its attachments (the
 // page's slot: the same files code serves the new item's form), and the teams it went to.
 import { computed } from 'vue';
-import type { BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, BacklogItemDetail, BacklogType, TeamSummary } from '../../../shared/coreTypes';
+import { readOnly } from '../remoteAccess';
+import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import type { CoreMethod } from '../../../shared/methods';
 import { renderMarkdown } from '../markdown';
 import { openDeliverablesPage } from '../deliverables/page';
@@ -37,6 +39,8 @@ const props = defineProps<{
   load: () => Promise<unknown>;
   /** Reads the list and the open item again. */
   reload: () => Promise<void>;
+  /** Saves the item's type picked here (true when saved; a refusal shows on the page). */
+  saveType: (item: BacklogItem, type: BacklogType) => Promise<boolean>;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -77,7 +81,10 @@ const teamLinks = computed(() => {
 <template>
   <section class="item" data-test="backlog-item">
     <div class="ihead">
-      <span class="mono">{{ item.label }}</span><span class="state" :class="shownState(item)">{{ ShownLabel[shownState(item)] }}</span>
+      <span class="mono">{{ item.label }}</span>
+      <BacklogTypeSelect :value="item.type" small :save="(t) => saveType(item, t)" :disabled="readOnly || busy || !!item.archivedAt" data-test="backlog-item-type"
+        aria-label="Type" :title="item.archivedAt ? 'Restore it to change its type' : 'Its type'" />
+      <span class="state" :class="shownState(item)">{{ ShownLabel[shownState(item)] }}</span>
       <span class="muted small">added {{ ago(item.createdAt) }}</span><span class="grow" />
       <button v-if="phone" class="tool back" title="Back to the backlog" data-test="backlog-item-back" @click="emit('close')">← Backlog</button>
       <button v-else class="tool" title="Close" aria-label="Close" @click="emit('close')"><Icon name="close" :size="16" /></button>

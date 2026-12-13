@@ -304,7 +304,7 @@ public class AgentTestSessionTests
     }
 
     [Fact]
-    public async Task AgentsTestIsTheWindowsOnly_TheCloudLinkAndOtherActorsAreRefused()
+    public async Task AgentsTestIsTheWindowsAndAFullCloudViewers_AVisitorAndOtherActorsAreRefused()
     {
         var hub = new TerminalHub(new AppEvents());
         var detector = new FixedDetector(Found("claude"));
@@ -312,9 +312,14 @@ public class AgentTestSessionTests
         var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], agents: detector, agentTests: tests);
         var p = new JsonObject { ["cli"] = "claude", ["diagnostic"] = false };
 
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.test", p, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        Assert.NotNull(Yawble.Core.Link.RemoteAccess.Refusal("agents.stopTest", p, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        foreach (var actor in new[] { Actor.CloudViewer("ines"), new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agents.test", p));
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("agents.stopTest", p));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, Yawble.Core.Link.RemoteAccess.Refusal("agents.test", p, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, Yawble.Core.Link.RemoteAccess.Refusal("agents.stopTest", p, Yawble.Core.Link.RemoteAccess.Read));
+        var visitor = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(Actor.CloudViewer("vera", Yawble.Core.Link.RemoteAccess.Read), "agents.test", (JsonObject)p.DeepClone(), Ct));
+        Assert.Equal("forbidden", visitor.Code);
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.ReadOnlyRefusal, visitor.Message);
+        foreach (var actor in new[] { new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
         {
             var refused = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(actor, "agents.test", (JsonObject)p.DeepClone(), Ct));
             Assert.Equal("forbidden", refused.Code);
@@ -323,9 +328,11 @@ public class AgentTestSessionTests
         Assert.Equal("forbidden", noActor.Code);
         Assert.Equal(0, detector.Calls);
 
-        // The window reaches the session (here: refused for the missing launcher, after detection).
+        // The window and a full cloud viewer reach the session (here: refused for the missing launcher, after detection).
         var window = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(Actor.Window, "agents.test", (JsonObject)p.DeepClone(), Ct));
         Assert.Equal("unavailable", window.Code);
+        var cloud = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(Actor.CloudViewer("ines"), "agents.test", (JsonObject)p.DeepClone(), Ct));
+        Assert.Equal("unavailable", cloud.Code);
         var badAgent = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(Actor.Window, "agents.test",
             new JsonObject { ["cli"] = "claude", ["agent"] = 3, ["diagnostic"] = false }, Ct));
         Assert.Equal("bad_params", badAgent.Code);

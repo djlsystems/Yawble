@@ -20,17 +20,30 @@ public class BoardStoreAtomicTests
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>A team's row, as the bus makes it: the cards find their team by it.</summary>
+    internal static long Team(TempDb db, string name)
+    {
+        using var c = new SqliteConnection(db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO teams (name, created_at) VALUES ($n, 'now') RETURNING id;";
+        cmd.Parameters.AddWithValue("$n", name);
+        return (long)cmd.ExecuteScalar()!;
+    }
+
     [Fact]
     public void DeletingATeam_TakesItsCardsTrailsAndTimelines_AndLeavesOtherTeamsAlone()
     {
         using var db = new TempDb();
+        var payments = Team(db, "Payments");
+        Team(db, "docs");
         var store = new BoardStore(db.ConnectionString);
         var mine = store.AddCard("payments", "Ada", null, "Build it", "", "queued", Lanes.Todo, 42).Id;
         store.AddTrail(mine, "Manager", "planned", "Build it");
         var other = store.AddCard("docs", "Bo", null, "Write it", "", "queued", Lanes.Todo, 43).Id;
         store.AddTrail(other, "Manager", "planned", "Write it");
 
-        store.DeleteTeam("Payments");
+        store.DeleteTeam(payments);
 
         Assert.Null(store.Card(mine));
         Assert.Empty(store.Trail(mine));
@@ -42,12 +55,13 @@ public class BoardStoreAtomicTests
     public void ATeamDeleteThatFails_LeavesItsCardsAndTheirTrails()
     {
         using var db = new TempDb();
+        var payments = Team(db, "payments");
         var store = new BoardStore(db.ConnectionString);
         var id = store.AddCard("payments", "Ada", null, "Build it", "", "queued", Lanes.Todo, 42).Id;
         store.AddTrail(id, "Manager", "planned", "Build it");
         Exec(db, "CREATE TRIGGER cards_stay BEFORE DELETE ON board_cards BEGIN SELECT RAISE(ABORT, 'cards stay'); END;");
 
-        Assert.Throws<SqliteException>(() => store.DeleteTeam("payments"));
+        Assert.Throws<SqliteException>(() => store.DeleteTeam(payments));
 
         Assert.NotNull(store.Card(id));
         Assert.Single(store.Trail(id));
@@ -94,13 +108,14 @@ public class BoardStoreAtomicTests
     public void ATeamDeleteInsideABatch_IsPartOfTheBatch()
     {
         using var db = new TempDb();
+        var payments = Team(db, "payments");
         var store = new BoardStore(db.ConnectionString);
         var id = store.AddCard("payments", "Ada", null, "Build it", "", "queued", Lanes.Todo, 42).Id;
         store.AddTrail(id, "Manager", "planned", "Build it");
 
         Assert.Throws<InvalidOperationException>(() => store.InBatch(() =>
         {
-            store.DeleteTeam("payments");
+            store.DeleteTeam(payments);
             Assert.Null(store.Card(id));
             throw new InvalidOperationException("the page fails");
         }));

@@ -62,7 +62,7 @@ public class AppVersionTests
     public void AppVersion_IsReadOnly_AndAvailableThroughTheCloudLink()
     {
         Assert.True(AuditLog.IsReadOnly("app.version"));
-        Assert.Null(RemoteAccess.Refusal("app.version", null, Yawble.Core.Link.CloudAllows.None));
+        Assert.Null(RemoteAccess.Refusal("app.version", null, RemoteAccess.Read));
     }
 
     [Theory]

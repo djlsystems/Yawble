@@ -1,8 +1,9 @@
 // Gap tests for the in-page confirm (confirm.ts / ConfirmDialog.vue) at every former
 // window.confirm site, in headless Chrome against the FAKE core of phone-remote.spec.ts (remote.html built by Vite).
 // Sizes: phone 390x844 and iPad 1024x1366 (the remote view), and 1280x800 "desktop": the same build with
-// window.yawble.remote forced to false, which is what the desktop renderer has (Electron preload, no `remote`): only
-// there do the Connections list and the "Also delete the connection" follow-up exist (both are skipped when remote).
+// window.yawble.remote forced to false, which is what the desktop renderer has (Electron preload, no `remote`). The fake
+// remote view has full access, so it has the Connections list and the "Also delete the connection" follow-up too (only a
+// read-only view hides them).
 // For each site:
 //  - the confirm shows the call site's message and named OK, fits the screen (nothing cut, nothing outside), OK has
 //    the focus and is what a tap hits; buttons >= 44 px on a phone;
@@ -13,8 +14,7 @@
 //  - OK does the action (the API call is made once);
 //  - no browser dialog (page 'dialog' event) and no page error at any point.
 // Sites: triggers delete, team member remove, skill delete, revoking a program agents may run, CLI integration remove, API remove (+ the
-// "Also delete the connection" follow-up on desktop), MCP server remove (+ follow-up on desktop), connection remove
-// (desktop), Discover scope switch with unsaved changes, IntegrationDialog Close with unsaved changes.
+// "Also delete the connection" follow-up), MCP server remove (+ follow-up), connection remove, Discover scope switch with unsaved changes, IntegrationDialog Close with unsaved changes.
 //
 //   npx playwright test confirm-dialog-sites   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 import { expect, test, type Browser, type Locator, type Page } from './phone/fixtures';
@@ -210,7 +210,6 @@ interface Site {
   kept: (page: Page) => Promise<void>;
   /** The focus returns to this (default: the opener). */
   focusBack?: (page: Page) => Locator;
-  desktopOnly?: boolean;
   /** Runs after OK and the check (the follow-up). */
   after?: (page: Page, s: Size) => Promise<void>;
 }
@@ -271,7 +270,7 @@ const SITES: Site[] = [
     kept: async (page) => { await expect(page.locator('[data-test=integration-gh]')).toBeVisible(); },
   },
   {
-    id: 'api-remove', desktopOnly: true,
+    id: 'api-remove',
     setup: tabs('tab-api'),
     opener: (page) => page.locator('[data-test=api-remove-stripe]'),
     message: 'Remove stripe? Agents can no longer use it.', ok: 'Remove', method: 'integrations.apiRemove',
@@ -287,7 +286,7 @@ const SITES: Site[] = [
     after: async (page, s) => { await followUp(page, s, 'mcp', 'integrations.mcpRemove', "Also delete the connection 'Files token'?"); },
   },
   {
-    id: 'connection-remove', desktopOnly: true,
+    id: 'connection-remove',
     setup: tabs('tab-connections'),
     opener: (page) => page.locator('[data-test=connection-remove-5]'),
     message: 'Remove the connection Spare token?', ok: 'Remove', method: 'integrations.connectionRemove',
@@ -324,16 +323,10 @@ const SITES: Site[] = [
   },
 ];
 
-/** After OK on an API / MCP removal whose connection nothing else uses (desktop only): the follow-up asks; Cancel removes the
- *  integration only (removeConnection false), and on a second run (re-listed) OK removes both. In the remote view no follow-up. */
+/** After OK on an API / MCP removal whose connection nothing else uses (desktop and a full-access remote view alike): the
+ *  follow-up asks; Escape removes the integration only (removeConnection false), and on a second run OK removes both. */
 async function followUp(page: Page, s: Size, kind: 'api' | 'mcp', method: string, question: string) {
   const call = () => made.filter((m) => m.method === method).at(-1);
-  if (!s.desktop) {
-    await expect.poll(() => made.filter((m) => m.method === method).length).toBe(1);
-    await expect(box(page), 'remote: no follow-up question').toHaveCount(0);
-    expect(!!call()?.p?.removeConnection, 'remote: the connection is kept').toBe(false);
-    return;
-  }
   await expectConfirm(page, s, `${kind}-also-delete-connection`, question, 'Delete');
   expect(made.filter((m) => m.method === method), 'nothing removed while the follow-up is open').toHaveLength(0);
   await page.keyboard.press('Escape');
@@ -367,7 +360,6 @@ for (const s of SIZES) {
   test.describe(s.label, () => {
     for (const site of SITES) {
       test(`${site.id}: Escape, Cancel and the backdrop keep it (no call), OK does it; focus, Tab, fit; no browser dialog`, async ({ browser }) => {
-        test.skip(!!site.desktopOnly && !s.desktop, 'not in the remote view: ConnectionsPanel load() returns when remote, ApisPanel shows Remove only v-if="!remote"');
         const { page, ctx, errors, dialogs } = await open(browser, s, site.id.startsWith('trigger') || site.id.startsWith('member') ? '#team=1' : '');
         await site.setup(page);
         const opener = site.opener(page);
@@ -422,10 +414,8 @@ for (const s of SIZES) {
         await ctx.close();
       });
     }
-    if (s.desktop) {
-      for (const kind of ['api', 'mcp'] as const) {
-        test(`${kind} remove: OK on "Also delete the connection" removes the connection too`, async ({ browser }) => { await followUpOk(browser, s, kind); });
-      }
+    for (const kind of ['api', 'mcp'] as const) {
+      test(`${kind} remove: OK on "Also delete the connection" removes the connection too`, async ({ browser }) => { await followUpOk(browser, s, kind); });
     }
   });
 }

@@ -214,8 +214,8 @@ public class OrgSummaryTests
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds[method]);
         Assert.True(RemoteAccess.OnAllowList(method));
         Assert.True(RemoteAccess.Reads(method, null));
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Read));
-        Assert.Null(RemoteAccess.Refusal(method, null, Yawble.Core.Link.CloudAllows.None, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
     }
 
     [Fact]

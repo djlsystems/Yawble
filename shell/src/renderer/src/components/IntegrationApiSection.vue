@@ -7,7 +7,8 @@ import type { ApiPeekResult, ApiRow, Connection } from '../../../shared/coreType
 import { errorText } from '../api';
 import { ConnectionDialog } from '../lazy';
 import BusyLabel from './BusyLabel.vue';
-import { cloudLine, SIGN_IN_AT_COMPUTER } from '../cloudAllows';
+import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { READ_ONLY_TITLE } from '../remoteAccess';
 import { useIntegrationContext } from './integrationContext';
 
 const props = defineProps<{ name: string; website?: boolean }>();
@@ -25,7 +26,7 @@ const apiConnections = computed(() => connections.value.filter((c) => c.kind !==
 const pick = ref('');
 const secretValues = ref<Record<string, string>>({});
 const newConnection = ref(false);
-const remoteSentence = computed(() => cloudLine('credentials'));
+const remoteSentence = READ_ONLY_TITLE;
 
 const signIn = computed(() => apiInfo.value?.signIn ?? null);
 const signInTitle = computed(() => {

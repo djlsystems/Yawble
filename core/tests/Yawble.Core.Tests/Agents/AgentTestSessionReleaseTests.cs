@@ -171,25 +171,30 @@ public class AgentTestSessionReleaseTests
     }
 
     [Fact]
-    public async Task OverTheCloudLinkTestSessionsIsRefusedAndTheChangeIsNotForwarded()
+    public async Task OverTheCloudLinkAFullViewerListsTestSessionsAVisitorIsRefusedAndTheChangeIsForwarded()
     {
         var hub = new TerminalHub(new AppEvents());
         var tests = new AgentTestSessions(null, "no launcher", hub, new NoClis());
         var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], agentTests: tests);
 
-        Assert.NotNull(RemoteAccess.Refusal("agents.testSessions", null, new Yawble.Core.Link.CloudAllows(HostPrograms: true)));
-        foreach (var actor in new[] { Actor.CloudViewer("ines"), new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
+        Assert.Null(RemoteAccess.Refusal("agents.testSessions", null));
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal("agents.testSessions", null, RemoteAccess.Read));
+        Assert.IsType<JsonArray>(await dispatcher.DispatchAsAsync(Actor.CloudViewer("ines"), "agents.testSessions", null, Ct));
+        var visitor = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(Actor.CloudViewer("vera", RemoteAccess.Read), "agents.testSessions", null, Ct));
+        Assert.Equal("forbidden", visitor.Code);
+        Assert.Equal(RemoteAccess.ReadOnlyRefusal, visitor.Message);
+        foreach (var actor in new[] { new Actor(Actor.Concierge, null), Actor.ExternalClient("claude-code") })
         {
             var refused = await Assert.ThrowsAsync<RpcException>(() => dispatcher.DispatchAsAsync(actor, "agents.testSessions", null, Ct));
             Assert.Equal("forbidden", refused.Code);
         }
-        Assert.False(CloudLink.Forwards(AgentTestSessions.ChangedEvent));
-        Assert.False(CloudLink.Forwards(new JsonObject
+        Assert.True(CloudLink.Forwards(AgentTestSessions.ChangedEvent));
+        Assert.True(CloudLink.Forwards(new JsonObject
         {
             ["event"] = AgentTestSessions.ChangedEvent,
             ["data"] = new JsonObject { ["cli"] = "claude", ["agent"] = "claude", ["kind"] = "terminal", ["live"] = true },
         }));
-        Assert.True(CloudLink.Forwards("agents.changed")); // other agents.* pushes still go up
+        Assert.True(CloudLink.Forwards("agents.changed"));
     }
 
     [Fact]
