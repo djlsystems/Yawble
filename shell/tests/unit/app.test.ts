@@ -30,7 +30,7 @@ describe('System panel (the core\'s identity and backends)', () => {
     await flushPromises();
     expect(w.get('[data-test=core-version]').text()).toBe('0.1.0');
     expect(w.get('[data-test=sandbox-contract]').text()).toContain('1.0.0 · optional telemetry off');
-    // Settings > System no longer lists the containment backends (B484): nothing of them shows.
+    // Settings > System no longer lists the containment backends: nothing of them shows.
     expect(w.findAll('[data-test=backend-row]')).toHaveLength(0);
     expect(w.text()).not.toContain('bubblewrap');
     // An older core says nothing about what the sandbox sends: no row, and never a claim that it sends nothing.
@@ -55,7 +55,7 @@ describe('System panel (the core\'s identity and backends)', () => {
     expect(w.text()).not.toContain('sends nothing');
   });
 
-  it('never asks the core for the backends, so none shows even when there are none (B484)', async () => {
+  it('never asks the core for the backends, so none shows even when there are none', async () => {
     let asked = 0;
     const api: YawbleApi = { ...ui, getInfo: async () => info, getAvailableBackends: async () => { asked++; return []; } };
     const w = mount(SystemPanel, { props: { api } });
