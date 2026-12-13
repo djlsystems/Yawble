@@ -216,7 +216,21 @@ describe.each(Phones)('Settings on a phone, $name', ({ width, height }) => {
     const c = await openSection('concierge');
     expect(c.find('[data-test=concierge-default-agent]').exists()).toBe(true);
     const t = await openSection('teams');
-    for (const id of ['default-manager-name', 'default-member-name-0', 'member-names', 'names-country', 'names-generate', 'team-defaults-save'])
+    expect(t.get('[data-test=teams-tab-keys]').attributes('aria-selected')).toBe('true');
+    const tabs = t.get('[data-test=settings-teams] .tabs').element;
+    expect(getComputedStyle(tabs).flexWrap).toBe('wrap');
+    await t.get('[data-test=teams-tab-agents]').trigger('click');
+    expect(t.find('[data-test=default-manager-name]').exists()).toBe(true);
+    expect(t.find('[data-test=member-names]').exists()).toBe(false);
+    await t.get('[data-test=default-member-edit-0]').trigger('click');
+    expect(t.find('[data-test=default-member-name]').exists()).toBe(true);
+    for (const f of [t.get('[data-test=default-member-name]').element, t.get('[data-test=default-member-cli]').element]) {
+      const s = getComputedStyle(f);
+      expect(px(s.fontSize)).toBeGreaterThanOrEqual(16);
+      expect(Math.max(px(s.minHeight), px(s.height))).toBeGreaterThanOrEqual(44);
+    }
+    await t.get('[data-test=teams-tab-names]').trigger('click');
+    for (const id of ['member-names', 'names-country', 'names-generate', 'team-defaults-save'])
       expect(t.find(`[data-test=${id}]`).exists(), id).toBe(true);
   });
 
@@ -263,7 +277,7 @@ describe.each(Phones)('Settings on a phone, $name', ({ width, height }) => {
     const w = await openSection('system');
     expect(w.get('[data-test=core]').text()).toContain('Core');
     expect(w.get('[data-test=core-version]').text()).toBe('1.0.0');
-    expect(w.get('[data-test=sandbox-sdk]').exists()).toBe(true);
+    expect(w.find('[data-test=sandbox-sdk]').exists()).toBe(true);
     expect(w.find('[data-test=backends]').exists()).toBe(false);
     expect(w.find('[data-test=backend-row]').exists()).toBe(false);
     expect(w.find('[data-test=no-backends]').exists()).toBe(false);
