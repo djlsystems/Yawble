@@ -1,13 +1,20 @@
 // Settings > Concierge and Settings > Teams in headless Chrome against the
 // phone-remote fake core (remote.html, tests/e2e/phone), with the defaults RPCs faked here (concierge.defaults/setDefaults,
 // teams.defaults/setDefaults/generateNames: the core's shapes). Generate is answered by this fake: no agent runs.
-//  - 1280x800 and 375x812: both tabs.
+//  - 1280x800 and 375x812: Concierge and Teams.
 //  - Concierge: "First available on this computer" when nothing is saved; picking an agent sends concierge.setDefaults.
-//  - Teams: saved Manager / rows / names / count / country; Generate is busy and disabled while it runs, REPLACES the box
-//    and saves nothing; Save sends {manager, members, memberNamesText, country} and lists the rejected lines; a failed
-//    Generate shows its error and leaves the box.
-//  - Visitor (read-only): both tabs shown, nothing can be changed, Generate and Save are disabled.
-//  - New Team dialog: starts from teams.defaults (ticked rows in the list, others as "+ <name>").
+//  - Teams opens on Team keys. The manager name and the member rows are not in the page until Default agents.
+//    A row is text (label, agent, On new teams or Offered) plus Edit and Remove. Add and Edit open a dialog
+//    (name, agent, on new teams, Save, Cancel); these cases do not open that dialog. Member names, the count,
+//    the country select, Generate and the rejected lines are not in the page until Member names. The page Save
+//    is not on Team keys. Generate is busy and disabled while it runs, REPLACES the box and saves nothing.
+//    Save is one teams.setDefaults write of {manager, members, memberNamesText, country} and lists the rejected
+//    lines. A failed Generate shows its error and leaves the box.
+//  - Visitor (read-only): Concierge and Teams are shown. On Default agents the manager name, Edit, Remove and Add
+//    are disabled. On Member names the box is readonly, and the country select, Generate and Save are disabled.
+//    A forced click sends no teams.generateNames, teams.setDefaults or concierge.setDefaults.
+//  - New Team dialog: starts from teams.defaults (ticked rows in the list, others as "+ <name>"). It does not
+//    open Settings > Teams.
 //
 //   npx playwright test settings-concierge-teams-defaults --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 import { expect, test, type Browser, type Page } from './phone/fixtures';
@@ -118,8 +125,8 @@ async function reload(page: Page, answered: string[]) {
   await startedUp(page, answered);
 }
 
-/** What a tab shows once it is open. */
-const TAB_SHOWS = { 'open-concierge': '[data-test=concierge-default-agent]', 'open-teams': '[data-test=default-manager-name]' } as const;
+/** What a tab shows once it is open. Teams is ready on Team keys, which is selected. */
+const TAB_SHOWS = { 'open-concierge': '[data-test=concierge-default-agent]', 'open-teams': '[data-test=teams-tab-keys]' } as const;
 
 async function openTab(page: Page, tab: 'open-concierge' | 'open-teams') {
   const back = page.locator('[data-test=settings] [data-test=settings-back]');
@@ -130,7 +137,25 @@ async function openTab(page: Page, tab: 'open-concierge' | 'open-teams') {
     await expect(page.locator('[data-test=settings]')).toBeVisible();
   }
   await page.locator(`[data-test=settings] [data-test=${tab}]`).first().click();
-  await expect(page.locator(TAB_SHOWS[tab])).toBeVisible();
+  const ready = page.locator(TAB_SHOWS[tab]);
+  await expect(ready).toBeVisible();
+  if (tab === 'open-teams') await expect(ready).toHaveAttribute('aria-selected', 'true');
+  await settled(page);
+}
+
+/** Team keys is selected, and the other groups are not mounted. The page Save is not on this tab. */
+async function expectOnTeamKeys(page: Page) {
+  await expect(page.locator('[data-test=teams-tab-keys]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-test^=default-member]')).toHaveCount(0);
+  for (const id of ['default-manager-name', 'member-names', 'names-generate', 'names-country', 'member-names-rejected', 'team-defaults-save']) {
+    await expect(page.locator(`[data-test=${id}]`)).toHaveCount(0);
+  }
+}
+
+/** Open a Teams sub-tab. Its group is mounted only while it is selected. */
+async function openTeamsGroup(page: Page, group: 'agents' | 'names') {
+  await page.locator(`[data-test=teams-tab-${group}]`).click();
+  await expect(page.locator(`[data-test=teams-tab-${group}]`)).toHaveAttribute('aria-selected', 'true');
   await settled(page);
 }
 
@@ -159,12 +184,26 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
   test(`${label}: Settings > Teams shows the saved defaults, Generate replaces the box unsaved, Save sends and lists rejected lines`, async ({ browser }) => {
     const { page, ctx, errors, sent, state, release } = await open(browser, size, 'full', { slowGenerate: true });
     await openTab(page, 'open-teams');
+    await expectOnTeamKeys(page);
+
+    // Default agents: the manager name and the member rows are text, with Edit and Remove.
+    await openTeamsGroup(page, 'agents');
     await expect(page.locator('[data-test=default-manager-name]')).toHaveValue('Manager');
-    await expect(page.locator('[data-test=default-member-name-2]')).toHaveValue('Researcher Amara');
-    await expect(page.locator('[data-test=default-member-on-2]')).not.toBeChecked();
+    await expect(page.locator('[data-test=default-member-label-2]')).toHaveText('Researcher Amara');
+    await expect(page.locator('[data-test=default-member-agent-2]')).toHaveText('Claude Code');
+    await expect(page.locator('[data-test=default-member-flag-2]')).toHaveText('Offered');
+    await expect(page.locator('[data-test=default-member-edit-2]')).toHaveText('Edit');
+    await expect(page.locator('[data-test=default-member-remove-2]')).toHaveText('Remove');
+    await expect(page.locator('[data-test=member-names]')).toHaveCount(0);
+    await expect(page.locator('[data-test=names-generate]')).toHaveCount(0);
+    await expect(page.locator('[data-test=names-country]')).toHaveCount(0);
+
+    // Member names: Generate and Save live on this tab, not on Team keys.
+    await openTeamsGroup(page, 'names');
     await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
     await expect(page.locator('[data-test=member-names-count]')).toHaveText('5 names, 2 used by a member');
     await expect(page.locator('[data-test=names-country]')).toHaveValue('en-US');
+    await expect(page.locator('[data-test=default-manager-name]')).toHaveCount(0);
 
     // Generate: busy and disabled while it runs; then it replaces the box and nothing is saved.
     await page.locator('[data-test=names-country]').selectOption('de-DE');
@@ -199,6 +238,8 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
 test('a failed Generate shows its error line and leaves the box alone', async ({ browser }) => {
   const { page, ctx, errors } = await open(browser, DESKTOP, 'full', { generate: 'fail' });
   await openTab(page, 'open-teams');
+  await expectOnTeamKeys(page);
+  await openTeamsGroup(page, 'names');
   await page.locator('[data-test=names-generate]').click();
   await expect(page.locator('[data-test=names-generate-error]')).toContainText('fake failure');
   await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
@@ -212,13 +253,20 @@ for (const [label, size] of [['desktop-1280', DESKTOP], ['phone-375', PHONE]] as
     await openTab(page, 'open-concierge');
     await expect(page.locator('[data-test=concierge-default-agent]')).toBeDisabled();
     await openTab(page, 'open-teams');
-    await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
+    await expectOnTeamKeys(page);
+    // Default agents: the name, Edit, Remove and Add cannot be used. The member dialog stays closed.
+    await openTeamsGroup(page, 'agents');
     await expect(page.locator('[data-test=default-manager-name]')).toBeDisabled();
-    await expect(page.locator('[data-test=default-member-cli-0]')).toBeDisabled();
-    await expect(page.locator('[data-test=default-member-on-0]')).toBeDisabled();
-    await expect(page.locator('[data-test=names-country]')).toBeDisabled();
+    for (const t of ['default-member-edit-0', 'default-member-remove-0', 'default-member-add']) {
+      await expect(page.locator(`[data-test=${t}]`)).toBeDisabled();
+    }
+    await expect(page.locator('[data-test=default-member-form]')).toHaveCount(0);
+    // Member names: the box is readonly, and the country select, Generate and Save are disabled.
+    await openTeamsGroup(page, 'names');
+    await expect(page.locator('[data-test=member-names]')).toHaveValue('Priya\nTomas\nWren\nAda\nHana');
     await expect(page.locator('[data-test=member-names]')).toHaveAttribute('readonly', '');
-    for (const t of ['names-generate', 'team-defaults-save', 'default-member-add', 'default-member-remove-0']) {
+    await expect(page.locator('[data-test=names-country]')).toBeDisabled();
+    for (const t of ['names-generate', 'team-defaults-save']) {
       await expect(page.locator(`[data-test=${t}]`)).toBeDisabled();
     }
     await page.locator('[data-test=names-generate]').click({ force: true }).catch(() => {});

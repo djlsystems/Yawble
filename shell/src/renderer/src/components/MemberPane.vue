@@ -12,7 +12,7 @@ import Icon from './Icon.vue';
 import MemberActivity from './MemberActivity.vue';
 import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
-import { displayName, memberStateOf, memberStateLabel, NotBroughtIn } from '../faces/faces';
+import { displayName, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
 import { renderMarkdown } from '../markdown';
 import { memberReport, WaitingLabel } from '../reportFormat';
 import { leaseText } from '../heavyLease';
@@ -47,20 +47,26 @@ const state = computed(() => cardState(props.card));
 // The details after the state's own word (the label says Running, Needs you, Idle...); what the agent said is the Report.
 const stateLine = computed(() => {
   const c = { ...props.card, state: state.value };
+  // A rate-limited wait (class "rate" and the reason says so) names itself and the time in the reason. It stays on
+  // the row while the member is idle or waiting; a run that is going, or a question, speaks for itself.
+  const rate = c.lastRunState !== 'completed' && c.lastRunState !== 'interrupted' && isRateLimitedText(c.lastRunFailureClass, c.lastRunReason)
+    ? rateLimitedLine(c.lastRunReason) : '';
+  const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
   const instructions = `${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}`;
   if (c.state === 'queued') {
     const held = holdText(c);
-    return held ? `position ${c.queuePosition} of ${c.queueLength} · ${held} · ${instructions}`
-      : `position ${c.queuePosition} of ${c.queueLength} for a global run slot · ${instructions}`;
+    return joinRate(held ? `position ${c.queuePosition} of ${c.queueLength} · ${held} · ${instructions}`
+      : `position ${c.queuePosition} of ${c.queueLength} for a global run slot · ${instructions}`);
   }
   // Work held for another run, a paused team or anything else is no place in the run queue.
-  if (c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending') return `${waitSays(c.state, c.waitsFor)} · ${instructions}`;
+  if (c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending') return joinRate(`${waitSays(c.state, c.waitsFor)} · ${instructions}`);
   if (c.state === 'running') return '';
   // A run the person stopped (class "stopped", recorded failed) is no failure: it says who stopped it.
   if (c.lastRunState !== 'completed' && c.lastRunState !== 'interrupted' && isStoppedRun({ state: c.lastRunState, failureClass: c.lastRunFailureClass, attention: c.attention })) return 'last run stopped by you';
   // The agent finished; the app could not bring its branch into the team repository (the reason says why).
   if (c.lastRunState === 'failed' && c.lastRunFailureClass === NotBroughtIn) return `last run finished, but ${c.lastRunReason ?? 'its branch was not brought into the team repository'}`;
+  if (rate) return rate;
   if (c.lastRunState === 'failed' || c.lastRunState === 'interrupted') return `last run ${c.lastRunState}: ${c.lastRunReason ?? ''}`;
   if (c.lastRunState === 'completed') return 'last run completed';
   return '';

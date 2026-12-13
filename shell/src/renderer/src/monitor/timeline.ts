@@ -1,5 +1,5 @@
 import type { MemberState } from '../faces/faces';
-import { feedKindOf, memberKey, type FeedRow, type Tone } from './model';
+import { feedKindOf, isRateLimitedFeed, memberKey, type FeedRow, type Tone } from './model';
 import type { StepRow } from './steps';
 import type { CodeEvent } from './codemap';
 
@@ -22,7 +22,9 @@ export const MaxGapMs = 20_000;
 export const timeOf = (x: { at: string }): number => Date.parse(x.at);
 
 /** A row's tone, as the model gives it (the timeline's colour). */
-export function toneOfRow(row: Pick<FeedRow, 'kind' | 'from'> & Partial<Pick<FeedRow, 'failureClass'>>): Tone {
+export function toneOfRow(row: Pick<FeedRow, 'kind' | 'from'> & Partial<Pick<FeedRow, 'failureClass' | 'text'>>): Tone {
+  // A rate-limited wait uses the neutral stopped colour. No new tone: the stopped one already is that colour.
+  if (isRateLimitedFeed(row)) return 'stopped';
   switch (feedKindOf(row)) {
     case 'instruction': return row.from === 'person' ? 'person' : 'tell';
     case 'completed': case 'done': return 'done';
@@ -153,8 +155,9 @@ export class ReplayStates {
     if (!row.member) return;
     const key = memberKey(row.team, row.member);
     const at = timeOf(row);
+    const shown = isRateLimitedFeed(row) ? 'stopped' : feedKindOf(row);
     const state: MemberState | null =
-      feedKindOf(row) === 'stopped' ? 'stopped'
+      shown === 'stopped' ? 'stopped'
       : row.kind === 'instruction' ? (this.states.get(key)?.state === 'running' ? null : 'waiting')
         : row.kind === 'completed' || row.kind === 'handback' || row.kind === 'done' ? 'idle'
           : row.kind === 'failed' ? 'failed'

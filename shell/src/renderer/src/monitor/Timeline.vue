@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { feedKindOf, spaced, type FeedRow } from './model';
+import { feedKindOf, isRateLimitedFeed, spaced, type FeedRow } from './model';
 import { Palette } from './palette';
 import { StepLook, type StepKind, type StepRow } from './steps';
 import { axisTicks, timeOf, toneOfRow } from './timeline';
@@ -31,7 +31,8 @@ const clock = (t: number, seconds = false) => new Date(t).toLocaleTimeString([],
 
 /** How tall a message's tick stands: what needs the person or ends something stands tallest. */
 function tickHeight(row: FeedRow): number {
-  // A run the person stopped is a plain end, as tall as a finished run, not a failure.
+  // A run the person stopped, or a rate-limited wait, is a plain end, as tall as a finished run, not a failure.
+  if (isRateLimitedFeed(row)) return 14;
   switch (feedKindOf(row)) {
     case 'decision': case 'failed': case 'blocked': case 'done': return 20;
     case 'completed': case 'stopped': case 'handback': case 'instruction': return 14;
@@ -174,7 +175,7 @@ const words: Record<FeedRow['kind'], string> = {
 };
 const rowWords = (r: FeedRow) => r.kind === 'instruction'
   ? `${r.from === 'person' ? 'You' : r.from === 'host' ? 'Schedule' : spaced(r.from)} told ${spaced(r.member ?? r.team)}`
-  : `${spaced(r.member ?? r.from)} ${words[feedKindOf(r)]}`;
+  : `${spaced(r.member ?? r.from)} ${isRateLimitedFeed(r) ? 'rate limited' : words[feedKindOf(r)]}`;
 
 function local(e: PointerEvent): number {
   return e.clientX - (box.value?.getBoundingClientRect().left ?? 0);

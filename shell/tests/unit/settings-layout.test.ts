@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -57,7 +57,7 @@ async function showTab(w: VueWrapper, name: 'limits' | 'network' | 'files' | 'de
 }
 
 /** Open Add and commit the typed text with Enter. The dialog closes. */
-async function addThroughDialog(root: { get(selector: string): { trigger: (e: string, o?: unknown) => Promise<unknown>; setValue: (v: string) => Promise<unknown> } }, text: string) {
+async function addThroughDialog(root: { get: (selector: string) => Pick<DOMWrapper<Element>, 'trigger' | 'setValue'> }, text: string) {
   await root.get('[data-test=list-add]').trigger('click');
   const input = root.get('[data-test=list-input]');
   await input.setValue(text);
@@ -259,7 +259,7 @@ describe('Settings > Guardrails', () => {
     for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
     expect(w.get('[data-test=global-section-limits]').text()).toContain('most sandboxes at once across all teams: member runs, Manager runs and interactive sessions');
     const stays = () => {
-      expect(w.get('[data-test=global-guardrail]').exists()).toBe(true);
+      expect(w.find('[data-test=global-guardrail]').exists()).toBe(true);
       expect(w.find('[data-test=global-savebar]').exists()).toBe(true);
     };
     stays();
