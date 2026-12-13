@@ -322,7 +322,12 @@ internal static class Cli
             output.Set("level", granted);
             output.Set("keyFile", keys.PathOf(name));
             output.Line($"Paired as '{name}' with the {granted} level. Its key is saved in {keys.PathOf(name)} (only you can open it).");
-            output.Line($"For Claude Code: claude mcp add --scope user yawble -- \"{Environment.ProcessPath ?? "yawble-companion"}\" mcp");
+            // The MCP line names the client: once another program pairs here, a launch that names none is refused.
+            var bin = Environment.ProcessPath ?? "yawble-companion";
+            output.Set("mcpCommand", $"\"{bin}\" --client {name} mcp");
+            output.Line($"Start its MCP server with: \"{bin}\" --client {name} mcp");
+            if (name == "claude-code")
+                output.Line($"For Claude Code: claude mcp add --scope user yawble -- \"{bin}\" --client {name} mcp");
             return output.Finish(ExitCodes.Ok);
         }
         var reason = StreamChannel.Text(reply["reason"]) ?? "not approved";

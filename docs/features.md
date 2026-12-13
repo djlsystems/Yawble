@@ -1722,7 +1722,8 @@ when none is found, or with the version it found when that is older. Where the a
 `yawble-companion` is a small program installed with the app. It lets a program on this computer, such as Claude Code, see and
 work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 
-- It pairs once per program, with a code you approve in the window.
+- It pairs once per program, with a code you approve in the window. Several programs can be paired at the same time,
+  each with its own name and level; each starts the MCP server with its name (`yawble-companion --client <name> mcp`).
 - Access levels: `read`, `act` and `destructive`. Destructive calls wait for your approval in the window.
 - An approval request stays pending until you approve or deny it, however long that takes. The window shows when each
   one was asked. When you approve, Yawble works the plan out again: the same plan runs, and a plan that changed becomes a

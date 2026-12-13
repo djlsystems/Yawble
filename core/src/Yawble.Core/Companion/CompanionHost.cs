@@ -115,13 +115,16 @@ public sealed class CompanionHost : IAsyncDisposable
     /// <summary>The companion turned off for this launch (--no-control).</summary>
     public static CompanionHost Off(string? home, string? binaryPath, string reason) => new(home, binaryPath, null, reason, null);
 
-    /// <summary>companion.status: {endpoint, controlFile, binaryPath, claudeCommand, problem}.</summary>
+    /// <summary>
+    /// companion.status: {endpoint, controlFile, binaryPath, claudeCommand, problem}. claudeCommand names its client
+    /// (--client claude-code): with several programs paired on this computer, a launch that names none is refused.
+    /// </summary>
     public JsonObject Status() => new()
     {
         ["endpoint"] = Address,
         ["controlFile"] = Home is null ? null : ControlDiscovery.FilePath(Home),
         ["binaryPath"] = BinaryPath,
-        ["claudeCommand"] = BinaryPath is null ? null : $"claude mcp add --scope user yawble -- \"{BinaryPath}\" mcp",
+        ["claudeCommand"] = BinaryPath is null ? null : $"claude mcp add --scope user yawble -- \"{BinaryPath}\" --client claude-code mcp",
         ["problem"] = Problem,
     };
 

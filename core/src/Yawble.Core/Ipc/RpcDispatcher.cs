@@ -314,7 +314,10 @@ public sealed class RpcDispatcher(
 
     private static string Cli(RpcArgs p) => p.Filled("cli");
 
-    /// <summary>agents.test {cli, agent?, diagnostic}: the CLI's (or the custom agent's) interactive session, from the person's window only.</summary>
+    /// <summary>
+    /// agents.test {cli, agent?, model?, diagnostic}: the CLI's (or the custom agent's) interactive session, from the person's
+    /// window only. model: the session's model (empty or left out: the agent's default).
+    /// </summary>
     private async Task<JsonNode?> TestAgentAsync(JsonObject? p, CancellationToken ct)
     {
         WindowOnly();
@@ -330,7 +333,13 @@ public sealed class RpcDispatcher(
             JsonValue v when v.TryGetValue<bool>(out var b) => b,
             _ => throw new RpcException("bad_params", "diagnostic must be true or false"),
         };
-        return await AgentTests().StartAsync(Cli(p), agent, diagnostic, ct);
+        var model = p?["model"] switch
+        {
+            null => null,
+            JsonValue v when v.TryGetValue<string>(out var s) => s,
+            _ => throw new RpcException("bad_params", "model must be a model name"),
+        };
+        return await AgentTests().StartAsync(Cli(p), agent, model, diagnostic, ct);
     }
 
     private async Task<JsonNode?> StopAgentTestAsync(JsonObject? p)
