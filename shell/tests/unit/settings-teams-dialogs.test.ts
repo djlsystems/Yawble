@@ -74,6 +74,8 @@ describe('Settings > Teams > Roles: Add a role and Edit open the role dialog', (
   async function open(f: ReturnType<typeof rolesApi>) {
     const w = keep(mount(SettingsView, { props: { api: f.api, tab: 'teams', teams: [] }, attachTo: document.body }));
     await flushPromises();
+    await w.get('[data-test=teams-tab-roles]').trigger('click');
+    await flushPromises();
     return w;
   }
 

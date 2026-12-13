@@ -1,6 +1,6 @@
 import type { DeliverableSummary, ReadWebGroup } from '../../../shared/coreTypes';
 import { readWebGroupText } from '../readWeb';
-import type { MemberState } from '../faces/faces';
+import { isRateLimitedText, type MemberState } from '../faces/faces';
 import { changesFile, fileName, stepCaption, stepDoing, type StepKind, type StepRow } from './steps';
 import { latestDeliverables, openDeliverables, deliverableEnds } from './deliverables';
 import { cardOf } from './rhythm';
@@ -26,6 +26,14 @@ export interface FeedRow {
 /** A row's kind as the Monitor shows it: a "failed" row whose class is "stopped" is a stopped run. */
 export function feedKindOf(row: Pick<FeedRow, 'kind'> & { failureClass?: string | null }): FeedKind {
   return row.kind === 'failed' && row.failureClass === 'stopped' ? 'stopped' : row.kind;
+}
+
+/**
+ * A failed row that is a rate-limited wait: class "rate" and the text says "rate limited". Shown with the neutral
+ * stopped tone and the verb "rate limited", never as a failure. Class "rate" without those words stays a failure.
+ */
+export function isRateLimitedFeed(row: { kind?: string | null; failureClass?: string | null; text?: string | null }): boolean {
+  return row.kind === 'failed' && isRateLimitedText(row.failureClass, row.text);
 }
 
 export interface MemberSnapshot {
@@ -287,14 +295,16 @@ export class MonitorModel {
   /** Applies a feed row: an effect for the scene and a line for the activity list. */
   apply(input: FeedRow, now: number, live = true): void {
     // A run the person stopped may come as kind "failed" with class "stopped": it plays as stopped.
-    const kind = feedKindOf(input);
+    // A rate-limited wait may come as kind "failed" with class "rate": the same neutral play, its own verb.
+    const rateLimited = isRateLimitedFeed(input);
+    const kind = rateLimited ? 'stopped' : feedKindOf(input);
     const row = kind === input.kind ? input : { ...input, kind };
     const v = verbs[row.kind];
     const target = row.member ? memberKey(row.team, row.member) : teamKey(row.team);
     const whoName = row.kind === 'instruction' ? row.member ?? row.team : row.member ?? row.from;
     this.activity.unshift({
       key: `m${row.seq}`, seq: row.seq, tone: row.kind === 'instruction' && row.from === 'person' ? 'person' : v.tone, team: row.team, member: row.member,
-      verb: row.kind === 'instruction' ? `${row.from === 'person' ? 'You' : row.from === 'host' ? 'Schedule' : spaced(row.from)} told` : v.verb,
+      verb: rateLimited ? 'rate limited' : row.kind === 'instruction' ? `${row.from === 'person' ? 'You' : row.from === 'host' ? 'Schedule' : spaced(row.from)} told` : v.verb,
       who: spaced(whoName), text: row.text, at: row.at,
     });
     if (this.activity.length > this.keep) for (const gone of this.activity.splice(this.keep)) this.gathered.delete(gone.key);
@@ -340,9 +350,9 @@ export class MonitorModel {
         back('cross', 'fail', 'failed');
         break;
       case 'stopped':
-        // The person stopped it - a small neutral burst and a word; no cross carried home, no sound, no need-you.
+        // A stop, or a rate-limited wait: a small neutral burst and a word; no cross carried home, no sound, no need-you.
         this.effects.push({ kind: 'burst', node: target, color: 'stopped', big: false, at: now });
-        this.effects.push({ kind: 'float', node: target, color: 'stopped', text: 'stopped', at: now });
+        this.effects.push({ kind: 'float', node: target, color: 'stopped', text: rateLimited ? 'rate limited' : 'stopped', at: now });
         break;
       case 'blocked':
         this.effects.push({ kind: 'burst', node: target, color: 'blocked', big: true, at: now });

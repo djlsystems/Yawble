@@ -102,10 +102,27 @@ export function initials(name: string): string {
 }
 
 /**
- * A member's state as its ring shows it, loudest first. stopped: the person stopped its last run - a neutral
- * ring that does not throb, never a failure and never "needs you".
+ * A member's state as its ring shows it, loudest first. stopped: the person stopped its last run, or a rate-limited
+ * wait - a neutral ring that does not throb, never a failure and never "needs you". The label tells those two apart.
  */
 export type MemberState = 'decision' | 'blocked' | 'failed' | 'running' | 'waiting' | 'stopped' | 'idle';
+
+/** The words a rate-limited wait uses. A usage limit is the same failure class without them. */
+export const RateLimitedWords = 'rate limited';
+
+/**
+ * A run recorded with class "rate" whose words say "rate limited" (any letter case). A usage limit is class "rate"
+ * too, and stays a failure because its words do not.
+ */
+export function isRateLimitedText(failureClass: string | null | undefined, text: string | null | undefined): boolean {
+  return failureClass === 'rate' && (text ?? '').toLowerCase().includes(RateLimitedWords);
+}
+
+/** The wait in words: the reason as given, which carries the time, or the words alone when the reason is empty. */
+export function rateLimitedLine(reason: string | null | undefined): string {
+  const text = (reason ?? '').trim();
+  return text || RateLimitedWords;
+}
 
 /**
  * A card's state in either shape the core sends: the wait state in `state` (a newer core), or `state` queued / idle
@@ -117,18 +134,21 @@ export function cardState(card: Pick<AgentCard, 'state'> & Partial<Pick<AgentCar
   return card.state;
 }
 
-export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'decisionId' | 'waitState'>>): MemberState {
+export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'lastRunReason' | 'decisionId' | 'waitState'>>): MemberState {
   const card = { ...input, state: cardState(input) };
   // An open decision (decisionId) waits on the person whatever else the card says.
   if (card.attention === 'decision' || card.decisionId != null) return 'decision';
   if (card.attention === 'blocked') return 'blocked';
   // A run the person stopped is recorded failed with class "stopped": it is stopped, whichever the core sent.
   const stopped = card.attention === 'stopped' || (card.attention === 'failed' && card.lastRunFailureClass === 'stopped');
-  if (card.attention === 'failed' && !stopped) return 'failed';
+  // A rate-limited wait is recorded failed with class "rate". The class and the reason decide, so attention "failed"
+  // does not make it a failure. A usage limit is the same class without those words, and stays a failure.
+  const rateLimited = isRateLimitedText(card.lastRunFailureClass, card.lastRunReason);
+  if (card.attention === 'failed' && !stopped && !rateLimited) return 'failed';
   if (card.state === 'running') return 'running';
   // Work not started waits, whatever for (a run slot, the sender's run, a paused team, anything else).
   if (card.state === 'queued' || card.state === 'waits-for-run' || card.state === 'held' || card.state === 'pending') return 'waiting';
-  if (stopped) return 'stopped';
+  if (stopped || rateLimited) return 'stopped';
   return 'idle';
 }
 
@@ -146,6 +166,8 @@ export const NotBroughtIn = 'not_brought_in';
  */
 export function memberStateLabel(card: Parameters<typeof memberStateOf>[0]): string {
   const state = memberStateOf(card);
+  // The ring reuses the neutral stopped colour. The label says which wait it is, including while the member waits to start.
+  if ((state === 'stopped' || state === 'waiting') && isRateLimitedText(card.lastRunFailureClass, card.lastRunReason)) return 'Rate limited';
   return state === 'failed' && card.lastRunFailureClass === NotBroughtIn ? 'Work not brought in' : MemberStateLabel[state];
 }
 
