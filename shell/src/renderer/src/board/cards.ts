@@ -1,5 +1,5 @@
 import type { BoardCard, CardStatus, CardWaiting } from '../../../shared/coreTypes';
-import { memberStateOf, type MemberState } from '../faces/faces';
+import { isRateLimitedText, memberStateOf, type MemberState } from '../faces/faces';
 
 /** How each status reads and its colour token (the lane comes from the core). */
 export const StatusLabel: Record<CardStatus, string> = {
@@ -60,9 +60,14 @@ export function cardStatusLook(card: Pick<BoardCard, 'status' | 'memberState'> &
   return { label: StatusLabel[card.status], color: StatusColor[card.status], stopped: false };
 }
 
-/** A trail line's kind as shown: the core's "failed" line for a run the person stopped reads "stopped". */
+/**
+ * A trail line's kind as shown. The core's "failed" line for a run the person stopped reads "stopped".
+ * A "failed" line whose text is a rate-limited wait reads "rate limited" (the reason is the line's text).
+ */
 export function trailKind(t: { kind: string; text: string }): string {
-  return t.kind === 'failed' && t.text.trim().toLowerCase() === StoppedReason ? 'stopped' : t.kind;
+  if (t.kind === 'failed' && t.text.trim().toLowerCase() === StoppedReason) return 'stopped';
+  if (t.kind === 'failed' && isRateLimitedText('rate', t.text)) return 'rate limited';
+  return t.kind;
 }
 
 /** The ring a card's member wears: the member's own state when it is known, otherwise the card's. */
