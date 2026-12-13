@@ -1371,10 +1371,37 @@ public static class RunFolders
         // make its session folder, so every tool fails "workspace session not found ... call bind_local_session()").
         if (layout.Os == TargetOs.Windows)
             foreach (var sub in new[] { "Local", "Roaming" }) CreateOwnerOnly(Path.Combine(layout.Workspace, "AppData", sub));
+        // Only the seed files of the other CLIs. A path this run writes stays, so its JSON merge still runs.
+        RemoveOtherCliSeeds(layout, seeds);
         foreach (var seed in seeds)
         {
             Ops.HostWrites.CreateDirectory(layout.Workspace, Path.GetDirectoryName(seed.Path)!);
             Ops.HostWrites.WriteAllText(layout.Workspace, seed.Path, MergeJsonSeed(seed, layout.Workspace));
+        }
+    }
+
+    /// <summary>
+    /// Removes the seed files <see cref="AgentPresets.SeedPaths"/> names, except the paths <paramref name="seeds"/>
+    /// writes. A missing path stays missing. A plain folder at the path is left in place, tree and all. A link at the
+    /// path is removed and what it points at stays. A parent folder that is a link is not followed, and that refusal
+    /// does not stop the run.
+    /// </summary>
+    private static void RemoveOtherCliSeeds(RunLayout layout, IReadOnlyList<SeedFile> seeds)
+    {
+        var own = new HashSet<string>(seeds.Select(s => s.Path), new PolicyPaths(layout.Os, layout.Home).Comparer);
+        foreach (var path in AgentPresets.SeedPaths(layout))
+        {
+            if (own.Contains(path)) continue;
+            try
+            {
+                // A plain folder is not a file and not a link, so this is false and the tree stays.
+                if (!Ops.HostWrites.Exists(layout.Workspace, path)) continue;
+                Ops.HostWrites.Delete(layout.Workspace, path);
+            }
+            catch (Ops.HostWriteRefusedException)
+            {
+                // A folder on the path is a link. Leave this path.
+            }
         }
     }
 

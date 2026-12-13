@@ -962,6 +962,26 @@ public static class AgentPresets
     public const string CopilotTokenVariable = "COPILOT_GITHUB_TOKEN";
 
     /// <summary>
+    /// Every path <see cref="Seeds"/> writes for any CLI in this layout, each once. Yawble Agent is asked with a
+    /// policy, so its policy file is included; a run that does not write that path drops it. Two CLIs that share a
+    /// path (Grok and Grok (unified) share <c>config.toml</c>; Claude and Yawble Agent share <c>mcp.json</c>) contribute
+    /// it once. Credential files <see cref="Seeds"/> does not write are absent.
+    /// </summary>
+    internal static IReadOnlyList<string> SeedPaths(RunLayout layout)
+    {
+        var paths = new HashSet<string>(new PolicyPaths(layout.Os, layout.Home).Comparer);
+        var policy = new YawbleAgentPolicyFile("seed", "{}");
+        foreach (AgentCli cli in Enum.GetValues<AgentCli>())
+        {
+            var files = cli == AgentCli.YawbleAgent
+                ? Seeds(layout, HostSignInMode(cli), agentPolicy: policy)
+                : Seeds(layout, HostSignInMode(cli));
+            foreach (var file in files) paths.Add(file.Path);
+        }
+        return [.. paths];
+    }
+
+    /// <summary>
     /// The config the host seeds; never a credentials file (the credential invariants). <paramref name="model"/> is the
     /// run's model: a Grok 2.x run whose model is outside <see cref="GrokUnifiedModels"/> gets a gateway entry for it too.
     /// <paramref name="agentPolicy"/>: a Yawble Agent run's computer policy, seeded as its file (none without one).

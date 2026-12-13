@@ -47,7 +47,9 @@ public static class Lanes
 ///   hand-back or a finished run newer than the move: then it follows its status again. A card placed in Done stays
 ///   there until new work arrives.
 ///   A run the person stopped (failure class "stopped") is not a failure: the card's status is "stopped" and it
-///   stays in its lane; its trail says "stopped". New work re-queues it as usual.</item>
+///   stays in its lane; its trail says "stopped". A transcript rate limit (class "rate", reason says "rate limited")
+///   is not a failed try either: the card keeps its status and its lane, and the trail's text is the reason. A usage
+///   limit is also class "rate" and still fails the card. New work re-queues it as usual.</item>
 /// <item>A tester's verdict is on its own card: a verdict line naming the card under test ("PASS 1475: card 1469 ...")
 ///   counts for the card the tester was told. A hand-back that names verdicts for other cards the tester was told
 ///   ("FAIL: card 12 ...") puts each on its card as a "verdict" line, and that card moves as on the tester's own hand-back
@@ -130,6 +132,10 @@ public sealed class BoardProjector(BoardStore store)
                 // keeps its lane (no Needs You), and the trail says "stopped".
                 case MessageTypes.Failed when Text(p, "failureClass") == FailureClasses.Stopped:
                     Stopped(card, sender, Text(p, "reason"));
+                    break;
+                // A transcript rate limit is not a failed try: the card stays where it was. The trail records the reason.
+                case MessageTypes.Failed when RateLimitedRun.Is(Text(p, "failureClass"), Text(p, "reason")):
+                    store.AddTrail(card.Id, sender, "rate limited", Text(p, "reason") ?? "rate limited", _at);
                     break;
                 case MessageTypes.Failed:
                     Report(card, sender, "failed", Text(p, "reason"), "failed", giveUp: true);
