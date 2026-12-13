@@ -21,7 +21,11 @@ public class UiRouteTests
     /// audit starts or stops recording, fails this test until the list says so too.
     /// </summary>
     private const string Pinned = """
+        app.membersSort: read
+        app.membersView: read
         app.overview: read
+        app.setMembersSort: change
+        app.setMembersView: change
         app.setTeamTiles: change
         app.setTeamsSort: change
         app.setTeamsView: change
