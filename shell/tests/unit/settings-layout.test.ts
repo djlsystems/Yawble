@@ -10,7 +10,7 @@ import { fromSeconds, toSeconds } from '../../src/renderer/src/timeUnits';
 import type { GlobalPolicyDoc } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-// Settings > Skills fills the page; Settings > Guardrails is one column of section cards with a Save bar at the end, shown only with unsaved changes.
+// Settings > Skills fills the page; Settings > Guardrails shows one sub-tab at a time, with the Guardrail check and the Save bar under every tab.
 // A scripted fake API answers every call: no core, no CLI, no network.
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];
@@ -48,7 +48,20 @@ function policyApi(doc: GlobalPolicyDoc) {
     'policy.saveGlobal': (p) => ({ ...doc, ...p.policy }),
     'guardrail.get': () => ({ state: 'none', error: null }),
     'guardrail.start': () => ({}),
+    'network.certCheckHosts': () => ({ port: 80, methods: ['GET', 'POST'], hosts: [] }),
   });
+}
+
+async function showTab(w: VueWrapper, name: 'limits' | 'network' | 'files' | 'desktop' | 'sandbox') {
+  await w.get(`[data-test=guardrails-tab-${name}]`).trigger('click');
+}
+
+/** Open Add and commit the typed text with Enter. The dialog closes. */
+async function addThroughDialog(root: { get(selector: string): { trigger: (e: string, o?: unknown) => Promise<unknown>; setValue: (v: string) => Promise<unknown> } }, text: string) {
+  await root.get('[data-test=list-add]').trigger('click');
+  const input = root.get('[data-test=list-input]');
+  await input.setValue(text);
+  await input.trigger('keydown', { key: 'Enter' });
 }
 
 async function mountPolicy(doc: GlobalPolicyDoc) {
@@ -177,18 +190,19 @@ describe('ListEditor', () => {
 
   it('adds on Enter, trimmed, ignoring duplicates and blanks; × removes', async () => {
     const { w, get } = editor(['a.org']);
-    const input = w.get('[data-test=list-input]');
-    await input.setValue('  b.org  ');
-    await input.trigger('keydown', { key: 'Enter' });
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
+    await addThroughDialog(w, '  b.org  ');
     expect(get()).toEqual(['a.org', 'b.org']);
-    expect((input.element as HTMLInputElement).value).toBe('');
-    await input.setValue('a.org');
-    await input.trigger('keydown', { key: 'Enter' });
-    await input.setValue('   ');
-    await input.trigger('keydown', { key: 'Enter' });
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
+    await addThroughDialog(w, 'a.org');
     expect(get()).toEqual(['a.org', 'b.org']);
-    await input.setValue('c.org, d.org,c.org');
-    await input.trigger('keydown', { key: 'Enter' });
+    await w.get('[data-test=list-add]').trigger('click');
+    await w.get('[data-test=list-input]').setValue('   ');
+    await w.get('[data-test=list-input]').trigger('keydown', { key: 'Enter' });
+    expect(get()).toEqual(['a.org', 'b.org']);
+    expect(w.get('[data-test=list-problem]').text()).toBe('Enter a value.');
+    await w.get('[data-test=list-input]').setValue('c.org, d.org,c.org');
+    await w.get('[data-test=list-input]').trigger('keydown', { key: 'Enter' });
     expect(get()).toEqual(['a.org', 'b.org', 'c.org', 'd.org']);
     await w.findAll('[data-test=list-remove]')[1].trigger('click');
     expect(get()).toEqual(['a.org', 'c.org', 'd.org']);
@@ -198,27 +212,75 @@ describe('ListEditor', () => {
   it('a folder with spaces stays one entry; an empty list shows None', async () => {
     const { w, get } = editor([]);
     expect(w.get('[data-test=list-none]').text()).toBe('None');
-    const input = w.get('[data-test=list-input]');
-    await input.setValue('C:\\Program Files\\Tools');
-    await input.trigger('keydown', { key: 'Enter' });
+    await addThroughDialog(w, 'C:\\Program Files\\Tools');
     expect(get()).toEqual(['C:\\Program Files\\Tools']);
     expect(w.find('[data-test=list-none]').exists()).toBe(false);
+  });
+
+  it('Add opens a dialog; empty cannot be saved; Cancel, Close and Escape add nothing', async () => {
+    const { w, get } = editor(['a.org']);
+    await w.get('[data-test=list-add]').trigger('click');
+    expect(w.get('h2').text()).toBe('Add folder');
+    expect(w.get('[data-test=list-save]').attributes('disabled')).toBeDefined();
+    await w.get('[data-test=list-input]').setValue('left-out');
+    await w.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click');
+    expect(get()).toEqual(['a.org']);
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
+    await w.get('[data-test=list-add]').trigger('click');
+    await w.get('[data-test=list-input]').setValue('left-out');
+    await w.get('[data-test=modal-close]').trigger('click');
+    expect(get()).toEqual(['a.org']);
+    await w.get('[data-test=list-add]').trigger('click');
+    await w.get('[data-test=list-input]').setValue('left-out');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await w.vm.$nextTick();
+    expect(get()).toEqual(['a.org']);
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
+    await w.get('[data-test=list-add]').trigger('click');
+    await w.get('[data-test=list-input]').setValue('left-out');
+    await w.get('.backdrop').trigger('mousedown');
+    expect(get()).toEqual(['a.org']);
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
   });
 });
 
 describe('Settings > Guardrails', () => {
-  it('shows the sections in order, one column', async () => {
+  it('shows one sub-tab at a time, Limits first, and keeps the check and the Save bar on every tab', async () => {
     const { w } = await mountPolicy(policy());
-    const ids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
-    expect(ids).toEqual(['global-section-limits', 'global-section-network', 'global-section-files', 'global-section-desktop',
-      'global-section-sandbox', 'global-guardrail', 'global-savebar']);
-    // No memory, CPU or process cap anywhere, and the disk quota is not shown in the global editor.
+    const names = ['limits', 'network', 'files', 'desktop', 'sandbox'] as const;
+    for (const name of names) {
+      const button = w.get(`[data-test=guardrails-tab-${name}]`);
+      expect(button.attributes('role')).toBe('tab');
+      expect(button.attributes('aria-selected')).toBe(name === 'limits' ? 'true' : 'false');
+    }
+    const sections = () => w.findAll('[data-test^=global-section-]').map((e) => e.attributes('data-test'));
+    expect(sections()).toEqual(['global-section-limits']);
     expect(w.text()).not.toContain('Not enforced yet');
     for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
     expect(w.get('[data-test=global-section-limits]').text()).toContain('most sandboxes at once across all teams: member runs, Manager runs and interactive sessions');
+    const stays = () => {
+      expect(w.get('[data-test=global-guardrail]').exists()).toBe(true);
+      expect(w.find('[data-test=global-savebar]').exists()).toBe(true);
+    };
+    stays();
+    await showTab(w, 'network');
+    expect(sections()).toEqual(['global-section-network']);
     expect(w.get('[data-test=global-section-network]').text()).toContain('beyond the model API and the team bus');
+    expect(w.find('[data-test=settings-network]').exists()).toBe(true);
+    stays();
+    await showTab(w, 'files');
+    expect(sections()).toEqual(['global-section-files']);
     expect(w.get('[data-test=global-section-files]').text()).toContain("a team's settings can grant folders inside these");
     expect(w.get('[data-test=global-readwrite] [data-test=list-none]').text()).toBe('None');
+    stays();
+    await showTab(w, 'desktop');
+    expect(sections()).toEqual(['global-section-desktop']);
+    expect(w.find('[data-test=global-clipboard]').exists()).toBe(true);
+    stays();
+    await showTab(w, 'sandbox');
+    expect(sections()).toEqual(['global-section-sandbox']);
+    expect(w.find('[data-test=global-backend]').exists()).toBe(true);
+    stays();
   });
 
   it('Save is disabled until something changes, then shows Unsaved changes; after the save, Saved', async () => {
@@ -254,8 +316,16 @@ describe('Settings > Guardrails', () => {
     // Back to the saved value: the bar goes again.
     await w.get('[data-test=global-maxConcurrentAgents]').setValue('4');
     expect(shown()).toBe(false);
-    // Text typed in an Add field is a change too.
-    await w.get('[data-test=global-denied] [data-test=list-input]').setValue('~/secret');
+    // A value left in a closed Add dialog is not a change. Saving it in the dialog is.
+    await showTab(w, 'files');
+    const denied = w.get('[data-test=global-denied]');
+    await denied.get('[data-test=list-add]').trigger('click');
+    await denied.get('[data-test=list-input]').setValue('~/secret');
+    expect(shown()).toBe(false);
+    await denied.get('[data-test=modal-close]').trigger('click');
+    expect(shown()).toBe(false);
+    expect(denied.findAll('[data-test=list-value]').map((v) => v.text())).not.toContain('~/secret');
+    await addThroughDialog(denied, '~/secret');
     expect(shown()).toBe(true);
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -288,6 +358,7 @@ describe('Settings > Guardrails', () => {
 
   it('a disk quota left empty is left out', async () => {
     const { w, calls } = await mountPolicy(policy({ diskMb: null }));
+    await showTab(w, 'desktop');
     await w.get('[data-test=global-clipboard]').setValue('none');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -297,9 +368,10 @@ describe('Settings > Guardrails', () => {
 
   it('hosts and folders are edited as lists and saved as lists', async () => {
     const { w, calls } = await mountPolicy(policy());
+    await showTab(w, 'network');
     const hosts = w.get('[data-test=global-allowHosts]');
-    await hosts.get('[data-test=list-input]').setValue(' example.org ');
-    await hosts.get('[data-test=list-input]').trigger('keydown', { key: 'Enter' });
+    await addThroughDialog(hosts, ' example.org ');
+    await showTab(w, 'files');
     await w.get('[data-test=global-denied] [data-test=list-remove]').trigger('click');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -308,32 +380,52 @@ describe('Settings > Guardrails', () => {
     expect(p.filesystem.denied).toEqual([]);
   });
 
-  it('text typed in an Add field but not added is a change, and Save adds it (trimmed, deduped) then saves in one click', async () => {
+  it('a value left in a closed Add dialog is not included; Save in the dialog adds it, and global Save writes it', async () => {
     const { w, calls } = await mountPolicy(policy());
     const save = w.get('[data-test=save-global]');
-    await w.get('[data-test=global-allowHosts] [data-test=list-input]').setValue('  example.org , api.github.com');
-    expect(save.attributes('disabled')).toBeUndefined();
+    await showTab(w, 'network');
+    const hosts = w.get('[data-test=global-allowHosts]');
+    await hosts.get('[data-test=list-add]').trigger('click');
+    await hosts.get('[data-test=list-input]').setValue('  example.org , api.github.com');
+    expect(save.attributes('disabled')).toBeDefined();
+    await hosts.get('[data-test=modal-close]').trigger('click');
+    expect(save.attributes('disabled')).toBeDefined();
+    expect(hosts.findAll('[data-test=list-value]').map((v) => v.text())).toEqual(['api.github.com']);
+    await addThroughDialog(hosts, '  example.org , api.github.com');
+    await showTab(w, 'files');
+    await addThroughDialog(w.get('[data-test=global-readwrite]'), '  ~/work  ');
     expect(w.get('[data-test=global-dirty]').text()).toBe('Unsaved changes');
-    await w.get('[data-test=global-readwrite] [data-test=list-input]').setValue('  ~/work  ');
     await save.trigger('click');
     await flushPromises();
     expect(calls.filter((c) => c.method === 'policy.saveGlobal')).toHaveLength(1);
     const p = savePayload(calls).policy;
     expect(p.network.allowHosts).toEqual(['api.github.com', 'example.org']);
     expect(p.filesystem.readwrite).toEqual(['~/work']);
-    expect(val(w, 'global-allowHosts] [data-test=list-input')).toBe('');
+    expect(w.find('[data-test=list-input]').exists()).toBe(false);
     expect(w.get('[data-test=global-saved]').text()).toBe('Saved');
     expect(save.attributes('disabled')).toBeDefined();
   });
 
-  it('blank text in an Add field is no change', async () => {
+  it('blank text in an Add dialog adds nothing', async () => {
     const { w } = await mountPolicy(policy());
-    await w.get('[data-test=global-denied] [data-test=list-input]').setValue('  , ');
+    await showTab(w, 'files');
+    const denied = w.get('[data-test=global-denied]');
+    await denied.get('[data-test=list-add]').trigger('click');
+    await denied.get('[data-test=list-input]').setValue('   ');
+    expect(denied.get('[data-test=list-save]').attributes('disabled')).toBeDefined();
+    await denied.get('[data-test=list-input]').trigger('keydown', { key: 'Enter' });
+    expect(denied.get('[data-test=list-problem]').text()).toBe('Enter a value.');
+    expect(w.get('[data-test=save-global]').attributes('disabled')).toBeDefined();
+    await denied.get('[data-test=list-input]').setValue('  , ');
+    await denied.get('[data-test=list-save]').trigger('click');
+    expect(denied.find('[data-test=list-input]').exists()).toBe(false);
+    expect(denied.findAll('[data-test=list-value]').map((v) => v.text())).toEqual(['~/.ssh']);
     expect(w.get('[data-test=save-global]').attributes('disabled')).toBeDefined();
   });
 
   it('+ Package registries adds the registry hosts once', async () => {
     const { w, calls } = await mountPolicy(policy());
+    await showTab(w, 'network');
     await w.get('[data-test=global-add-registries]').trigger('click');
     await w.get('[data-test=global-add-registries]').trigger('click');
     const shown = w.findAll('[data-test=global-allowHosts] [data-test=list-value]').map((v) => v.text());

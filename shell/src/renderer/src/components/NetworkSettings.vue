@@ -8,7 +8,7 @@ import InfoTip from './InfoTip.vue';
 import { networkTips } from '../settingsTips';
 
 /**
- * Settings > Network: the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http without an
+ * Settings > Guardrails > Network: the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http without an
  * ask (network.certCheckHosts; core Gateway/CertCheckHosts.cs), read-only. Each host: its pattern (an exact name, or
  * "*.suffix" for any name under it, never the bare suffix), who runs it, and its path limit (pathPrefix; null = any
  * path). A failed read says so in a plain line, never an empty list.

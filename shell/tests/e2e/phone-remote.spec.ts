@@ -730,7 +730,7 @@ test.describe('the 759 / 760 px edges and rotation', () => {
 // iPhone SE sizes, portrait 375 x 501 and landscape 667 x 263 (both the phone layout). Per page:
 // where the first content row starts (px from the top of the frame, the browser window; ~120 px is the portrait target,
 // on screen in landscape), no nested vertical scrollers, no sideways scroll, every field 16 px / 44 px, the Settings
-// back control after scrolling Guardrails to its bottom, and a picked skill in view.
+// back control on Guardrails, and a picked skill in view.
 const SE: Size[] = [{ w: 375, h: 501 }, { w: 667, h: 263 }];
 type PageMeasure = { first: { sel: string; top: number; bottom: number } | null; rows: Record<string, { top: number; bottom: number } | null>; topBar: number;
   scrollers: string[]; inputs: { what: string; font: number; h: number }[]; overflow: boolean; sw: number };
@@ -882,27 +882,19 @@ for (const size of SE) {
             { head: '[data-test=settings] .section-head', back: '[data-test=settings-back]' });
           rec(screen, m); judge(screen, m);
           if (id === 'open-global-policy') {
-            // Scroll the page's scroller to the bottom: "‹ Settings" still on screen and tappable.
-            const r = await page.locator('[data-test=settings-pane]').evaluate((pane) => {
-              let s: HTMLElement | null = pane as HTMLElement;
-              while (s && !(/(auto|scroll)/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight + 1)) s = s.parentElement;
-              const sc = s ?? document.scrollingElement as HTMLElement;
-              sc.scrollTop = sc.scrollHeight;
-              return { scroller: sc.tagName + '.' + sc.className, scrollTop: Math.round(sc.scrollTop), max: sc.scrollHeight - sc.clientHeight };
-            });
-            await settled(page);
+            // Limits opens first and may fit on screen; the Settings back control must still be visible and work.
             const back = await page.evaluate(() => {
-              const b = document.querySelector('[data-test=settings-back]');
+              const b = document.querySelector<HTMLElement>('[data-test=settings-back]');
               if (!b) return null;
               const r = b.getBoundingClientRect();
               const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
               return { top: Math.round(r.top), bottom: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height), tappable: !!hit && (b === hit || b.contains(hit)) };
             });
-            rec('settings-guardrails-bottom', await measure(page, []), { scroll: r, back });
-            {
-              expect.soft(r.max, `${where('guardrails')}: Guardrails is longer than the screen (to test the scroll)`).toBeGreaterThan(0);
-              expect.soft(back && back.top >= 0 && back.bottom <= size.h && back.tappable, `${where('guardrails')}: ‹ Settings on screen and tappable at the bottom (${JSON.stringify(back)}, ${JSON.stringify(r)})`).toBe(true);
-            }
+            rec('settings-guardrails-bottom', await measure(page, []), { back });
+            expect.soft(back && back.top >= 0 && back.bottom <= size.h && back.tappable,
+              `${where('guardrails')}: ‹ Settings on screen and tappable (${JSON.stringify(back)})`).toBe(true);
+            await page.locator('[data-test=settings-back]').click();
+            await expect(page.locator('[data-test=settings-pane]')).toHaveCount(0);
           }
           if (id === 'open-skills') {
             const skill = page.locator('[data-test=skill-skill-10]');

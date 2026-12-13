@@ -5,7 +5,7 @@ import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import NetworkSettings from '../../src/renderer/src/components/NetworkSettings.vue';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-// Settings > Network: the built-in certificate-check hosts (network.certCheckHosts), read-only. The reply is
+// Settings > Guardrails > Network: the built-in certificate-check hosts (network.certCheckHosts), read-only. The reply is
 // the core's shape (Gateway/CertCheckHosts.cs ToJson): { port: 80, methods: ["GET","POST"], hosts: [{ pattern,
 // authority, pathPrefix }] }, pathPrefix null = any path. A fake API only.
 const reply = {
@@ -34,7 +34,7 @@ const hosts = (w: ReturnType<typeof mount>) => w.findAll('[data-test=cert-check-
   path: h.find('[data-test=cert-check-path]').exists() ? h.get('[data-test=cert-check-path]').text() : null,
 }));
 
-describe('Settings > Network: the certificate-check hosts', () => {
+describe('Settings > Guardrails > Network: the certificate-check hosts', () => {
   it('lists each host with its pattern, authority and path limit; says plain http port 80, GET or POST; read-only', async () => {
     const { api, calls } = fakeApi(() => reply);
     const w = mount(NetworkSettings, { props: { api } });
@@ -88,10 +88,24 @@ describe('Settings > Network: the certificate-check hosts', () => {
     w.unmount();
   });
 
-  it('is the Network tab of Settings', async () => {
-    const { api } = fakeApi(() => reply);
-    const w = mount(SettingsView, { props: { api, tab: 'network', teams: [] } });
-    expect(w.get('[data-test=open-network]').text()).toBe('Network');
+  it('is under Settings > Guardrails > Network, not a Settings tab of its own', async () => {
+    const doc = {
+      filesystem: { grantableRoots: [], readonly: [], readwrite: [], denied: [] }, network: { allowHosts: [] },
+      compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600 }, ui: { clipboard: 'none' }, app: { maxConcurrentAgents: 4, backend: 'sandbox' },
+    };
+    const api = {
+      call: async (method: string) => {
+        if (method === 'network.certCheckHosts') return reply;
+        if (method === 'policy.getGlobal') return doc;
+        if (method === 'guardrail.get') return { state: 'none', error: null };
+        throw new Error(`not in this fake: ${method}`);
+      },
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    const w = mount(SettingsView, { props: { api, tab: 'globalPolicy', teams: [] } });
+    expect(w.find('[data-test=open-network]').exists()).toBe(false);
+    await vi.waitFor(() => expect(w.find('[data-test=guardrails-tab-network]').exists()).toBe(true));
+    await w.get('[data-test=guardrails-tab-network]').trigger('click');
     await vi.waitFor(() => expect(w.find('[data-test=cert-check-hosts]').exists()).toBe(true));
     expect(w.get('[data-test=settings-network]').text()).toContain('Certificate checks');
     await flushPromises();
