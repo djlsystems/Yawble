@@ -335,7 +335,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
 .gp { display: flex; flex-direction: column; gap: 12px; }
 .subtabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .subtabs button { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink-soft); padding: 5px 10px; font-weight: 600; }
-.subtabs button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.subtabs button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 /* Only the cards of rows are size containers (for the narrow rule below): none holds a Modal, whose position: fixed
    would otherwise be placed against the card instead of the window. */
 .card.rows { container-type: inline-size; }

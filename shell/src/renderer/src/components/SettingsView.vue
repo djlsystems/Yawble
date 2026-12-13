@@ -155,7 +155,7 @@ async function set(patch: Partial<ShellSettings>) {
 .pane { max-width: 980px; }
 .subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .subtabs button { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink-soft); padding: 5px 10px; font-weight: 600; }
-.subtabs button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.subtabs button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .general h3 { margin: 0 0 12px; font-size: 15px; }
 .check { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
 .check input { margin-top: 3px; }
