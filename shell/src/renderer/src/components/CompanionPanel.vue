@@ -57,6 +57,8 @@ function pairLines(name: string): { powershell: string | null; plain: string } |
 }
 const pairCommand = computed(() => pairLines('claude-code'));
 const pairOtherCommand = computed(() => pairLines('my-tool'));
+/** How another program starts the MCP server: it names itself, since a launch naming no program is refused once two are paired. */
+const mcpOtherCommand = computed(() => (status.value?.binaryPath ? `"${status.value.binaryPath}" --client my-tool mcp` : null));
 const stepsShown = computed(() => !claudePaired.value || showSteps.value);
 
 const loaded = ref(false); // the first answer arrived (or failed)
@@ -181,6 +183,7 @@ onBeforeUnmount(() => off?.());
       Pair another program: change <code>my-tool</code> to the program's name.
       <div v-if="pairOtherCommand.powershell">PowerShell: <code data-test="companion-pair-other-ps">{{ pairOtherCommand.powershell }}</code></div>
       <div><span v-if="pairOtherCommand.powershell">cmd: </span><code data-test="companion-pair-other-plain">{{ pairOtherCommand.plain }}</code></div>
+      <div v-if="mcpOtherCommand">Then set the program's MCP server to: <code data-test="companion-mcp-other">{{ mcpOtherCommand }}</code></div>
     </div>
 
     <Modal v-if="revoking" title="Revoke access" @close="revoking = null">

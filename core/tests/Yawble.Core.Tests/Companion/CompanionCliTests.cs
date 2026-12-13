@@ -581,6 +581,30 @@ public class CompanionCliTests : IDisposable
     }
 
     [Fact]
+    public async Task TwoPairedPrograms_EachNamesItself_ANamelessLaunchSaysHow()
+    {
+        Keys.Save("claude-code", Pad("cc"));
+        Keys.Save("grok", Pad("gk"));
+        var fake = new FakeConnector { Handle = (m, _, _) => m == CompanionProtocol.Call ? FakeConnector.Result("ok") : null };
+
+        // each program authenticates as itself, with its own key
+        Assert.Equal(Y.ExitCodes.Ok, (await RunAsync(fake, "--client", "claude-code", "teams")).Exit);
+        var cc = fake.Calls.Last(c => c.Method == CompanionProtocol.Auth).P!;
+        Assert.Equal(("claude-code", Pad("cc")), (cc["client"]!.GetValue<string>(), cc["key"]!.GetValue<string>()));
+        Assert.Equal(Y.ExitCodes.Ok, (await RunAsync(fake, "--client", "grok", "teams")).Exit);
+        var gk = fake.Calls.Last(c => c.Method == CompanionProtocol.Auth).P!;
+        Assert.Equal(("grok", Pad("gk")), (gk["client"]!.GetValue<string>(), gk["key"]!.GetValue<string>()));
+
+        // naming none is a usage error that lists both and shows the line to use
+        var auths = fake.Calls.Count(c => c.Method == CompanionProtocol.Auth);
+        var nameless = await RunAsync(fake, "teams");
+        Assert.Equal(Y.ExitCodes.Usage, nameless.Exit);
+        Assert.Contains("claude-code, grok", nameless.Err);
+        Assert.Contains("--client claude-code mcp", nameless.Err);
+        Assert.Equal(auths, fake.Calls.Count(c => c.Method == CompanionProtocol.Auth)); // nothing reached the app
+    }
+
+    [Fact]
     public async Task PairPrintsTheCode_SavesTheKeyUserOnly_NeverPrintsTheKey()
     {
         var key = "Zk3" + new string('q', 40) + "Xy";
@@ -614,6 +638,10 @@ public class CompanionCliTests : IDisposable
         Assert.True(UserOnlyFile.IsUserOnly(file));
         Assert.True(UserOnlyFile.IsUserOnly(ControlDiscovery.ClientsDir(_home)));
         Assert.Equal([CompanionProtocol.PairRequest], fake.Methods); // no auth before pairing
+        // the launch lines it prints name the client, so they keep working once another program pairs here
+        Assert.Contains("--client claude-code mcp", run.Out);
+        Assert.Contains("claude mcp add --scope user yawble -- ", run.Out);
+        Assert.DoesNotContain("\" mcp", run.Out);
 
         // a denial: no key file, refused
         var denied = new FakeConnector

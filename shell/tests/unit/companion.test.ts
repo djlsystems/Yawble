@@ -319,7 +319,7 @@ const status = (over: Record<string, unknown> = {}) => ({
   endpoint: '\\\\.\\pipe\\yawble-ctl-0123456789abcdef',
   controlFile: 'C:\\Users\\me\\AppData\\Roaming\\yawble-companion\\control.json',
   binaryPath: 'C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe',
-  claudeCommand: 'claude mcp add --scope user yawble -- "C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe" mcp',
+  claudeCommand: 'claude mcp add --scope user yawble -- "C:\\Users\\me\\AppData\\Local\\Programs\\Yawble\\resources\\bin\\yawble.exe" --client claude-code mcp',
   problem: null,
   ...over,
 });
@@ -418,6 +418,7 @@ describe('CompanionPanel', () => {
       expect(other.text()).not.toMatch(/[<>]/);
       expect(w.get('[data-test=companion-pair-other-ps]').text()).toBe(`& '${s.binaryPath}' pair --name my-tool --level act`);
       expect(w.get('[data-test=companion-pair-other-plain]').text()).toBe(`"${s.binaryPath}" pair --name my-tool --level act`);
+      expect(w.get('[data-test=companion-mcp-other]').text()).toBe(`"${s.binaryPath}" --client my-tool mcp`); // names itself: two paired programs
       w.unmount();
     });
   });
