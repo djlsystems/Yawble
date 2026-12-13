@@ -149,6 +149,8 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
   it('Settings has no Network tab; the certificate-check tips are on Guardrails > Network', async () => {
     const w = await open('globalPolicy');
     expect(w.find('[data-test=open-network]').exists()).toBe(false);
+    // Guardrails is loaded on demand, so the sub-tab is not in the page until that import settles.
+    await vi.waitFor(() => expect(w.find('[data-test=guardrails-tab-network]').exists()).toBe(true));
     await w.get('[data-test=guardrails-tab-network]').trigger('click');
     const t = settingsTips.network;
     const g = settingsTips.guardrails;
