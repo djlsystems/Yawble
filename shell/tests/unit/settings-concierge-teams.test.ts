@@ -121,6 +121,8 @@ describe('Settings > Concierge', () => {
 });
 
 describe('Settings > Teams', () => {
+  const agentsTab = (w: VueWrapper) => w.get('[data-test=teams-tab-agents]').trigger('click');
+  const namesTab = (w: VueWrapper) => w.get('[data-test=teams-tab-names]').trigger('click');
   function teamsApi(over: Record<string, Answer> = {}, d = defaults()) {
     let saved = d;
     return fakeApi({
@@ -138,11 +140,20 @@ describe('Settings > Teams', () => {
 
   it('shows the saved Manager, member rows, names, count and country', async () => {
     const w = await settings(teamsApi().api, 'teams');
+    await agentsTab(w);
     expect(el(w, 'default-manager-name').value).toBe('Lead');
     expect(el<HTMLSelectElement>(w, 'default-manager-cli').value).toBe('codex');
-    expect(el(w, 'default-member-name-0').value).toBe('Developer');
-    expect(el(w, 'default-member-on-0').checked).toBe(true);
-    expect(el(w, 'default-member-on-1').checked).toBe(false);
+    expect(w.get('[data-test=default-member-label-0]').text()).toBe('Developer');
+    expect(w.get('[data-test=default-member-flag-0]').text()).toBe('On new teams');
+    expect(w.get('[data-test=default-member-flag-1]').text()).toBe('Offered');
+    await w.get('[data-test=default-member-edit-0]').trigger('click');
+    expect(el(w, 'default-member-name').value).toBe('Developer');
+    expect(el(w, 'default-member-on').checked).toBe(true);
+    await w.get('[data-test=default-member-cancel]').trigger('click');
+    await w.get('[data-test=default-member-edit-1]').trigger('click');
+    expect(el(w, 'default-member-on').checked).toBe(false);
+    await w.get('[data-test=default-member-cancel]').trigger('click');
+    await namesTab(w);
     expect(el<HTMLTextAreaElement>(w, 'member-names').value).toBe('Amara\nTomas\nPriya');
     expect(w.get('[data-test=member-names-count]').text()).toBe('3 names, 1 used by a member');
     expect(el<HTMLSelectElement>(w, 'names-country').value).toBe('de-DE');
@@ -152,12 +163,18 @@ describe('Settings > Teams', () => {
   it('Save sends the Manager, the named member rows, the names text and the country; rejected lines are listed', async () => {
     const f = teamsApi();
     const w = await settings(f.api, 'teams');
+    await agentsTab(w);
     await w.get('[data-test=default-manager-name]').setValue('Boss');
     await w.get('[data-test=default-member-remove-2]').trigger('click');
     await w.get('[data-test=default-member-add]').trigger('click');
-    await w.get('[data-test=default-member-name-2]').setValue('Writer');
-    await w.get('[data-test=default-member-on-2]').setValue(false);
-    await w.get('[data-test=default-member-add]').trigger('click'); // left blank: not saved
+    await w.get('[data-test=default-member-name]').setValue('Writer');
+    await w.get('[data-test=default-member-on]').setValue(false);
+    await w.get('[data-test=default-member-save]').trigger('click');
+    await w.get('[data-test=default-member-add]').trigger('click');
+    await w.get('[data-test=default-member-save]').trigger('click'); // left blank: the dialog keeps it, so it is not saved
+    expect(w.get('[data-test=default-member-problem]').text()).toContain('A name is required');
+    await w.get('[data-test=default-member-cancel]').trigger('click');
+    await namesTab(w);
     await w.get('[data-test=member-names]').setValue('Amara\n\n  Zoe \nJosé\namara\nTwo words');
     expect(w.get('[data-test=member-names-count]').text()).toBe('4 names, 1 used by a member');
     await w.get('[data-test=names-country]').setValue('en-US');
@@ -184,6 +201,7 @@ describe('Settings > Teams', () => {
   it('a refused save shows its error and keeps what was typed', async () => {
     const f = teamsApi({ 'teams.setDefaults': () => { throw new Error('manager: a name is required'); } });
     const w = await settings(f.api, 'teams');
+    await namesTab(w);
     await w.get('[data-test=member-names]').setValue('Kofi');
     await w.get('[data-test=team-defaults-save]').trigger('click');
     await flushPromises();
@@ -196,6 +214,7 @@ describe('Settings > Teams', () => {
     let finish!: (v: unknown) => void;
     const f = teamsApi({ 'teams.generateNames': () => new Promise((r) => { finish = r; }) });
     const w = await settings(f.api, 'teams');
+    await namesTab(w);
     await w.get('[data-test=names-country]').setValue('en-US');
     await w.get('[data-test=names-generate]').trigger('click');
     const btn = el<HTMLButtonElement>(w, 'names-generate');
@@ -216,6 +235,7 @@ describe('Settings > Teams', () => {
     let answer: () => unknown = () => { throw new Error('the agent did not answer'); };
     const f = teamsApi({ 'teams.generateNames': () => answer() });
     const w = await settings(f.api, 'teams');
+    await namesTab(w);
     await w.get('[data-test=names-generate]').trigger('click');
     await flushPromises();
     expect(w.get('[data-test=names-generate-error]').text()).toContain('the agent did not answer');
@@ -232,12 +252,21 @@ describe('Settings > Teams', () => {
     applyRemoteAccess('read');
     const f = teamsApi({ 'teams.generateNames': () => ({ names: ['X'] }) });
     const w = await settings(f.api, 'teams');
+    await agentsTab(w);
     expect(el(w, 'default-manager-name').value).toBe('Lead');
-    expect(el<HTMLTextAreaElement>(w, 'member-names').value).toBe('Amara\nTomas\nPriya');
-    for (const t of ['default-manager-name', 'default-manager-cli', 'default-member-name-0', 'default-member-cli-0', 'default-member-on-0', 'names-country'])
+    expect(w.get('[data-test=default-member-label-0]').text()).toBe('Developer');
+    for (const t of ['default-manager-name', 'default-manager-cli'])
       expect(el<HTMLInputElement>(w, t).disabled, t).toBe(true);
+    for (const t of ['default-member-edit-0', 'default-member-add', 'default-member-remove-0']) {
+      const b = el<HTMLButtonElement>(w, t);
+      expect(b.disabled, t).toBe(true);
+      expect(b.title, t).toBe(READ_ONLY_TITLE);
+    }
+    await namesTab(w);
+    expect(el<HTMLTextAreaElement>(w, 'member-names').value).toBe('Amara\nTomas\nPriya');
+    expect(el<HTMLInputElement>(w, 'names-country').disabled).toBe(true);
     expect(el<HTMLTextAreaElement>(w, 'member-names').readOnly).toBe(true);
-    for (const t of ['names-generate', 'team-defaults-save', 'default-member-add', 'default-member-remove-0']) {
+    for (const t of ['names-generate', 'team-defaults-save']) {
       const b = el<HTMLButtonElement>(w, t);
       expect(b.disabled, t).toBe(true);
       expect(b.title, t).toBe(READ_ONLY_TITLE);

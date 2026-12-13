@@ -11,17 +11,23 @@ import HireListEditor from './HireListEditor.vue';
 import RolesSection from './RolesSection.vue';
 import TeamKeysSection from './TeamKeysSection.vue';
 import InfoTip from './InfoTip.vue';
+import Modal from './Modal.vue';
+import { vAutofocus } from '../autofocus';
 import { teamsTips } from '../settingsTips';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
 
-// Settings > Teams: each team's key (TeamKeysSection, saved row by row), the agents a new team starts with (the Manager, and member rows that start in the New Team
-// dialog's list or are offered there), and the list of first names new members are named from. One Save for the tab.
-// Generate fills the names box with names for a country; nothing is kept until Save. The default hire list (who the
-// Manager of a new team may hire) is kept by that Save too; the Roles below it save each change at once.
+// Settings > Teams, one group at a time. Team keys stay an in-place field with their own Save and are shown first.
+// Default agents, who the Manager may hire, and the member-name list share one Save; an unsaved change is shown on
+// each of those tabs. Add and Edit of a member open a dialog (name, agent, on new teams) that changes the list only.
+// The hire list's Add and Edit do the same, in a dialog this page asks for. Roles keep each change at once.
 const props = defineProps<{ api?: YawbleApi }>();
 const api = resolveApi(props.api);
 const agentOptions = useAgentOptions(api);
+
+type TeamsTab = 'keys' | 'agents' | 'hire' | 'names' | 'roles';
+const tab = ref<TeamsTab>('keys');
+const sharesSave = computed(() => tab.value === 'agents' || tab.value === 'hire' || tab.value === 'names');
 
 const loaded = ref(false);
 const loadError = ref<string | null>(null);
@@ -32,8 +38,8 @@ const country = ref('en-US');
 const countries = ref<{ code: string; label: string }[]>([]);
 const usedCount = ref(0);
 const rejected = ref<{ line: string; reason: string }[]>([]);
-// The role catalog (saved at once by its own buttons) and the default hire list (kept by the tab's Save). An
-// older core without them: the Roles section and the hire list are not shown, and Save sends no hireList.
+// The role catalog (saved at once by its own buttons) and the default hire list (kept by the page's Save). An
+// older core without them: the Roles tab and the hire tab are not shown, and Save sends no hireList.
 const models = useAgentModels(api);
 const roles = ref<RoleRow[] | null>(null);
 const hireList = reactive<HireRow[]>([]);
@@ -45,6 +51,7 @@ const saveError = ref<string | null>(null);
 const saved = ref(false);
 const generating = ref(false);
 const generateError = ref<string | null>(null);
+const pristine = ref('');
 
 /** The names in the box as Save keeps them: trimmed, no blanks, no repeats ignoring case. */
 const nameCount = computed(() => {
@@ -56,6 +63,19 @@ const nameCount = computed(() => {
   return seen.size;
 });
 
+function snapshot() {
+  return JSON.stringify({
+    manager: { name: manager.name, cli: manager.cli },
+    members: members.map((m) => ({ name: m.name, cli: m.cli, onNewTeams: m.onNewTeams })),
+    names: namesText.value,
+    country: country.value,
+    hireList: hasHireList.value ? hireList.map(hireRowOf) : null,
+  });
+}
+const dirty = computed(() => loaded.value && snapshot() !== pristine.value);
+function touch() { saved.value = false; }
+const agentLabel = (id: string) => agentOptions.value.find((o) => o.id === id)?.label ?? id;
+
 function apply(d: TeamDefaults) {
   manager.name = d.manager?.name || 'Manager';
   manager.cli = d.manager?.cli || 'claude';
@@ -66,6 +86,7 @@ function apply(d: TeamDefaults) {
   usedCount.value = d.usedCount ?? 0;
   hasHireList.value = Array.isArray(d.hireList);
   hireList.splice(0, hireList.length, ...(d.hireList ?? []).map(hireRowOf));
+  pristine.value = snapshot();
 }
 
 async function load() {
@@ -79,14 +100,43 @@ onMounted(async () => {
   try { await load(); } catch (e) { loadError.value = errorText(e); }
 });
 
-function addMember() {
-  members.push({ name: '', cli: manager.cli, onNewTeams: true });
-  saved.value = false;
-}
+const memberEdit = ref<{ index: number | null } | null>(null);
+const memberDraft = reactive({ name: '', cli: 'claude', onNewTeams: true });
+const memberProblem = ref<string | null>(null);
 
+function openMember(index: number | null) {
+  if (readOnly.value) return;
+  memberProblem.value = null;
+  if (index === null) {
+    memberDraft.name = '';
+    memberDraft.cli = manager.cli || agentOptions.value[0]?.id || 'claude';
+    memberDraft.onNewTeams = true;
+  } else {
+    const m = members[index]!;
+    memberDraft.name = m.name;
+    memberDraft.cli = m.cli;
+    memberDraft.onNewTeams = m.onNewTeams;
+  }
+  memberEdit.value = { index };
+}
+function cancelMember() {
+  memberEdit.value = null;
+  memberProblem.value = null;
+}
+function saveMember() {
+  if (readOnly.value || !memberEdit.value) return;
+  const name = memberDraft.name.trim();
+  if (!name) { memberProblem.value = 'A name is required.'; return; }
+  const row = { name, cli: memberDraft.cli, onNewTeams: memberDraft.onNewTeams };
+  if (memberEdit.value.index === null) members.push(row);
+  else Object.assign(members[memberEdit.value.index]!, row);
+  touch();
+  cancelMember();
+}
 function removeMember(i: number) {
+  if (readOnly.value) return;
   members.splice(i, 1);
-  saved.value = false;
+  touch();
 }
 
 async function save() {
@@ -105,7 +155,7 @@ async function save() {
     rejected.value = r?.rejected ?? [];
     saved.value = true;
     // The saved list as the core keeps it (cleaned), and its fresh used count.
-    try { await load(); } catch { /* keep what is shown */ }
+    try { await load(); } catch { pristine.value = snapshot(); }
   } catch (e) {
     saveError.value = errorText(e);
   } finally {
@@ -124,7 +174,7 @@ async function generate() {
     else {
       namesText.value = names.join('\n');
       rejected.value = [];
-      saved.value = false;
+      touch();
     }
   } catch (e) {
     generateError.value = errorText(e);
@@ -137,44 +187,78 @@ async function generate() {
 <template>
   <section class="teams-settings" data-test="settings-teams">
     <p v-if="loadError" class="error" data-test="team-defaults-error">{{ loadError }}</p>
-    <LoadingNote v-if="!loaded && !loadError" text="Loading settings…" />
-    <TeamKeysSection :api="api" />
-    <template v-if="loaded">
+    <nav class="tabs" role="tablist" aria-label="Teams sections">
+      <button type="button" class="pill" role="tab" data-test="teams-tab-keys" :aria-selected="tab === 'keys'" :class="{ on: tab === 'keys' }" @click="tab = 'keys'">Team keys</button>
+      <button type="button" class="pill" role="tab" data-test="teams-tab-agents" :aria-selected="tab === 'agents'" :class="{ on: tab === 'agents' }" @click="tab = 'agents'">
+        Default agents <span v-if="dirty" class="mark" data-test="teams-unsaved-agents">unsaved</span>
+      </button>
+      <button v-if="hasHireList" type="button" class="pill" role="tab" data-test="teams-tab-hire" :aria-selected="tab === 'hire'" :class="{ on: tab === 'hire' }" @click="tab = 'hire'">
+        Who the Manager may hire <span v-if="dirty" class="mark" data-test="teams-unsaved-hire">unsaved</span>
+      </button>
+      <button type="button" class="pill" role="tab" data-test="teams-tab-names" :aria-selected="tab === 'names'" :class="{ on: tab === 'names' }" @click="tab = 'names'">
+        Member names <span v-if="dirty" class="mark" data-test="teams-unsaved-names">unsaved</span>
+      </button>
+      <button v-if="roles" type="button" class="pill" role="tab" data-test="teams-tab-roles" :aria-selected="tab === 'roles'" :class="{ on: tab === 'roles' }" @click="tab = 'roles'">Roles</button>
+    </nav>
+    <LoadingNote v-if="!loaded && !loadError && tab !== 'keys'" text="Loading settings…" />
+
+    <div v-if="tab === 'keys'">
+      <TeamKeysSection :api="api" />
+    </div>
+
+    <template v-if="loaded && tab === 'agents'">
       <h3>Default agents <InfoTip :text="teamsTips.defaultAgents" label="Default agents" test="tip-teams-default-agents" /></h3>
       <p class="muted small">What the New Team dialog starts with. Rows ticked "On new teams" start in its member list; the others are
         offered there with one click. A name that is just the job ("Developer") gets a first name from the list below.</p>
       <div class="agent row" data-test="default-manager">
-        <input v-model="manager.name" class="name" data-test="default-manager-name" aria-label="Manager name" :disabled="readOnly" @input="saved = false" />
+        <input v-model="manager.name" class="name" data-test="default-manager-name" aria-label="Manager name" :disabled="readOnly" @input="touch" />
         <span class="chip">manager</span>
-        <select v-model="manager.cli" data-test="default-manager-cli" aria-label="Manager agent" :disabled="readOnly" @change="saved = false">
+        <select v-model="manager.cli" data-test="default-manager-cli" aria-label="Manager agent" :disabled="readOnly" @change="touch">
           <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
           <option v-if="!agentOptions.some((o) => o.id === manager.cli)" :value="manager.cli">{{ manager.cli }}</option>
         </select>
       </div>
       <div v-for="(m, i) in members" :key="i" class="agent row" :data-test="`default-member-${i}`">
-        <input v-model="m.name" class="name" placeholder="member name" :aria-label="`Member ${i + 1} name`" :data-test="`default-member-name-${i}`" :disabled="readOnly" @input="saved = false" />
+        <span class="name" :data-test="`default-member-label-${i}`">{{ m.name }}</span>
         <span class="chip">member</span>
-        <select v-model="m.cli" :aria-label="`Member ${i + 1} agent`" :data-test="`default-member-cli-${i}`" :disabled="readOnly" @change="saved = false">
-          <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-          <option v-if="!agentOptions.some((o) => o.id === m.cli)" :value="m.cli">{{ m.cli }}</option>
-        </select>
-        <label class="check"><input v-model="m.onNewTeams" type="checkbox" :data-test="`default-member-on-${i}`" :disabled="readOnly" @change="saved = false" /> On new teams</label>
-        <button v-change class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`default-member-remove-${i}`" @click="removeMember(i)">✕</button>
+        <span :data-test="`default-member-agent-${i}`">{{ agentLabel(m.cli) }}</span>
+        <span class="muted small" :data-test="`default-member-flag-${i}`">{{ m.onNewTeams ? 'On new teams' : 'Offered' }}</span>
+        <button v-change type="button" :data-test="`default-member-edit-${i}`" @click="openMember(i)">Edit</button>
+        <button v-change type="button" class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`default-member-remove-${i}`" @click="removeMember(i)">Remove</button>
       </div>
-      <button v-change data-test="default-member-add" @click="addMember">+ Add member</button>
+      <button v-change type="button" data-test="default-member-add" @click="openMember(null)">+ Add member</button>
+      <Modal v-if="memberEdit" :title="memberEdit.index === null ? 'Add a member' : 'Edit member'" @close="cancelMember">
+        <form class="form" data-test="default-member-form" @submit.prevent="saveMember">
+          <label>Name<input v-model="memberDraft.name" v-autofocus class="name" data-test="default-member-name" aria-label="Member name" :disabled="readOnly" /></label>
+          <label>Agent
+            <select v-model="memberDraft.cli" data-test="default-member-cli" aria-label="Member agent" :disabled="readOnly">
+              <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
+              <option v-if="!agentOptions.some((o) => o.id === memberDraft.cli)" :value="memberDraft.cli">{{ memberDraft.cli }}</option>
+            </select>
+          </label>
+          <label class="check"><input v-model="memberDraft.onNewTeams" type="checkbox" data-test="default-member-on" :disabled="readOnly" /> On new teams</label>
+          <p v-if="memberProblem" class="error" data-test="default-member-problem">{{ memberProblem }}</p>
+          <footer class="actions">
+            <button type="button" data-test="default-member-cancel" @click="cancelMember">Cancel</button>
+            <button v-change type="button" class="primary" data-test="default-member-save" @click="saveMember">Save</button>
+          </footer>
+        </form>
+      </Modal>
+    </template>
 
-      <template v-if="hasHireList">
-        <h3>Who the Manager may hire <InfoTip :text="teamsTips.hireList" label="Who the Manager may hire" test="tip-teams-hire-list" /></h3>
-        <p class="muted small">The hire list new teams start with: the roles the Manager may hire, each on its agent and model. A team's own list
-          is in its Settings, on the Hiring tab.</p>
-        <HireListEditor :rows="hireList" :roles="roles ?? []" :agents="agentOptions" :models="models" test-id="default-hire" :read-only="readOnly"
-          @changed="saved = false" />
-      </template>
+    <template v-if="loaded && tab === 'hire' && hasHireList">
+      <h3>Who the Manager may hire <InfoTip :text="teamsTips.hireList" label="Who the Manager may hire" test="tip-teams-hire-list" /></h3>
+      <p class="muted small">The hire list new teams start with: the roles the Manager may hire, each on its agent and model. A team's own list
+        is in its Settings, on the Hiring tab.</p>
+      <HireListEditor :rows="hireList" :roles="roles ?? []" :agents="agentOptions" :models="models" test-id="default-hire" dialogs :read-only="readOnly"
+        @changed="touch" />
+    </template>
 
+    <template v-if="loaded && tab === 'names'">
       <h3>Member names</h3>
       <p class="muted small">New members get a first name picked at random from this list, never one a member of any team already has.
         One name per line.</p>
-      <textarea v-model="namesText" class="names" rows="10" data-test="member-names" aria-label="Member names" :readonly="readOnly" @input="saved = false"></textarea>
+      <textarea v-model="namesText" class="names" rows="10" data-test="member-names" aria-label="Member names" :readonly="readOnly" @input="touch"></textarea>
       <p class="muted small" data-test="member-names-count">{{ nameCount }} {{ nameCount === 1 ? 'name' : 'names' }}, {{ usedCount }} used by a member</p>
       <div v-if="rejected.length" class="rejected" data-test="member-names-rejected">
         <p class="warn">Not saved:</p>
@@ -184,38 +268,43 @@ async function generate() {
       </div>
       <div class="generate row">
         <label class="inline">Country <InfoTip :text="teamsTips.country" label="Country" test="tip-teams-country" />
-          <select v-model="country" data-test="names-country" :disabled="readOnly">
+          <select v-model="country" data-test="names-country" :disabled="readOnly" @change="touch">
             <option v-for="c in countries" :key="c.code" :value="c.code">{{ c.label }}</option>
             <option v-if="!countries.some((c) => c.code === country)" :value="country">{{ country }}</option>
           </select>
         </label>
-        <button v-change data-test="names-generate" :disabled="generating" :aria-busy="generating" @click="generate">
+        <button v-change type="button" data-test="names-generate" :disabled="generating" :aria-busy="generating" @click="generate">
           <BusyLabel :busy="generating" text="Generating…">Generate</BusyLabel></button>
       </div>
       <p class="muted small">Generate asks the Concierge's default agent for 100 popular first names there. They replace the list above; nothing is kept until Save.</p>
       <p v-if="generateError" class="error" data-test="names-generate-error">{{ generateError }}</p>
+    </template>
 
-      <div class="row savebar">
-        <button v-change class="primary" data-test="team-defaults-save" :disabled="saving" :aria-busy="saving" @click="save">
-          <BusyLabel :busy="saving" text="Saving…">Save</BusyLabel></button>
-        <span v-if="saved" class="muted small" data-test="team-defaults-saved">Saved</span>
-        <span v-if="saveError" class="error" data-test="team-defaults-save-error">{{ saveError }}</span>
-      </div>
+    <footer v-if="loaded && sharesSave" class="row savebar" data-test="team-defaults-savebar">
+      <button v-change type="button" class="primary" data-test="team-defaults-save" :disabled="saving" :aria-busy="saving" @click="save">
+        <BusyLabel :busy="saving" text="Saving…">Save</BusyLabel></button>
+      <span v-if="dirty" class="unsaved" data-test="team-defaults-unsaved">Unsaved changes</span>
+      <span v-else-if="saved" class="muted small" data-test="team-defaults-saved">Saved</span>
+      <span v-if="saveError" class="error" data-test="team-defaults-save-error">{{ saveError }}</span>
+    </footer>
 
-      <template v-if="roles">
-        <h3>Roles <InfoTip :text="teamsTips.roles" label="Roles" test="tip-teams-roles" /></h3>
-        <RolesSection :api="api" :roles="roles" :agents="agentOptions" :models="models" @changed="loadRoles" />
-      </template>
+    <template v-if="loaded && tab === 'roles' && roles">
+      <h3>Roles <InfoTip :text="teamsTips.roles" label="Roles" test="tip-teams-roles" /></h3>
+      <RolesSection :api="api" :roles="roles" :agents="agentOptions" :models="models" @changed="loadRoles" />
     </template>
   </section>
 </template>
 
 <style scoped>
 h3 { margin: 18px 0 6px; font-size: 15px; }
-h3:first-of-type { margin-top: 0; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.pill { border: 1px solid var(--line); border-radius: 14px; padding: 3px 12px; background: var(--surface); }
+.pill.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.mark { font-size: 11px; font-weight: 700; }
 .small { font-size: 12px; }
 .muted { color: var(--muted); font-weight: 400; }
 .warn { color: var(--warn); margin: 6px 0 2px; font-size: 12.5px; }
+.unsaved { color: var(--warn); font-size: 12.5px; }
 .error { color: var(--bad); }
 .mono { font-family: var(--mono, monospace); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -228,4 +317,14 @@ h3:first-of-type { margin-top: 0; }
 .inline { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
 .generate select { max-width: 100%; }
 .savebar { margin-top: 18px; }
+.form { display: flex; flex-direction: column; gap: 8px; }
+.form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.form label.check { flex-direction: row; align-items: center; color: var(--ink); font-size: 13px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.icon { border: 0; background: transparent; }
+/* A phone: the sub-tabs wrap onto the next row rather than run off a narrow screen. */
+@media (max-width: 759.98px) {
+  .tabs { flex-wrap: wrap; }
+  .pill { flex: 1 1 auto; }
+}
 </style>
