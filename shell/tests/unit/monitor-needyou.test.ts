@@ -217,7 +217,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
     model: unknown; onHover?: unknown; onPick?: unknown; onOpenDeliverable?: unknown; effects: unknown[] = []; you: { x: number; y: number; r: number } | null = null;
     constructor() { scenes.push(this as unknown as Fake); }
     hitYouNode(x: number, y: number) { return !!this.you && Math.hypot(x - this.you.x, y - this.you.y) <= this.you.r; }
-    setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
+    setPinned() {} setLayout() {} setTeams() {} setUsageHolds() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
   }
   return { ...real, MonitorScene: FakeScene };
 });
