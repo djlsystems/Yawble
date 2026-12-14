@@ -78,6 +78,15 @@ public sealed record GatewayVerdict(bool CredentialRejected, int DeniedConnects,
     /// <summary>The model API limited the run (429) and no later request on it went through: when it said to come back.</summary>
     public DateTimeOffset? RateLimitedUntil { get; init; }
 
+    /// <summary>The provider stated <see cref="RateLimitedUntil"/> (false: it is the first unknown-reset wait).</summary>
+    public bool RateLimitKnown { get; init; } = true;
+
+    /// <summary>The limit's kind (<see cref="UsageLimitKinds"/>), when one limited the run.</summary>
+    public string? RateLimitKind { get; init; }
+
+    /// <summary>A limit with no time to wait for (Yawble Cloud's monthly usage limit): held until a person acts or the cloud accepts calls.</summary>
+    public bool UsageUntimed { get; init; }
+
     public static GatewayVerdict Clean { get; } = new(false, 0, []);
 
     /// <summary>The card reason for a rejected credential.</summary>

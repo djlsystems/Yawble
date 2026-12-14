@@ -231,7 +231,6 @@ public sealed class YawbleCloudRefusalTests : IAsyncDisposable
     [Theory]
     [InlineData("balance_empty", 402, "your organization's Yawble Cloud credit is used up", "buy credits")]
     [InlineData("cap_reached", 402, "the Yawble Cloud spending cap is reached", "raise it")]
-    [InlineData("usage_limit", 402, "this month's Yawble Cloud usage limit", "add seats")]
     [InlineData("usage_stopped", 403, "Yawble Cloud has stopped model usage", "billing page")]
     [InlineData("plan_not_allowed", 403, "your Yawble Cloud plan does not include Yawble Agent model calls", "upgrade the plan")]
     public async Task ACreditOrPlanRefusal_SaysWhichAndWhereToFixIt_AndTheSourceNotesIt(string code, int httpStatus, string which, string fix)
@@ -255,6 +254,57 @@ public sealed class YawbleCloudRefusalTests : IAsyncDisposable
             Assert.Contains(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == sentence);
             AssertNoToken(body);
         }
+    }
+
+    /// <summary>
+    /// The monthly usage limit (402 usage_limit) is the same sentence and the source notes it, but it is not a credential
+    /// problem: the run's verdict is an untimed, account-wide limit a person resumes (no time, no Retry-After).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheMonthlyUsageLimit_IsAnUntimedHold_NotACredentialProblem(bool nested)
+    {
+        _cloud.Json(402, nested ? Nested("usage_limit", "cloud's own words " + Token) : Flat("usage_limit", "cloud's own words " + Token));
+        var (status, body, retry) = await CallAsync();
+
+        Assert.Equal(402, (int)status);
+        var sentence = Sentence(body);
+        Assert.Contains("this month's Yawble Cloud usage limit", sentence);
+        Assert.Contains("add seats", sentence);
+        Assert.Null(retry);
+        Assert.Equal(("usage_limit", sentence), Assert.Single(_source.Refused));
+        Assert.DoesNotContain(_log.Read(7), e => e.Kind == GatewayEventKinds.CredentialProblem);
+        var limited = Assert.Single(_log.Read(7), e => e.Kind == GatewayEventKinds.RateLimited);
+        Assert.Equal("untimed kind=monthly", limited.Detail);
+        var verdict = Yawble.Core.Launch.GatewayVerdicts.From(_log.Read(7));
+        Assert.False(verdict.CredentialRejected);
+        Assert.True(verdict.UsageUntimed);
+        Assert.Null(verdict.RateLimitedUntil);
+        Assert.False(verdict.RateLimitKnown);
+        Assert.Equal(Yawble.Core.Launch.UsageLimitKinds.Monthly, verdict.RateLimitKind);
+        AssertNoToken(body);
+    }
+
+    /// <summary>An ordinary cloud 429 is a timed rate limit that honors Retry-After (known); without one it is the first unknown wait.</summary>
+    [Fact]
+    public async Task ACloud429_HonorsRetryAfter_AsAKnownMemberRateLimit_AndWithoutOneIsUnknown()
+    {
+        _cloud.Json(429, Flat("rate_limited", "slow down"));
+        _cloud.Headers.Add(("Retry-After", "40"));
+        var before = DateTimeOffset.UtcNow;
+        await CallAsync();
+        var verdict = Yawble.Core.Launch.GatewayVerdicts.From(_log.Read(7));
+        Assert.True(verdict.RateLimitKnown);
+        Assert.Equal(Yawble.Core.Launch.UsageLimitKinds.Rate, verdict.RateLimitKind);
+        Assert.False(verdict.UsageUntimed);
+        Assert.InRange(verdict.RateLimitedUntil!.Value, before.AddSeconds(39), DateTimeOffset.UtcNow.AddSeconds(41));
+
+        _cloud.Headers.Clear();
+        await CallAsync();
+        var unknown = Yawble.Core.Launch.GatewayVerdicts.From(_log.Read(7));
+        Assert.False(unknown.RateLimitKnown);
+        Assert.NotNull(unknown.RateLimitedUntil);
     }
 
     [Theory]

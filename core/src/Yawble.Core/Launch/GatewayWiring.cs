@@ -130,11 +130,31 @@ public static class GatewayVerdicts
                 && string.Equals(e.Vhost, limited.Vhost, StringComparison.OrdinalIgnoreCase)) limited = null;
         }
         // A CONNECT refused again in the same run is folded onto its first row: count the refusals, not the rows.
+        var (until, known, kind, untimed) = ReadLimit(limited?.Detail);
         return new GatewayVerdict(problem is not null, denied.Sum(e => e.Count), hosts, problem?.Detail)
         {
-            RateLimitedUntil = limited?.Detail is { } d && DateTimeOffset.TryParse(d, System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.RoundtripKind, out var until) ? until : null,
+            RateLimitedUntil = until,
+            RateLimitKnown = known,
+            RateLimitKind = limited is null ? null : kind,
+            UsageUntimed = limited is not null && untimed,
         };
+    }
+
+    /// <summary>
+    /// A rate-limited event's detail (RunGateway.RateLimitDetail): the ISO instant or "untimed" first, then kind= and
+    /// reset=unknown. An older detail that is only the instant reads as a known rate limit.
+    /// </summary>
+    internal static (DateTimeOffset? Until, bool Known, string Kind, bool Untimed) ReadLimit(string? detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return (null, true, UsageLimitKinds.Rate, false);
+        var parts = detail.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var kind = parts.FirstOrDefault(p => p.StartsWith("kind=", StringComparison.Ordinal))?[5..] ?? UsageLimitKinds.Rate;
+        if (kind is not (UsageLimitKinds.Usage or UsageLimitKinds.Monthly)) kind = UsageLimitKinds.Rate;
+        var known = !parts.Contains("reset=unknown", StringComparer.Ordinal);
+        if (parts[0] == "untimed") return (null, false, kind, true);
+        return DateTimeOffset.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+            ? (at, known, kind, false)
+            : (null, true, UsageLimitKinds.Rate, false);
     }
 }
 
