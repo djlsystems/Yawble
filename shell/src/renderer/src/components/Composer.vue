@@ -7,13 +7,16 @@ import BusyLabel from './BusyLabel.vue';
 import { useImageAttachments, type AttachedImage } from '../imageAttachments';
 import { usePhone } from '../phone';
 import { draftOf, keepDraft } from '../conciergeDrafts';
+import type { YawbleApi } from '../../../shared/ipc';
+import ConciergeAgentPicker from './ConciergeAgentPicker.vue';
 
 // The Concierge's message box: grows with the text, Enter sends (Shift+Enter: a new line). Below the text: the team in
 // focus and the agent that answers; while an answer is running, Send becomes Stop.
-export interface AgentOption { id: string; label: string; ready: boolean }
+export interface AgentOption { id: string; label: string; ready: boolean; unavailableReason?: string | null }
 
 const props = defineProps<{
   teams: TeamSummary[];
+  api: YawbleApi;
   agents: AgentOption[];
   /** The agent CLIs have been looked for (an empty list then means none is installed). */
   agentsLoaded?: boolean;
@@ -119,12 +122,7 @@ onMounted(() => { grow(); if (props.autofocus && !phone.value) focus(); });
             <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
         </label>
-        <label class="row-pick"><span class="row-label"><Icon name="spark" :size="15" />Agent</span>
-          <select :value="cli" data-test="composer-agent" @change="pickCli">
-            <option v-if="!agents.length" :value="cli" data-test="composer-no-agents">{{ noAgents }}</option>
-            <option v-for="a in agents" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
-          </select>
-        </label>
+        <div class="row-pick"><span class="row-label"><Icon name="spark" :size="15" />Agent</span><ConciergeAgentPicker :api="api" :agents="agents" :running="running" /></div>
         <button v-if="text" class="clear-row" data-test="composer-clear" @click="clear">Clear the text</button>
         <p v-if="note" class="note" data-test="composer-note">{{ note }}</p>
       </div>
@@ -158,13 +156,7 @@ onMounted(() => { grow(); if (props.autofocus && !phone.value) focus(); });
         @change="attach.add(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''" />
       <button v-if="text" class="pick clear" title="Clear the text (Esc twice)" data-test="composer-clear" @click="clear">Clear</button>
       <span class="grow" />
-      <label class="pick" title="The agent that answers">
-        <select :value="cli" data-test="composer-agent" @change="emit('update:cli', ($event.target as HTMLSelectElement).value)">
-          <option v-if="!agents.length" :value="cli" data-test="composer-no-agents">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
-          <option v-for="a in agents" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
-        </select>
-        <Icon name="chevron" :size="14" />
-      </label>
+      <ConciergeAgentPicker :api="api" :agents="agents" :running="running" />
       <button v-if="running" class="round stop" :title="stopping ? 'Stopping…' : 'Stop the answer'" data-test="composer-stop" :disabled="stopping" :aria-busy="stopping"
         @click="emit('stop')"><BusyLabel :busy="!!stopping"><Icon name="stop" :size="16" /></BusyLabel></button>
       <button v-else class="round send" :disabled="!canSend" title="Send (Enter)" v-change data-test="composer-send" @click="send"><Icon name="send" :size="18" /></button>

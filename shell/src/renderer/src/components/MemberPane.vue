@@ -12,6 +12,7 @@ import Icon from './Icon.vue';
 import MemberActivity from './MemberActivity.vue';
 import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
+import { cardText, holdForMember, usageHolds } from '../usageHolds';
 import { displayName, isPolicyRefusedStart, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
 import MemberSettingsDialog from './MemberSettingsDialog.vue';
 import { renderMarkdown } from '../markdown';
@@ -63,6 +64,9 @@ const stateLine = computed(() => {
     ? rateLimitedLine(c.lastRunReason) : '';
   const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
+  // A usage limit holds this member (its own, or its agent account's): the wait in words, with the time it resets.
+  const limit = holdForMember(usageHolds.value, `/`, c.member.cli);
+  if (limit && c.state !== 'running') return cardText(limit);
   const instructions = `${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}`;
   if (c.state === 'queued') {
     const held = holdText(c);

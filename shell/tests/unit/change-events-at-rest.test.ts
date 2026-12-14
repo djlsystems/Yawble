@@ -101,8 +101,11 @@ describe('calls in a minute at rest', () => {
       expect(['network.asks', 'tools.asks', 'folder.asks'].map((m) => after.get(m))).toEqual(lists);
       expect(before.get('companion.list')).toBe(20);
       expect(after.get('companion.list')).toBe(4);
+      // The usage-limit holds: with the overview poll without events, one read every 15 s with them.
+      expect(before.get('bus.usageHolds')).toBeGreaterThanOrEqual(60);
+      expect(after.get('bus.usageHolds')).toBe(4);
       // The whole minute.
-      expect(total(after)).toBe({ concierge: 24, team: 53, monitor: 60 }[place]);
+      expect(total(after)).toBe({ concierge: 28, team: 57, monitor: 64 }[place]);
       expect(total(after)).toBeLessThan(total(before) / 5);
     });
   }

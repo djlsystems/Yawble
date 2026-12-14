@@ -151,6 +151,15 @@ export function drawMember(f: DrawFrame, n: Node, alpha: number, state: MemberSt
     c.fillText(state === 'decision' ? 'NEEDS YOU' : state === 'blocked' ? 'BLOCKED' : 'FAILED', x, below);
     below += 12;
   }
+  // A usage-limit wait, in the card's words on two lines ("waiting for <agent> usage limit" / "resets at 14:05").
+  if (n.usageWait && f.cam.k > 0.6 && state === 'waiting') {
+    c.fillStyle = color;
+    c.font = `700 9px ${f.family()}`;
+    for (const line of n.usageWait.split(', ')) {
+      c.fillText(line, x, below);
+      below += 11;
+    }
+  }
   // What it is doing now ("editing parser.ts"), fading out over the last seconds of its half minute.
   const doing = f.model?.doing.get(n.key);
   if (doing && f.cam.k > 0.5) {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { cardText, headerText, headline, loadUsageHolds, usageHolds } from '../usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { deliverableTime, MONITOR_READ_WEB, type DeliverableItem, type DeliverableSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -244,6 +245,7 @@ const deliverablesAt = new Map<number, number>();
 /** The deliverables the wall shows, per team, for the list read aloud (and the tests): the canvas draws the same. */
 const deliverableRows = shallowRef<{ teamId: number; team: string; list: DeliverableSummary[] }[]>([]);
 
+const waitHead = computed(() => headline(usageHolds.value));
 const readMembers = membersReader(api);
 // Whether an agent may be writing steps or commits now: a run or an interactive session holds a slot. True until the
 // first read, and when the core does not say.
@@ -258,6 +260,8 @@ async function snapshot() {
   const next: TeamSnapshot[] = await readMembers(overview.teams);
   live.reconcile(next, performance.now());
   setIfChanged(teams, next); // the same teams and members again draw nothing
+  await loadUsageHolds(api);
+  scene?.setUsageHolds(usageHolds.value);
   scene?.setTeams(teams.value);
   // A focused team that is gone (deleted, archived) leaves the focus.
   if (focus.value && !next.some((t) => t.id === focus.value!.id)) leaveFocus();
@@ -451,6 +455,13 @@ onBeforeUnmount(() => {
             <span><b>{{ counts.perMinute }}</b> events/min</span>
           </div>
           <div class="sub">{{ teams.length }} team{{ teams.length === 1 ? '' : 's' }} · {{ counts.members }} member{{ counts.members === 1 ? '' : 's' }}<template v-if="mode === 'replay'"> · the counts are now; the wall is the replay</template></div>
+          <!-- The usage-limit wait, in the words of the team header; the canvas draws it on each member, this is its text alternative. -->
+          <div v-if="mode === 'live' && waitHead" class="usage-wait" role="status" data-test="monitor-usage-wait">
+            <span class="wait-head" data-test="monitor-usage-wait-text">{{ headerText(waitHead) }}</span>
+            <ul class="sr-only" aria-label="Members waiting for a usage limit" data-test="monitor-usage-wait-members">
+              <li v-for="h in usageHolds" :key="h.key + h.failedSeq">{{ h.member }}: {{ cardText(h) }}</li>
+            </ul>
+          </div>
           <div v-if="heavy" class="heavy" data-test="monitor-heavy" title="The heavy-work lease: a full test suite, build or image build runs a few at a time">{{ heavy }}</div>
           <!-- The host runs going now (every team's), each a chip that opens its live view. -->
           <div v-if="hostRuns.length" class="host-runs-line" data-test="monitor-host-runs"><HostRunChips :runs="hostRuns" with-team /></div>
@@ -561,6 +572,8 @@ onBeforeUnmount(() => {
 .figures { display: flex; gap: 18px; margin-top: 6px; font-size: 12px; color: #94a3b8; }
 .figures b { font-size: 20px; color: #e2e8f0; margin-right: 4px; font-variant-numeric: tabular-nums; }
 .sub { font-size: 11px; color: #64748b; margin-top: 2px; }
+.usage-wait { font-size: 11px; margin-top: 2px; max-width: 520px; overflow-wrap: anywhere; }
+.wait-head { color: var(--state-decision); font-weight: 600; filter: brightness(1.5); }
 .heavy { font-size: 11px; color: #cbd5e1; margin-top: 2px; max-width: 520px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .controls { position: absolute; top: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: calc(100% - 24px); }
 /* The speaker beside the density: lit when on. */
@@ -621,6 +634,7 @@ onBeforeUnmount(() => {
   .figures { gap: 10px; flex-wrap: wrap; }
   .figures b { font-size: 16px; }
   .heavy { max-width: 100%; }
+  .usage-wait { max-width: 100%; }
   .usage { max-width: 100%; }
   .controls { top: auto; bottom: 8px; left: 8px; right: 8px; justify-content: space-between; z-index: 2; }
   .controls .ctl { min-height: 44px; padding: 0 12px; font-size: 12px; }
