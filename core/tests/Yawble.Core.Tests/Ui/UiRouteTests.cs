@@ -111,6 +111,7 @@ public class UiRouteTests
         roles.list: read
         roles.remove: change
         roles.save: change
+        runs.cloudPace: read
         runs.processes: read
         skills.conciergeLessons: read
         skills.delete: change

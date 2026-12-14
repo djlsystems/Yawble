@@ -95,6 +95,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.bottleneck",
         // Each going run's processes and memory, polled (stopping a run, runs.stop, is audited).
         "runs.processes",
+        // The Yawble Cloud rate-limit wait, polled.
+        "runs.cloudPace",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.

@@ -34,6 +34,8 @@ import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
 import TeamSyncBanner from './TeamSyncBanner.vue';
 import UsageWaitNotice from './UsageWaitNotice.vue';
+import CloudPaceNotice from './CloudPaceNotice.vue';
+import { loadCloudPace } from '../cloudPace';
 import { headline, holdsForTeam, usageHolds } from '../usageHolds';
 import { renderMarkdown } from '../markdown';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
@@ -142,6 +144,7 @@ async function refresh(withBottleneck = true) {
     setIfChanged(cards, got[0]);
     setIfChanged(decisions, got[1]);
     setIfChanged(asks, got[2]);
+    void loadCloudPace(api, got[0].some((c) => c.state === 'running'));
     loaded.value = true;
     refreshError.value = null;
   } catch (e) {
@@ -444,6 +447,7 @@ defineExpose({ refresh, openDocuments });
       <button class="primary" v-change data-test="team-resume-banner" :disabled="busy.is('resume')" :aria-busy="busy.is('resume')" @click="resume"><BusyLabel :busy="busy.is('resume')" text="Resuming…">Resume</BusyLabel></button>
     </p>
     <UsageWaitNotice v-if="teamHolds.length && !team.archived" :api="api" :holds="teamHolds" :cards="cards" @switch="switchAgents" @changed="usageChanged" />
+    <CloudPaceNotice v-if="!team.archived" />
     <!-- A phone: the "commits behind" bar goes under Tell the Manager, so Tell stays the first row. -->
     <TeamSyncBanner v-if="!phone" :key="team.id" :api="api" :team="team" />
     <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
