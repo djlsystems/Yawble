@@ -144,6 +144,8 @@ public static class RemoteAccess
             "runs.list",
             // Each going run's processes and memory now (ending a run, runs.stop, is a change).
             "runs.processes",
+            // The Yawble Cloud rate-limit wait of this computer's one pacer.
+            "runs.cloudPace",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",
@@ -180,8 +182,8 @@ public static class RemoteAccess
             // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
             DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
-        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
+        // Team settings in this list are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.allowHiring", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).

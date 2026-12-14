@@ -192,6 +192,19 @@ public sealed partial class BusEngine
             return _store.TeamAllowsLocalhost(id);
         }, ct);
 
+    /// <summary>Reads, or sets when <paramref name="on"/> is given, whether the Manager may hire new members for this team.</summary>
+    public Task<bool> TeamAllowHiringAsync(string team, bool? on, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            var id = TeamId(team);
+            if (on is { } value && value != _store.TeamAllowsHiring(id))
+            {
+                _store.SetTeamAllowsHiring(id, value);
+                Log($"team {team}: Allow new hiring turned {(value ? "on" : "off")}");
+            }
+            return _store.TeamAllowsHiring(id);
+        }, ct);
+
     // ------------------------------------------------------------------ standing approvals (0024)
 
     public Task<IReadOnlyList<TeamApproval>> TeamApprovalsAsync(string team, CancellationToken ct = default) =>

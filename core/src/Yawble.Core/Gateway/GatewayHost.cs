@@ -315,6 +315,9 @@ public sealed class GatewayHost : IDisposable
     public GatewayHostOptions Options { get; }
     internal HttpClient Upstream { get; }
 
+    /// <summary>The one token bucket for every run's Yawble Cloud calls on this computer (see <see cref="Gateway.CloudPacer"/>).</summary>
+    public CloudPacer CloudPacer { get; init; } = new(TimeProvider.System);
+
     /// <summary>The latest Grok sign-in outcome across every run's gateway (the Agents tile shows a refusal).</summary>
     public GrokSignInWatch GrokSignIn { get; } = new();
 
@@ -337,5 +340,9 @@ public sealed class GatewayHost : IDisposable
         return RunGateway.Start(this, spec, token, bus);
     }
 
-    public void Dispose() => Upstream.Dispose();
+    public void Dispose()
+    {
+        CloudPacer.Dispose();
+        Upstream.Dispose();
+    }
 }

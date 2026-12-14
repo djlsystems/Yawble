@@ -35,7 +35,7 @@ import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams,
 import type { CompanionLevel } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
-import type { UsageHold, UsageHoldsAnswer } from './coreTypes';
+import type { CloudPace, UsageHold, UsageHoldsAnswer } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
 import type { FolderAnswer, FolderAskChoice, FolderAskScope } from './coreTypes';
 import type { GuardrailStarted, GuardrailStopped, GuardrailSubjectParams } from './coreTypes';
@@ -454,6 +454,7 @@ export const CORE_METHODS = {
   // name is required (the core refuses an empty one); model null: the agent's default; originalName: the role renamed.
   'roles.save': m<{ name: string; job?: string; agent?: string; model?: string | null; originalName?: string | null }, RoleRow>(),
 
+  'runs.cloudPace': m<None, CloudPace>(),
   'runs.processes': m<None, { at: string; runs: { teamId: number; team: string; member: string; runId: number | null; processes: number; memoryMb: number }[] }>(),
 
   'scripts.appSettings': m<None, ScriptAppSettings>(),
@@ -549,6 +550,8 @@ export const CORE_METHODS = {
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
   'teams.rename': m<{ teamId: number; name: string }, { teamId: number; name: string; key: string | null; folder: string | null }>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
+  // Without on: whether new hiring is allowed.
+  'teams.allowHiring': m<{ teamId: number; on?: boolean }, { on: boolean }>(),
   // Without on: whether it is on.
   'teams.localhost': m<{ teamId: number; on?: boolean }, { on: boolean }>(),
   'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./coreTypes').ReadWebState>(),

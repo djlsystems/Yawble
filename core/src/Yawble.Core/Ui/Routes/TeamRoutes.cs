@@ -65,6 +65,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.ReadOrSet("teams.deliverableExpiry", "days", async (p, ct) => await DeliverableExpiryAsync(p, ct));
         // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on }.
         routes.ReadOrSet("teams.localhost", "on", async (p, ct) => await LocalhostSettingAsync(p, ct));
+        // { teamId } reads "Allow new hiring" (on by default), { teamId, on } sets it; both return { on }.
+        routes.ReadOrSet("teams.allowHiring", "on", async (p, ct) => await AllowHiringSettingAsync(p, ct));
         // Read the web (0081, off by default): { teamId } reads it, { teamId, on, confirm? } sets it; the passthrough hosts are
         // added and removed by the person only; the sites the team read, per host. Sets and passthrough changes are audited
         // and are a full viewer's (RemoteAccess).
@@ -394,6 +396,18 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             on = b;
         }
         return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
+    }
+
+    /// <summary>teams.allowHiring: reads, or sets with "on" (true or false; anything else is refused), Allow new hiring.</summary>
+    private async Task<JsonNode> AllowHiringSettingAsync(RpcArgs p, CancellationToken ct)
+    {
+        bool? on = null;
+        if (p["on"] is { } raw)
+        {
+            if (raw is not JsonValue v || !v.TryGetValue<bool>(out var value)) throw new RpcException("bad_request", "on must be true or false");
+            on = value;
+        }
+        return new JsonObject { ["on"] = await bus.TeamAllowHiringAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
     }
 
     /// <summary>

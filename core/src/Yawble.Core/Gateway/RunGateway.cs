@@ -413,10 +413,12 @@ public sealed partial class RunGateway : IAsyncDisposable
     private async Task<bool> ForwardAsync(Stream s, WireRequest head, string vhost, Uri upstream, string pathAndQuery, byte[] body,
         Credential credential, bool keepAlive, CancellationToken ct, Uri? target = null)
     {
-        using var request = new HttpRequestMessage(new HttpMethod(head.Method), target ?? new Uri(upstream, pathAndQuery));
-        if (body.Length > 0 || head.Method is "POST" or "PUT" or "PATCH") request.Content = new ByteArrayContent(body);
         // The Grok model list is read and filtered here: it is asked for only in encodings the gateway can decode.
         var grokList = IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]);
+        HttpRequestMessage BuildRequest()
+        {
+        var request = new HttpRequestMessage(new HttpMethod(head.Method), target ?? new Uri(upstream, pathAndQuery));
+        if (body.Length > 0 || head.Method is "POST" or "PUT" or "PATCH") request.Content = new ByteArrayContent(body);
         if (grokList) request.Headers.TryAddWithoutValidation("Accept-Encoding", GrokModelsAcceptEncoding);
         foreach (var (name, value) in head.Headers)
         {
@@ -436,12 +438,15 @@ public sealed partial class RunGateway : IAsyncDisposable
         if (credential.Header is not null) request.Headers.TryAddWithoutValidation(credential.Header, credential.Value);
         if (credential.Extra is not null)
             foreach (var (name, value) in credential.Extra) request.Headers.TryAddWithoutValidation(name, value);
+        if (credential.Cloud) request.Headers.TryAddWithoutValidation(CloudPacer.RunsHeader, _host.CloudPacer.ActiveRuns.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return request;
+        }
 
         HttpResponseMessage response;
         _spec.ModelActivity?.Invoke();
         try
         {
-            response = await _host.Upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            response = await SendPacedAsync(BuildRequest, credential.Cloud, ct);
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -1192,6 +1197,7 @@ public sealed partial class RunGateway : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _host.Tokens.Revoke(_spec.RunId);
+        _host.CloudPacer.Forget(_spec.RunId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         await _stop.CancelAsync();
         _listener.Stop();
         Task[] open;

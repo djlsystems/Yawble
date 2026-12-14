@@ -76,6 +76,11 @@ public sealed partial class BusStore
 
     public void SetTeamAllowsLocalhost(long teamId, bool on) => Exec("UPDATE teams SET allow_localhost = $v WHERE id = $id;", ("$v", on ? 1 : 0), ("$id", teamId));
 
+    /// <summary>New hiring is on unless the person turned it off for this team.</summary>
+    public bool TeamAllowsHiring(long teamId) => Scalar<long?>("SELECT allow_hiring FROM teams WHERE id = $id;", ("$id", teamId)) is not { } v || v != 0;
+
+    public void SetTeamAllowsHiring(long teamId, bool on) => Exec("UPDATE teams SET allow_hiring = $v WHERE id = $id;", ("$v", on ? 1 : 0), ("$id", teamId));
+
     /// <summary>A member's instructions that have not started: dropped, and its queue place with them. The count.</summary>
     public int DropWaiting(long memberId, string qualified)
     {

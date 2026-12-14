@@ -21,8 +21,12 @@ public sealed record HireListEntry(string Role, string Job, string Agent, string
 public sealed record HiringRow(string Role, string Description, string Agent, string? Model, bool Ready, string Detail,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Setting = null);
 
-/// <summary>What the hiring tool offers: the team's hire list with each agent's readiness, and every agent's readiness.</summary>
-public sealed record HiringOffer(IReadOnlyList<HiringRow> HireList, IReadOnlyList<AgentChoice> Agents);
+/// <summary>A member the Manager already has, as the hiring tool shows it when new hiring is off.</summary>
+public sealed record HiringMember(string Name, string Role, string Agent, string Model, string State);
+
+/// <summary>What the hiring tool offers: the team's hire list with each agent's readiness, every agent's readiness, and its hiring setting.</summary>
+public sealed record HiringOffer(IReadOnlyList<HiringRow> HireList, IReadOnlyList<AgentChoice> Agents, bool On = true,
+    IReadOnlyList<HiringMember>? Members = null);
 
 /// <summary>
 /// The role catalog (Settings > Teams > Roles) and each team's hire list (0059): which roles its Manager may hire, each
@@ -97,11 +101,20 @@ public sealed partial class BusEngine
     internal async Task<HiringOffer> HiringOfferAsync(RunContext run, CancellationToken ct)
     {
         var agents = await HiringAsync(ct);
-        var rows = await WithGate(() => _store.HireList(run.Member.TeamId).Select(r => (Row: r, Job: _store.Role(r.Role)?.Job ?? "")).ToList(), ct);
-        return new HiringOffer(rows.Select(x =>
+        var snapshot = await WithGate(() =>
+        {
+            var list = _store.HireList(run.Member.TeamId).Select(r => (Row: r, Job: _store.Role(r.Role)?.Job ?? "")).ToList();
+            var existing = _store.MemberRows(run.Member.TeamId).Where(m => m.Role != "manager").ToList();
+            var states = TeamStatus(run.Member.TeamId).ToDictionary(m => m.Name, m => m.State, StringComparer.OrdinalIgnoreCase);
+            return (List: list, On: _store.TeamAllowsHiring(run.Member.TeamId), Existing: existing, States: states);
+        }, ct);
+        var rows = snapshot.List.Select(x =>
         {
             var ready = agents.FirstOrDefault(a => string.Equals(a.Cli, x.Row.Agent, StringComparison.OrdinalIgnoreCase));
             return new HiringRow(x.Row.Role, x.Job, x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer", x.Row.Setting);
-        }).ToList(), agents);
+        }).ToList();
+        var members = snapshot.Existing.Select(m => new HiringMember(m.Name, m.HireRole ?? m.Role, m.Cli, m.Model,
+            snapshot.States.GetValueOrDefault(m.Name) ?? "idle")).ToList();
+        return new HiringOffer(rows, agents, snapshot.On, members);
     }
 }

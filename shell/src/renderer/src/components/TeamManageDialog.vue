@@ -104,10 +104,20 @@ const roles = ref<RoleRow[]>([]);
 const hireRows = reactive<HireRow[]>([]);
 const hireMissing = ref(false);
 const hireSaved = ref(false);
+// Off stops the Manager hiring new members, except the first members of an empty team. An older core does not show it.
+const allowHiring = ref<{ on: boolean } | null>(null);
+async function loadAllowHiring() { try { allowHiring.value = await api.call('teams.allowHiring', { teamId: props.team.id }); } catch { allowHiring.value = null; } }
+async function setAllowHiring(on: boolean, input: HTMLInputElement) {
+  let saved = false;
+  await act('teams.allowHiring', { on }, (r: { on: boolean }) => { allowHiring.value = r; saved = true; });
+  if (saved) await loadAllowHiring();
+  else input.checked = allowHiring.value?.on ?? false;
+}
 function applyHire(list: TeamHireRow[]) {
   hireRows.splice(0, hireRows.length, ...list.map(hireRowOf));
 }
 async function loadHiring() {
+  await loadAllowHiring();
   try { applyHire(await api.call('teams.hireList', { teamId: props.team.id, team: props.team.id })); hireMissing.value = false; }
   catch { hireMissing.value = true; } finally { ready.hiring = true; }
   try { roles.value = await api.call('roles.list'); } catch { roles.value = []; }
@@ -212,6 +222,7 @@ const renamedTo = ref<string | null>(null);
 const shownName = computed(() => renamedTo.value ?? props.team.name);
 function renamed(name: string) { renamedTo.value = name; emit('changed'); }
 
+watch(() => props.team.id, () => { void loadHiring(); });
 onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
 </script>
 
@@ -274,6 +285,11 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
       <LoadingNote v-if="!ready.hiring" text="Loading the hire list…" />
       <p v-else-if="hireMissing" class="muted small" data-test="team-hiring-missing">This version of the app's core keeps no hire list: the Manager may hire any agent.</p>
       <template v-else>
+        <div v-if="allowHiring" class="block" data-test="team-allow-hiring">
+          <label class="check"><input v-change type="checkbox" :checked="allowHiring.on" data-test="team-allow-hiring-toggle" :disabled="busy"
+            @change="setAllowHiring(($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)" />Allow new hiring</label>
+          <p class="muted small" data-test="team-allow-hiring-note">When off, the Manager uses the members the team already has. A team with no members can still hire its first ones.</p>
+        </div>
         <HireListEditor :rows="hireRows" :roles="roles" :agents="agentOptions" :models="models" test-id="team-hire" @changed="hireSaved = false" />
         <div class="buttons"><span class="grow" />
           <span v-if="hireSaved" class="ok" data-test="team-hire-saved">Saved: the Manager hires from this list from now on.</span>
