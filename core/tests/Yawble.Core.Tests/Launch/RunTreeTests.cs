@@ -196,7 +196,7 @@ public class RunTreeTests
     [Fact]
     public void ABuildBackgroundedByAShellThatWasSeenOnceAndThenEndedIsReaped()
     {
-        // Seen on the Mac mini: the shell (its own group) runs `dotnet build &` and exits within a second.
+        // Seen on a Mac: the shell (its own group) runs `dotnet build &` and exits within a second.
         var table = new FakeProcessTable();
         var root = table.Add(500, table.Self);
         var cli = table.Add(501, root);
@@ -357,7 +357,7 @@ public class RunTreeTests
         var run = s.RunAsync(Ct);
         await Wait.UntilAsync(() => tree.Tracked.Count == 3, "the tree to be recorded");
         Assert.Null(aliveAtRemoval);
-        // The CLI exits 0 on its own; its shell and the hung build live on (as on the Mac mini).
+        // The CLI exits 0 on its own; its shell and the hung build live on (as seen on a Mac).
         table.End(root);
         p.Exit(0);
 
