@@ -311,9 +311,50 @@ describe('change agent / model', () => {
     expect(updates.filter((u) => u.memberId === 2)).toHaveLength(1);
   });
 
-  it('Escape while members.update is pending does not send a second call', async () => {
+  it.each(['running', 'interactive'] as const)('refreshes an idle selection to %s before Apply', async (state) => {
+    const cards = [idle(1, 'DeveloperAnn')];
+    const { w, updates } = await page(cards);
+    await openChange(w);
+    if (state === 'running') cards[0]!.state = 'running';
+    else cards[0]!.interactive = true;
+    await (w.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    await w.get('[data-test=members-agent-apply]').trigger('click');
+    await flushPromises();
+    expect(updates).toEqual([]);
+    expect(w.get('[data-test=members-agent-result]').text()).toContain(state === 'running' ? 'DeveloperAnn is running' : 'DeveloperAnn has an interactive terminal');
+  });
+
+  it.each([false, true])('checks current cards between async updates (guardrail retry: %s)', async (retry) => {
     let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const cards = [idle(1, 'DeveloperAnn'), idle(2, 'DeveloperBea'), idle(3, 'DeveloperCara')];
+    const { w, updates } = await page(cards, async (p) => {
+      if (retry && !p.removeConflictingGrants) throw Object.assign(new Error('conflicting grants'), { code: 'cli_guardrail' });
+      if (p.memberId === 1) await gate;
+    });
+    await openChange(w);
+    await pickModel(w);
+    await w.get('[data-test=members-agent-apply]').trigger('click');
+    await flushPromises();
+    if (retry) {
+      cards[1]!.state = 'running';
+      await (w.vm as unknown as { refresh: () => Promise<void> }).refresh();
+      await w.get('[data-test=members-agent-remove-grants]').trigger('click');
+      await flushPromises();
+    }
+    cards[1]!.state = 'running';
+    cards[2]!.interactive = true;
+    await (w.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    release();
+    await flushPromises();
+    expect(updates.filter((p) => !!p.removeConflictingGrants === retry).map((p) => p.memberId)).toEqual([1]);
+    expect(w.get('[data-test=members-agent-result]').text()).toContain('DeveloperBea is running');
+    expect(w.get('[data-test=members-agent-result]').text()).toContain('DeveloperCara has an interactive terminal');
+  });
+
+  it('pending Apply freezes its choice and keeps a rejection visible after dismissal attempts', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((_, reject) => { release = () => reject(new Error('CLI is not ready')); });
     let n = 0;
     const cards = [idle(1, 'DeveloperAnn'), idle(2, 'DeveloperBea')];
     const { w, updates } = await page(cards, async () => {
@@ -326,8 +367,14 @@ describe('change agent / model', () => {
     await w.get('[data-test=members-agent-apply]').trigger('click');
     await flushPromises();
     expect(updates).toHaveLength(1);
+    expect(w.get('[data-test=members-agent-cli]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=members-agent-model]').attributes('disabled')).toBeDefined();
+    await w.get('[data-test=members-agent-cli]').setValue('yawble-agent');
+    await w.get('[data-test=members-agent-model]').setValue('');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await w.get('[data-test=modal-close]').trigger('click');
+    await w.get('.backdrop').trigger('mousedown');
+    await w.get('[data-test=members-agent-cancel]').trigger('click');
     await flushPromises();
     expect(updates).toHaveLength(1);
     expect(w.find('[data-test=members-agent-apply]').exists()).toBe(true);
@@ -335,5 +382,7 @@ describe('change agent / model', () => {
     await flushPromises();
     expect(updates).toHaveLength(2);
     expect(updates.map((u) => u.memberId)).toEqual([1, 2]);
+    expect(updates.map((u) => [u.cli, u.model])).toEqual([['grok', 'model-from-the-list'], ['grok', 'model-from-the-list']]);
+    expect(w.get('[data-test=members-agent-refused]').text()).toContain('DeveloperAnn: CLI is not ready');
   });
 });

@@ -283,6 +283,9 @@ function openAgentChange() {
   const ids = new Set(memberSelection.value);
   agentBatch.value = cards.value.filter((c) => ids.has(c.member.id));
 }
+function currentAgentCard(id: number) {
+  return cards.value.find((c) => c.member.id === id);
+}
 function onAgentApplied() {
   memberSelection.value = [];
   void act(() => Promise.resolve());
@@ -555,7 +558,7 @@ defineExpose({ refresh, openDocuments });
       </div>
     </div>
     <LogsDialog v-if="logsFor" :api="api" source="activity" :member="logsFor" @close="logsFor = null" />
-    <MembersAgentDialog v-if="agentBatch" :cards="agentBatch" :api="api" @close="agentBatch = null" @applied="onAgentApplied" />
+    <MembersAgentDialog v-if="agentBatch" :cards="agentBatch" :current-card="currentAgentCard" :api="api" @close="agentBatch = null" @applied="onAgentApplied" />
     <Modal v-if="adding" :title="`New member · ${team.name}`" @close="cancelAdd">
       <form class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()">
         <label>Job and first name
