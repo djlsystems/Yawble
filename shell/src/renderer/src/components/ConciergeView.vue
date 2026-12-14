@@ -116,7 +116,7 @@ async function send(text: string, images: { name: string; base64: string }[] = [
   await scrollDown();
   try {
     const r = await api.call('concierge.send', {
-      id: props.conversationId, text, cli: cli.value, teamId: teamId.value, ...(images.length ? { images } : {}),
+      id: props.conversationId, text, teamId: teamId.value, ...(images.length ? { images } : {}),
     });
     if (!props.conversationId) emit('opened', r.id);
     else emit('changed');
@@ -225,7 +225,7 @@ watch(() => props.defaultCli, (c) => { if (!props.conversationId) cli.value = c;
     <div v-if="!conversationId && !pending" class="hero" data-test="concierge-hero">
       <h1><img class="mark" :src="mark" alt="" data-test="concierge-mark" />{{ greeting }}</h1>
       <p class="sub" data-test="concierge-sub">{{ computerName ? `What should your teams on ${computerName} work on?` : 'What should your teams work on?' }}</p>
-      <Composer ref="composer" v-model:cli="cli" :team-id="teamId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" :running="false" autofocus
+      <Composer ref="composer" v-model:cli="cli" :api="api" :team-id="teamId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" :running="false" autofocus
         :draft-key="NEW_CHAT_DRAFT" @update:team-id="changeTeam" @send="send" />
       <div class="suggest">
         <button v-for="s in suggestions" :key="s" class="chip-btn" data-test="concierge-suggestion" @click="composer?.set(s)">{{ s }}</button>
@@ -256,7 +256,7 @@ watch(() => props.defaultCli, (c) => { if (!props.conversationId) cli.value = c;
               @click="unwatch(w)"><BusyLabel :busy="work.is(`watch-${w.id}`, 'stop')">×</BusyLabel></button>
           </span>
         </div>
-        <Composer v-model:cli="cli" :team-id="teamId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" :running="running" :stopping="work.is('stop')" placeholder="Reply to the Concierge…" autofocus
+        <Composer v-model:cli="cli" :api="api" :team-id="teamId" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" :running="running" :stopping="work.is('stop')" placeholder="Reply to the Concierge…" autofocus
           :draft-key="conversationId ?? NEW_CHAT_DRAFT" :note="phone ? hint : undefined" @update:team-id="changeTeam" @send="send" @stop="stop" @pickers="pickersOpen = $event" />
         <!-- On a phone the note folds away with the composer's pickers: the thread keeps those lines. -->
         <p v-if="!phone" class="hint" data-test="concierge-hint">{{ hint }}</p>

@@ -6,7 +6,8 @@ import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../..
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
-import { savedConciergeAgent } from '../conciergeDefault';
+import { conciergeDefaults, rememberConciergeDefaults } from '../conciergeDefault';
+import { watch } from 'vue';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
 import ConciergeNotesSettings from './ConciergeNotesSettings.vue';
@@ -41,7 +42,7 @@ onMounted(async () => {
     const d = await api.call('concierge.defaults');
     defaults.value = d;
     value.value = d.defaultAgent ?? null;
-    savedConciergeAgent.value = value.value;
+    rememberConciergeDefaults(d);
     loaded.value = true;
   } catch (e) { error.value = errorText(e); }
   // An older core has no lessons of the Concierge: the block is then not shown.
@@ -55,8 +56,7 @@ async function pick(next: string | null) {
   saved.value = false;
   saving.value = true;
   try {
-    await api.call('concierge.setDefaults', { defaultAgent: next });
-    savedConciergeAgent.value = next; // the window's next new chat starts on it (App.vue defaultCli)
+    rememberConciergeDefaults(await api.call('concierge.setDefaults', { defaultAgent: next }));
     saved.value = true;
   } catch (e) {
     value.value = before;
@@ -65,6 +65,7 @@ async function pick(next: string | null) {
     saving.value = false;
   }
 }
+watch(conciergeDefaults, (d) => { if (d) { defaults.value = d; value.value = d.defaultAgent; } });
 
 const lessonsSaving = ref(false);
 const lessonsError = ref<string | null>(null);
@@ -87,7 +88,7 @@ function onChange(e: Event) {
     <p v-if="error" class="error" data-test="concierge-defaults-error">{{ error }}</p>
     <LoadingNote v-if="!loaded && !error" text="Loading settings…" />
     <label v-if="loaded" class="field">
-      <span><b>Default agent</b> <InfoTip :text="conciergeTips.defaultAgent" label="Default agent" test="tip-concierge-default-agent" /> <span class="muted">New Concierge conversations start on this agent; existing ones keep theirs.</span></span>
+      <span><b>Default agent</b> <InfoTip :text="conciergeTips.defaultAgent" label="Default agent" test="tip-concierge-default-agent" /> <span class="muted">The Concierge uses this agent for its next turn.</span></span>
       <select :value="value ?? ''" data-test="concierge-default-agent" :disabled="readOnly || saving" @change="onChange">
         <option value="">First available on this computer</option>
         <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
