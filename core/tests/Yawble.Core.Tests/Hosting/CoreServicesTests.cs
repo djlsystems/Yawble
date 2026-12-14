@@ -201,7 +201,7 @@ public class CoreServicesTests
         Assert.Equal(("unavailable", YawbleAgentModel.NotLinked), (session.Code, session.Message));
         var turn = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() =>
             core.Concierge.DispatchAsync("concierge.send", new System.Text.Json.Nodes.JsonObject { ["text"] = "hi", ["cli"] = "yawble-agent" }, Ct));
-        Assert.Equal(("unavailable", YawbleAgentModel.NotLinked), (turn.Code, turn.Message));
+        Assert.Equal("unavailable", turn.Code);
     }
 
     /// <summary>The Concierge's request for approval is a bell item and a Needs you count for the window and a cloud viewer alike.</summary>

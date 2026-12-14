@@ -472,6 +472,7 @@ public sealed class CoreServices : IAsyncDisposable
             AgentResolver)
         {
             YawbleAgentNotReady = _yawbleAgent.NotReady,
+            AvailableAgents = ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(Clis, ct),
         };
         BindCodeConciergeToScripts();
         BindConciergeToBus();
@@ -758,6 +759,7 @@ public sealed class CoreServices : IAsyncDisposable
             _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
             // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
             cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
+        Concierge.ModelOffered = async (cli, model, ct) => Yawble.Core.Agents.ModelCatalog.IsOffered(await catalog.ListAsync(cli, false, ct), model, cli);
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.

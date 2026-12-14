@@ -1095,6 +1095,11 @@ export const CONCIERGE_RETROS = 'concierge_retros';
 /** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
 export interface ConciergeDefaults {
   defaultAgent: string | null;
+  savedAgent: string | null;
+  savedModel: string | null;
+  effectiveAgent: string | null;
+  effectiveModel: string | null;
+  fallbackReason: string | null;
   /** Older cores: absent (no Notes block). */
   notesLimit?: number;
   notesLimits?: number[];
@@ -1857,7 +1862,7 @@ export interface CodeDownloadChunk { name: string; base64: string; size: number;
 /** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
 export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
 /** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
-export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };
+export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; model?: string | null; notesLimit?: number; lessonsLimit?: number };
 
 // ---- deliverables ----
 

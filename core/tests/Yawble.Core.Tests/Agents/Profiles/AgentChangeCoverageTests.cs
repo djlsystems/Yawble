@@ -92,7 +92,8 @@ public class AgentChangeCoverageTests
         {
             id = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct))!["id"]!.GetValue<string>();
             await Wait.UntilAsync(async () => (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!["messages"]!.AsArray().Count == 2, "the first answer");
-            await service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "again", ["cli"] = "codex" }, Ct);
+            await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["defaultAgent"] = "codex" }, Ct);
+            await service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "again" }, Ct);
         }
 
         var rows = log.HistoryOfSubject(AgentChangeLog.ConciergeSubject(id)).Reverse().ToList();
