@@ -50,6 +50,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         ["teams.deliverableExpiry"] = "days",
         // { teamId } reads "Allow localhost (macOS)", { teamId, on } sets it.
         ["teams.localhost"] = "on",
+        // { teamId } reads "Allow new hiring", { teamId, on } sets it.
+        ["teams.allowHiring"] = "on",
         // { teamId } reads "Read the web", { teamId, on, confirm? } sets it.
         ["teams.readWeb"] = "on",
         // { teamId, name } shows what an entry's Always allow would cover, { teamId, name, on, key? } turns it on or off.

@@ -121,6 +121,7 @@ public class UiRouteTests
         teams.addReadWebPassthrough: change
         teams.addRepo: change
         teams.agents: read
+        teams.allowHiring: read, change with on
         teams.approvals: read
         teams.archive: change
         teams.bottleneck: read
@@ -243,7 +244,7 @@ public class UiRouteTests
     public void ASettingsRoute_ReadsWithoutItsValue_AndChangesWithIt()
     {
         var settings = Routes().Where(r => r.Kind == RouteKind.ReadOrSet).ToList();
-        Assert.Equal(["teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.readWeb", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
+        Assert.Equal(["teams.allowHiring", "teams.deliverableExpiry", "teams.localhost", "teams.push", "teams.readWeb", "teams.syncToBase"], settings.Select(r => r.Method).Order(StringComparer.Ordinal));
         foreach (var r in settings)
         {
             var bare = new JsonObject { ["teamId"] = 1 };

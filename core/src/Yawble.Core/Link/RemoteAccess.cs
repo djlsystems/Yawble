@@ -178,8 +178,8 @@ public static class RemoteAccess
             // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
             DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
-        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
+        // Team settings in this list are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.allowHiring", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
