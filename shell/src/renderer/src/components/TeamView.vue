@@ -667,6 +667,8 @@ h2 { font-size: 16px; margin: 0; }
 @media (max-width: 759.98px) {
   /* One full-width tile per row, as tall as its content; no handles (the template). The header's targets are 44 px. */
   .member-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; }
+  /* The 44 px switch buttons plus its two border edges form one compact row. */
+  .members-head { height: 46px; }
   .view-btn { width: 44px; height: 44px; }
   .head-btn { height: 44px; min-width: 44px; }
   .add-buttons button { flex: 1 1 0; }
