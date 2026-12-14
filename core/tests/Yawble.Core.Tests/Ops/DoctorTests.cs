@@ -107,6 +107,7 @@ public class DoctorTests : IDisposable
     [InlineData("waiting", true, "fail", "Sign in to Yawble Cloud")]
     [InlineData("signedOut", true, "fail", "Sign in to Yawble Cloud")]
     [InlineData("orgOff", true, "fail", "organization administrator")]
+    [InlineData("localOff", true, "fail", "Settings")]
     [InlineData("refused", true, "fail", "gateway refused")]
     [InlineData("gatewayDown", true, "fail", "restart the app")]
     [InlineData("ready", false, "fail", "not installed: yawble-agent")]
@@ -121,6 +122,7 @@ public class DoctorTests : IDisposable
         if (state != "notLinked" && state != "waiting")
             Yawble.Core.Tests.Agents.YawbleAgent.YawbleAgentModelTests.GiveAccess(model, link!, "yat_FAKE-doctor-token-0000");
         if (state == "signedOut") model.CloudSignedOut();
+        if (state == "localOff") access.SetAllowed(false);
         if (state == "orgOff") access.Handle(new System.Text.Json.Nodes.JsonObject
         {
             ["type"] = "agent.access.ended", ["reason"] = "agent_off",
@@ -138,6 +140,25 @@ public class DoctorTests : IDisposable
             model.CloudSignedOut();
             Assert.Equal("fail", (await Check(doctor, "agents")).Status);
         }
+    }
+
+    [Fact]
+    public async Task Cloud_Link_readiness_preserves_other_CLI_results()
+    {
+        using var db = new Yawble.Core.Tests.Bus.TempDb();
+        var credentials = Yawble.Core.Credentials.CredentialService.FileFallback(Path.Combine(db.Dir, "data"), db.ConnectionString);
+        var link = Yawble.Core.Credentials.YawbleCloudLink.From("https://cloud.example.com/", "inst-42", "desk-1");
+        var model = new Yawble.Core.Credentials.YawbleAgentModel(credentials) { CloudLink = () => link };
+        using var access = model.Access;
+        Yawble.Core.Tests.Agents.YawbleAgent.YawbleAgentModelTests.GiveAccess(model, link!, "yat_FAKE-doctor-token-0000");
+        var detector = new FakeAgents(Cli("claude", true, SignInStatus.SignedIn), Cli("grok", true, null), Cli("yawble-agent", true, null));
+        var doctor = new DoctorService(new FakeSystem(), null, detector, null, null, null, yawbleAgent: model);
+
+        var check = await doctor.CheckAgentsAsync(Ct);
+
+        Assert.Equal("warn", check.Status);
+        Assert.Contains("ready: claude, yawble-agent", check.Detail);
+        Assert.Contains("installed, not signed in: grok", check.Detail);
     }
 
     [Fact]
