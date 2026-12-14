@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ConciergeDefaults, TeamLessons } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/coreTypes';
@@ -28,6 +28,7 @@ const defaults = ref<ConciergeDefaults | null>(null);
 const error = ref<string | null>(null);
 const saving = ref(false);
 const saved = ref(false);
+let loadVersion = 0;
 
 const lessons = ref<TeamLessons | null>(null);
 const day = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(); };
@@ -37,17 +38,25 @@ function lessonsText(l: TeamLessons): string {
   return `Lessons: ${l.count}` + (l.updatedAt ? `, last updated ${day(l.updatedAt)}${by}` : '');
 }
 
-onMounted(async () => {
+async function loadDefaults() {
+  const version = ++loadVersion;
   try {
     const d = await api.call('concierge.defaults');
+    if (version !== loadVersion || saving.value) return;
     defaults.value = d;
     value.value = d.defaultAgent ?? null;
     rememberConciergeDefaults(d);
     loaded.value = true;
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) { if (version === loadVersion) error.value = errorText(e); }
+}
+function reloadDefaults() { if (!saving.value) void loadDefaults(); }
+onMounted(async () => {
+  await loadDefaults();
+  window.addEventListener('focus', reloadDefaults);
   // An older core has no lessons of the Concierge: the block is then not shown.
   try { lessons.value = await api.call(SKILLS_CONCIERGE_LESSONS); } catch { lessons.value = null; }
 });
+onBeforeUnmount(() => window.removeEventListener('focus', reloadDefaults));
 
 async function pick(next: string | null) {
   const before = value.value;
@@ -56,7 +65,10 @@ async function pick(next: string | null) {
   saved.value = false;
   saving.value = true;
   try {
-    rememberConciergeDefaults(await api.call('concierge.setDefaults', { defaultAgent: next }));
+    const applied = await api.call('concierge.setDefaults', { defaultAgent: next });
+    rememberConciergeDefaults(applied);
+    defaults.value = applied;
+    value.value = applied.defaultAgent;
     saved.value = true;
   } catch (e) {
     value.value = before;

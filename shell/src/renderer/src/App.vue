@@ -192,7 +192,12 @@ async function loadConversations() {
 async function loadAgents() {
   try {
     const found = await api.call('agents.detect');
-    agents.value = found.filter((c) => c.found).map((c) => ({ id: c.cliId, label: cliLabel(c.cliId), ready: !c.wrongAgent && c.signIn?.status === 'signed-in' }));
+    agents.value = found.map((c) => ({
+      id: c.cliId,
+      label: cliLabel(c.cliId),
+      ready: !!c.found && !c.wrongAgent && c.signIn?.status === 'signed-in',
+      unavailableReason: !c.found ? 'Not installed' : c.wrongAgent ? 'Wrong CLI version' : c.signIn?.status !== 'signed-in' ? 'Not signed in' : null,
+    }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
     const rows = await api.call('agentProfiles.list');

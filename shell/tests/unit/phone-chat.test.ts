@@ -182,7 +182,7 @@ describe.each(Phones)('a chat on a phone, $name', ({ width, height, portrait }) 
     expect(messages).toBeGreaterThan(portrait ? 300 : 120);
   });
 
-  it('the one button folds out the team and agent pickers, each on its own full-width row at >= 16 px and >= 44 px, and the note', async () => {
+  it('the one button folds out the team picker and agent/model dialog button, each on its own full-width row, and the note', async () => {
     const w = await openChat();
     const composer = w.get('[data-test=composer]');
     await composer.get('[data-test=composer-pickers-toggle]').trigger('click');
@@ -190,16 +190,17 @@ describe.each(Phones)('a chat on a phone, $name', ({ width, height, portrait }) 
     const panel = composer.get('[data-test=composer-pickers]');
     // One row each in portrait; side by side in landscape (the 263 px frame has no room for two rows).
     expect(css(panel.element).flexDirection).toBe(portrait ? 'column' : 'row');
-    for (const sel of ['[data-test=composer-team]', '[data-test=composer-agent]']) {
-      const select = panel.get(sel).element;
-      const s = css(select);
-      expect(len(s.fontSize), sel).toBeGreaterThanOrEqual(16);
-      expect(len(s.minHeight), sel).toBeGreaterThanOrEqual(44);
-      expect(s.flexGrow, sel).toBe('1'); // it takes the row, all but its label
-      if (portrait) expect(css(select.closest('.row-pick')!).width, sel).toBe('100%');
-      else expect(css(select.closest('.row-pick')!).flexGrow, sel).toBe('1'); // half the row each
-      expect(select.closest('.bar'), sel).toBeNull(); // not squeezed into the bar beside the text
-    }
+    const teamPicker = panel.get('[data-test=composer-team]').element;
+    const teamStyle = css(teamPicker);
+    expect(len(teamStyle.fontSize)).toBeGreaterThanOrEqual(16);
+    expect(len(teamStyle.minHeight)).toBeGreaterThanOrEqual(44);
+    expect(teamStyle.flexGrow).toBe('1');
+    if (portrait) expect(css(teamPicker.closest('.row-pick')!).width).toBe('100%');
+    else expect(css(teamPicker.closest('.row-pick')!).flexGrow).toBe('1');
+    expect(teamPicker.closest('.bar')).toBeNull();
+    const picker = panel.get('[data-test=concierge-agent-picker]');
+    expect(picker.attributes('title')).toBe("Change the Concierge's agent and model");
+    expect(picker.element.closest('.row-pick')).not.toBeNull();
     // The long team name is the picked option, whole, in a select that is not capped at a third of the screen.
     const team = panel.get('[data-test=composer-team]').element as HTMLSelectElement;
     expect(team.value).toBe('1');
@@ -300,7 +301,7 @@ describe('a chat on the desktop, 1280 x 800: unchanged', () => {
     expect(kids[1].classList.contains('bar')).toBe(true);
     const bar = composer.get('.bar');
     expect(bar.get('[data-test=composer-team]').element.closest('.pick')).not.toBeNull();
-    expect(bar.get('[data-test=composer-agent]').element.closest('.pick')).not.toBeNull();
+    expect(bar.get('[data-test=concierge-agent-picker]').attributes('title')).toBe("Change the Concierge's agent and model");
     expect(bar.find('[data-test=composer-attach]').exists()).toBe(true);
     expect(bar.find('[data-test=composer-send]').attributes('title')).toBe('Send (Enter)');
     expect(composer.find('[data-test=composer-pickers-toggle]').exists()).toBe(false);

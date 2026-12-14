@@ -12,7 +12,7 @@ import ConciergeAgentPicker from './ConciergeAgentPicker.vue';
 
 // The Concierge's message box: grows with the text, Enter sends (Shift+Enter: a new line). Below the text: the team in
 // focus and the agent that answers; while an answer is running, Send becomes Stop.
-export interface AgentOption { id: string; label: string; ready: boolean }
+export interface AgentOption { id: string; label: string; ready: boolean; unavailableReason?: string | null }
 
 const props = defineProps<{
   teams: TeamSummary[];
