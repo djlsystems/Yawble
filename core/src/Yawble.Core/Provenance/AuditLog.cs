@@ -83,6 +83,10 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "app.teamsView",
         // The Teams page's table sort as kept (app.setTeamsSort is audited).
         "app.teamsSort",
+        // The member list's view (tiles or details) as kept (app.setMembersView is audited).
+        "app.membersView",
+        // The member list's table sort as kept (app.setMembersSort is audited).
+        "app.membersSort",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
         // The Team page's bottleneck banner, polled beside teams.agents.

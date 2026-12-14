@@ -244,7 +244,10 @@ describe('the first content row is near the top on a phone', () => {
       expect(tell.above).toEqual(['teamhead']);
       expect(fits(tell.top, frame), `Tell at ${tell.top}`).toBe(true);
       const member = topOf(w.get('.member-cell').element, root, st, teamsPlacePad);
-      expect(member.above).toEqual(['teamhead', 'tell']);
+      expect(member.above).toEqual(['teamhead', 'tell', 'members-head']);
+      expect(heightOf(w.get('.members-head').element, st)).toBe(46);
+      expect(st.value(w.get('.members-head').element, 'display')).toBe('flex');
+      expect(st.value(w.get('.view-btn').element, 'height')).toBe('44px');
       expect(member.top + Row, `first member at ${member.top}`).toBeLessThanOrEqual(frame.height);
     });
 
@@ -262,7 +265,8 @@ describe('the first content row is near the top on a phone', () => {
       expect(sync.above).toEqual(['teamhead', 'tell']);
       expect(sync.top + Row, `sync bar at ${sync.top}`).toBeLessThanOrEqual(frame.height);
       const member = topOf(w.get('.member-cell').element, root, st, teamsPlacePad);
-      expect(member.above).toEqual(['teamhead', 'tell', 'team-sync']);
+      expect(member.above).toEqual(['teamhead', 'tell', 'team-sync', 'members-head']);
+      expect(heightOf(w.get('.members-head').element, st)).toBe(46);
       expect(member.top + Row, `first member at ${member.top}`).toBeLessThanOrEqual(frame.height);
     });
 

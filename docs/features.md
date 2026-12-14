@@ -140,12 +140,28 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     The gaps right of and below the tiles are width and height handles (drag, or the arrow keys on a focused handle;
     double-click for the default) that resize every tile at once. The size is the team page's own, kept by this
     computer or browser (each remote viewer keeps theirs). The pane fills its tile and its view scrolls inside it.
-  - The last tile is **New member**: its **+** opens the **New member** dialog: **Job and first name**, the **CLI**, and
-    **Add** (or **Cancel**, Escape or the dialog's close). Add is offered once a name is typed; a refused add keeps the
-    dialog open and shows why in it.
-    The remote view has the same grid; a read-only (Workgroup Visitor) viewer cannot add.
-  - On a phone the tiles are one per row, full width, each as tall as its content, with no handles, New member last;
-    a pane is stacked the same way, the view at its own height. The Terminal tab opens the terminal full
+    Tiles stay in the order given; a sort does not reorder them.
+  - Above the tiles or the table, a header puts **New member** and a **Tiles / Details** switch on the right. **New member**
+    opens the **New member** dialog: **Job and first name**, the **CLI**, and **Add** (or **Cancel**, Escape or the dialog's
+    close). Add is offered once a name is typed; a refused add keeps the dialog open and shows why in it. There is no
+    New member tile. The view and the table's sort are remembered on this computer, one setting for every team.
+    A read-only (Workgroup Visitor) viewer cannot add.
+  - **Details** is a table, one row per member the page shows, the Manager and script members included. The columns are
+    the member name, the role (the hire role when the tile shows one, otherwise the role), the last report line, the
+    agent / model (the same text and tooltip as the tile's agent chip), the status (the same words and colours as the
+    tiles), the last activity (the newest Monitor line for that member, relative, the exact time on hover, an em dash
+    when there is none), and the tile's actions. A header click sorts ascending and the next click reverses; Actions
+    does not sort. No sort leaves the order given. Shift-click selects a range.
+  - Multi-select is Details only: a checkbox per row, a select-all, and a toolbar once rows are selected. Its action is
+    **Change agent / model**, a dialog: pick the agent, then a model from that agent's list. Apply updates each member
+    that can change. A member who is running, or whose card has an interactive terminal, is skipped and named. A CLI
+    that is not installed or not ready shows why and that member is left unchanged while the others change. A CLI the
+    member's guardrails would refuse is listed with the reason and two actions, **Remove the conflicting grants** and
+    **Cancel**; Cancel leaves those members unchanged, and Remove applies the CLI for them. Going back to Tiles drops
+    the selection. The selection clears after the change.
+  - On a phone the tiles are one per row, full width, each as tall as its content, with no handles. The table scrolls
+    sideways in its own wrapper. The header's New member button and the Tiles / Details switch are 44 px targets.
+    A pane is stacked the same way, the view at its own height. The Terminal tab opens the terminal full
     screen with one header row; its **⋯** holds the state line and Stop, and **✕** goes back to the Report. The
     transcript gets at least 60% of the screen's height. Every target is at least 44 px.
 - Members ask you through the team page. **Approve** answers once; **Always approve for this team…** remembers it.
