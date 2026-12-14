@@ -113,6 +113,8 @@ public static class RemoteAccess
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
             "bus.decisions", "bus.oldDecisions", "bus.deliverables",
+            // Rate and usage holds as shown (Resume, bus.usageHoldResume, is a change).
+            "bus.usageHolds",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
             // Work statistics over deliverables.list's filter: a Visitor reads them as the Deliverables page.
@@ -142,6 +144,8 @@ public static class RemoteAccess
             "runs.list",
             // Each going run's processes and memory now (ending a run, runs.stop, is a change).
             "runs.processes",
+            // The Yawble Cloud rate-limit wait of this computer's one pacer.
+            "runs.cloudPace",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",
@@ -178,8 +182,8 @@ public static class RemoteAccess
             // Visitor's browser may ask too. Listed as reads so every viewer reaches them.
             DeviceKeys.EnrollMethod, DeviceKeys.StatusMethod,
         ],
-        // teams.localhost ("Allow localhost (macOS)") and teams.readWeb ("Read the web") are read by any viewer and set only by a full one.
-        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.readWeb"],
+        // Team settings in this list are read by any viewer and set only by a full one.
+        readsUnlessOn: ["teams.push", "teams.syncToBase", "teams.deliverableExpiry", "teams.localhost", "teams.allowHiring", "teams.readWeb"],
         changes:
         [
             // Keeping the Teams list's tile size on this computer (the same for the window and every viewer).
@@ -212,7 +216,7 @@ public static class RemoteAccess
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
             "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
-            "bus.deliverableExtend",
+            "bus.deliverableExtend", "bus.usageHoldResume",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
             "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",

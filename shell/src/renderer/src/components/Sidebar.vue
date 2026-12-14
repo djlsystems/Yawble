@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { teamState, teamStateLabel } from '../teamState';
+import { headerText, headline, holdsForTeam, usageHolds } from '../usageHolds';
 import { hostBusy, hostCountChips, hostCounts } from '../hostRuns';
 import wordmark from '../assets/yawble-logo-light.png';
 import wordmarkDark from '../assets/yawble-logo-dark.png';
@@ -54,7 +55,9 @@ const props = defineProps<{
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
 const anyRunning = computed(() => runningTeams.value > 0);
 /** A team row's dot: its state, and its host runs when any go ("Running · 1 host run"). */
-const dotTitle = (t: TeamSummary) => [teamStateLabel[teamState(t)], ...hostCountChips(t).map((c) => c.text)].join(' · ');
+const limitOf = (t: TeamSummary) => (teamState(t) === 'running' ? null : headline(holdsForTeam(usageHolds.value, t.name)));
+const dotState = (t: TeamSummary) => (limitOf(t) ? 'limit' : teamState(t));
+const dotTitle = (t: TeamSummary) => [limitOf(t) ? headerText(limitOf(t)!) : teamStateLabel[teamState(t)], ...hostCountChips(t).map((c) => c.text)].join(' · ');
 const emit = defineEmits<{
   newChat: []; openConversation: [id: string]; openTeam: [id: number]; go: [view: View]; logs: [];
   teamDocuments: []; teamDeliverables: [];
@@ -139,7 +142,7 @@ function finishRename(id: string) {
       <LoadingNote v-if="loading?.teams" class="side-note" text="Loading teams…" />
       <button v-for="t in teams" :key="t.id" class="item small" :class="{ on: view === 'teams' && teamId === t.id }" data-test="team-item" @click="emit('openTeam', t.id)">
         <!-- Busy while an agent runs or only a host run goes (or waits) for it. -->
-        <span class="dot" :class="{ busy: t.running > 0 || hostBusy(t) }" :data-state="teamState(t)" :title="dotTitle(t)" data-test="team-dot" />
+        <span class="dot" :class="{ busy: t.running > 0 || hostBusy(t) }" :data-state="dotState(t)" :title="dotTitle(t)" data-test="team-dot" />
         <span class="label">{{ t.name }}</span>
         <AlertMark :count="teamAlerts?.[t.id] ?? 0" :size="12" />
         <span v-if="t.running || t.queued || hostBusy(t)" class="team-pills" data-test="team-counts">
@@ -241,6 +244,7 @@ h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 14px 10px 4
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-off); flex: none; }
 .dot.busy { background: var(--state-running); box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-running) 15%, transparent); animation: dot-pulse 1.6s ease-in-out infinite; }
 .dot[data-state=waiting] { background: var(--state-decision); }
+.dot[data-state=limit] { background: var(--state-decision); }
 .dot[data-state=queued] { background: var(--state-waiting); }
 .dot[data-state=paused] { background: var(--state-blocked); }
 @keyframes dot-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--state-running) 5%, transparent); } }

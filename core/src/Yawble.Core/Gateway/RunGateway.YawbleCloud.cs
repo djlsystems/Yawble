@@ -44,6 +44,9 @@ public sealed partial class RunGateway
 
     internal sealed record CloudRefusal(CloudRefusalKind Kind, string Code, string Sentence, int? RetryAfterSeconds);
 
+    /// <summary>The proxy's code for an organization's monthly usage limit (a 402): held untimed, never a credential problem.</summary>
+    internal const string MonthlyUsageLimitCode = "usage_limit";
+
     private async Task<bool> CloudRefusalAsync(Stream s, WireRequest head, string vhost, string pathAndQuery, byte[] requestBody,
         HttpResponseMessage response, Credential credential, bool keepAlive, CancellationToken ct)
     {
@@ -68,6 +71,14 @@ public sealed partial class RunGateway
                 _host.Credentials.YawbleCloudSignedOut();
                 Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, status, refusal.Sentence);
                 break;
+            case CloudRefusalKind.Account when refusal.Code == MonthlyUsageLimitCode:
+                // This month's usage limit: not a credential to fix and no time to wait for. The run is held (untimed) until
+                // the cloud accepts calls again or a person resumes it.
+                _host.Credentials.YawbleCloudRefused(refusal.Code, refusal.Sentence);
+                Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, status,
+                    RateLimitDetail(Launch.UsageReset.Unknown(Launch.UsageLimitKinds.Monthly), _host.Log.Now));
+                Write(GatewayEventKinds.UpstreamError, false, vhost, head.Method, pathAndQuery, status, refusal.Sentence);
+                break;
             case CloudRefusalKind.Account:
                 _host.Credentials.YawbleCloudRefused(refusal.Code, refusal.Sentence);
                 Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, status, refusal.Sentence);
@@ -86,6 +97,32 @@ public sealed partial class RunGateway
         if (refusal.RetryAfterSeconds is { } wait) extra.Add(new("Retry-After", wait.ToString(CultureInfo.InvariantCulture)));
         await HttpWire.RespondAsync(s, status, CloudReason(status), "application/json", Encoding.UTF8.GetBytes(Error(refusal.Sentence)), keepAlive, ct, extra);
         return keepAlive;
+    }
+
+    /// <summary>Most times a call that the cloud still rate-limits is held and sent again before its 429 goes to the CLI.</summary>
+    internal const int MaxCloudRateRetries = 3;
+
+    /// <summary>
+    /// Sends a request. A Yawble Cloud call first waits for its token in the computer's one bucket (queued, not failed),
+    /// and its answer feeds the bucket; a 429 that names the cloud rate limit it hit (the scope header) and has a short wait is waited out and sent again a few times before the CLI sees it.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendPacedAsync(Func<HttpRequestMessage> build, bool cloud, CancellationToken ct)
+    {
+        if (!cloud)
+        {
+            using var plain = build();
+            return await _host.Upstream.SendAsync(plain, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        for (var attempt = 0; ; attempt++)
+        {
+            await _host.CloudPacer.WaitAsync(_spec.RunId.ToString(CultureInfo.InvariantCulture), ct);
+            using var request = build();
+            var response = await _host.Upstream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            _host.CloudPacer.Observe((int)response.StatusCode, response.Headers);
+            if ((int)response.StatusCode != 429 || !response.Headers.Contains(CloudPacer.ScopeHeader) || attempt >= MaxCloudRateRetries || CloudRetryAfterSeconds(response, _host.Log.Now) is not { } wait || wait > 120)
+                return response;
+            response.Dispose();
+        }
     }
 
     private static string CloudReason(int status) => status switch

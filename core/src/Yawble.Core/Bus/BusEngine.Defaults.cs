@@ -54,6 +54,19 @@ public sealed partial class BusEngine
     public Task<string?> ConciergeDefaultAgentAsync(CancellationToken ct = default) =>
         WithGate(() => _hiring.Read<string>(DefaultAgentKey), ct);
 
+    public const string ConciergeModelKey = "concierge.model";
+
+    public Task<(string? Agent, string? Model)> ConciergeSelectionAsync(CancellationToken ct = default) =>
+        WithGate(() => (_hiring.Read<string>(DefaultAgentKey), _hiring.Read<string>(ConciergeModelKey)), ct);
+
+    public Task SetConciergeSelectionAsync(bool setAgent, string? agent, bool setModel, string? model, CancellationToken ct = default) =>
+        WithGate(() => _store.InTransaction(() =>
+        {
+            if (setAgent) _store.SetAppDefault(DefaultAgentKey, agent is null ? null : JsonSerializer.Serialize(agent, DefaultsJson));
+            if (setModel) _store.SetAppDefault(ConciergeModelKey, model is null ? null : JsonSerializer.Serialize(model, DefaultsJson));
+            return true;
+        }), ct);
+
     /// <summary>Saves the Concierge's default agent (null or empty: the first available). Refused for a name that is no agent.</summary>
     public Task<string?> SetConciergeDefaultAgentAsync(string? agent, CancellationToken ct = default) =>
         WithGate(() =>

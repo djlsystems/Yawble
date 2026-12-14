@@ -12,12 +12,27 @@ namespace Yawble.Core.Ui.Routes;
 /// team's (the Concierge's, an agent's Test); <c>runId</c> is the bus run, null for a run without one (a terminal session).
 /// A cloud viewer is not shown an agent's Test session, as in runs.list.
 /// </summary>
-internal sealed class RunRoutes(BusEngine bus, Func<Launch.RunProcessKeeper?> keeper)
+internal sealed class RunRoutes(BusEngine bus, Func<Launch.RunProcessKeeper?> keeper, Func<Gateway.CloudPacer?>? pacer = null)
 {
     public const string Processes = "runs.processes";
+    public const string CloudPace = "runs.cloudPace";
 
     public void Register(RouteTable routes)
     {
+        // runs.cloudPace (read only): the one pacer of this computer's Yawble Cloud calls:
+        // { waitingCalls, waitingRuns, resumesAt: ISO UTC or null (nothing waits), activeRuns, now }.
+        routes.Read("runs.cloudPace",(p, ct) =>
+        {
+            var state = (pacer?.Invoke() ?? throw new RpcException("unavailable", "the Yawble Cloud pacer is not running in this core")).State;
+            return Task.FromResult<JsonNode?>(new JsonObject
+            {
+                ["waitingCalls"] = state.WaitingCalls,
+                ["waitingRuns"] = state.WaitingRuns,
+                ["resumesAt"] = state.ResumesAt?.UtcDateTime.ToString("o", CultureInfo.InvariantCulture),
+                ["activeRuns"] = state.ActiveRuns,
+                ["now"] = bus.UtcNow.UtcDateTime.ToString("o", CultureInfo.InvariantCulture),
+            });
+        });
         routes.Read("runs.processes", async (p, ct) =>
         {
             var usage = (keeper() ?? throw new RpcException("unavailable", "the run processes are not followed in this core")).Usage();

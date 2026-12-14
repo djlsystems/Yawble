@@ -438,6 +438,12 @@ public sealed partial class BusEngine
         WithGate(() => _store.InTransaction(() =>
         {
             if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager hires members");
+            if (!_store.TeamAllowsHiring(run.Member.TeamId) && _store.MemberRows(run.Member.TeamId).Any(m => m.Role != "manager"))
+            {
+                const string message = "The person turned off new hiring for this team: give the card to one of your existing members";
+                Log($"{run.Member.Qualified} hire refused: {message}");
+                throw new BusRefusal("hiring_off", message);
+            }
             var (name, cli, instructions, model, hireRole) = _hiring.HireTerms(run.Member.TeamId, asked, askedCli, askedJob, role);
             // The job word alone gets a first name from the person's list; a full name must have an unused first name.
             var (label, given) = _hiring.HireName(name);

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { LinkStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { COMPARE_HINT, DEVICES_CHANGED, adminKeyErrorText, attachOfferText, devicesOf, type LinkAttachOffer } from '../linkDevices';
 import type { CoreArgs } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -23,6 +24,8 @@ type LinkMethod = 'link.status' | 'link.pair' | 'link.cancel' | 'link.forget' | 
 // they sign in, choose the organization and workgroup and ask to attach. The computer then waits for one Org Admin's
 // approval (awaiting: Cancel request), and connects as soon as it is approved. A request that ends otherwise (denied,
 // expired, cancelled, refused) says why once, until the person dismisses it (link.dismissEnded).
+// An Org Admin who attached may have sent their browser's key: the notice offers it (Trust makes it a root of this computer,
+// Not now leaves it for Settings, "Trust an admin key…" in the devices section below).
 const props = defineProps<{ api?: YawbleApi; inline?: boolean }>();
 const emit = defineEmits<{ close: []; changed: [status: LinkStatus] }>();
 const api = resolveApi(props.api);
@@ -107,11 +110,35 @@ async function attach() {
   if (s?.pairUrl) openSite();
 }
 
+/** The key Yawble Cloud sent at attach, while one waits to be trusted or put off. */
+const offer = ref<LinkAttachOffer | null>(null);
+const offerBusy = ref<'trust' | 'later' | null>(null);
+const offerError = ref<string | null>(null);
+
+async function loadOffer() {
+  if (!attached.value) { offer.value = null; return; }
+  try { offer.value = devicesOf(await api.call('link.devices')).attachOffer; }
+  catch { offer.value = null; }
+}
+async function answerOffer(trust: boolean) {
+  if (offerBusy.value) return;
+  offerError.value = null;
+  offerBusy.value = trust ? 'trust' : 'later';
+  try {
+    offer.value = devicesOf(await api.call(trust ? 'link.trustAttachedAdminKey' : 'link.dismissAttachedAdminKey')).attachOffer;
+  } catch (e) { offerError.value = adminKeyErrorText(e); }
+  finally { offerBusy.value = null; }
+}
+watch(attached, () => { void loadOffer(); });
+
 function cancelRequest() { return run('link.cancel'); }
 function dismissEnded() { return run('link.dismissEnded'); }
 
 onMounted(async () => {
-  off = api.onEvent((e) => { if (e.event === 'link.state') set(e.data as LinkStatus); });
+  off = api.onEvent((e) => {
+    if (e.event === 'link.state') set(e.data as LinkStatus);
+    else if (e.event === DEVICES_CHANGED && attached.value) offer.value = devicesOf(e.data).attachOffer;
+  });
   await run('link.status');
 });
 onBeforeUnmount(() => off?.());
@@ -195,6 +222,16 @@ const stateText = computed(() => {
           <span>yawble-agent <span class="muted small" data-test="link-allow-yawbleAgent-text">Agents on this computer use yawble-agent, billed to {{ billedTo }}</span>
             <span v-if="orgOff" class="warn small" data-test="link-allow-yawbleAgent-org-off">Turned off by your organization</span></span>
         </label>
+        <!-- The admin key Yawble Cloud sent at attach. -->
+        <div v-if="offer" class="offer" data-test="link-attach-offer" role="status">
+          <p data-test="link-attach-offer-text">{{ attachOfferText(offer) }}</p>
+          <p class="muted small" data-test="link-attach-offer-hint">{{ COMPARE_HINT }}</p>
+          <p v-if="offerError" class="error" role="alert" data-test="link-attach-offer-error">{{ offerError }}</p>
+          <div class="row buttons">
+            <button class="primary" data-test="link-attach-offer-trust" :disabled="!!offerBusy" @click="answerOffer(true)"><BusyLabel :busy="offerBusy === 'trust'" text="Trusting…">Trust</BusyLabel></button>
+            <button data-test="link-attach-offer-later" :disabled="!!offerBusy" @click="answerOffer(false)">Not now</button>
+          </div>
+        </div>
         <LinkDevicesSection :api="api" />
         <LinkOrgActionsSection :api="api" @detach="run('link.forget')" />
         <div class="row">
@@ -241,6 +278,8 @@ const stateText = computed(() => {
 .hand-over p { margin: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; }
 .ended { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--warn-bg); }
 .ended span { flex: 1 1 auto; min-width: 0; }
+.offer { margin: 12px 0; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--warn-bg); }
+.offer p { margin: 4px 0; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .field input { font-size: 14px; padding: 6px 8px; }
 .pairing { text-align: center; padding: 4px 0 2px; }

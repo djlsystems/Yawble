@@ -59,10 +59,9 @@ describe('the Concierge', () => {
     await flushPromises();
     await flushPromises();
     expect(w.find('[data-test=concierge-hero]').exists()).toBe(true);
-    // Only the signed-in agent can be picked; it is the default.
-    const agent = w.get('[data-test=composer-agent]').element as HTMLSelectElement;
-    expect(agent.value).toBe('claude');
-    expect([...agent.options].find((o) => o.value === 'grok')!.disabled).toBe(true);
+    // The shared persisted selection is changed through its dialog, not a per-chat dropdown.
+    const picker = w.get('[data-test=concierge-agent-picker]');
+    expect(picker.attributes('title')).toBe("Change the Concierge's agent and model");
 
     await w.get('[data-test=composer-team]').setValue('1');
     await w.get('[data-test=composer-text]').setValue('What is payments doing?');
@@ -70,7 +69,8 @@ describe('the Concierge', () => {
     await flushPromises();
     await flushPromises();
     const send = core.calls.find((c) => c.method === 'concierge.send')!;
-    expect(send.params).toMatchObject({ id: null, text: 'What is payments doing?', cli: 'claude', teamId: 1 });
+    expect(send.params).toMatchObject({ id: null, text: 'What is payments doing?', teamId: 1 });
+    expect(send.params).not.toHaveProperty('cli');
     expect(w.find('[data-test=concierge-hero]').exists()).toBe(false);
     expect(w.findAll('[data-test=chat-message]')[0].text()).toContain('What is payments doing?');
     expect(w.findAll('[data-test=chat-item]')).toHaveLength(1);

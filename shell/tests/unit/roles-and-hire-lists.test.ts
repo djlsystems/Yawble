@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { asLoose } from './loose-call';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import SettingsView from '../../src/renderer/src/components/SettingsView.vue';
 import NewTeamDialog from '../../src/renderer/src/components/NewTeamDialog.vue';
 import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog.vue';
 import TeamMembers from '../../src/renderer/src/components/TeamMembers.vue';
 import { hireRoleOf } from '../../src/renderer/src/agentModels';
-import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
+import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import type { HireRow, RoleRow, TeamDefaults, TeamHireRow, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -287,8 +287,9 @@ describe('New team: role picker and who the Manager may hire', () => {
 
 describe('Team settings > Hiring', () => {
   const team = { id: 4, name: 'payments', members: 3, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
-  function api(list: TeamHireRow[] | null) {
+  function api(list: TeamHireRow[] | null, allowHiring: boolean | null = true) {
     let rows = list;
+    let hiringOn = allowHiring ?? true;
     return fakeApi({
       'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
       'teams.push': () => ({ on: false, origin: null }), 'teams.approvals': () => [], 'teams.syncToBase': () => ({ on: true, note: null }),
@@ -296,6 +297,7 @@ describe('Team settings > Hiring', () => {
       'integrations.list': () => ({ integrations: [] }), 'integrations.mcpList': () => [], 'integrations.apiList': () => [],
       'agentProfiles.list': () => [], 'agents.models': models, 'roles.list': () => ROLES,
       'teams.hireList': () => { if (!rows) throw new Error('unknown method teams.hireList'); return rows; },
+      'teams.allowHiring': (p) => { if (allowHiring === null) throw new Error('unknown method teams.allowHiring'); if (p.on !== undefined) hiringOn = p.on; return { on: hiringOn }; },
       'teams.setHireList': (p) => {
         rows = p.rows.map((r: HireRow) => ({ ...r, job: ROLES.find((x) => x.name === r.role)?.job ?? '' }));
         return {};
@@ -465,6 +467,55 @@ describe('Team settings > Hiring', () => {
     const w = await openHiring(api(null).api);
     expect(w.get('[data-test=team-hiring-missing]').text()).toContain('the Manager may hire any agent');
     expect(w.find('[data-test=team-hire]').exists()).toBe(false);
+  });
+
+  it('allows new hiring by default, shows the exact note, and persists a toggle before re-reading it', async () => {
+    const f = api([]);
+    const w = await openHiring(f.api);
+    const control = w.get('[data-test=team-allow-hiring-toggle]').element as HTMLInputElement;
+    expect(control.checked).toBe(true);
+    expect(w.get('[data-test=team-allow-hiring-note]').text()).toBe('When off, the Manager uses the members the team already has. A team with no members can still hire its first ones.');
+    control.checked = false;
+    await w.get('[data-test=team-allow-hiring-toggle]').trigger('change');
+    await flushPromises();
+    expect(f.of('teams.allowHiring').at(-2)?.params).toEqual({ teamId: 4, on: false });
+    expect(f.of('teams.allowHiring').at(-1)?.params).toEqual({ teamId: 4 });
+    expect(control.checked).toBe(false);
+  });
+
+  it('hides the control on an older core and shows a failed change without changing the checked value', async () => {
+    const older = await openHiring(api([], null).api);
+    expect(older.find('[data-test=team-allow-hiring]').exists()).toBe(false);
+    older.unmount();
+
+    const f = api([]);
+    const original = f.api.call;
+    f.api.call = (async (method: string, params?: any) => {
+      if (method === 'teams.allowHiring' && params.on !== undefined) throw new Error('saving failed');
+      return original(method as any, params);
+    }) as any;
+    const failed = await openHiring(f.api);
+    const control = failed.get('[data-test=team-allow-hiring-toggle]').element as HTMLInputElement;
+    control.checked = false;
+    await failed.get('[data-test=team-allow-hiring-toggle]').trigger('change');
+    await flushPromises();
+    expect(failed.get('[data-test=manage-error]').text()).toContain('saving failed');
+    expect(control.checked).toBe(true);
+  });
+
+  it('is read-only for a remote Visitor', async () => {
+    applyRemoteAccess('read');
+    const w = await openHiring(api([]).api);
+    const control = w.get('[data-test=team-allow-hiring-toggle]').element as HTMLInputElement;
+    expect(control.disabled).toBe(true);
+    expect(control.title).toBe(READ_ONLY_TITLE);
+  });
+
+  it('shows the Hiring section on a phone and opens its control', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
+    const w = await openHiring(api([]).api);
+    expect(w.get('[data-test=manage-section-title]').text()).toBe('Hiring');
+    expect(w.find('[data-test=team-allow-hiring]').exists()).toBe(true);
   });
 });
 

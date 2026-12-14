@@ -50,6 +50,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         ["teams.deliverableExpiry"] = "days",
         // { teamId } reads "Allow localhost (macOS)", { teamId, on } sets it.
         ["teams.localhost"] = "on",
+        // { teamId } reads "Allow new hiring", { teamId, on } sets it.
+        ["teams.allowHiring"] = "on",
         // { teamId } reads "Read the web", { teamId, on, confirm? } sets it.
         ["teams.readWeb"] = "on",
         // { teamId, name } shows what an entry's Always allow would cover, { teamId, name, on, key? } turns it on or off.
@@ -71,6 +73,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "ops.doctorLast",
         // Needs you's old questions (closing one as obsolete, bus.closeObsolete, is audited).
         "bus.oldDecisions",
+        // Rate and usage holds as shown (Resume, bus.usageHoldResume, is audited).
+        "bus.usageHolds",
         // The kernel memory watchdog's status, polled (Run anyway, ops.kernelMemoryOverride, is audited).
         "ops.kernelMemory",
         // The Monitor's wall and its code map, each polled about once a second.
@@ -93,6 +97,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.bottleneck",
         // Each going run's processes and memory, polled (stopping a run, runs.stop, is audited).
         "runs.processes",
+        // The Yawble Cloud rate-limit wait, polled.
+        "runs.cloudPace",
         // The Logs dialog's live tail, started and stopped as the dialog opens and closes (locally or from the cloud).
         "logs.tail", "logs.untail",
         // The cloud's org summary: one snapshot, and the push started and stopped with a viewer's page.

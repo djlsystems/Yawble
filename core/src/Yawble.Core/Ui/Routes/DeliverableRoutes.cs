@@ -27,6 +27,45 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         // The Deliverables page: every team's deliverables, and one in full (reads only).
         routes.Read("deliverables.list", async (p, ct) => await DeliverablesListAsync(p, ct));
         routes.Read("deliverables.get", async (p, ct) => await DeliverableGetAsync(p.Long("deliverable"), ct));
+        // Rate and usage holds: who waits for which limit and until when (all: true includes the recently ended ones),
+        // and the person's Resume of one hold (key) or of every hold on an agent CLI (agent).
+        routes.Read("bus.usageHolds", async (p, ct) => await UsageHoldsAsync(p, ct));
+        routes.Change("bus.usageHoldResume", async (p, ct) => await UsageHoldResumeAsync(p, ct));
+    }
+
+    /// <summary>
+    /// bus.usageHolds {teamId?, all?}: {holds: [{failedSeq, deliverable, member, key, scope, agent, credential, kind, until,
+    /// resetKnown, actionRequired, step, reason, evidence, since, active, endedBy}], maxAutomaticResumes, now}. With teamId,
+    /// the holds of that team's members and the agent holds on any of its members' accounts.
+    /// </summary>
+    private async Task<JsonNode> UsageHoldsAsync(RpcArgs p, CancellationToken ct)
+    {
+        var all = p.OptBool("all") ?? false;
+        var holds = await bus.UsageHoldsAsync(all, ct);
+        if (p.OptLong("teamId") is { } teamId)
+        {
+            var team = await TeamNameOf(teamId, ct);
+            var accounts = await bus.AgentAccountsOfTeamAsync(team, ct);
+            holds = [.. holds.Where(h => h.Member.StartsWith(team + "/", StringComparison.OrdinalIgnoreCase)
+                || (h.Scope == UsageLimitPolicy.AgentScope && accounts.Contains(h.Key, StringComparer.OrdinalIgnoreCase)))];
+        }
+        return new JsonObject
+        {
+            ["holds"] = new JsonArray([.. holds.Select(h => (JsonNode)h.ToJson())]),
+            ["maxAutomaticResumes"] = BusEngine.MaxAutomaticResumes,
+            ["now"] = bus.UtcNow.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>bus.usageHoldResume {key} or {agent}: ends those active holds; {resumed: [hold...]}. Neither, or both: bad_params.</summary>
+    private async Task<JsonNode> UsageHoldResumeAsync(RpcArgs p, CancellationToken ct)
+    {
+        var key = p.OptStr("key");
+        var agent = p.OptStr("agent");
+        if (string.IsNullOrWhiteSpace(key) == string.IsNullOrWhiteSpace(agent))
+            throw new RpcException("bad_params", "give key (one hold) or agent (every hold on that agent CLI), not both");
+        var ended = await bus.ResumeUsageHoldsAsync(key, agent, "person", ct);
+        return new JsonObject { ["resumed"] = new JsonArray([.. ended.Select(h => (JsonNode)h.ToJson())]) };
     }
 
     /// <summary>

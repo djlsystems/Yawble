@@ -28,7 +28,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
         });
       }
     }
-    setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
+    setPinned() {} setLayout() {} setTeams() {} setUsageHolds() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
   }
   return { ...real, MonitorScene: FakeScene };
 });

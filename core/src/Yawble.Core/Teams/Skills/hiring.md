@@ -25,6 +25,9 @@ You build your own team with two tools:
     the role). The app adds a first name from the person's name list, one no member of any team has
     (`Developer Priya`). The job word is constant across every member of that job; a job is always one word. Never a
     slot like `dev1`.
+- The person may turn off new hiring for your team. Then `hiring` answers `hiring: off` with the members you already
+  have (name, role, agent, model, state), and `hire` is refused: give the card to one of them with `tell`. A team
+  with no member besides you may still hire.
 - If no free name is left on the list, `hire` is refused and says which country's names to use: call `hire` again
   with the job, a space, then a first name common in that country that no member of any team has (`Developer Amara`).
   A full name whose first name a member already has is refused the same way: choose another.

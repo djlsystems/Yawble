@@ -256,6 +256,8 @@ the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6
    below): the key is enrolled at once and the browser's next `device.status` reads `enrolled`, with no second
    `device.enroll`.
 
+An Org Admin can also approve the request from Yawble Cloud: see "Approvals from Yawble Cloud" below.
+
 `device.enroll` and `device.status` are open to every viewer, with any access and unsigned, in every mode; the site's
 own session cannot call them.
 
@@ -396,6 +398,62 @@ The window reads and changes all of this; every one of these is refused from the
   now", above) and answers the same. An id that is not waiting (unknown, answered, or past its 10 minutes) fails with
   `not_found`; a missing `id` or an `approve` that is not a boolean with `bad_params`.
 - The push `link.devicesChanged` carries the same answer to the window on every change. It is never sent to the site.
+- The answer also carries the Org Admin browser keys, each list empty and each flag at its default when the computer
+  keeps none: `adminKeys` (`{kid, admin, deviceName, fingerprint, via, grantedBy, since}`, `via` being `attach`,
+  `window` or `granted`), `offeredKeys` (`{kid, admin, deviceName, fingerprint}`), `revokedKeys` (`{kid, admin,
+  deviceName, fingerprint, revokedBy, revokedAt, listed}`), `storesFull`, `cloudApprovals` (default on), `keysAt`,
+  `attachOffer` (`{kid, admin, email, fingerprint}` or null) and `notices`. A pending request has `waitingCloud` while
+  it also waits in Yawble Cloud, and a denied one `deniedBy` (`window` or `cloud`). The calls that change them are in
+  "Approvals from Yawble Cloud" below.
+
+### Approvals from Yawble Cloud
+
+An Org Admin can approve a browser's request from Yawble Cloud as well as in the window. The computer accepts a
+cloud approval only when it is signed by an Org Admin's browser key that this computer trusts, so the site alone
+cannot approve a browser. Approving, denying, removing, setting access and the signing mode in the window work as
+described above, and the window can overrule an Org Admin's denial with **Allow it after all**.
+
+In Settings › Cloud Link, under **Approvals from Yawble Cloud**, the window shows:
+
+- **Approvals from Yawble Cloud** on or off (on by default once a key is usable), and when the key list from Yawble
+  Cloud last arrived.
+- **Admins who may approve browsers**: each usable key with its admin, device name, fingerprint, how it is trusted
+  (a root trusted at attach or in Settings, or granted by another admin's key) and since when. **Remove** revokes
+  that one key on this computer only.
+- **Trust an admin key…** opens a dialog listing the keys the organization lists that this computer does not trust
+  yet, each with its fingerprint. **Trust** makes that key a root here. The key comes from Yawble Cloud, so the
+  fingerprint is compared with Settings › Cloud Link on another computer that already trusts it, or where the
+  browser is enrolled.
+- **Revoked admin keys**: each revoked key with who revoked it and when. **Trust again** asks first, because the key
+  becomes a root here: it can approve browsers on this computer and revoke every other admin key here. It overrides
+  the revocation on this computer only, other keys are unaffected, and the key is usable only while Yawble Cloud
+  lists it. A key Yawble Cloud does not list shows "Not listed by Yawble Cloud: an Org Admin must Restore it there".
+- A notice for each browser approved from the cloud, each new admin key and each revocation, with **Remove** for a
+  key that may approve, **Trust again** for a revoked one, and **OK** to dismiss it.
+- When the stores of admin keys and revocations are full (7), the notice "Cloud approvals are stopped on this
+  computer: it holds too many admin key revocations. Detach and attach again to start over." The window still
+  approves browsers.
+- **Denied recently** says "by an Org Admin in Yawble Cloud" for a denial that came from the cloud.
+
+When an Org Admin attaches the computer and their browser has a registered key, the Cloud Link dialog offers it once
+after the computer connects: "Let <admin> (<email>) approve browsers on this computer from Yawble Cloud? Their
+browser's fingerprint: A1B2-C3D4-E5F6-0718." **Trust** makes the key a root with `via: attach`; **Not now** leaves
+it to **Trust an admin key…**. The same comparison hint applies, and the attach page is served by Yawble Cloud too.
+
+A browser request that also went to Yawble Cloud shows "Also waiting for an Org Admin in Yawble Cloud" in the
+approval dialog and in Settings. When an Org Admin there approves or denies it, the request leaves the list and the
+dialog closes.
+
+The window's calls, each answering like `link.devices`, refused from the site and from the Concierge, a companion or
+an agent (`person_only`):
+
+- `link.trustAttachedAdminKey` and `link.dismissAttachedAdminKey` answer the attach notice.
+- `link.trustAdminKey {kid}` trusts an offered key, `link.removeAdminKey {kid}` removes a key, and
+  `link.trustAdminKeyAgain {kid}` trusts one revoked key again.
+- `link.setCloudApprovals {on}` turns approvals from Yawble Cloud on or off, and `link.dismissAdminNotice {id}`
+  dismisses a notice.
+
+A computer that keeps no admin browser keys answers each with `unavailable`.
 
 ## Embedded in the cloud page
 

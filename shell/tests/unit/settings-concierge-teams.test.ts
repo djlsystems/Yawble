@@ -66,7 +66,7 @@ describe('Settings > Concierge', () => {
   it('shows "First available on this computer" for no saved agent, then saves the picked one and back to null', async () => {
     const f = fakeApi({
       'concierge.defaults': () => ({ defaultAgent: null }),
-      'concierge.setDefaults': () => ({}),
+      'concierge.setDefaults': (p) => ({ defaultAgent: p.defaultAgent ?? null }),
       'agentProfiles.list': () => [{ name: 'my-claude', custom: true }],
     });
     const w = await settings(f.api, 'concierge');

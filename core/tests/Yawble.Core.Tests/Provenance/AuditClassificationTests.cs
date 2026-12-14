@@ -55,6 +55,7 @@ public class AuditClassificationTests
         "bus.nudgeDeliverable",
         "bus.stopDeliverable",
         "bus.tellManager",
+        "bus.usageHoldResume",
         "companion.decideAction",
         "companion.decidePairing",
         "companion.revoke",
@@ -195,6 +196,7 @@ public class AuditClassificationTests
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
+        "teams.allowHiring",
         // Read the web: turning it on or off, and the passthrough hosts the person adds and removes.
         "teams.readWeb",
         "teams.addReadWebPassthrough",
@@ -296,6 +298,7 @@ public class AuditClassificationTests
     [InlineData("uploads.chunk")]
     [InlineData("uploads.cancel")]
     [InlineData("runs.processes")]
+    [InlineData("runs.cloudPace")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

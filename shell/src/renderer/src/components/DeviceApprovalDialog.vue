@@ -19,6 +19,8 @@ import {
 // "Allow it after all" on a denied request (Settings › Cloud Link, Denied recently) opens the same dialog for it: the
 // same facts and access choice, Approve sends link.allowDeniedDevice, Cancel closes it. It closes when the entry leaves
 // the list or reaches its retryAt.
+// A request that also went to Yawble Cloud (waitingCloud) says so; when an Org Admin there approves or denies it, it
+// leaves the list and the dialog closes by itself.
 // While Approve or Deny runs, Escape, the close button and the backdrop do nothing, so a refusal is shown here.
 const props = defineProps<{ api: YawbleApi }>();
 
@@ -115,6 +117,7 @@ onBeforeUnmount(() => { off?.(); if (timer) clearTimeout(timer); });
     <div class="approval" data-test="device-approval" :data-kid="entry.kid" :data-mode="allow ? 'denied' : 'pending'">
       <p v-if="allow" data-test="device-approval-denied-lead">This browser's request was denied on this computer. Allow it only if it is yours and the fingerprint below matches the one the browser shows.</p>
       <p v-else>A browser asks to sign Cloud Link calls on this computer. Approve it only if it is yours and the fingerprint below matches the one the browser shows.</p>
+      <p v-if="request && !allow && request.waitingCloud" class="muted" data-test="device-approval-cloud">Also waiting for an Org Admin in Yawble Cloud. This dialog closes when either of you approves or denies it.</p>
       <dl class="facts">
         <dt>Person</dt><dd data-test="device-approval-user">{{ entry.user }} <span class="muted small">(as the site names them: check it)</span></dd>
         <dt>Device</dt><dd data-test="device-approval-name">{{ entry.name }}</dd>
