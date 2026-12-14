@@ -91,6 +91,19 @@ public class CoreServicesTests
     }
 
     [Fact]
+    public async Task Doctor_uses_the_composed_Cloud_Link_model_instead_of_a_local_CLI_sign_in()
+    {
+        await using var composed = await Composed.StartAsync();
+        var detector = Assert.IsType<FakeCliDetector>(composed.Host.Clis);
+        detector.Replace(new Yawble.Core.Agents.DetectedCli("yawble-agent", true, null, null, null, "other", [], [], [], ""));
+        var calls = detector.Calls;
+        var check = await composed.Core.Doctor.CheckAgentsAsync(Ct);
+        Assert.Equal("fail", check.Status);
+        Assert.Contains(YawbleAgentModel.NotLinked, check.Detail);
+        Assert.Equal(calls + 1, detector.Calls);
+    }
+
+    [Fact]
     public async Task TheCoreComposesOverAnEmptyDataFolder_WithEveryRequiredMemberSet()
     {
         await using var composed = await Composed.StartAsync();

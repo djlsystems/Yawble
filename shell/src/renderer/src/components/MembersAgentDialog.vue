@@ -16,7 +16,7 @@ import Modal from './Modal.vue';
 // an interactive terminal, is skipped and named. A refused CLI is shown and left unchanged; the others still change.
 // A refusal whose code is cli_guardrail is listed, with Remove the conflicting grants (members.update again, for those
 // members only) or Cancel (they stay as they are).
-const props = defineProps<{ cards: AgentCard[]; api: YawbleApi }>();
+const props = defineProps<{ cards: AgentCard[]; api: YawbleApi; currentCard?: (id: number) => AgentCard | undefined }>();
 const emit = defineEmits<{ close: []; applied: [] }>();
 
 const cli = ref('');
@@ -27,6 +27,7 @@ const working = ref(false);
 const phase = ref<'form' | 'done' | 'guard'>('form');
 const resultText = ref('');
 const refused = ref<string[]>([]);
+let submitted = { cli: '', model: '' };
 const guardrails = ref<{ id: number; name: string; message: string; card: AgentCard }[]>([]);
 
 const choices = computed(() => profiles.value.length
@@ -77,20 +78,23 @@ function summarize(changed: number, skipped: string[]): string {
 
 /** members.update as a member's settings save sends it. removeConflictingGrants is only on the second call. */
 function update(c: AgentCard, removeConflictingGrants: boolean) {
-  const base = { memberId: c.member.id, cli: cli.value, model: model.value, credential: c.member.credential, instructions: c.member.instructions };
+  const base = { memberId: c.member.id, ...submitted, credential: c.member.credential, instructions: c.member.instructions };
   if (!removeConflictingGrants) return props.api.call('members.update', base);
   return props.api.call('members.update', { ...base, removeConflictingGrants: true } as never);
 }
 
 async function apply() {
   if (!canApply.value) return;
+  submitted = { cli: cli.value, model: model.value };
   working.value = true;
   refused.value = [];
   guardrails.value = [];
   const skipped: string[] = [];
   let changed = 0;
   try {
-    for (const c of props.cards) {
+    for (const selected of props.cards) {
+      const c = props.currentCard ? props.currentCard(selected.member.id) : selected;
+      if (!c) { skipped.push(`${selected.member.name} is no longer available`); continue; }
       const why = skipReason(c);
       if (why) { skipped.push(why); continue; }
       try {
@@ -113,11 +117,16 @@ async function removeGrants() {
   if (working.value || !guardrails.value.length) return;
   working.value = true;
   const left: typeof guardrails.value = [];
+  const skipped: string[] = [];
   let changed = 0;
   try {
     for (const g of guardrails.value) {
+      const c = props.currentCard ? props.currentCard(g.id) : g.card;
+      const why = c ? skipReason(c) : `${g.name} is no longer available`;
+      if (why) { skipped.push(why); continue; }
+      if (!c) continue;
       try {
-        await update(g.card, true);
+        await update(c, true);
         changed++;
       } catch (e) {
         if (errorCode(e) === 'cli_guardrail') left.push({ ...g, message: errorText(e) });
@@ -125,7 +134,7 @@ async function removeGrants() {
       }
     }
     guardrails.value = left;
-    if (changed) resultText.value = resultText.value ? `${resultText.value}. ${changed} changed` : `${changed} changed`;
+    if (changed || skipped.length) resultText.value = resultText.value ? `${resultText.value}. ${summarize(changed, skipped)}` : summarize(changed, skipped);
     if (!left.length) phase.value = 'done';
     emit('applied');
   } finally {
@@ -148,12 +157,12 @@ async function removeGrants() {
       </div>
       <template v-else-if="phase === 'form'">
         <label>Agent
-          <select v-model="cli" v-autofocus data-test="members-agent-cli" @change="onAgent">
+          <select v-model="cli" v-autofocus data-test="members-agent-cli" :disabled="working" @change="onAgent">
             <option v-for="c in choices" :key="c.id" :value="c.id">{{ c.label }}</option>
           </select>
         </label>
         <label>Model
-          <select v-model="model" data-test="members-agent-model">
+          <select v-model="model" data-test="members-agent-model" :disabled="working">
             <option value="">{{ agentDefaultLabel(agentDefault) }}</option>
             <option v-for="o in modelOpts" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
           </select>

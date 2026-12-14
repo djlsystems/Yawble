@@ -299,7 +299,7 @@ public static class LogSources
                 new("path", "File", "t.path"),
             ],
             IsTeamOf("t.member"), "t.member = @member",
-            new("transcripts", "started_at", 30, "the full terminal output of those runs: their files are deleted. The runs' records, messages and usage stay.", Where: "ended_at IS NOT NULL", FileColumn: "path")),
+            new("transcripts", "ended_at", 30, "the full terminal output of those runs: their files are deleted. The runs' records, messages and usage stay.", Where: "ended_at IS NOT NULL", FileColumn: "path")),
 
         new("messages", "Team messages", "Work history",
             "The teams' messages: instructions, hand-backs, questions, progress and deliverable events.",
