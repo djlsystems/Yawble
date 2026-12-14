@@ -68,7 +68,7 @@ async function pick(next: string | null) {
     const applied = await api.call('concierge.setDefaults', { defaultAgent: next });
     rememberConciergeDefaults(applied);
     defaults.value = applied;
-    value.value = applied.defaultAgent;
+    value.value = applied.defaultAgent ?? null;
     saved.value = true;
   } catch (e) {
     value.value = before;
