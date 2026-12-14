@@ -1,5 +1,6 @@
 using Yawble.Core.Agents;
 using Yawble.Core.Credentials;
+using Yawble.Core.Policy;
 
 namespace Yawble.Core.Ops;
 
@@ -65,7 +66,7 @@ public sealed class DoctorService(
     IDoctorSystem system, IBackupLister? backups, ICliDetector? agents, IConnectionSource? connections,
     ICredentialIndex? credentials, IDoctorTeams? teams, TimeProvider? clock = null, DoctorOptions? options = null,
     IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null,
-    KernelMemoryWatchdog? kernelMemory = null)
+    KernelMemoryWatchdog? kernelMemory = null, YawbleAgentModel? yawbleAgent = null)
 {
     public const string KernelMemoryCheck = "kernelMemory";
     public const string ConnectionPrefix = "connection/";
@@ -95,7 +96,7 @@ public sealed class DoctorService(
             Guard("disk", "Disk space", Disk),
             Guard("sandbox", "Sandbox", Sandbox),
             await GuardAsync("git", "Git", Git, ct),
-            await GuardAsync("agents", "Agent CLIs", Agents, ct),
+            await GuardAsync("agents", "Agent CLIs", CheckAgentsAsync, ct),
             Guard("cloudLink", "Cloud Link", Link),
             Guard("connections", "Connections", Connections),
             await GuardAsync("teams", "Teams", Teams, ct),
@@ -270,10 +271,32 @@ public sealed class DoctorService(
 
     // ------------------------------------------------------------------ agents
 
-    private async Task<DoctorCheck> Agents(CancellationToken ct)
+    /// <summary>Checks agent availability using live CLI detection and this computer's Cloud Link access.</summary>
+    public async Task<DoctorCheck> CheckAgentsAsync(CancellationToken ct)
     {
         if (agents is null) return new DoctorCheck("agents", "Agent CLIs", DoctorStatus.Warn, "agent detection is not wired in this core");
         var found = await agents.DetectAllAsync(ct).ConfigureAwait(false);
+        var cloudDetails = new List<string>();
+        if (yawbleAgent is not null)
+        {
+            found = found.Select(cli =>
+            {
+                if (!cli.Found || !string.Equals(cli.CliId, AgentClis.YawbleAgent, StringComparison.OrdinalIgnoreCase)) return cli;
+                var (state, message, _, _) = yawbleAgent.CloudStatus();
+                var gatewayReady = state != "ready" || system.Sandbox() is { LauncherProblem: null, GatewayProblem: null };
+                var problem = state switch
+                {
+                    "ready" => gatewayReady ? null : "the gateway is unavailable; restart the app and run Doctor again",
+                    "orgOff" => "yawble-agent is turned off by your organization; ask an organization administrator to enable it in Yawble Cloud",
+                    "refused" => $"Yawble Cloud gateway refused yawble-agent: {message}; review your organization's plan, credit and limits in Yawble Cloud, then retry",
+                    "waiting" or "ended" => $"{message} Sign in to Yawble Cloud and reconnect this computer in Settings > Cloud Link",
+                    _ => message ?? YawbleAgentModel.NotLinked,
+                };
+                if (problem is not null) cloudDetails.Add(problem);
+                return cli with { SignIn = new CliSignIn(problem is null ? SignInStatus.SignedIn : SignInStatus.NotSignedIn,
+                    problem ?? "Ready via Cloud Link", [], new Dictionary<string, string>()) };
+            }).ToList();
+        }
         var ready = found.Where(c => c.Found && c.SignIn?.Status == SignInStatus.SignedIn).Select(c => c.CliId).ToList();
         var notSignedIn = found.Where(c => c.Found && c.SignIn?.Status != SignInStatus.SignedIn).Select(c => c.CliId).ToList();
         var missing = found.Where(c => !c.Found).Select(c => c.CliId).ToList();
@@ -281,6 +304,7 @@ public sealed class DoctorService(
         if (ready.Count > 0) parts.Add($"ready: {string.Join(", ", ready)}");
         if (notSignedIn.Count > 0) parts.Add($"installed, not signed in: {string.Join(", ", notSignedIn)}");
         if (missing.Count > 0) parts.Add($"not installed: {string.Join(", ", missing)}");
+        parts.AddRange(cloudDetails);
         var status = ready.Count == 0 ? DoctorStatus.Fail : notSignedIn.Count > 0 ? DoctorStatus.Warn : DoctorStatus.Ok;
         return new DoctorCheck("agents", "Agent CLIs", status, parts.Count == 0 ? "no agent CLIs known" : string.Join("; ", parts));
     }
