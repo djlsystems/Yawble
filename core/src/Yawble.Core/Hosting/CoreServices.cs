@@ -354,6 +354,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.AgentResolver = AgentResolver;
         // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
+        // A Yawble Cloud call that goes through after the monthly usage limit ends yawble-agent's untimed holds.
+        _yawbleAgent.CloudAvailableAgain = () => Bus.UsageAvailable(Yawble.Core.Policy.AgentClis.YawbleAgent);
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver) { FolderOf = Bus.Repos is { } layoutRepos ? layoutRepos.FolderOf : null };
@@ -714,7 +716,8 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent,
+            usageHolds: ct => Bus.UsageHoldsAsync(false, ct));
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();

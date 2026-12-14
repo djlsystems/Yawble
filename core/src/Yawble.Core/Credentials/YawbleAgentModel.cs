@@ -162,11 +162,25 @@ public sealed class YawbleAgentModel : IYawbleCloudCalls
         lock (_lock) _refusal = (YawbleCloudText.Plain(code) ?? "refused", plain);
     }
 
-    /// <summary>A model call through Yawble Cloud went through (the gateway calls this): the last refusal is cleared.</summary>
+    /// <summary>
+    /// A model call through Yawble Cloud went through (the gateway calls this): the last refusal is cleared. When that
+    /// refusal was the monthly usage limit, <see cref="CloudAvailableAgain"/> is called: the cloud accepts calls again.
+    /// </summary>
     public void CloudCallOk()
     {
-        lock (_lock) _refusal = null;
+        bool wasLimited;
+        lock (_lock)
+        {
+            wasLimited = _refusal is { Code: "usage_limit" };
+            _refusal = null;
+        }
+        if (!wasLimited) return;
+        try { CloudAvailableAgain?.Invoke(); }
+        catch (Exception e) { Log?.Invoke($"Yawble Cloud accepts calls again, but ending the held work failed: {e.GetType().Name}"); }
     }
+
+    /// <summary>Called once when a call goes through after the monthly usage limit refused one (the host ends yawble-agent's holds).</summary>
+    public Action? CloudAvailableAgain { get; set; }
 
     /// <summary>The last refusal noted (<see cref="NoteCloudRefusal"/>), or null.</summary>
     public (string Code, string Sentence)? CloudRefusal

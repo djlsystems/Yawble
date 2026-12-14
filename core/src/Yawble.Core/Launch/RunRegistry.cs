@@ -98,7 +98,7 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
         if (outcome.End == RunEnd.Completed && run.ReachedBusTools == false)
             return new RunResult(false, NoBusToolsReason(run.Member.Name), FailureClasses.Failed, outcome.Details());
         if (outcome.End == RunEnd.Completed) return new RunResult(true, null, null, outcome.Details());
-        if (outcome.RateLimitedUntil is not null)
+        if (outcome.Limited)
             return RateLimitedResult(outcome);
         var failureClass = outcome.End switch
         {
@@ -118,12 +118,17 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
     /// </summary>
     internal static RunResult RateLimitedResult(LaunchOutcome outcome)
     {
-        var until = outcome.RateLimitedUntil!.Value;
+        if (outcome.RateLimitedUntil is not { } until)
+            return new RunResult(false, MonthlyLimitReason, FailureClasses.Rate, outcome.Details());
         var reason = outcome.Reason is { } recorded && recorded.Contains("rate limited", StringComparison.Ordinal)
             ? recorded
             : $"the model's usage limit was reached; it said to come back at {until:yyyy-MM-dd HH:mm} UTC";
         return new RunResult(false, reason, FailureClasses.Rate, outcome.Details());
     }
+
+    /// <summary>The reason of a run Yawble Cloud's monthly usage limit stopped (no time to wait for).</summary>
+    public const string MonthlyLimitReason =
+        "Yawble Cloud's monthly usage limit for the organization was reached; the member waits until a person resumes it or Yawble Cloud accepts model calls again";
 
     /// <summary>The failed run's reason when its agent never reached the bus's tools.</summary>
     public static string NoBusToolsReason(string member) =>

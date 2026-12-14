@@ -400,49 +400,123 @@ internal sealed class TriggerSweep
         return w with { Path = path };
     }
 
+    /// <summary>A member's agent account key now (team/name to key), as the engine reads it; null: no agent holds (tests of the sweep alone).</summary>
+    internal Func<Func<string, string?>>? AgentKeys { get; set; }
+
+    /// <summary>Raises a question to the person in a member's name (the engine's RaiseDecision); null: nobody is asked.</summary>
+    internal Func<MemberRef, string, long?, Message>? Ask { get; set; }
+
     /// <summary>
-    /// Automatic resume after a usage limit: for each run the model's usage limit stopped whose time to come back has
-    /// passed, the deliverable's Manager is told to pick it up, at most <see cref="MaxAutomaticResumes"/> times per deliverable.
-    /// A transcript rate limit (the reason says "rate limited") is not one of those: it does not tell the Manager and
-    /// does not count toward that cap. When its retryAfter has passed, this sweep wakes the scheduler so work waiting
-    /// for that member can be admitted even if nothing else does.
+    /// Automatic resume after a rate or usage limit (<see cref="UsageLimitPolicy"/>). For each limit whose hold has ended (its
+    /// time passed, a run on it completed, a person resumed it, or the service accepted calls again): when the limited
+    /// member has queued work, the scheduler is woken and that work starts (nothing is told); otherwise the deliverable's
+    /// Manager is told to pick it up (the Manager itself when it was the one limited). A stated reset, a person's resume and
+    /// the service's return are free; an unknown reset counts toward <see cref="MaxAutomaticResumes"/> per deliverable, and
+    /// once those are used up the person is asked instead (Needs you). An untimed hold that has not ended asks the person
+    /// at once. A transcript rate limit from before holds had keys only wakes the scheduler, as it did.
     /// </summary>
     private void ResumeRateLimited(DateTimeOffset now)
     {
+        var agentKeys = AgentKeys?.Invoke() ?? (_ => null);
+        var holds = UsageHolds.Read(_store, now, agentKeys);
+        if (holds.Count == 0) return;
         var held = _store.HeldTeams();
         var release = false;
-        foreach (var failed in _store.RecentOfType(MessageTypes.Failed, 400))
+        foreach (var hold in holds)
         {
-            if (Payload(failed) is not { } p || p["failureClass"]?.GetValue<string>() != FailureClasses.Rate) continue;
-            if (p["run"]?["retryAfter"] is not JsonValue rv || !rv.TryGetValue<string>(out var retryText)
-                || !DateTimeOffset.TryParse(retryText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var retryAt)
-                || retryAt > now) continue;
-            if (RateLimitedRun.Is(FailureClasses.Rate, p["reason"] is JsonValue reason && reason.TryGetValue<string>(out var said) ? said : null))
+            if (hold.Active)
             {
-                if (_store.Pending(failed.Source, started: false).Count > 0) release = true;
+                if (hold.ActionRequired) AskUntimed(hold, held);
                 continue;
             }
-            var correlation = failed.CorrelationId;
+            if (hold.EndedBy is null or "superseded") continue; // not yet due, or a newer limit carries the wait on
+            release = true; // held work of anyone on this hold may start now
+            if (_store.Pending(hold.Member, started: false).Count > 0) continue; // the member's own queued work resumes it
+            if (hold.Unkeyed && !hold.HoldsNobody) continue; // an old transcript rate limit was never resumed by the Manager
+            var correlation = hold.Deliverable;
             if (_store.DeliverableEnded(correlation)) continue;
-            if (_store.MemberBySubscriber(failed.Source) is not { } member || held.Contains(member.TeamId)) continue;
+            if (_store.MemberBySubscriber(hold.Member) is not { } member || held.Contains(member.TeamId)) continue;
             var manager = _store.TeamMembers(member.TeamId).SingleOrDefault(m => m.Role == MemberRole.Manager);
             if (manager is null) continue;
             var thread = _store.Deliverable(correlation);
-            // The member worked again since (someone already picked it up), or this failure was already answered.
-            if (thread.Any(m => m.Seq > failed.Seq && string.Equals(m.Source, failed.Source, StringComparison.OrdinalIgnoreCase))) continue;
-            if (thread.Any(m => m.Payload.Contains($"\"resumeOf\":{failed.Seq}", StringComparison.Ordinal))) continue;
-            var attempts = thread.Count(m => m.Payload.Contains($"\"{AutomaticResumeMarker}\":true", StringComparison.Ordinal));
-            if (attempts >= MaxAutomaticResumes) continue;
-            var text = $"The app resumed this deliverable by itself. {member.Name}'s last run stopped at the model's usage limit; the " +
-                $"provider said to come back at {retryAt:yyyy-MM-dd HH:mm} UTC, and that time has passed. This is automatic resume " +
-                $"{attempts + 1} of {MaxAutomaticResumes}; after that nothing restarts it until a person nudges it. Look at the thread " +
+            // The member worked again since (someone already picked it up), this failure was already answered, or the person was asked about it.
+            if (thread.Any(m => m.Seq > hold.FailedSeq && string.Equals(m.Source, hold.Member, StringComparison.OrdinalIgnoreCase))) continue;
+            if (thread.Any(m => m.Payload.Contains($"\"resumeOf\":{hold.FailedSeq}", StringComparison.Ordinal))) continue;
+            if (UsageHolds.Asked(thread, hold.FailedSeq)) continue;
+            var free = hold.ResetKnown || hold.EndedBy is "person" or "available" or "completed";
+            var attempts = UsageHolds.CountedResumes(thread);
+            if (!free && attempts >= MaxAutomaticResumes)
+            {
+                AskExhausted(hold, member, manager);
+                continue;
+            }
+            var limit = Launch.UsageLimitKinds.IsAccountWide(hold.Kind) ? "usage limit" : "rate limit";
+            var why = hold.EndedBy switch
+            {
+                "person" => "a person resumed it",
+                "available" => "the service accepts model calls again",
+                "completed" => "a later run has since gone through",
+                _ when hold.ResetKnown => $"the provider said to come back at {hold.Until:yyyy-MM-dd HH:mm} UTC, and that time has passed",
+                _ => $"the provider did not say when it resets; the app waited until {hold.Until:yyyy-MM-dd HH:mm} UTC",
+            };
+            var count = free
+                ? $"This resume does not count toward the {MaxAutomaticResumes} automatic resumes."
+                : $"This is automatic resume {attempts + 1} of {MaxAutomaticResumes}; after that the person is asked before it goes on.";
+            var who = string.Equals(member.Qualified, manager.Qualified, StringComparison.OrdinalIgnoreCase) ? "Your" : $"{member.Name}'s";
+            var text = $"The app resumed this deliverable by itself. {who} last run stopped at the model's {limit}; {why}. {count} Look at the thread " +
                 "(deliverable_show), then continue the work, declare it complete with deliverable_complete, or say why it should stop.";
-            Publish(new NewMessage(MessageTypes.Instruction(manager),
-                BatchText.InstructionPayload(text, new JsonObject { [AutomaticResumeMarker] = true, ["resumeOf"] = failed.Seq, ["resumeAttempt"] = attempts + 1 }),
-                MessageTypes.HostSource, failed.Seq));
-            Log($"deliverable {correlation}: automatic resume {attempts + 1} after {member.Qualified}'s usage limit");
+            var extra = new JsonObject
+            {
+                [AutomaticResumeMarker] = true, ["resumeOf"] = hold.FailedSeq, [UsageLimitPolicy.FreeResumeField] = free,
+            };
+            if (!free) extra["resumeAttempt"] = attempts + 1;
+            Publish(new NewMessage(MessageTypes.Instruction(manager), BatchText.InstructionPayload(text, extra), MessageTypes.HostSource, hold.FailedSeq));
+            Log($"deliverable {correlation}: automatic resume{(free ? " (free)" : $" {attempts + 1}")} after {member.Qualified}'s {limit}");
         }
         if (release) Signal();
+    }
+
+    /// <summary>An untimed hold (Yawble Cloud's monthly limit): the person is asked once, in the limited member's deliverable.</summary>
+    private void AskUntimed(UsageHold hold, IReadOnlySet<long> held)
+    {
+        if (Ask is null || _store.DeliverableEnded(hold.Deliverable)) return;
+        if (_store.MemberBySubscriber(hold.Member) is not { } member || held.Contains(member.TeamId)) return;
+        var manager = _store.TeamMembers(member.TeamId).SingleOrDefault(m => m.Role == MemberRole.Manager) ?? member;
+        if (UsageHolds.Asked(_store.Deliverable(hold.Deliverable), hold.FailedSeq)) return;
+        AskPerson(hold, manager,
+            $"{member.Name}'s work waits: Yawble Cloud's monthly usage limit for the organization was reached.",
+            "Every member on Yawble Agent waits; nothing resumes by itself until Yawble Cloud accepts model calls again. " +
+            "An Org Admin can add seats or change the plan on the organization's billing page; then resume the work here.",
+            ("Resume now", "Resume: the Yawble Cloud limit was raised. Continue the work."),
+            ("Leave it waiting", "Leave it: do not resume until I say so."));
+    }
+
+    /// <summary>The unknown-reset resumes of the deliverable are used up: the person is asked once whether to go on.</summary>
+    private void AskExhausted(UsageHold hold, MemberRef member, MemberRef manager)
+    {
+        if (Ask is null) return;
+        AskPerson(hold, manager,
+            $"{member.Name}'s work stopped at the model's limit {MaxAutomaticResumes + 1} times without a stated reset; resume it?",
+            $"The provider never said when the limit resets, so the app waited 5 minutes, 15 minutes, an hour and longer; its {MaxAutomaticResumes} " +
+            "automatic resumes for this deliverable are used up. Resume when you expect the account to have room again.",
+            ("Resume now", "Resume: continue the work now."),
+            ("Leave it stopped", "Leave it stopped: do not resume until I say so."));
+    }
+
+    private void AskPerson(UsageHold hold, MemberRef asker, string summary, string details, (string Label, string Reply) yes, (string Label, string Reply) no)
+    {
+        var payload = new DecisionAsk(summary, summary, [new DecisionOption(yes.Label, yes.Reply), new DecisionOption(no.Label, no.Reply)], details).ToPayload();
+        payload[UsageLimitPolicy.QuestionOfField] = hold.FailedSeq;
+        payload[UsageLimitPolicy.QuestionKeyField] = hold.Key;
+        try
+        {
+            Ask!(asker, payload.ToJsonString(), hold.FailedSeq);
+            Log($"deliverable {hold.Deliverable}: asked the person about {hold.Member}'s {hold.Kind} limit");
+        }
+        catch (BusRefusal e)
+        {
+            Log($"deliverable {hold.Deliverable}: could not ask the person about {hold.Member}'s limit: {e.Message}");
+        }
     }
 
     /// <summary>

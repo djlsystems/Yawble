@@ -3,19 +3,30 @@ using System.Text.RegularExpressions;
 
 namespace Yawble.Core.Launch;
 
-/// <summary>When a transcript's own ending is a rate limit: the instant to come back, and the reason recorded for it.</summary>
-public sealed record TranscriptRate(DateTimeOffset Until, string Reason);
+/// <summary>
+/// When a transcript's own ending is a rate or usage limit: the instant to come back, and the reason recorded for it.
+/// <see cref="Known"/>: the ending stated that instant; otherwise it is <see cref="TranscriptRateLimit.DefaultWait"/> after
+/// the run ended, which the bus replaces by its escalating wait. <see cref="Kind"/> is one of <see cref="UsageLimitKinds"/>;
+/// <see cref="Evidence"/> the limit's own line, masked and cut.
+/// </summary>
+public sealed record TranscriptRate(DateTimeOffset Until, string Reason)
+{
+    public bool Known { get; init; } = true;
+    public string Kind { get; init; } = UsageLimitKinds.Rate;
+    public string? Evidence { get; init; }
+}
 
 /// <summary>
-/// Reads a rate limit from the end of a run's own transcript (the output buffer the launcher already kept).
-/// The gateway's time is left alone. A wait is Retry-After from that ending when it can be read (a number of
-/// seconds, or an HTTP date); otherwise two minutes after the run ended. An unreadable Retry-After (missing,
-/// not a number or a date, negative, or longer than a day) is the same two minutes.
+/// Reads a rate or usage limit from the end of a run's own transcript (the output buffer the launcher already kept).
+/// The gateway's time is left alone. A wait is what that ending states (<see cref="UsageLimitEvidence"/>: Retry-After,
+/// a reset stamp, clock time or duration, a JSON error's reset fields; the later applicable one); otherwise
+/// <see cref="DefaultWait"/> after the run ended, marked not known. An unreadable Retry-After (not a number or a date,
+/// negative, or longer than a day) states nothing.
 /// </summary>
 public static class TranscriptRateLimit
 {
-    /// <summary>How long to wait when the ending names no readable Retry-After.</summary>
-    public static readonly TimeSpan DefaultWait = TimeSpan.FromMinutes(2);
+    /// <summary>How long to wait when the ending states no time: the first step of the bus's unknown-reset wait.</summary>
+    public static readonly TimeSpan DefaultWait = TimeSpan.FromMinutes(5);
 
     /// <summary>A Retry-After longer than this is not believed.</summary>
     public static readonly TimeSpan MaxReadableWait = TimeSpan.FromDays(1);
@@ -29,14 +40,22 @@ public static class TranscriptRateLimit
     /// the transcript is empty, or a rate-limit line appears only earlier while the tail is a normal answer.
     /// </summary>
     public static TranscriptRate? Read(string? transcript, RunEnd end, int? exitCode, bool hardLimit, bool refused,
-        DateTimeOffset? gatewayUntil, DateTimeOffset endedAt)
+        DateTimeOffset? gatewayUntil, DateTimeOffset endedAt, TimeZoneInfo? local = null, IEnumerable<string?>? secrets = null)
     {
         if (gatewayUntil is not null) return null;
         if (end != RunEnd.Failed || exitCode == 0 || hardLimit || refused) return null;
         if (string.IsNullOrWhiteSpace(transcript)) return null;
-        if (!TryTail(transcript, out var tail)) return null;
-        var until = ResolveUntil(tail, endedAt);
-        return new TranscriptRate(until, Reason(until));
+        if (!TryTail(transcript, out var tail, out var marker)) return null;
+        var ended = endedAt.ToUniversalTime();
+        var reading = UsageReset.Later(UsageLimitEvidence.FromText(tail, ended, local), UsageLimitEvidence.FromBody(tail, ended));
+        var kind = UsageLimitEvidence.NamesAUsageLimit(tail) ? UsageLimitKinds.Usage : reading.Kind;
+        var until = reading.At?.ToUniversalTime() ?? DefaultUntil(endedAt);
+        return new TranscriptRate(until, Reason(until))
+        {
+            Known = reading.At is not null,
+            Kind = kind,
+            Evidence = UsageLimitEvidence.Evidence(marker, secrets),
+        };
     }
 
     /// <summary>The reason recorded for <paramref name="until"/>, in UTC to the second.</summary>
@@ -50,9 +69,10 @@ public static class TranscriptRateLimit
     /// error (Retry-After, an HTTP header, a brace, or a short retry sentence). <paramref name="tail"/> is those
     /// tail lines. A marker only above the tail, or a normal answer after the marker, is not an ending.
     /// </summary>
-    private static bool TryTail(string transcript, out string tail)
+    private static bool TryTail(string transcript, out string tail, out string marker)
     {
         tail = "";
+        marker = "";
         var lines = transcript.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         var nonempty = new List<string>();
         foreach (var raw in lines)
@@ -70,11 +90,14 @@ public static class TranscriptRateLimit
         for (var i = lastMarker + 1; i < tailLines.Count; i++)
             if (!IsTrailer(tailLines[i])) return false;
         tail = string.Join("\n", tailLines);
+        marker = tailLines[lastMarker];
         return true;
     }
 
     private static bool IsMarker(string line) =>
-        line.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+        UsageLimitEvidence.NamesAUsageLimit(line)
+        || line.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
         || line.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
         || line.Contains("rate-limit", StringComparison.OrdinalIgnoreCase)
         || line.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
@@ -95,58 +118,11 @@ public static class TranscriptRateLimit
         line.Contains("Retry-After", StringComparison.OrdinalIgnoreCase)
         || HttpHeader.IsMatch(line)
         || (line.Length <= 4 && line.All(c => " \t{}[],".Contains(c)))
-        || RetrySentence.IsMatch(line);
-
-    /// <summary>The last Retry-After in the tail when it can be read; otherwise two minutes after the run ended.</summary>
-    private static DateTimeOffset ResolveUntil(string tail, DateTimeOffset endedAt)
-    {
-        var matches = RetryAfter.Matches(tail);
-        if (matches.Count == 0) return DefaultUntil(endedAt);
-        var value = matches[matches.Count - 1].Groups["v"].Value.Trim().Trim('"');
-        return TryWait(value, endedAt) ?? DefaultUntil(endedAt);
-    }
+        || RetrySentence.IsMatch(line)
+        || UsageLimitEvidence.IsResetSentence(line)
+        || JsonLine.IsMatch(line);
 
     private static DateTimeOffset DefaultUntil(DateTimeOffset endedAt) => endedAt.ToUniversalTime() + DefaultWait;
-
-    private static DateTimeOffset? TryWait(string value, DateTimeOffset endedAt)
-    {
-        if (value.Length == 0) return null;
-        var ended = endedAt.ToUniversalTime();
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-        {
-            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0 || seconds > MaxReadableWait.TotalSeconds)
-                return null;
-            return ended + TimeSpan.FromSeconds(seconds);
-        }
-        if (!TryHttpDate(value, out var at)) return null;
-        var utc = at.ToUniversalTime();
-        var wait = utc - ended;
-        if (wait < TimeSpan.Zero || wait > MaxReadableWait) return null;
-        return utc;
-    }
-
-    private static bool TryHttpDate(string value, out DateTimeOffset at)
-    {
-        var styles = DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal;
-        if (DateTimeOffset.TryParseExact(value, HttpDateFormats, CultureInfo.InvariantCulture, styles, out at))
-            return true;
-        // A date in words ("Wed, 21 Oct 2015 07:28:00 GMT"), never a bare token such as "soon".
-        if (value.Any(char.IsLetter)
-            && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, styles, out at))
-            return true;
-        at = default;
-        return false;
-    }
-
-    private static readonly string[] HttpDateFormats =
-    [
-        "ddd, dd MMM yyyy HH':'mm':'ss 'GMT'",
-        "ddd, d MMM yyyy HH':'mm':'ss 'GMT'",
-        "ddd, dd MMM yyyy HH':'mm':'ss zzz",
-        "dddd, dd'-'MMM'-'yy HH':'mm':'ss 'GMT'",
-        "ddd MMM dd HH':'mm':'ss yyyy",
-        "ddd MMM  d HH':'mm':'ss yyyy",
-    ];
 
     private static readonly Regex Ansi = new(@"\x1b\[[0-9;]*[A-Za-z]", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex Http429Token = new(@"(?<!\d)429(?!\d)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -159,7 +135,8 @@ public static class TranscriptRateLimit
     private static readonly Regex RetrySentence = new(
         @"^(?:error:\s*)?(?:please\s+)?(?:try again|retry)(?:\s+(?:later|shortly|in\s+\d+\s*(?:s|sec|seconds|m|min|minutes)?))?\.?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-    private static readonly Regex RetryAfter = new(
-        @"Retry-After\s*:\s*(?<v>[^\r\n]+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    /// <summary>A line of a JSON error printed after the limit line: a brace, a quoted field, or a closing.</summary>
+    private static readonly Regex JsonLine = new(
+        @"^(?:data:\s*)?[\{\[""]|^[\}\]],?$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }

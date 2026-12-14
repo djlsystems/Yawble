@@ -35,6 +35,7 @@ import type { CodeDownloadChunk, CodeListAnswer, CodeOpenAnswer, CodeOpenParams,
 import type { CompanionLevel } from './coreTypes';
 import type { ConciergeNotesVersion, ConciergeSendParams, ConciergeSetDefaultsParams } from './coreTypes';
 import type { DeliverablesListParams } from './coreTypes';
+import type { UsageHold, UsageHoldsAnswer } from './coreTypes';
 import type { DocPathAnswer, DocUploadParams } from './coreTypes';
 import type { FolderAnswer, FolderAskChoice, FolderAskScope } from './coreTypes';
 import type { GuardrailStarted, GuardrailStopped, GuardrailSubjectParams } from './coreTypes';
@@ -231,6 +232,8 @@ export const CORE_METHODS = {
   'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
   'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
   'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
+  'bus.usageHolds': m<{ teamId?: number; all?: boolean }, UsageHoldsAnswer>(),
+  'bus.usageHoldResume': m<{ key: string } | { agent: string }, { resumed: UsageHold[] }>(),
 
   'code.close': m<{ session: string }, Record<string, never>>(),
   'code.download': m<{ session: string; path: string; offset?: number; version?: string }, CodeDownloadChunk>(),

@@ -110,11 +110,11 @@ public class TranscriptRateHoldTests
     }
 
     [Fact]
-    public async Task AUsageLimitTellStartsAtOnce_EvenWhileRetryAfterIsAhead()
+    public async Task AUsageLimitHoldsTheWholeAccount_TheTellAndTheManagersWakeWaitQueued_ThenStartAtTheInstant()
     {
         var retryAt = Now.AddMinutes(30);
         var reason = "the model's usage limit was reached; it said to come back at 2026-11-09 03:30 UTC";
-        var details = new Dictionary<string, object?> { ["retryAfter"] = retryAt.ToString("O") };
+        var details = new Dictionary<string, object?> { ["retryAfter"] = retryAt.ToString("O"), ["limitKind"] = "usage", ["resetKnown"] = true };
         var adaRuns = 0;
         string? wake = null;
         var runner = new ScriptedRunner()
@@ -140,13 +140,28 @@ public class TranscriptRateHoldTests
         await engine.StartAsync(Ct);
 
         var root = await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
-        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "Ada's limited run and the Manager's run");
-        Assert.Equal($"Ada's run failed: {reason}. It did not hand back.", wake);
-
+        await Wait.UntilAsync(() => AdaFailed(db), "Ada's limited run ended");
         await engine.PersonTellAsync("Alpha", "Ada", "continue", root.Seq, Ct);
-        await Wait.UntilAsync(() => AdaRuns(db) >= 2, "a usage limit does not hold the member");
-        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "the second run");
+        await Wait.UntilAsync(() => PendingAda(db) == 1, "the tell is waiting");
+        await engine.PumpPassAsync(Ct);
+        // The Manager is on the same agent account (claude, default): its wake waits too, queued, not dropped.
+        Assert.Equal(1, AdaRuns(db));
+        Assert.Null(wake);
+        using (var s = db.OpenStore()) Assert.Single(s.Pending("Alpha/Manager", started: false));
+
+        clock.Now = retryAt;
+        await engine.SweepTriggersAsync(clock.Now, Ct);
+        await Wait.UntilAsync(() => AdaRuns(db) >= 2 && wake is not null, "Ada and the Manager start once the instant has passed");
+        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "the runs after the instant");
         Assert.Equal(2, adaRuns);
+        Assert.Equal($"Ada's run failed: {reason}. It did not hand back.", wake);
+    }
+
+    private static bool AdaFailed(TempDb db)
+    {
+        using var s = db.OpenStore();
+        var ada = s.AllMembers().Single(m => m.Qualified == "Alpha/Ada");
+        return s.Runs().Any(r => r.MemberId == ada.Id && r.State == "failed");
     }
 
     [Fact]
@@ -172,7 +187,8 @@ public class TranscriptRateHoldTests
         using (var s = db.OpenStore())
         {
             var resume = s.Deliverable(root.Seq).Single(m => m.Payload.Contains($"\"{BusEngine.AutomaticResumeMarker}\":true"));
-            Assert.Contains("automatic resume 1 of 3", JsonDocument.Parse(resume.Payload).RootElement.GetProperty("text").GetString());
+            // A stated reset: the resume is free (it does not count toward the cap).
+            Assert.Contains("does not count toward the 3 automatic resumes", JsonDocument.Parse(resume.Payload).RootElement.GetProperty("text").GetString());
             Assert.Contains("usage limit", resume.Payload);
         }
 
