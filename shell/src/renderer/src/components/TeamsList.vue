@@ -11,6 +11,8 @@ import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import AlertMark from './AlertMark.vue';
 import TeamStateChip from './TeamStateChip.vue';
+import { headline, holdsForTeam, usageHolds } from '../usageHolds';
+const holdOf = (t: { name: string }) => headline(holdsForTeam(usageHolds.value, t.name));
 import StallLine from './StallLine.vue';
 import TeamMembers from './TeamMembers.vue';
 import TeamDeliverables from './TeamDeliverables.vue';
@@ -163,7 +165,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
-          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" /><TeamStateChip :team="t" data-test="team-state" /></span>
+          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" /><TeamStateChip :team="t" :hold="holdOf(t)" data-test="team-state" /></span>
           <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
           <StallLine :stall="t.stall" />
         </button>
