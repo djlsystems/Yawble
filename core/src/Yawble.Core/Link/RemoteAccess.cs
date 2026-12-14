@@ -113,6 +113,8 @@ public static class RemoteAccess
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
             "bus.decisions", "bus.oldDecisions", "bus.deliverables",
+            // Rate and usage holds as shown (Resume, bus.usageHoldResume, is a change).
+            "bus.usageHolds",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
             "deliverables.list", "deliverables.get",
             // Work statistics over deliverables.list's filter: a Visitor reads them as the Deliverables page.
@@ -212,7 +214,7 @@ public static class RemoteAccess
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
             "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
-            "bus.deliverableExtend",
+            "bus.deliverableExtend", "bus.usageHoldResume",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
             "credentials.setClaudeSetupToken", "credentials.setAnthropicApiKey", "credentials.setXaiApiKey", "credentials.setYawbleAgentKey", "credentials.remove", "credentials.setMode",

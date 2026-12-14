@@ -42,6 +42,8 @@ public class UiRouteTests
         bus.oldDecisions: read
         bus.stopDeliverable: change
         bus.tellManager: change
+        bus.usageHoldResume: change
+        bus.usageHolds: read
         credentials.remove: change
         credentials.setAnthropicApiKey: change
         credentials.setClaudeSetupToken: change

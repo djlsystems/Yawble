@@ -458,9 +458,13 @@ public sealed partial class RunGateway : IAsyncDisposable
                 credential.Header is null ? $"credential: {credential.Kind} <redacted>" : $"credential swapped: {credential.Kind} <redacted>");
             if (status == 401 && !credential.Cloud) UpstreamRefused(vhost, head.Method, pathAndQuery);
             else if (status is >= 200 and < 300 && IsGrok(vhost)) _host.GrokSignIn.Succeeded();
+            Launch.UsageReset? limitedBy = null;
             if (status == 429)
-                Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429,
-                    RetryAt(response, _host.Log.Now).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+            {
+                var limitNow = _host.Log.Now;
+                limitedBy = Launch.UsageLimitEvidence.FromHeaders(response.Headers, limitNow);
+                Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429, RateLimitDetail(limitedBy, limitNow));
+            }
             if (credential.Cloud)
             {
                 // The Yawble Cloud proxy refuses before the first byte of an answer: a non-2xx is answered with one sentence.
@@ -494,6 +498,8 @@ public sealed partial class RunGateway : IAsyncDisposable
             var meter = head.Method == "POST" ? new Provenance.UsageMeter(string.Join(",", response.Content.Headers.ContentEncoding)) : null;
             // A model list the pickers read (ModelListsSeen): its bytes copied aside too, up to a cap.
             var list = status is >= 200 and < 300 && ModelListsSeen.IsListRequest(vhost, head.Method, pathAndQuery) ? new MemoryStream() : null;
+            // A 429's body (unencoded, up to a cap) is copied aside too: Codex and Gemini say when to come back in it.
+            var limitBody = limitedBy is not null && response.Content.Headers.ContentEncoding.Count == 0 ? new MemoryStream() : null;
             await using var from = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[16 * 1024];
             int n;
@@ -502,6 +508,7 @@ public sealed partial class RunGateway : IAsyncDisposable
                 _spec.ModelActivity?.Invoke(); // a long answer streaming back is the agent working
                 meter?.Add(buffer.AsSpan(0, n));
                 if (list is not null) { if (list.Length + n > ModelListsSeen.MaxReplyBytes) list = null; else list.Write(buffer, 0, n); }
+                if (limitBody is not null) { if (limitBody.Length + n > MaxLimitBody) limitBody = null; else limitBody.Write(buffer, 0, n); }
                 if (chunked)
                 {
                     await HttpWire.WriteAsync(s, n.ToString("X") + "\r\n", ct);
@@ -518,6 +525,16 @@ public sealed partial class RunGateway : IAsyncDisposable
             // usage after a request has finished finds it.
             if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter, IsGrok(vhost) ? GrokRequestModel(body, RequestContentEncoding(head)) : null);
             if (list is not null) _host.ModelLists.Record(vhost, list.ToArray(), string.Join(",", response.Content.Headers.ContentEncoding));
+            if (limitBody is not null && limitedBy is not null)
+            {
+                var limitNow = _host.Log.Now;
+                if (Launch.UsageLimitEvidence.FromBody(System.Text.Encoding.UTF8.GetString(limitBody.ToArray()), limitNow) is { } said)
+                {
+                    var both = Launch.UsageReset.Later(limitedBy, said);
+                    if (both != limitedBy)
+                        Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, 429, RateLimitDetail(both, limitNow));
+                }
+            }
             _spec.ModelActivity?.Invoke();
             if (chunked) await HttpWire.WriteAsync(s, "0\r\n\r\n", ct);
             await s.FlushAsync(ct);
@@ -529,36 +546,24 @@ public sealed partial class RunGateway : IAsyncDisposable
     /// When a 429 says to come back: Retry-After (seconds or a date), Anthropic's unified reset (unix seconds), the
     /// OpenAI-style x-ratelimit-reset-* (seconds, "1m30s"); five minutes when none says.
     /// </summary>
-    internal static DateTimeOffset RetryAt(HttpResponseMessage response, DateTimeOffset now)
-    {
-        if (response.Headers.RetryAfter is { } ra)
-        {
-            if (ra.Delta is { } d) return now + d;
-            if (ra.Date is { } at) return at;
-        }
-        string? H(string name) => response.Headers.TryGetValues(name, out var v) ? v.FirstOrDefault() : null;
-        if (H("anthropic-ratelimit-unified-reset") is { } unix && long.TryParse(unix, out var secs) && secs > 1_000_000_000)
-            return DateTimeOffset.FromUnixTimeSeconds(secs);
-        foreach (var name in new[] { "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens", "x-ratelimit-reset" })
-        {
-            if (H(name) is { } v && TryDuration(v, out var span)) return now + span;
-        }
-        return now + TimeSpan.FromMinutes(5);
-    }
+    internal static DateTimeOffset RetryAt(HttpResponseMessage response, DateTimeOffset now) =>
+        Launch.UsageLimitEvidence.FromHeaders(response.Headers, now).At ?? now + Launch.TranscriptRateLimit.DefaultWait;
 
-    private static bool TryDuration(string v, out TimeSpan span)
+    /// <summary>How much of a 429's body is read for its reset fields.</summary>
+    internal const int MaxLimitBody = 64 * 1024;
+
+    /// <summary>
+    /// A rate-limited event's detail: the instant to come back (ISO 8601, first), then " kind=usage" or " kind=monthly" for
+    /// an account-wide limit and " reset=unknown" when nothing stated the instant (it is then the first unknown wait).
+    /// A monthly limit with no instant is "untimed kind=monthly".
+    /// </summary>
+    internal static string RateLimitDetail(Launch.UsageReset reading, DateTimeOffset now)
     {
-        span = TimeSpan.Zero;
-        if (double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s))
-        {
-            span = TimeSpan.FromSeconds(s);
-            return true;
-        }
-        var m = System.Text.RegularExpressions.Regex.Match(v, @"^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:(\d+)ms)?$");
-        if (!m.Success || v.Length == 0) return false;
-        double G(int i) => m.Groups[i].Success ? double.Parse(m.Groups[i].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
-        span = TimeSpan.FromHours(G(1)) + TimeSpan.FromMinutes(G(2)) + TimeSpan.FromSeconds(G(3)) + TimeSpan.FromMilliseconds(G(4));
-        return span > TimeSpan.Zero;
+        var at = reading.At ?? (reading.Kind == Launch.UsageLimitKinds.Monthly ? (DateTimeOffset?)null : now + Launch.TranscriptRateLimit.DefaultWait);
+        var sb = new StringBuilder(at is { } t ? t.ToString("O", System.Globalization.CultureInfo.InvariantCulture) : "untimed");
+        if (reading.Kind != Launch.UsageLimitKinds.Rate) sb.Append(" kind=").Append(reading.Kind);
+        if (!reading.Known && at is not null) sb.Append(" reset=unknown");
+        return sb.ToString();
     }
 
     /// <summary>

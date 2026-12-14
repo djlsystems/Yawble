@@ -71,6 +71,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "ops.doctorLast",
         // Needs you's old questions (closing one as obsolete, bus.closeObsolete, is audited).
         "bus.oldDecisions",
+        // Rate and usage holds as shown (Resume, bus.usageHoldResume, is audited).
+        "bus.usageHolds",
         // The kernel memory watchdog's status, polled (Run anyway, ops.kernelMemoryOverride, is audited).
         "ops.kernelMemory",
         // The Monitor's wall and its code map, each polled about once a second.

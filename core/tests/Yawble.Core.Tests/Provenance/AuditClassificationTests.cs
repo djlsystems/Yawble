@@ -55,6 +55,7 @@ public class AuditClassificationTests
         "bus.nudgeDeliverable",
         "bus.stopDeliverable",
         "bus.tellManager",
+        "bus.usageHoldResume",
         "companion.decideAction",
         "companion.decidePairing",
         "companion.revoke",

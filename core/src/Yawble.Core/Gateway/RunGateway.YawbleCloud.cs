@@ -44,6 +44,9 @@ public sealed partial class RunGateway
 
     internal sealed record CloudRefusal(CloudRefusalKind Kind, string Code, string Sentence, int? RetryAfterSeconds);
 
+    /// <summary>The proxy's code for an organization's monthly usage limit (a 402): held untimed, never a credential problem.</summary>
+    internal const string MonthlyUsageLimitCode = "usage_limit";
+
     private async Task<bool> CloudRefusalAsync(Stream s, WireRequest head, string vhost, string pathAndQuery, byte[] requestBody,
         HttpResponseMessage response, Credential credential, bool keepAlive, CancellationToken ct)
     {
@@ -67,6 +70,14 @@ public sealed partial class RunGateway
             case CloudRefusalKind.SignedOut:
                 _host.Credentials.YawbleCloudSignedOut();
                 Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, status, refusal.Sentence);
+                break;
+            case CloudRefusalKind.Account when refusal.Code == MonthlyUsageLimitCode:
+                // This month's usage limit: not a credential to fix and no time to wait for. The run is held (untimed) until
+                // the cloud accepts calls again or a person resumes it.
+                _host.Credentials.YawbleCloudRefused(refusal.Code, refusal.Sentence);
+                Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, status,
+                    RateLimitDetail(Launch.UsageReset.Unknown(Launch.UsageLimitKinds.Monthly), _host.Log.Now));
+                Write(GatewayEventKinds.UpstreamError, false, vhost, head.Method, pathAndQuery, status, refusal.Sentence);
                 break;
             case CloudRefusalKind.Account:
                 _host.Credentials.YawbleCloudRefused(refusal.Code, refusal.Sentence);

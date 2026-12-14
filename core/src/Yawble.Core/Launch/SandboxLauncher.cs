@@ -660,6 +660,21 @@ public sealed record LaunchOutcome(
     /// <summary>When this run is rate limited: the instant it said to come back (null otherwise). The gateway's usage limit, or the transcript's own rate limit.</summary>
     public DateTimeOffset? RateLimitedUntil { get; init; }
 
+    /// <summary>The provider stated <see cref="RateLimitedUntil"/>; false: nothing did, and the bus sets its escalating wait.</summary>
+    public bool RateLimitKnown { get; init; } = true;
+
+    /// <summary>The limit's kind (<see cref="UsageLimitKinds"/>); null when no limit stopped the run.</summary>
+    public string? RateLimitKind { get; init; }
+
+    /// <summary>A limit with no time to wait for (Yawble Cloud's monthly usage limit): a person acts, or the cloud accepts calls again.</summary>
+    public bool UsageUntimed { get; init; }
+
+    /// <summary>The limit's own line from the transcript, masked then cut; null when the gateway saw the limit.</summary>
+    public string? RateLimitEvidence { get; init; }
+
+    /// <summary>A rate or usage limit stopped this run (timed or untimed).</summary>
+    public bool Limited => RateLimitedUntil is not null || UsageUntimed;
+
     /// <summary>A probe launch's own output (<see cref="LaunchRequest.Probe"/>); null for an agent run.</summary>
     public LaunchProbeOutput? ProbeOutput { get; init; }
 
@@ -669,7 +684,19 @@ public sealed record LaunchOutcome(
     /// </summary>
     public Yawble.Core.Sandboxing.SandboxRefusal? Refusal { get; init; }
 
-    public IReadOnlyDictionary<string, object?> Details() => new Dictionary<string, object?>
+    public IReadOnlyDictionary<string, object?> Details()
+    {
+        var d = BaseDetails();
+        if (!Limited) return d;
+        // The limit's contract fields: the bus reads them to hold, escalate and resume (UsageLimitPolicy).
+        d[UsageLimitFields.Kind] = RateLimitKind ?? UsageLimitKinds.Rate;
+        d[UsageLimitFields.ResetKnown] = RateLimitKnown && RateLimitedUntil is not null;
+        if (UsageUntimed) d[UsageLimitFields.ActionRequired] = true;
+        if (RateLimitEvidence is not null) d[UsageLimitFields.Evidence] = RateLimitEvidence;
+        return d;
+    }
+
+    private Dictionary<string, object?> BaseDetails() => new()
     {
         ["runKey"] = RunKey,
         ["end"] = RunEnds.Code(End),
@@ -1256,19 +1283,32 @@ public sealed class SandboxLauncher(
                     // A usage limit the gateway already recorded keeps its time and the reason above. A transcript that
                     // ends on a rate limit, and only that, sets the same instant on the record and the bus before Finish.
                     DateTimeOffset? limitedUntil = null;
+                    var limitKnown = true;
+                    string? limitKind = null, limitEvidence = null;
+                    var untimed = false;
                     if (end == RunEnd.Failed && refusal is null && exit.Limit is null)
                     {
                         limitedUntil = verdict.RateLimitedUntil;
-                        if (limitedUntil is null
+                        limitKnown = verdict.RateLimitKnown;
+                        limitKind = verdict.RateLimitKind;
+                        untimed = verdict.UsageUntimed;
+                        if (limitedUntil is null && !untimed
                             && TranscriptRateLimit.Read(System.Text.Encoding.UTF8.GetString(output.Snapshot()), end, exit.ExitCode,
                                 exit.Limit is not null, refusal is not null, gatewayUntil: null, _clock.GetUtcNow()) is { } rate)
                         {
                             limitedUntil = rate.Until;
+                            limitKnown = rate.Known;
+                            limitKind = rate.Kind;
+                            limitEvidence = rate.Evidence;
                             reason = rate.Reason;
                         }
                     }
                     var outcome = Finish(runKey, end, reason, exit, guardrails, refusal)
-                        with { RateLimitedUntil = limitedUntil };
+                        with
+                        {
+                            RateLimitedUntil = limitedUntil, RateLimitKnown = limitKnown, RateLimitKind = limitKind,
+                            UsageUntimed = untimed, RateLimitEvidence = limitEvidence,
+                        };
                     return probeContext is null ? outcome : outcome with
                     {
                         ProbeOutput = new LaunchProbeOutput(runNumber, mode, credentialReady,
