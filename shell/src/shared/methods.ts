@@ -546,6 +546,8 @@ export const CORE_METHODS = {
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
   'teams.rename': m<{ teamId: number; name: string }, { teamId: number; name: string; key: string | null; folder: string | null }>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
+  // Without on: whether new hiring is allowed.
+  'teams.allowHiring': m<{ teamId: number; on?: boolean }, { on: boolean }>(),
   // Without on: whether it is on.
   'teams.localhost': m<{ teamId: number; on?: boolean }, { on: boolean }>(),
   'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./coreTypes').ReadWebState>(),
