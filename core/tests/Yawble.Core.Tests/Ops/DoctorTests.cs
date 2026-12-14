@@ -101,6 +101,45 @@ public class DoctorTests : IDisposable
         Assert.Equal(2, said);
     }
 
+    [Theory]
+    [InlineData("ready", true, "ok", "ready: yawble-agent")]
+    [InlineData("notLinked", true, "fail", "Connect this computer")]
+    [InlineData("waiting", true, "fail", "Sign in to Yawble Cloud")]
+    [InlineData("signedOut", true, "fail", "Sign in to Yawble Cloud")]
+    [InlineData("orgOff", true, "fail", "organization administrator")]
+    [InlineData("refused", true, "fail", "gateway refused")]
+    [InlineData("gatewayDown", true, "fail", "restart the app")]
+    [InlineData("ready", false, "fail", "not installed: yawble-agent")]
+    [InlineData("orgOff", false, "fail", "not installed: yawble-agent")]
+    public async Task Cloud_Link_readiness_uses_the_live_model_and_gateway(string state, bool installed, string status, string detail)
+    {
+        using var db = new Yawble.Core.Tests.Bus.TempDb();
+        var credentials = Yawble.Core.Credentials.CredentialService.FileFallback(Path.Combine(db.Dir, "data"), db.ConnectionString);
+        var link = Yawble.Core.Credentials.YawbleCloudLink.From("https://cloud.example.com/", "inst-42", "desk-1");
+        var model = new Yawble.Core.Credentials.YawbleAgentModel(credentials) { CloudLink = () => state == "notLinked" ? null : link };
+        using var access = model.Access;
+        if (state != "notLinked" && state != "waiting")
+            Yawble.Core.Tests.Agents.YawbleAgent.YawbleAgentModelTests.GiveAccess(model, link!, "yat_FAKE-doctor-token-0000");
+        if (state == "signedOut") model.CloudSignedOut();
+        if (state == "orgOff") access.Handle(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "agent.access.ended", ["reason"] = "agent_off",
+        });
+        if (state == "refused") model.NoteCloudRefusal("credit", "Add credit in Yawble Cloud");
+        var system = new FakeSystem();
+        if (state == "gatewayDown") system.Sandbox_ = new(null, "done", null, "fake gateway unavailable");
+        var doctor = new DoctorService(system, null, new FakeAgents(Cli("yawble-agent", installed, null)), null, null, null, yawbleAgent: model);
+        var check = await Check(doctor, "agents");
+        Assert.Equal(status, check.Status);
+        Assert.Contains(detail, check.Detail);
+        Assert.DoesNotContain("yat_FAKE", check.Detail);
+        if (installed && state == "ready")
+        {
+            model.CloudSignedOut();
+            Assert.Equal("fail", (await Check(doctor, "agents")).Status);
+        }
+    }
+
     [Fact]
     public async Task All_checks_come_back_with_ids_and_a_healthy_machine_is_ok()
     {
