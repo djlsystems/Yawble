@@ -196,6 +196,7 @@ public class AuditClassificationTests
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
+        "teams.allowHiring",
         // Read the web: turning it on or off, and the passthrough hosts the person adds and removes.
         "teams.readWeb",
         "teams.addReadWebPassthrough",

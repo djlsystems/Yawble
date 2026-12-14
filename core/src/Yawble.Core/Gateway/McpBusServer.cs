@@ -252,8 +252,16 @@ public sealed class McpBusServer : IBusEndpoint
     /// hiring: with a hire list, its rows (role, description, agent, model, and whether the agent can run now) and the rule;
     /// without one, every agent and whether it can run now.
     /// </summary>
-    private static string HiringText(HiringOffer offer) =>
-        offer.HireList.Count == 0
+    private static string HiringText(HiringOffer offer)
+    {
+        if (!offer.On)
+            return JsonSerializer.Serialize(new
+            {
+                hiring = "off",
+                message = "The person turned off new hiring for this team: give the card to one of your existing members",
+                members = offer.Members ?? [],
+            }, RpcJson);
+        return offer.HireList.Count == 0
             ? JsonSerializer.Serialize(offer.Agents, RpcJson)
             : JsonSerializer.Serialize(new
             {
@@ -264,6 +272,7 @@ public sealed class McpBusServer : IBusEndpoint
                            ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
                            : ""),
             }, RpcJson);
+    }
 
     private static string Hired(MemberRow m) =>
         $"ok: hired {m.Name} ({m.Cli}{(m.Model.Length > 0 ? ", " + m.Model : "")}){(m.HireRole is { } role ? " as " + role : "")} into team {m.Team}. Address it as '{m.Name}' every time (tell, its branch {Teams.TeamRepos.BranchFor(m.Team, m.Name)}). Its clone and branch are made at its first run. Give it work with tell.";
