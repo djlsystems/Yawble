@@ -61,19 +61,21 @@ internal static class DeliverableIdleness
     internal static Message? OpenQuestion(IReadOnlyList<Message> thread) =>
         thread.LastOrDefault(q => q.Type == MessageTypes.NeedsDecision && !DecisionAnswers.IsAnswered(q, thread));
 
-    /// <summary>An automatic resume after a usage limit is still to come in this deliverable (BusEngine.Resume).</summary>
+    /// <summary>
+    /// An automatic resume after a rate or usage limit is still to come in this deliverable (TriggerSweep's resume): a
+    /// timed limit not yet answered, whose resume is free (a stated reset) or still within the cap. An untimed limit waits on
+    /// the person's answer to its question instead.
+    /// </summary>
     internal static bool ResumeDue(IReadOnlyList<Message> thread)
     {
-        var attempts = thread.Count(m => m.Payload.Contains($"\"{AutomaticResumeMarker}\":true", StringComparison.Ordinal));
-        if (attempts >= MaxAutomaticResumes) return false;
+        var attempts = UsageHolds.CountedResumes(thread);
         foreach (var failed in thread.Where(m => m.Type == MessageTypes.Failed))
         {
-            if (Payload(failed) is not { } p || p["failureClass"]?.GetValue<string>() != FailureClasses.Rate) continue;
-            if (p["run"]?["retryAfter"] is not JsonValue rv || !rv.TryGetValue<string>(out var retryText)
-                || !DateTimeOffset.TryParse(retryText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _)) continue;
+            if (UsageHolds.FromRow(failed) is not { Until: not null } hold || hold.ActionRequired) continue;
             if (thread.Any(m => m.Seq > failed.Seq && string.Equals(m.Source, failed.Source, StringComparison.OrdinalIgnoreCase))) continue;
             if (thread.Any(m => m.Payload.Contains($"\"resumeOf\":{failed.Seq}", StringComparison.Ordinal))) continue;
-            return true;
+            if (UsageHolds.Asked(thread, failed.Seq)) continue;
+            if (hold.ResetKnown || attempts < MaxAutomaticResumes) return true;
         }
         return false;
     }

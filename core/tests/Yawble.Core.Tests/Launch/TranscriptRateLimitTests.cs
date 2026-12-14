@@ -17,11 +17,13 @@ public class TranscriptRateLimitTests
         bool hardLimit = false, bool refused = false, DateTimeOffset? gatewayUntil = null, DateTimeOffset? endedAt = null) =>
         TranscriptRateLimit.Read(transcript, end, exitCode, hardLimit, refused, gatewayUntil, endedAt ?? Ended);
 
-    private static void AssertTwoMinutes(TranscriptRate? rate)
+    /// <summary>No readable time: the first unknown-reset wait (five minutes), marked not known so the bus escalates it.</summary>
+    private static void AssertFirstUnknownWait(TranscriptRate? rate)
     {
         Assert.NotNull(rate);
-        Assert.Equal(Ended.AddMinutes(2), rate.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:02:00 UTC", rate.Reason);
+        Assert.Equal(Ended.AddMinutes(5), rate.Until);
+        Assert.False(rate.Known);
+        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:05:00 UTC", rate.Reason);
     }
 
     [Theory]
@@ -38,8 +40,8 @@ public class TranscriptRateLimitTests
     [InlineData("429")]
     [InlineData("Error: 429")]
     [InlineData("status code 429")]
-    public void ATailThatIsARateLimit_WaitsTwoMinutesWhenRetryAfterIsMissing(string line) =>
-        AssertTwoMinutes(Read(line + "\n"));
+    public void ATailThatIsARateLimit_WaitsTheFirstUnknownWaitWhenRetryAfterIsMissing(string line) =>
+        AssertFirstUnknownWait(Read(line + "\n"));
 
     [Theory]
     [InlineData(null)]
@@ -70,11 +72,11 @@ public class TranscriptRateLimitTests
 
     [Fact]
     public void AFailedRunWhoseExitCodeWasNotReportedStillCounts() =>
-        AssertTwoMinutes(Read("rate limited\n", exitCode: null));
+        AssertFirstUnknownWait(Read("rate limited\n", exitCode: null));
 
     [Fact]
     public void ExitCodeTwoStillCounts() =>
-        AssertTwoMinutes(Read("rate_limit\n", exitCode: 2));
+        AssertFirstUnknownWait(Read("rate_limit\n", exitCode: 2));
 
     [Fact]
     public void ARateLimitOnlyEarlierThanANormalAnswerDoesNotCount()
@@ -112,8 +114,8 @@ public class TranscriptRateLimitTests
     [InlineData("99999999999999")]
     [InlineData("2000000000")]
     [InlineData("86401")]
-    public void AnUnreadableRetryAfter_WaitsTwoMinutes(string value) =>
-        AssertTwoMinutes(Read($"rate limited\nRetry-After: {value}\n"));
+    public void AnUnreadableRetryAfter_WaitsTheFirstUnknownWait(string value) =>
+        AssertFirstUnknownWait(Read($"rate limited\nRetry-After: {value}\n"));
 
     [Fact]
     public void ARetryAfterOfOneDay_IsReadable_APastDateIsNot()
@@ -123,8 +125,8 @@ public class TranscriptRateLimitTests
         Assert.Equal(Ended.AddDays(1), day.Until);
         Assert.Equal("rate limited; next run no sooner than 2026-06-02 12:00:00 UTC", day.Reason);
 
-        AssertTwoMinutes(Read("rate limited\nRetry-After: Sun, 01 Jun 2025 12:00:00 GMT\n"));
-        AssertTwoMinutes(Read("rate limited\nRetry-After: Wed, 03 Jun 2026 12:00:00 GMT\n"));
+        AssertFirstUnknownWait(Read("rate limited\nRetry-After: Sun, 01 Jun 2025 12:00:00 GMT\n"));
+        AssertFirstUnknownWait(Read("rate limited\nRetry-After: Wed, 03 Jun 2026 12:00:00 GMT\n"));
     }
 
     [Fact]
@@ -134,10 +136,14 @@ public class TranscriptRateLimitTests
         Assert.NotNull(last);
         Assert.Equal(Ended.AddSeconds(45), last.Until);
 
-        AssertTwoMinutes(Read("rate limited\nRetry-After: 45\nRetry-After: soon\n"));
+        // The later applicable reset: an unreadable value after a readable one leaves the readable one.
+        var readable = Read("rate limited\nRetry-After: 45\nRetry-After: soon\n");
+        Assert.NotNull(readable);
+        Assert.True(readable.Known);
+        Assert.Equal(Ended.AddSeconds(45), readable.Until);
 
         var earlier = "Retry-After: 3600\n" + string.Join("\n", Enumerable.Repeat("still working", 40)) + "\nrate limited\n";
-        AssertTwoMinutes(Read(earlier));
+        AssertFirstUnknownWait(Read(earlier));
     }
 
     [Fact]
@@ -145,12 +151,13 @@ public class TranscriptRateLimitTests
     {
         var rate = Read("Error: 429\ncontent-type: application/json\nPlease try again later.\n");
         Assert.NotNull(rate);
-        Assert.Equal(Ended.AddMinutes(2), rate.Until);
+        Assert.Equal(Ended.AddMinutes(5), rate.Until);
+        Assert.False(rate.Known);
     }
 
     [Fact]
     public void CarriageReturnsAnsiAndALeadingMarkStillCount() =>
-        AssertTwoMinutes(Read("\uFEFF\u001b[31mrate limited\u001b[0m\r\n"));
+        AssertFirstUnknownWait(Read("\uFEFF\u001b[31mrate limited\u001b[0m\r\n"));
 
     [Fact]
     public void TheReasonIsUtcWhenTheRunEndedOnAnotherOffset()
@@ -158,8 +165,8 @@ public class TranscriptRateLimitTests
         var ended = new DateTimeOffset(2026, 6, 1, 8, 0, 0, TimeSpan.FromHours(-4));
         var rate = Read("rate limited\n", endedAt: ended);
         Assert.NotNull(rate);
-        Assert.Equal(new DateTimeOffset(2026, 6, 1, 12, 2, 0, TimeSpan.Zero), rate.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:02:00 UTC", rate.Reason);
+        Assert.Equal(new DateTimeOffset(2026, 6, 1, 12, 5, 0, TimeSpan.Zero), rate.Until);
+        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:05:00 UTC", rate.Reason);
     }
 
     [Fact]
