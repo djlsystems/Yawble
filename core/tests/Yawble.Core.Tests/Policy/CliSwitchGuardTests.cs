@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Yawble.Core.Agents;
+using Yawble.Core.Tests.Agents;
 using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
@@ -76,6 +78,71 @@ public class CliSwitchGuardTests
     private static PolicyPatch Loosen(string cs, long id) => new PolicyStore(cs).GetMember(id).Loosen;
 
     private static MemberRow Row(TempDb db, long id) => db.OpenStore().MemberRows(memberId: id).Single();
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task DetectedInstallAndSignInStayGrantedWhileOnlyExistingConfigConflictsAreRemoved(bool delete, bool conflict, bool hostSignIn)
+    {
+        await using var world = new World();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var os = TargetOsExtensions.Host;
+        var config = Path.Combine(home, ".grok");
+        var downloads = Path.Combine(config, "downloads");
+        var exe = Path.Combine(downloads, OperatingSystem.IsWindows() ? "grok.exe" : "grok");
+        var auth = Path.Combine(config, "auth.json");
+        var sibling = Path.Combine(config, "sessions");
+        var absent = Path.Combine(home, "absent-grok-config");
+        var fake = new FakeHost(os, home).File(exe, OperatingSystem.IsWindows() ? FakeHost.Pe : FakeHost.Elf)
+            .File(auth, SignInTests.GrokAuthJson).File(Path.Combine(sibling, "session.json"), "{}").OnPath(downloads);
+        fake.VersionOutput = "grok 1.0.100 (abc) [stable]";
+        if (!hostSignIn) fake.Vars["GROK_HOME"] = absent;
+        world.Store.CliInstallFor = null;
+        world.Store.DetectionHostFor = fake.Host;
+        world.Store.HostFolders = new FakeFolders(os, exe, auth, Path.Combine(sibling, "session.json"));
+        var mine = world.Store.Duplicate(AgentCli.Grok, "Mine");
+        var team = await world.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        var ada = await world.Engine.AddMemberAsync(team, "Ada", delete ? "Mine" : "claude", Ct);
+        var safe = hostSignIn ? new[] { downloads, auth, Other } : new[] { downloads, absent, Other };
+        SaveLoosen(world.Db.ConnectionString, ada.Id, Patch(safe, conflict ? [sibling] : null, ["pypi.org"]));
+
+        async Task Change(bool remove)
+        {
+            if (delete)
+            {
+                var rpc = new AgentProfileRpc(world.Store, new AgentChangeLog(world.Db.ConnectionString));
+                await rpc.DispatchAsync("agentProfiles.delete", new JsonObject
+                {
+                    ["id"] = mine.Id, ["moveToBase"] = true, ["removeConflictingGrants"] = remove,
+                }, Ct);
+            }
+            else await world.Engine.UpdateMemberAsync(ada.Id, "grok", "", "", "default", Ct, removeConflictingGrants: remove);
+        }
+
+        if (conflict)
+        {
+            var refusal = await Record.ExceptionAsync(() => Change(false));
+            Assert.NotNull(refusal);
+            Assert.Contains("overlaps the implicitly denied", refusal.Message, StringComparison.Ordinal);
+            Assert.Equal(delete ? "Mine" : "claude", Row(world.Db, ada.Id).Cli);
+            Assert.NotNull(world.Store.Get(mine.Id));
+            Assert.Equal(safe, Loosen(world.Db.ConnectionString, ada.Id).Filesystem!.Readonly);
+            Assert.Equal([sibling], Loosen(world.Db.ConnectionString, ada.Id).Filesystem!.Readwrite);
+        }
+        await Change(conflict);
+        Assert.Equal("grok", Row(world.Db, ada.Id).Cli);
+        var left = Loosen(world.Db.ConnectionString, ada.Id);
+        Assert.Equal(safe, left.Filesystem!.Readonly);
+        Assert.Null(left.Filesystem.Readwrite);
+        Assert.Equal(["pypi.org"], left.Network!.AllowHosts);
+        Assert.NotEmpty(fake.Probes);
+    }
 
     [Theory]
     [InlineData("readonly", "parent")]
