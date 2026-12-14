@@ -58,7 +58,7 @@ function guardrail(message: string) {
   return Object.assign(new Error(`CoreRpcError[cli_guardrail]: ${message}`), { code: 'cli_guardrail' });
 }
 
-let wrappers: VueWrapper[] = [];
+const wrappers: VueWrapper[] = [];
 beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
 afterEach(() => {
   confirmState.value?.resolve(false);

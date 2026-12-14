@@ -179,7 +179,7 @@ describe('team page: the New member button', () => {
     await w.get('[data-test=member-card-new]').trigger('click');
     await flushPromises();
     // A dialog, not a form in the grid: the header button stays, and the grid holds no field.
-    expect(w.get('[data-test=member-card-new]').exists()).toBe(true);
+    expect(w.find('[data-test=member-card-new]').exists()).toBe(true);
     expect(w.find('[data-test=member-grid] [data-test=add-agent-form]').exists()).toBe(false);
     expect(dialog().attributes('aria-label')).toBe('New member · payments');
     expect(dialog().find('[data-test=add-agent-form]').exists()).toBe(true);
