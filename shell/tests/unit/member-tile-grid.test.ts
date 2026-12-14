@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // A team page's members are equal tiles in a wrapping grid, like the Teams list; the width and height
 // handles in the gaps resize every tile at once and the size is kept (memberTileSize.ts, this viewer's storage). The
-// last tile is New member: its + opens the New member dialog (Job and first name, CLI, Add). On a phone: one
-// full-width tile per row, as tall as its content, no handles, New member last.
+// New member is a header button: it opens the New member dialog (Job and first name, CLI, Add). The grid has no
+// New member tile. On a phone: one full-width tile per row, as tall as its content, no handles.
 // A fake api and a fake matchMedia only: no core, program, network or port.
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,8 @@ import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import {
   MEMBER_TILE_DEFAULT, MEMBER_TILE_MAX_W, MEMBER_TILE_MIN_H, MEMBER_TILE_MIN_W, memberTileSize, reloadMemberTileSize, resetMemberTileSize, setMemberTileSize,
 } from '../../src/renderer/src/memberTileSize';
+import { reloadMembersSort } from '../../src/renderer/src/membersSort';
+import { reloadMembersViewMode } from '../../src/renderer/src/membersViewMode';
 import { tileSize } from '../../src/renderer/src/teamTileSize';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
@@ -27,6 +29,8 @@ beforeEach(() => {
     }),
   });
   try { localStorage.clear(); } catch { /* none */ }
+  reloadMembersViewMode();
+  reloadMembersSort();
   resetMemberTileSize();
   applyRemoteAccess('full');
 });
@@ -72,16 +76,17 @@ const move = (x: number, y: number) => window.dispatchEvent(new PointerEvent('po
 const up = () => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
 
 describe('team page: the member tiles grid (desktop)', () => {
-  it('puts every member and then the New member tile in one grid with the shared size', async () => {
+  it('puts every member in one grid with the shared size, and no New member tile', async () => {
     const w = await page();
     const grid = w.get('[data-test=member-grid]');
     expect(grid.attributes('style')).toContain(`--tile-w: ${MEMBER_TILE_DEFAULT.w}px`);
     expect(grid.attributes('style')).toContain(`--tile-h: ${MEMBER_TILE_DEFAULT.h}px`);
     const c = cells(w);
-    expect(c).toHaveLength(4);
-    expect(c.slice(0, 3).map((x) => x.get('section.pane').attributes('data-test'))).toEqual(['agent-DeveloperMarlo', 'agent-TesterWren', 'agent-Manager']);
-    expect(c[3]!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
-    // Every tile (the New member one too) has its width and height handle; no old gap handle, no corner grip.
+    expect(c).toHaveLength(3);
+    expect(c.map((x) => x.get('section.pane').attributes('data-test'))).toEqual(['agent-DeveloperMarlo', 'agent-TesterWren', 'agent-Manager']);
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
+    expect(w.get('[data-test=member-card-new]').text()).toContain('New member');
+    // Every member tile has its width and height handle; no old gap handle, no corner grip.
     for (const x of c) {
       expect(x.findAll('[data-test=member-tile-handle-w]')).toHaveLength(1);
       expect(x.findAll('[data-test=member-tile-handle-h]')).toHaveLength(1);
@@ -89,7 +94,7 @@ describe('team page: the member tiles grid (desktop)', () => {
     expect(w.find('[data-test=member-handle-h]').exists()).toBe(false);
     expect(w.find('[data-test=member-tile-grip]').exists()).toBe(false);
     expect(w.get('[data-test=member-tile-handle-w]').attributes('aria-label')).toBe('Resize all member tiles: width');
-    // No add row under the grid, and no form until the New member tile's + opens its dialog.
+    // No add row under the grid, and no form until the header's New member button opens its dialog.
     expect(w.find('.add.row').exists()).toBe(false);
     expect(w.find('[data-test=add-agent-name]').exists()).toBe(false);
   });
@@ -112,7 +117,7 @@ describe('team page: the member tiles grid (desktop)', () => {
     expect(localStorage.getItem('yawble.memberTiles')).toBeNull();
     up();
     expect(JSON.parse(localStorage.getItem('yawble.memberTiles')!)).toEqual({ w: MEMBER_TILE_DEFAULT.w + 60, h: MEMBER_TILE_DEFAULT.h });
-    await down(cells(w)[3]!.get('[data-test=member-tile-handle-w]'), 0, 0);
+    await down(cells(w)[2]!.get('[data-test=member-tile-handle-w]'), 0, 0);
     move(-5000, 0);
     up();
     await w.vm.$nextTick();
@@ -164,18 +169,18 @@ describe('team page: the member tiles grid (desktop)', () => {
   });
 });
 
-describe('team page: the New member tile', () => {
-  it('its + opens the New member dialog; Add adds the member with the CLI chosen and closes the dialog', async () => {
+describe('team page: the New member button', () => {
+  it('opens the New member dialog; Add adds the member with the CLI chosen and closes the dialog', async () => {
     const { api, adds } = fakeApi();
     const w = await page(api);
-    const tile = () => w.get('[data-test=member-card-new-tile]');
     const dialog = () => w.get('[role=dialog]');
-    expect(tile().get('[data-test=member-card-new]').text()).toContain('New member');
-    await tile().get('[data-test=member-card-new]').trigger('click');
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
+    expect(w.get('[data-test=member-card-new]').text()).toContain('New member');
+    await w.get('[data-test=member-card-new]').trigger('click');
     await flushPromises();
-    // A dialog, not a form in the tile: the tile keeps its + button and holds no field.
-    expect(tile().find('[data-test=member-card-new]').exists()).toBe(true);
-    expect(tile().find('[data-test=add-agent-form]').exists()).toBe(false);
+    // A dialog, not a form in the grid: the header button stays, and the grid holds no field.
+    expect(w.find('[data-test=member-card-new]').exists()).toBe(true);
+    expect(w.find('[data-test=member-grid] [data-test=add-agent-form]').exists()).toBe(false);
     expect(dialog().attributes('aria-label')).toBe('New member · payments');
     expect(dialog().find('[data-test=add-agent-form]').exists()).toBe(true);
     const name = dialog().get('[data-test=add-agent-name]');
@@ -195,14 +200,14 @@ describe('team page: the New member tile', () => {
     await flushPromises();
     expect(adds).toEqual([{ teamId: 1, name: 'Developer Priya', cli: other ?? 'claude' }]);
     expect(w.find('[data-test=agent-DeveloperPriya]').exists()).toBe(true);
-    // The dialog closed; New member is again the last tile, after the new member.
+    // The dialog closed; the new member is in the grid, and there is still no New member tile.
     expect(w.find('[role=dialog]').exists()).toBe(false);
     const c = cells(w);
-    expect(c).toHaveLength(5);
+    expect(c).toHaveLength(4);
     expect(c[3]!.find('[data-test=agent-DeveloperPriya]').exists()).toBe(true);
-    expect(c[4]!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
     // Reopened, the dialog is empty.
-    await tile().get('[data-test=member-card-new]').trigger('click');
+    await w.get('[data-test=member-card-new]').trigger('click');
     expect((dialog().get('[data-test=add-agent-name]').element as HTMLInputElement).value).toBe('');
   });
 
@@ -266,15 +271,15 @@ describe('team page: the New member tile', () => {
 });
 
 describe('team page: the member tiles on a phone', () => {
-  it('one full-width tile per row, as tall as its content, no handles, New member last', async () => {
+  it('one full-width tile per row, as tall as its content, no handles, and no New member tile', async () => {
     width = 375;
     const w = await page();
     const grid = w.get('[data-test=member-grid]');
     expect(grid.attributes('style') ?? '').not.toContain('--tile-w');
     expect(w.find('.tile-grip').exists()).toBe(false);
     const c = cells(w);
-    expect(c).toHaveLength(4);
-    expect(c[3]!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
+    expect(c).toHaveLength(3);
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
     for (const x of c.slice(0, 3)) expect((x.get('[data-test=member-pane-body]').element as HTMLElement).style.height).toBe('');
     // The New member dialog opens there too (a full-screen sheet).
     await w.get('[data-test=member-card-new]').trigger('click');

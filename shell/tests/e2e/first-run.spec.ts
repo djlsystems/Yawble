@@ -231,7 +231,7 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
     await expect(main.locator('[data-test=agent-DeveloperAda] [data-test=agent-cli]')).toHaveText('claude/default');
     await expect(main.locator('[data-test=team-item]')).toHaveCount(2);
 
-    // Add and remove an agent. The New member tile, last in the member grid, opens the add form; Remove asks first.
+    // Add and remove an agent. New member in the members header opens the add form; Remove asks first.
     await main.locator('[data-test=member-card-new]').click();
     await main.locator('[data-test=add-agent-name]').fill('Tester Kit');
     await main.locator('[data-test=add-agent]').click();

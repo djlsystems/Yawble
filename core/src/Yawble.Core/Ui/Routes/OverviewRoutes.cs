@@ -41,6 +41,18 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // desc), { sort: null } forgets it; anything else is refused. Both answer what is kept now.
         routes.Read("app.teamsSort", async (p, ct) => TeamsSortAnswer(await bus.TeamsSortAsync(ct)));
         routes.Change("app.setTeamsSort", async (p, ct) => TeamsSortAnswer(await bus.SetTeamsSortAsync(TeamsSortArg(p), ct)));
+        // The member list's view, one setting for every team's member list, kept on this computer for the same reason:
+        // { view: 'tiles' | 'details' }, tiles when none is kept. { view } keeps one (exactly 'tiles' or 'details';
+        // anything else is refused) and answers it.
+        routes.Read("app.membersView", async (p, ct) => new JsonObject { ["view"] = await bus.MembersViewAsync(ct) });
+        routes.Change("app.setMembersView", async (p, ct) =>
+            new JsonObject { ["view"] = await bus.SetMembersViewAsync(p.OneOf("view", BusStore.MembersViews), ct) });
+        // The member list's table sort, kept likewise (one setting, not one per team): { sort: { key, dir } | null },
+        // null when none is chosen (the order given). { sort: { key, dir } } keeps one (key exactly name, role, report,
+        // agent, status or activity; dir exactly asc or desc), { sort: null } forgets it; anything else is refused.
+        // Both answer what is kept now.
+        routes.Read("app.membersSort", async (p, ct) => MembersSortAnswer(await bus.MembersSortAsync(ct)));
+        routes.Change("app.setMembersSort", async (p, ct) => MembersSortAnswer(await bus.SetMembersSortAsync(MembersSortArg(p), ct)));
     }
 
     private static JsonObject TeamsSortAnswer(TeamsTableSort? s) =>
@@ -54,6 +66,21 @@ internal sealed class OverviewRoutes(BusEngine bus)
         {
             null => null,
             JsonObject s => new TeamsTableSort(new RpcArgs(s).OneOf("key", BusStore.TeamsSortKeys), new RpcArgs(s).OneOf("dir", BusStore.TeamsSortDirs)),
+            _ => throw new RpcException(ArgErrors.BadParams, "sort must be { key, dir } or null"),
+        };
+    }
+
+    private static JsonObject MembersSortAnswer(MembersTableSort? s) =>
+        new() { ["sort"] = s is null ? null : new JsonObject { ["key"] = s.Key, ["dir"] = s.Dir } };
+
+    /// <summary>app.setMembersSort's sort: required, null (forget) or an object with an exact key and dir.</summary>
+    private static MembersTableSort? MembersSortArg(RpcArgs p)
+    {
+        if (p.Object is not { } o || !o.ContainsKey("sort")) throw new RpcException(ArgErrors.BadParams, "sort is required (null for none)");
+        return p["sort"] switch
+        {
+            null => null,
+            JsonObject s => new MembersTableSort(new RpcArgs(s).OneOf("key", BusStore.MembersSortKeys), new RpcArgs(s).OneOf("dir", BusStore.MembersSortDirs)),
             _ => throw new RpcException(ArgErrors.BadParams, "sort must be { key, dir } or null"),
         };
     }

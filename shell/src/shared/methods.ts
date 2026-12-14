@@ -151,13 +151,21 @@ export interface OrgActionActivity { at: string; text: string; dim: boolean; det
 export type TeamsView = 'tiles' | 'details';
 /** app.teamsView / app.setTeamsView: the kept view; 'tiles' when none is kept. */
 export interface TeamsViewAnswer { view: TeamsView }
+/** The member list's view kept on this computer (app.membersView / app.setMembersView): exactly 'tiles' or 'details'. */
+export type MembersView = 'tiles' | 'details';
+/** app.membersView / app.setMembersView: the kept view; 'tiles' when none is kept. */
+export interface MembersViewAnswer { view: MembersView }
+/** The member list's table sort kept on this computer (app.membersSort / app.setMembersSort); null when none is kept. */
+export type MembersSort = { key: 'name' | 'role' | 'report' | 'agent' | 'status' | 'activity'; dir: 'asc' | 'desc' } | null;
+/** app.membersSort / app.setMembersSort: the kept sort; null when none is kept. */
+export interface MembersSortAnswer { sort: MembersSort }
 
 const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
   'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
-  'agentProfiles.delete': m<{ id: number; moveToBase?: boolean }, AgentProfileDeleted>(),
+  'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
   'agentProfiles.setDefaultModel': m<{ baseCli: string; model?: string }, AgentProfileRow>(),
@@ -176,7 +184,11 @@ export const CORE_METHODS = {
   'agents.update': m<{ cli: 'yawble-agent' }, AgentUpdated>(),
   'agents.versionStatus': m<{ cli: string }, AgentVersionStatus>(),
 
+  'app.membersSort': m<None, MembersSortAnswer>(),
+  'app.membersView': m<None, MembersViewAnswer>(),
   'app.overview': m<None, Overview>(),
+  'app.setMembersSort': m<{ sort: MembersSort }, MembersSortAnswer>(),
+  'app.setMembersView': m<{ view: MembersView }, MembersViewAnswer>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
   'app.setTeamsSort': m<{ sort: TeamsSort }, TeamsSortAnswer>(),
   'app.setTeamsView': m<{ view: TeamsView }, TeamsViewAnswer>(),
@@ -395,7 +407,7 @@ export const CORE_METHODS = {
   'members.add': m<{ teamId: number; name: string; cli: string }, MemberRow>(),
   'members.get': m<{ memberId: number }, MemberRow>(),
   'members.remove': m<{ memberId: number }, { removed: number }>(),
-  'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string }, MemberRow>(),
+  'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string; removeConflictingGrants?: boolean }, MemberRow>(),
 
   'monitor.codeEvents': m<MonitorCodeEventsParams, MonitorCodeEvent[]>(),
   'monitor.messages': m<{ after?: number; limit?: number }, MonitorFeedPage>(),
