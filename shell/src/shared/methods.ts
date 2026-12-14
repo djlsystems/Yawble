@@ -91,7 +91,38 @@ export interface DeviceStatusAnswer { state: DeviceState; deniedAt?: string; ret
 /** One enrolled device of a person. Times are ISO 8601; lastUsedAt null until a signed call used it. */
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
-export interface LinkPendingDevice { kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; requestedAt: string }
+export interface LinkPendingDevice {
+  kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; requestedAt: string;
+  /** True while the request also waits for an Org Admin in Yawble Cloud. Absent from an older core. */
+  waitingCloud?: boolean;
+}
+/** How an admin key came to be trusted here: a root from the attach, a root from Settings, or granted by another admin's key. */
+export type AdminKeyVia = 'attach' | 'window' | 'granted';
+/** An Org Admin's browser key this computer lets approve browsers (Settings › Cloud Link, "Admins who may approve browsers"). */
+export interface LinkAdminKey {
+  kid: string; admin: string; deviceName: string; fingerprint: string; via: AdminKeyVia;
+  /** With via granted: the admin whose key granted it. */
+  grantedBy?: string; since: string;
+}
+/** A key the organization lists that is not a root here ("Trust an admin key…"). */
+export interface LinkOfferedAdminKey { kid: string; admin: string; deviceName: string; fingerprint: string }
+/** A key revoked on this computer ("Revoked admin keys"); listed is false while Yawble Cloud no longer lists it. */
+export interface LinkRevokedAdminKey {
+  kid: string; admin: string; deviceName: string; fingerprint: string; revokedBy: string; revokedAt: string; listed: boolean;
+}
+/** The key Yawble Cloud sent at attach, offered to trust once (LinkDialog's notice). */
+export interface LinkAttachOffer { kid: string; admin: string; email: string; fingerprint: string }
+/** What happened in the cloud that the person may want to act on here. */
+export type AdminNoticeKind = 'browser_approved' | 'admin_key_added' | 'admin_key_revoked';
+export interface LinkAdminNotice {
+  id: string; kind: AdminNoticeKind; at: string;
+  /** The key the notice is about (the approved browser, the new admin key, the revoked key). */
+  kid: string; fingerprint: string; deviceName: string;
+  /** The admin who approved, granted or revoked. */
+  admin: string;
+  /** For a browser: the person it belongs to. */
+  user?: string;
+}
 /**
  * A call Yuri sends through the site, signed by a browser key this computer has not approved yet: it waits for the
  * person at the window. user is the call's user; params is the call's params as JSON text; the fingerprint is the
@@ -109,10 +140,24 @@ export interface LinkDevices {
   yuriRequests: LinkYuriRequest[];
   /** The requests denied in the last 10 minutes, until their retryAt. Absent from an older core: the screens read it as []. */
   denied: LinkDeniedDevice[];
+  /** The next fields are absent from an older core: the screens read them as empty, off or null. */
+  adminKeys: LinkAdminKey[];
+  offeredKeys: LinkOfferedAdminKey[];
+  revokedKeys: LinkRevokedAdminKey[];
+  /** The key stores are full (7): cloud approvals are stopped on this computer. */
+  storesFull: boolean;
+  /** "Approvals from Yawble Cloud": on by default once a key is usable. */
+  cloudApprovals: boolean;
+  /** When admin.keys last arrived (UTC ISO), or null. */
+  keysAt: string | null;
+  attachOffer: LinkAttachOffer | null;
+  notices: LinkAdminNotice[];
 }
 /** A denied request, until the device may ask again (retryAt); user and cloudAccess are the cloud's word. Times UTC ISO. */
 export interface LinkDeniedDevice {
   kid: string; fingerprint: string; name: string; user: string; cloudAccess: 'full' | 'read'; deniedAt: string; retryAt: string;
+  /** Who denied it: the person at the computer or an Org Admin in Yawble Cloud. Absent from an older core (read as window). */
+  deniedBy?: 'window' | 'cloud';
 }
 
 /** "Actions from my organization": run and tell me, ask me first, or never (the core's link.setOrgActions {value}). */
@@ -389,6 +434,14 @@ export const CORE_METHODS = {
   'link.setDeviceAccess': m<{ user: string; access: 'full' | 'read' }, LinkDevices>(),
   'link.setSigning': m<{ mode: SigningMode }, LinkDevices>(),
   'link.answerYuriRequest': m<{ id: string; approve: boolean }, LinkDevices>(),
+  // Org Admin browser keys (docs/cloud-link.md, "Approvals from Yawble Cloud"): each answers like link.devices.
+  'link.trustAttachedAdminKey': m<None, LinkDevices>(),
+  'link.dismissAttachedAdminKey': m<None, LinkDevices>(),
+  'link.trustAdminKey': m<{ kid: string }, LinkDevices>(),
+  'link.removeAdminKey': m<{ kid: string }, LinkDevices>(),
+  'link.trustAdminKeyAgain': m<{ kid: string }, LinkDevices>(),
+  'link.setCloudApprovals': m<{ on: boolean }, LinkDevices>(),
+  'link.dismissAdminNotice': m<{ id: string }, LinkDevices>(),
   // Org actions: the org key this computer trusts (the window only; each answers like link.orgActions, which is also
   // pushed as link.orgActionsChanged on every change).
   'link.orgActions': m<None, OrgActions>(),
