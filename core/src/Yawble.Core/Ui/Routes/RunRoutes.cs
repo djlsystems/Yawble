@@ -21,7 +21,7 @@ internal sealed class RunRoutes(BusEngine bus, Func<Launch.RunProcessKeeper?> ke
     {
         // runs.cloudPace (read only): the one pacer of this computer's Yawble Cloud calls:
         // { waitingCalls, waitingRuns, resumesAt: ISO UTC or null (nothing waits), activeRuns, now }.
-        routes.Read(CloudPace, (p, ct) =>
+        routes.Read("runs.cloudPace",(p, ct) =>
         {
             var state = (pacer?.Invoke() ?? throw new RpcException("unavailable", "the Yawble Cloud pacer is not running in this core")).State;
             return Task.FromResult<JsonNode?>(new JsonObject
