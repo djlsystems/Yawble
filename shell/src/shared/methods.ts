@@ -157,7 +157,7 @@ const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
   'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
-  'agentProfiles.delete': m<{ id: number; moveToBase?: boolean }, AgentProfileDeleted>(),
+  'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
   'agentProfiles.setDefaultModel': m<{ baseCli: string; model?: string }, AgentProfileRow>(),
@@ -395,7 +395,7 @@ export const CORE_METHODS = {
   'members.add': m<{ teamId: number; name: string; cli: string }, MemberRow>(),
   'members.get': m<{ memberId: number }, MemberRow>(),
   'members.remove': m<{ memberId: number }, { removed: number }>(),
-  'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string }, MemberRow>(),
+  'members.update': m<{ memberId: number; cli: string; instructions?: string; model?: string; credential?: string; removeConflictingGrants?: boolean }, MemberRow>(),
 
   'monitor.codeEvents': m<MonitorCodeEventsParams, MonitorCodeEvent[]>(),
   'monitor.messages': m<{ after?: number; limit?: number }, MonitorFeedPage>(),

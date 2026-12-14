@@ -15,7 +15,7 @@ internal sealed class MemberRoutes(BusEngine engine, TerminalHub terminals) : Bu
         routes.Change("members.add", async (p, ct) => S(await bus.AddMemberAsync(p.Long("teamId"), p.Str("name"), p.Str("cli"), ct)));
         routes.Change("members.remove", async (p, ct) => await RemoveMemberAsync(p.Long("memberId"), ct));
         routes.Change("members.update", async (p, ct) => S(await bus.UpdateMemberAsync(p.Long("memberId"), p.Str("cli"), p.OptStr("instructions") ?? "",
-            p.OptStr("model") ?? "", p.OptStr("credential") ?? "default", ct)));
+            p.OptStr("model") ?? "", p.OptStr("credential") ?? "default", ct, p.Flag("removeConflictingGrants"))));
     }
 
     private async Task<JsonNode?> RemoveMemberAsync(long memberId, CancellationToken ct)

@@ -16,6 +16,10 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
         try { return Task.FromResult<JsonNode?>(Dispatch(method, new RpcArgs(p, Errors))); }
+        catch (CliSwitchRefusal e)
+        {
+            throw new RpcException("cli_guardrail", e.Message);
+        }
         catch (AgentProfileException e)
         {
             throw new RpcException("invalid_params", e.Message);
@@ -40,7 +44,7 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
 
     private JsonNode Delete(RpcArgs p)
     {
-        store.Delete(Id(p), p.Flag("moveToBase"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window);
+        store.Delete(Id(p), p.Flag("moveToBase"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window, p.Flag("removeConflictingGrants"));
         return new JsonObject { ["deleted"] = true };
     }
 

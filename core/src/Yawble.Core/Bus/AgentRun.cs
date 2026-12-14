@@ -332,6 +332,14 @@ public static class BatchText
                         .Append(". The member waits until the time in that reason; do not tell the member to resume before then.");
                     return sb.ToString();
                 }
+                else if (Policy.PolicyStore.IsRefusedStart(S("failureClass"), S("reason")))
+                {
+                    // The launch was refused. The member stays unable to start until a policy save.
+                    sb.Append(who).Append(" cannot start: ").Append(S("reason"))
+                        .Append(". Open that member's settings on the Guardrails tab. Do not give ")
+                        .Append(who).Append(" a new card until the policy changes.");
+                    return sb.ToString();
+                }
                 else sb.Append(who).Append("'s run failed: ").Append(S("reason")).Append('.');
                 if (root.TryGetProperty("handedBack", out var hb) && hb.ValueKind == JsonValueKind.False)
                 {
