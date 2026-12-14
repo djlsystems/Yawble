@@ -1095,6 +1095,11 @@ export const CONCIERGE_RETROS = 'concierge_retros';
 /** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
 export interface ConciergeDefaults {
   defaultAgent: string | null;
+  savedAgent: string | null;
+  savedModel: string | null;
+  effectiveAgent: string | null;
+  effectiveModel: string | null;
+  fallbackReason: string | null;
   /** Older cores: absent (no Notes block). */
   notesLimit?: number;
   notesLimits?: number[];
@@ -1827,6 +1832,37 @@ export interface OldDecision extends Decision {
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
 export interface TellManagerResult { seq: number; deliverable: number }
+/**
+ * One rate or usage hold (bus.usageHolds). scope "agent": every member on that agent account (key
+ * "agent:<cli>/<credential>") waits, in every team; "member": only that member. until is null for an untimed hold
+ * (Yawble Cloud's monthly limit, actionRequired: a person resumes it). resetKnown: the provider stated until; false: the
+ * app's escalating wait (step 0: 5 min, 1: 15 min, 2: 1 h, then the agent's window). endedBy (when not active):
+ * "time", "completed", "person", "available" or "superseded".
+ */
+export interface UsageHold {
+  failedSeq: number;
+  deliverable: number;
+  member: string;
+  key: string;
+  scope: 'agent' | 'member';
+  agent: string | null;
+  credential: string | null;
+  kind: 'rate' | 'usage' | 'monthly';
+  until: string | null;
+  resetKnown: boolean;
+  actionRequired: boolean;
+  step: number;
+  reason: string | null;
+  evidence: string | null;
+  since: string;
+  active: boolean;
+  endedBy: 'time' | 'completed' | 'person' | 'available' | 'superseded' | null;
+}
+/** bus.usageHolds: the holds (active, or with all: true the recent ended ones too), the resume cap, and the core's now (ISO). */
+export interface UsageHoldsAnswer { holds: UsageHold[]; maxAutomaticResumes: number; now: string }
+/** The holds read ({ teamId?, all? }) and the person's Resume ({ key } for one hold, or { agent } for every hold on that CLI). */
+export const USAGE_HOLDS = 'bus.usageHolds';
+export const USAGE_HOLD_RESUME = 'bus.usageHoldResume';
 
 // ---- code ----
 
@@ -1857,7 +1893,7 @@ export interface CodeDownloadChunk { name: string; base64: string; size: number;
 /** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
 export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
 /** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
-export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };
+export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; model?: string | null; notesLimit?: number; lessonsLimit?: number };
 
 // ---- deliverables ----
 

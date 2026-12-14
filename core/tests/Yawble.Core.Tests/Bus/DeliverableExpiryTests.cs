@@ -182,7 +182,12 @@ public class DeliverableExpiryTests
         await using (engine)
         {
             var root = await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
-            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "Ada's limited run and the Manager's run");
+            // The usage limit holds the agent account, the Manager's too: its wake waits queued, so wait for Ada's run only.
+            await Wait.UntilAsync(() =>
+            {
+                using var s = db.OpenStore();
+                return s.Deliverable(root.Seq).Any(m => m.Type == MessageTypes.Failed);
+            }, "Ada's limited run");
             clock.Advance(TimeSpan.FromDays(10));
             Assert.Equal(0, await engine.SweepExpiryAsync(clock.Now, Ct));
             Assert.Null((await Listed(engine, root.Seq)).ExpiresAt);

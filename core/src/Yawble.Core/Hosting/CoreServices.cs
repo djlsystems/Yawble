@@ -354,6 +354,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.AgentResolver = AgentResolver;
         // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
+        // A Yawble Cloud call that goes through after the monthly usage limit ends yawble-agent's untimed holds.
+        _yawbleAgent.CloudAvailableAgain = () => Bus.UsageAvailable(Yawble.Core.Policy.AgentClis.YawbleAgent);
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
             Yawble.Core.Launch.LaunchWiring.ResolveInstallDir(_host.InstallDir, _env) ?? AppContext.BaseDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), agents: AgentResolver) { FolderOf = Bus.Repos is { } layoutRepos ? layoutRepos.FolderOf : null };
@@ -472,6 +474,7 @@ public sealed class CoreServices : IAsyncDisposable
             AgentResolver)
         {
             YawbleAgentNotReady = _yawbleAgent.NotReady,
+            AvailableAgents = ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(Clis, ct),
         };
         BindCodeConciergeToScripts();
         BindConciergeToBus();
@@ -714,7 +717,8 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent,
+            usageHolds: ct => Bus.UsageHoldsAsync(false, ct));
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();
@@ -758,6 +762,7 @@ public sealed class CoreServices : IAsyncDisposable
             _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
             // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
             cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
+        Concierge.ModelOffered = async (cli, model, ct) => Yawble.Core.Agents.ModelCatalog.IsOffered(await catalog.ListAsync(cli, false, ct), model, cli);
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.

@@ -159,7 +159,11 @@ public sealed partial class BusEngine : IAsyncDisposable
         _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit);
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
-        _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld);
+        _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld)
+        {
+            AgentKeys = AgentKeys,
+            Ask = RaiseDecision,
+        };
         _hiring = new HiringRules(_store, CheckCli, () => NameRandom);
         _reads = new BusReadModel(_options, () => Board, memberId => _statusLines.GetValueOrDefault(memberId));
         Screens = new BusScreens(this, _reads, new DeliverablesPageReader(_options, () => Board));
@@ -373,6 +377,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             return await WithGate(() =>
             {
                 var target = CheckAnswer(team, member, decision, reopen);
+                // An answer to a usage hold's question (other than "leave it") ends that hold, so the asker (often held by it) can act on it.
+                ClearHoldAnswered(decision, text);
                 return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text.Trim(), YesOf(action, decision)), MessageTypes.PersonSource, decision));
             }, CancellationToken.None);
         }
@@ -901,9 +907,9 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// Every member with undelivered work and no run joins the back of the queue, oldest work first. True when a member
     /// joined. <paramref name="queue"/> is the queue as it stands. The undelivered rows carry what is asked of their
     /// messages, and the members and the held teams are read once each, only when work waits: no statement per row or
-    /// per member, but the insert of a member that joins. A member whose latest run is a transcript rate limit is
-    /// not admitted while that run's retryAfter is still in the future (one read of each waiting team, and the recent
-    /// failures only when one of those runs is that case).
+    /// per member, but the insert of a member that joins. A member a rate or usage hold holds (its own rate limit, or a
+    /// usage limit on its agent account in any team or deliverable) is not admitted while the hold lasts; its work stays
+    /// queued (the holds are read once per pass, only when a member could join).
     /// </summary>
     private bool EnqueueEligible(IReadOnlyList<BusStore.QueueRow> queue)
     {
@@ -925,17 +931,14 @@ public sealed partial class BusEngine : IAsyncDisposable
         var joined = false;
         var leasePlaces = _leaseWaiters.Count == 0 ? 0 : LeasePlacesFree();
         var now = _store.Clock.GetUtcNow();
-        var lastByTeam = new Dictionary<long, IReadOnlyDictionary<long, BusStore.RunRow>>();
-        Dictionary<long, DateTimeOffset>? retryByRun = null;
-        // Latest run only: an older transcript rate limit does not hold a member whose later run was something else.
-        bool HeldForRateLimitedRun(MemberRef member)
+        // The rate and usage holds, read once per pass and only when a member could join (UsageLimitPolicy).
+        Func<string, string?>? agentKeys = null;
+        List<UsageHold>? holds = null;
+        bool HeldForUsageLimit(MemberRef member)
         {
-            if (!lastByTeam.TryGetValue(member.TeamId, out var lasts))
-                lastByTeam[member.TeamId] = lasts = _store.LastRuns(member.TeamId);
-            if (!lasts.TryGetValue(member.Id, out var run) || !RateLimitedRun.Is(run.FailureClass, run.Reason))
-                return false;
-            retryByRun ??= TranscriptRetryByRun();
-            return retryByRun.TryGetValue(run.Id, out var retryAt) && now < retryAt;
+            agentKeys ??= AgentKeys();
+            holds ??= [.. UsageHolds.Read(_store, now, agentKeys).Where(h => h.Active)];
+            return holds.Count != 0 && holds.Any(h => h.Holds(member.Qualified, agentKeys(member.Qualified)));
         }
         bool HeldForPolicyRefused(MemberRef member) =>
             Policies?.PolicyRefusedStart(member.Id) is { Length: > 0 };
@@ -953,7 +956,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 if (DateTime.UtcNow < until) continue; // a run that could not start waits a moment before it goes again
                 _notStartedUntil.Remove(member.Id);
             }
-            if (HeldForRateLimitedRun(member)) continue; // retryAfter still ahead: the work stays unstarted
+            if (HeldForUsageLimit(member)) continue; // a rate or usage hold: the work stays queued, unstarted
             if (HeldForPolicyRefused(member)) continue; // a refused policy: no card starts until a policy save
             var waiter = _leaseWaiters.FindIndex(w => w.MemberId == member.Id);
             if (waiter >= 0 && !queued.Contains(member.Id))
@@ -971,26 +974,6 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         return joined;
     }
-
-    /// <summary>
-    /// retryAfter of each recent transcript rate limit, by the run it ended. A usage-limit failure is class "rate"
-    /// too and is left out. The caller holds the gate.
-    /// </summary>
-    private Dictionary<long, DateTimeOffset> TranscriptRetryByRun()
-    {
-        var map = new Dictionary<long, DateTimeOffset>();
-        foreach (var failed in _store.RecentOfType(MessageTypes.Failed, 400))
-        {
-            if (Payload(failed) is not { } p || !RateLimitedRun.Is(PayloadText(p, "failureClass"), PayloadText(p, "reason"))) continue;
-            if (p["runId"] is not JsonValue id || !id.TryGetValue<long>(out var runId)) continue;
-            if (!RateLimitedRun.TryRetryAfter(p, out var retryAt)) continue;
-            map[runId] = retryAt;
-        }
-        return map;
-    }
-
-    private static string? PayloadText(JsonObject? p, string name) =>
-        p?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// <summary>
     /// A hand-back waits for the end of the run that sent it: the host fetches the member's branch back (and pushes)
@@ -1092,6 +1075,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             _stopRequested.TryRemove(run.RunId, out _);
             if (_stopping || result is null) return; // left open: the next start reports it interrupted
             if (RetryNotStarted(run, result)) return;
+            if (!result.Succeeded && result.FailureClass == FailureClasses.Rate) result = SettleLimit(run, result);
             _store.InTransaction(() =>
             {
                 _store.EndRun(run.RunId, result.Succeeded ? "completed" : "failed", result.Reason);

@@ -20,6 +20,78 @@ public class ConciergeTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task SavedSelectionFallsBackAndRecoversWithoutLosingTheChoice()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        await bus.StartAsync(Ct);
+        var ready = true;
+        var offered = true;
+        var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus,
+            (_, _) => Task.FromResult(new LaunchOutcome("r-x", RunEnd.StartFailed, "fake", null, [])),
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), null)
+        {
+            AvailableAgents = _ => Task.FromResult<IReadOnlyList<AgentChoice>>([new("claude", true, "ready"), new("codex", ready, "not installed")]),
+            ModelOffered = (_, _, _) => Task.FromResult(offered),
+        };
+        var saved = await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["defaultAgent"] = "codex", ["model"] = "example" }, Ct);
+        Assert.Equal("example", saved!["effectiveModel"]!.GetValue<string>());
+        ready = false;
+        var fallback = await service.DispatchAsync("concierge.defaults", null, Ct);
+        Assert.Equal("codex", fallback!["savedAgent"]!.GetValue<string>());
+        Assert.Equal("example", fallback["savedModel"]!.GetValue<string>());
+        Assert.Equal("claude", fallback["effectiveAgent"]!.GetValue<string>());
+        Assert.Null(fallback["effectiveModel"]);
+        Assert.NotNull(fallback["fallbackReason"]);
+        ready = true;
+        offered = false;
+        fallback = await service.DispatchAsync("concierge.defaults", null, Ct);
+        Assert.Equal("codex", fallback!["effectiveAgent"]!.GetValue<string>());
+        Assert.Null(fallback["effectiveModel"]);
+        offered = true;
+        var recovered = await service.DispatchAsync("concierge.defaults", null, Ct);
+        Assert.Equal("example", recovered!["effectiveModel"]!.GetValue<string>());
+        Assert.Null(recovered["fallbackReason"]);
+        await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => service.DispatchAsync("concierge.setDefaults", new JsonObject { ["model"] = 5 }, Ct));
+        var cleared = await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["model"] = null }, Ct);
+        Assert.Null(cleared!["savedModel"]);
+    }
+
+    [Fact]
+    public async Task SavingDuringATurnChangesTheNextTurnOnly()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        await bus.StartAsync(Ct);
+        var started = new TaskCompletionSource<LaunchRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<LaunchRequest>();
+        async Task<LaunchOutcome> Launch(LaunchRequest request, CancellationToken ct)
+        {
+            requests.Enqueue(request);
+            started.TrySetResult(request);
+            await finish.Task;
+            return new LaunchOutcome("r-x", RunEnd.StartFailed, "fake", null, []);
+        }
+        var service = new ConciergeService(new ConciergeStore(db.ConnectionString), bus, Launch,
+            new RunRegistry(), new AppEvents(), (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), null);
+        await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["defaultAgent"] = "claude", ["model"] = "first" }, Ct);
+        var sent = await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct);
+        var first = await started.Task.WaitAsync(Ct);
+        await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["defaultAgent"] = "codex", ["model"] = "second" }, Ct);
+        Assert.Equal(AgentCli.Claude, first.Subject!.Cli);
+        Assert.Equal("first", first.Subject.Model);
+        finish.SetResult();
+        var id = sent!["id"]!.GetValue<string>();
+        await Wait.UntilAsync(async () => (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!["turn"] is null, "first turn ended");
+        await service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "again" }, Ct);
+        await Wait.UntilAsync(() => requests.Count == 2, "second turn launched");
+        var second = requests.Last();
+        Assert.Equal(AgentCli.Codex, second.Subject!.Cli);
+        Assert.Equal("second", second.Subject.Model);
+    }
+
     private static void Feed(ConciergeOutput o, string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);

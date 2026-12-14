@@ -66,9 +66,11 @@ public sealed class DoctorService(
     IDoctorSystem system, IBackupLister? backups, ICliDetector? agents, IConnectionSource? connections,
     ICredentialIndex? credentials, IDoctorTeams? teams, TimeProvider? clock = null, DoctorOptions? options = null,
     IIssuedKeyLedger? ledger = null, Teams.GitService? git = null, ILeftoverRunProcesses? runLeftovers = null,
-    KernelMemoryWatchdog? kernelMemory = null, YawbleAgentModel? yawbleAgent = null)
+    KernelMemoryWatchdog? kernelMemory = null, YawbleAgentModel? yawbleAgent = null,
+    Func<CancellationToken, Task<IReadOnlyList<Bus.UsageHold>>>? usageHolds = null)
 {
     public const string KernelMemoryCheck = "kernelMemory";
+    public const string UsageLimitsCheck = "usageLimits";
     public const string ConnectionPrefix = "connection/";
     public const string RemoveOrphansFix = "remove-orphan-credentials";
     public const string LeftoverRunProcessesCheck = "leftover-run-processes";
@@ -104,6 +106,8 @@ public sealed class DoctorService(
         };
         if (runLeftovers is not null) list.Add(Guard(LeftoverRunProcessesCheck, "Leftover run processes", LeftoverRunProcesses));
         if (kernelMemory is { } watchdog) list.Add(Guard(KernelMemoryCheck, "Kernel memory", () => KernelMemory(watchdog.Current)));
+        if (usageHolds is { } holds)
+            list.Add(await GuardAsync(UsageLimitsCheck, "Usage limits", async c => UsageLimits(await holds(c).ConfigureAwait(false), _clock.GetUtcNow()), ct));
         var fails = list.Count(c => c.Status == DoctorStatus.Fail);
         var result = new DoctorResult(list, _clock.GetUtcNow());
         Volatile.Write(ref _last, result);
@@ -150,6 +154,35 @@ public sealed class DoctorService(
         {
             return new DoctorCheck(id, title, DoctorStatus.Fail, $"the check itself failed: {e.GetType().Name}");
         }
+    }
+
+    // ------------------------------------------------------------------ usage limits
+
+    /// <summary>
+    /// The rate and usage holds as one check: ok with none; warn while any holds work, each named with whom it holds and
+    /// until when (or that a person must act, for an untimed one). Never fail: a limit is the provider's, not a fault here.
+    /// </summary>
+    public static DoctorCheck UsageLimits(IReadOnlyList<Bus.UsageHold> holds, DateTimeOffset now)
+    {
+        const string id = UsageLimitsCheck, title = "Usage limits";
+        var active = holds.Where(h => h.Active).ToList();
+        if (active.Count == 0) return new DoctorCheck(id, title, DoctorStatus.Ok, "no work is waiting for a rate or usage limit");
+        var parts = active.Select(h =>
+        {
+            var who = h.Scope == Bus.UsageLimitPolicy.AgentScope ? $"every member on {h.Agent} ({h.Credential})" : h.Member;
+            var what = h.Kind switch
+            {
+                Launch.UsageLimitKinds.Monthly => "Yawble Cloud's monthly usage limit",
+                Launch.UsageLimitKinds.Usage => "a usage limit",
+                _ => "a rate limit",
+            };
+            var until = h.Until is { } u
+                ? $"until {u.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} UTC"
+                  + (h.ResetKnown ? "" : " (the reset was not stated; the app's wait)") + (u > now ? $", {Age(u - now)} from now" : "")
+                : "until a person resumes it or the service accepts calls again";
+            return $"{who} waits for {what} {until}";
+        });
+        return new DoctorCheck(id, title, DoctorStatus.Warn, string.Join("; ", parts));
     }
 
     // ------------------------------------------------------------------ kernel memory

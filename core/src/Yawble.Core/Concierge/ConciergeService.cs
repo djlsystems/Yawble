@@ -76,10 +76,12 @@ public sealed class ConciergeService
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
     private readonly ConcurrentDictionary<string, bool> _remote = new();
 
-    private sealed class Turn(string conversationId, string cli, ConciergeOutput output)
+    private sealed class Turn(string conversationId, Agents.Profiles.ResolvedAgent agent, string? model, ConciergeOutput output)
     {
         public string ConversationId { get; } = conversationId;
-        public string Cli { get; } = cli;
+        public string Cli { get; } = agent.Name;
+        public Agents.Profiles.ResolvedAgent Agent { get; } = agent;
+        public string? Model { get; } = model;
         public ConciergeOutput Output { get; } = output;
         public volatile bool StopRequested;
         public long LastPush;
@@ -138,7 +140,7 @@ public sealed class ConciergeService
         "concierge.unwatch" => new JsonObject { ["stopped"] = EndWatch(Id(p), WatchId(p)) },
         "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p.Flag("followUp")),
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
-        "concierge.defaults" => Defaults(await _bus.ConciergeDefaultAgentAsync(ct)),
+        "concierge.defaults" => await DefaultsAsync(ct),
         // setDefaults saves what it carries: defaultAgent (when given) and notesLimit (when given).
         "concierge.setDefaults" => await SetDefaultsAsync(p, ct),
         // Settings > Concierge > Notes: the kept versions, one version's text, and Restore (a new version, written by the person).
@@ -149,12 +151,18 @@ public sealed class ConciergeService
     };
 
     /// <summary>concierge.defaults: the default agent, the notes and lessons limits and their choices, and the notes now (size, version, saved).</summary>
-    private JsonObject Defaults(string? defaultAgent)
+    private async Task<JsonObject> DefaultsAsync(CancellationToken ct)
     {
+        var selection = await SelectionAsync(ct);
         var notes = _store.NotesNow();
         return new JsonObject
         {
-            ["defaultAgent"] = defaultAgent,
+            ["defaultAgent"] = selection.SavedAgent,
+            ["savedAgent"] = selection.SavedAgent,
+            ["savedModel"] = selection.SavedModel,
+            ["effectiveAgent"] = selection.Agent?.Name,
+            ["effectiveModel"] = selection.Model,
+            ["fallbackReason"] = selection.Reason,
             ["notesLimit"] = _store.NotesLimit(),
             ["notesLimits"] = new JsonArray([.. ConciergeStore.NotesLimits.Select(n => (JsonNode)n)]),
             ["lessonsLimit"] = _store.LessonsLimit(),
@@ -166,15 +174,65 @@ public sealed class ConciergeService
     /// <summary>concierge.setDefaults: saves what it carries (defaultAgent, notesLimit, lessonsLimit); with none of them, the default agent (null).</summary>
     private async Task<JsonObject> SetDefaultsAsync(RpcArgs p, CancellationToken ct)
     {
+        foreach (var key in new[] { "defaultAgent", "model" })
+            if (p[key] is not null && p.OptStr(key) is null) throw new RpcException("bad_params", $"{key} must be text or null");
         var limits = p.Has("notesLimit") || p.Has("lessonsLimit");
+        var setAgent = p.Object?.ContainsKey("defaultAgent") == true || (!limits && p.Object?.ContainsKey("model") != true);
+        var setModel = p.Object?.ContainsKey("model") == true || setAgent;
+        var agent = p.OptText("defaultAgent");
+        if (setAgent && agent is not null) agent = AgentResolver.Canonical(agent) ?? throw new RpcException("bad_cli", $"no agent named '{agent}'");
+        var model = p.OptText("model");
+        if (model is not null && !Agents.AgentModels.IsValidModel(model)) throw new RpcException("bad_params", "model is invalid");
         try
         {
             if (p.Has("notesLimit")) _store.SetNotesLimit((int)p.Long("notesLimit"));
             if (p.Has("lessonsLimit")) _store.SetLessonsLimit((int)p.Long("lessonsLimit"));
         }
         catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
-        var agent = p.Object?.ContainsKey("defaultAgent") == true || !limits ? await SetDefaultAgentAsync(p, ct) : await _bus.ConciergeDefaultAgentAsync(ct);
-        return Defaults(agent);
+        await _bus.SetConciergeSelectionAsync(setAgent, agent, setModel, model, ct);
+        return await DefaultsAsync(ct);
+    }
+
+    public Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? AvailableAgents { get; set; }
+    public Func<Policy.AgentCli, string, CancellationToken, Task<bool>>? ModelOffered { get; set; }
+
+    private sealed record Selection(string? SavedAgent, string? SavedModel, Agents.Profiles.ResolvedAgent? Agent, string? Model, string? Reason);
+
+    private async Task<Selection> SelectionAsync(CancellationToken ct)
+    {
+        var (saved, model) = await _bus.ConciergeSelectionAsync(ct);
+        var choices = AvailableAgents is null ? null : await AvailableAgents(ct);
+        string? Reason(Agents.Profiles.ResolvedAgent candidate)
+        {
+            if (candidate.Cli == Policy.AgentCli.YawbleAgent && YawbleAgentNotReady?.Invoke() is { } why) return why;
+            if (choices is null) return null;
+            var choice = choices.FirstOrDefault(c => c.Cli == candidate.Cli.Id());
+            return choice is { Ready: true } ? null : choice?.Detail ?? "agent is unavailable";
+        }
+        Agents.Profiles.ResolvedAgent? Find(string name) => AgentResolver.Canonical(name) is { } canonical ? AgentResolver.Resolve(canonical) : null;
+        var chosen = saved is null ? null : Find(saved);
+        string? reason = saved is null ? null : chosen is null ? "saved agent is unavailable" : Reason(chosen);
+        if (chosen is null || reason is not null)
+        {
+            chosen = null;
+            if (choices is null)
+            {
+                var candidate = Find(await _defaultCli(ct));
+                if (candidate is not null && Reason(candidate) is { } unavailable) reason ??= unavailable;
+                else chosen = candidate;
+            }
+            else
+                foreach (var choice in choices.Where(c => c.Ready))
+                    if (Find(choice.Cli) is { } candidate && Reason(candidate) is null) { chosen = candidate; break; }
+        }
+        var effectiveModel = reason is null ? model : null;
+        if (chosen is not null && effectiveModel is not null && ModelOffered is not null && !await ModelOffered(chosen.Cli, effectiveModel, ct))
+        {
+            effectiveModel = null;
+            reason = "saved model is unavailable";
+        }
+        if (chosen is null) reason ??= "no eligible agent is available";
+        return new Selection(saved, model, chosen, effectiveModel, reason);
     }
 
     private JsonObject NotesVersionsJson() => new()
@@ -362,8 +420,9 @@ public sealed class ConciergeService
         var id = p.OptFilled("id");
         var existing = id is null ? null : _store.Get(id) ?? throw new RpcException("no_such_conversation", "that conversation is gone");
         // Refused before anything is kept: a turn on Yawble Agent while it cannot run.
-        if (id is null) cli ??= await DefaultAgentAsync(ct);
-        RefuseYawbleAgentNotReady(cli ?? existing!.Cli);
+        var selection = await SelectionAsync(ct);
+        var selected = selection.Agent ?? throw new RpcException("unavailable", selection.Reason ?? "no eligible agent is available");
+        if (id is null) cli = selected.Name;
         ConversationRow conversation;
         if (id is null)
         {
@@ -377,14 +436,6 @@ public sealed class ConciergeService
         {
             conversation = _store.Get(id) ?? throw new RpcException("no_such_conversation", "that conversation is gone");
             if (_turns.ContainsKey(id)) throw new RpcException("busy", "the Concierge is still answering in this chat: wait, or stop it");
-            if (cli is not null && cli != conversation.Cli)
-            {
-                _store.SetCli(id, cli);
-                // The Concierge's agent changed (its model is the agent's default: it has no model of its own).
-                _bus.AgentChanges?.RecordSubjectChange(Agents.Profiles.AgentChangeLog.KindConciergeAgent, Agents.Profiles.AgentChangeLog.ConciergeSubject(id),
-                    new Agents.Profiles.AgentSetting(conversation.Cli, ""), new Agents.Profiles.AgentSetting(cli, ""),
-                    Provenance.Actor.Current?.Via == Provenance.Actor.Concierge ? Agents.Profiles.AgentChangeLog.HowConciergeTool : Agents.Profiles.AgentChangeLog.HowSettings);
-            }
             if (p.Object?.ContainsKey("teamId") == true) _store.SetTeam(id, TeamId(p));
             conversation = _store.Get(id)!;
         }
@@ -406,10 +457,19 @@ public sealed class ConciergeService
     private async Task BeginTurnAsync(ConversationRow conversation, string? text, CancellationToken ct)
     {
         var id = conversation.Id;
-        var turn = new Turn(id, conversation.Cli, new ConciergeOutput(AgentResolver.Resolve(conversation.Cli).Cli));
+        var selection = await SelectionAsync(ct);
+        var agent = selection.Agent ?? throw new RpcException("unavailable", selection.Reason ?? "no eligible agent is available");
+        var turn = new Turn(id, agent, selection.Model, new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(id, turn)) throw new RpcException("busy", "the Concierge is still answering in this chat");
         try
         {
+            if (conversation.Cli != agent.Name)
+            {
+                _store.SetCli(id, agent.Name);
+                _bus.AgentChanges?.RecordSubjectChange(Agents.Profiles.AgentChangeLog.KindConciergeAgent, Agents.Profiles.AgentChangeLog.ConciergeSubject(id),
+                    new Agents.Profiles.AgentSetting(conversation.Cli, ""), new Agents.Profiles.AgentSetting(agent.Name, selection.Model ?? ""),
+                    Provenance.Actor.Current?.Via == Provenance.Actor.Concierge ? Agents.Profiles.AgentChangeLog.HowConciergeTool : Agents.Profiles.AgentChangeLog.HowSettings);
+            }
             _followUps.TryRemove(id, out _);
             var carriesOn = _carryOn.TryRemove(id, out _) && text is null;
             if (text is not null)
@@ -689,8 +749,8 @@ public sealed class ConciergeService
 
     private async Task RunTurnAsync(Turn turn, string prompt, ConciergeTools tools, bool carriesOn = false)
     {
-        var agent = AgentResolver.Resolve(turn.Cli);
-        var member = new LaunchMember(0, Team, MemberOf(turn.ConversationId), agent.Cli, Agent: agent.RecordedAgent, Custom: agent.Argv, AgentModel: agent.Custom ? agent.DefaultModel : null);
+        var agent = turn.Agent;
+        var member = new LaunchMember(0, Team, MemberOf(turn.ConversationId), agent.Cli, Model: turn.Model, Agent: agent.RecordedAgent, Custom: agent.Argv, AgentModel: agent.Custom ? agent.DefaultModel : null);
         string state, text;
         string? error = null, runKey = null;
         try
