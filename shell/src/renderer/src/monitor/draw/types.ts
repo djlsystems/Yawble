@@ -9,7 +9,9 @@ import { CommitLifeMs } from '../codemap';
 
 export interface Node extends SimulationNodeDatum {
   key: string; kind: 'team' | 'member' | 'wf'; team: string; name: string; r: number; hue: number;
-  role?: 'manager' | 'member'; state?: MemberState; queued?: number; statusLine?: string | null; homeX: number; homeY: number;
+  role?: 'manager' | 'member'; state?: MemberState; queued?: number; statusLine?: string | null;
+  /** A member: its agent (cli), and the usage-limit wait it is under (usageHolds' member-card words), or none. */
+  cli?: string; usageWait?: string | null; homeX: number; homeY: number;
   /** A deliverable node's deliverable. */
   wf?: DeliverableSummary;
 }

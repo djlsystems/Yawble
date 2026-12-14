@@ -1,4 +1,6 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation } from 'd3-force';
+import type { UsageHold } from '../../../shared/coreTypes';
+import { cardText, holdForMember } from '../usageHolds';
 import { LayoutDefaults, type LayoutSettings } from './layout';
 import { Palette } from './palette';
 import { loadAvatarSheet, type MemberState } from '../faces/faces';
@@ -247,6 +249,19 @@ export class MonitorScene {
     return n;
   }
 
+  /** The active usage-limit holds (usageHolds.ts); a member under one is drawn waiting, in the decision colour, in the same words as its card. */
+  private holds: UsageHold[] = [];
+  setUsageHolds(holds: UsageHold[]): void {
+    if (JSON.stringify(holds) === JSON.stringify(this.holds)) return;
+    this.holds = holds;
+    for (const n of this.nodes.values()) if (n.kind === 'member') n.usageWait = this.waitOf(n.team, n.name, n.cli);
+    this.wake();
+  }
+  private waitOf(team: string, name: string, cli?: string): string | null {
+    const h = holdForMember(this.holds, `${team}/${name}`, cli);
+    return h ? cardText(h) : null;
+  }
+
   /** Takes the teams as they are: new nodes are born near their team, gone ones are dropped. */
   setTeams(teams: TeamSnapshot[]): void {
     this.teamList = teams;
@@ -274,7 +289,7 @@ export class MonitorScene {
         const a = (j / Math.max(1, t.members.length)) * Math.PI * 2;
         this.upsert(mk, {
           kind: 'member', team: t.name, name: m.name, r: m.role === 'manager' ? 17 : 14, hue, homeX, homeY,
-          role: m.role, state: m.state, queued: m.queued, statusLine: m.statusLine,
+          role: m.role, state: m.state, queued: m.queued, statusLine: m.statusLine, cli: m.cli, usageWait: this.waitOf(t.name, m.name, m.cli),
         }, (team.x ?? homeX) + Math.cos(a) * 60, (team.y ?? homeY) + Math.sin(a) * 60);
       });
       // The deliverable nodes: each open deliverable, born beside the first member working it (or its hub).
@@ -641,7 +656,7 @@ export class MonitorScene {
     if (model && model.needYouItems().length) return false;
     for (const n of this.nodes.values()) {
       if (n.kind === 'member') {
-        if ((n.state ?? 'idle') !== 'idle' || (n.queued ?? 0) > 0) return false;
+        if ((n.state ?? 'idle') !== 'idle' || (n.queued ?? 0) > 0 || n.usageWait) return false;
         if (model && pulsePeriodMs(model.stepRate(n.key, now)) !== null) return false;
       } else if (n.kind === 'wf' && n.wf && deliverableNodeLook(n.wf, !!model?.blockedWfs.has(n.key)).status === 'working') return false;
     }
@@ -749,7 +764,9 @@ export class MonitorScene {
     for (const n of this.nodes.values()) {
       if (n.kind !== 'member') continue;
       const state = this.stateOf ? this.stateOf(n.key) : n.state ?? 'idle';
-      drawMember(f, n, dim(n.key), state, this.colors[state], this.picked === n.key);
+      // Under a usage-limit wait (live only) the ring is the waiting ring in the decision colour; needs-you, blocked and failed keep theirs.
+      const held = !this.stateOf && !!n.usageWait && (state === 'idle' || state === 'running' || state === 'waiting' || state === 'stopped');
+      drawMember(f, n, dim(n.key), held ? 'waiting' : state, held ? this.colors.decision : this.colors[state], this.picked === n.key);
     }
     drawMapNodes(f, this.mapNodes, dim, view, this.hoverMap?.id ?? null);
     // The deliverable nodes over the maps: a square that sits on its map's folder still shows, and is hit first.
