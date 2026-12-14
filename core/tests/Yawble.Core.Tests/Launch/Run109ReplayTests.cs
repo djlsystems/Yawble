@@ -7,7 +7,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Launch;
 
 /// <summary>
-/// Run_records 109 on the Mac mini, replayed with fakes. The agent's Bash shell 25720 (its own
+/// Run_records 109 on a Mac, replayed with fakes. The agent's Bash shell 25720 (its own
 /// group) ran `dotnet build -m:4 -nodeReuse:false &amp;` and exited within a second, before the tree's first read of
 /// the process list. Left behind, all in group 25720: 25723 dotnet build (ppid 1), 25724 the wrapper's build -m:1,
 /// 25734 /bin/sh running an exec.cmd with its cwd under yr-*/MSBuildTemp, 25735 sleep 600.

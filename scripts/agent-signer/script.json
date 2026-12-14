@@ -1,0 +1,10 @@
+{
+  "name": "agent-signer",
+  "description": "Every few minutes: runs the team's host task agent-checksums-sign (scripts/agent-checksums-sign.mjs), which signs the SHA256SUMS of a sealed yawble-agent staging draft with the Yawble release key and uploads SHA256SUMS.asc. Reports one line per draft it handled; silent when there is nothing to do.",
+  "main": "main.js",
+  "triggers": ["every"],
+  "settings": [
+    { "name": "task", "type": "string", "label": "The team's host task that checks, signs and uploads (its name in Programs agents may run)", "default": "agent-checksums-sign" }
+  ],
+  "integrations": []
+}
