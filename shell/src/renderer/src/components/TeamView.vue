@@ -34,7 +34,7 @@ import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
 import TeamSyncBanner from './TeamSyncBanner.vue';
 import UsageWaitNotice from './UsageWaitNotice.vue';
-import { headline, holdsForTeam, usageHolds } from '../usageHolds';
+import { headline, holdsForTeam, setTeamAgents, usageHolds } from '../usageHolds';
 import { renderMarkdown } from '../markdown';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { useImageAttachments } from '../imageAttachments';
@@ -157,6 +157,8 @@ const busy = useBusy();
 /** The usage-limit holds that affect this team (its members', and an agent account's they share). */
 const teamHolds = computed(() => holdsForTeam(usageHolds.value, props.team.name, cards.value.map((c) => c.member.cli)));
 const teamHold = computed(() => headline(teamHolds.value));
+// The sidebar dot and the Teams list read the same agents, so header, dot and chip agree.
+watch(() => cards.value.map((c) => c.member.cli).join(','), () => setTeamAgents(props.team.name, cards.value.map((c) => c.member.cli)), { immediate: true });
 function switchAgents(affected: Card[]) { agentBatch.value = affected; }
 const usageChanged = () => act(() => Promise.resolve());
 const busyFor = (key: string, work: () => Promise<unknown>, action = '') => () => busy.run(key, () => act(work), action);

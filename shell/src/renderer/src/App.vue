@@ -8,7 +8,7 @@ import {
 } from './lazy';
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { loadUsageHolds } from './usageHolds';
+import { loadTeamAgents, loadUsageHolds } from './usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
 import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
@@ -170,7 +170,8 @@ async function refresh() {
     const next = await api.call('app.overview');
     noteChangeEvents(api, next);
     setIfChanged(overview, next); // the same answer again draws nothing
-    void loadUsageHolds(api); // the usage-limit waits the sidebar and the team pages show
+    // the usage-limit waits the sidebar and the team pages show, then each team's agents for an agent-account wait
+    void loadUsageHolds(api).then(() => loadTeamAgents(api, next.teams));
     setHostRuns(hostTasksOf(next)); // the host runs every page shows; null (unread) keeps what shows
     error.value = null;
     if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;

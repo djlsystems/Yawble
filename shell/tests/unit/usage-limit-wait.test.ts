@@ -2,11 +2,16 @@
 // The team-level usage-limit wait: header words, member card words, timed / untimed / needs-you holds, and the two
 // actions (Switch the team to another agent now, Resume now). No real agent or provider: the api is a fake.
 import { flushPromises, mount } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { defineComponent, h } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
+import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
 import UsageWaitNotice from '../../src/renderer/src/components/UsageWaitNotice.vue';
-import { cardText, headerText, headline, holdForMember, holdsForTeam, loadUsageHolds, localResetTime, usageHolds, forgetUsageHoldsRead } from '../../src/renderer/src/usageHolds';
-import type { AgentCard, UsageHold } from '../../src/shared/coreTypes';
+import { cardText, headerText, headline, holdForMember, holdsForTeam, loadTeamAgents, loadUsageHolds, localResetTime, setTeamAgents, usageHolds, forgetUsageHoldsRead } from '../../src/renderer/src/usageHolds';
+import type { AgentCard, TeamSummary, UsageHold } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { noteChangeEvents } from '../../src/renderer/src/usePoll';
 
@@ -85,6 +90,68 @@ describe('loadUsageHolds', () => {
     expect(call).toHaveBeenCalledTimes(1);
     await loadUsageHolds(api, true);
     expect(call).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('MemberPane', () => {
+  const paneCard = (name: string, cli: string): AgentCard => ({
+    member: { id: 7, teamId: 1, team: 'alpha', name, role: 'member', cli, instructions: '', model: '', credential: 'default' }, state: 'idle', queuePosition: null,
+    queueLength: 0, queuedInstructions: 0, statusLine: '', runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus',
+    wallTimeout: '2 h', loosened: [], policyProblems: [],
+  } as unknown as AgentCard);
+  const Screen = defineComponent({ setup: (_, { expose }) => { expose({ size: () => ({ cols: 80, rows: 24 }) }); return () => h('div'); } });
+  const paneText = async (c: AgentCard) => {
+    const w = mount(MemberPane, { props: { card: c, api: { call: vi.fn().mockResolvedValue(null) } as unknown as YawbleApi }, global: { stubs: { TerminalScreen: Screen } } });
+    await flushPromises();
+    const t = w.text();
+    w.unmount();
+    return t;
+  };
+  const words = `waiting for Claude Code usage limit, resets at ${localResetTime('2026-12-14T18:30:00Z')}`;
+
+  it('a member-scoped hold shows on that member only', async () => {
+    usageHolds.value = [hold({ scope: 'member', member: 'alpha/Ann', key: 'member:alpha/Ann' })];
+    expect(await paneText(paneCard('Ann', 'claude'))).toContain(words);
+    expect(await paneText(paneCard('Bob', 'claude'))).not.toContain('usage limit');
+  });
+  it('an agent-scoped hold shows on every member of that agent, and not on another agent', async () => {
+    usageHolds.value = [hold({ member: 'beta/Zed' })];
+    expect(await paneText(paneCard('Ann', 'claude'))).toContain(words);
+    expect(await paneText(paneCard('Bob', 'codex'))).not.toContain('usage limit');
+  });
+});
+
+describe('the agent list agrees across header, dot and chip', () => {
+  it('an agent hold raised in another team shows in the sidebar dot, the Teams list and the Teams table once the team agents are known', async () => {
+    usageHolds.value = [hold({ member: 'beta/Bob' })];
+    const t = { id: 1, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 } as TeamSummary;
+    setTeamAgents('alpha', ['claude']);
+    expect(headline(holdsForTeam(usageHolds.value, 'alpha'))).not.toBeNull();
+    const side = mount(Sidebar, { props: { view: 'teams', conversations: [], teams: [t], conversationId: null, teamId: null, slots: null, remote: false } });
+    expect(side.find('[data-state=limit]').exists()).toBe(true);
+    side.unmount();
+    setTeamAgents('alpha', ['codex']);
+    expect(holdsForTeam(usageHolds.value, 'alpha')).toHaveLength(0);
+    const side2 = mount(Sidebar, { props: { view: 'teams', conversations: [], teams: [t], conversationId: null, teamId: null, slots: null, remote: false } });
+    expect(side2.find('[data-state=limit]').exists()).toBe(false);
+    side2.unmount();
+    setTeamAgents('alpha', []);
+  });
+  it('loadTeamAgents reads each team members only while an agent hold is active', async () => {
+    const call = vi.fn(async () => [card('Ann', 'claude')]);
+    const api = { call } as unknown as YawbleApi;
+    usageHolds.value = [];
+    await loadTeamAgents(api, [{ id: 1, name: 'gamma' }]);
+    expect(call).not.toHaveBeenCalled();
+    usageHolds.value = [hold()];
+    await loadTeamAgents(api, [{ id: 1, name: 'gamma' }]);
+    expect(call).toHaveBeenCalledWith('teams.agents', { teamId: 1 });
+    expect(holdsForTeam([hold({ member: 'beta/Bob' })], 'gamma')).toHaveLength(1);
+    setTeamAgents('gamma', []);
+  });
+  it('on a phone the notice buttons are 44px and full width', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/UsageWaitNotice.vue'), 'utf8');
+    expect(css).toMatch(/@media \(max-width: 700px\)\s*\{\s*\.acts button \{[^}]*flex: 1 1 100%[^}]*min-height: 44px/);
   });
 });
 

@@ -65,7 +65,7 @@ const stateLine = computed(() => {
   const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
   // A usage limit holds this member (its own, or its agent account's): the wait in words, with the time it resets.
-  const limit = holdForMember(usageHolds.value, `/`, c.member.cli);
+  const limit = holdForMember(usageHolds.value, `${c.member.team}/${c.member.name}`, c.member.cli);
   if (limit && c.state !== 'running') return cardText(limit);
   const instructions = `${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}`;
   if (c.state === 'queued') {

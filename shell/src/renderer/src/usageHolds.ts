@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { USAGE_HOLDS, USAGE_HOLD_RESUME, type UsageHold } from '../../shared/coreTypes';
+import { USAGE_HOLDS, USAGE_HOLD_RESUME, type AgentCard, type UsageHold } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { cliLabel } from './agentClis';
 import { sendsChangeEvents } from './usePoll';
@@ -72,8 +72,27 @@ export function cardText(h: UsageHold, now?: Date): string {
 export const needsPerson = (h: Pick<UsageHold, 'actionRequired'>) => h.actionRequired;
 
 /** The holds that affect a team: its own members' holds, and an agent-account hold from any team whose account a member of this team uses. */
-export function holdsForTeam(holds: UsageHold[], team: string, agentsInTeam: string[] = []): UsageHold[] {
-  return holds.filter((h) => h.active && (holdTeam(h) === team || (h.scope === 'agent' && !!h.agent && agentsInTeam.includes(h.agent))));
+export function holdsForTeam(holds: UsageHold[], team: string, agentsInTeam?: string[]): UsageHold[] {
+  const agents = agentsInTeam ?? teamAgents.value[team.toLowerCase()] ?? [];
+  return holds.filter((h) => h.active && (holdTeam(h) === team || (h.scope === 'agent' && !!h.agent && agents.includes(h.agent))));
+}
+
+/** The agents each team's members use (by lower-case team name), so the sidebar dot and the Teams list agree with the team page. */
+export const teamAgents = ref<Record<string, string[]>>({});
+export function setTeamAgents(team: string, agents: (string | null | undefined)[]): void {
+  const next = [...new Set(agents.filter((a): a is string => !!a))].sort();
+  const key = team.toLowerCase();
+  if (JSON.stringify(teamAgents.value[key] ?? []) !== JSON.stringify(next)) teamAgents.value = { ...teamAgents.value, [key]: next };
+}
+/** Reads the members' agents of every team while an agent-account hold is active (otherwise no team needs them). */
+export async function loadTeamAgents(api: YawbleApi, teams: { id: number; name: string }[]): Promise<void> {
+  if (!usageHolds.value.some((h) => h.scope === 'agent')) return;
+  await Promise.all(teams.map(async (t) => {
+    try {
+      const got = await (api.call('teams.agents', { teamId: t.id }) as Promise<AgentCard[]>);
+      if (Array.isArray(got)) setTeamAgents(t.name, got.map((c) => c.member.cli));
+    } catch { /* that team shows only its own holds */ }
+  }));
 }
 
 /** The hold that speaks for a member: its own, or its agent account's. */
