@@ -714,7 +714,7 @@ public sealed class CoreServices : IAsyncDisposable
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
             new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
-            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory);
+            ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent);
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
         _backupRpc = new BackupRpc(_host.Backups);
         BindDoctorAndBackupsToConcierge();
