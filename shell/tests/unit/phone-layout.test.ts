@@ -16,6 +16,8 @@ import LogsDialog from '../../src/renderer/src/components/LogsDialog.vue';
 import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
 import MonitorView from '../../src/renderer/src/monitor/MonitorView.vue';
 import CodeBrowser from '../../../code-browser/src/CodeBrowser.vue';
+import { reloadMembersSort } from '../../src/renderer/src/membersSort';
+import { reloadMembersViewMode } from '../../src/renderer/src/membersViewMode';
 import { NarrowQuery, SwipeMin, useNarrow, useSwipe } from '../../src/renderer/src/narrowScreen';
 import type { AgentCard, BacklogItem, BoardCard, LogSourceInfo } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -320,14 +322,18 @@ function teamApi() {
 
 describe('Teams on a phone', () => {
   it("a team's members are stacked, each one's pane showing one view (its Report first) at its own height, with no resize handles", async () => {
+    try { localStorage.clear(); } catch { /* none */ }
+    reloadMembersViewMode();
+    reloadMembersSort();
     screen(Phone);
     const { api } = teamApi();
     const w = keep(mount(TeamView, { props: { team, api, pollMs: 100_000 }, global: { stubs: { TeamSyncBanner: true } } }));
     await settle();
-    // The member tiles, one per row, then the New member tile last.
-    const cells = w.findAll('.member-cell:not(.new-cell)');
+    // The member tiles, one per row. New member is the header button, not a tile.
+    const cells = w.findAll('.member-cell');
     expect(cells).toHaveLength(2);
-    expect(w.findAll('.member-cell').at(-1)!.find('[data-test=member-card-new-tile]').exists()).toBe(true);
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
+    expect(w.get('[data-test=member-card-new]').text()).toContain('New member');
     for (const c of cells) {
       const row = c.get('[data-test=member-pane-body]');
       // One view: the chosen tab's (the Report by default); the tabs above it.
@@ -345,6 +351,9 @@ describe('Teams on a phone', () => {
   });
 
   it('at desktop width: one view per member, the member tiles with their width and height handles', async () => {
+    try { localStorage.clear(); } catch { /* none */ }
+    reloadMembersViewMode();
+    reloadMembersSort();
     screen(Desktop);
     const { api } = teamApi();
     const w = keep(mount(TeamView, { props: { team, api, pollMs: 100_000 }, global: { stubs: { TeamSyncBanner: true } } }));
@@ -352,9 +361,10 @@ describe('Teams on a phone', () => {
     const body = w.findAll('[data-test=member-pane-body]')[0]!.element as HTMLElement;
     expect(body.style.height).toMatch(/px$/);
     expect(w.find('[data-test=member-side]').exists()).toBe(false);
-    // Two members and the New member tile, each with a width and a height handle in its gaps.
-    expect(w.findAll('[data-test=member-tile-handle-w]')).toHaveLength(3);
-    expect(w.findAll('[data-test=member-tile-handle-h]')).toHaveLength(3);
+    // Two member tiles, each with a width and a height handle in its gaps. No New member tile.
+    expect(w.find('[data-test=member-card-new-tile]').exists()).toBe(false);
+    expect(w.findAll('[data-test=member-tile-handle-w]')).toHaveLength(2);
+    expect(w.findAll('[data-test=member-tile-handle-h]')).toHaveLength(2);
     expect(w.get('section.team').classes()).not.toContain('phone');
   });
 
