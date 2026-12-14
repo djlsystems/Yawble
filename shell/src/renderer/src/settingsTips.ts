@@ -41,7 +41,7 @@ export const agentsTips = {
 
 export const conciergeTips = {
   defaultAgent:
-    'The agent used for the next Concierge turn. First available chooses an agent on this computer. Changing the agent resets the model to its default.',
+    'The agent used for the next Concierge turn. First available chooses an agent on this computer. For example, pick Codex to send the next turn to Codex. Changing the agent resets the model to its default.',
   notesLimit:
     "The Concierge's notes are its memory between conversations: where your work stands and what you prefer. Every turn reads them whole, " +
     'so a higher limit remembers more but makes each turn longer. Near the limit it shortens them itself. For example, 10,000 characters is about three pages of text.',
