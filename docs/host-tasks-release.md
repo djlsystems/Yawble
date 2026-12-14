@@ -317,3 +317,30 @@ a prompt; on both that the release key's signature verifies with the pinned key;
 The one-request setup adds it as the second program (`release-mac-check`, arguments `scripts/release-platform.mjs`,
 `--platform`, `mac`, `--check-setup`); by hand, add it the same way. Press **Run now** on it once while someone is at
 the Mac, to answer the keychain's **Always Allow** for the app.
+
+## Example: signing yawble-agent's checksums, unattended (Linux)
+
+Step 4 of yawble-agent's release (its `docs/releasing.md`) signs `SHA256SUMS` with the Yawble release key, which is kept
+on one Linux computer only (`GNUPGHOME=~/.config/yawble-release/gnupg`, fingerprint
+`AB950405E905E2EA5AC9D6846E1BD9854D1BD0C3`). On that computer's **Linux Deploy** team:
+
+| Field | Value |
+|---|---|
+| Program | `node` (its full path) |
+| Arguments | `scripts/agent-checksums-sign.mjs` |
+| Runs in | the repository, folder `.` |
+| Time limit | `1800` |
+| Name | `agent-checksums-sign`, set to **Always allow** |
+
+It lists djlsystems/Yawble-agent's **draft** releases titled `staging <v> (not a release)` and takes the oldest that has
+`<v>.sealed` (Windows uploads it after its seal stage: one line, the sha256 of the sealed `SHA256SUMS`), `SHA256SUMS`
+and the three builds, and no `SHA256SUMS.asc`. It downloads them into a new temp folder, checks the sha256 of
+`SHA256SUMS` is the sealed one, that it lists exactly the three builds and that each matches (`sha256sum -c`), signs it
+with gpg (never prompting), verifies the signature is by exactly that fingerprint, checks the draft did not change
+meanwhile, and only then uploads `SHA256SUMS.asc` (never `--clobber`). Published releases and tags are never touched;
+nothing is deleted; the private key is only ever used by gpg. A draft that fails a check is reported once and tried
+again only when its files change. `--dry-run` says what it would do and changes nothing.
+
+The script `scripts/agent-signer` runs it on an **Every** trigger of 5 minutes (drafts are only visible to the
+person's `gh` sign-in, so the host task does the looking) and reports one line per draft it handled:
+`<v>: signed` or `<v>: not signed: <the failing check>`. It needs no network allow.

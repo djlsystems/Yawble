@@ -190,7 +190,7 @@ public class SandboxRefusalVerifyTests
     [InlineData(TargetOs.MacOS)]
     public async Task OffWindows_NothingIsExplained_EvenWithABuildReader(TargetOs os)
     {
-        // The launch kit's paths are this host's: a Linux or macOS host runs its own case (the macmini and fedora
+        // The launch kit's paths are this host's: a Linux or macOS host runs its own case (the macOS and Linux
         // commands in the verify notes). Production also wires no build reader off Windows (LaunchWiring.cs:137).
         if (os != TargetOsExtensions.Host) Assert.Skip($"runs on a {os} host");
         var reads = 0;

@@ -67,7 +67,7 @@ describe('a team question, formatted', () => {
     expect(offersSkip(q)).toBe(false);
   });
 
-  // The Mac mini's "Manager needs a decision" card. Its numbered list is the Results (findings), followed by a
+  // A Mac's "Manager needs a decision" card. Its numbered list is the Results (findings), followed by a
   // separate closing question: the buttons were "1. Build" ... "5. Loopback to host port 9999".
   const findingsAsk = 'The localhost verify: build, isolation and outbound checks behaved as expected, but `dotnet test` cannot run on macOS '
     + 'in the sandbox: the test host fails at TcpListener.Start with SocketException (13) Permission denied.\n\n'
