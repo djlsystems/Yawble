@@ -224,7 +224,7 @@ describe.each(Phones)('a chat on a phone, $name', ({ width, height, portrait }) 
   });
 
   it('Send sends from the one row (Enter is a new line on a phone)', async () => {
-    const w = keep(mount(Composer, { props: { teams: [], agents: [{ id: 'claude', label: 'Claude', ready: true }], cli: 'claude', teamId: null, running: false } }));
+    const w = keep(mount(Composer, { props: { api: { call: async () => ({}) } as unknown as YawbleApi, teams: [], agents: [{ id: 'claude', label: 'Claude', ready: true }], cli: 'claude', teamId: null, running: false } }));
     await w.get('[data-test=composer-text]').setValue('Hello');
     await w.get('[data-test=composer-text]').trigger('keydown', { key: 'Enter' });
     expect(w.emitted('send')).toBeUndefined();

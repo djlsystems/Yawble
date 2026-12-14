@@ -277,7 +277,7 @@ describe('dialogs on a phone: a full-screen sheet', () => {
 });
 
 describe('the Concierge on a phone', () => {
-  const props = { teams: [], agents: [{ id: 'claude', label: 'Claude Code', ready: true }], cli: 'claude', teamId: null, running: false };
+  const props = { api: { call: async () => ({}) } as unknown as YawbleApi, teams: [], agents: [{ id: 'claude', label: 'Claude Code', ready: true }], cli: 'claude', teamId: null, running: false };
 
   it('the composer is full width; Enter is a new line and Send sends; no autofocus (no keyboard on arrival)', async () => {
     setWidth(390);
@@ -543,7 +543,7 @@ describe('the phone shell around the view', () => {
   it('the Attach button carries both classes, in a phone composer and for a Visitor', async () => {
     setWidth(390);
     applyRemoteAccess('read');
-    const w = keep(mount(Composer, { props: { teams: [], agents: [], cli: 'claude', teamId: null, running: false } }));
+    const w = keep(mount(Composer, { props: { api: { call: async () => ({}) } as unknown as YawbleApi, teams: [], agents: [], cli: 'claude', teamId: null, running: false } }));
     expect(w.get('[data-test=composer]').classes()).toContain('phone');
     expect(w.get('[data-test=composer-attach]').classes()).toEqual(expect.arrayContaining(['pick', 'attach']));
   });

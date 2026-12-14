@@ -515,7 +515,7 @@ describe('Team settings > Hiring', () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
     const w = await openHiring(api([]).api);
     expect(w.get('[data-test=manage-section-title]').text()).toBe('Hiring');
-    expect(w.get('[data-test=team-allow-hiring]').exists()).toBe(true);
+    expect(w.find('[data-test=team-allow-hiring]').exists()).toBe(true);
   });
 });
 

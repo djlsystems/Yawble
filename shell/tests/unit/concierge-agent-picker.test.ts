@@ -5,7 +5,7 @@ import ConciergeAgentPicker from '../../src/renderer/src/components/ConciergeAge
 import { conciergeDefaults } from '../../src/renderer/src/conciergeDefault';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-function fakeApi(initial = { defaultAgent: 'claude', savedAgent: 'claude', savedModel: 'opus', effectiveAgent: 'claude', effectiveModel: 'opus', fallbackReason: null as string | null }) {
+function fakeApi(initial = { defaultAgent: 'claude', savedAgent: 'claude', savedModel: 'opus' as string | null, effectiveAgent: 'claude', effectiveModel: 'opus', fallbackReason: null as string | null }) {
   const calls: { method: string; params: any }[] = [];
   let defaults = initial;
   const api: YawbleApi = {
