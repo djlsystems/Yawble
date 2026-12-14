@@ -396,6 +396,8 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Monitor.CodeEvents(_database));
         // runs.processes: each going run's processes and memory.
         Window.RunProcesses = RunProcesses;
+        // runs.cloudPace: the wait of the one Yawble Cloud call pacer.
+        Window.CloudPacer = Launch.CloudPacer;
         // A Save refuses an integration no web API and no mailbox of that name exists for.
         Func<string, string, bool> scriptIntegrationExists = (_, name) => ScriptChecks.IntegrationExists(_database, name);
         Window.Scripts = new Yawble.Core.Ui.ScriptsRpc(Bus, ScriptStore, ScriptFolders, ScriptRunner, Events, ScriptProposals, ScriptTools, scriptIntegrationExists)
@@ -474,6 +476,7 @@ public sealed class CoreServices : IAsyncDisposable
             AgentResolver)
         {
             YawbleAgentNotReady = _yawbleAgent.NotReady,
+            AvailableAgents = ct => Yawble.Core.Agents.AgentReadiness.ChoicesAsync(Clis, ct),
         };
         BindCodeConciergeToScripts();
         BindConciergeToBus();
@@ -761,6 +764,7 @@ public sealed class CoreServices : IAsyncDisposable
             _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
             // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
             cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
+        Concierge.ModelOffered = async (cli, model, ct) => Yawble.Core.Agents.ModelCatalog.IsOffered(await catalog.ListAsync(cli, false, ct), model, cli);
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
         // Command line, default model, run records, versions and updates for Settings > Agents and Member settings.

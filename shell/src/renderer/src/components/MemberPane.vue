@@ -12,6 +12,8 @@ import Icon from './Icon.vue';
 import MemberActivity from './MemberActivity.vue';
 import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
+import { cardText, holdForMember, usageHolds } from '../usageHolds';
+import { cloudPace, paceCardText, paceSecondsLeft } from '../cloudPace';
 import { displayName, isPolicyRefusedStart, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
 import MemberSettingsDialog from './MemberSettingsDialog.vue';
 import { renderMarkdown } from '../markdown';
@@ -63,6 +65,9 @@ const stateLine = computed(() => {
     ? rateLimitedLine(c.lastRunReason) : '';
   const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
+  // A usage limit holds this member (its own, or its agent account's): the wait in words, with the time it resets.
+  const limit = holdForMember(usageHolds.value, `/`, c.member.cli);
+  if (limit && c.state !== 'running') return cardText(limit);
   const instructions = `${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}`;
   if (c.state === 'queued') {
     const held = holdText(c);
@@ -71,7 +76,11 @@ const stateLine = computed(() => {
   }
   // Work held for another run, a paused team or anything else is no place in the run queue.
   if (c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending') return joinRate(`${waitSays(c.state, c.waitsFor)} · ${instructions}`);
-  if (c.state === 'running') return '';
+  if (c.state === 'running') {
+    // The computer's one Yawble Cloud pacer holds calls back: a running member says so (its own wording, not a provider's usage limit).
+    const left = paceSecondsLeft(cloudPace.value, clock.value);
+    return left == null ? '' : paceCardText(left);
+  }
   // A run the person stopped (class "stopped", recorded failed) is no failure: it says who stopped it.
   if (c.lastRunState !== 'completed' && c.lastRunState !== 'interrupted' && isStoppedRun({ state: c.lastRunState, failureClass: c.lastRunFailureClass, attention: c.attention })) return 'last run stopped by you';
   // The agent finished; the app could not bring its branch into the team repository (the reason says why).

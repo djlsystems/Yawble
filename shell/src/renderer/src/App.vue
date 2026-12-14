@@ -8,6 +8,7 @@ import {
 } from './lazy';
 import { skillLink } from './skillLink';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { loadUsageHolds } from './usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
 import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
@@ -169,6 +170,7 @@ async function refresh() {
     const next = await api.call('app.overview');
     noteChangeEvents(api, next);
     setIfChanged(overview, next); // the same answer again draws nothing
+    void loadUsageHolds(api); // the usage-limit waits the sidebar and the team pages show
     setHostRuns(hostTasksOf(next)); // the host runs every page shows; null (unread) keeps what shows
     error.value = null;
     if (selected.value !== null && !next.teams.some((t) => t.id === selected.value)) selected.value = null;
@@ -192,7 +194,12 @@ async function loadConversations() {
 async function loadAgents() {
   try {
     const found = await api.call('agents.detect');
-    agents.value = found.filter((c) => c.found).map((c) => ({ id: c.cliId, label: cliLabel(c.cliId), ready: !c.wrongAgent && c.signIn?.status === 'signed-in' }));
+    agents.value = found.map((c) => ({
+      id: c.cliId,
+      label: cliLabel(c.cliId),
+      ready: !!c.found && !c.wrongAgent && c.signIn?.status === 'signed-in',
+      unavailableReason: !c.found ? 'Not installed' : c.wrongAgent ? 'Wrong CLI version' : c.signIn?.status !== 'signed-in' ? 'Not signed in' : null,
+    }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
     const rows = await api.call('agentProfiles.list');

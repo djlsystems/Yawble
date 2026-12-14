@@ -1,18 +1,23 @@
 import { ref } from 'vue';
 import type { YawbleApi } from '../../shared/ipc';
+import type { ConciergeDefaults } from '../../shared/coreTypes';
 
 /**
- * The saved Concierge default agent (Settings > Concierge, concierge.defaults): the agent a new chat in the window starts
- * on when it is ready (App.vue defaultCli). Shared so a change saved on the Concierge tab applies to the next new chat at
- * once. null: none saved, or an older core without concierge.defaults (then the first ready agent).
+ * The saved Concierge selection returned by the core. The core persists it per computer and applies it to every
+ * Concierge turn; this cache keeps labels and Settings in this renderer current after a successful save.
  */
 export const savedConciergeAgent = ref<string | null>(null);
+export const conciergeDefaults = ref<ConciergeDefaults | null>(null);
+export function rememberConciergeDefaults(d: ConciergeDefaults) {
+  conciergeDefaults.value = d;
+  savedConciergeAgent.value = d.defaultAgent ?? null;
+}
 
 export async function loadConciergeDefault(api: YawbleApi): Promise<void> {
   try {
     const d = await api.call('concierge.defaults');
-    savedConciergeAgent.value = d?.defaultAgent ?? null;
-  } catch { savedConciergeAgent.value = null; /* an older core: the first ready agent */ }
+    rememberConciergeDefaults(d);
+  } catch { savedConciergeAgent.value = null; conciergeDefaults.value = null; /* an older core: the first ready agent */ }
 }
 
 /**

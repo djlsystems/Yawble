@@ -41,9 +41,7 @@ export const agentsTips = {
 
 export const conciergeTips = {
   defaultAgent:
-    'The agent CLI a new Concierge conversation runs on. "First available on this computer" takes, in a fixed order (Claude Code, Codex, Grok, ' +
-    'Copilot, Antigravity), the first agent CLI that is installed and signed in; when none is, Claude Code. ' +
-    'Conversations you already have keep their own agent. For example, pick Codex here and your next new conversation runs on Codex.',
+    'The agent used for the next Concierge turn. First available chooses an agent on this computer. Changing the agent resets the model to its default.',
   notesLimit:
     "The Concierge's notes are its memory between conversations: where your work stands and what you prefer. Every turn reads them whole, " +
     'so a higher limit remembers more but makes each turn longer. Near the limit it shortens them itself. For example, 10,000 characters is about three pages of text.',

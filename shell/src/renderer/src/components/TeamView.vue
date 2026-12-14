@@ -33,6 +33,10 @@ import { useBusy } from '../busy';
 import { closeCode, codeTarget, openCode } from '../codeDialog';
 import { gitRequest } from '../commitView';
 import TeamSyncBanner from './TeamSyncBanner.vue';
+import UsageWaitNotice from './UsageWaitNotice.vue';
+import CloudPaceNotice from './CloudPaceNotice.vue';
+import { loadCloudPace } from '../cloudPace';
+import { headline, holdsForTeam, usageHolds } from '../usageHolds';
 import { renderMarkdown } from '../markdown';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { useImageAttachments } from '../imageAttachments';
@@ -140,6 +144,7 @@ async function refresh(withBottleneck = true) {
     setIfChanged(cards, got[0]);
     setIfChanged(decisions, got[1]);
     setIfChanged(asks, got[2]);
+    void loadCloudPace(api, got[0].some((c) => c.state === 'running'));
     loaded.value = true;
     refreshError.value = null;
   } catch (e) {
@@ -152,6 +157,11 @@ async function refresh(withBottleneck = true) {
 // The thing being worked on (e.g. "ask-12", "decision-204", "tell"): its buttons are held and the clicked one shows
 // the shared spinner until the core answers (useBusy), since approving or answering can take a moment.
 const busy = useBusy();
+/** The usage-limit holds that affect this team (its members', and an agent account's they share). */
+const teamHolds = computed(() => holdsForTeam(usageHolds.value, props.team.name, cards.value.map((c) => c.member.cli)));
+const teamHold = computed(() => headline(teamHolds.value));
+function switchAgents(affected: Card[]) { agentBatch.value = affected; }
+const usageChanged = () => act(() => Promise.resolve());
 const busyFor = (key: string, work: () => Promise<unknown>, action = '') => () => busy.run(key, () => act(work), action);
 
 async function act(work: () => Promise<unknown>) {
@@ -400,7 +410,7 @@ defineExpose({ refresh, openDocuments });
            tests read) but are hidden: the counts show as chips. -->
       <div class="titleline" data-test="team-title">
         <h2><span class="title-prefix">Team </span>{{ team.name }}</h2>
-        <TeamStateChip :team="team" class="page-state" data-test="team-page-state" />
+        <TeamStateChip :team="team" :hold="teamHold" class="page-state" data-test="team-page-state" />
         <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
@@ -436,6 +446,8 @@ defineExpose({ refresh, openDocuments });
       This team is paused: what it is told waits and runs when you resume it.
       <button class="primary" v-change data-test="team-resume-banner" :disabled="busy.is('resume')" :aria-busy="busy.is('resume')" @click="resume"><BusyLabel :busy="busy.is('resume')" text="Resuming…">Resume</BusyLabel></button>
     </p>
+    <UsageWaitNotice v-if="teamHolds.length && !team.archived" :api="api" :holds="teamHolds" :cards="cards" @switch="switchAgents" @changed="usageChanged" />
+    <CloudPaceNotice v-if="!team.archived" />
     <!-- A phone: the "commits behind" bar goes under Tell the Manager, so Tell stays the first row. -->
     <TeamSyncBanner v-if="!phone" :key="team.id" :api="api" :team="team" />
     <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />

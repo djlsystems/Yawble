@@ -8,6 +8,8 @@ import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
 import AlertMark from './AlertMark.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
+import { headline, holdsForTeam, usageHolds } from '../usageHolds';
+const holdOf = (t: { name: string }) => headline(holdsForTeam(usageHolds.value, t.name));
 import StallLine from './StallLine.vue';
 import { usePhone } from '../phone';
 
@@ -93,7 +95,7 @@ function pick(id: number, e: MouseEvent) {
               <AlertMark :count="teamAlerts?.[t.id] ?? 0" />
             </span>
           </td>
-          <td class="st"><TeamStateChip :team="t" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" /></td>
+          <td class="st"><TeamStateChip :team="t" :hold="holdOf(t)" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" /></td>
           <td class="nowrap" data-test="teams-members">{{ memberCounts(t) }}</td>
           <td class="num" data-test="teams-running">{{ t.running }}</td>
           <td class="num" data-test="teams-queued">{{ t.queued }}</td>

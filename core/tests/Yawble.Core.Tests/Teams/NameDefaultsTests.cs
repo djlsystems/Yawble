@@ -539,7 +539,7 @@ public class NameDefaultsTests
     }
 
     [Fact]
-    public async Task ConciergeDefault_AppliesToNewConversationsOnly_AnExistingOneKeepsItsAgent()
+    public async Task ConciergeDefault_AppliesToTheNextTurnOfEveryConversation()
     {
         using var db = new TempDb();
         await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
@@ -557,15 +557,15 @@ public class NameDefaultsTests
         await service.DispatchAsync("concierge.setDefaults", new JsonObject { ["defaultAgent"] = "grok" }, Ct);
         await service.DispatchAsync("concierge.send", new JsonObject { ["id"] = first, ["text"] = "again" }, Ct);
         await Wait.UntilAsync(async () => (await Get(first))["running"]?.GetValue<bool>() == false, "the second turn ends");
-        Assert.Equal("codex", (await Get(first))["cli"]!.GetValue<string>()); // the existing one keeps its agent
+        lock (launches) Assert.Equal(AgentCli.Grok, launches[1].Subject!.Cli);
 
         var second = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "new one" }, Ct))!["id"]!.GetValue<string>();
         await Wait.UntilAsync(async () => (await Get(second))["running"]?.GetValue<bool>() == false, "the new turn ends");
         Assert.Equal("grok", (await Get(second))["cli"]!.GetValue<string>());
-        // A caller that names its agent keeps it.
+        // The saved selection also applies when an older caller sends a cli field.
         var third = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "mine", ["cli"] = "claude" }, Ct))!["id"]!.GetValue<string>();
         await Wait.UntilAsync(async () => (await Get(third))["running"]?.GetValue<bool>() == false, "the third turn ends");
-        Assert.Equal("claude", (await Get(third))["cli"]!.GetValue<string>());
+        Assert.Equal("grok", (await Get(third))["cli"]!.GetValue<string>());
     }
 
     [Fact]

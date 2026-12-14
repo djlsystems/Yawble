@@ -32,6 +32,9 @@ public sealed class LaunchWiring : IAsyncDisposable
     /// <summary>The gateway's latest Grok sign-in outcome (the Agents tile); null when the launcher is off.</summary>
     public GrokSignInWatch? GrokSignIn => _gatewayHost?.GrokSignIn;
 
+    /// <summary>The one Yawble Cloud call pacer of this computer (runs.cloudPace); null when the launcher is off.</summary>
+    public Gateway.CloudPacer? CloudPacer => _gatewayHost?.CloudPacer;
+
     public Gateway.IHostRefusals? HostRefusals
     {
         get => _gatewayHost?.Refusals;

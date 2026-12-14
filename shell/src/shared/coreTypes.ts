@@ -1095,6 +1095,11 @@ export const CONCIERGE_RETROS = 'concierge_retros';
 /** Settings > Concierge (concierge.defaults / setDefaults): the default agent, the notes limit and its choices, and the notes now. */
 export interface ConciergeDefaults {
   defaultAgent: string | null;
+  savedAgent: string | null;
+  savedModel: string | null;
+  effectiveAgent: string | null;
+  effectiveModel: string | null;
+  fallbackReason: string | null;
   /** Older cores: absent (no Notes block). */
   notesLimit?: number;
   notesLimits?: number[];
@@ -1859,6 +1864,10 @@ export interface UsageHoldsAnswer { holds: UsageHold[]; maxAutomaticResumes: num
 export const USAGE_HOLDS = 'bus.usageHolds';
 export const USAGE_HOLD_RESUME = 'bus.usageHoldResume';
 
+/** runs.cloudPace: this computer's one Yawble Cloud call pacer: calls waiting, the runs they belong to, when they go on (ISO, null when none waits), the runs that called, and the core's now (ISO). */
+export interface CloudPace { waitingCalls: number; waitingRuns: number; resumesAt: string | null; activeRuns: number; now: string }
+export const CLOUD_PACE = 'runs.cloudPace';
+
 // ---- code ----
 
 /** code.open params: team and member each by name or id (team/teamId, member/memberId); a member is required. */
@@ -1888,7 +1897,7 @@ export interface CodeDownloadChunk { name: string; base64: string; size: number;
 /** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
 export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
 /** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
-export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; notesLimit?: number; lessonsLimit?: number };
+export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; model?: string | null; notesLimit?: number; lessonsLimit?: number };
 
 // ---- deliverables ----
 

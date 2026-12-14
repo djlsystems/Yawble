@@ -146,27 +146,20 @@ public sealed class YawbleAgentCloudOnlyTests
             YawbleAgentNotReady = NotReady,
         };
 
-        // Chosen by name, or as the default agent.
-        foreach (var p in new[] { new JsonObject { ["text"] = "hello", ["cli"] = "yawble-agent" }, new JsonObject { ["text"] = "hello" } })
-        {
-            var refused = await Assert.ThrowsAsync<RpcException>(() => service.DispatchAsync("concierge.send", p, Ct));
-            Assert.Equal(("unavailable", NotLinked), (refused.Code, refused.Message));
-        }
+        var refused = await Assert.ThrowsAsync<RpcException>(() => service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct));
+        Assert.Equal(("unavailable", NotLinked), (refused.Code, refused.Message));
         Assert.Empty((await service.DispatchAsync("concierge.list", null, Ct))!.AsArray());
         // Generate (the default agent's one-off run) is refused the same way.
         Assert.Equal(("unavailable", NotLinked), await CodeAndMessage(() => service.GenerateNamesAsync("en-US", Ct)));
 
-        // A chat on another agent is not refused; switching it to Yawble Agent is.
+        // An older caller's cli field does not override the selected agent.
         defaultAgent = "claude";
         var id = (await service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello" }, Ct))!["id"]!.GetValue<string>();
         await Wait.UntilAsync(() => Volatile.Read(ref launched) == 1, "the claude turn's launch");
         await Wait.UntilAsync(async () => (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!["turn"] is null, "the turn's end");
         _notReady = NotSignedIn;
-        var switched = await Assert.ThrowsAsync<RpcException>(() =>
-            service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "again", ["cli"] = "yawble-agent" }, Ct));
-        Assert.Equal(("unavailable", NotSignedIn), (switched.Code, switched.Message));
-        Assert.Equal("claude", (await service.DispatchAsync("concierge.get", new JsonObject { ["id"] = id }, Ct))!["cli"]!.GetValue<string>());
-        Assert.Equal(1, Volatile.Read(ref launched));
+        await service.DispatchAsync("concierge.send", new JsonObject { ["id"] = id, ["text"] = "again", ["cli"] = "yawble-agent" }, Ct);
+        await Wait.UntilAsync(() => Volatile.Read(ref launched) == 2, "the next turn's launch");
     }
 
     private static async Task<(string, string)> CodeAndMessage(Func<Task> call)
