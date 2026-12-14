@@ -307,13 +307,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     {
         // A screen's read (the board is polled while it is open): the teams, cards and questions are read without the bus gate.
         var teams = await bus.TeamsForScreenAsync(ct);
-        var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId, string? LastRunFailureClass, string? LastRunReason)>(StringComparer.OrdinalIgnoreCase);
+        var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId, string? LastRunFailureClass, string? LastRunReason, bool PolicyRefusedStart)>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in teams.Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
         {
             var agents = await bus.AgentCardsForScreenAsync(t.Id, ct);
             var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var reports = await bus.LatestReportsAsync(t.Name, ct);
-            foreach (var c in agents) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.Routes.MonitorRoutes.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId, c.LastRunFailureClass, c.LastRunReason);
+            foreach (var c in agents) running[$"{t.Name}/{c.Member.Name}"] = (c.State, Ui.Routes.MonitorRoutes.Attention(c, asking, reports), c.Lease, c.LeaseWhat, c.LeasePosition, c.DecisionId, c.LastRunFailureClass, c.LastRunReason, bus.PolicyRefusedStart(c.Member.Id) is not null);
         }
         var list = new JsonArray();
         var live = await bus.LiveActivityAsync(ct);
@@ -350,6 +350,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     ["decisionId"] = s.DecisionId,
                     ["lastRunFailureClass"] = s.LastRunFailureClass,
                     ["lastRunReason"] = s.LastRunReason,
+                    ["policyRefusedStart"] = s.PolicyRefusedStart,
                 };
                 // The heavy-work lease is the member's, for one run: it shows on the card that member is working on (its
                 // newest open card), not on its other cards.
