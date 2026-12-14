@@ -700,6 +700,8 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
     /// <summary><see cref="Sweep"/>, whose giving back of space stops between two steps when <paramref name="ct"/> ends.</summary>
     private IReadOnlyDictionary<string, long> SweepUntil(CancellationToken ct)
     {
+        try { new Transcripts.TranscriptStore(dataDir, connectionString, _clock).RecoverAbandoned(log); }
+        catch (SqliteException e) { log?.Invoke($"Transcript recovery failed: {e.Message}"); }
         var done = new Dictionary<string, long>();
         long rows = 0;
         foreach (var id in LogSources.All.Where(s => s.Prune is not null).Select(s => s.Id).Concat(FileLogs.All.Select(f => f.Id)))

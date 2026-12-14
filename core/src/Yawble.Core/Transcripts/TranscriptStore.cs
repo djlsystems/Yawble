@@ -14,11 +14,22 @@ public sealed record TranscriptInfo(long RunId, string Member, string Path, Date
 /// </summary>
 public sealed class TranscriptStore(string dataDir, string connectionString, TimeProvider? clock = null)
 {
+    private sealed class Lifecycle
+    {
+        internal readonly HashSet<long> Writers = [];
+    }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lifecycle> Lifecycles = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly Lifecycle _lifecycle = Lifecycles.GetOrAdd(Path.GetFullPath(new SqliteConnectionStringBuilder(connectionString).DataSource), _ => new());
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public string Root => Path.Combine(dataDir, "transcripts");
 
     public TranscriptWriter Open(long runId, string team, string member)
+    {
+        lock (_lifecycle) return OpenLocked(runId, team, member);
+    }
+
+    private TranscriptWriter OpenLocked(long runId, string team, string member)
     {
         var dir = Path.Combine(Root, Safe(team), Safe(member));
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
@@ -27,10 +38,12 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
         var options = new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.Read };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         var stream = new FileStream(path, options);
-        Exec("""
+        try { Exec("""
             INSERT INTO transcripts (run_id, member, path, started_at, bytes) VALUES ($r, $m, $p, $s, $b)
             ON CONFLICT(run_id) DO UPDATE SET ended_at = NULL;
-            """, ("$r", runId), ("$m", $"{team}/{member}"), ("$p", path), ("$s", Now()), ("$b", stream.Length));
+            """, ("$r", runId), ("$m", $"{team}/{member}"), ("$p", path), ("$s", Now()), ("$b", stream.Length)); }
+        catch { stream.Dispose(); throw; }
+        _lifecycle.Writers.Add(runId);
         return new TranscriptWriter(this, runId, stream);
     }
 
@@ -49,8 +62,49 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
     /// <summary>The whole transcript (for the replay buffer and the run history), or null if there is none.</summary>
     public byte[]? Read(long runId) => Find(runId) is { } info && File.Exists(info.Path) ? File.ReadAllBytes(info.Path) : null;
 
-    internal void Closed(long runId, long bytes) =>
-        Exec("UPDATE transcripts SET ended_at = $e, bytes = $b WHERE run_id = $r;", ("$e", Now()), ("$b", bytes), ("$r", runId));
+    internal void Closed(long runId, long bytes)
+    {
+        lock (_lifecycle)
+        {
+            Exec("UPDATE transcripts SET ended_at = $e, bytes = $b WHERE run_id = $r;", ("$e", Now()), ("$b", bytes), ("$r", runId));
+            _lifecycle.Writers.Remove(runId);
+        }
+    }
+
+    /// <summary>Closes abandoned transcripts. The writer registration spans Open through disposal, including
+    /// launch before sandbox registration and output draining after sandbox removal. All stores for this database
+    /// share the gate, so a sweep cannot mistake either boundary for an abandoned run.</summary>
+    internal void RecoverAbandoned(Action<string>? log = null)
+    {
+        lock (_lifecycle)
+        {
+            using var c = Db.OpenLog(connectionString);
+            var rows = new List<(long Id, string Path, string? End)>();
+            using (var cmd = c.Command("SELECT t.run_id, t.path, r.ended_at FROM transcripts t LEFT JOIN run_records r ON r.id = t.run_id WHERE t.ended_at IS NULL;"))
+            using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                    if (!_lifecycle.Writers.Contains(reader.GetInt64(0)))
+                        rows.Add((reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            foreach (var row in rows)
+            {
+                try
+                {
+                    var end = row.End;
+                    if (end is null)
+                    {
+                        var file = new FileInfo(row.Path);
+                        // Missing files are closed now and removed by the missing-transcript sweep.
+                        end = file.Exists ? new DateTimeOffset(file.LastWriteTimeUtc).ToString("O", CultureInfo.InvariantCulture) : Now();
+                    }
+                    c.Exec("UPDATE transcripts SET ended_at = $e WHERE run_id = $r AND ended_at IS NULL;", ("$e", end), ("$r", row.Id));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    log?.Invoke($"Transcript recovery failed for run {row.Id}: {e.Message}");
+                }
+            }
+        }
+    }
 
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
 
