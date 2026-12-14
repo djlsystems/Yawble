@@ -19,6 +19,7 @@ else echo "skipped scripts/tests/release-functions.tests.ps1: no PowerShell on P
 node --test scripts/tests/build-version-stamp.test.mjs
 # One platform's release (scripts/release-platform.mjs) against a fake gh, git and build (nothing real runs).
 node --test scripts/tests/release-platform.test.mjs
+node --test scripts/tests/agent-checksums-sign.test.mjs
 # The Windows installer's NSIS hooks (the uninstaller removes the data), in a fake NSIS (no makensis, no installer).
 node --test packaging/tests/nsis-include.test.mjs
 # Where the Windows signing hook finds its tools (empty files in a temp folder stand in for them; nothing is signed).
