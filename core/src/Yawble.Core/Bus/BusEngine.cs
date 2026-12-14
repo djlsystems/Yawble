@@ -335,6 +335,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
             if (_store.Team(target.TeamId) is { Archived: true } archived)
                 throw ArchivedRefusal(archived.Name);
+            RefuseIfPolicyBlocked(target);
             if (causation is { } cause) CheckDepth(cause);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), MessageTypes.PersonSource, causation));
         }, ct);
@@ -395,6 +396,16 @@ public sealed partial class BusEngine : IAsyncDisposable
         new("archived", $"'{team}' is archived, and an archived team does no work. Nothing was sent. Unarchive it first (it comes back paused), then resume it.");
 
     /// <summary>
+    /// A member whose start was refused by the effective policy takes no new work until a policy save clears the mark.
+    /// The tell is refused with that reason and nothing is queued.
+    /// </summary>
+    private void RefuseIfPolicyBlocked(MemberRef target)
+    {
+        if (Policies?.PolicyRefusedStart(target.Id) is not { Length: > 0 } reason) return;
+        throw new BusRefusal("policy_refused", reason);
+    }
+
+    /// <summary>
     /// The refusals of an answer (under the gate): the member, an archived team, the depth limit, the decision still
     /// unanswered, and an old question's reopen not given.
     /// </summary>
@@ -403,6 +414,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
         if (_store.Team(target.TeamId) is { Archived: true } archived)
             throw ArchivedRefusal(archived.Name);
+        RefuseIfPolicyBlocked(target);
         CheckDepth(decision);
         if (_store.OpenDecisions(team).Any(m => m.Seq == decision)) return target;
         var old = _store.OldDecisions(team).FirstOrDefault(o => o.Question.Seq == decision) ?? throw new BusRefusal("no_such_decision", AnsweredAlready);
@@ -440,12 +452,22 @@ public sealed partial class BusEngine : IAsyncDisposable
             {
                 throw new BusRefusal("not_allowed", "members may tell only the Manager; telling a member is the Manager's");
             }
+            RefuseIfPolicyBlocked(target);
             CheckDepth(run.Causation);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), run.Member.Qualified, run.Causation));
         }, ct);
 
     /// <summary>The board's service (Board/BoardService.cs), for the Manager's board and backlog tools; set at start.</summary>
     public Board.BoardService? Board { get; set; }
+
+    /// <summary>
+    /// The policy store on this bus's database. A refused start is marked here, and the saves in that store clear it.
+    /// Null in a test that never sets it: tells and the queue behave as before.
+    /// </summary>
+    public Policy.PolicyStore? Policies { get; set; }
+
+    /// <summary>The refusal text on this member, or null when a policy save has cleared it (or it was never set).</summary>
+    public string? PolicyRefusedStart(long memberId) => Policies?.PolicyRefusedStart(memberId);
 
     /// <summary>The person's integrations (their CLIs under rules), offered to agents as tools; null when not wired.</summary>
     public Integrations.IntegrationService? Integrations { get; set; }
@@ -915,6 +937,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             retryByRun ??= TranscriptRetryByRun();
             return retryByRun.TryGetValue(run.Id, out var retryAt) && now < retryAt;
         }
+        bool HeldForPolicyRefused(MemberRef member) =>
+            Policies?.PolicyRefusedStart(member.Id) is { Length: > 0 };
         foreach (var (group, retroOnly) in waiting)
         {
             // A subscriber is "<team>/<name>", the team ending at the first '/'.
@@ -930,6 +954,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 _notStartedUntil.Remove(member.Id);
             }
             if (HeldForRateLimitedRun(member)) continue; // retryAfter still ahead: the work stays unstarted
+            if (HeldForPolicyRefused(member)) continue; // a refused policy: no card starts until a policy save
             var waiter = _leaseWaiters.FindIndex(w => w.MemberId == member.Id);
             if (waiter >= 0 && !queued.Contains(member.Id))
             {
@@ -1115,6 +1140,9 @@ public sealed partial class BusEngine : IAsyncDisposable
                 if (wakeManager is not null && result.Succeeded) DeclareQuietTriggerDeliverable(run);
                 if (!result.Succeeded) _store.SetFailureClass(run.RunId, result.FailureClass ?? FailureClasses.Failed);
             });
+            // The mark outlives the run's text: a policy save clears it, and the failed row stays as it was.
+            if (!result.Succeeded && Policy.PolicyStore.IsRefusedStart(result.FailureClass, result.Reason))
+                Policies?.MarkPolicyRefusedStart(run.Member.Id, result.Reason!);
             // The idle reminder is decided in the next pump pass, after what the run published has been delivered.
             if (result.Succeeded) _endedRuns.Add(run);
             _stall.RunEnded(); // the stall watcher looks at once in the next pass

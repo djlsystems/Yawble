@@ -47,9 +47,12 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
 
     /// <summary>
     /// The install a launch would use for a CLI id, including its denied config folders.
-    /// A test supplies a fake install. Null: those folders are read from this computer and no CLI is run.
+    /// A test supplies a fake install. Null: the CLI is detected on this computer as it is at launch.
     /// </summary>
     public Func<string, CliInstall>? CliInstallFor { get; set; }
+
+    internal Func<DetectionHost> DetectionHostFor { get; set; } = DetectionHost.ForThisHost;
+    internal IHostFolders HostFolders { get; set; } = DiskFolders.Instance;
 
     /// <summary>The built-in agents' names (the CLI's name, lower case).</summary>
     public static string BuiltInName(AgentCli cli) => cli.Id();
@@ -254,27 +257,12 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     {
         var id = cli.Id();
         if (CliInstallFor is { } given) return given(id);
-        IReadOnlyList<string> denied = [];
-        try
-        {
-            var host = DetectionHost.ForThisHost();
-            var detector = CliDetectorRegistry.Default.FirstOrDefault(d => string.Equals(d.CliId, id, StringComparison.OrdinalIgnoreCase));
-            if (detector is not null) denied = detector.ConfigFolders(host);
-        }
-        catch (IOException) { denied = []; }
-        catch (UnauthorizedAccessException) { denied = []; }
-        var windows = TargetOsExtensions.Host == TargetOs.Windows;
-        var sep = windows ? "\\" : "/";
-        var root = windows ? @"C:\yawble-cli" : "/tmp/yawble-cli";
-        return new CliInstall
-        {
-            ExecutablePath = root + sep + id,
-            Command = [id],
-            ReadOnlyFolders = [],
-            ConfigDenied = denied,
-            PathFolders = [],
-            Placeholder = true,
-        };
+        var host = DetectionHostFor();
+        var registry = new CliDetectorRegistry(CliDetectorRegistry.Default, () => host);
+        var detected = Task.Run(() => registry.DetectOneAsync(id, CancellationToken.None)).GetAwaiter().GetResult();
+        if (detected is not { Found: true, ExecutablePath: not null })
+            return CliInstall.Missing(host.Os, Path.Combine(host.Home, ".yawble", "bin"), id);
+        return CliInstall.FromDetected(host.Os, host.Home, detected, HostFolders, HostPathCanonicalizer.Canonicalize);
     }
 
     private bool TryLayout(long memberId, AgentCli cli, CliInstall install, out RunLayout layout)
