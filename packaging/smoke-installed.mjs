@@ -93,7 +93,6 @@ try {
     sdk: await window.locator('[data-test=sandbox-sdk]').textContent(),
     contract: await window.locator('[data-test=sandbox-contract]').textContent(),
     sends: await window.locator('[data-test=sandbox-sends]').textContent(),
-    backends: await window.locator('[data-test=backends-json]').textContent(),
     hostChecks,
     guardrail,
     resourcesPath,
