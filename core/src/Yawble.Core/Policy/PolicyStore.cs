@@ -30,6 +30,18 @@ public delegate IReadOnlyList<string> PolicyDryRun(GlobalPolicy global, PolicyPa
 /// </summary>
 public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = null, Func<string, string>? canonicalize = null)
 {
+    /// <summary>The sentence a launch returns when the effective policy is refused. A start that ends with it is marked.</summary>
+    public const string RefusedStartPhrase = "the effective policy is refused";
+
+    private readonly object _columnGate = new();
+    private bool _columnReady;
+
+    /// <summary>A run that did not start because the effective policy was refused: class start_failed and this phrase.</summary>
+    public static bool IsRefusedStart(string? failureClass, string? reason) =>
+        failureClass == Bus.FailureClasses.StartFailed
+        && reason is not null
+        && reason.Contains(RefusedStartPhrase, StringComparison.Ordinal);
+
     /// <summary>The standard dry run: compile a headless sample run and ask the sandbox (<see cref="SandboxRequestValidator"/>).</summary>
     public static PolicyDryRun ThroughSandbox { get; } = (global, o, loosen, layout) =>
     {
@@ -129,7 +141,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         var errors = merged.Violations.Concat(merged.Widening).ToList();
         if (errors.Count == 0 && dryRun is not null) errors.AddRange(dryRun(global, overridePatch, current.Loosen, layout));
         if (errors.Count > 0) throw new PolicyException(errors);
-        Upsert(memberId, "override_json = $o", ("$o", overridePatch.IsEmpty ? DBNull.Value : overridePatch.ToJson().ToJsonString()));
+        Upsert(memberId, "override_json = $o, policy_refused_start = NULL", ("$o", overridePatch.IsEmpty ? DBNull.Value : overridePatch.ToJson().ToJsonString()));
     }
 
     /// <summary>What saving this loosen block would loosen, exactly: the list the person must confirm.</summary>
@@ -155,7 +167,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         if (errors.Count == 0 && dryRun is not null) errors.AddRange(dryRun(global, current.Override, loosen, layout));
         if (errors.Count > 0) throw new PolicyException(errors);
         var empty = loosen.IsEmpty;
-        Upsert(memberId, "loosen_json = $l, loosen_summary = $s, loosen_approved_at = $a",
+        Upsert(memberId, "loosen_json = $l, loosen_summary = $s, loosen_approved_at = $a, policy_refused_start = NULL",
             ("$l", empty ? DBNull.Value : loosen.ToJson().ToJsonString()),
             ("$s", empty ? DBNull.Value : string.Join('\n', confirmed)),
             ("$a", empty ? DBNull.Value : Now()));
@@ -418,6 +430,9 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
                 ON CONFLICT (team_id, path) DO UPDATE SET access = excluded.access, added_by = excluded.added_by, added_via = excluded.added_via, added_at = excluded.added_at;
                 """,
                 ("$t", teamId), ("$p", stored), ("$a", access), ("$by", addedBy), ("$via", addedVia), ("$at", Now()));
+            // A folder that was written changes every member's next launch. Their refused-start marks clear with it.
+            c.Exec(tx, "UPDATE member_policy SET policy_refused_start = NULL WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);",
+                ("$t", teamId));
             tx.Commit();
             return stored;
         }
@@ -511,6 +526,24 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         return [.. list.OrderByDescending(g => g.Path.Length).ThenByDescending(g => g.CanWrite)];
     }
 
+    /// <summary>The refusal text kept on this member until a successful override, loosen, or folder save. Null when none.</summary>
+    public string? PolicyRefusedStart(long memberId)
+    {
+        using var c = Open();
+        return c.ScalarString("SELECT policy_refused_start FROM member_policy WHERE member_id = $m;", ("$m", memberId));
+    }
+
+    /// <summary>Remembers that this member's start was refused by the effective policy. A later save of that policy clears it.</summary>
+    public void MarkPolicyRefusedStart(long memberId, string reason)
+    {
+        using var c = Open();
+        c.Exec("""
+            INSERT INTO member_policy (member_id, policy_refused_start, updated_at) VALUES ($m, $r, $t)
+            ON CONFLICT (member_id) DO UPDATE SET policy_refused_start = excluded.policy_refused_start, updated_at = excluded.updated_at;
+            """,
+            ("$m", memberId), ("$r", reason), ("$t", Now()));
+    }
+
     private void Upsert(long memberId, string set, params (string Name, object Value)[] values)
     {
         using var c = Open();
@@ -526,7 +559,29 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
     private SqliteConnection Open()
     {
         var c = Storage.Db.Open(connectionString);
+        if (_columnReady) return c;
+        lock (_columnGate)
+        {
+            if (_columnReady) return c;
+            EnsureRefusedStartColumn(c);
+            _columnReady = true;
+        }
         return c;
+    }
+
+    /// <summary>member_policy gains the refused-start text when this store is first used, so a save can clear it.</summary>
+    private static void EnsureRefusedStartColumn(SqliteConnection c)
+    {
+        if (c.Scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_policy';") is null) return;
+        if (c.Scalar("SELECT 1 FROM pragma_table_info('member_policy') WHERE name = 'policy_refused_start';") is not null) return;
+        try
+        {
+            c.Exec("ALTER TABLE member_policy ADD COLUMN policy_refused_start TEXT;");
+        }
+        catch (SqliteException) when (c.Scalar("SELECT 1 FROM pragma_table_info('member_policy') WHERE name = 'policy_refused_start';") is not null)
+        {
+            // Another store on this file added the column between the check and the alter.
+        }
     }
 
     private static string Now() => DateTimeOffset.UtcNow.ToString("O");

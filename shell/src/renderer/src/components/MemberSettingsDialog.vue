@@ -4,7 +4,7 @@ import type {
   AgentModelList, AgentProfileRow, AvailableBackend, CommandLines, CredentialStatus, MemberPolicyView, MemberRow, PolicyPatchDoc,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi, when } from '../api';
+import { errorCode, errorText, resolveApi, when } from '../api';
 import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiveOf, FOLDER_LISTS, fromText, getPath, POLICY_FIELDS, setPath, show, testId, toText,
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';
 import { confirmDialog } from '../confirm';
@@ -207,12 +207,26 @@ async function teamHostsChanged() {
 const saveGeneral = () => work.run('general', doSaveGeneral);
 async function doSaveGeneral() {
   error.value = saved.value = null;
+  const params = { memberId: props.memberId, ...general };
   try {
-    member.value = await api.call('members.update', { memberId: props.memberId, ...general });
+    member.value = await api.call('members.update', params);
     saved.value = 'Saved.';
     emit('changed');
   } catch (e) {
-    error.value = errorText(e);
+    // A CLI the launch would refuse is not saved. Cancel puts the agent select back and sends nothing further.
+    if (errorCode(e) !== 'cli_guardrail' || !member.value) { error.value = errorText(e); return; }
+    const savedCli = member.value.cli;
+    if (!await confirmDialog({ message: errorText(e), okLabel: 'Remove the conflicting grants', danger: true })) {
+      general.cli = savedCli;
+      return;
+    }
+    try {
+      member.value = await api.call('members.update', { ...params, removeConflictingGrants: true });
+      saved.value = 'Saved.';
+      emit('changed');
+    } catch (e2) {
+      error.value = errorText(e2);
+    }
   }
 }
 
