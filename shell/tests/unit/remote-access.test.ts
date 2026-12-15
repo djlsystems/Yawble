@@ -35,7 +35,7 @@ const TerminalView = (await import('../../src/renderer/src/components/TerminalVi
 const chip = () => document.querySelector('[data-test="remote-access-chip"]');
 const info = (over: Partial<CoreInfo> = {}) => ({ product: 'Yawble', version: '1', platform: 'win32', os: 'w', dotnet: '10', pid: 1, sandbox: {} as any, schema: [], ...over }) as CoreInfo;
 const taskAsk = { id: 1, member: 'Alpha/DeveloperInes', taskName: 'build', reason: 'to build', commit: 'abcdef1234' } as any;
-const composerProps = { teams: [], agents: [], cli: 'claude', teamId: null, running: false };
+const composerProps = { api: { call: async () => ({}) } as unknown as YawbleApi, teams: [], agents: [], cli: 'claude', teamId: null, running: false };
 const networkAsk = {
   id: 7, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'Alpha', member: 'Alpha/DeveloperInes', memberName: 'DeveloperInes',
   host: 'api.nuget.org', reason: null, method: 'CONNECT', pathSample: null, count: 1, lastSeen: '2026-11-13T21:00:00Z',

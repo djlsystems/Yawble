@@ -1,5 +1,8 @@
 import { ref } from 'vue';
-import type { LinkDeniedDevice, LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode } from '../../shared/methods';
+import type {
+  LinkAdminKey, LinkAdminNotice, LinkAttachOffer, LinkDeniedDevice, LinkDevices, LinkOfferedAdminKey, LinkPendingDevice,
+  LinkRevokedAdminKey, LinkYuriRequest, SigningMode,
+} from '../../shared/methods';
 import { errorCode, errorText } from './api';
 
 // Signed Cloud Link calls, the window's side (docs/cloud-link.md, "Signed calls"): Settings › Cloud Link shows the
@@ -28,6 +31,14 @@ export function devicesOf(d: unknown): LinkDevices {
     pending: Array.isArray(o.pending) ? o.pending : [],
     yuriRequests: Array.isArray(o.yuriRequests) ? o.yuriRequests : [],
     denied: Array.isArray(o.denied) ? o.denied : [],
+    adminKeys: Array.isArray(o.adminKeys) ? o.adminKeys : [],
+    offeredKeys: Array.isArray(o.offeredKeys) ? o.offeredKeys : [],
+    revokedKeys: Array.isArray(o.revokedKeys) ? o.revokedKeys : [],
+    storesFull: o.storesFull === true,
+    cloudApprovals: o.cloudApprovals !== false,
+    keysAt: typeof o.keysAt === 'string' ? o.keysAt : null,
+    attachOffer: o.attachOffer && typeof o.attachOffer === 'object' ? o.attachOffer : null,
+    notices: Array.isArray(o.notices) ? o.notices : [],
   };
 }
 
@@ -154,4 +165,48 @@ export function review(kid: string) {
   reviewKid.value = kid;
 }
 
-export type { LinkDeniedDevice, LinkDevices, LinkPendingDevice, LinkYuriRequest, SigningMode };
+/** The attach notice's lead, word for word (LinkDialog.vue). */
+export function attachOfferText(o: LinkAttachOffer): string {
+  return `Let ${visible(o.admin)} (${visible(o.email)}) approve browsers on this computer from Yawble Cloud? Their browser's fingerprint: ${o.fingerprint}.`;
+}
+/** Under the attach notice and the Trust an admin key list: why the fingerprint must be compared elsewhere. */
+export const COMPARE_HINT = 'Yawble Cloud sent this key. To be sure it is that admin\'s browser, compare the fingerprint with Settings › Cloud Link on another computer that already trusts it, or where this browser is enrolled. The attach page is served by Yawble Cloud too.';
+
+/** The cloud-approval notices of the window: stores full, then how a key is trusted. */
+export const STORES_FULL_TEXT = 'Cloud approvals are stopped on this computer: it holds too many admin key revocations. Detach and attach again to start over.';
+
+/** Where an admin key's trust comes from, in the list's words. */
+export function viaText(k: LinkAdminKey): string {
+  if (k.via === 'granted') return `granted by ${visible(k.grantedBy ?? 'another admin')}`;
+  return k.via === 'attach' ? 'root (trusted at attach)' : 'root (trusted in Settings)';
+}
+
+/** The confirm before Trust again, word for word. */
+export function trustAgainText(k: Pick<LinkRevokedAdminKey, 'admin' | 'fingerprint'>): string {
+  return `Trust ${visible(k.admin)}'s browser (${k.fingerprint}) again on this computer? It becomes a root here: it can approve browsers on this computer and revoke every other admin key here. This overrides its revocation on this computer only, not on other computers. Other keys are unaffected. It is usable only while Yawble Cloud lists it; if it was revoked there, an Org Admin must Restore it.`;
+}
+export const NOT_LISTED_TEXT = 'Not listed by Yawble Cloud: an Org Admin must Restore it there';
+
+/** One notice's sentence. */
+export function noticeText(n: LinkAdminNotice): string {
+  const who = visible(n.admin);
+  const key = `${visible(n.deviceName)} (${n.fingerprint})`;
+  if (n.kind === 'browser_approved') return `${who} approved the browser ${key}${n.user ? ` for ${visible(n.user)}` : ''} from Yawble Cloud.`;
+  if (n.kind === 'admin_key_added') return `${who} made the browser ${key} an admin key that may approve browsers here.`;
+  return `${who} revoked the admin key ${key}.`;
+}
+
+/** A refused admin key call, in the person's words. */
+export function adminKeyErrorText(e: unknown): string {
+  const code = errorCode(e);
+  if (code === 'not_found') return 'That key is no longer in the list. ' + errorText(e);
+  if (code === 'unavailable') return 'This computer cannot keep admin browser keys yet. ' + errorText(e);
+  return errorText(e);
+}
+
+/** A "Denied recently" line's words for who denied it, with a trailing space; nothing for a denial on the computer. */
+export function deniedByText(d: Pick<LinkDeniedDevice, 'deniedBy'>): string {
+  return d.deniedBy === 'cloud' ? 'by an Org Admin in Yawble Cloud ' : '';
+}
+
+export type { LinkAdminKey, LinkAdminNotice, LinkAttachOffer, LinkDeniedDevice, LinkDevices, LinkOfferedAdminKey, LinkPendingDevice, LinkRevokedAdminKey, LinkYuriRequest, SigningMode };

@@ -12,7 +12,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   const real = await orig<typeof import('../../src/renderer/src/monitor/scene')>();
   class FakeScene {
     model: unknown; onHover?: unknown; onPick?: unknown; onOpenDeliverable?: unknown; effects: unknown[] = [];
-    setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
+    setPinned() {} setLayout() {} setTeams() {} setUsageHolds() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
   }
   return { ...real, MonitorScene: FakeScene };
 });

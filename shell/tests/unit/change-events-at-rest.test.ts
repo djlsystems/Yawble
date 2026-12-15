@@ -10,7 +10,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   const real = await orig<typeof import('../../src/renderer/src/monitor/scene')>();
   class FakeScene {
     model: unknown; onHover?: unknown; onPick?: unknown; onOpenDeliverable?: unknown; effects: unknown[] = [];
-    setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
+    setPinned() {} setLayout() {} setTeams() {} setUsageHolds() {} setPicked() {} destroy() {} fit() {} clearFiles() {}
   }
   return { ...real, MonitorScene: FakeScene };
 });
@@ -101,8 +101,11 @@ describe('calls in a minute at rest', () => {
       expect(['network.asks', 'tools.asks', 'folder.asks'].map((m) => after.get(m))).toEqual(lists);
       expect(before.get('companion.list')).toBe(20);
       expect(after.get('companion.list')).toBe(4);
+      // The usage-limit holds: with the overview poll without events, one read every 15 s with them.
+      expect(before.get('bus.usageHolds')).toBeGreaterThanOrEqual(60);
+      expect(after.get('bus.usageHolds')).toBe(4);
       // The whole minute.
-      expect(total(after)).toBe({ concierge: 24, team: 53, monitor: 60 }[place]);
+      expect(total(after)).toBe({ concierge: 28, team: 57, monitor: 64 }[place]);
       expect(total(after)).toBeLessThan(total(before) / 5);
     });
   }

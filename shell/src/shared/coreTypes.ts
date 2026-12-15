@@ -1864,6 +1864,10 @@ export interface UsageHoldsAnswer { holds: UsageHold[]; maxAutomaticResumes: num
 export const USAGE_HOLDS = 'bus.usageHolds';
 export const USAGE_HOLD_RESUME = 'bus.usageHoldResume';
 
+/** runs.cloudPace: this computer's one Yawble Cloud call pacer: calls waiting, the runs they belong to, when they go on (ISO, null when none waits), the runs that called, and the core's now (ISO). */
+export interface CloudPace { waitingCalls: number; waitingRuns: number; resumesAt: string | null; activeRuns: number; now: string }
+export const CLOUD_PACE = 'runs.cloudPace';
+
 // ---- code ----
 
 /** code.open params: team and member each by name or id (team/teamId, member/memberId); a member is required. */

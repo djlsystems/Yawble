@@ -33,7 +33,7 @@ const TerminalView = (await import('../../src/renderer/src/components/TerminalVi
 // The core's sentence (core/src/Yawble.Core/Link/RemoteAccess.cs ReadOnlyRefusal), copied here on purpose.
 const CORE_REFUSAL = 'You have read-only access to this computer (Workgroup Visitor). Ask a Workgroup Member or a Workgroup Owner for more.';
 const chip = () => document.querySelector('[data-test="remote-access-chip"]') as HTMLElement | null;
-const composerProps = { teams: [], agents: [], cli: 'claude', teamId: null, running: false };
+const composerProps = { api: { call: async () => ({}) } as unknown as YawbleApi, teams: [], agents: [], cli: 'claude', teamId: null, running: false };
 
 afterEach(() => applyRemoteAccess('full'));
 

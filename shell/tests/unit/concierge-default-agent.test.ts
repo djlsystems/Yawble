@@ -45,7 +45,7 @@ function fakeCore(defaultAgent: string | null, ready: string[] = ['claude', 'gro
   return { api, calls };
 }
 
-/** Mounts the window, sends "hello" from a new chat and returns the cli the send carried. */
+/** Mounts the window and sends "hello" from a new chat. The core chooses its saved global selection. */
 async function sentCli(core: ReturnType<typeof fakeCore>) {
   const w = mount(App, { props: { api: core.api, pollMs: 60_000 } });
   await flushPromises();
@@ -56,7 +56,7 @@ async function sentCli(core: ReturnType<typeof fakeCore>) {
   const send = core.calls.find((c) => c.method === 'concierge.send');
   w.unmount();
   expect(send).toBeTruthy();
-  return send!.params.cli;
+  return send!.params;
 }
 
 describe('a new chat and the saved Concierge default agent', () => {
@@ -65,29 +65,27 @@ describe('a new chat and the saved Concierge default agent', () => {
     savedConciergeAgent.value = null;
   });
 
-  // A new chat goes to the saved default agent, not to the first ready one.
-  it('with "grok" saved and claude ready first, a new chat is sent on grok', async () => {
+  it('leaves agent selection to the persisted core default', async () => {
     const core = fakeCore('grok');
-    const cli = await sentCli(core);
-    expect(cli === 'grok' || cli == null).toBe(true);
+    expect(await sentCli(core)).not.toHaveProperty('cli');
     expect(core.calls.some((c) => c.method === 'concierge.defaults')).toBe(true);
   });
 
-  it('fallback: no default saved, a new chat starts on the first ready agent', async () => {
-    expect(await sentCli(fakeCore(null))).toBe('claude');
+  it('does not resend a stale conversation agent when none is saved', async () => {
+    expect(await sentCli(fakeCore(null))).not.toHaveProperty('cli');
   });
 
-  it('fallback: the saved default is not ready (signed out), the first ready agent', async () => {
-    expect(await sentCli(fakeCore('grok', ['claude']))).toBe('claude');
+  it('does not resend a signed-out or unavailable saved selection', async () => {
+    expect(await sentCli(fakeCore('grok', ['claude']))).not.toHaveProperty('cli');
     savedConciergeAgent.value = null;
-    expect(await sentCli(fakeCore('claude', ['grok']))).toBe('grok');
+    expect(await sentCli(fakeCore('claude', ['grok']))).not.toHaveProperty('cli');
   });
 
-  it('fallback: the saved default is not installed on this computer, the first ready agent', async () => {
-    expect(await sentCli(fakeCore('codex'))).toBe('claude');
+  it('does not override an unavailable saved agent', async () => {
+    expect(await sentCli(fakeCore('codex'))).not.toHaveProperty('cli');
   });
 
-  it('fallback: an older core without concierge.defaults, the first ready agent', async () => {
-    expect(await sentCli(fakeCore(null, ['claude', 'grok'], true))).toBe('claude');
+  it('does not send cli to an older defaults endpoint either', async () => {
+    expect(await sentCli(fakeCore(null, ['claude', 'grok'], true))).not.toHaveProperty('cli');
   });
 });

@@ -298,6 +298,7 @@ public class AuditClassificationTests
     [InlineData("uploads.chunk")]
     [InlineData("uploads.cancel")]
     [InlineData("runs.processes")]
+    [InlineData("runs.cloudPace")]
     public void TheScreensPollsAndLookups_AreNotAudited(string method)
     {
         var dir = Directory.CreateTempSubdirectory("yawble-audit-").FullName;

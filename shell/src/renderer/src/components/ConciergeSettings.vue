@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ConciergeDefaults, TeamLessons } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/coreTypes';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
 import { useAgentOptions } from '../agentOptions';
-import { savedConciergeAgent } from '../conciergeDefault';
+import { conciergeDefaults, rememberConciergeDefaults } from '../conciergeDefault';
+import { watch } from 'vue';
 import { readOnly } from '../remoteAccess';
 import LoadingNote from './LoadingNote.vue';
 import ConciergeNotesSettings from './ConciergeNotesSettings.vue';
@@ -27,6 +28,7 @@ const defaults = ref<ConciergeDefaults | null>(null);
 const error = ref<string | null>(null);
 const saving = ref(false);
 const saved = ref(false);
+let loadVersion = 0;
 
 const lessons = ref<TeamLessons | null>(null);
 const day = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(); };
@@ -36,17 +38,25 @@ function lessonsText(l: TeamLessons): string {
   return `Lessons: ${l.count}` + (l.updatedAt ? `, last updated ${day(l.updatedAt)}${by}` : '');
 }
 
-onMounted(async () => {
+async function loadDefaults() {
+  const version = ++loadVersion;
   try {
     const d = await api.call('concierge.defaults');
+    if (version !== loadVersion || saving.value) return;
     defaults.value = d;
     value.value = d.defaultAgent ?? null;
-    savedConciergeAgent.value = value.value;
+    rememberConciergeDefaults(d);
     loaded.value = true;
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) { if (version === loadVersion) error.value = errorText(e); }
+}
+function reloadDefaults() { if (!saving.value) void loadDefaults(); }
+onMounted(async () => {
+  await loadDefaults();
+  window.addEventListener('focus', reloadDefaults);
   // An older core has no lessons of the Concierge: the block is then not shown.
   try { lessons.value = await api.call(SKILLS_CONCIERGE_LESSONS); } catch { lessons.value = null; }
 });
+onBeforeUnmount(() => window.removeEventListener('focus', reloadDefaults));
 
 async function pick(next: string | null) {
   const before = value.value;
@@ -55,8 +65,10 @@ async function pick(next: string | null) {
   saved.value = false;
   saving.value = true;
   try {
-    await api.call('concierge.setDefaults', { defaultAgent: next });
-    savedConciergeAgent.value = next; // the window's next new chat starts on it (App.vue defaultCli)
+    const applied = await api.call('concierge.setDefaults', { defaultAgent: next });
+    rememberConciergeDefaults(applied);
+    defaults.value = applied;
+    value.value = applied.defaultAgent ?? null;
     saved.value = true;
   } catch (e) {
     value.value = before;
@@ -65,6 +77,7 @@ async function pick(next: string | null) {
     saving.value = false;
   }
 }
+watch(conciergeDefaults, (d) => { if (d) { defaults.value = d; value.value = d.defaultAgent; } });
 
 const lessonsSaving = ref(false);
 const lessonsError = ref<string | null>(null);
@@ -87,7 +100,7 @@ function onChange(e: Event) {
     <p v-if="error" class="error" data-test="concierge-defaults-error">{{ error }}</p>
     <LoadingNote v-if="!loaded && !error" text="Loading settings…" />
     <label v-if="loaded" class="field">
-      <span><b>Default agent</b> <InfoTip :text="conciergeTips.defaultAgent" label="Default agent" test="tip-concierge-default-agent" /> <span class="muted">New Concierge conversations start on this agent; existing ones keep theirs.</span></span>
+      <span><b>Default agent</b> <InfoTip :text="conciergeTips.defaultAgent" label="Default agent" test="tip-concierge-default-agent" /> <span class="muted">The Concierge uses this agent for its next turn.</span></span>
       <select :value="value ?? ''" data-test="concierge-default-agent" :disabled="readOnly || saving" @change="onChange">
         <option value="">First available on this computer</option>
         <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>

@@ -17,7 +17,7 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   class FakeScene {
     model: unknown; onHover?: unknown; onPick?: (k: string | null) => void; onOpenDeliverable?: unknown; effects: unknown[] = [];
     constructor() { scenes.push(this); }
-    setPinned() {} setLayout() {} setTeams() {} setPicked() {} destroy() {} fit() {}
+    setPinned() {} setLayout() {} setTeams() {} setUsageHolds() {} setPicked() {} destroy() {} fit() {}
   }
   return { ...real, MonitorScene: FakeScene };
 });

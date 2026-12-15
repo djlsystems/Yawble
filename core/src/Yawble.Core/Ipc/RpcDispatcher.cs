@@ -137,6 +137,10 @@ public sealed class RpcDispatcher(
             "link.removeDevice" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.Remove(parameters))),
             "link.setDeviceAccess" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetAccess(parameters))),
             "link.setSigning" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Devices.SetSigning(parameters))),
+            // Org Admin browser keys: the window's alone. This core keeps no admin keys yet, so each answers unavailable.
+            "link.trustAttachedAdminKey" or "link.dismissAttachedAdminKey" or "link.trustAdminKey" or "link.removeAdminKey"
+                or "link.trustAdminKeyAgain" or "link.setCloudApprovals" or "link.dismissAdminNotice"
+                => Task.FromResult<JsonNode?>(WindowOnly(() => throw new RpcException("unavailable", "this computer does not keep Org Admin browser keys yet"))),
             // Org actions (Link/ActionDeliveryClient.cs): the org key this computer trusts, a re-pin's answer, the notice's
             // OK, "Actions from my organization" and an Ask me first's answer. The window's alone, as the devices.
             "link.orgActions" => Task.FromResult<JsonNode?>(WindowOnly(() => Link().Actions.ToJson())),

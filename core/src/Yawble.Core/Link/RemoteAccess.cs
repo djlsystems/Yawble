@@ -144,6 +144,8 @@ public static class RemoteAccess
             "runs.list",
             // Each going run's processes and memory now (ending a run, runs.stop, is a change).
             "runs.processes",
+            // The Yawble Cloud rate-limit wait of this computer's one pacer.
+            "runs.cloudPace",
             // concierge.read only clears the chat's unread marker: opening a chat is a read.
             "concierge.list", "concierge.get", "concierge.read", "concierge.notesVersions", "concierge.notesVersion",
             "board.list", "board.card", "backlog.list", "backlog.item", "backlog.attachment",

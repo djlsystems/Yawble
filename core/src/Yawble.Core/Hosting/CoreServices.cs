@@ -396,6 +396,8 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Monitor.CodeEvents(_database));
         // runs.processes: each going run's processes and memory.
         Window.RunProcesses = RunProcesses;
+        // runs.cloudPace: the wait of the one Yawble Cloud call pacer.
+        Window.CloudPacer = Launch.CloudPacer;
         // A Save refuses an integration no web API and no mailbox of that name exists for.
         Func<string, string, bool> scriptIntegrationExists = (_, name) => ScriptChecks.IntegrationExists(_database, name);
         Window.Scripts = new Yawble.Core.Ui.ScriptsRpc(Bus, ScriptStore, ScriptFolders, ScriptRunner, Events, ScriptProposals, ScriptTools, scriptIntegrationExists)
