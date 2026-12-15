@@ -174,7 +174,16 @@ public static class SignInCatalog
     private static string Capital(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 
     /// <summary>The host's credential store, for the CLIs that keep their sign-in there (tests replace it).</summary>
-    public static Credentials.IHostCredentialReader Store { get; set; } = Credentials.HostCredentials.ForThisHost();
+    public static Credentials.IHostCredentialReader Store
+    {
+        get => s_testStore.Value ?? s_hostStore;
+        set => s_testStore.Value = value;
+    }
+
+    private static readonly Credentials.IHostCredentialReader s_hostStore = Credentials.HostCredentials.ForThisHost();
+
+    // A replacement lives in the setting test's own async flow, so tests that replace it can run side by side.
+    private static readonly AsyncLocal<Credentials.IHostCredentialReader?> s_testStore = new();
 
     /// <summary>
     /// Codex: ~/.codex/auth.json (or $CODEX_HOME/auth.json). Every run the app starts (headless and the terminal session)
