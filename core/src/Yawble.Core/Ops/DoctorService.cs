@@ -536,7 +536,7 @@ public sealed class DoctorService(
         if (fix.StartsWith(SyncFixPrefix, StringComparison.Ordinal) && teams is not null)
         {
             var name = fix[SyncFixPrefix.Length..];
-            var team = (await teams.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && !t.Archived)
+            var team = Yawble.Core.Bus.TeamNames.Find((await teams.ListAsync(ct).ConfigureAwait(false)).Where(t => !t.Archived).ToList(), t => t.Name, name)
                 ?? throw new Ipc.RpcException("bad_params", $"no active team '{name}'");
             var (done, message) = await teams.SyncAsync(team.Name, ct).ConfigureAwait(false);
             return new DoctorFixResult(done, false, message, [team.Name]);
@@ -544,7 +544,7 @@ public sealed class DoctorService(
         if (fix.StartsWith(ArchiveFixPrefix, StringComparison.Ordinal) && teams is not null)
         {
             var name = fix[ArchiveFixPrefix.Length..];
-            var team = (await teams.ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && !t.Archived)
+            var team = Yawble.Core.Bus.TeamNames.Find((await teams.ListAsync(ct).ConfigureAwait(false)).Where(t => !t.Archived).ToList(), t => t.Name, name)
                 ?? throw new Ipc.RpcException("bad_params", $"no active team '{name}'");
             if (_clock.GetUtcNow() - team.LastActivityAt < _o.QuietAfter)
                 return new DoctorFixResult(true, false, $"{team.Name} is no longer quiet; nothing archived", []);

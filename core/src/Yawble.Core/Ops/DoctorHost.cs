@@ -97,8 +97,9 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
     public async Task<(bool Done, string Message)> SyncAsync(string team, CancellationToken ct)
     {
         if (bus.Repos is not { } repos) return (false, "this core has no team repositories");
-        var t = (await bus.TeamsAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.Name.Equals(team, StringComparison.OrdinalIgnoreCase))
-            ?? throw new Ipc.RpcException("bad_params", $"no team '{team}'");
+        var all = await bus.TeamsAsync(ct).ConfigureAwait(false);
+        var t = TeamNames.Find(all, x => x.Name, team)
+            ?? throw new Ipc.RpcException("bad_params", TeamNames.NotFound(team, all.Select(x => x.Name)));
         var r = await repos.SyncNowAsync(t.Id, t.Name, ct).ConfigureAwait(false);
         return r.Outcome switch
         {

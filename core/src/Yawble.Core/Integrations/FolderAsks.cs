@@ -257,10 +257,15 @@ public sealed class FolderAskService
     {
         using var c = _asks.Open();
         var named = !string.IsNullOrWhiteSpace(member);
+        var stored = new List<(long Id, string Name)>();
+        using (var all = c.Command("SELECT id, name FROM teams;"))
+        using (var rows = all.ExecuteReader())
+            while (rows.Read()) stored.Add((rows.GetInt64(0), rows.GetString(1)));
+        if (stored.FirstOrDefault(t => TeamNames.Same(t.Name, team) && TeamNames.Normalize(team).Length > 0) is not { Id: > 0 } found) return null;
         using var cmd = c.Command(
-            "SELECT m.id, t.id, t.name, m.name, m.role FROM members m JOIN teams t ON t.id = m.team_id WHERE t.name = $t COLLATE NOCASE AND " +
+            "SELECT m.id, t.id, t.name, m.name, m.role FROM members m JOIN teams t ON t.id = m.team_id WHERE t.id = $t AND " +
             (named ? "m.name = $n COLLATE NOCASE" : "m.role = 'manager'") + " LIMIT 1;",
-            ("$t", team.Trim()), ("$n", member?.Trim()));
+            ("$t", found.Id), ("$n", member?.Trim()));
         using var r = cmd.ExecuteReader();
         return r.Read()
             ? new MemberRef(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4) == "manager" ? MemberRole.Manager : MemberRole.Member)

@@ -666,7 +666,7 @@ public sealed class ConciergeReadTools(
     private async Task<string> TidyPlanAsync(string? team, CancellationToken ct)
     {
         var repos = bus.Repos ?? throw new ArgumentException("this app has no team repositories, so there is nothing to tidy");
-        var teams = (await bus.TeamsAsync(ct)).Where(t => team is null || string.Equals(t.Name, team.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        var teams = (await bus.TeamsAsync(ct)).Where(t => team is null || TeamNames.Same(t.Name, team)).ToList();
         if (team is not null && teams.Count == 0) await TeamNamedAsync(team, ct); // the refusal naming the teams
         var sb = new StringBuilder("Tidy plan (nothing was changed; origin as of the last fetch, never contacted; member clones are read from their branches only):\n");
         foreach (var t in teams)
@@ -912,7 +912,7 @@ public sealed class ConciergeReadTools(
         var repos = bus.Repos;
         if (repos is null) return [];
         var list = new List<GitRepoTarget>();
-        foreach (var t in (await bus.TeamsAsync(ct)).Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+        foreach (var t in (await bus.TeamsAsync(ct)).Where(t => team is null || TeamNames.Same(t.Name, team)))
         {
             var members = (await bus.AgentCardsAsync(t.Id, ct)).Select(c => c.Member.Name).ToList();
             if (repos.RepoOf(t.Id) is { } main)
@@ -960,8 +960,8 @@ public sealed class ConciergeReadTools(
     private async Task<TeamSummary> TeamNamedAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>A decision as the Concierge reads it: the summary or question, then the options' labels and replies.
