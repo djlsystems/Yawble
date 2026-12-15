@@ -16,7 +16,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
-/// teams.secretsManifest (the names a team needs re-entered on another computer) and connections.uid (0103), through the
+/// teams.secretsManifest (the names a team needs re-entered on another computer) and connections.uid (0104), through the
 /// real RpcDispatcher and UiRpc: variable names without values, the Connections the team reaches with their field names and
 /// uid, the agent CLIs of its members. A credential store that fails on every read proves the call reads nothing from it.
 /// </summary>

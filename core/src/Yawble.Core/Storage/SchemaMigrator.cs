@@ -93,7 +93,7 @@ public static class SchemaMigrator
         // Every existing team gets its uid and key.
         ["0098_team_keys"] = Teams.TeamKeys.Backfill,
         // Every existing Connection gets its uid.
-        ["0103_connection_uid"] = Connections.ConnectionUids.Backfill,
+        ["0104_connection_uid"] = Connections.ConnectionUids.Backfill,
     };
 
     /// <summary>

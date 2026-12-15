@@ -4,7 +4,7 @@ using Yawble.Core.Storage;
 
 namespace Yawble.Core.Connections;
 
-/// <summary>A Connection's uid (0103 connections.uid): a UUIDv7 kept as 16 big-endian bytes, made once and never changed.</summary>
+/// <summary>A Connection's uid (0104 connections.uid): a UUIDv7 kept as 16 big-endian bytes, made once and never changed.</summary>
 public static class ConnectionUids
 {
     /// <summary>A new uid for a Connection made at <paramref name="createdAt"/>.</summary>
