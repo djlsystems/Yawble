@@ -6,6 +6,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText } from '../api';
 import { extendErrorText } from '../deliverableExpiry';
 import { openDeliverablesPage } from '../deliverables/page';
+import { openPathErrorText } from '../tellErrors';
 import BusyLabel from './BusyLabel.vue';
 import { vChange } from '../remoteAccess';
 
@@ -93,7 +94,11 @@ const close = (e: NeedsYouStalled) => run(`close:${keyOf(e)}`, async () => {
   writing.value = null;
 });
 
-const replyText = (e: NeedsYouBlocked) => replies.value[keyOf(e)] ?? '';
+const openFile = (e: NeedsYouBlocked) => run(`file:${keyOf(e)}`, async () => {
+  if (e.path) await props.api.call('bus.openPath', { teamId: e.teamId, path: e.path });
+}, (err) => openPathErrorText(err, e.path ?? ''));
+
+const replyText =(e: NeedsYouBlocked) => replies.value[keyOf(e)] ?? '';
 const canReply = (e: NeedsYouBlocked) => replyText(e).trim().length > 0;
 const reply = (e: NeedsYouBlocked) => run(`reply:${keyOf(e)}`, async () => {
   if (!canReply(e)) return;
@@ -153,6 +158,10 @@ defineExpose({ load });
             <span v-else class="file" data-test="needs-you-file">{{ l }}</span>
           </li>
         </ul>
+        <div v-if="e.path" class="row">
+          <button type="button" :disabled="busy !== null" :title="e.path" data-test="needs-you-open-file" @click="openFile(e)">
+            <BusyLabel :busy="busy === `file:${keyOf(e)}`" text="Opening…">Open file</BusyLabel></button>
+        </div>
         <div v-if="e.actions.includes('reply')" class="write">
           <textarea :value="replyText(e)" rows="2" aria-label="Your reply to the Manager" placeholder="Your reply (goes to the Manager)"
             data-test="needs-you-reply" @input="replies = { ...replies, [keyOf(e)]: ($event.target as HTMLTextAreaElement).value }" />
