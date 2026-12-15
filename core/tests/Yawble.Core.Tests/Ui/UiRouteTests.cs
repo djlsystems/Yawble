@@ -159,7 +159,6 @@ public class UiRouteTests
         teams.releaseCheckAgain: change
         teams.releaseChecklists: read
         teams.releaseUpdateCheckout: change
-        teams.secretsManifest: read
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change
         teams.removeRepo: change
@@ -167,6 +166,7 @@ public class UiRouteTests
         teams.repos: read
         teams.reset: change
         teams.resume: change
+        teams.secretsManifest: read
         teams.setDefaults: change
         teams.setEnv: change
         teams.setHireList: change
