@@ -24,11 +24,14 @@ public sealed class CatalogClient
     public CatalogClient(string? url = null, HttpMessageHandler? handler = null, TimeSpan? timeout = null, Action<string>? log = null)
     {
         _url = url ?? DefaultUrl;
-        _http = handler is null ? new HttpClient(new HttpClientHandler { UseCookies = false }) : new HttpClient(handler, disposeHandler: false);
+        _http = handler is null ? new HttpClient(ProductionHandler()) : new HttpClient(handler, disposeHandler: false);
         _http.Timeout = Timeout.InfiniteTimeSpan;
         _timeout = timeout ?? DefaultTimeout;
         _log = log;
     }
+
+    /// <summary>The handler a real client uses: no cookies, and a redirect is never followed (a 3xx is a failure).</summary>
+    internal static SocketsHttpHandler ProductionHandler() => new() { UseCookies = false, AllowAutoRedirect = false };
 
     public async Task<CatalogFetch> FetchAsync(string? etag, CancellationToken ct)
     {

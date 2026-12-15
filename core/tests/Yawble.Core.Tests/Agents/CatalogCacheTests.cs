@@ -191,6 +191,82 @@ public sealed class CatalogCacheTests : IDisposable
         Assert.Equal((CatalogFetchKind.Failed, true), (r.Kind, r.Retry));
     }
 
+    /// <summary>An in-memory "network": each connection is answered with a raw HTTP response and counted per port. No socket is opened.</summary>
+    private sealed class MemoryNet
+    {
+        private readonly Dictionary<int, Func<string>> _servers = [];
+        private readonly Dictionary<int, int> _hits = [];
+        public int Hits(int port) { lock (_hits) return _hits.GetValueOrDefault(port); }
+        public void Serve(int port, Func<string> response) => _servers[port] = response;
+
+        public SocketsHttpHandler Handler()
+        {
+            var handler = CatalogClient.ProductionHandler();
+            handler.UseProxy = false;
+            handler.ConnectCallback = (context, ct) =>
+            {
+                var port = context.DnsEndPoint.Port;
+                lock (_hits) _hits[port] = _hits.GetValueOrDefault(port) + 1;
+                var toServer = new System.IO.Pipelines.Pipe();
+                var toClient = new System.IO.Pipelines.Pipe();
+                _ = Task.Run(async () =>
+                {
+                    var input = toServer.Reader.AsStream();
+                    var buffer = new byte[4096];
+                    var read = new StringBuilder();
+                    while (!read.ToString().Contains("\r\n\r\n"))
+                    {
+                        var n = await input.ReadAsync(buffer);
+                        if (n == 0) return;
+                        read.Append(Encoding.ASCII.GetString(buffer, 0, n));
+                    }
+                    var bytes = Encoding.UTF8.GetBytes(_servers[port]());
+                    await toClient.Writer.WriteAsync(bytes);
+                    await toClient.Writer.CompleteAsync();
+                });
+                return ValueTask.FromResult<Stream>(new Duplex(toClient.Reader.AsStream(), toServer.Writer.AsStream()));
+            };
+            return handler;
+        }
+
+        private sealed class Duplex(Stream read, Stream write) : Stream
+        {
+            public override bool CanRead => true;
+            public override bool CanWrite => true;
+            public override bool CanSeek => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() => write.Flush();
+            public override int Read(byte[] buffer, int offset, int count) => read.Read(buffer, offset, count);
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => read.ReadAsync(buffer, ct);
+            public override void Write(byte[] buffer, int offset, int count) => write.Write(buffer, offset, count);
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => write.WriteAsync(buffer, ct);
+            public override Task FlushAsync(CancellationToken ct) => write.FlushAsync(ct);
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+        }
+    }
+
+    [Fact]
+    public async Task TheClient_ARedirect_IsNotFollowed_AndSavesNothing()
+    {
+        var body = Json();
+        var net = new MemoryNet();
+        net.Serve(81, () => "HTTP/1.1 302 Found\r\nLocation: http://other.test:82/c\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        net.Serve(82, () => $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}");
+        var store = new CatalogStore(_dir);
+        var handler = net.Handler();
+        Assert.False(handler.AllowAutoRedirect);
+        var refresher = new CatalogRefresher(store, new CatalogClient("http://first.test:81/c", handler), new FakeTime(), () => 0.5);
+        var r = await refresher.RefreshAsync(CancellationToken.None);
+        Assert.Equal(CatalogFetchKind.Failed, r.Kind);
+        Assert.Equal("status 302", r.Error);
+        Assert.Equal(1, net.Hits(81));
+        Assert.Equal(0, net.Hits(82));
+        Assert.Null(store.Load());
+    }
+
+
     private sealed class Hang : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)

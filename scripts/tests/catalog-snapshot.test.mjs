@@ -1,7 +1,8 @@
 // scripts/catalog-snapshot.mjs against a fake fetch: nothing touches the network or the tree's snapshot.
 // Run: node --test scripts/tests/catalog-snapshot.test.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -32,6 +33,23 @@ test('writes once, then reports unchanged', async () => {
   assert.equal(await generate({ out, fetchImpl: fake(catalog()) }), 'written');
   assert.equal(JSON.parse(readFileSync(out, 'utf8')).version, 3);
   assert.equal(await generate({ out, fetchImpl: fake(catalog()) }), 'unchanged');
+});
+
+test('a redirect is not followed: the script fails and writes nothing', async () => {
+  let secondHits = 0;
+  const second = http.createServer((req, res) => { secondHits++; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(catalog())); });
+  await new Promise((resolve) => second.listen(0, '127.0.0.1', resolve));
+  const first = http.createServer((req, res) => { res.statusCode = 302; res.setHeader('location', `http://127.0.0.1:${second.address().port}/c`); res.end(); });
+  await new Promise((resolve) => first.listen(0, '127.0.0.1', resolve));
+  try {
+    const out = temp();
+    await assert.rejects(generate({ url: `http://127.0.0.1:${first.address().port}/c`, out }));
+    assert.equal(secondHits, 0);
+    assert.equal(existsSync(out), false);
+  } finally {
+    first.close();
+    second.close();
+  }
 });
 
 test('a failure writes nothing and keeps the file', async () => {
