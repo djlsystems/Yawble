@@ -394,11 +394,15 @@ export interface StallRaiseRow { team: string; teamId: number; deliverable: numb
 export interface NeedsYouStalled {
   kind: 'stalled'; team: string; teamId: number; deliverable: number; deliverableTitle: string; at: string; why: string;
   expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+  /** Always null for a stalled entry (older cores: absent). */
+  path?: string | null;
 }
 /** app.needsYou entry: a deliverable blocked on the person (actions reply, which tells the Manager, and open). */
 export interface NeedsYouBlocked {
   kind: 'blocked'; team: string; teamId: number; deliverable: number; deliverableTitle: string; member: string; ask: string;
   links: string[]; at: string; actions: string[];
+  /** The first file (a full path) the ask names, or null (older cores: absent). */
+  path?: string | null;
 }
 export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */

@@ -206,6 +206,33 @@ describe('Needs you entries', () => {
     w.unmount();
   });
 
+  it('Open file shows only when the entry has a path, and calls bus.openPath with it', async () => {
+    const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }, { ...blocked, deliverable: 15, path: null }], { 'bus.openPath': (p) => ({ opened: true, path: p.path }) });
+    const w = mountIt(f.api);
+    await flushPromises();
+    const buttons = w.findAll('[data-test=needs-you-open-file]');
+    expect(buttons).toHaveLength(1);
+    await buttons[0]!.trigger('click');
+    await flushPromises();
+    expect(sent(f.calls, 'bus.openPath')[0]!.params).toEqual({ teamId: 1, path: 'C:\\docs\\plan.md' });
+    expect(w.find('[data-test=needs-you-entry-error]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it.each([
+    ['bad_path', 'not a path inside'],
+    ['not_found', 'was not found'],
+    ['not_allowed', 'would run it'],
+  ])('Open file refused as %s shows a clear message', async (code, words) => {
+    const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }], { 'bus.openPath': () => { throw Object.assign(new Error('refused'), { code }); } });
+    const w = mountIt(f.api);
+    await flushPromises();
+    await w.get('[data-test=needs-you-open-file]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toContain(words);
+    w.unmount();
+  });
+
   it('an older core without app.needsYou shows nothing', async () => {
     const api = { call: async () => { throw new Error('unknown method'); }, onEvent: () => () => {} } as unknown as YawbleApi;
     const w = mountIt(api);

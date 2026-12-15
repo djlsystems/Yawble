@@ -11,6 +11,7 @@ import OldQuestions from './OldQuestions.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { tellErrorText } from '../tellErrors';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
@@ -183,12 +184,33 @@ async function act(work: () => Promise<unknown>) {
 
 const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
+/** The team's open deliverables a tell can be added to; tellTarget 0 starts a new deliverable. */
+const openOnes = ref<{ id: number; title: string }[]>([]);
+const tellTarget = ref(0);
+async function loadOpenOnes() {
+  const id = props.team.id;
+  try {
+    const rows = await api.call('bus.deliverables', { teamId: id });
+    if (id !== props.team.id) return;
+    openOnes.value = (Array.isArray(rows) ? rows : []).filter((d) => d.state === 'open').map((d) => ({ id: d.id, title: d.title }));
+    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = 0;
+  } catch { /* an older core, or a read that failed: tells start a new deliverable */ }
+}
+void loadOpenOnes();
 const sendTell = busyFor('tell', async () => {
   const images = tellImages.payload();
-  const r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
-  told.value = `Sent to the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
+  const target = tellTarget.value;
+  let r;
+  try {
+    r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}), ...(target ? { deliverableId: target } : {}) });
+  } catch (e) {
+    if (target) { void loadOpenOnes(); throw new Error(tellErrorText(e, target)); }
+    throw e;
+  }
+  told.value = `${target ? 'Added to' : 'Sent to'} the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
   tell.value = '';
   tellImages.clear();
+  void loadOpenOnes();
 });
 const resume = busyFor('resume', () => api.call('teams.resume', { teamId: props.team.id }));
 // Every answer goes through answerReopening: a question whose deliverable ended meanwhile (the core says
@@ -389,7 +411,8 @@ watch(() => props.team.id, () => {
   cancelAdd();
   memberSelection.value = [];
   agentBatch.value = null;
-  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
+  told.value = null; tellTarget.value = 0; openOnes.value = []; void loadOpenOnes();
+  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
 });
@@ -474,6 +497,13 @@ defineExpose({ refresh, openDocuments });
       <input ref="tellPicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-test="tell-attach-input"
         @change="tellImages.add(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''" />
       <button class="primary" v-change data-test="tell-send" :disabled="(!tell.trim() && !tellImages.images.value.length) || busy.is('tell')" :aria-busy="busy.is('tell')" :aria-label="phone ? 'Tell Manager' : undefined" @click="sendTell"><BusyLabel :busy="busy.is('tell')" text="Sending…"><template v-if="!phone">Tell Manager </template><svg class="ticon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13" /><path d="M22 2l-7 20-4-9-9-4Z" /></svg></BusyLabel></button>
+    </div>
+    <div v-if="openOnes.length" class="row small" data-test="tell-target-row">
+      <label class="muted" for="tell-target">Add to</label>
+      <select id="tell-target" v-model.number="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
+        <option :value="0">A new deliverable</option>
+        <option v-for="d in openOnes" :key="d.id" :value="d.id">#{{ d.id }} {{ d.title }}</option>
+      </select>
     </div>
     <div v-if="tellImages.images.value.length" class="thumbs" data-test="tell-images">
       <span v-for="(im, i) in tellImages.images.value" :key="i" class="thumb">

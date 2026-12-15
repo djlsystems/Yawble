@@ -281,7 +281,8 @@ export const CORE_METHODS = {
   'bus.deliverables': m<{ teamId: number; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
   'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
   'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
-  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
+  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[]; deliverableId?: number }, TellManagerResult>(),
+  'bus.openPath': m<{ teamId: number; path: string }, { opened: true; path: string }>(),
   'bus.usageHolds': m<{ teamId?: number; all?: boolean }, UsageHoldsAnswer>(),
   'bus.usageHoldResume': m<{ key: string } | { agent: string }, { resumed: UsageHold[] }>(),
 
