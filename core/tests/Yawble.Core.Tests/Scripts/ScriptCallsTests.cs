@@ -89,7 +89,7 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Equal("photos has no agent member named 'Nobody' (its agents: Manager, ImageDetector)", await Refused(new JsonObject { ["member"] = "Nobody", ["text"] = "x" }));
         Assert.Contains("names a member of the team", await Refused(new JsonObject { ["text"] = "x" }));
         Assert.Equal("a tell needs its text", await Refused(new JsonObject { ["member"] = "Manager", ["text"] = " " }));
-        Assert.Equal("there is no team 'nowhere' to tell", await Refused(new JsonObject { ["team"] = "nowhere", ["text"] = "x" }));
+        Assert.StartsWith("there is no team 'nowhere'. Teams: ", await Refused(new JsonObject { ["team"] = "nowhere", ["text"] = "x" }));
         Assert.Equal("a script tells another team through its Manager (Lead), not Dev", await Refused(new JsonObject { ["team"] = "engineering", ["member"] = "Dev", ["text"] = "x" }));
         Assert.Empty(_bus.Told);
 

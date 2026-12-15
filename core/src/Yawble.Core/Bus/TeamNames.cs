@@ -27,4 +27,12 @@ public static class TeamNames
     /// <summary>Whether the two names are one team's name: normalised, then equal ignoring letter case.</summary>
     public static bool Same(string? a, string? b) =>
         string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The first item whose name is the same team name as <paramref name="typed"/>; null when none is (or the name is empty).</summary>
+    public static T? Find<T>(IEnumerable<T> items, Func<T, string?> nameOf, string? typed) where T : class =>
+        Normalize(typed).Length == 0 ? null : items.FirstOrDefault(i => Same(nameOf(i), typed));
+
+    /// <summary>The refusal text for a team name that matches none: the name as typed, in quotes, and the real team names.</summary>
+    public static string NotFound(string? typed, IEnumerable<string> names) =>
+        $"there is no team '{typed}'. Teams: {string.Join(", ", names)}";
 }

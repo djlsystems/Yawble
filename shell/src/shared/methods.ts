@@ -25,7 +25,7 @@ import type {
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
-import type { AlertRef } from './coreTypes';
+import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
@@ -236,6 +236,8 @@ export const CORE_METHODS = {
   'app.membersSort': m<None, MembersSortAnswer>(),
   'app.membersView': m<None, MembersViewAnswer>(),
   'app.overview': m<None, Overview>(),
+  'app.needsYou': m<None, NeedsYouList>(),
+  'bus.replyBlocked': m<{ teamId: number; deliverable: number; text: string }, { seq: number; deliverable: number }>(),
   'app.setMembersSort': m<{ sort: MembersSort }, MembersSortAnswer>(),
   'app.setMembersView': m<{ view: MembersView }, MembersViewAnswer>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),

@@ -24,6 +24,17 @@ public class TeamNamesTests
         Assert.Equal(expected, TeamNames.Normalize(input));
 
     [Fact]
+    public void Find_MatchesBySpacingAndCase_AndNotFoundListsTheRealNames()
+    {
+        var names = new[] { "Yawble test team", "Other" };
+        Assert.Equal("Yawble test team", TeamNames.Find(names, n => n, "Yawble test  team"));
+        Assert.Equal("Yawble test team", TeamNames.Find(names, n => n, "yawble TEST team "));
+        Assert.Null(TeamNames.Find(names, n => n, "Yawble testteam"));
+        Assert.Null(TeamNames.Find(names, n => n, "  "));
+        Assert.Equal("there is no team 'Nope '. Teams: Yawble test team, Other", TeamNames.NotFound("Nope ", names));
+    }
+
+    [Fact]
     public void Same_ComparesNormalisedIgnoringCase()
     {
         Assert.True(TeamNames.Same("Yawble  Test ", "yawble test"));

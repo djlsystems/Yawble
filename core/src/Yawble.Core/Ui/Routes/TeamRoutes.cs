@@ -120,8 +120,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         if (p.OptLong("teamId") is { } id) return id;
         if (p.OptLong("team") is { } byId) return byId;
         var name = p.OptStr("team") ?? throw new RpcException("bad_params", "team is required");
-        return (await bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))?.Id
-            ?? throw new RpcException("no_such_team", $"there is no team {name}");
+        var teams = await bus.TeamsAsync(ct);
+        return TeamNames.Find(teams, t => t.Name, name)?.Id
+            ?? throw new RpcException("no_such_team", TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>

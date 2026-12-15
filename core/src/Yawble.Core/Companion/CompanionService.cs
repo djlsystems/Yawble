@@ -505,8 +505,8 @@ public sealed partial class CompanionService(
     {
         var name = CompanionTools.Text(args, "team") ?? throw new ArgumentException("'team' is required");
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>Whether the call's repository (team and repo, by name) is set to Pull requests: never.</summary>
