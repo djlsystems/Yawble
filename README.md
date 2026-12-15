@@ -186,6 +186,10 @@ dotnet test --project core/tests/Yawble.Core.Tests -- --filter-not-trait "Speed=
 dotnet test --project core/tests/Yawble.Core.Tests                                      # full
 ```
 
+Every class in the `RealSandboxCollection` and `RealSandboxGuardrailCollection` collections, `CoreProcessTests`,
+`CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. `scripts/release.ps1` runs the plain full
+command, so the release check includes them.
+
 To see where a core test run spends its time, write a TRX result file (it holds each test's duration) and print the
 slowest tests and the total per class from it. Keep result files outside the repository:
 
