@@ -95,8 +95,38 @@ public class UsageLimitEvidenceTests
         Assert.Equal(Now.AddSeconds(120), Headers(("Retry-After", "120")).At);
         Assert.Equal(Now.AddMinutes(10), Headers(("retry-after", "Mon, 14 Dec 2026 12:10:00 GMT")).At);
         Assert.Null(Headers(("Retry-After", "soon")).At);
-        Assert.Null(Headers(("Retry-After", "172800")).At);
         Assert.Equal(UsageLimitKinds.Rate, Headers(("Retry-After", "120")).Kind);
+    }
+
+    [Theory]
+    [InlineData("86400", true)]
+    [InlineData("86401", true)]
+    [InlineData("172800", true)]
+    [InlineData("691200", true)]
+    [InlineData("691201", false)]
+    [InlineData("-1", false)]
+    [InlineData("1e400", false)]
+    [InlineData("NaN", false)]
+    public void RetryAfter_IsBelievedUpToTheSharedCeiling(string value, bool believed)
+    {
+        var at = Headers(("Retry-After", value)).At;
+        if (believed) Assert.Equal(Now.AddSeconds(double.Parse(value, System.Globalization.CultureInfo.InvariantCulture)), at);
+        else Assert.Null(at);
+    }
+
+    [Fact]
+    public void RetryAfter_HttpDateUpToTheCeiling_AndOneSecondBeyondIsNot()
+    {
+        Assert.Equal(Now.AddDays(8), Headers(("Retry-After", Now.AddDays(8).ToString("R"))).At);
+        Assert.Null(Headers(("Retry-After", Now.AddDays(8).AddSeconds(1).ToString("R"))).At);
+        Assert.Null(Headers(("Retry-After", Now.AddSeconds(-1).ToString("R"))).At);
+    }
+
+    [Fact]
+    public void RetryAfter_CeilingIsOneConstantAcrossTheReaders()
+    {
+        Assert.Equal(UsageLimitEvidence.MaxReset, UsageLimitEvidence.MaxRetryAfter);
+        Assert.Equal(UsageLimitEvidence.MaxRetryAfter, TranscriptRateLimit.MaxReadableWait);
     }
 
     [Fact]
@@ -227,7 +257,8 @@ public class UsageLimitEvidenceTests
         Assert.Equal(Now.AddMinutes(10), Text("Retry-After: Mon, 14 Dec 2026 12:10:00 GMT"));
         Assert.Null(Text("Retry-After: soon"));
         Assert.Null(Text("Retry-After: -5"));
-        Assert.Null(Text("Retry-After: 172800"));
+        Assert.Equal(Now.AddSeconds(172800), Text("Retry-After: 172800"));
+        Assert.Null(Text("Retry-After: 691201"));
     }
 
     [Fact]

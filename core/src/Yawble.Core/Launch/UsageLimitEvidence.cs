@@ -91,8 +91,8 @@ public static partial class UsageLimitEvidence
     /// <summary>A reset further off than this is not believed (a weekly window and a day's slack).</summary>
     public static readonly TimeSpan MaxReset = TimeSpan.FromDays(8);
 
-    /// <summary>A Retry-After longer than this is not believed (as <see cref="TranscriptRateLimit.MaxReadableWait"/>).</summary>
-    public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromDays(1);
+    /// <summary>A Retry-After longer than this is not believed: the same ceiling as any other reset.</summary>
+    public static readonly TimeSpan MaxRetryAfter = MaxReset;
 
     /// <summary>How much evidence (masked first, then cut) a failed row keeps.</summary>
     public const int MaxEvidence = 240;
@@ -373,7 +373,7 @@ public static partial class UsageLimitEvidence
 
     // ------------------------------------------------------------------ values
 
-    /// <summary>A Retry-After value: seconds (0 to a day) or an HTTP date no more than a day ahead; null otherwise.</summary>
+    /// <summary>A Retry-After value: seconds (0 to <see cref="MaxRetryAfter"/>) or an HTTP date no further ahead than that; null otherwise.</summary>
     internal static DateTimeOffset? RetryAfterValue(string value, DateTimeOffset now)
     {
         value = value.Trim();
