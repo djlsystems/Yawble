@@ -412,7 +412,7 @@ public class CloudLinkTests
         Assert.Equal(new[]
         {
             "allows", "appVersion", "attachedAt", "attachedBy", "awaiting", "cloudVersion", "code", "codeExpiresAt", "defaultUrl", "ended",
-            "error", "instanceId", "instanceName", "machineName", "org", "pairUrl", "state", "url", "viewers", "workgroup",
+            "error", "instanceId", "instanceName", "machineName", "org", "pairUrl", "signing", "state", "url", "viewers", "workgroup",
         }, keys);
         Assert.Equal(new JsonObject { ["yawbleAgent"] = true }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
         Assert.Equal("https://cloud.yawble.ai/", link.Status()["defaultUrl"]!.GetValue<string>());

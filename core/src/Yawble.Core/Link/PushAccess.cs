@@ -53,6 +53,8 @@ public static class PushAccess
             Ui.ScriptsRpc.DebugPausedEvent,
             Ui.ScriptsRpc.DebugResumedEvent,
             Ui.ScriptsRpc.BreakpointsEvent,
+            // A team's drain changed (team name, state, prior state, what it waits for, in words): what teams.drainStatus reads.
+            Bus.BusEngine.DrainEvent,
         ],
         full:
         [
