@@ -54,6 +54,7 @@ public class AuditClassificationTests
         "bus.deliverableExtend",
         "goals.save", "goals.delete", "goals.assign",
         "bus.nudgeDeliverable",
+        "bus.openPath",
         "bus.replyBlocked",
         "bus.stopDeliverable",
         "bus.tellManager",

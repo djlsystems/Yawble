@@ -77,6 +77,9 @@ public sealed class UiRpc
     /// <inheritdoc cref="OverviewRoutes.ExtraAlerts"/>
     public Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? ExtraAlerts { get => _overview.ExtraAlerts; set => _overview.ExtraAlerts = value; }
 
+    /// <inheritdoc cref="OverviewRoutes.PathOpener"/>
+    internal Func<string, CancellationToken, Task>? PathOpener { get => _overview.PathOpener; set => _overview.PathOpener = value; }
+
     /// <inheritdoc cref="OverviewRoutes.ChangeEvents"/>
     public bool ChangeEvents { get => _overview.ChangeEvents; set => _overview.ChangeEvents = value; }
 

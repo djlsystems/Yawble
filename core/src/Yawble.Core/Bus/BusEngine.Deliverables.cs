@@ -300,6 +300,28 @@ public sealed partial class BusEngine
         return first is null ? null : _store.MemberBySubscriber(first.Source)!.TeamId;
     }
 
+    /// <summary>
+    /// The person adds to one of <paramref name="team"/>'s open deliverables: the instruction is told to its Manager inside that
+    /// deliverable (no new one is rooted). Refused (<c>no_such_deliverable</c>) when the deliverable is not the team's, and
+    /// (<c>deliverable_not_open</c>) when it has ended: telling an ended one would reopen it, which only the reply to a question
+    /// or a plain new tell does on purpose.
+    /// </summary>
+    public async Task<Message> PersonTellOpenDeliverableAsync(string team, string member, string text, long correlation, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            EnsureTeamDeliverable(TeamId(team), correlation);
+            if (_store.DeliverableEnded(correlation))
+                throw new BusRefusal("deliverable_not_open", $"deliverable {correlation} is not open (it has ended); tell the Manager without a deliverableId to start a new one");
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+        return await PersonTellAsync(team, member, text, correlation, ct);
+    }
+
     private void EnsureTeamDeliverable(long teamId, long correlation)
     {
         if (TeamOf(correlation) != teamId) throw new BusRefusal("no_such_deliverable", $"deliverable {correlation} is not this team's");
