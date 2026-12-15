@@ -198,6 +198,35 @@ public class NeedsYouEntriesTests
     }
 
     [Fact]
+    public async Task TheConciergesSystemStatus_ListsABlockedDeliverable_AndCountsIt()
+    {
+        var runner = new ScriptedRunner();
+        runner.On("Alpha/Manager", async (run, ct) =>
+        {
+            await run.BlockedAsync("waiting for you to review the coordination note", ct: ct);
+            return RunResult.Ok;
+        });
+        var (db, clock, engine) = await Start(runner);
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "coordinate the six items", ct: Ct);
+            await Quiet(engine);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            Assert.Single(engine.BlockedOnPersonNow());
+
+            var tools = new Yawble.Core.Concierge.ConciergeReadTools(engine, (_, _, _) => throw new RpcException("unknown_method", "none"), db.ConnectionString, remote: true);
+            var text = await tools.CallAsync("system_status", [], Ct);
+            Assert.Contains("Deliverables blocked on the person (1;", text);
+            Assert.Contains($"- Alpha: deliverable {root.Seq} \"coordinate the six items\", Manager since ", text);
+            Assert.Contains("asks: waiting for you to review the coordination note", text);
+            Assert.Contains("Stalled deliverables: none.", text);
+            Assert.Contains("Needs the person: 1 item(s)", text);
+            Assert.Contains("1 blocked deliverable(s), 0 stalled deliverable(s))", text);
+        }
+    }
+
+    [Fact]
     public async Task AQuestion_IsItsOwnEntry_NotAlsoABlockedOne()
     {
         var runner = new ScriptedRunner();

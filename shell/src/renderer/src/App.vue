@@ -42,7 +42,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
-import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -228,10 +228,14 @@ function setAlertSound(on: boolean) {
   writeAlertSound(on);
   if (on) alertSound.sample();
 }
-/** A thing chosen in the bell's list: its team's page; one of no team (or of a team that is gone) opens Needs you on the board. */
+/**
+ * A thing chosen in the bell's list: its team's page. A blocked or stalled deliverable opens Needs You on the board at
+ * its team, where its Reply, Nudge, Extend and Close are; one of no team (or of a team that is gone) opens Needs You for all.
+ */
 function openAlert(a: TeamAlert) {
-  if (a.teamId != null && teams.value.some((t) => t.id === a.teamId)) openTeam(a.teamId);
-  else { focusTeamId.value = null; go('board'); }
+  const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
+  if (known && !opensNeedsYou(a)) openTeam(a.teamId!);
+  else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
 }
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
 function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {

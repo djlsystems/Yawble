@@ -69,6 +69,14 @@ export const alertsSay = (n: number): string => (n === 1 ? '1 thing needs you' :
 // Removing a notification: the person's × on a bell item or a team's mark. The core keeps what was removed
 // (alerts.dismissed) by kind, id and fingerprint; an alert whose fingerprint changed is a new one and shows again.
 
+/** The alerts answered in the board's Needs You lane (Reply to a blocked report; Nudge, Extend or Close a stall), not on the team's page. */
+export const opensNeedsYou = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'blocked' || a.kind === 'stalled';
+
+/** The kinds the core lets the person remove (BusStore.DismissableKinds); a blocked report stays until it is answered. */
+const DismissableKinds = new Set(['question', 'stalled', 'sync', 'kernelMemoryWarn', 'kernelMemoryHold',
+  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card']);
+export const canDismiss = (a: Pick<TeamAlert, 'kind'>): boolean => DismissableKinds.has(a.kind);
+
 /** What an alert is called to the core. A core that gives no id and fingerprint is identified by its team and title. */
 export const alertRefOf = (a: TeamAlert): AlertRef => ({ kind: a.kind, id: a.id ?? a.teamId ?? 0, fingerprint: a.fingerprint ?? a.title });
 const refKey = (r: AlertRef): string => JSON.stringify([r.kind, String(r.id), r.fingerprint]);
@@ -113,5 +121,5 @@ export async function dismissAlerts(list: TeamAlert[]): Promise<void> {
   } finally { inFlight--; }
 }
 
-/** The shown alerts of one team (its mark's ×). */
-export const shownOfTeam = (teamId: number): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId);
+/** The shown alerts of one team that its mark's × removes (the ones the core lets the person remove). */
+export const shownOfTeam = (teamId: number): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId && canDismiss(a));
