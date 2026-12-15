@@ -202,9 +202,9 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     private async Task<(string Team, string Member)> TargetAsync(ScriptUse script, string? team, string? member, CancellationToken ct)
     {
         var targets = await bus.TargetsAsync(ct);
-        var other = !string.IsNullOrWhiteSpace(team) && !string.Equals(team, script.Team, StringComparison.OrdinalIgnoreCase);
-        var found = targets.FirstOrDefault(t => string.Equals(t.Team, other ? team : script.Team, StringComparison.OrdinalIgnoreCase))
-            ?? throw new ScriptRefusal($"there is no team '{(other ? team : script.Team)}' to tell");
+        var other = !string.IsNullOrWhiteSpace(team) && !TeamNames.Same(team, script.Team);
+        var found = TeamNames.Find(targets, t => t.Team, other ? team : script.Team)
+            ?? throw new ScriptRefusal(TeamNames.NotFound(other ? team : script.Team, targets.Select(t => t.Team)) + " (to tell)");
         if (!other)
         {
             if (string.IsNullOrWhiteSpace(member)) throw new ScriptRefusal("a tell names a member of the team, or { team } for another team's Manager");

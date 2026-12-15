@@ -180,6 +180,7 @@ public sealed partial class BusEngine
     /// </summary>
     public async Task<long> CreatePlannedTeamAsync(string name, NewTeamPlan plan, string? repoPath, CancellationToken ct = default, string? key = null, string? folder = null)
     {
+        name = TeamNames.Normalize(name);
         var teamId = await CreateTeamRowAsync(name, plan.ManagerName, plan.ManagerCli, repoPath, ct, key, folder);
         try
         {

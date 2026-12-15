@@ -45,5 +45,5 @@
     "network.allowHosts + pypi.org",
     "compute.wallTimeoutSec 900 -> 14400"
   ],
-  "maxConcurrentAgents": 4
+  "maxConcurrentAgents": 8
 }

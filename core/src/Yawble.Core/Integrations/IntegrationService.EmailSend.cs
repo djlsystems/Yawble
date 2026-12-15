@@ -35,8 +35,8 @@ public sealed record EmailSendPolicy(string Mailbox, long TeamId, string Team, s
 public sealed partial class IntegrationService
 {
     public const string SendModeSend = "send", SendModeAsk = "ask";
-    public const int DefaultDailyCap = 50, DefaultRunCap = 10, MaxDailyCap = 1000, MaxRunCap = 100, MaxAllowedRecipients = 200;
-    public const long DefaultMaxAttachmentBytes = 10L * 1024 * 1024, MaxAttachmentBytesCap = 25L * 1024 * 1024;
+    public const int DefaultDailyCap = 100, DefaultRunCap = 20, MaxDailyCap = 1000, MaxRunCap = 100, MaxAllowedRecipients = 400;
+    public const long DefaultMaxAttachmentBytes = 20L * 1024 * 1024, MaxAttachmentBytesCap = 25L * 1024 * 1024;
 
     // ------------------------------------------------------------------ the policy
 
@@ -257,11 +257,18 @@ public sealed partial class IntegrationService
         var day = db.ScalarLong(tx, "SELECT count(*) FROM email_sends WHERE email_id = $e AND team_id = $t AND at > $since;",
             ("$e", email.Id), ("$t", teamId), ("$since", Stamp24hAgo()));
         if (day >= policy.DailyCap)
-            return $"refused: {team} already sent {day} mail through {email.Name} in the last 24 hours, its daily cap; nothing was sent";
+        {
+            var oldest = db.Scalar(tx, "SELECT min(at) FROM email_sends WHERE email_id = $e AND team_id = $t AND at > $since;",
+                ("$e", email.Id), ("$t", teamId), ("$since", Stamp24hAgo())) as string;
+            var frees = DateTimeOffset.TryParse(oldest, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var first)
+                ? $"the oldest of them is 24 hours old at {first.AddHours(24).ToUniversalTime():yyyy-MM-dd HH:mm} UTC, and a place frees then"
+                : "a place frees as the oldest of them passes 24 hours";
+            return $"refused: the daily send cap of {policy.DailyCap} mail in 24 hours is reached: {team} already sent {day} through {email.Name}; {frees}; nothing was sent";
+        }
         var inRun = db.ScalarLong(tx, "SELECT count(*) FROM email_sends WHERE email_id = $e AND team_id = $t AND run_id = $r;",
             ("$e", email.Id), ("$t", teamId), ("$r", runId));
         if (inRun >= policy.RunCap)
-            return $"refused: this run already sent {inRun} mail through {email.Name}, the most one run may send; nothing was sent";
+            return $"refused: the per-run send cap of {policy.RunCap} mail is reached: this run already sent {inRun} through {email.Name}; it does not free up in this run, a new run starts with its own {policy.RunCap}; nothing was sent";
         return null;
     }
 

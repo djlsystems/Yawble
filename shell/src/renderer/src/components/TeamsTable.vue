@@ -92,7 +92,7 @@ function pick(id: number, e: MouseEvent) {
           <td class="nm">
             <span class="nm-in">
               <button type="button" class="open" :title="`Open ${t.name}`" data-test="teams-open" @click="emit('open', t.id)">{{ t.name }}</button>
-              <AlertMark :count="teamAlerts?.[t.id] ?? 0" />
+              <AlertMark :count="teamAlerts?.[t.id] ?? 0" :team-id="t.id" />
             </span>
           </td>
           <td class="st"><TeamStateChip :team="t" :hold="holdOf(t)" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" /></td>

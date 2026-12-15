@@ -16,13 +16,13 @@ public sealed partial class BusEngine
     /// </summary>
     public async Task<TeamRow> RenameTeamAsync(long teamId, string? newName, CancellationToken ct = default)
     {
-        var name = (newName ?? "").Trim();
+        var name = TeamNames.Normalize(newName);
         if (name.Length == 0 || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");
         var (row, old) = await WithGate(() =>
         {
             var current = _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
             if (string.Equals(current.Name, name, StringComparison.Ordinal)) return (current, (string?)null);
-            if (_store.Teams().Any(t => t.Id != teamId && string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)))
+            if (_store.Teams().Any(t => t.Id != teamId && TeamNames.Same(t.Name, name)))
                 throw new BusRefusal("exists", $"there is already a team named '{name}'. Choose another name.");
             var running = RunningInTeam(teamId);
             if (running.Count > 0)
@@ -35,6 +35,33 @@ public sealed partial class BusEngine
         }, ct);
         if (old is not null) Log($"team {old}: renamed to {row.Name} (its key, folder and branches stay)");
         return row;
+    }
+
+    /// <summary>
+    /// Writes every stored team name in its normal form (<see cref="TeamNames.Normalize"/>), by the rename, so the
+    /// addresses and rows that carry the name follow. Repeatable: a name already normal is left alone. The folder, key
+    /// and branch part stay (the rename keeps them). A name whose normal form another team already has is left as it is
+    /// and reported, never merged. Returns one line per team changed or left. Call under the gate.
+    /// </summary>
+    internal List<string> NormalizeTeamNames()
+    {
+        var report = new List<string>();
+        foreach (var team in _store.Teams().OrderBy(t => t.Id).ToList())
+        {
+            var name = TeamNames.Normalize(team.Name);
+            if (name.Length == 0 || string.Equals(name, team.Name, StringComparison.Ordinal)) continue;
+            if (_store.Teams().Any(t => t.Id != team.Id && TeamNames.Same(t.Name, name)))
+            {
+                report.Add($"team '{team.Name}' (id {team.Id}) keeps its name: another team is already named '{name}'");
+                continue;
+            }
+            var was = _store.InTransaction(() => _store.RenameTeam(team.Id, name));
+            Teams.TeamRepos.KeepBranchPart(was, null);
+            Teams.TeamRepos.KeepBranchPart(name, _store.TeamBranchName(team.Id));
+            report.Add($"team '{was}' renamed '{name}'");
+        }
+        foreach (var line in report) Log(line);
+        return report;
     }
 
     /// <summary>The team's folder name under teams/ (0100 teams.folder); null when there is no such team.</summary>

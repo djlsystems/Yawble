@@ -776,8 +776,8 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => Same(t.Name, name))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>

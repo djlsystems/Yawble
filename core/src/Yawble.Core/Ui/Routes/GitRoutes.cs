@@ -94,8 +94,9 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
     {
         if (p.OptLong("teamId") is { } id) return await GitTeamAsync(id, ct);
         var name = p.OptStr("team") ?? throw new RpcException("bad_params", "teamId (or team) is required");
-        var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
-                   ?? throw new RpcException("no_such_team", $"there is no team '{name}'");
+        var teams = await bus.TeamsAsync(ct);
+        var team = TeamNames.Find(teams, t => t.Name, name)
+                   ?? throw new RpcException("no_such_team", TeamNames.NotFound(name, teams.Select(t => t.Name)));
         return await GitTeamAsync(team.Id, ct);
     }
 

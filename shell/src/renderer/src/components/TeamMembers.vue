@@ -8,10 +8,14 @@ import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
 import { cardState, holdText, waitSays } from '../waiting';
 import { hireRoleOf } from '../agentModels';
 import { hostWaitLine, hostWaitOf } from '../hostRuns';
+import { WaitingOnYouText } from '../teamAlerts';
 
 // A team's members on its tile in the Teams list: each one's avatar with its state ring and animation, as on the
 // team page. Hovering one shows its name, state and what it is doing. It sits inside the tile's open button (spans only).
-const props = defineProps<{ teamId: number; api: YawbleApi; pollMs?: number; fallback: string }>();
+// waitingOn: the members whose blocked report waits on the person (app.overview blocked); one with an open question waits too.
+const props = defineProps<{ teamId: number; api: YawbleApi; pollMs?: number; fallback: string; waitingOn?: string[] }>();
+
+const waits = (card: AgentCard): boolean => memberStateOf(card) === 'decision' || !!props.waitingOn?.includes(card.member.name);
 
 const cards = ref<AgentCard[] | null>(null);
 
@@ -34,7 +38,7 @@ function tip(card: AgentCard): string {
   const kind = c.member.role === 'manager' ? 'manager' : 'member';
   // Idle while its host run goes: says the run instead ("waiting on host run 59 (test-ref, 6m)").
   const wait = hostWaitOf(card);
-  const state = wait && memberStateOf(c) === 'idle' ? hostWaitLine(wait, Date.now()) : memberStateLabel(c);
+  const state = waits(card) ? WaitingOnYouText : wait && memberStateOf(c) === 'idle' ? hostWaitLine(wait, Date.now()) : memberStateLabel(c);
   return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${state}${queued}${line}`;
 }
 
@@ -45,7 +49,7 @@ usePoll(load, Math.max(5000, props.pollMs ?? 5000));
   <span class="tm" data-test="team-members">
     <span v-if="!cards || !cards.length" class="muted small tm-text" data-test="team-members-text">{{ fallback }}</span>
     <MemberAvatar v-for="c in cards ?? []" :key="c.member.id" class="tm-face" :team="c.member.team" :member="c.member.name"
-      :state="memberStateOf(c)" :size="24" :title="tip(c)" :data-state="memberStateOf(c)" :data-role="hireRoleOf(c.member) ?? undefined" data-test="team-member" />
+      :state="memberStateOf(c)" :size="24" :title="tip(c)" :data-state="memberStateOf(c)" :data-waiting-on-you="waits(c) || undefined" :data-role="hireRoleOf(c.member) ?? undefined" data-test="team-member" />
   </span>
 </template>
 

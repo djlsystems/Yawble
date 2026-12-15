@@ -383,6 +383,33 @@ public class ConciergeReadToolsTests : IDisposable
         Assert.DoesNotContain("- beta:", only);
     }
 
+    [Theory]
+    [InlineData("usage", "Yawble test team")]
+    [InlineData("usage", "Yawble test  team")]
+    [InlineData("usage", "yawble TEST team ")]
+    [InlineData("board_list", "Yawble test  team")]
+    [InlineData("board_list", "yawble TEST team ")]
+    [InlineData("team_git", "Yawble test  team")]
+    [InlineData("team_git", "yawble TEST team ")]
+    public async Task ATeamIsFoundByItsNameWhateverTheSpacingAndCase(string tool, string typed)
+    {
+        await _bus.CreateTeamAsync("Yawble test team", ct: Ct);
+        var tools = Tools((_, _) => Task.FromResult<IReadOnlyList<GitRepoTarget>>([]));
+        try { await Run(tools, tool, new() { ["team"] = typed }); }
+        catch (ArgumentException e) { Assert.DoesNotContain("there is no team", e.Message); }
+    }
+
+    [Theory]
+    [InlineData("usage", "Yawble  nowhere ")]
+    [InlineData("team_git", "Yawble  nowhere ")]
+    public async Task AnUnknownTeamStillIsRefused_WithTheNameAsTypedAndTheRealNames(string tool, string typed)
+    {
+        await _bus.CreateTeamAsync("Yawble test team", ct: Ct);
+        var message = await Refused(Tools(), tool, new() { ["team"] = typed });
+        Assert.Contains($"there is no team '{typed}'", message);
+        Assert.Contains("Teams: Yawble test team", message);
+    }
+
     [Fact]
     public async Task UsageRefusesAnUnknownTeam_AndAMissingLog()
     {

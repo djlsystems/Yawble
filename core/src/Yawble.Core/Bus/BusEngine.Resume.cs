@@ -13,6 +13,6 @@ namespace Yawble.Core.Bus;
 /// </summary>
 public sealed partial class BusEngine
 {
-    public const int MaxAutomaticResumes = 3;
+    public const int MaxAutomaticResumes = 6;
     public const string AutomaticResumeMarker = "automaticResume";
 }

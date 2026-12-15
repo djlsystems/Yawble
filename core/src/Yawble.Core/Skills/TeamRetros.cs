@@ -14,7 +14,7 @@ public static class TeamRetros
     public const string Name = "team_retros";
 
     /// <summary>The most the Manager may write (the text goes into every run's prompt of the team).</summary>
-    public const int MaxChars = 4000;
+    public const int MaxChars = 8000;
 
     /// <summary>The writer of a save or restore in Settings > Skills.</summary>
     public const string PersonWriter = "person";

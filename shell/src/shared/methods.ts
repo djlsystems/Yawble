@@ -25,6 +25,7 @@ import type {
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
+import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
@@ -210,7 +211,9 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
+  'alerts.dismiss': m<AlertRef, unknown>(),
+  'alerts.dismissed': m<None, AlertRef[]>(),
+  'agentProfiles.check':m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
@@ -233,6 +236,8 @@ export const CORE_METHODS = {
   'app.membersSort': m<None, MembersSortAnswer>(),
   'app.membersView': m<None, MembersViewAnswer>(),
   'app.overview': m<None, Overview>(),
+  'app.needsYou': m<None, NeedsYouList>(),
+  'bus.replyBlocked': m<{ teamId: number; deliverable: number; text: string }, { seq: number; deliverable: number }>(),
   'app.setMembersSort': m<{ sort: MembersSort }, MembersSortAnswer>(),
   'app.setMembersView': m<{ view: MembersView }, MembersViewAnswer>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
@@ -276,7 +281,8 @@ export const CORE_METHODS = {
   'bus.deliverables': m<{ teamId: number; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
   'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
   'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
-  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
+  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[]; deliverableId?: number }, TellManagerResult>(),
+  'bus.openPath': m<{ teamId: number; path: string }, { opened: true; path: string }>(),
   'bus.usageHolds': m<{ teamId?: number; all?: boolean }, UsageHoldsAnswer>(),
   'bus.usageHoldResume': m<{ key: string } | { agent: string }, { resumed: UsageHold[] }>(),
 

@@ -21,10 +21,38 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// </summary>
     public bool ChangeEvents { get; set; }
 
+    /// <summary>How bus.openPath opens a checked path on this computer (the shell's default when null). Tests set a recording one.</summary>
+    public Func<string, CancellationToken, Task>? PathOpener { get; set; }
+
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
         routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
+        // The stalled and blocked-on-the-person Needs you entries, oldest first: { entries: [...] } (entry shapes: StalledEntry, BlockedEntry).
+        routes.Read("app.needsYou", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject
+        {
+            ["entries"] = new JsonArray([.. bus.StallRaises().Select(s => StalledEntry(s)).Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
+                .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
+        }));
+        // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
+        routes.Change("bus.replyBlocked", async (p, ct) =>
+        {
+            var teams = await bus.TeamsAsync(ct);
+            var team = teams.FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("not_found", "no such team");
+            var sent = await bus.ReplyToBlockedAsync(team, p.Long("deliverable"), p.Str("text"), ct);
+            return new JsonObject { ["seq"] = sent.Seq, ["deliverable"] = sent.CorrelationId };
+        });
+        // Opens a file or folder an entry names (its path) on this computer: {teamId, path} -> {opened: true, path}. Only inside
+        // the team's documents and repository folders; '..', a link, a device form and a program or script are refused.
+        routes.Change("bus.openPath", async (p, ct) =>
+        {
+            var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("no_such_team", "no such team");
+            var repos = bus.Repos ?? throw new RpcException("unavailable", "opening a file needs the app's data folder");
+            var full = OpenPathRules.Resolve(p.Str("path"),
+                [new Teams.TeamDocuments(repos).Root(team), repos.DefaultRepoPath(team), repos.ClonePathFor(team)]);
+            await (PathOpener ?? OpenPathRules.OpenWithShell)(full, ct);
+            return new JsonObject { ["opened"] = true, ["path"] = full };
+        });
         // The Teams list's tile size, kept on this computer so the window and the cloud's remote view (whose opaque
         // origin keeps no localStorage) show the same: { size: { w, h } | null }. { w, h } keeps a size, { reset: true }
         // forgets it; both answer what is kept now.
@@ -124,7 +152,12 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // Deliverables the stall watcher raised to the person ("Team X: deliverable N stalled"), until something moves in them.
         var stalls = bus.StallRaises();
         needsYou += stalls.Count;
-        foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.Title, s.Team));
+        // The bell names the deliverable (the team shows beside it, once); a raise without a title keeps its own line.
+        foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.DeliverableTitle.Length > 0 ? $"{s.DeliverableTitle} (stalled)" : s.Title, s.Team));
+        // A Manager or member blocked on the person (the ask, files to review, a reply): one entry per deliverable.
+        var blocked = bus.BlockedOnPersonNow();
+        needsYou += blocked.Count;
+        foreach (var b in blocked) newest.Add(new(b.At, NeedsYouRules.BlockedKind, $"{b.DeliverableTitle}: {b.Ask}", b.Team));
         // Deliverables declared complete with a card left out of Done ("Deliverable N completed but card M ... is still
         // In Progress"), one each, until the card is moved to Done or worked again.
         IReadOnlyList<Board.LeftOutEntry> leftOut;
@@ -149,14 +182,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["folderAsks"] = folderAsks,
             ["releaseChecks"] = releaseChecks,
             // Deliverables raised as stalled: { team, teamId, deliverable, at, title }, oldest first ([] when none).
-            ["stalls"] = new JsonArray([.. stalls.Select(s => (JsonNode)new JsonObject
-            {
-                ["team"] = s.Team,
-                ["teamId"] = s.TeamId,
-                ["deliverable"] = s.Deliverable,
-                ["at"] = s.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-                ["title"] = s.Title,
-            })]),
+            // Each also carries deliverableTitle, why (one sentence), expiresAt, nudgedAt and actions: see NeedsYouEntries.
+            ["stalls"] = new JsonArray([.. stalls.Select(s => StalledEntry(s))]),
+            // Deliverables a Manager or member is blocked on the person for: see NeedsYouEntries ([] when none).
+            ["blocked"] = new JsonArray([.. blocked.Select(b => BlockedEntry(b))]),
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
             // The window's bell lists them and marks their teams.
             ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
@@ -180,7 +209,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
         var shown = bus.StallsNow();
         foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
-            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId)) row["stall"] = StallJson.OfTeam(shown, teamId);
+            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
+            {
+                row["stall"] = StallJson.OfTeam(shown, teamId);
+                // The team header and the bell's "Waiting on you": a question, a blocked report or a raised stall is the person's move.
+                row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
+                    || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
+            }
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;
@@ -216,6 +251,50 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["coverNote"] = r.CoverNote,
         })]);
     }
+
+    private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// A stalled deliverable's Needs you entry: { kind: 'stalled', team, teamId, deliverable, deliverableTitle, at, why,
+    /// expiresAt|null, nudgedAt|null, title (the raise's own line, "Team X: deliverable N stalled"), actions }. actions are
+    /// nudge (bus.nudgeDeliverable {teamId, deliverable, note?}), extend (bus.deliverableExtend {teamId, deliverable}), close
+    /// (bus.closeDeliverable {teamId, deliverable, reason?}) and open (the deliverable's page).
+    /// </summary>
+    internal static JsonObject StalledEntry(StallRaise s) => new()
+    {
+        ["kind"] = NeedsYouRules.StalledKind,
+        ["team"] = s.Team,
+        ["teamId"] = s.TeamId,
+        ["deliverable"] = s.Deliverable,
+        ["deliverableTitle"] = s.DeliverableTitle,
+        ["at"] = Iso(s.At),
+        ["why"] = s.Why,
+        ["expiresAt"] = s.ExpiresAt is { } e ? Iso(e) : null,
+        ["nudgedAt"] = s.NudgedAt is { } n ? Iso(n) : null,
+        ["title"] = s.Title,
+        ["path"] = null,
+        ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.StalledActions),
+    };
+
+    /// <summary>
+    /// A blocked-on-the-person Needs you entry: { kind: 'blocked', team, teamId, deliverable, deliverableTitle, member, ask,
+    /// links (files and web links named in the ask), at, actions }. actions are reply (bus.replyBlocked {teamId, deliverable,
+    /// text}: tells the Manager) and open.
+    /// </summary>
+    internal static JsonObject BlockedEntry(BlockedOnPerson b) => new()
+    {
+        ["kind"] = NeedsYouRules.BlockedKind,
+        ["team"] = b.Team,
+        ["teamId"] = b.TeamId,
+        ["deliverable"] = b.Deliverable,
+        ["deliverableTitle"] = b.DeliverableTitle,
+        ["member"] = b.Member,
+        ["ask"] = b.Ask,
+        ["links"] = new JsonArray([.. b.Links.Select(l => (JsonNode)JsonValue.Create(l)!)]),
+        ["path"] = NeedsYouRules.FirstFile(b.Links),
+        ["at"] = Iso(b.At),
+        ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.BlockedActions),
+    };
 
     /// <summary>A stored time as ISO 8601 in UTC ("…Z"); as stored when it does not read as a time.</summary>
     private static string Utc(string at) =>

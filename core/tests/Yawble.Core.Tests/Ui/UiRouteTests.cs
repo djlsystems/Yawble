@@ -23,6 +23,7 @@ public class UiRouteTests
     private const string Pinned = """
         app.membersSort: read
         app.membersView: read
+        app.needsYou: read
         app.overview: read
         app.setMembersSort: change
         app.setMembersView: change
@@ -40,6 +41,8 @@ public class UiRouteTests
         bus.deliverables: read
         bus.nudgeDeliverable: change
         bus.oldDecisions: read
+        bus.openPath: change
+        bus.replyBlocked: change
         bus.stopDeliverable: change
         bus.tellManager: change
         bus.usageHoldResume: change
