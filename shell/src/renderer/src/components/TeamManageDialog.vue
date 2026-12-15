@@ -19,6 +19,7 @@ import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import TeamRenameDialog from './TeamRenameDialog.vue';
+import TeamDrainDialog from './TeamDrainDialog.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamReadWeb from './TeamReadWeb.vue';
@@ -134,6 +135,17 @@ async function checkQuiet() {
 }
 const checkAgain = () => work.run('quiet', checkQuiet);
 
+// ---- Pause and let current work finish (TeamDrainDialog): the button starts the drain and opens the dialog; a drain
+// already going (after a restart) opens it when this dialog opens.
+const drainShown = ref<{ team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] } | null>(null);
+const startDrain = () => act('teams.drain', {}, (r) => { drainShown.value = r; });
+async function loadDrain() {
+  try {
+    const s = await api.call('teams.drainStatus', { teamId: props.team.id });
+    if (s.state === 'draining') drainShown.value = s;
+  } catch { /* an older core has no drain: the button's own call reports it */ }
+}
+
 // ---- pushing to origin
 const push = ref<{ on: boolean; origin: string | null } | null>(null);
 async function loadPush() { try { push.value = await api.call('teams.push', { teamId: props.team.id }); } catch { push.value = null; } finally { ready.push = true; } }
@@ -223,7 +235,7 @@ const shownName = computed(() => renamedTo.value ?? props.team.name);
 function renamed(name: string) { renamedTo.value = name; emit('changed'); }
 
 watch(() => props.team.id, () => { void loadHiring(); });
-onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
+onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); void loadDrain(); });
 </script>
 
 <template>
@@ -305,6 +317,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
           A run already going finishes. Its schedules skip while it is paused.
         </p>
         <button v-if="!team.paused" data-test="team-pause" :disabled="busy" @click="act('teams.pause')"><BusyLabel :busy="doing('teams.pause')" text="Pausing…">Pause the team</BusyLabel></button>
+        <button v-if="!team.paused" data-test="team-drain" title="The team starts nothing new and pauses when the work already running has finished" :disabled="busy" @click="startDrain"><BusyLabel :busy="doing('teams.drain')" text="Pausing…">Pause and let current work finish</BusyLabel></button>
         <button v-else class="primary" data-test="team-resume" :disabled="busy || team.archived" @click="act('teams.resume')"><BusyLabel :busy="doing('teams.resume')" text="Resuming…">Resume the team</BusyLabel></button>
       </div>
       <div v-if="push" class="block">
@@ -505,6 +518,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     </section>
     </template>
     </div>
+    <TeamDrainDialog v-if="drainShown" :api="api" :team="{ id: team.id, name: shownName }" :initial="drainShown" @changed="emit('changed')" @close="drainShown = null" />
     <TeamRenameDialog v-if="renaming" :api="api" :team="{ id: team.id, name: shownName }" @renamed="renamed" @close="renaming = false" />
   </Modal>
 </template>
