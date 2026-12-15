@@ -38,7 +38,7 @@ describe('Tell Manager Add to select', () => {
     await flushPromises();
     const opts = w.findAll('[data-test=tell-target] option').map((o) => o.text());
     expect(opts).toEqual(['A new deliverable', '#5 Five', '#7 Seven']);
-    await w.get('[data-test=tell-target]').findAll('option')[2]!.setSelected();
+    await w.get('[data-test=tell-target]').setValue((w.get('[data-test=tell-target]').findAll('option')[2]!.element as HTMLOptionElement).value);
     await tellWith(w, 'hi');
     expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 3, text: 'hi', deliverableId: 7 });
     expect(w.text()).toContain('Added to the Manager · deliverable 7');
@@ -72,7 +72,7 @@ describe('Tell Manager Add to select', () => {
     const { api, calls } = fakeApi({ ...base, 'bus.deliverables': () => list, 'bus.tellManager': () => { list = [rows[0]!]; throw Object.assign(new Error('refused'), { code }); } });
     const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
     await flushPromises();
-    await w.get('[data-test=tell-target]').findAll('option')[2]!.setSelected();
+    await w.get('[data-test=tell-target]').setValue((w.get('[data-test=tell-target]').findAll('option')[2]!.element as HTMLOptionElement).value);
     const before = calls.filter((c) => c.method === 'bus.deliverables').length;
     await tellWith(w, 'hi');
     expect(calls.filter((c) => c.method === 'bus.deliverables').length).toBeGreaterThan(before);

@@ -473,20 +473,20 @@ public class YuriSignedCallTests
     // ---------- limits and detaching ----------
 
     [Fact]
-    public async Task RequestsAreLimited_ThreePerPerson_TenInAll_AndDetachingRefusesThem()
+    public async Task RequestsAreLimited_SixPerPerson_TwentyInAll_AndDetachingRefusesThem()
     {
         await using var fx = new Fixture();
-        var keys = Enumerable.Range(0, 12).Select(_ => new DeviceKey()).ToList();
+        var keys = Enumerable.Range(0, 22).Select(_ => new DeviceKey()).ToList();
         var held = new List<Task<JsonObject>>();
         try
         {
-            for (var i = 0; i < 3; i++) held.Add(fx.Start(fx.Yuri(keys[i], "board.move", "{}", Ada)));
-            await fx.RequestsAsync(3);
-            await fx.AssertRefusedAsync(fx.Yuri(keys[3], "board.move", "{}", Ada), DeviceKeys.UnknownKey, "unknown_key", requests: 3);
+            for (var i = 0; i < 6; i++) held.Add(fx.Start(fx.Yuri(keys[i], "board.move", "{}", Ada)));
+            await fx.RequestsAsync(6);
+            await fx.AssertRefusedAsync(fx.Yuri(keys[6], "board.move", "{}", Ada), DeviceKeys.UnknownKey, "unknown_key", requests: 6);
 
-            for (var i = 3; i < 10; i++) held.Add(fx.Start(fx.Yuri(keys[i], "board.move", "{}", $"user{i}@example.com")));
-            await fx.RequestsAsync(10);
-            await fx.AssertRefusedAsync(fx.Yuri(keys[10], "board.move", "{}", "user10@example.com"), DeviceKeys.UnknownKey, "unknown_key", requests: 10);
+            for (var i = 6; i < 20; i++) held.Add(fx.Start(fx.Yuri(keys[i], "board.move", "{}", $"user{i}@example.com")));
+            await fx.RequestsAsync(20);
+            await fx.AssertRefusedAsync(fx.Yuri(keys[20], "board.move", "{}", "user20@example.com"), DeviceKeys.UnknownKey, "unknown_key", requests: 20);
             Assert.All(held, t => Assert.False(t.IsCompleted));
 
             // Detaching ends every held call and drops every request.
