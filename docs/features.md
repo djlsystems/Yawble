@@ -1306,7 +1306,7 @@ now**, or that is always allowed) while another uses the same checkout waits its
 36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
 meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
 for it; if the app restarts first, a waiting run does not run and whoever asked is told.
-- **Runs at once.** An entry's **Runs at once** (1 to 8, 1 by default) lets that many of its runs start together on
+- **Runs at once.** An entry's **Runs at once** (1 to 16, 1 by default) lets that many of its runs start together on
   its checkout; another entry still waits for the checkout. Changing only this keeps Always allow. A host run takes no
   heavy-work lease or run memory, at any setting.
 - **The same run twice.** A request for the same entry, team and values as a run that is running or waiting (a commit
@@ -1332,7 +1332,10 @@ for it; if the app restarts first, a waiting run does not run and whoever asked 
 
 A program can take checked
 parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's
-name) is filled in for each run with a value that must pass its check before anything is asked or run. A commit must
+name) is filled in for each run with a value that must pass its check before anything is asked or run. The place may
+also stand inside a longer argument (`sha={commit}`): only that text is replaced, the argument stays one argument,
+and each parameter has exactly one place. Fast-forwarding master to a verified commit is one entry, `gh api -X PATCH
+repos/OWNER/REPO/git/refs/heads/master -f sha={commit} -F force=false`, with a commit parameter. A commit must
 be a commit of that repository (a sha, the team's branch, a member's branch or a tag) and is passed as its full sha; a
 number must be within its range; a choice must be one of its listed texts. There is no free text. Always allow covers
 every value that passes; changing the command, a parameter or a file it runs asks you again. The request shows the
@@ -1362,6 +1365,13 @@ a Connection**, **Check afterwards (optional)**, **Ask me again if these files c
 closes only the explanation, not the dialog. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
+
+**The limit on asks.** A team may have at most 10 requests to run a program waiting for you at once (counted over the
+last hour); Settings shows the limit next to the list. A request you already answered (allowed or declined) no longer
+counts, and a request from a paired companion client does not count, as you told it to ask. Past the limit, the
+agent's request is refused with the limit, when it can ask again (when you answer one of them, or in how many minutes
+at the latest) and that you can add the program yourself under **Add a program yourself**. A command you declined is
+not asked again for 10 minutes.
 
 ## Triggers
 

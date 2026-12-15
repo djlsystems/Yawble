@@ -225,6 +225,9 @@ onMounted(load);
       Programs on this computer that you allowed a team's agents to run. When the Concierge or a team's Manager needs one, a request appears under the bell and here, and you answer it.
       They run outside the sandbox, as you.
     </p>
+    <p class="muted small" data-test="tasks-limit">
+      A team can have up to 10 requests waiting for you at once. Past that, its agents are told to wait until you answer, or you can add the program yourself.
+    </p>
     <div class="row">
       <label>Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
       <button class="link" data-test="task-add" aria-haspopup="dialog" :disabled="teamId === null || busy" @click="openForm('')">Add a program yourself</button>

@@ -464,8 +464,9 @@ public static partial class HostTaskRules
 
     /// <summary>
     /// The parameters: each named a-z0-9_ (1-20), of kind commit, int (with min and max) or choice (1-20 fixed texts, none
-    /// starting with '-'), and each in exactly one argument that is exactly "{name}". An argument shaped "{x}" that names no
-    /// parameter is refused, and so is a parameter's place inside another argument, the program, the folder or the environment.
+    /// starting with '-'), and each with exactly one place: an argument that is exactly "{name}", or "{name}" inside a longer
+    /// argument ("sha={commit}"). An argument shaped "{x}" that names no parameter is refused, and so is a parameter's place in
+    /// the program, the folder or the environment.
     /// </summary>
     private static void ValidateParams(HostTaskDef d)
     {
@@ -518,20 +519,32 @@ public static partial class HostTaskRules
                 uses[name] = uses.GetValueOrDefault(name) + 1;
                 continue;
             }
+            // A place inside a longer argument ("sha={commit}") is filled in that one argument: the value is checked as its kind says
+            // and never splits it, so it stays one argument.
             foreach (var p in d.Params)
-                if (a.Contains(p.Placeholder, StringComparison.Ordinal))
-                    throw new ArgumentException($"the parameter {p.Name}'s place is a whole argument, exactly \"{p.Placeholder}\", never inside another argument");
+            {
+                var inside = CountOf(a, p.Placeholder);
+                if (inside > 0) uses[p.Name] = uses.GetValueOrDefault(p.Name) + inside;
+            }
         }
         foreach (var p in d.Params)
         {
             var n = uses.GetValueOrDefault(p.Name);
             if (n == 0) throw new ArgumentException($"the parameter {p.Name} is not used: put \"{p.Placeholder}\" as one of the arguments, or remove the parameter");
-            if (n > 1) throw new ArgumentException($"the parameter {p.Name} is used in {n} arguments; its place is exactly one argument");
+            if (n > 1) throw new ArgumentException($"the parameter {p.Name} has {n} places in the arguments; give it exactly one");
             if (d.Program.Contains(p.Placeholder, StringComparison.Ordinal) || d.Workdir.Contains(p.Placeholder, StringComparison.Ordinal)
                 || (d.Folder ?? "").Contains(p.Placeholder, StringComparison.Ordinal)
                 || d.EnvNames.Any(e => e.Contains(p.Placeholder, StringComparison.Ordinal)) || d.EnvFromConnections.Any(b => b.Name.Contains(p.Placeholder, StringComparison.Ordinal)))
                 throw new ArgumentException($"the parameter {p.Name} goes only in the arguments, never in the program, the folder or the environment");
         }
+    }
+
+    /// <summary>How many times a parameter's place occurs in an argument.</summary>
+    public static int CountOf(string argument, string place)
+    {
+        var n = 0;
+        for (var i = argument.IndexOf(place, StringComparison.Ordinal); i >= 0; i = argument.IndexOf(place, i + place.Length, StringComparison.Ordinal)) n++;
+        return n;
     }
 
     /// <summary>The variables the runtime sets for every task child (<see cref="TaskProcess.BasicEnvironment"/>, TERM, CI, NO_COLOR): a binding cannot replace one.</summary>
