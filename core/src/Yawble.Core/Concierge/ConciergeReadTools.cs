@@ -383,8 +383,22 @@ public sealed class ConciergeReadTools(
         sb.AppendLine(syncNotes.Count == 0 ? "Branch syncs waiting for the person: none."
             : $"Branch syncs waiting for the person ({syncNotes.Count}):");
         foreach (var s in syncNotes) sb.AppendLine($"- {s.Team}: {Clip(s.Note.Replace('\n', ' '), 300)}");
-        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count} item(s) ({needsYou} decision(s), {asks} approval(s), " +
-                      $"{hostLines.Count} network request(s), {toolLines.Count} tool request(s), {folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s)).");
+        // Deliverables a Manager or member reported blocked on the person: the bell's "Blocked on you" (Needs you's blocked entries).
+        var blocked = bus.BlockedOnPersonNow();
+        sb.AppendLine(blocked.Count == 0 ? "Deliverables blocked on the person: none."
+            : $"Deliverables blocked on the person ({blocked.Count}; the bell shows each as Blocked on you. The person answers it with Reply in Needs you, " +
+              "which tells the Manager in that deliverable; when the ask no longer applies, deliverable_close ends it, when the person asks):");
+        foreach (var b in blocked)
+            sb.AppendLine($"- {b.Team}: deliverable {b.Deliverable} \"{Clip(b.DeliverableTitle, 120)}\", {b.Member} since {UtcText(b.At)}, asks: {Clip(b.Ask.Replace('\n', ' '), 300)}");
+        // Deliverables nobody works: the bell's "Stalled deliverable".
+        var stalls = bus.StallRaises();
+        sb.AppendLine(stalls.Count == 0 ? "Stalled deliverables: none."
+            : $"Stalled deliverables ({stalls.Count}; the bell shows each as Stalled deliverable; deliverable_nudge, deliverable_extend or deliverable_close, when the person asks):");
+        foreach (var s in stalls)
+            sb.AppendLine($"- {s.Team}: deliverable {s.Deliverable} \"{Clip(s.DeliverableTitle is { Length: > 0 } t ? t : s.Title, 120)}\": {s.Why}");
+        sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count + blocked.Count + stalls.Count} item(s) " +
+                      $"({needsYou} decision(s), {asks} approval(s), {hostLines.Count} network request(s), {toolLines.Count} tool request(s), " +
+                      $"{folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s), {blocked.Count} blocked deliverable(s), {stalls.Count} stalled deliverable(s)).");
         if (remote)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
@@ -1004,6 +1018,8 @@ public sealed class ConciergeReadTools(
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
+    private static string UtcText(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
     private static string S(JsonObject? o, string name) =>
         o?[name] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : "";
 
@@ -1036,7 +1052,8 @@ public sealed class ConciergeReadTools(
         yield return Tool("board_card", "One board card in full: its description and trail.", ("card", "integer", "The card's number.", true));
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +
                                            "the host runs (programs run on this computer for a team, running or queued) per team, " +
-                                           "open decisions across teams, approvals waiting, and the Cloud Link state.");
+                                           "open decisions across teams, approvals waiting, deliverables blocked on the person and stalled ones (the bell's Blocked on you and Stalled deliverable), " +
+                                           "and the Cloud Link state.");
         yield return Tool(RestartCheck, "Is it safe to restart, update or quit the app now? Answers {safe, hostRuns, agentRuns, says}: the host runs (programs run on this computer for a team) " +
                                         "running or queued and the agent runs going, which a restart would stop. Safe only when both lists are empty. Reads only.");
         yield return Tool("team_git", "Git state per team and writable repository: local and origin branches with last commit, ahead/behind base, merged or not, " +

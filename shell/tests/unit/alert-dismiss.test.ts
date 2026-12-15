@@ -5,7 +5,7 @@ import { computed, defineComponent, h, ref } from 'vue';
 import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
 import AlertMark from '../../src/renderer/src/components/AlertMark.vue';
 import {
-  alertCounts, alertRefOf, bindAlertApi, dismissedAlerts, dismissAlerts, loadDismissed, shownAlerts, withoutDismissed,
+  alertCounts, alertRefOf, bindAlertApi, dismissedAlerts, dismissAlerts, loadDismissed, opensNeedsYou, shownAlerts, withoutDismissed,
 } from '../../src/renderer/src/teamAlerts';
 import type { AlertRef, TeamAlert } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -15,7 +15,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 const alert = (kind: string, id: string | number, fingerprint: string, teamId: number | null = 1, title = `${kind} ${id}`): TeamAlert =>
   ({ kind, id, fingerprint, title, team: teamId == null ? null : `Team ${teamId}`, teamId, at: null });
-const KINDS = ['question', 'approval', 'program', 'host', 'tool', 'folder', 'action', 'sync', 'stalled', 'kernelMemoryWarn', 'kernelMemoryHold'];
+const KINDS = ['question', 'approval', 'program', 'host', 'tool', 'folder', 'action', 'sync', 'stalled', 'kernelMemoryWarn', 'kernelMemoryHold', 'release', 'card'];
 
 let calls: Array<[string, unknown]>;
 let stored: AlertRef[];
@@ -88,6 +88,15 @@ describe('removing a bell item', () => {
   it('lets an item without id and fingerprint go by its team and title', () => {
     const a: TeamAlert = { kind: 'question', title: '2 members wait for your answer', team: 'Ops', teamId: 4, at: null };
     expect(alertRefOf(a)).toEqual({ kind: 'question', id: 4, fingerprint: '2 members wait for your answer' });
+  });
+
+  it('has no × on a kind the core keeps (a blocked report stays until it is answered)', async () => {
+    const w = mountApp(ref([alert('blocked', 5, 'b'), alert('host', 1, 'a')]));
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    const rows = w.findAll('.bell-item');
+    expect(rows[0].find('[data-test=alert-dismiss]').exists()).toBe(false);
+    expect(rows[1].find('[data-test=alert-dismiss]').exists()).toBe(true);
+    w.unmount();
   });
 
   it('brings the item back and says why when the core refuses', async () => {
@@ -164,8 +173,27 @@ describe('the × on a team\'s mark', () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
+  it('leaves a blocked report alone, and has no × when that is all the team has', async () => {
+    shownAlerts.value = [alert('blocked', 5, 'b', 1), alert('host', 2, 'h', 1)];
+    const w = mount(AlertMark, { props: { count: 2, teamId: 1 } });
+    await w.get('[data-test=alert-mark-dismiss]').trigger('click');
+    await vi.waitFor(() => expect(calls).toEqual([['alerts.dismiss', { kind: 'host', id: 2, fingerprint: 'h' }]]));
+    w.unmount();
+
+    shownAlerts.value = [alert('blocked', 5, 'b', 1)];
+    expect(mount(AlertMark, { props: { count: 1, teamId: 1 } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
+  });
+
   it('has no × without a team (the title bar\'s count)', () => {
     expect(mount(AlertMark, { props: { count: 1 } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
+  });
+});
+
+describe('where a chosen bell item opens', () => {
+  it('a blocked or stalled deliverable opens Needs You (where Reply and Close are); everything else the team page', () => {
+    expect(opensNeedsYou({ kind: 'blocked' })).toBe(true);
+    expect(opensNeedsYou({ kind: 'stalled' })).toBe(true);
+    for (const kind of KINDS.filter((k) => k !== 'stalled')) expect(opensNeedsYou({ kind })).toBe(false);
   });
 });
 
