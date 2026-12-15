@@ -54,18 +54,22 @@ export function localResetTime(iso: string, now: Date = new Date()): string {
 /** A hold with no time to wait for: the Yawble Cloud monthly cap (or any limit the provider gave no reset for and the app does not time). */
 export const isUntimed = (h: Pick<UsageHold, 'until'>) => !h.until;
 
+/** The limit in words: a rate hold is a "rate limit", only the monthly cap is a "monthly usage limit", the rest a "usage limit". */
+export const limitWords = (h: Pick<UsageHold, 'kind'>) => h.kind === 'rate' ? 'rate limit' : h.kind === 'monthly' ? 'monthly usage limit' : 'usage limit';
+
 /** The team header's words: "Waiting: Claude Code usage limit, resumes 14:05"; untimed: a person resumes it. */
 export function headerText(h: UsageHold, now?: Date): string {
-  const agent = holdAgentName(h);
-  if (h.kind === 'monthly' || isUntimed(h)) return `Waiting: ${agent} monthly usage limit, resume it when the limit is raised`;
-  return `Waiting: ${agent} usage limit, resumes ${localResetTime(h.until!, now)}`;
+  const agent = holdAgentName(h), limit = limitWords(h);
+  if (h.kind === 'monthly') return `Waiting: ${agent} ${limit}, resume it when the limit is raised`;
+  if (isUntimed(h)) return `Waiting: ${agent} ${limit}, no reset time given, resume it when ready`;
+  return `Waiting: ${agent} ${limit}, resumes ${localResetTime(h.until!, now)}`;
 }
 
 /** A member card's words: "waiting for Claude Code usage limit, resets at 14:05". */
 export function cardText(h: UsageHold, now?: Date): string {
-  const agent = holdAgentName(h);
-  if (h.kind === 'monthly' || isUntimed(h)) return `waiting for ${agent} monthly usage limit, no reset time given`;
-  return `waiting for ${agent} usage limit, resets at ${localResetTime(h.until!, now)}${h.resetKnown ? '' : ' (estimated)'}`;
+  const agent = holdAgentName(h), limit = limitWords(h);
+  if (h.kind === 'monthly' || isUntimed(h)) return `waiting for ${agent} ${limit}, no reset time given`;
+  return `waiting for ${agent} ${limit}, resets at ${localResetTime(h.until!, now)}${h.resetKnown ? '' : ' (estimated)'}`;
 }
 
 /** Needs you: the hold will not end by itself (or the provider's reset is unknown and the automatic tries are used up). */
