@@ -127,9 +127,11 @@ public sealed class AutoRestart(UpdateService updates, string connectionString, 
     /// <summary>Not now: skip this quiet moment; the next try is at least an hour later.</summary>
     public JsonObject NotNow()
     {
+        var live = LiveReady();
         lock (_lock)
         {
-            if (_phase is "off" or "idle") throw new RpcException("unavailable", "no automatic restart is waiting");
+            if (!live) throw new RpcException("unavailable", "no automatic restart is waiting");
+            _readySince ??= Now;
             _phase = "waiting"; _countdownEnds = null; _gen++;
             _notNowUntil = Now + NotNowBackoff;
             _blockers = [("notNow", $"Not now was chosen; the next try is after {Iso(_notNowUntil.Value)}")];
@@ -138,12 +140,21 @@ public sealed class AutoRestart(UpdateService updates, string connectionString, 
         return Status();
     }
 
+    /// <summary>Whether the setting is on and effective and an update is downloaded and verified, as of now (not as of the last look).</summary>
+    private bool LiveReady()
+    {
+        var s = updates.Status();
+        return On() && DisabledReason() is null && s["state"]!.GetValue<string>() == "ready" && s["available"]!.GetValue<bool>();
+    }
+
     /// <summary>Restart now: the restart is due at once, whether or not a quiet moment came.</summary>
     public JsonObject RestartNow()
     {
+        var live = LiveReady();
         lock (_lock)
         {
-            if (_phase is "off" or "idle") throw new RpcException("unavailable", "no update is ready to restart for");
+            if (!live) throw new RpcException("unavailable", "no update is ready to restart for");
+            _readySince ??= Now;
             _phase = "due"; _countdownEnds = null; _gen++; _reason = "the person chose Restart now";
             log?.Invoke("Update: automatic restart now (the person chose Restart now)");
         }
