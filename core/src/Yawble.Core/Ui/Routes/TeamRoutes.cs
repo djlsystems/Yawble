@@ -178,8 +178,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             : null;
         var roles = p["members"] is JsonArray withRoles ? withRoles.Select(n => new RpcArgs(n).OptStr("role")).ToList() : null;
         var plan = await bus.PlanNewTeamAsync(p.OptStr("managerName"), p.OptStr("managerCli"), members, ct, roles, HireRows(p["hireList"]));
-        var team = name.Trim();
-        if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+        var team = TeamNames.Normalize(name);
+        if ((await bus.TeamsAsync(ct)).Any(t => TeamNames.Same(t.Name, team)))
             throw new RpcException("exists", $"a team named {team} already exists");
         // The key, when given, is checked before anything is made (bad_key, key_taken); absent or blank: the suggestion.
         var key = p.OptStr("key") is { } typedKey && !string.IsNullOrWhiteSpace(typedKey) ? await bus.CheckTeamKeyAsync(typedKey, null, ct) : null;
