@@ -147,7 +147,7 @@ internal sealed class DeliverableStallWatch
                 }
                 // The Needs you entry stands while the raise does: until something moves in the deliverable.
                 if (StandingRaise(thread, manager?.Qualified) is { } raise)
-                    _raised.TryAdd(id, new StallRaise(team.Id, team.Name, id, raise.OccurredAt, RaiseTitle(team.Name, id)));
+                    _raised.TryAdd(id, MakeRaise(team.Id, team.Name, id, thread, raise.OccurredAt, now, _clocks.GetValueOrDefault(id)?.Since));
                 else if (decision.Action != StallAction.Raise) _raised.Remove(id);
                 // What the screens show of it: read again from the thread when a nudge or raise was just added to it.
                 if (_clocks.ContainsKey(id) || _raised.ContainsKey(id))
@@ -160,6 +160,7 @@ internal sealed class DeliverableStallWatch
                 else _shown.Remove(id);
             }
         }
+        ScanBlocked();
         // Ended (or gone) deliverables keep no stall.
         foreach (var id in _clocks.Keys.Where(k => !open.Contains(k)).ToList()) _clocks.Remove(id);
         foreach (var id in _raised.Keys.Where(k => !open.Contains(k)).ToList()) _raised.Remove(id);
@@ -167,6 +168,33 @@ internal sealed class DeliverableStallWatch
         Snapshot();
         return fired;
     }
+
+    /// <summary>Called (under the gate: it must not call back into the bus) once for each deliverable newly blocked on the person.</summary>
+    public Action<BlockedOnPerson>? BlockedRaised { get; set; }
+
+    private volatile IReadOnlyList<BlockedOnPerson> _blockedNow = [];
+
+    /// <summary>Looks at every open deliverable for one blocked on the person (see <see cref="NeedsYouRules.BlockedEntry"/>) and tells of the new ones.</summary>
+    private void ScanBlocked()
+    {
+        var before = _blockedNow.ToDictionary(b => b.Deliverable, b => b.Seq);
+        var now = new List<BlockedOnPerson>();
+        foreach (var team in _store.Teams())
+            foreach (var id in _store.OpenDeliverablesOf(team.Name))
+                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id)) is { } entry) now.Add(entry);
+        _blockedNow = [.. now.OrderBy(b => b.At)];
+        foreach (var b in now.Where(b => !before.TryGetValue(b.Deliverable, out var seq) || seq != b.Seq))
+        {
+            try { BlockedRaised?.Invoke(b); }
+            catch (Exception ex) { Log($"deliverable {b.Deliverable}: telling the screens it is blocked on the person failed: {ex.Message}"); }
+        }
+    }
+
+    /// <summary>The deliverables blocked on the person at the last check, oldest first. Safe from any thread, without the gate.</summary>
+    internal IReadOnlyList<BlockedOnPerson> Blocked() => _blockedNow;
+
+    /// <summary>Drops a deliverable's blocked entry at once (the person replied), without waiting for the next check.</summary>
+    internal void ForgetBlocked(long correlation) => _blockedNow = [.. _blockedNow.Where(b => b.Deliverable != correlation)];
 
     /// <summary>The deliverables shown as stalled (nudged or raised, still at a dead end or with the raise standing), by deliverable.</summary>
     private readonly Dictionary<long, StallShown> _shown = [];
@@ -202,12 +230,23 @@ internal sealed class DeliverableStallWatch
                 ["stalledSince"] = decision.Clock is { } c ? Iso(c.Since) : null, [RaiseMarker] = true,
             }),
             MessageTypes.HostSource, thread[^1].Seq));
-        var raise = new StallRaise(teamId, team, correlation, m.OccurredAt, title);
+        var raise = MakeRaise(teamId, team, correlation, _store.Deliverable(correlation), m.OccurredAt, now, decision.Clock?.Since);
         _raised[correlation] = raise;
         Snapshot(); // the screens told next see it
         Fired("raised to the person", team, correlation, "Needs you", facts, decision);
         try { Raised?.Invoke(raise); }
         catch (Exception ex) { Log($"deliverable {correlation}: telling the screens of the stall failed: {ex.Message}"); }
+    }
+
+    /// <summary>A raise with what the Needs you entry shows: the deliverable's title, why it stalled, when it expires.</summary>
+    private StallRaise MakeRaise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, DateTimeOffset at, DateTimeOffset now, DateTimeOffset? since)
+    {
+        // At a dead end nothing runs, is queued or is due, so the idle clock is the thread's own (plus any Extend).
+        var idle = DeliverableIdleness.IdleOf(correlation, thread, [], now, [], () => 0, () => _store.DeliverableExpiry(correlation),
+            () => DeliverableIdleness.ExpiryDaysOf(_store, teamId));
+        return new StallRaise(teamId, team, correlation, at, RaiseTitle(team, correlation),
+            thread.Count > 0 ? MessageFields.TitleOf(thread[0]) : "", NeedsYouRules.StalledWhy(thread, since), idle?.ExpiresAt,
+            thread.LastOrDefault(IsNudge)?.OccurredAt);
     }
 
     private void Fired(string what, string team, long correlation, string to, StallFacts facts, StallDecision decision)

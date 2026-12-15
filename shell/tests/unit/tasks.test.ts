@@ -61,6 +61,7 @@ describe('Settings > Integrations: programs agents may run', () => {
     await flushPromises();
     expect(w.find('h3').text()).toBe('Programs agents may run');
     expect(w.find('[data-test=tasks-intro]').text()).toContain("Programs on this computer that you allowed a team's agents to run.");
+    expect(w.find('[data-test=tasks-limit]').text()).toContain('up to 10 requests waiting for you at once');
     expect(w.find('[data-test=tasks-empty]').text()).toBe('Nothing is allowed for this team yet.');
     expect(w.find('[data-test=task-add]').text()).toBe('Add a program yourself');
     expect(w.find('[data-test=task-form]').exists()).toBe(false);

@@ -115,8 +115,14 @@ public sealed record DeliverableStall(long Deliverable, DateTimeOffset? StalledS
 /// <summary>A deliverable shown as stalled, with its team (the gate-free read the screens and the Concierge use).</summary>
 public sealed record StallShown(long TeamId, string Team, DeliverableStall State);
 
-/// <summary>A deliverable raised to the person as stalled: one Needs you entry ("Team X: deliverable N stalled").</summary>
-public sealed record StallRaise(long TeamId, string Team, long Deliverable, DateTimeOffset At, string Title);
+/// <summary>
+/// A deliverable raised to the person as stalled: one Needs you entry. <paramref name="Title"/> is the raise's own line
+/// ("Team X: deliverable N stalled", the message in the thread); the entry shows <paramref name="DeliverableTitle"/> (the
+/// deliverable's own title) with <paramref name="Why"/> (one sentence) and <paramref name="ExpiresAt"/> (when it expires
+/// unless something happens; null when it cannot expire now), and the team's name once.
+/// </summary>
+public sealed record StallRaise(long TeamId, string Team, long Deliverable, DateTimeOffset At, string Title,
+    string DeliverableTitle = "", string Why = "", DateTimeOffset? ExpiresAt = null, DateTimeOffset? NudgedAt = null);
 
 /// <summary>
 /// The rules of the stall watcher, as pure functions of what they are given: the facts seen, the deliverable's thread
@@ -137,7 +143,7 @@ internal static class DeliverableStallRules
     public const int MinGraceMinutes = 1, MaxGraceMinutes = 240;
 
     /// <summary>At most this many automatic nudges per deliverable in <see cref="NudgeWindow"/>.</summary>
-    public const int MaxNudges = 2;
+    public const int MaxNudges = 4;
 
     public static readonly TimeSpan NudgeWindow = TimeSpan.FromHours(2);
 

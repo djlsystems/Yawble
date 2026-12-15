@@ -313,6 +313,49 @@ public sealed class OldQuestionsTests
     }
 
     [Fact]
+    public async Task AnOldQuestion_IsNotInTheBellsCountOrAlerts_AndDismissingItClosesItWakingNobody()
+    {
+        await using var rig = await Rig.StartAsync();
+        var root = await rig.AskedThenEndedAsync("closed");
+        var asked = rig.Asked!;
+
+        var overview = (await rig.Call("app.overview"))!.AsObject();
+        Assert.Equal(0, overview["needsYou"]!.GetValue<int>());
+        Assert.DoesNotContain(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "question");
+        Assert.Single(await rig.Engine.OldDecisionsAsync("Alpha", Ct));
+
+        var dismissed = (await rig.Call("alerts.dismiss", new { kind = "question", id = asked.Seq, fingerprint = "" }))!.AsObject();
+        Assert.Equal(asked.Seq.ToString(CultureInfo.InvariantCulture), dismissed["id"]!.GetValue<string>());
+        await rig.Quiet("nothing to run");
+        Assert.Equal(1, rig.AdaRuns);
+        Assert.True(rig.Ended(root));
+        Assert.Empty(await rig.Engine.OldDecisionsAsync("Alpha", Ct));
+        // Closing settles it; no kept dismissal, and a second dismissal finds nothing to close.
+        Assert.Empty((await rig.Call("alerts.dismissed"))!.AsArray());
+        Assert.Equal("no_such_decision", (await rig.Refused("alerts.dismiss", new { kind = "question", id = asked.Seq, fingerprint = "" })).Code);
+    }
+
+    [Fact]
+    public async Task AnOpenQuestion_CarriesIdAndFingerprint_AndDismissingItLeavesTheBell()
+    {
+        await using var rig = await Rig.StartAsync();
+        await rig.Engine.PersonTellAsync("Alpha", "Ada", "add a licence", ct: Ct);
+        await rig.Quiet("Ada asked");
+        var asked = rig.Asked!;
+
+        var alert = (await rig.Call("app.overview"))!["alerts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "question")!.AsObject();
+        Assert.Equal(asked.Seq.ToString(CultureInfo.InvariantCulture), alert["id"]!.GetValue<string>());
+        Assert.True(alert.ContainsKey("fingerprint"));
+
+        await rig.Call("alerts.dismiss", new { kind = "question", id = alert["id"]!.GetValue<string>(), fingerprint = alert["fingerprint"]!.GetValue<string>() });
+        await rig.Quiet("nothing to run");
+        var after = (await rig.Call("app.overview"))!.AsObject();
+        Assert.Equal(0, after["needsYou"]!.GetValue<int>());
+        Assert.Empty(after["alerts"]!.AsArray());
+        Assert.Equal(1, rig.AdaRuns);
+    }
+
+    [Fact]
     public void TheNewCalls_AreRegisteredForTheCloudLink_TheAuditAndTheCompanion()
     {
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["bus.oldDecisions"]);

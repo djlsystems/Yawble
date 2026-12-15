@@ -11,8 +11,8 @@ namespace Yawble.Core.Teams;
 /// </summary>
 public static partial class TeamEnv
 {
-    public const int MaxEntries = 64;
-    public const int MaxValueLength = 4096;
+    public const int MaxEntries = 128;
+    public const int MaxValueLength = 8192;
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex NamePattern();

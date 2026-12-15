@@ -8,7 +8,7 @@ namespace Yawble.Core.Scheduling;
 public static class RunScheduler
 {
     /// <summary>The default for app.maxConcurrentAgents. The global policy overrides it.</summary>
-    public const int DefaultMaxConcurrentAgents = 4;
+    public const int DefaultMaxConcurrentAgents = 8;
 
     /// <summary>The queue entries to admit now, oldest first: as many as there are free slots, never more.</summary>
     public static IReadOnlyList<T> Admit<T>(int running, int limit, IReadOnlyList<T> queueOldestFirst)

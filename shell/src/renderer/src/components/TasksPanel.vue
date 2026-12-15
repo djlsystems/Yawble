@@ -11,7 +11,7 @@ import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } fr
 import { requesterName } from '../requester';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
-import { coveredWords } from '../../../shared/hostTasks';
+import { coveredWords, MAX_WAITING_ASKS } from '../../../shared/hostTasks';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
@@ -224,6 +224,9 @@ onMounted(load);
     <p class="muted intro" data-test="tasks-intro">
       Programs on this computer that you allowed a team's agents to run. When the Concierge or a team's Manager needs one, a request appears under the bell and here, and you answer it.
       They run outside the sandbox, as you.
+    </p>
+    <p class="muted small" data-test="tasks-limit">
+      A team can have up to {{ MAX_WAITING_ASKS }} requests waiting for you at once. Past that, its agents are told to wait until you answer, or you can add the program yourself.
     </p>
     <div class="row">
       <label>Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>

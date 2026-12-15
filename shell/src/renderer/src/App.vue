@@ -42,7 +42,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
-import { alertCounts, alertsOf } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -209,13 +209,18 @@ async function loadAgents() {
 }
 
 /** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
-const alerts = computed(() => alertsOf(overview.value));
+// What the person removed with the x (alerts.dismissed) is left out; an alert whose fingerprint changed shows again.
+bindAlertApi(api);
+const alerts = computed(() => withoutDismissed(alertsOf(overview.value), dismissedAlerts.value));
 const teamAlerts = computed(() => alertCounts(alerts.value));
+const waitingMembers = computed(() => blockedMembersByTeam(overview.value));
+watch(alerts, (a) => { shownAlerts.value = a; }, { immediate: true });
+watch(overview, (o) => { if (o && alertsOf(o).length) void loadDismissed(); });
 // The bell's sound, in the app's window only (a remote view is a browser tab, which may not start audio by itself):
 // something new that waits for the person sounds once; what already waits when the window opens does not.
 const alertSoundOn = ref(readAlertSound());
 const alertSound = new AlertSound();
-watch(overview, (o) => { if (o && !api.remote) alertSound.hear(alertsOf(o), alertSoundOn.value); });
+watch(overview, (o) => { if (o && !api.remote) alertSound.hear(withoutDismissed(alertsOf(o), dismissedAlerts.value),alertSoundOn.value); });
 onBeforeUnmount(() => alertSound.destroy());
 /** The bell list's Sound switch: kept, and turning it on plays the sound once so the person knows it. */
 function setAlertSound(on: boolean) {
@@ -498,7 +503,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            :team-alerts="teamAlerts" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            :team-alerts="teamAlerts" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>

@@ -21,8 +21,11 @@ public class UiRouteTests
     /// audit starts or stops recording, fails this test until the list says so too.
     /// </summary>
     private const string Pinned = """
+        alerts.dismiss: change
+        alerts.dismissed: read
         app.membersSort: read
         app.membersView: read
+        app.needsYou: read
         app.overview: read
         app.setMembersSort: change
         app.setMembersView: change
@@ -40,6 +43,8 @@ public class UiRouteTests
         bus.deliverables: read
         bus.nudgeDeliverable: change
         bus.oldDecisions: read
+        bus.openPath: change
+        bus.replyBlocked: change
         bus.stopDeliverable: change
         bus.tellManager: change
         bus.usageHoldResume: change

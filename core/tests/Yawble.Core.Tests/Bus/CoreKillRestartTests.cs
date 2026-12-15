@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Scheduling;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
 
 /// <summary>
 /// Killing the core mid-run gives interrupted on restart. The real core executable runs
-/// the bus with fake runners (YAWBLE_RUNNER), is killed with SIGKILL while four runs are open and two members
+/// the bus with fake runners (YAWBLE_RUNNER), is killed with SIGKILL while the limit of runs are open and two members
 /// are queued, and is then started again on the same database.
 /// </summary>
 [Trait("Speed", "Slow")]
@@ -19,10 +20,13 @@ public class CoreKillRestartTests
     public async Task KillingTheCoreMidRunGivesInterruptedOnRestart_AndTheQueueKeepsItsOrder()
     {
         using var db = new TempDb();
-        var members = new[] { "m1", "m2", "m3", "m4", "m5", "m6" };
+        var limit = RunScheduler.DefaultMaxConcurrentAgents;
+        var members = Enumerable.Range(1, limit + 2).Select(i => $"m{i}").ToArray();
+        var running = members.Take(limit).ToArray();
+        var queued = members.Skip(limit).ToArray();
         var roots = new Dictionary<string, long>();
 
-        // Seed the team and six instructions with the core not running (default limit: 4 at once).
+        // Seed the team and instructions for two more members than the default limit of runs at once, with the core not running.
         var seeding = new BusEngine(db.OpenStore(), new UnavailableRunner());
         await seeding.CreateTeamAsync("Kill", ct: Ct);
         foreach (var m in members) await seeding.AddMemberAsync("Kill", m, ct: Ct);
@@ -35,7 +39,7 @@ public class CoreKillRestartTests
         var core = StartCore(db, "fake-hang");
         try
         {
-            await Wait.UntilAsync(() => probe.Runs("running").Count == 4 && probe.Queue().Count == 2, "4 running, 2 queued", TimeSpan.FromSeconds(30));
+            await Wait.UntilAsync(() => probe.Runs("running").Count == limit && probe.Queue().Count == 2, $"{limit} running, 2 queued", TimeSpan.FromSeconds(30));
             core.Kill(entireProcessTree: true); // SIGKILL: no shutdown code runs
             await core.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(15), Ct);
         }
@@ -46,9 +50,9 @@ public class CoreKillRestartTests
         }
 
         var open = probe.Runs("running");
-        Assert.Equal(["Kill/m1", "Kill/m2", "Kill/m3", "Kill/m4"], open.Select(r => probe.Member(r.MemberId)!.Qualified));
-        Assert.Equal(["Kill/m5", "Kill/m6"], probe.Queue().Select(q => probe.Member(q.MemberId)!.Qualified));
-        Assert.Equal(4, probe.Pending(started: true).Count);
+        Assert.Equal(running.Select(m => $"Kill/{m}"), open.Select(r => probe.Member(r.MemberId)!.Qualified));
+        Assert.Equal(queued.Select(m => $"Kill/{m}"), probe.Queue().Select(q => probe.Member(q.MemberId)!.Qualified));
+        Assert.Equal(limit, probe.Pending(started: true).Count);
 
         // ---- second core process on the same database: members hand back and finish
         core = StartCore(db, "fake-complete");
@@ -73,9 +77,9 @@ public class CoreKillRestartTests
                 $"run {run.Id} {probe.Member(run.MemberId)!.Qualified} queue={run.QueueId} causation={run.CausationSeq} {run.State} {run.Reason}");
         }
 
-        // The four killed runs are interrupted - not re-run - and each is reported once on the bus,
+        // The killed runs are interrupted - not re-run - and each is reported once on the bus,
         // caused by the instruction it was running, so it lands in that deliverable at depth 1.
-        foreach (var m in new[] { "m1", "m2", "m3", "m4" })
+        foreach (var m in running)
         {
             var run = Assert.Single(runs, r => r.CausationSeq == roots[m]);
             Assert.Equal("interrupted", run.State);
@@ -85,9 +89,9 @@ public class CoreKillRestartTests
             Assert.Equal(FailureClasses.Interrupted, Payload.Field(failed, "failureClass"));
         }
 
-        // The two queued members kept their place: admitted first after the restart, m5 then m6, and they completed.
+        // The two queued members kept their place: admitted first after the restart, in their order, and they completed.
         var afterRestart = runs.Where(r => r.State != "interrupted").ToList();
-        Assert.Equal(["Kill/m5", "Kill/m6"], afterRestart.Take(2).Select(r => probe.Member(r.MemberId)!.Qualified));
+        Assert.Equal(queued.Select(m => $"Kill/{m}"), afterRestart.Take(2).Select(r => probe.Member(r.MemberId)!.Qualified));
         Assert.All(afterRestart.Take(2), r => Assert.Equal("completed", r.State));
         // The Manager was woken by the interruptions and the handbacks, through the same queue.
         Assert.Contains(afterRestart, r => probe.Member(r.MemberId)!.Name == "Manager");

@@ -325,7 +325,7 @@ public sealed class ConciergeTools(
     {
         var tasks = HostTasks();
         var teams = await bus.TeamsAsync(ct);
-        return tasks.Status(args, name => teams.FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))?.Id);
+        return tasks.Status(args, name => TeamNames.Find(teams, t => t.Name, name)?.Id);
     }
 
     private async Task<string> UiText(string method, TeamSummary team, JsonObject p, string done, CancellationToken ct)
@@ -408,8 +408,8 @@ public sealed class ConciergeTools(
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     public async Task<string> TeamListAsync(CancellationToken ct)

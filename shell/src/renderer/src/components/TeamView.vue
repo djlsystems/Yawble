@@ -2,6 +2,7 @@
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
@@ -10,6 +11,7 @@ import OldQuestions from './OldQuestions.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { tellErrorText } from '../tellErrors';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import MemberPane from './MemberPane.vue';
@@ -65,6 +67,8 @@ const PhoneActivityRows = 5;
 
 /** The header's host-run counts (TeamSummary hostRunning / hostQueued) and the team's runs from the overview. */
 const hostChips = computed(() => hostCountChips(props.team));
+/** The header's "Waiting on you": a question, a blocked report or a stall of this team waits on the person. */
+const teamWaiting = computed(() => !props.team.archived && teamWaitsOnYou(props.team, shownAlerts.value));
 const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
@@ -180,12 +184,33 @@ async function act(work: () => Promise<unknown>) {
 
 const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
+/** The team's open deliverables a tell can be added to; tellTarget 0 starts a new deliverable. */
+const openOnes = ref<{ id: number; title: string }[]>([]);
+const tellTarget = ref(0);
+async function loadOpenOnes() {
+  const id = props.team.id;
+  try {
+    const rows = await api.call('bus.deliverables', { teamId: id });
+    if (id !== props.team.id) return;
+    openOnes.value = (Array.isArray(rows) ? rows : []).filter((d) => d.state === 'open').map((d) => ({ id: d.id, title: d.title }));
+    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = 0;
+  } catch { /* an older core, or a read that failed: tells start a new deliverable */ }
+}
+void loadOpenOnes();
 const sendTell = busyFor('tell', async () => {
   const images = tellImages.payload();
-  const r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}) });
-  told.value = `Sent to the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
+  const target = tellTarget.value;
+  let r;
+  try {
+    r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}), ...(target ? { deliverableId: target } : {}) });
+  } catch (e) {
+    if (target) { void loadOpenOnes(); throw new Error(tellErrorText(e, target)); }
+    throw e;
+  }
+  told.value = `${target ? 'Added to' : 'Sent to'} the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;
   tell.value = '';
   tellImages.clear();
+  void loadOpenOnes();
 });
 const resume = busyFor('resume', () => api.call('teams.resume', { teamId: props.team.id }));
 // Every answer goes through answerReopening: a question whose deliverable ended meanwhile (the core says
@@ -386,7 +411,8 @@ watch(() => props.team.id, () => {
   cancelAdd();
   memberSelection.value = [];
   agentBatch.value = null;
-  told.value = null; loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
+  told.value = null; tellTarget.value = 0; openOnes.value = []; void loadOpenOnes();
+  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
 });
@@ -413,6 +439,7 @@ defineExpose({ refresh, openDocuments });
       <div class="titleline" data-test="team-title">
         <h2><span class="title-prefix">Team </span>{{ team.name }}</h2>
         <TeamStateChip :team="team" :hold="teamHold" class="page-state" data-test="team-page-state" />
+        <span v-if="teamWaiting" class="waiting-on-you" data-test="team-waiting-on-you" title="A question, a blocked report or a stalled deliverable of this team waits on you">{{ WaitingOnYouText }}</span>
         <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
@@ -470,6 +497,13 @@ defineExpose({ refresh, openDocuments });
       <input ref="tellPicker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-test="tell-attach-input"
         @change="tellImages.add(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''" />
       <button class="primary" v-change data-test="tell-send" :disabled="(!tell.trim() && !tellImages.images.value.length) || busy.is('tell')" :aria-busy="busy.is('tell')" :aria-label="phone ? 'Tell Manager' : undefined" @click="sendTell"><BusyLabel :busy="busy.is('tell')" text="Sending…"><template v-if="!phone">Tell Manager </template><svg class="ticon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13" /><path d="M22 2l-7 20-4-9-9-4Z" /></svg></BusyLabel></button>
+    </div>
+    <div v-if="openOnes.length" class="row small" data-test="tell-target-row">
+      <label class="muted" for="tell-target">Add to</label>
+      <select id="tell-target" v-model.number="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
+        <option :value="0">A new deliverable</option>
+        <option v-for="d in openOnes" :key="d.id" :value="d.id">#{{ d.id }} {{ d.title }}</option>
+      </select>
     </div>
     <div v-if="tellImages.images.value.length" class="thumbs" data-test="tell-images">
       <span v-for="(im, i) in tellImages.images.value" :key="i" class="thumb">
@@ -596,6 +630,7 @@ h2 { font-size: 16px; margin: 0; }
 .teamhead { display: flex; flex-direction: column; gap: 8px; }
 .titleline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titleline h2 { font-size: 18px; margin: 0 6px 0 0; }
+.waiting-on-you { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 12px; background: var(--state-decision); color: var(--on-accent); white-space: nowrap; }
 .kpi { font-size: 12.5px; color: var(--ink-soft); background: var(--chip); border-radius: 12px; padding: 2px 10px; white-space: nowrap; }
 .kpi b { color: var(--ink); font-weight: 600; margin-right: 3px; }
 .kpi.live { background: var(--ok-bg); color: var(--ok); }
@@ -616,6 +651,13 @@ h2 { font-size: 16px; margin: 0; }
    The pane clips sideways only, so its ☰ menu (absolute, under the title) draws in full over the tile's
    bottom edge at a short tile; the view never spills down because it scrolls inside (flex 1 1 0, min-height 0). The
    cell being used (its ☰ button was clicked, so it holds focus) sits above the tiles after it (next row, handles). */
+/* The page fills the height it is given: the members list or grid takes what the header and banners leave down to
+   the bottom, and scrolls inside only when the members do not fit (never less than 240px; below that the page scrolls). */
+@media (min-width: 760px) {
+  .team:not(.phone) { display: flex; flex-direction: column; height: 100%; }
+  .team:not(.phone) > * { flex: none; }
+  .team > :deep(.members-table-wrap), .team > .member-grid { flex: 1 1 0; min-height: 240px; overflow: auto; align-content: start; }
+}
 @media (min-width: 760px) {
   .member-cell > :deep(.pane) { height: 100%; min-width: 0; display: flex; flex-direction: column; overflow-x: clip; overflow-y: visible; }
   .member-cell > :deep(.pane > .body) { flex: 1 1 0; min-height: 0; height: auto !important; }
@@ -682,6 +724,7 @@ h2 { font-size: 16px; margin: 0; }
 }
 /* A phone: one column of member panes (each stacked, MemberPane); the actions, Tell and the asks wrap; tap targets 44 px. */
 @media (max-width: 759.98px) {
+  .team > :deep(.members-table-wrap), .team > .member-grid { overflow: visible; }
   /* One full-width tile per row, as tall as its content; no handles (the template). The header's targets are 44 px. */
   .member-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; }
   /* The 44 px switch buttons plus its two border edges form one compact row. */

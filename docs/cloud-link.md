@@ -239,7 +239,7 @@ the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6
 1. The remote view calls `device.enroll {deviceName, publicKey}`. The app answers `{kid, fingerprint, state}` and
    records a **pending** request for the call's `user`. `deviceName` is trimmed and must be 1 to 60 characters with
    no control characters, and `publicKey` a P-256 key; otherwise the call fails with `bad_params`. A key already
-   enrolled answers `enrolled`; one already pending keeps its first request. At most 3 requests wait per user and 10
+   enrolled answers `enrolled`; one already pending keeps its first request. At most 6 requests wait per user and 20
    in all (`too_many_requests`); a request waits 10 minutes, then it is dropped.
 2. The window shows the request: the person (as the site names them: check it), the device name, the fingerprint and
    the access to give. **Approve** or **Deny** there. Only the window can approve: `link.` calls are refused from the
@@ -856,6 +856,26 @@ The event carries the sections that changed, each in full:
 - The filtering happens on the computer. Nothing is kept for the cloud beyond the logs the app already keeps, and with
   no viewer tailing nothing is done.
 - `logs.untail` stops it. A viewer who disconnects stops it too.
+
+### Telling a Manager, replying, and opening what an entry names
+
+These are changes (a full viewer only; each is recorded in the audit log).
+
+- `bus.tellManager { teamId, text, images?, deliverableId? }` answers `{ seq, deliverable }`. Without `deliverableId` the
+  words start a new deliverable (`deliverable` is the new one's id). With `deliverableId` they are added to that open
+  deliverable of the team (`deliverable` is the same id, `seq` the new message). Refused with a named error: 
+  `deliverable_not_open` (it has ended; tell without `deliverableId` to start a new one) and `no_such_deliverable` (it is
+  not this team's, or does not exist). Nothing is sent when it is refused.
+- `bus.replyBlocked { teamId, deliverable, text }` answers a deliverable blocked on the person (same answer shape).
+- `app.needsYou` and the `blocked` list of `app.overview` carry `path` on every entry: the first file (a full path, not a
+  web link) the blocked entry's ask names, or `null` (a stalled entry always has `null`). `links` still lists every file and
+  web link.
+- `bus.openPath { teamId, path }` opens that file or folder on the computer with its usual application, and answers
+  `{ opened: true, path }` (the full path). `path` is a full path, or a path relative to the team's documents folder.
+  Only inside the team's documents folder and its repository folders (the folders themselves are not opened). Refused:
+  `bad_path` (empty, with `..`, a `\\server` or device form, a stream (`:`), outside those folders, or through a link),
+  `not_found`, and `not_allowed` for a program or script (`.exe`, `.bat`, `.cmd`, `.ps1`, `.js`, `.lnk` and the like:
+  opening one would run it).
 
 ## What people may do from the browser
 

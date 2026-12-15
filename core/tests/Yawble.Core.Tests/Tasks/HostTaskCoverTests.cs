@@ -382,9 +382,9 @@ public class HostTaskCoverTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    [InlineData(9)]
+    [InlineData(17)]
     [InlineData(int.MaxValue)]
-    public async Task RunsAtOnce_OutsideOneToEight_IsRefused(int value)
+    public async Task RunsAtOnce_OutsideOneToSixteen_IsRefused(int value)
     {
         using var f = new TaskFixture();
         await SetUpAsync(f);
@@ -392,10 +392,10 @@ public class HostTaskCoverTests
             .Single(t => t!["def"]!["name"]!.GetValue<string>() == "check")!["def"]!.DeepClone().AsObject();
         def["runsAtOnce"] = value;
         var e = await Assert.ThrowsAsync<Ipc.RpcException>(() => Rpc(f, "tasks.save", new JsonObject { ["teamId"] = f.TeamId, ["def"] = def.DeepClone() }));
-        Assert.Contains("runs at once is a whole number from 1 to 8", e.Message);
+        Assert.Contains("runs at once is a whole number from 1 to 16", e.Message);
         def["runsAtOnce"] = 2.5;
         e = await Assert.ThrowsAsync<Ipc.RpcException>(() => Rpc(f, "tasks.save", new JsonObject { ["teamId"] = f.TeamId, ["def"] = def.DeepClone() }));
-        Assert.Contains("runs at once is a whole number from 1 to 8", e.Message);
+        Assert.Contains("runs at once is a whole number from 1 to 16", e.Message);
         Assert.Equal(1, f.Svc.Store.Task(f.TeamId, "check")!.Def.RunsAtOnce);
     }
 

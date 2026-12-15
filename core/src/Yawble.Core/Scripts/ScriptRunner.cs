@@ -103,7 +103,7 @@ public sealed record ScriptRunOptions(bool Test = false, bool Working = false, J
 /// </summary>
 public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
 {
-    public const int MaxRestarts = 3;
+    public const int MaxRestarts = 6;
     public const int FailuresForDecision = 3;
     public const string NoSavedVersion = "the script has no saved version yet: open it and press Save";
     public const string AlreadyRunning = "a run of this script is going";

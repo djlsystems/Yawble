@@ -160,16 +160,40 @@ public static partial class TaskParams
         {
             var a = def.Args[i];
             var p = def.Params.FirstOrDefault(x => x.Placeholder == a);
-            if (p is null) args.Add(a);
-            else
+            if (p is not null)
             {
                 args.Add(byName[p.Name]);
                 indexOf[p.Name] = i;
+                continue;
             }
+            // A place inside a longer argument: each value goes in by its place, once, and the argument stays one argument. The
+            // values are checked and are one word each; a value is never read for another place (text is replaced in one pass).
+            var inside = false;
+            foreach (var q in def.Params)
+            {
+                if (HostTaskRules.CountOf(a, q.Placeholder) == 0) continue;
+                indexOf[q.Name] = i;
+                inside = true;
+            }
+            args.Add(inside ? FillInside(a, def.Params, byName) : a);
         }
         if (def.Params.FirstOrDefault(p => !indexOf.ContainsKey(p.Name)) is { } unplaced)
             return (null, $"the parameter {unplaced.Name} has no place in the arguments.");
         return (new ParamFill(args, passed, [.. def.Params.Select(p => indexOf[p.Name])]), null);
+    }
+
+    /// <summary>An argument with the places of the parameters it holds replaced by their values, in one pass over the argument's own text.</summary>
+    private static string FillInside(string argument, IReadOnlyList<TaskParam> parameters, IReadOnlyDictionary<string, string> values)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < argument.Length;)
+        {
+            var hit = parameters.FirstOrDefault(p => string.CompareOrdinal(argument, i, p.Placeholder, 0, p.Placeholder.Length) == 0);
+            if (hit is null) { sb.Append(argument[i++]); continue; }
+            sb.Append(values[hit.Name]);
+            i += hit.Placeholder.Length;
+        }
+        return sb.ToString();
     }
 
     private static (string?, string?) CheckInt(TaskParam p, string v)

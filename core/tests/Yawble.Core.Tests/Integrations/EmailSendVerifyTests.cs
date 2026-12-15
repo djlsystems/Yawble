@@ -213,7 +213,7 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
         // both waits resume together: which one takes the last place is a race, but only one may go
         await OneSentOneRefused(first, "a@djlsystems.com", second, "b@djlsystems.com",
-            "refused: this run already sent 1 mail through Releases, the most one run may send; nothing was sent");
+            "refused: the per-run send cap of 1 mail is reached: this run already sent 1 through Releases; it does not free up in this run, a new run starts with its own 1; nothing was sent");
     }
 
     // Exactly one of two sends approved together is sent (to its own address) and the other is refused with the
@@ -245,10 +245,10 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a2.Id }, Ct);
         await _svc.DispatchAsync("integrations.approve", new JsonObject { ["id"] = a1.Id }, Ct);
         await OneSentOneRefused(first, "a@djlsystems.com", second, "b@djlsystems.com",
-            "refused: Alpha already sent 1 mail through Releases in the last 24 hours, its daily cap; nothing was sent");
+            "refused: the daily send cap of 1 mail in 24 hours is reached: Alpha already sent 1 through Releases; the oldest of them is 24 hours old at 2026-12-03 10:00 UTC, and a place frees then; nothing was sent");
         // a new run of the same team is under the same daily cap
         await SetWire("""{"mode":"send"}""");
-        Assert.StartsWith("refused: Alpha already sent 1 mail", await Refused(Run(), Mail("c@djlsystems.com")));
+        Assert.StartsWith("refused: the daily send cap of 1 mail in 24 hours is reached: Alpha already sent 1 through", await Refused(Run(), Mail("c@djlsystems.com")));
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         await SetWire("""{"recipients":["@djlsystems.com"],"dailyCap":1}""", _betaId);
         await SetWire("""{"dailyCap":1}""");
         await Send(Run(), Mail("a@djlsystems.com"));
-        Assert.StartsWith("refused: Alpha already sent 1 mail", await Refused(Run(), Mail("b@djlsystems.com")));
+        Assert.StartsWith("refused: the daily send cap of 1 mail in 24 hours is reached: Alpha already sent 1 through", await Refused(Run(), Mail("b@djlsystems.com")));
         var beta = new ScriptCaller("Beta", "Concierge", 0, false);
         Assert.True((await _svc.CallMailboxAsync(beta, Box, "send", Mail("b@djlsystems.com"), Ct)).Sent);
         Assert.Equal((1, 1), ((int)(await Policy(_betaId))["sentLast24h"]!, (int)(await Policy())["sentLast24h"]!));
@@ -328,7 +328,7 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
         Assert.Contains("is not one address", (await Assert.ThrowsAsync<ArgumentException>(() =>
             _svc.CallMailboxAsync(concierge, Box, "send", Mail("A <x@evil.test>"), Ct))).Message);
         Assert.True((await _svc.CallMailboxAsync(concierge, Box, "send", Mail("releases@djlsystems.com"), Ct)).Sent);
-        Assert.StartsWith("refused: this run already sent 1 mail", (await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
+        Assert.StartsWith("refused: the per-run send cap of 1 mail is reached: this run already sent 1 through", (await Assert.ThrowsAsync<ScriptApiRefusedException>(() =>
             _svc.CallMailboxAsync(concierge, Box, "send", Mail("releases@djlsystems.com"), Ct))).Message);
         Assert.Equal(["allow"], Decisions());
         // a team the mailbox is not turned on for cannot send, even with a policy of its own
@@ -451,15 +451,15 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TwoHundredRulesAreKept_201AreRefused_AndRepeatsDoNotCount()
+    public async Task FourHundredRulesAreKept_401AreRefused_AndRepeatsDoNotCount()
     {
-        var two = Enumerable.Range(0, 200).Select(i => (JsonNode)$"a{i}@x.com").ToArray();
-        Assert.Equal(200, (await SetWire(new JsonObject { ["recipients"] = new JsonArray(two) }.ToJsonString()))["recipients"]!.AsArray().Count);
-        var withRepeat = Enumerable.Range(0, 200).Select(i => (JsonNode)$"A{i}@X.com").Append("a0@x.com").ToArray();
-        Assert.Equal(200, (await SetWire(new JsonObject { ["recipients"] = new JsonArray(withRepeat) }.ToJsonString()))["recipients"]!.AsArray().Count);
+        var two = Enumerable.Range(0, 400).Select(i => (JsonNode)$"a{i}@x.com").ToArray();
+        Assert.Equal(400, (await SetWire(new JsonObject { ["recipients"] = new JsonArray(two) }.ToJsonString()))["recipients"]!.AsArray().Count);
+        var withRepeat = Enumerable.Range(0, 400).Select(i => (JsonNode)$"A{i}@X.com").Append("a0@x.com").ToArray();
+        Assert.Equal(400, (await SetWire(new JsonObject { ["recipients"] = new JsonArray(withRepeat) }.ToJsonString()))["recipients"]!.AsArray().Count);
         var e = await Assert.ThrowsAsync<RpcException>(() => SetWire(new JsonObject
-            { ["recipients"] = new JsonArray(Enumerable.Range(0, 201).Select(i => (JsonNode)$"b{i}@x.com").ToArray()) }.ToJsonString()));
-        Assert.Equal(("bad_params", "a mailbox allows at most 200 recipients and domains per team"), (e.Code, e.Message));
+            { ["recipients"] = new JsonArray(Enumerable.Range(0, 401).Select(i => (JsonNode)$"b{i}@x.com").ToArray()) }.ToJsonString()));
+        Assert.Equal(("bad_params", "a mailbox allows at most 400 recipients and domains per team"), (e.Code, e.Message));
         Assert.Equal("a0@x.com", (string?)(await Policy())["recipients"]![0]);
     }
 
@@ -520,7 +520,7 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
     [InlineData("""{"dailyCap":1,"runCap":1}""", 1, 1)]
     [InlineData("""{"dailyCap":1000,"runCap":100}""", 1000, 100)]
     [InlineData("""{"dailyCap":7.0,"runCap":3}""", 7, 3)]
-    [InlineData("""{"dailyCap":null,"runCap":null}""", 50, 10)]
+    [InlineData("""{"dailyCap":null,"runCap":null}""", 100, 20)]
     public async Task TheCapsBoundaries_AreKept(string json, int daily, int perRun)
     {
         var p = await SetWire(json);

@@ -98,6 +98,7 @@ public sealed partial class BusStore : IDisposable
     /// </summary>
     public long CreateTeam(string name, string? key = null, bool keyConfirmed = false, Guid? uid = null, string? folder = null)
     {
+        name = TeamNames.Normalize(name);
         var now = Now();
         var k = key?.Trim().ToUpperInvariant() ?? KeyRules.Suggest(name, KeyTaken);
         var f = folder ?? Yawble.Core.Teams.TeamFolderNames.Pick(name, FolderTaken);

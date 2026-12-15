@@ -16,7 +16,7 @@ public sealed record HireListRow(string Role, string Agent, string? Model,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RatioOf = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RatioEvery = null)
 {
-    public const int MaxCount = 20;
+    public const int MaxCount = 40;
     public const int MaxRatioEvery = 10;
 
     /// <summary>The row's setting as the hiring tool shows it: "count: 2", "1 per 3 Developer", or null when unset.</summary>
