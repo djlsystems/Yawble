@@ -1808,6 +1808,14 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   The auto-restart and its reason are written to the app log and the call that starts it (`updates.autoBegin`, then
   `updates.installer`) is audited. After the restart the status offers `updatedItself` (version and time) once, until
   the window dismisses it. A remote viewer reads the setting and its status but cannot change it.
+  In the window: **Settings > General** has the sub-tabs **Updates**, **Running**, **Backups** in that order, and opens
+  on Updates (a link may name another). **Updates** has the **Update automatically** switch under **Check for updates
+  automatically**; it is disabled, with the reason beside it, when checks are off, in a development run or where updates
+  are managed, and is read-only in a cloud view. The window sends the core a note of keyboard or mouse input at most every
+  12 seconds (with the number of other people signed in to this computer); a 2-minute notice at the top gives **Restart
+  now** and **Not now**, and any input cancels it. When the core says the restart is due the window calls
+  `updates.autoBegin` and then runs the same install as **Restart to update**. After the restart, a line says "Yawble
+  updated itself to <version> at <time>" until **Dismiss**.
 - While a task runs on this computer itself (a team's host task, such as a release build), **Restart to update** names
   it and its team, and the script that started it ("release-mac (Deploy) is running on this computer; restarting now
   stops it."), and offers **Wait, then restart**, **Restart now** and **Cancel**. **Wait, then restart** shows

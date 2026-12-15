@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { UpdateStatus } from '../../../shared/coreTypes';
+import type { UpdateAutoStatus, UpdateStatus } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { generalTips } from '../settingsTips';
-import { readOnly, vChange } from '../remoteAccess';
+import { READ_ONLY_TITLE, readOnly, vChange } from '../remoteAccess';
 import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy } from '../updateActivity';
 
 /** Settings > General, Updates: this version, the newest release, automatic checks, Check now. */
@@ -19,9 +19,21 @@ const status = ref<UpdateStatus | null>(null);
 const checking = ref(false);
 const error = ref<string | null>(null);
 
+const auto = ref<UpdateAutoStatus | null>(null);
+/** Why the Update automatically switch cannot be used now (the core's reason: checks off, a development run, managed), or null. */
+const autoWhyNot = computed(() => auto.value?.disabledReason ?? (status.value && !status.value.auto ? 'Check for updates automatically is off' : null));
+
 async function load() {
   try { status.value = await props.api.call('updates.status'); }
   catch (e) { error.value = errorText(e); return false; }
+  try { const a = await props.api.call('updates.autoStatus'); if (a && typeof a === 'object' && 'on' in a) auto.value = a; }
+  catch { auto.value = null; /* an older core: no switch */ }
+}
+
+async function setAutoRestart(on: boolean) {
+  error.value = null;
+  try { auto.value = await props.api.call('updates.setAutoRestart', { on }); }
+  catch (e) { error.value = errorText(e); await load(); }
 }
 
 // updates.check waits for the download and its checks: meanwhile the status is read every second, so its progress shows.
@@ -88,6 +100,17 @@ usePoll(async () => {
         <span class="muted">On start and every 6 hours, from GitHub Releases. A newer version is downloaded and checked
           ({{ status.checksPublisher === false ? 'its SHA-256 from the release, and what it holds' : "its SHA-256 and the publisher's signature" }});
           it is installed only when you choose Restart to update.</span>
+      </span>
+    </label>
+    <label v-if="status && !status.managed && auto" class="check" data-test="updates-auto-restart-row">
+      <input type="checkbox" role="switch" :checked="auto.on" :disabled="!may || !!autoWhyNot" :title="autoWhyNot ?? undefined"
+        data-test="updates-auto-restart" @change="setAutoRestart(($event.target as HTMLInputElement).checked)" />
+      <span>
+        <b>Update automatically <InfoTip :text="generalTips.updatesAutoRestart" label="Update automatically" test="tip-general-updates-auto-restart" /></b>
+        <span class="muted">When an update is downloaded and checked, Yawble restarts to install it by itself at a quiet moment: no agent is working,
+          nobody else has Yawble open, and this window has not been used for 10 minutes.</span>
+        <span v-if="autoWhyNot" class="muted" data-test="updates-auto-restart-why">Not available now: {{ autoWhyNot }}.</span>
+        <span v-else-if="!may" class="muted" data-test="updates-auto-restart-remote">{{ READ_ONLY_TITLE }}</span>
       </span>
     </label>
     <button v-if="!status?.managed" type="button" v-change :disabled="checking || !may" data-test="updates-check" @click="check"><BusyLabel :busy="checking" text="Checking…">Check now</BusyLabel></button>
