@@ -7,6 +7,7 @@ import {
   YuriRequestDialog, OrgActionPrompt,
 } from './lazy';
 import { skillLink } from './skillLink';
+import { archivedTeams as archivedOf, unarchivedTeams } from './archivedTeams';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { loadTeamAgents, loadUsageHolds } from './usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
@@ -126,9 +127,9 @@ async function dismissLinkEnded() {
 }
 
 const allTeams = computed(() => overview.value?.teams ?? []);
-/** Archived teams are put away: not in the sidebar or the grid, only under "Show archived". */
-const teams = computed(() => allTeams.value.filter((t) => !t.archived));
-const archivedTeams = computed(() => allTeams.value.filter((t) => t.archived));
+/** Archived teams are put away: not in the sidebar, the grid or the Monitor, only under "Show archived". */
+const teams = computed(() => unarchivedTeams(allTeams.value));
+const archivedTeams = computed(() => archivedOf(allTeams.value));
 const team = computed(() => allTeams.value.find((t) => t.id === selected.value) ?? null);
 /** The team whose page is open: on a phone the drawer offers its Documents and Deliverables. */
 const openTeamName = computed(() => (view.value === 'teams' && team.value ? team.value.name : null));
