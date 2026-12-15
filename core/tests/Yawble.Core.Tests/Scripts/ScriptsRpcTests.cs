@@ -296,9 +296,10 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheRunLimit_IsFourUntilThePersonSetsIt_From1To16_AndAVisitorOnlyReadsIt()
+    public async Task TheRunLimit_IsEightUntilThePersonSetsIt_From1To32_AndAVisitorOnlyReadsIt()
     {
-        Assert.Equal(4, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
+        Assert.Equal(8, ScriptStore.DefaultRunLimit);
+        Assert.Equal(8, (await Call("scripts.appSettings"))["runLimit"]!.GetValue<int>());
         Assert.Equal(ScriptStore.DefaultRunLimit, _store.RunLimit());
 
         Assert.Equal(9, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 9 }))["runLimit"]!.GetValue<int>());
@@ -307,10 +308,10 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
         Assert.True((await Call("scripts.setAppSettings", []))["tellOtherTeams"]!.GetValue<bool>());
         Assert.Equal(9, _store.RunLimit());
 
-        foreach (JsonNode bad in new JsonNode[] { 0, 17, -1, "many", 2.5 })
+        foreach (JsonNode bad in new JsonNode[] { 0, 33, -1, "many", 2.5 })
             Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = bad.DeepClone() }))).Code);
         Assert.Equal(9, _store.RunLimit());
-        Assert.Throws<ArgumentException>(() => _store.SetRunLimit(17));
+        Assert.Throws<ArgumentException>(() => _store.SetRunLimit(33));
 
         using (Actor.Use(Actor.CloudViewer("visitor@example.test", "read")))
         {
@@ -318,7 +319,7 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
             await Assert.ThrowsAsync<RpcException>(() => Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 2 }));
         }
         Assert.Equal(1, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 1 }))["runLimit"]!.GetValue<int>());
-        Assert.Equal(16, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 16 }))["runLimit"]!.GetValue<int>());
+        Assert.Equal(32, (await Call("scripts.setAppSettings", new JsonObject { ["runLimit"] = 32 }))["runLimit"]!.GetValue<int>());
     }
 
     [Fact]

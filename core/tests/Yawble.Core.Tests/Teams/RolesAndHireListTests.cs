@@ -460,7 +460,7 @@ public class RolesAndHireListTests
 
     [Theory]
     [InlineData(1, 1)]
-    [InlineData(20, 10)]
+    [InlineData(40, 10)]
     public async Task Card1030_InclusiveBalanceBoundsRoundTrip(int count, int every)
     {
         await using var rig = await Rig.StartAsync();
@@ -476,10 +476,10 @@ public class RolesAndHireListTests
     {
         { "both", new { role = "Tester", agent = "claude", count = 1, ratioOf = "Developer", ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
         { "count and ratioEvery", new { role = "Tester", agent = "claude", count = 1, ratioEvery = 2 }, "the Tester row has both a count and a ratio; give one or the other" },
-        { "count 0", new { role = "Tester", agent = "claude", count = 0 }, "the Tester row's count must be from 1 to 20: 0 is not" },
-        { "count -1", new { role = "Tester", agent = "claude", count = -1 }, "the Tester row's count must be from 1 to 20: -1 is not" },
-        { "count 21", new { role = "Tester", agent = "claude", count = 21 }, "the Tester row's count must be from 1 to 20: 21 is not" },
-        { "count huge", new { role = "Tester", agent = "claude", count = 10_000_000_000L }, "the Tester row's count must be from 1 to 20: 2147483647 is not" },
+        { "count 0", new { role = "Tester", agent = "claude", count = 0 }, "the Tester row's count must be from 1 to 40: 0 is not" },
+        { "count -1", new { role = "Tester", agent = "claude", count = -1 }, "the Tester row's count must be from 1 to 40: -1 is not" },
+        { "count 21", new { role = "Tester", agent = "claude", count = 41 }, "the Tester row's count must be from 1 to 40: 41 is not" },
+        { "count huge", new { role = "Tester", agent = "claude", count = 10_000_000_000L }, "the Tester row's count must be from 1 to 40: 2147483647 is not" },
         { "every 0", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 0 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 0 is not" },
         { "every 11", new { role = "Tester", agent = "claude", ratioOf = "Developer", ratioEvery = 11 }, "the Tester row's ratio must be 1 per 1 to 10 Developer: 11 is not" },
         { "ratioOf missing", new { role = "Tester", agent = "claude", ratioEvery = 2 }, "the Tester row's ratio needs the role it counts (ratioOf)" },
@@ -792,7 +792,7 @@ public class RolesAndHireListTests
                 cmd.CommandText = "SELECT group_concat(name || ':' || type || ':' || \"notnull\", ',') FROM pragma_table_info('team_hire_list') WHERE name IN ('hire_count', 'ratio_of', 'ratio_every');";
                 Assert.Equal("hire_count:INTEGER:0,ratio_of:TEXT:0,ratio_every:INTEGER:0", cmd.ExecuteScalar());
                 // The ranges hold in the table too.
-                cmd.CommandText = "UPDATE team_hire_list SET hire_count = 21 WHERE role = 'Developer';";
+                cmd.CommandText = "UPDATE team_hire_list SET hire_count = 41 WHERE role = 'Developer';";
                 Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => cmd.ExecuteNonQuery());
                 cmd.CommandText = "UPDATE team_hire_list SET ratio_every = 0 WHERE role = 'Tester';";
                 Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => cmd.ExecuteNonQuery());

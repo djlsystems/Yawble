@@ -268,7 +268,7 @@ public sealed class UiRpcTests : IAsyncLifetime
     public async Task GlobalPolicy_TheRunLimitReachesTheScheduler()
     {
         var global = (await Call("policy.getGlobal"))!.AsObject();
-        Assert.Equal(4, (await Call("app.overview"))!["slots"]!["limit"]!.GetValue<int>());
+        Assert.Equal(8, (await Call("app.overview"))!["slots"]!["limit"]!.GetValue<int>());
         global["app"]!["maxConcurrentAgents"] = 3;
         global["network"]!["allowHosts"] = new JsonArray("registry.npmjs.org");
         await Call("policy.saveGlobal", new { policy = global });

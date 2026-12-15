@@ -616,6 +616,13 @@ h2 { font-size: 16px; margin: 0; }
    The pane clips sideways only, so its ☰ menu (absolute, under the title) draws in full over the tile's
    bottom edge at a short tile; the view never spills down because it scrolls inside (flex 1 1 0, min-height 0). The
    cell being used (its ☰ button was clicked, so it holds focus) sits above the tiles after it (next row, handles). */
+/* The page fills the height it is given: the members list or grid takes what the header and banners leave down to
+   the bottom, and scrolls inside only when the members do not fit (never less than 240px; below that the page scrolls). */
+@media (min-width: 760px) {
+  .team:not(.phone) { display: flex; flex-direction: column; height: 100%; }
+  .team:not(.phone) > * { flex: none; }
+  .team > :deep(.members-table-wrap), .team > .member-grid { flex: 1 1 0; min-height: 240px; overflow: auto; align-content: start; }
+}
 @media (min-width: 760px) {
   .member-cell > :deep(.pane) { height: 100%; min-width: 0; display: flex; flex-direction: column; overflow-x: clip; overflow-y: visible; }
   .member-cell > :deep(.pane > .body) { flex: 1 1 0; min-height: 0; height: auto !important; }
@@ -682,6 +689,7 @@ h2 { font-size: 16px; margin: 0; }
 }
 /* A phone: one column of member panes (each stacked, MemberPane); the actions, Tell and the asks wrap; tap targets 44 px. */
 @media (max-width: 759.98px) {
+  .team > :deep(.members-table-wrap), .team > .member-grid { overflow: visible; }
   /* One full-width tile per row, as tall as its content; no handles (the template). The header's targets are 44 px. */
   .member-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; }
   /* The 44 px switch buttons plus its two border edges form one compact row. */

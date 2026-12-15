@@ -119,7 +119,7 @@ internal sealed class HeavyLease
     public static readonly TimeSpan LeaseLimit = TimeSpan.FromMinutes(30);
 
     /// <summary>The range of app.heavyWorkAtOnce.</summary>
-    public const int MaxHeavyAtOnce = 8;
+    public const int MaxHeavyAtOnce = 16;
 
     /// <summary>Called (under the gate) when the holders or the queue changed: the core turns it into a "lease.changed" event.</summary>
     public Action? LeaseChanged { get; set; }

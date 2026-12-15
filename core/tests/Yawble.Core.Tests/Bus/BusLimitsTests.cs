@@ -213,7 +213,7 @@ public class BusLimitsTests
         var before = rig.Messages();
         var refused = await Call(rig.Ada, "progress", new { status = "one too many" });
         Assert.True(refused.Error);
-        Assert.StartsWith("refused (too_fast): you made 100 bus writes in the last minute; the limit is 100 a minute and 300 in 10 minutes. Nothing was stored.", refused.Text);
+        Assert.StartsWith("refused (too_fast): the bus write rate limit is reached: you made 200 bus writes in the last minute; the limit is 200 a minute and 600 in 10 minutes. Nothing was stored.", refused.Text);
         Assert.Contains("Slow down", refused.Text);
         Assert.Contains("end your turn", refused.Text);
         Assert.Contains("in about 60 seconds", refused.Text);
@@ -234,16 +234,16 @@ public class BusLimitsTests
     {
         await using var rig = await Rig.StartAsync();
 
-        // 100 writes a minute for three minutes: each minute is within the short limit, the third fills the long one.
+        // 200 writes a minute for three minutes: each minute is within the short limit, the third fills the long one.
         for (var minute = 0; minute < 3; minute++)
         {
             for (var i = 0; i < BusLimits.WritesPerShortWindow; i++)
                 Assert.False((await Call(rig.Ada, "progress", new { status = $"minute {minute} step {i}" })).Error, $"minute {minute} write {i}");
             rig.Clock.Advance(BusLimits.ShortWindow);
         }
-        var refused = await Call(rig.Ada, "progress", new { status = "write 301" });
+        var refused = await Call(rig.Ada, "progress", new { status = "write 601" });
         Assert.True(refused.Error);
-        Assert.Contains("you made 300 bus writes in the last 10 minutes; the limit is 100 a minute and 300 in 10 minutes", refused.Text);
+        Assert.Contains("you made 600 bus writes in the last 10 minutes; the limit is 200 a minute and 600 in 10 minutes", refused.Text);
         Assert.Contains("in about 420 seconds", refused.Text);
 
         rig.Clock.Advance(TimeSpan.FromSeconds(419));
@@ -271,7 +271,7 @@ public class BusLimitsTests
         Assert.Contains("member=Alpha/Ada", row.Target);
         Assert.Equal("Alpha/Ada", AuditLog.WhoOf(row.Target, row.Method, null, null));
         Assert.Contains($"3 times in run {rig.Ada.RunId}", row.Outcome);
-        Assert.Contains("100 writes a minute and 300 in 10 minutes", row.Outcome);
+        Assert.Contains("200 writes a minute and 600 in 10 minutes", row.Outcome);
     }
 
     // ------------------------------------------------------------------ who is not limited

@@ -72,7 +72,7 @@ public static class NetworkAskFilter
     }
 
     /// <summary>The most hosts one request_host call, or one card, may name.</summary>
-    public const int MaxHostsPerRequest = 50;
+    public const int MaxHostsPerRequest = 100;
 
     /// <summary>A list of hosts as given (request_host's hosts, a card's hosts): each one normalised, or refused with its reason.</summary>
     /// <param name="Hosts">The hosts to ask about, normalised (lower case, no trailing dot, a URL read as its host), each once, in the order given.</param>
@@ -93,7 +93,7 @@ public static class NetworkAskFilter
         var entries = given.SelectMany(g => (g ?? "").Split(ListSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToList();
         if (entries.Count == 0) throw new ArgumentException("no host was given: name each host the work needs, e.g. api.nuget.org");
         if (entries.Count > MaxHostsPerRequest)
-            throw new ArgumentException($"{entries.Count} hosts were given; at most {MaxHostsPerRequest} may be named at once. Nothing was asked: name only the hosts the work needs");
+            throw new ArgumentException($"{entries.Count} hosts were given; the limit is {MaxHostsPerRequest} hosts per request, a size limit that does not wait out. Nothing was asked: name only the hosts the work needs");
         var hosts = new List<string>();
         var refused = new List<(string, string)>();
         foreach (var entry in entries)
@@ -157,7 +157,7 @@ public delegate Task NetworkAskRetryTell(string team, string member, string text
 /// at that scope. One member's waiting asks from one card or deliverable (their ask_group, 0080: request_host with several
 /// hosts, the refusals of the run going, the hosts named on the card) are one item in Needs you, whatever their domains;
 /// an ask with no group is one item with the member's other ungrouped asks of its registrable domain. An item is answered
-/// together (<see cref="AnswerGroupAsync"/>); the per-member cap counts each group once and each host without one, and a group holds at most 50 hosts. The policy store makes every
+/// together (<see cref="AnswerGroupAsync"/>); the per-member cap counts each group once and each host without one, and a group holds at most 100 hosts. The policy store makes every
 /// change; nothing is allowed without the person's answer. After an allow each member it reached is told to retry, in its
 /// open work (a run going, or a card not in Done in a deliverable not ended); with none, its team's Manager is, in a new
 /// deliverable marked as the retry of the blocked card (<see cref="RetryOfCards"/>). After a deny the agent is told. A member removed from the team has its waiting asks closed (BusStore.DeleteMember). Each ask
@@ -181,7 +181,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     // The part every ask for the person shares: the database, who may answer, the answer's claim, the tell.
     private readonly PersonAsks _asks = new(connectionString, tell, clock ?? TimeProvider.System, "network request");
     /// <summary>How many different hosts may wait for the person per member at once.</summary>
-    public const int MaxWaitingPerMember = 5;
+    public const int MaxWaitingPerMember = 10;
 
     private readonly Lock _lock = new();
 
@@ -397,10 +397,10 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
                         "SELECT count(DISTINCT COALESCE('g:' || ask_group, 'h:' || host)) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host <> $h;",
                         ("$t", who.TeamId), ("$m", who.Qualified), ("$h", h)) is long waiting && waiting >= MaxWaitingPerMember)
                     return new Raised(HostAskOutcome.None, null, h,
-                        $"{MaxWaitingPerMember} of your requests already wait for the person; wait for their answers before asking for another host");
+                        $"the limit of {MaxWaitingPerMember} waiting network requests per member is reached: {MaxWaitingPerMember} of your requests already wait for the person; a place frees when the person answers one, so wait for their answers before asking for another host");
                 if (inGroup >= NetworkAskFilter.MaxHostsPerRequest)
                     return new Raised(HostAskOutcome.None, null, h,
-                        $"{NetworkAskFilter.MaxHostsPerRequest} hosts of this card already wait for the person; wait for their answer before asking for another host");
+                        $"the limit of {NetworkAskFilter.MaxHostsPerRequest} hosts per request is reached: {NetworkAskFilter.MaxHostsPerRequest} hosts of this card already wait for the person; a place frees when the person answers, so wait for their answer before asking for another host");
             }
             // The 24-hour deny is the member's, by its id: a later hire with the same name is asked again.
             if (QuietUntil(c.Scalar("SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",

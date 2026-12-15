@@ -308,7 +308,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         // A screen's read (the board is polled while it is open): the teams, cards and questions are read without the bus gate.
         var teams = await bus.TeamsForScreenAsync(ct);
         var running = new Dictionary<string, (string State, string? Attention, string? Lease, string? LeaseWhat, int? LeasePosition, long? DecisionId, string? LastRunFailureClass, string? LastRunReason, bool PolicyRefusedStart)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in teams.Where(t => team is null || string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+        foreach (var t in teams.Where(t => team is null || TeamNames.Same(t.Name, team)))
         {
             var agents = await bus.AgentCardsForScreenAsync(t.Id, ct);
             var asking = (await bus.OpenDecisionsForScreenAsync(t.Name, ct)).Select(m => m.Source[(m.Source.IndexOf('/') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -468,8 +468,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     private async Task<string> ManagerOfAsync(string team, CancellationToken ct)
     {
-        var t = (await bus.TeamsAsync(ct)).FirstOrDefault(x => string.Equals(x.Name, team, StringComparison.OrdinalIgnoreCase))
-                ?? throw new RpcException("no_such_team", $"there is no team '{team}'");
+        var teams = await bus.TeamsAsync(ct);
+        var t = TeamNames.Find(teams, x => x.Name, team)
+                ?? throw new RpcException("no_such_team", TeamNames.NotFound(team, teams.Select(x => x.Name)));
         return (await bus.AgentCardsAsync(t.Id, ct)).Select(c => c.Member).FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
     }
 
@@ -601,7 +602,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var item = ItemOr(id);
         if (item.State != "ready") throw new RpcException("not_ready", "only a ready item can be dispatched: read it and mark it ready first");
         var team = name.Trim();
-        if ((await bus.TeamsAsync(ct)).Any(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)))
+        if ((await bus.TeamsAsync(ct)).Any(t => TeamNames.Same(t.Name, team)))
             throw new RpcException("exists", $"a team named {team} already exists");
         NewTeamPlan plan;
         try { plan = await bus.PlanNewTeamAsync(null, managerCli, null, ct); }
@@ -660,7 +661,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var list = new JsonArray();
         foreach (var d in store.Dispatches(id))
         {
-            var team = teams.FirstOrDefault(t => string.Equals(t.Name, d.Team, StringComparison.OrdinalIgnoreCase));
+            var team = TeamNames.Find(teams, t => t.Name, d.Team);
             DeliverableSummary? wf = null;
             if (team is not null)
             {
@@ -926,7 +927,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
 
     /// <summary>The team takes no new runs (paused or archived), as the team list read for the whole list says.</summary>
     private static bool TeamHeld(IReadOnlyList<TeamSummary> teams, string team) =>
-        teams.FirstOrDefault(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)) is { } t && (t.Paused || t.Archived);
+        TeamNames.Find(teams, t => t.Name, team) is { } t && (t.Paused || t.Archived);
 
     /// <summary>
     /// A card's <c>waiting</c>: { kind, label, hint } when its member finished (status handback or completed) but it is not

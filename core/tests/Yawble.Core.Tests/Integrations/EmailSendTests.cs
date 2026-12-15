@@ -141,11 +141,11 @@ public sealed class EmailSendTests : IAsyncLifetime
     public async Task ThePolicyRpc_GivesTheDefaults_SetsWhatIsGiven_AndRefusesABadValueNamingIt()
     {
         var p = await Policy();
-        Assert.Equal("""{"name":"Sales inbox","teamId":TEAM,"team":"Alpha","mode":"send","recipients":[],"dailyCap":50,"runCap":10,"maxAttachmentBytes":10485760,"sentLast24h":0}""".Replace("TEAM", _alphaId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+        Assert.Equal("""{"name":"Sales inbox","teamId":TEAM,"team":"Alpha","mode":"send","recipients":[],"dailyCap":100,"runCap":20,"maxAttachmentBytes":20971520,"sentLast24h":0}""".Replace("TEAM", _alphaId.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             p.ToJsonString());
 
         p = await Policy(new JsonObject { ["mode"] = "ask", ["recipients"] = new JsonArray(" Releases@DJLSystems.com ", "@Partner.Example", "releases@djlsystems.com", ""), ["dailyCap"] = 5 });
-        Assert.Equal(("ask", 5, 10), ((string)p["mode"]!, (int)p["dailyCap"]!, (int)p["runCap"]!));
+        Assert.Equal(("ask", 5, 20), ((string)p["mode"]!, (int)p["dailyCap"]!, (int)p["runCap"]!));
         Assert.Equal(["releases@djlsystems.com", "@partner.example"], p["recipients"]!.AsArray().Select(r => (string?)r));
         // what is not given stays
         p = await Policy(new JsonObject { ["runCap"] = 2 });
@@ -163,8 +163,8 @@ public sealed class EmailSendTests : IAsyncLifetime
         Assert.Equal("dailyCap is a whole number from 1 to 1000", await Bad(new JsonObject { ["dailyCap"] = 1001 }));
         Assert.Equal("runCap is a whole number from 1 to 100", await Bad(new JsonObject { ["runCap"] = 2.5 }));
         Assert.Equal("maxAttachmentBytes is a whole number from 0 to 26214400", await Bad(new JsonObject { ["maxAttachmentBytes"] = -1 }));
-        Assert.Equal("a mailbox allows at most 200 recipients and domains per team",
-            await Bad(new JsonObject { ["recipients"] = new JsonArray(Enumerable.Range(0, 201).Select(i => (JsonNode)$"a{i}@x.com").ToArray()) }));
+        Assert.Equal("a mailbox allows at most 400 recipients and domains per team",
+            await Bad(new JsonObject { ["recipients"] = new JsonArray(Enumerable.Range(0, 401).Select(i => (JsonNode)$"a{i}@x.com").ToArray()) }));
         // a refused set wrote nothing
         Assert.Equal(p.ToJsonString(), (await Policy()).ToJsonString());
 
@@ -329,7 +329,7 @@ public sealed class EmailSendTests : IAsyncLifetime
         await Send(Run(), Mail("b@partner.example"));
         _clock.Advance(TimeSpan.FromHours(1));
         await Send(Run(), Mail("c@partner.example")); // the 3rd: exactly at the cap
-        Assert.Equal("refused: Alpha already sent 3 mail through Sales inbox in the last 24 hours, its daily cap; nothing was sent",
+        Assert.Equal("refused: the daily send cap of 3 mail in 24 hours is reached: Alpha already sent 3 through Sales inbox; the oldest of them is 24 hours old at 2026-12-03 10:00 UTC, and a place frees then; nothing was sent",
             await Refused(Run(), Mail("d@partner.example")));
         Assert.Equal(3, _mail.Smtp.Sent.Count);
         Assert.Equal(3, (int)(await Policy())["sentLast24h"]!);
@@ -339,7 +339,7 @@ public sealed class EmailSendTests : IAsyncLifetime
         Assert.Equal(1, (int)(await Policy())["sentLast24h"]!);
         await Send(Run(), Mail("d@partner.example"));
         await Send(Run(), Mail("e@partner.example"));
-        Assert.StartsWith("refused: Alpha already sent 3 mail", await Refused(Run(), Mail("f@partner.example")));
+        Assert.StartsWith("refused: the daily send cap of 3 mail in 24 hours is reached: Alpha already sent 3 through", await Refused(Run(), Mail("f@partner.example")));
 
         // rows older than 2 days are deleted by the next send
         _clock.Advance(TimeSpan.FromDays(3));
@@ -355,7 +355,7 @@ public sealed class EmailSendTests : IAsyncLifetime
         var run = Run();
         await Send(run, Mail("a@partner.example"));
         await Send(run, Mail("b@partner.example"));
-        Assert.Equal("refused: this run already sent 2 mail through Sales inbox, the most one run may send; nothing was sent", await Refused(run, Mail("c@partner.example")));
+        Assert.Equal("refused: the per-run send cap of 2 mail is reached: this run already sent 2 through Sales inbox; it does not free up in this run, a new run starts with its own 2; nothing was sent", await Refused(run, Mail("c@partner.example")));
         await Send(Run(), Mail("c@partner.example"));
         Assert.Equal(3, _mail.Smtp.Sent.Count);
     }

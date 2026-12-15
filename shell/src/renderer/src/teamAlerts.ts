@@ -1,4 +1,6 @@
-import type { Overview, TeamAlert } from '../../shared/coreTypes';
+import { ref } from 'vue';
+import type { AlertRef, Overview, TeamAlert } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 
 // What waits for the person, team by team: the bell in the title bar lists it, and the same bell marks the team in the
 // sidebar and on its tile in the Teams list. The core names each thing that waits (app.overview's alerts); a core that
@@ -44,3 +46,53 @@ export function alertCounts(alerts: TeamAlert[]): Record<number, number> {
 
 /** "1 thing needs you" / "3 things need you". */
 export const alertsSay = (n: number): string => (n === 1 ? '1 thing needs you' : `${n} things need you`);
+
+// Removing a notification: the person's × on a bell item or a team's mark. The core keeps what was removed
+// (alerts.dismissed) by kind, id and fingerprint; an alert whose fingerprint changed is a new one and shows again.
+
+/** What an alert is called to the core. A core that gives no id and fingerprint is identified by its team and title. */
+export const alertRefOf = (a: TeamAlert): AlertRef => ({ kind: a.kind, id: a.id ?? a.teamId ?? 0, fingerprint: a.fingerprint ?? a.title });
+const refKey = (r: AlertRef): string => JSON.stringify([r.kind, String(r.id), r.fingerprint]);
+
+/** The alerts not removed by the person. */
+export function withoutDismissed(alerts: TeamAlert[], dismissed: AlertRef[]): TeamAlert[] {
+  if (!dismissed.length) return alerts;
+  const gone = new Set(dismissed.map(refKey));
+  return alerts.filter((a) => !gone.has(refKey(alertRefOf(a))));
+}
+
+/** What the person removed (as the core last said, and as removed here since) and what shows now, for the marks. */
+export const dismissedAlerts = ref<AlertRef[]>([]);
+export const shownAlerts = ref<TeamAlert[]>([]);
+let alertApi: YawbleApi | null = null;
+let inFlight = 0;
+export function bindAlertApi(api: YawbleApi | null): void { alertApi = api; }
+
+/** Reads alerts.dismissed (an older core without it keeps the list as it is). */
+export async function loadDismissed(): Promise<void> {
+  const api = alertApi;
+  if (!api) return;
+  try {
+    const list = await api.call('alerts.dismissed');
+    if (inFlight === 0 && Array.isArray(list)) dismissedAlerts.value = list;
+  } catch { /* a core without alerts.dismissed */ }
+}
+
+/** Removes these alerts at once and tells the core; when the core refuses they come back and the refusal is thrown. */
+export async function dismissAlerts(list: TeamAlert[]): Promise<void> {
+  const api = alertApi;
+  if (!api || !list.length) return;
+  const refs = list.map(alertRefOf);
+  dismissedAlerts.value = [...dismissedAlerts.value, ...refs];
+  inFlight++;
+  try {
+    for (const r of refs) await api.call('alerts.dismiss', r);
+  } catch (e) {
+    const back = new Set(refs.map(refKey));
+    dismissedAlerts.value = dismissedAlerts.value.filter((r) => !back.has(refKey(r)));
+    throw e;
+  } finally { inFlight--; }
+}
+
+/** The shown alerts of one team (its mark's ×). */
+export const shownOfTeam = (teamId: number): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId);

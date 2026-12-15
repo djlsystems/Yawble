@@ -388,6 +388,19 @@ export interface DeliverableStall { stalledSince: string | null; nudges: number;
 export interface TeamStall extends DeliverableStall { deliverable: number; count: number }
 /** app.overview stalls: a deliverable raised to the person as stalled (a Needs you entry). */
 export interface StallRaiseRow { team: string; teamId: number; deliverable: number; at: string; title: string }
+/** app.needsYou entry: a stalled deliverable (actions nudge with a note, extend, close with a reason, open). */
+export interface NeedsYouStalled {
+  kind: 'stalled'; team: string; teamId: number; deliverable: number; deliverableTitle: string; at: string; why: string;
+  expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+}
+/** app.needsYou entry: a deliverable blocked on the person (actions reply, which tells the Manager, and open). */
+export interface NeedsYouBlocked {
+  kind: 'blocked'; team: string; teamId: number; deliverable: number; deliverableTitle: string; member: string; ask: string;
+  links: string[]; at: string; actions: string[];
+}
+export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
+/** app.needsYou: the stalled and blocked entries, oldest first. */
+export interface NeedsYouList { entries: NeedsYouEntry[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
@@ -903,7 +916,9 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null; id?: string | number; fingerprint?: string }
+/** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
+export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
  * link.status allows / link.setAllows: yawbleAgent, whether agents on this computer may use yawble-agent with the access
  * the Cloud Link gives (billed to the organization; on unless the person turned it off).

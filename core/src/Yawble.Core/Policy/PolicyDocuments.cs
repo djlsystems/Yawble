@@ -84,7 +84,7 @@ public sealed record GlobalPolicy(FilesystemPolicy Filesystem, NetworkPolicy Net
         new NetworkPolicy([]),
         new ComputePolicy(IdleTimeoutSec: 1800, WallTimeoutSec: 7200),
         new UiPolicy("none"),
-        new AppPolicy(MaxConcurrentAgents: 4, Backend: "default"));
+        new AppPolicy(MaxConcurrentAgents: 8, Backend: "default"));
 
     public static GlobalPolicy Parse(string json)
     {
