@@ -252,6 +252,96 @@ public class DeliverableStallWatchTests
         return await rpc.DispatchAsync("app.overview", null, Ct);
     }
 
+    /// <summary>The window's RPC dispatcher over the engine, with the extra alerts (kernel memory, actions) a host adds.</summary>
+    private static RpcDispatcher Window(BusEngine engine, TempDb db, Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? extra = null, int extraNeeds = 0)
+    {
+        var terminals = new TerminalHub(new AppEvents());
+        var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+        var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+        var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+        var ui = new UiRpc(engine, new PolicyStore(db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+            new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, engine), terminals, 16_384);
+        ui.ExtraAlerts = extra;
+        ui.ExtraNeedsYou = () => extraNeeds;
+        return new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+    }
+
+    [Fact]
+    public async Task ADismissedStall_IsHiddenAndNotCounted_UntilItsFingerprintChanges()
+    {
+        var (db, clock, engine) = await Engine(new ScriptedRunner());
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "plan the work", ct: Ct);
+            await Quiet(engine);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            clock.Advance(Grace);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            await Quiet(engine);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            var rpc = Window(engine, db);
+
+            var alert = Assert.Single((await rpc.DispatchAsync("app.overview", null, Ct))!["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "stalled")!;
+            var id = alert["id"]!.GetValue<string>();
+            var fingerprint = alert["fingerprint"]!.GetValue<string>();
+            Assert.Equal($"{engine.StallRaises().Single().TeamId}/{root.Seq}", id);
+
+            // A changed fingerprint (a new stall of the same deliverable) shows it again.
+            await rpc.DispatchAsync("alerts.dismiss", new JsonObject { ["kind"] = "stalled", ["id"] = id, ["fingerprint"] = "an earlier stall" }, Ct);
+            var shown = (await rpc.DispatchAsync("app.overview", null, Ct))!.AsObject();
+            Assert.Equal(1, shown["needsYou"]!.GetValue<int>());
+            Assert.Single(shown["stalls"]!.AsArray());
+
+            await rpc.DispatchAsync("alerts.dismiss", new JsonObject { ["kind"] = "stalled", ["id"] = id, ["fingerprint"] = fingerprint }, Ct);
+            var hidden = (await rpc.DispatchAsync("app.overview", null, Ct))!.AsObject();
+            Assert.Equal(0, hidden["needsYou"]!.GetValue<int>());
+            Assert.Empty(hidden["alerts"]!.AsArray());
+            Assert.Empty(hidden["stalls"]!.AsArray());
+            Assert.False(hidden["teams"]![0]!["waitingOnYou"]!.GetValue<bool>());
+            Assert.Single(engine.StallRaises()); // dismissing is not answering: the stall stays raised
+        }
+    }
+
+    [Fact]
+    public async Task KernelMemoryAndActionAlerts_AreHiddenByAMatchingDismissal_AndShownAgainWhenTheTextChanges()
+    {
+        var (db, _, engine) = await Engine(new ScriptedRunner());
+        using (db)
+        await using (engine)
+        {
+            var title = "Memory is high";
+            var at = DateTimeOffset.UtcNow;
+            var rpc = Window(engine, db, () =>
+            [
+                (at, "kernelMemoryWarn", title, null),
+                (at, "kernelMemoryHold", "A run waits", null),
+                (at, "action", "git: push one", "Alpha"),
+                (at, "action", "git: push two", "Alpha"),
+            ], extraNeeds: 4);
+            JsonObject Overview() => rpc.DispatchAsync("app.overview", null, Ct).GetAwaiter().GetResult()!.AsObject();
+            var first = Overview();
+            Assert.Equal(4, first["needsYou"]!.GetValue<int>());
+            JsonObject Find(JsonObject o, string kind, string? like = null) =>
+                o["alerts"]!.AsArray().Select(a => a!.AsObject()).Single(a => a["kind"]!.GetValue<string>() == kind && (like is null || a["title"]!.GetValue<string>().Contains(like)));
+            Task Dismiss(JsonObject a, string? fingerprint = null) => rpc.DispatchAsync("alerts.dismiss", new JsonObject
+            { ["kind"] = a["kind"]!.GetValue<string>(), ["id"] = a["id"]!.GetValue<string>(), ["fingerprint"] = fingerprint ?? a["fingerprint"]!.GetValue<string>() }, Ct);
+
+            await Dismiss(Find(first, "kernelMemoryWarn"));
+            await Dismiss(Find(first, "kernelMemoryHold"));
+            await Dismiss(Find(first, "action", "one"));
+            var after = Overview();
+            Assert.Equal(1, after["needsYou"]!.GetValue<int>()); // action two is its own item
+            Assert.Equal(["git: push two"], after["alerts"]!.AsArray().Select(a => a!["title"]!.GetValue<string>()).ToArray());
+
+            // The warning's text changes (a new warning): it shows again.
+            await Dismiss(Find(first, "kernelMemoryWarn"), "an older warning");
+            var again = Overview();
+            Assert.Equal(2, again["needsYou"]!.GetValue<int>());
+            Assert.Equal("kernelMemoryWarn", Find(again, "kernelMemoryWarn")["kind"]!.GetValue<string>());
+        }
+    }
+
     private static async Task Quiet(BusEngine engine) => await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
 
     [Fact]

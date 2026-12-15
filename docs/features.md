@@ -188,6 +188,13 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
+  `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
+  fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
+  answers nothing, and the stall, ask or conflict stays as it was. When the fingerprint changes (a new stall, a new
+  request, another failing line) the alert shows again. The kinds are question (closed as obsolete instead), stalled, sync,
+  kernelMemoryWarn, kernelMemoryHold, approval, program, host, tool, folder, action, release and card. `alerts.dismissed`
+  lists what is kept.
   While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
   (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
   automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and

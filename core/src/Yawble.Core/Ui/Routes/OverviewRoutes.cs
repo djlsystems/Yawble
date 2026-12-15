@@ -135,7 +135,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         }
         needsYou += bus.Integrations?.PendingCount() ?? 0; // calls waiting for the person's approval
         NewestAsks(newest, teams);
-        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team, $"{kind}:{team}", title));
+        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team, kind == "action" ? $"{kind}:{team}:{title}" : $"{kind}:{team}", title)); // actions of one team stay apart
         var networkAsks = bus.NetworkAsks?.PendingCount() ?? 0; // hosts agents were refused, waiting for the person (network.asks)
         needsYou += networkAsks;
         var toolAsks = bus.ToolAsks?.PendingCount() ?? 0; // tools agents asked the person to install (tools.asks)
@@ -168,7 +168,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
         try { leftOut = bus.Board?.LeftOutEntries() ?? []; }
         catch (Microsoft.Data.Sqlite.SqliteException) { leftOut = []; }
         needsYou += leftOut.Count;
-        foreach (var l in leftOut) newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, l.Title));
+        foreach (var l in leftOut)
+            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order())));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -323,27 +324,33 @@ internal sealed class OverviewRoutes(BusEngine bus)
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "");
 
     /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
-    private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold"];
+    private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",
+        "approval", "program", "host", "tool", "folder", "action", "release", LeftOutKind];
 
     /// <summary>The approvals, network, tool and folder requests waiting for the person, each with its time, kind, short title and team.</summary>
     private void NewestAsks(List<NeedsYouItem> into, IReadOnlyList<TeamSummary> teams)
     {
         string? TeamName(long id) => teams.FirstOrDefault(t => t.Id == id)?.Name;
-        void Add(string at, string kind, string title, string? team)
+        // The id names the ask (its row number); the fingerprint is its time, so a new ask of the same id shows again.
+        void Add(string at, string kind, string title, string? team, string id = "", string? fingerprint = null)
         {
-            if (DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) into.Add(new(when, kind, title, team));
+            if (DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) into.Add(new(when, kind, title, team, id, fingerprint ?? at));
         }
+        string Id(long n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             // A program an agent asks to run on this computer is its own kind, named by its command line.
             foreach (var a in bus.Integrations?.HostTasks?.Service.Store.PendingAsks() ?? [])
-                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId));
+                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId), Id(a.Id));
             foreach (var a in (bus.Integrations?.Asks(null, pendingOnly: true) ?? []).Where(a => !a.Integration.StartsWith("task:", StringComparison.Ordinal)))
-                Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId));
-            foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
-            foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
-            foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team);
-            foreach (var c in bus.ReleaseChecklist?.Entries() ?? []) Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team);
+                Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId), Id(a.Id));
+            foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team, Id(a.Id));
+            foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team, Id(a.Id));
+            foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team, Id(a.Id));
+            // A release checklist's id is its team and platform; its fingerprint changes with the lines still failing.
+            foreach (var c in bus.ReleaseChecklist?.Entries() ?? [])
+                Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team,
+                    $"{c.TeamId}/{c.Platform}", c.State + "|" + string.Join("|", c.Lines.Where(l => l.State == Tasks.ReleaseCheckLine.Fail).Select(l => l.Text)));
         }
         catch (Microsoft.Data.Sqlite.SqliteException) { /* the counts stand; the notification just names nothing */ }
     }
