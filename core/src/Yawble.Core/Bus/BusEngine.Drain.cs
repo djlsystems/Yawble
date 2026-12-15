@@ -17,6 +17,9 @@ public sealed partial class BusEngine
     public const string Draining = "draining";
     public const string Drained = "drained";
 
+    /// <summary>The UI event that tells each change of a team's drain: {team, state, prior, waiting[]}.</summary>
+    public const string DrainEvent = "teams.drainProgress";
+
     /// <summary>The team's going script runs, in words (the script runner; null in a core without one).</summary>
     public Func<long, IReadOnlyList<string>>? ScriptRunsOf { get; set; }
 

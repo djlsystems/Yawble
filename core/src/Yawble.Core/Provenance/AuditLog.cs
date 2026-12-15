@@ -85,6 +85,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.snapshot", "monitor.codeEvents",
         // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).
         "monitor.readWeb", "teams.readWebSites",
+        // A team's drain as polled (starting, cancelling and stopping its work are audited).
+        "teams.drainStatus",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
         // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).

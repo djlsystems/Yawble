@@ -621,6 +621,11 @@ export const CORE_METHODS = {
   'teams.addReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: number }, { ok: true }>(),
+  // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
+  'teams.drain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
+  'teams.cancelDrain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
+  'teams.drainStatus': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
+  'teams.stopDrainWork': m<{ teamId: number }, { stopped: number }>(),
   // Without on: whether it is on.
   'teams.push': m<{ teamId: number; on?: boolean }, TeamPushState>(),
   'teams.quiet': m<{ teamId: number }, TeamQuiet>(),

@@ -99,7 +99,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.keyNotice",
@@ -201,7 +201,7 @@ public static class RemoteAccess
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
-            "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
+            "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
             // A team's key, and the one-time notice of the keys the update gave.

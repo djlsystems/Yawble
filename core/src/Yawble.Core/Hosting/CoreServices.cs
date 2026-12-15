@@ -356,6 +356,18 @@ public sealed class CoreServices : IAsyncDisposable
         // A member's cli is a built-in's id or a custom agent's name: every site resolves it through this (base CLI, argv changes, default model).
         AgentResolver = Yawble.Core.Agents.Profiles.AgentProfileStore.ForReading(_database);
         Bus.AgentResolver = AgentResolver;
+        // "Pause and let current work finish": each change of a team's drain, and what it still waits for, goes to the window.
+        Bus.DrainProgress = s =>
+        {
+            Events.Publish(Yawble.Core.Bus.BusEngine.DrainEvent, new System.Text.Json.Nodes.JsonObject
+            {
+                ["team"] = s.Team,
+                ["state"] = s.State,
+                ["prior"] = s.Prior,
+                ["waiting"] = new System.Text.Json.Nodes.JsonArray([.. s.Waiting.Select(w => (System.Text.Json.Nodes.JsonNode?)w)]),
+            });
+            Changes.Overview();
+        };
         // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
         // A Yawble Cloud call that goes through after the monthly usage limit ends yawble-agent's untimed holds.
@@ -641,6 +653,11 @@ public sealed class CoreServices : IAsyncDisposable
         if (interrupted > 0) _log($"tasks: {interrupted} run(s) were cut off when the app last closed; marked interrupted");
         // Runs that were queued when the app closed did not run (the queue is not resumed): each asker is told.
         _ = Task.Run(hostTasks.WakeLeftQueuedAsync);
+        // A team's drain stops a going host task by its run, and flushes the team's bundles once nothing works.
+        Bus.StopHostRun = runId => hostTasks.StopAsync(runId);
+        Bus.FlushTeam = teamId => hostTasks.Store.TeamName(teamId) is { } flushName
+            ? taskRepos.FlushSharedAsync(teamId, flushName)
+            : Task.CompletedTask;
         BindHostTasksToIntegrations(new HostTaskRpc(hostTasks,
             teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList()));
         // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
@@ -842,6 +859,14 @@ public sealed class CoreServices : IAsyncDisposable
         // A script run of a team in progress keeps its deliverables from counting as stalled.
         var scriptStore = ScriptStore;
         Bus.ScriptRunGoing = teamId => scriptStore.RunningRuns().Any(r => r.TeamId == teamId);
+        // A team's drain waits for its going script runs, and the person may stop them.
+        Bus.ScriptRunsOf = teamId => [.. scriptStore.RunningRuns().Where(r => r.TeamId == teamId)
+            .Select(r => $"script {scriptStore.Use(r.UseId)?.Name ?? $"run {r.Id}"}")];
+        var scriptRunner = ScriptRunner;
+        Bus.StopScriptRuns = teamId =>
+        {
+            foreach (var run in scriptStore.RunningRuns().Where(r => r.TeamId == teamId).ToList()) scriptRunner.Stop(run.Id);
+        };
     }
 
     /// <summary>The agents' script tools run scripts through the script runner, which works through the bus.</summary>

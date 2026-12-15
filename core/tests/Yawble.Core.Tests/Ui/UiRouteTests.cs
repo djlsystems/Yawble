@@ -134,12 +134,15 @@ public class UiRouteTests
         teams.approvals: read
         teams.archive: change
         teams.bottleneck: read
+        teams.cancelDrain: change
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
         teams.dismissKeyNotice: change
+        teams.drain: change
+        teams.drainStatus: read
         teams.env: read
         teams.generateNames: change
         teams.githubRepos: change
@@ -172,6 +175,7 @@ public class UiRouteTests
         teams.setKey: change
         teams.setRepo: change
         teams.setRepoPullRequests: change
+        teams.stopDrainWork: change
         teams.suggestKey: read
         teams.syncToBase: read, change with on
         teams.unarchive: change

@@ -54,6 +54,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setHireList", async (p, ct) => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p["rows"]) ?? [], ct)));
         routes.Change("teams.pause", async (p, ct) => await Then(bus.PauseTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        // "Pause and let current work finish": { teamId } -> { team, state: none|draining|drained, prior, waiting[] }. drainStatus reads;
+        // stopDrainWork stops what the drain waits for and answers { stopped }.
+        routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.cancelDrain", async (p, ct) => DrainJson(await bus.CancelDrainAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Read("teams.drainStatus", async (p, ct) => DrainJson(await bus.DrainStatusAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.stopDrainWork", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDrainWorkAsync(await TeamNameOf(p.Long("teamId"), ct), ct) });
         routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
@@ -85,6 +91,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)));
     }
+
+    private static JsonObject DrainJson(DrainStatus s) => new()
+    {
+        ["team"] = s.Team,
+        ["state"] = s.State,
+        ["prior"] = s.Prior,
+        ["waiting"] = new JsonArray([.. s.Waiting.Select(w => (JsonNode?)w)]),
+    };
 
     /// <summary>A team's key as the window shows it: {teamId, name, uid, key, keyConfirmed, aliases}.</summary>
     private static JsonObject KeyJson(TeamKeyRow k) => new()
