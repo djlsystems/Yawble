@@ -504,7 +504,9 @@ public sealed partial class RunGateway : IAsyncDisposable
             // A model list the pickers read (ModelListsSeen): its bytes copied aside too, up to a cap.
             var list = status is >= 200 and < 300 && ModelListsSeen.IsListRequest(vhost, head.Method, pathAndQuery) ? new MemoryStream() : null;
             // A 429's body (unencoded, up to a cap) is copied aside too: Codex and Gemini say when to come back in it.
-            var limitBody = limitedBy is not null && response.Content.Headers.ContentEncoding.Count == 0 ? new MemoryStream() : null;
+            // A 400, 402 or 403 is read the same way, but marks only when its body states a limit.
+            var bodyOnly = limitedBy is null && status is 400 or 402 or 403;
+            var limitBody = (limitedBy is not null || bodyOnly) && response.Content.Headers.ContentEncoding.Count == 0 ? new MemoryStream() : null;
             await using var from = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[16 * 1024];
             int n;
@@ -530,7 +532,13 @@ public sealed partial class RunGateway : IAsyncDisposable
             // usage after a request has finished finds it.
             if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter, IsGrok(vhost) ? GrokRequestModel(body, RequestContentEncoding(head)) : null);
             if (list is not null) _host.ModelLists.Record(vhost, list.ToArray(), string.Join(",", response.Content.Headers.ContentEncoding));
-            if (limitBody is not null && limitedBy is not null)
+            if (limitBody is not null && bodyOnly)
+            {
+                var limitNow = _host.Log.Now;
+                if (Launch.UsageLimitEvidence.FromBody(System.Text.Encoding.UTF8.GetString(limitBody.ToArray()), limitNow) is { } stated)
+                    Write(GatewayEventKinds.RateLimited, false, vhost, head.Method, pathAndQuery, status, RateLimitDetail(stated, limitNow));
+            }
+            else if (limitBody is not null && limitedBy is not null)
             {
                 var limitNow = _host.Log.Now;
                 if (Launch.UsageLimitEvidence.FromBody(System.Text.Encoding.UTF8.GetString(limitBody.ToArray()), limitNow) is { } said)

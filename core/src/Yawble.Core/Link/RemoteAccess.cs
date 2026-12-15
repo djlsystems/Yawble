@@ -174,7 +174,7 @@ public static class RemoteAccess
             "logs.tail", "logs.untail",
             // The org dashboard's summary; watching and unwatching it only start and stop its pushes.
             "org.summary", "org.summary.watch", "org.summary.unwatch",
-            "updates.status",
+            "updates.status", "updates.autoStatus",
             "code.list", "code.open", "code.read", "code.close", "code.download",
             // Custom agents in every agent picker, their change history, and a check of arguments that saves nothing.
             "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
@@ -257,6 +257,8 @@ public static class RemoteAccess
             "ops.kernelMemoryOverride",
             "companion.decideAction",
             "updates.check", "updates.download", "updates.setAuto", "updates.installer",
+            // Update automatically is a setting of this computer's window: the call is refused to any viewer even at full access.
+            "updates.setAutoRestart", "updates.windowInput", "updates.autoNotNow", "updates.autoRestartNow", "updates.autoBegin", "updates.autoDismiss",
             "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.setDefaultModel", "agentProfiles.delete",
             "logs.prune", "logs.setRetention",
             // The pieces of a file for a call that changes something: as that call, never for a read-only viewer.

@@ -77,16 +77,17 @@ public static class LeftOutCards
             .OrderBy(e => e.At).ThenBy(e => e.Deliverable)];
 
     /// <summary>
-    /// "Deliverable 12 completed but card 14 'Verify the fix' is still In Progress"; with more cards, each with its lane:
-    /// "Deliverable 12 completed but cards 14 'Verify' (In Progress) and 15 'Docs' (To Do) are still out of Done".
+    /// One plain line: "Card 14 was left In Progress when deliverable 12 completed: move it to Done or give it back to a
+    /// member."; with more cards, each with its lane: "Cards 14 (In Progress) and 15 (To Do) were left out of Done when
+    /// deliverable 12 completed: move them to Done or give them back to a member."
     /// </summary>
     public static string Title(long deliverable, IReadOnlyList<CardRow> cards)
     {
         var d = deliverable.ToString(CultureInfo.InvariantCulture);
         if (cards.Count == 1)
-            return $"Deliverable {d} completed but card {cards[0].Id.ToString(CultureInfo.InvariantCulture)} '{cards[0].Title}' is still {LaneLabel(cards[0].Lane)}";
-        var named = cards.Select(c => $"{c.Id.ToString(CultureInfo.InvariantCulture)} '{c.Title}' ({LaneLabel(c.Lane)})").ToList();
+            return $"Card {cards[0].Id.ToString(CultureInfo.InvariantCulture)} was left {LaneLabel(cards[0].Lane)} when deliverable {d} completed: move it to Done or give it back to a member.";
+        var named = cards.Select(c => $"{c.Id.ToString(CultureInfo.InvariantCulture)} ({LaneLabel(c.Lane)})").ToList();
         var list = string.Join(", ", named.Take(named.Count - 1)) + " and " + named[^1];
-        return $"Deliverable {d} completed but cards {list} are still out of Done";
+        return $"Cards {list} were left out of Done when deliverable {d} completed: move them to Done or give them back to a member.";
     }
 }

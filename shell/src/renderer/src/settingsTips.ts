@@ -5,6 +5,9 @@ export const generalTips = {
   updatesAuto:
     'Yawble looks for a newer version when it starts and every 6 hours. A new version is downloaded and checked to be really from Yawble, ' +
     'but nothing changes until you choose Restart to update. For example, turn this off on a computer where you choose when to update, and use Check now instead.',
+  updatesAutoRestart:
+    'When a new version is downloaded and checked, Yawble restarts to install it by itself, but only at a quiet moment: no agent working, nobody else with Yawble open, ' +
+    'and no use of this window for 10 minutes. A 2-minute warning comes first, and using the window cancels it. For example, turn this on for a computer that runs overnight, so it is up to date by morning.',
   keepDaily:
     "How many of the daily backups of Yawble's database are kept; when there are more, the oldest daily backup is removed. " +
     'For example, 7 keeps one week: the backup made on day 8 removes the one from day 1.',

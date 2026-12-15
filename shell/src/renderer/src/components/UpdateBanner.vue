@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import type { UpdateInfo, UpdateWait, YawbleApi } from '../../../shared/ipc';
-import type { UpdateStatus } from '../../../shared/coreTypes';
+import type { UpdateAutoStatus, UpdateStatus } from '../../../shared/coreTypes';
 import { HOST_TASKS_UNREAD, hostTasksOf, hostTasksRunning, whenWaitEnds, type HostTask } from '../../../shared/hostTasks';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
@@ -61,6 +61,107 @@ async function refresh() {
   try { status.value = await props.api.call('updates.status'); }
   catch { return false; /* an older core: no updates */ }
   if (updateBusy(status.value)) fast.follow();
+  // The automatic restart only matters once a download is ready (or while one is pending): read it on the first
+  // load, when the state changes, and while ready, not on every poll at rest.
+  const st = status.value?.state ?? 'none';
+  const want = autoReadState === undefined || st !== autoReadState || st === 'ready' || st === 'downloading';
+  autoReadState = st;
+  if (want) await readAuto();
+}
+
+// ---- Update automatically (core updates.auto*): the window tells the core when it is used, shows the countdown, and
+// runs the install path when the core says a restart is due. A cloud viewer only reads.
+/** At most one windowInput this often, except while a countdown runs (input then cancels it at once). */
+const INPUT_MS = 12_000;
+const COUNTDOWN_READ_MS = 4000;
+const auto = ref<UpdateAutoStatus | null>(null);
+const nowMs = ref(Date.now());
+let lastInput = 0;
+let autoReadState: string | undefined;
+let beginning = false;
+let countTimer: ReturnType<typeof setInterval> | null = null;
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+function takeAuto(a: UpdateAutoStatus | null | undefined) {
+  if (a && typeof a === 'object' && 'phase' in a) auto.value = a;
+}
+
+async function readAuto() {
+  try { takeAuto(await props.api.call('updates.autoStatus')); }
+  catch { return; /* an older core: no automatic restart */ }
+  watchCountdown();
+  await beginIfDue();
+}
+
+/** While a countdown or a due restart is pending, read the core every few seconds and show the seconds left each second. */
+function watchCountdown() {
+  const pending = auto.value?.phase === 'countdown' || auto.value?.phase === 'due';
+  if (pending && !countTimer && !gone) {
+    countTimer = setInterval(() => void readAuto(), COUNTDOWN_READ_MS);
+    tickTimer = setInterval(() => { nowMs.value = Date.now(); }, 1000);
+  } else if (!pending) {
+    if (countTimer) clearInterval(countTimer);
+    if (tickTimer) clearInterval(tickTimer);
+    countTimer = null; tickTimer = null;
+  }
+  nowMs.value = Date.now();
+}
+
+/** The core says a restart is due: it notes what to say afterwards, then the same install path as Restart to update. */
+async function beginIfDue() {
+  if (props.api.remote || beginning || auto.value?.phase !== 'due') return;
+  beginning = true;
+  try {
+    await props.api.call('updates.autoBegin');
+    await props.api.installUpdate?.();
+  } catch (e) { error.value = errorText(e); }
+  finally { beginning = false; }
+}
+
+/** Tell the core the window was used, and how many other people have the app open on this computer. */
+async function sendInput(force = false) {
+  if (props.api.remote) return;
+  const t = Date.now();
+  if (!force && auto.value?.phase !== 'countdown' && t - lastInput < INPUT_MS) return;
+  lastInput = t;
+  let others: number | undefined;
+  try { others = (await props.api.updateInfo?.())?.otherUsers; } catch { /* unknown: the core keeps what it had */ }
+  try { takeAuto(await props.api.call('updates.windowInput', others === undefined ? {} : { otherSessions: others })); watchCountdown(); }
+  catch { /* an older core */ }
+}
+const INPUT_EVENTS = ['keydown', 'pointerdown', 'mousemove', 'wheel', 'touchstart'] as const;
+const onInput = () => void sendInput();
+
+const countdownSeconds = computed(() => {
+  const c = auto.value?.phase === 'countdown' ? auto.value.countdown : null;
+  return c ? Math.max(0, Math.ceil((Date.parse(c.endsAt) - nowMs.value) / 1000)) : null;
+});
+const countdownText = computed(() => {
+  const s = countdownSeconds.value;
+  if (s === null) return '';
+  const left = s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} seconds`;
+  return `Yawble is about to restart to update, in ${left}. Moving the mouse or pressing a key cancels it.`;
+});
+const updatedAt = computed(() => {
+  const u = auto.value?.updatedItself;
+  if (!u) return '';
+  const d = new Date(u.at);
+  return Number.isNaN(d.getTime()) ? u.at : d.toLocaleString();
+});
+
+/** Restart now / Not now: the window was used (that is the click), so the core hears that first. */
+async function countdownAnswer(method: 'updates.autoRestartNow' | 'updates.autoNotNow') {
+  error.value = null;
+  await sendInput(true);
+  try { takeAuto(await props.api.call(method)); }
+  catch (e) { error.value = errorText(e); return; }
+  watchCountdown();
+  await beginIfDue();
+}
+
+async function dismissUpdated() {
+  try { takeAuto(await props.api.call('updates.autoDismiss')); }
+  catch { if (auto.value) auto.value = { ...auto.value, updatedItself: null }; }
 }
 
 // While the core checks or downloads (or a check was just asked for here or in Settings), read every second, not every 30.
@@ -149,8 +250,13 @@ onMounted(async () => {
   await readWait(); // a restart this window (or one closed before it) asked to wait for
   await refresh();
   if (!gone) poll.start();
+  if (!props.api.remote && typeof window !== 'undefined') for (const e of INPUT_EVENTS) window.addEventListener(e, onInput, { passive: true });
 });
-onBeforeUnmount(() => { gone = true; fast.stop(); offActivity(); if (waitTimer) clearInterval(waitTimer); waitTimer = null; });
+onBeforeUnmount(() => {
+  gone = true; fast.stop(); offActivity();
+  if (typeof window !== 'undefined') for (const e of INPUT_EVENTS) window.removeEventListener(e, onInput);
+  if (countTimer) clearInterval(countTimer);
+  if (tickTimer) clearInterval(tickTimer); if (waitTimer) clearInterval(waitTimer); waitTimer = null; });
 defineExpose({ checkNow, refresh });
 </script>
 
@@ -177,6 +283,7 @@ defineExpose({ checkNow, refresh });
       <button v-else type="button" class="primary" :disabled="busy === 'install'" data-test="update-install" @click="install()">
         <BusyLabel :busy="busy === 'install'" text="Restarting…">Restart to update</BusyLabel>
       </button>
+      <span v-if="auto?.longWait && auto.longWaitText" class="waiting" data-test="update-auto-longwait">{{ auto.longWaitText }}</span>
     </template>
     <template v-else-if="status!.state === 'downloading'">
       <span class="text" data-test="update-downloading">{{ downloadingText(status!) }}</span>
@@ -209,6 +316,15 @@ defineExpose({ checkNow, refresh });
     <span v-if="error || (status!.state === 'error' && status!.error)" class="error" data-test="update-error">{{ error ?? status!.error }}</span>
   </div>
   <p v-else-if="told" class="told" data-test="update-told">{{ told }} <button class="mini" type="button" @click="told = null">Dismiss</button></p>
+  <div v-if="!api.remote && countdownSeconds !== null" class="update-banner" role="alert" data-test="update-auto-countdown">
+    <span class="text" data-test="update-auto-countdown-text">{{ countdownText }}</span>
+    <button type="button" class="primary mini" data-test="update-auto-now" @click="countdownAnswer('updates.autoRestartNow')">Restart now</button>
+    <button type="button" class="mini" data-test="update-auto-not-now" @click="countdownAnswer('updates.autoNotNow')">Not now</button>
+  </div>
+  <div v-if="!api.remote && auto?.updatedItself" class="update-banner" role="status" data-test="update-auto-updated">
+    <span class="text">Yawble updated itself to {{ auto.updatedItself.version }} at {{ updatedAt }}.</span>
+    <button type="button" class="mini" data-test="update-auto-dismiss" @click="dismissUpdated">Dismiss</button>
+  </div>
 </template>
 
 <style scoped>

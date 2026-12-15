@@ -113,20 +113,33 @@ public class TranscriptRateLimitTests
     [InlineData("-5")]
     [InlineData("99999999999999")]
     [InlineData("2000000000")]
-    [InlineData("86401")]
+    [InlineData("691201")]
     public void AnUnreadableRetryAfter_WaitsTheFirstUnknownWait(string value) =>
         AssertFirstUnknownWait(Read($"rate limited\nRetry-After: {value}\n"));
 
     [Fact]
-    public void ARetryAfterOfOneDay_IsReadable_APastDateIsNot()
+    public void ARetryAfterUpToEightDays_IsReadable_APastDateOrBeyondIsNot()
     {
         var day = Read("rate limited\nRetry-After: 86400\n");
         Assert.NotNull(day);
         Assert.Equal(Ended.AddDays(1), day.Until);
         Assert.Equal("rate limited; next run no sooner than 2026-06-02 12:00:00 UTC", day.Reason);
 
+        var dayAndASecond = Read("rate limited\nRetry-After: 86401\n");
+        Assert.NotNull(dayAndASecond);
+        Assert.Equal(Ended.AddSeconds(86401), dayAndASecond.Until);
+        Assert.True(dayAndASecond.Known);
+
+        var week = Read("rate limited\nRetry-After: 691200\n");
+        Assert.NotNull(week);
+        Assert.Equal(Ended.AddDays(8), week.Until);
+
+        var date = Read("rate limited\nRetry-After: Wed, 03 Jun 2026 12:00:00 GMT\n");
+        Assert.NotNull(date);
+        Assert.Equal(Ended.AddDays(2), date.Until);
+
         AssertFirstUnknownWait(Read("rate limited\nRetry-After: Sun, 01 Jun 2025 12:00:00 GMT\n"));
-        AssertFirstUnknownWait(Read("rate limited\nRetry-After: Wed, 03 Jun 2026 12:00:00 GMT\n"));
+        AssertFirstUnknownWait(Read("rate limited\nRetry-After: Wed, 10 Jun 2026 12:00:01 GMT\n"));
     }
 
     [Fact]

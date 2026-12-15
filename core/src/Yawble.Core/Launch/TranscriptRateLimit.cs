@@ -21,7 +21,7 @@ public sealed record TranscriptRate(DateTimeOffset Until, string Reason)
 /// The gateway's time is left alone. A wait is what that ending states (<see cref="UsageLimitEvidence"/>: Retry-After,
 /// a reset stamp, clock time or duration, a JSON error's reset fields; the later applicable one); otherwise
 /// <see cref="DefaultWait"/> after the run ended, marked not known. An unreadable Retry-After (not a number or a date,
-/// negative, or longer than a day) states nothing.
+/// negative, or longer than <see cref="MaxReadableWait"/>) states nothing.
 /// </summary>
 public static class TranscriptRateLimit
 {
@@ -29,7 +29,7 @@ public static class TranscriptRateLimit
     public static readonly TimeSpan DefaultWait = TimeSpan.FromMinutes(5);
 
     /// <summary>A Retry-After longer than this is not believed.</summary>
-    public static readonly TimeSpan MaxReadableWait = TimeSpan.FromDays(1);
+    public static readonly TimeSpan MaxReadableWait = UsageLimitEvidence.MaxRetryAfter;
 
     /// <summary>How many non-empty lines at the end of the transcript are the tail.</summary>
     public const int TailLines = 24;

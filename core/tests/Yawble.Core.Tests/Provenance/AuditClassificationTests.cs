@@ -238,6 +238,11 @@ public class AuditClassificationTests
         "updates.download",
         "updates.installer",
         "updates.setAuto",
+        "updates.setAutoRestart",
+        "updates.autoNotNow",
+        "updates.autoRestartNow",
+        "updates.autoBegin",
+        "updates.autoDismiss",
     };
 
     /// <summary>Quoted dotted strings in a dispatch switch that are not calls (hosts in a lookup).</summary>

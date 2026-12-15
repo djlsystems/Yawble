@@ -83,7 +83,8 @@ public sealed partial class DiscoverService
                 decision, n.Gone, n.Badge, null, suggested, defaultDecision, teamDecision, effective, n.Origin, n.Tag, n.Method, n.Route));
         }
         var known = nodes.Select(n => n.Path).ToHashSet(StringComparer.Ordinal);
-        var other = rules.Where(r => !known.Contains(r.Pattern) && (r.TeamId == teamId || r.TeamId is null))
+        // A row shows the rules of the viewed scope and the default; the every-team view also lists every team's rules (each with its scope), so none is hidden.
+        var other = rules.Where(r => (r.TeamId == teamId || r.TeamId is null) ? !known.Contains(r.Pattern) : teamId is null)
             .Select(r => new OtherRule(r.Id, r.TeamId, r.Pattern, r.Decision)).ToList();
         var error = s.Status is { } st && st.StartsWith("not working", StringComparison.Ordinal) ? st : null;
         return new Checklist(name, teamId, null, s.Runs > 0 ? nodes.Where(n => !n.Gone).Select(n => n.LastSeenAt).DefaultIfEmpty(null).Max() : null, s.Runs, false, null, error, view, other,

@@ -352,6 +352,9 @@ public sealed class ConciergeService
 
     // ---------------------------------------------------------------- reading
 
+    /// <summary>Whether the Concierge is answering in any chat now.</summary>
+    public bool AnyTurnGoing => !_turns.IsEmpty;
+
     private async Task<JsonNode> SummaryAsync(ConversationRow c, CancellationToken ct) => new JsonObject
     {
         ["id"] = c.Id,

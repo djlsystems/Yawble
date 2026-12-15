@@ -29,12 +29,12 @@ describe('the Yawble Cloud rate-limit wait text', () => {
 
   it('is not the provider usage-limit wording, and never names the model provider, markup or prices', () => {
     const hold = { kind: 'rate', agent: 'claude', until: new Date(T0).toISOString(), resetKnown: true } as UsageHold;
-    expect(headerText(hold)).toContain('usage limit');
+    expect(headerText(hold)).toContain('rate limit');
     for (const text of [paceHeaderText(5), paceCardText(5), paceSuggestion(0, SUGGEST_AFTER_MS)!]) {
       expect(text).not.toMatch(/usage limit/i);
       expect(text).not.toMatch(/anthropic|openai|claude|gpt|markup|price|\$/i);
     }
-    expect(cardText(hold)).toContain('usage limit');
+    expect(cardText(hold)).toContain('rate limit');
   });
 
   it('counts down by the core\'s clock, never below 1 s while it still waits, and is null when nothing waits', () => {

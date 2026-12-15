@@ -1793,6 +1793,29 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - A line at the top of the window then offers **Restart to update**: the app quits, the installer runs silently over
   the installed app (your data stays), and the app starts again. While agents are working it asks first. **Later**
   hides the line until a newer version.
+- **Update automatically** (off by default; a setting of this computer, kept in `app_meta` as `updates.autoRestart`)
+  restarts to update by itself at a quiet moment once an update is downloaded and verified. It works only while
+  **Check for updates automatically** is on, and never in a development run or where the organization manages updates
+  (the setting is refused there, and the status gives the reason). The core decides when; the window then runs the same
+  install path as **Restart to update** (`updates.installer`), so nothing about the install differs. A quiet moment is
+  all of: no agent run going or queued, no host run running or queued, nobody else with the app open (a Cloud Link
+  viewer, or another session on this computer as the window reports it), no input in the app window for 10 minutes
+  (the window reports input whether it is shown, hidden or minimised), and no Concierge or script chat turn answering.
+  Nothing is held while it waits, and it looks again every minute. A quiet moment starts a 2-minute countdown with
+  **Restart now** and **Not now**; input in the window cancels it, **Not now** skips this moment and the next try is at
+  least an hour later. With no quiet moment 24 hours after the update was ready, the status offers "Waiting for a quiet
+  moment to restart (agents have been busy)" for the update banner; **Restart to update** still works at any time.
+  The auto-restart and its reason are written to the app log and the call that starts it (`updates.autoBegin`, then
+  `updates.installer`) is audited. After the restart the status offers `updatedItself` (version and time) once, until
+  the window dismisses it. A remote viewer reads the setting and its status but cannot change it.
+  In the window: **Settings > General** has the sub-tabs **Updates**, **Running**, **Backups** in that order, and opens
+  on Updates (a link may name another). **Updates** has the **Update automatically** switch under **Check for updates
+  automatically**; it is disabled, with the reason beside it, when checks are off, in a development run or where updates
+  are managed, and is read-only in a cloud view. The window sends the core a note of keyboard or mouse input at most every
+  12 seconds (with the number of other people signed in to this computer); a 2-minute notice at the top gives **Restart
+  now** and **Not now**, and any input cancels it. When the core says the restart is due the window calls
+  `updates.autoBegin` and then runs the same install as **Restart to update**. After the restart, a line says "Yawble
+  updated itself to <version> at <time>" until **Dismiss**.
 - While a task runs on this computer itself (a team's host task, such as a release build), **Restart to update** names
   it and its team, and the script that started it ("release-mac (Deploy) is running on this computer; restarting now
   stops it."), and offers **Wait, then restart**, **Restart now** and **Cancel**. **Wait, then restart** shows
