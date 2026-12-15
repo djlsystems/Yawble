@@ -47,14 +47,12 @@ const canSend = computed(() => (text.value.trim().length > 0 || attach.images.va
 const pickersOpen = ref(false);
 // The page folds its other dock rows away while they are open in landscape (ConciergeView's watch row).
 watch(pickersOpen, (open) => emit('pickers', open));
-const noAgents = computed(() => (props.agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…'));
 const pickersTitle = computed(() => {
   const team = props.teams.find((t) => t.id === props.teamId)?.name ?? 'All teams';
   const agent = props.agents.find((a) => a.id === props.cli)?.label ?? props.cli;
   return `Team: ${team} · Agent: ${agent}`;
 });
 function pickTeam(e: Event) { const v = (e.target as HTMLSelectElement).value; emit('update:teamId', v ? Number(v) : null); }
-function pickCli(e: Event) { emit('update:cli', (e.target as HTMLSelectElement).value); }
 
 function grow() {
   const el = box.value;

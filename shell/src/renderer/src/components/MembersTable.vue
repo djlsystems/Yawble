@@ -107,7 +107,7 @@ function onScroll(e: Event) { if (!(e.target instanceof Node && menuEl?.contains
 function listen(on: boolean) {
   const f = on ? document.addEventListener : document.removeEventListener;
   const w = on ? window.addEventListener : window.removeEventListener;
-  f.call(document, 'pointerdown', onDocDown, true); f.call(document, 'keydown', onKey as EventListener);
+  f.call(document, 'pointerdown', onDocDown, true); f.call(document, 'keydown', onKey as (e: Event) => void);
   f.call(document, 'scroll', onScroll, true); w.call(window, 'resize', closeMenu);
 }
 watch(openMenu, (id) => {
