@@ -102,6 +102,22 @@ function openSite() {
   if (status.value?.pairUrl) window.open(status.value.pairUrl, '_blank');
 }
 
+/** The cloud site this computer is attached to or waiting on (https://cloud.yawble.ai): shown while connected or
+ *  awaiting approval, never when unlinked; null for an address that is not a web address. */
+const siteUrl = computed(() => {
+  if (state.value !== 'connected' && state.value !== 'awaiting') return null;
+  try {
+    const u = new URL(status.value?.url ?? '');
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+  } catch { return null; }
+});
+
+/** The organization's page on the site (the signed-in session chooses the organization), in the person's browser. */
+function openOrgPage() {
+  if (siteUrl.value) window.open(`${siteUrl.value}/#/org`, '_blank');
+}
+
 /** Continue on the hand-over statement: the code, then the site's attach page in the browser. */
 async function attach() {
   if (busy.value) return;
@@ -192,6 +208,7 @@ const stateText = computed(() => {
         <div class="row phase">
           <span class="dot awaiting" />
           <strong data-test="link-awaiting-text">{{ awaitingText(status.awaiting) }}</strong>
+          <a v-if="siteUrl" class="site small" data-test="link-site" :href="`${siteUrl}/#/org`" title="Open the organization's page in your browser" @click.prevent="openOrgPage">{{ siteUrl }}</a>
         </div>
         <p v-if="status.awaiting?.workgroup" class="muted small detail" data-test="link-awaiting-workgroup">Workgroup: {{ status.awaiting.workgroup }}</p>
         <p v-if="status.error" class="muted small detail" data-test="link-detail">{{ status.error }}</p>
@@ -205,6 +222,7 @@ const stateText = computed(() => {
         <div class="row state">
           <span class="dot" :class="state" />
           <strong data-test="link-state">{{ stateText }}</strong>
+          <a v-if="siteUrl" class="site small" data-test="link-site" :href="`${siteUrl}/#/org`" title="Open the organization's page in your browser" @click.prevent="openOrgPage">{{ siteUrl }}</a>
           <span v-if="status.error && state !== 'connected'" class="muted small" data-test="link-detail">· {{ status.error }}</span>
         </div>
         <dl class="facts" data-test="link-attached">
@@ -296,5 +314,6 @@ const stateText = computed(() => {
 .check.agent { margin-top: 12px; }
 .check.agent.off { opacity: 0.6; }
 .small { font-size: 12px; }
+.site { color: var(--accent); overflow-wrap: anywhere; }
 .danger { color: var(--bad); }
 </style>
