@@ -366,6 +366,39 @@ describe('discover checklist', () => {
     w2.unmount();
   });
 
+  it('an exact rule with arguments under a discovered command is listed in full with its scope and removed, for a team and for every team', async () => {
+    let rules = [
+      { id: 21, teamId: 3, pattern: 'pr list --state open', decision: 'allow' as const },
+      { id: 22, teamId: null, pattern: 'pr list --json number', decision: 'ask' as const },
+      { id: 23, teamId: 4, pattern: 'pr list --limit 5', decision: 'deny' as const },
+    ];
+    const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
+      'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3], all: true, initialScope: null } });
+    await flushPromises();
+    expect(w2.find('[data-test=other-pattern-21]').text()).toBe('pr list --state open → allow');
+    expect(w2.find('[data-test=other-pattern-22]').text()).toBe('pr list --json number → ask');
+    expect(w2.find('[data-test=other-pattern-23]').text()).toBe('pr list --limit 5 → deny');
+    expect(w2.find('[data-test=other-scope-22]').text()).toBe('every team');
+    await w2.find('[data-test=other-remove-21]').trigger('click');
+    await flushPromises();
+    expect(f.calls.find((c) => c.method === 'integrations.deleteRule')!.params).toEqual({ id: 21 });
+    expect(w2.find('[data-test=other-21]').exists()).toBe(false);
+    expect(w2.find('[data-test=other-22]').exists()).toBe(true);
+    w2.unmount();
+  });
+
+  it('lists the other rules of an MCP server and an API the same way', async () => {
+    for (const [kind, del] of [['mcp', 'integrations.mcpDeleteRule'], ['api', 'integrations.apiDeleteRule']] as const) {
+      const data = checklist({ kind, runs: 2, otherRules: [{ id: 5, teamId: 3, pattern: 'search --q x', decision: 'allow' }] }, [node('search', { class: 'readonly', ...decided('allow') })]);
+      const { w, calls } = await open({ [del]: () => ({ ok: true }) }, data, { kind, cli: 'files' });
+      expect(w.find('[data-test=other-pattern-5]').text()).toBe('search --q x → allow');
+      await w.find('[data-test=other-remove-5]').trigger('click');
+      await flushPromises();
+      expect(calls.find((c) => c.method === del)!.params).toEqual({ id: 5 });
+    }
+  });
+
   it('an MCP server removes an other rule with mcpDeleteRule', async () => {
     const data = checklist({ kind: 'mcp', runs: 2, otherRules: [{ id: 4, teamId: null, pattern: 'create_*', decision: 'allow' }] }, [node('search', { class: 'readonly', ...decided('allow') })]);
     const { w, calls } = await open({ 'integrations.mcpDeleteRule': () => ({ ok: true }) }, data, { kind: 'mcp', cli: 'files' });

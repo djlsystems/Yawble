@@ -71,6 +71,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     {
         // Settings > Health's last run as kept (running the checks, ops.doctor, is a read too).
         "ops.doctorLast",
+        // Update automatically's status as polled, and the window's input report (kept in memory, sent while the person works).
+        "updates.autoStatus", "updates.windowInput",
         // Needs you's old questions (closing one as obsolete, bus.closeObsolete, is audited).
         "bus.oldDecisions",
         // The bell notifications the person dismissed (dismissing one, alerts.dismiss, is audited).

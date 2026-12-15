@@ -117,6 +117,9 @@ public sealed class ScriptCodeConcierge
     /// <summary>Whether a turn runs on the script: its files are the turn's until it ends.</summary>
     public bool IsWorking(long scriptId) => _turns.ContainsKey(scriptId);
 
+    /// <summary>Whether any script's chat is answering now.</summary>
+    public bool AnyWorking => !_turns.IsEmpty;
+
     // ---------------------------------------------------------------- reading
 
     /// <summary>The script's chat: the agent and the model picked for it ("": the agent's default), its messages, and the turn that runs (or null).</summary>

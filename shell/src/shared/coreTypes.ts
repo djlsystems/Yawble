@@ -300,6 +300,17 @@ export interface UpdateStatus {
   installProblem?: string | null;
 }
 
+/** updates.autoStatus: Update automatically (core Updates/AutoRestart.cs). */
+export interface UpdateAutoStatus {
+  on: boolean; effective: boolean; disabledReason: string | null;
+  phase: 'off' | 'idle' | 'waiting' | 'countdown' | 'due' | 'restarting';
+  waitingFor: { id: string; text: string }[];
+  readySince: string | null; longWait: boolean; longWaitText: string | null;
+  countdown: { endsAt: string; secondsLeft: number } | null;
+  notNowUntil: string | null;
+  updatedItself: { version: string; at: string } | null;
+}
+
 // ---- shapes of the core's answers (Ui/Routes) ----
 
 /** One supported agent CLI as installed on this computer right now (core Agents/DetectedCli.cs, agents.detect). */

@@ -105,15 +105,15 @@ describe('settingsTips: every text explains and gives an example', () => {
 });
 
 describe('Settings tabs: each (i) renders with its text and opens', () => {
-  it('General: each sub-tab, Running first', async () => {
+  it('General: each sub-tab, Updates first', async () => {
     const t = settingsTips.general;
-    const w = await open('general');
-    expect(w.get('[data-test=general-tab-running]').attributes('role')).toBe('tab');
+    const w = await open('general', { 'updates.autoStatus': { on: false, effective: true, disabledReason: null, phase: 'off', waitingFor: [], readySince: null, longWait: false, longWaitText: null, countdown: null, notNowUntil: null, updatedItself: null } });
+    expect(w.get('[data-test=general-tab-updates]').attributes('role')).toBe('tab');
+    expect(w.get('[data-test=general-tab-updates]').attributes('aria-selected')).toBe('true');
+    await expectTips(w, { 'tip-general-updates-auto': t.updatesAuto, 'tip-general-updates-auto-restart': t.updatesAutoRestart });
+    await w.get('[data-test=general-tab-running]').trigger('click');
     expect(w.get('[data-test=general-tab-running]').attributes('aria-selected')).toBe('true');
     expect(w.find('button.infotip-btn').exists()).toBe(false);
-    await w.get('[data-test=general-tab-updates]').trigger('click');
-    expect(w.get('[data-test=general-tab-updates]').attributes('aria-selected')).toBe('true');
-    await expectTips(w, { 'tip-general-updates-auto': t.updatesAuto });
     await w.get('[data-test=general-tab-backups]').trigger('click');
     expect(w.get('[data-test=general-tab-backups]').attributes('aria-selected')).toBe('true');
     await expectTips(w, { 'tip-general-keep-daily': t.keepDaily });

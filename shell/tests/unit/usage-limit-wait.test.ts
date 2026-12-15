@@ -40,6 +40,33 @@ describe('words', () => {
     expect(headerText(h)).not.toMatch(/resumes/);
     expect(cardText(h)).toMatch(/no reset time/);
   });
+  it('a member-only rate hold says "rate limit", never "usage limit"', () => {
+    const h = hold({ kind: 'rate', scope: 'member', member: 'alpha/Ann' });
+    expect(headerText(h)).toMatch(/^Waiting: Claude Code rate limit, resumes /);
+    expect(cardText(h)).toMatch(/^waiting for Claude Code rate limit, resets at /);
+    expect(headerText(h)).not.toMatch(/usage limit/);
+    expect(cardText(h)).not.toMatch(/usage limit/);
+  });
+  it('an untimed rate hold says "rate limit" and not "monthly"', () => {
+    const h = hold({ kind: 'rate', until: null });
+    expect(headerText(h)).toMatch(/rate limit/);
+    expect(cardText(h)).toBe('waiting for Claude Code rate limit, no reset time given');
+    expect(headerText(h) + cardText(h)).not.toMatch(/monthly|usage limit/);
+  });
+  it('a timed usage hold says "usage limit", not "monthly"', () => {
+    expect(headerText(hold())).not.toMatch(/monthly|rate limit/);
+    expect(cardText(hold())).not.toMatch(/monthly|rate limit/);
+  });
+  it('an untimed usage hold says "usage limit" and not "monthly"', () => {
+    const h = hold({ kind: 'usage', until: null });
+    expect(headerText(h)).toMatch(/usage limit/);
+    expect(headerText(h) + cardText(h)).not.toMatch(/monthly|rate limit/);
+  });
+  it('only the monthly hold says "monthly usage limit", on header and card', () => {
+    const h = hold({ kind: 'monthly', until: null, agent: 'yawble-agent' });
+    expect(cardText(h)).toMatch(/monthly usage limit, no reset time given$/);
+    expect(headerText(h)).not.toMatch(/rate limit/);
+  });
   it('headline: a hold that needs a person first, then the soonest', () => {
     const soon = hold({ key: 'a', until: '2026-12-14T17:00:00Z' }), late = hold({ key: 'b', until: '2026-12-14T19:00:00Z' });
     expect(headline([late, soon])).toBe(soon);
