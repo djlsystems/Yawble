@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
 import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
@@ -19,6 +19,7 @@ import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import TeamRenameDialog from './TeamRenameDialog.vue';
+import TeamKeyDialog from './TeamKeyDialog.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamReadWeb from './TeamReadWeb.vue';
@@ -28,7 +29,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { envEntries, envHint, envRows, type EnvRow } from '../teamEnv';
 
 /**
@@ -222,8 +223,16 @@ const renamedTo = ref<string | null>(null);
 const shownName = computed(() => renamedTo.value ?? props.team.name);
 function renamed(name: string) { renamedTo.value = name; emit('changed'); }
 
-watch(() => props.team.id, () => { void loadHiring(); });
-onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
+// ---- Team key (teams.keys, then Change key… in TeamKeyDialog): an older core without keys shows no key and no button.
+const teamKey = ref<TeamKeyInfo | null>(null);
+const changingKey = ref(false);
+async function loadKey() {
+  try { teamKey.value = (await api.call('teams.keys')).teams.find((t) => t.teamId === props.team.id) ?? null; } catch { teamKey.value = null; }
+}
+function keyChanged(info: TeamKeyInfo) { teamKey.value = info; emit('changed'); }
+
+watch(() => props.team.id, () => { void loadHiring(); void loadKey(); });
+onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
 </script>
 
 <template>
@@ -243,8 +252,11 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     <section v-if="tab === 'general'" class="pane" data-test="team-general">
       <div class="block">
         <h4>Team</h4>
-        <p><b data-test="team-general-name">{{ shownName }}</b> <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span>
-          <button v-change class="rename-open" data-test="team-rename-open" :disabled="busy" @click="renaming = true">Rename…</button></p>
+        <p><b data-test="team-general-name">{{ shownName }}</b> <span v-if="teamKey" class="muted small">· <b data-test="team-general-key">{{ teamKey.key }}</b></span>
+          <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span>
+          <button v-change class="rename-open" data-test="team-rename-open" :disabled="busy" @click="renaming = true">Rename…</button>
+          <button v-if="teamKey && !readOnly" v-change class="rename-open" data-test="team-key-open" :disabled="busy" @click="changingKey = true">Change key…</button></p>
+        <p v-if="teamKey && teamKey.aliases.length" class="muted small" data-test="team-general-aliases">Old keys, kept for this team: {{ teamKey.aliases.join(', ') }}</p>
       </div>
       <div class="block">
         <h4>Repository</h4>
@@ -505,6 +517,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     </section>
     </template>
     </div>
+    <TeamKeyDialog v-if="changingKey && teamKey" :api="api" :team="{ id: team.id, name: shownName }" :current="teamKey.key" @saved="keyChanged" @close="changingKey = false" />
     <TeamRenameDialog v-if="renaming" :api="api" :team="{ id: team.id, name: shownName }" @renamed="renamed" @close="renaming = false" />
   </Modal>
 </template>
