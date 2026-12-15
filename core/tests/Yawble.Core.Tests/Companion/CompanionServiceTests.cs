@@ -64,7 +64,7 @@ public class CompanionServiceTests : IDisposable
             {"state":"connected","url":"https://manage.example.test/","machineName":"DESK-1","appVersion":"1.2.3","account":"person@example.test",
              "org":"Acme","workgroup":"Engineering","attachedBy":"pat","attachedAt":"2026-12-01T10:00:00Z",
              "instanceId":"inst-abc123","instanceKey":"KEY-SECRET-9","accessToken":"TOKEN-SECRET-7","code":"ATTACH-CODE-5",
-             "pairUrl":"https://manage.example.test/pair?code=ATTACH-CODE-5","allows":{"yawble-agent":true},"signing":"warn"}
+             "pairUrl":"https://manage.example.test/pair?code=ATTACH-CODE-5","allows":{"yawbleAgent":true},"signing":"warn"}
             """)!.AsObject();
         public bool LinkFails;
         public JsonObject GitStatus = JsonNode.Parse("""

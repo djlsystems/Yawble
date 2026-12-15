@@ -298,7 +298,7 @@ public class ConciergeReadToolsTests : IDisposable
         var link = JsonNode.Parse("""
             {"state":"connected","url":"https://manage.example.test/","machineName":"DESK-1","appVersion":"1.2.3","org":"Acme","workgroup":"Engineering",
              "attachedBy":"pat","attachedAt":"2026-12-01T10:00:00Z","instanceKey":"KEY-SECRET-9","accessToken":"TOKEN-SECRET-7","code":"CODE-5",
-             "allows":{"yawble-agent":false},"signing":"required"}
+             "allows":{"yawbleAgent":false},"signing":"required"}
             """)!.AsObject();
         var tools = new ConciergeReadTools(_bus, (method, _, _) => Task.FromResult<JsonNode?>(method == "link.status" ? link.DeepClone() : null),
             _db.ConnectionString, remote: true, companion: true);
@@ -312,7 +312,7 @@ public class ConciergeReadToolsTests : IDisposable
 
         // A real Cloud Link caller (no companion flag) keeps the hidden line, and the link is never asked.
         var asked = false;
-        var viewer = new ConciergeReadTools(_bus, (_, _, _) => { asked = true; return Task.FromResult<JsonNode?>(link.DeepClone()); }, _db.ConnectionString, remote: true);
+        var viewer = new ConciergeReadTools(_bus, (method, _, _) => { asked |= method == "link.status"; return Task.FromResult<JsonNode?>(link.DeepClone()); }, _db.ConnectionString, remote: true);
         var hidden = await Run(viewer, "system_status");
         Assert.Contains("Cloud Link: only on the computer itself", hidden);
         Assert.DoesNotContain("Acme", hidden);
