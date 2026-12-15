@@ -456,7 +456,7 @@ public class DeliverableExpiryTests
     [
         "id", "title", "owner", "state", "undeclared", "busy", "ending", "startedAt", "lastAt", "messages",
         "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time", "retroOf", "status", "waitingFor", "memoryWait",
-        "kernelMemoryHold",
+        "kernelMemoryHold", "waitingOnYou",
     ];
 
     /// <summary>Team Alpha with Ada on a started engine with a manual clock, called through the RPC dispatcher.</summary>

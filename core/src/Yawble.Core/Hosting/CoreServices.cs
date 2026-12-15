@@ -139,6 +139,9 @@ public sealed class CoreServices : IAsyncDisposable
     public Yawble.Core.Agents.Profiles.AgentChangeLog AgentChangeLog { get; private set; } = null!;
     public Yawble.Core.Agents.Profiles.AgentProfileStore AgentProfiles { get; private set; } = null!;
     public Yawble.Core.Updates.UpdateService Updates { get; private set; } = null!;
+
+    /// <summary>Update automatically: the quiet-moment check behind the setting; the window runs the install it decides on.</summary>
+    public Yawble.Core.Updates.AutoRestart AutoRestart { get; private set; } = null!;
     public Yawble.Core.Logs.LogService Logs { get; private set; } = null!;
     public Yawble.Core.Ops.DoctorService Doctor { get; private set; } = null!;
     public Yawble.Core.Companion.CompanionService Companion { get; private set; } = null!;
@@ -181,6 +184,7 @@ public sealed class CoreServices : IAsyncDisposable
             core.MakeDispatcher();
             core.SubscribeDispatcherChanges();
             core.BindDispatcherToWindow();
+            core.BindAutoRestart();
             core.Wiring().Verify();
             core.Link.Start();
             return core;
@@ -630,7 +634,7 @@ public sealed class CoreServices : IAsyncDisposable
         };
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
-            async (name, ct) => (await Bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))?.Id,
+            async (name, ct) => Yawble.Core.Bus.TeamNames.Find(await Bus.TeamsAsync(ct), t => t.Name, name)?.Id,
             (teamId, team, path, baseBranch, ct) => taskRepos.CheckoutUpdateAsync(teamId, team, path, baseBranch, ct)));
         Bus.ReleaseChecklist = releaseChecklist;
         var interrupted = hostTasks.Recover();
@@ -705,6 +709,7 @@ public sealed class CoreServices : IAsyncDisposable
             // Linux has no signed installer, so its checksum file is signed instead; macOS's SHA256SUMS-mac is signed with the same key.
             sumsKeys: OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? Yawble.Core.Updates.ReleaseSignature.PinnedKeys : null,
             installProblem: devRun ? Yawble.Core.Updates.UpdateService.DevRunProblem : macTarget?.Problem);
+        AutoRestart = new Yawble.Core.Updates.AutoRestart(Updates, _database, log: _log);
         // Every log, for the Logs dialog, its pruning and the daily retention sweep.
         Logs = new Yawble.Core.Logs.LogService(_dataDir, _database, log: _log);
         // logs.tail: new entries pushed to who tails them (the Diagnostics log as written, the activity log while a tail is open).
@@ -791,7 +796,7 @@ public sealed class CoreServices : IAsyncDisposable
             audit: new Yawble.Core.Provenance.AuditLog(_database), integrations: Integrations,
             doctor: _doctorRpc, backups: _backupRpc, agentProfiles: _agentProfileRpc, agentInfo: _agentInfoRpc, companion: _companionRpc,
             code: new Yawble.Core.Code.CodeBrowserRpc(CodeBrowser), git: new Yawble.Core.Teams.GitRpc(Git), logs: new Yawble.Core.Logs.LogRpc(Logs, _logTail),
-            updates: new Yawble.Core.Updates.UpdateRpc(Updates), networkAsks: NetworkAsks, toolAsks: ToolAsks, orgSummary: OrgSummary,
+            updates: new Yawble.Core.Updates.UpdateRpc(Updates, AutoRestart), networkAsks: NetworkAsks, toolAsks: ToolAsks, orgSummary: OrgSummary,
             folderAsks: FolderAsks, uploads: new Yawble.Core.Uploads.UploadRpc(Uploads), kernelMemory: _kernelMemoryRpc);
         BindDispatcherToLink();
     }
@@ -990,6 +995,11 @@ public sealed class CoreServices : IAsyncDisposable
     private void BindDispatcherToLink() => _dispatcherForLink.Bind(Dispatcher);
 
     /// <summary>The dispatcher answers with the window's operations; a decision option's action goes back through the dispatcher.</summary>
+    /// <summary>What a quiet moment asks about: the bus, the Cloud Link's viewers, the Concierge and the scripts' chats.</summary>
+    private void BindAutoRestart() =>
+        AutoRestart.Sources = Yawble.Core.Updates.BusQuietSources.Make(Bus, () => Link.ViewerCount,
+            () => Concierge.AnyTurnGoing, () => Window.Scripts?.Code?.AnyWorking == true);
+
     private void BindDispatcherToWindow()
     {
         Window.ChangeEvents = true;
@@ -1050,6 +1060,7 @@ public sealed class CoreServices : IAsyncDisposable
         }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
         Bus.StallRaised = _ => Changes.Overview(); // a deliverable raised as stalled: Needs you and the OS notification
+        Bus.BlockedRaised = _ => Changes.Overview(); // a deliverable blocked on the person: Needs you and the OS notification
         Board.LeftOutChanged = Changes.Overview; // a completed deliverable's card left out of Done raised or settled: Needs you
     }
 

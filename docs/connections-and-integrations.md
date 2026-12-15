@@ -155,8 +155,8 @@ Each team has its own **send policy** per mailbox (`email_send_policies`):
 | `recipients` | `[]` | Who the team may send to: exact addresses (`releases@example.com`) and domains (`@partner.example`). Compared without case. A domain allows that exact domain only: `@example.com` does not allow `x@sub.example.com` or `x@example.com.evil.test`. **No recipients: nothing can be sent.** |
 | `mode` | `send` | `send` sends at once; `ask` waits for the person's approval in **Needs you** (like a web API action that asks first). It is approved once; there is no "always". |
 | `dailyCap` | 50 (1 to 1000) | The team's sends through this mailbox in the last 24 hours. |
-| `runCap` | 10 (1 to 100) | One script run's sends through this mailbox. |
-| `maxAttachmentBytes` | 10 MB (0 to 25 MB) | All of one send's files together; 0 attaches nothing. |
+| `runCap` | 20 (1 to 100) | One script run's sends through this mailbox. |
+| `maxAttachmentBytes` | 20 MB (0 to 25 MB) | All of one send's files together; 0 attaches nothing. |
 
 - Every `to` and `cc` must be one bare address, ASCII only, and allowed by the policy. Refused, naming the address:
   a display name (`"X <x@example.com>"`), a list in one string (`"a@x.com, b@x.com"` or with `;`), a second `@`
@@ -165,8 +165,8 @@ Each team has its own **send policy** per mailbox (`email_send_policies`):
 - `attach`: full paths of files in the team's documents or a folder granted to the script's member or its team, checked
   by real path: `..` is resolved first, and a link or junction below the folder (the file itself too) is not followed.
   At most 10 files.
-- Past a cap the call fails: `refused: <team> already sent 50 mail through <mailbox> in the last 24 hours, its daily cap`,
-  `refused: this run already sent 10 mail through <mailbox>, the most one run may send`. A send the server refuses
+- Past a cap the call fails and names the cap and when it frees: `refused: the daily send cap of 100 mail in 24 hours is reached: <team> already sent 100 through <mailbox>; the oldest of them is 24 hours old at <time> UTC, and a place frees then`,
+  `refused: the per-run send cap of 20 mail is reached: this run already sent 20 through <mailbox>; it does not free up in this run, a new run starts with its own 20`. A send the server refuses
   does not count.
 - Each send is one row in the call history (`email:<mailbox>`, action `send`): the team, the script's member, the
   script, `to <recipients>`, `subject: <subject>` and `sent` (or `failed: <why>`); never the body. The run's output gets

@@ -22,9 +22,10 @@ import type {
   OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
-  Trigger, TriggerFire, UpdateStatus, WatchInfo,
+  Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
+import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
@@ -210,6 +211,8 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
+  'alerts.dismiss': m<AlertRef, AlertRef>(),
+  'alerts.dismissed': m<None, AlertRef[]>(),
   'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
@@ -233,6 +236,8 @@ export const CORE_METHODS = {
   'app.membersSort': m<None, MembersSortAnswer>(),
   'app.membersView': m<None, MembersViewAnswer>(),
   'app.overview': m<None, Overview>(),
+  'app.needsYou': m<None, NeedsYouList>(),
+  'bus.replyBlocked': m<{ teamId: number; deliverable: number; text: string }, { seq: number; deliverable: number }>(),
   'app.setMembersSort': m<{ sort: MembersSort }, MembersSortAnswer>(),
   'app.setMembersView': m<{ view: MembersView }, MembersViewAnswer>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),
@@ -276,7 +281,8 @@ export const CORE_METHODS = {
   'bus.deliverables': m<{ teamId: number; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
   'bus.nudgeDeliverable': m<{ teamId: number; deliverable: number; note?: string | null }, BusMessage>(),
   'bus.stopDeliverable': m<{ teamId: number; deliverable: number }, { stopped: number }>(),
-  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[] }, TellManagerResult>(),
+  'bus.tellManager': m<{ teamId: number; text?: string; images?: MessageImage[]; deliverableId?: number }, TellManagerResult>(),
+  'bus.openPath': m<{ teamId: number; path: string }, { opened: true; path: string }>(),
   'bus.usageHolds': m<{ teamId?: number; all?: boolean }, UsageHoldsAnswer>(),
   'bus.usageHoldResume': m<{ key: string } | { agent: string }, { resumed: UsageHold[] }>(),
 
@@ -661,10 +667,17 @@ export const CORE_METHODS = {
   'triggers.runNow': m<{ id: number }, TriggerFire>(),
   'triggers.save': m<TriggerSaveParams, Trigger>(),
 
+  'updates.autoBegin': m<None, UpdateAutoStatus>(),
+  'updates.autoDismiss': m<None, UpdateAutoStatus>(),
+  'updates.autoNotNow': m<None, UpdateAutoStatus>(),
+  'updates.autoRestartNow': m<None, UpdateAutoStatus>(),
+  'updates.autoStatus': m<None, UpdateAutoStatus>(),
   'updates.check': m<None, UpdateStatus>(),
   'updates.download': m<None, UpdateStatus>(),
   'updates.setAuto': m<{ on: boolean }, UpdateStatus>(),
+  'updates.setAutoRestart': m<{ on: boolean }, UpdateAutoStatus>(),
   'updates.status': m<None, UpdateStatus>(),
+  'updates.windowInput': m<{ otherSessions?: number }, UpdateAutoStatus>(),
 } as const;
 
 /** The name of a core method a window may call. */

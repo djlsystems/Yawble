@@ -232,9 +232,12 @@ public sealed partial class BusEngine
 
     // ------------------------------------------------------------------ helpers
 
-    private TeamRow TeamRow(string team) =>
-        _store.Teams().SingleOrDefault(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase))
-        ?? throw new BusRefusal("no_such_team", $"there is no team '{team}'");
+    private TeamRow TeamRow(string team)
+    {
+        var teams = _store.Teams();
+        return TeamNames.Find(teams, t => t.Name, team)
+            ?? throw new BusRefusal("no_such_team", TeamNames.NotFound(team, teams.Select(t => t.Name)));
+    }
 
     /// <summary>Running, in a session, or with instructions not yet started: each member named (the archive's check).</summary>
     private TeamQuiet Quiet(long teamId)

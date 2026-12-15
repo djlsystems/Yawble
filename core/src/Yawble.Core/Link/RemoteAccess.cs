@@ -94,7 +94,7 @@ public static class RemoteAccess
             // app.teamsSort: the Teams page's table sort as kept (keeping one, app.setTeamsSort, is a change).
             // app.membersView: the member list's view (tiles or details) as kept (keeping one, app.setMembersView, is a change).
             // app.membersSort: the member list's table sort as kept (keeping one, app.setMembersSort, is a change).
-            "app.overview", "app.version", "app.teamTiles", "app.teamsView", "app.teamsSort", "app.membersView", "app.membersSort", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
+            "app.overview", "app.needsYou", "app.version", "app.teamTiles", "app.teamsView", "app.teamsSort", "app.membersView", "app.membersSort", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
@@ -113,6 +113,8 @@ public static class RemoteAccess
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
             "bus.decisions", "bus.oldDecisions", "bus.deliverables",
+            // The bell notifications the person dismissed (dismissing one, alerts.dismiss, is a change).
+            "alerts.dismissed",
             // Rate and usage holds as shown (Resume, bus.usageHoldResume, is a change).
             "bus.usageHolds",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
@@ -172,7 +174,7 @@ public static class RemoteAccess
             "logs.tail", "logs.untail",
             // The org dashboard's summary; watching and unwatching it only start and stop its pushes.
             "org.summary", "org.summary.watch", "org.summary.unwatch",
-            "updates.status",
+            "updates.status", "updates.autoStatus",
             "code.list", "code.open", "code.read", "code.close", "code.download",
             // Custom agents in every agent picker, their change history, and a check of arguments that saves nothing.
             "agentProfiles.list", "agentProfiles.history", "agentProfiles.check",
@@ -215,7 +217,8 @@ public static class RemoteAccess
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
-            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
+            "alerts.dismiss",
+            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "bus.replyBlocked", "bus.openPath",
             "bus.deliverableExtend", "bus.usageHoldResume",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
@@ -254,6 +257,8 @@ public static class RemoteAccess
             "ops.kernelMemoryOverride",
             "companion.decideAction",
             "updates.check", "updates.download", "updates.setAuto", "updates.installer",
+            // Update automatically is a setting of this computer's window: the call is refused to any viewer even at full access.
+            "updates.setAutoRestart", "updates.windowInput", "updates.autoNotNow", "updates.autoRestartNow", "updates.autoBegin", "updates.autoDismiss",
             "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.setDefaultModel", "agentProfiles.delete",
             "logs.prune", "logs.setRetention",
             // The pieces of a file for a call that changes something: as that call, never for a read-only viewer.

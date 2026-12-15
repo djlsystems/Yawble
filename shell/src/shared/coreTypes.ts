@@ -300,6 +300,17 @@ export interface UpdateStatus {
   installProblem?: string | null;
 }
 
+/** updates.autoStatus: Update automatically (core Updates/AutoRestart.cs). */
+export interface UpdateAutoStatus {
+  on: boolean; effective: boolean; disabledReason: string | null;
+  phase: 'off' | 'idle' | 'waiting' | 'countdown' | 'due' | 'restarting';
+  waitingFor: { id: string; text: string }[];
+  readySince: string | null; longWait: boolean; longWaitText: string | null;
+  countdown: { endsAt: string; secondsLeft: number } | null;
+  notNowUntil: string | null;
+  updatedItself: { version: string; at: string } | null;
+}
+
 // ---- shapes of the core's answers (Ui/Routes) ----
 
 /** One supported agent CLI as installed on this computer right now (core Agents/DetectedCli.cs, agents.detect). */
@@ -378,6 +389,8 @@ export interface TeamSummary {
   hostQueued?: number;
   /** app.overview only: the team's deliverable stalled longest, or null when none is (older cores: absent). */
   stall?: TeamStall | null;
+  /** app.overview only: a question, a blocked report or a raised stall waits on the person (older cores: absent). */
+  waitingOnYou?: boolean;
 }
 /**
  * A deliverable the stall watcher nudged (its Manager, in the last 2 hours) or raised to the person, with nothing in motion.
@@ -388,6 +401,23 @@ export interface DeliverableStall { stalledSince: string | null; nudges: number;
 export interface TeamStall extends DeliverableStall { deliverable: number; count: number }
 /** app.overview stalls: a deliverable raised to the person as stalled (a Needs you entry). */
 export interface StallRaiseRow { team: string; teamId: number; deliverable: number; at: string; title: string }
+/** app.needsYou entry: a stalled deliverable (actions nudge with a note, extend, close with a reason, open). */
+export interface NeedsYouStalled {
+  kind: 'stalled'; team: string; teamId: number; deliverable: number; deliverableTitle: string; at: string; why: string;
+  expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+  /** Always null for a stalled entry (older cores: absent). */
+  path?: string | null;
+}
+/** app.needsYou entry: a deliverable blocked on the person (actions reply, which tells the Manager, and open). */
+export interface NeedsYouBlocked {
+  kind: 'blocked'; team: string; teamId: number; deliverable: number; deliverableTitle: string; member: string; ask: string;
+  links: string[]; at: string; actions: string[];
+  /** The first file (a full path) the ask names, or null (older cores: absent). */
+  path?: string | null;
+}
+export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
+/** app.needsYou: the stalled and blocked entries, oldest first. */
+export interface NeedsYouList { entries: NeedsYouEntry[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
@@ -903,7 +933,9 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null; id?: string | number; fingerprint?: string }
+/** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
+export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
  * link.status allows / link.setAllows: yawbleAgent, whether agents on this computer may use yawble-agent with the access
  * the Cloud Link gives (billed to the organization; on unless the person turned it off).
@@ -913,7 +945,7 @@ export type LinkAllows = { yawbleAgent?: boolean };
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
  */
-export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
  * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the

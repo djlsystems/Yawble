@@ -1,4 +1,6 @@
-import type { Overview, TeamAlert } from '../../shared/coreTypes';
+import { ref } from 'vue';
+import type { AlertRef, Overview, TeamAlert } from '../../shared/coreTypes';
+import type { YawbleApi } from '../../shared/ipc';
 
 // What waits for the person, team by team: the bell in the title bar lists it, and the same bell marks the team in the
 // sidebar and on its tile in the Teams list. The core names each thing that waits (app.overview's alerts); a core that
@@ -14,12 +16,31 @@ const KindWords: Record<string, string> = {
   action: 'Action to approve',
   sync: 'Team sync',
   stalled: 'Stalled deliverable',
+  blocked: 'Blocked on you',
   kernelMemoryWarn: 'Kernel memory',
   kernelMemoryHold: 'Runs held',
 };
 
 /** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
+
+/** The words on a team header, a bell row and a member tile for what is the person's move. */
+export const WaitingOnYouText = 'Waiting on you';
+
+/** The alerts that are the person's move (an answer, a reply, a stalled deliverable), not a request to approve. */
+const WaitingKinds = new Set(['question', 'blocked', 'stalled']);
+export const waitsOnYou = (a: Pick<TeamAlert, 'kind'>): boolean => WaitingKinds.has(a.kind);
+
+/** Whether the team's header says Waiting on you: the core's flag (app.overview), else a question, a blocked report or a stall of it in the alerts. */
+export const teamWaitsOnYou = (team: { id: number; waitingOnYou?: boolean }, alerts: readonly TeamAlert[]): boolean =>
+  team.waitingOnYou ?? alerts.some((a) => a.teamId === team.id && waitsOnYou(a));
+
+/** The members each team's blocked entries name, by team id: their tiles say Waiting on you. */
+export function blockedMembersByTeam(overview: Overview | null | undefined): Record<number, string[]> {
+  const out: Record<number, string[]> = {};
+  for (const b of overview?.blocked ?? []) (out[b.teamId] ??= []).push(b.member);
+  return out;
+}
 
 /** The kernel memory watchdog's hold: the one alert that offers Run anyway (ops.kernelMemoryOverride) on itself. */
 export const KernelMemoryHoldKind = 'kernelMemoryHold';
@@ -44,3 +65,61 @@ export function alertCounts(alerts: TeamAlert[]): Record<number, number> {
 
 /** "1 thing needs you" / "3 things need you". */
 export const alertsSay = (n: number): string => (n === 1 ? '1 thing needs you' : `${n} things need you`);
+
+// Removing a notification: the person's × on a bell item or a team's mark. The core keeps what was removed
+// (alerts.dismissed) by kind, id and fingerprint; an alert whose fingerprint changed is a new one and shows again.
+
+/** The alerts answered in the board's Needs You lane (Reply to a blocked report; Nudge, Extend or Close a stall), not on the team's page. */
+export const opensNeedsYou = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'blocked' || a.kind === 'stalled';
+
+/** The kinds the core lets the person remove (BusStore.DismissableKinds); a blocked report stays until it is answered. */
+const DismissableKinds = new Set(['question', 'stalled', 'sync', 'kernelMemoryWarn', 'kernelMemoryHold',
+  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card']);
+export const canDismiss = (a: Pick<TeamAlert, 'kind'>): boolean => DismissableKinds.has(a.kind);
+
+/** What an alert is called to the core. A core that gives no id and fingerprint is identified by its team and title. */
+export const alertRefOf = (a: TeamAlert): AlertRef => ({ kind: a.kind, id: a.id ?? a.teamId ?? 0, fingerprint: a.fingerprint ?? a.title });
+const refKey = (r: AlertRef): string => JSON.stringify([r.kind, String(r.id), r.fingerprint]);
+
+/** The alerts not removed by the person. */
+export function withoutDismissed(alerts: TeamAlert[], dismissed: AlertRef[]): TeamAlert[] {
+  if (!dismissed.length) return alerts;
+  const gone = new Set(dismissed.map(refKey));
+  return alerts.filter((a) => !gone.has(refKey(alertRefOf(a))));
+}
+
+/** What the person removed (as the core last said, and as removed here since) and what shows now, for the marks. */
+export const dismissedAlerts = ref<AlertRef[]>([]);
+export const shownAlerts = ref<TeamAlert[]>([]);
+let alertApi: YawbleApi | null = null;
+let inFlight = 0;
+export function bindAlertApi(api: YawbleApi | null): void { alertApi = api; }
+
+/** Reads alerts.dismissed (an older core without it keeps the list as it is). */
+export async function loadDismissed(): Promise<void> {
+  const api = alertApi;
+  if (!api) return;
+  try {
+    const list = await api.call('alerts.dismissed');
+    if (inFlight === 0 && Array.isArray(list)) dismissedAlerts.value = list;
+  } catch { /* a core without alerts.dismissed */ }
+}
+
+/** Removes these alerts at once and tells the core; when the core refuses they come back and the refusal is thrown. */
+export async function dismissAlerts(list: TeamAlert[]): Promise<void> {
+  const api = alertApi;
+  if (!api || !list.length) return;
+  const refs = list.map(alertRefOf);
+  dismissedAlerts.value = [...dismissedAlerts.value, ...refs];
+  inFlight++;
+  try {
+    for (const r of refs) await api.call('alerts.dismiss', r);
+  } catch (e) {
+    const back = new Set(refs.map(refKey));
+    dismissedAlerts.value = dismissedAlerts.value.filter((r) => !back.has(refKey(r)));
+    throw e;
+  } finally { inFlight--; }
+}
+
+/** The shown alerts of one team that its mark's × removes (the ones the core lets the person remove). */
+export const shownOfTeam = (teamId: number): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId && canDismiss(a));

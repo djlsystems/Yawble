@@ -49,8 +49,8 @@ public sealed partial class CompanionService(
     public static readonly TimeSpan ActionCap = TimeSpan.FromDays(7);
     public const string ExpiredResult = "expired: not decided within 7 days";
     public const string RestartedResult = "ended: the app restarted";
-    public const int MaxPendingPairings = 3;
-    public const int MaxPendingPerClient = 10;
+    public const int MaxPendingPairings = 6;
+    public const int MaxPendingPerClient = 20;
 
     /// <summary>The longest argument text a destructive request takes: its plan shows every argument that runs, in full.</summary>
     public const int MaxArgumentChars = 8 * 1024;
@@ -372,7 +372,7 @@ public sealed partial class CompanionService(
     {
         var waiting = _requests.Values.Count(r => r.ClientId == clientId && r.State == ActionState.Pending) - Replaceable(clientId, tool, target).Count();
         if (waiting >= MaxPendingPerClient)
-            throw new ArgumentException($"refused: this client already has {MaxPendingPerClient} requests waiting for the person; wait until they are decided, or cancel one with request_cancel");
+            throw new ArgumentException($"refused: the limit of {MaxPendingPerClient} waiting requests per client is reached: this client already has {MaxPendingPerClient} waiting for the person; a place frees when one is decided or expires, or when you cancel one with request_cancel");
     }
 
     /// <summary>
@@ -505,8 +505,8 @@ public sealed partial class CompanionService(
     {
         var name = CompanionTools.Text(args, "team") ?? throw new ArgumentException("'team' is required");
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>Whether the call's repository (team and repo, by name) is set to Pull requests: never.</summary>
@@ -931,7 +931,7 @@ public sealed partial class CompanionService(
             var pending = _pairings.Values.Where(x => x.Outcome is null).ToList();
             if (pending.Any(x => x.Name == name) || clients.List().Any(c => c.Name == name && c.RevokedAt is null))
                 throw new RpcException("exists", $"a client named '{name}' is already paired or waiting; revoke it in the app's Settings first");
-            if (pending.Count >= MaxPendingPairings) throw new RpcException("busy", "three pairings are already waiting for the person; try again in a few minutes");
+            if (pending.Count >= MaxPendingPairings) throw new RpcException("busy", $"the pending-pairings limit is reached: {MaxPendingPairings} pairings already wait for the person; a place frees when one is decided or expires, within {(int)PairingLife.TotalMinutes} minutes");
             var code = new string(RandomNumberGenerator.GetItems<char>(CodeAlphabet, 6));
             p = new Pairing(NewId("p"), name, level, code, Now + PairingLife);
             _pairings[p.Id] = p;

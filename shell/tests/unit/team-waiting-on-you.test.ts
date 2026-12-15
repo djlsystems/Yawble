@@ -4,7 +4,7 @@
 // teams.list / app.overview really serializes TeamSummary (camelCase, every field: id, name, repoPath, members, running,
 // queued, paused, archived, deliverableExpiryDays, waiting), plus an older core's shape with no 'waiting' at all.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
@@ -60,7 +60,8 @@ describe('the app reads a waiting team as Waiting on you', () => {
     expect(dots.map((d) => d.attributes('title'))).toEqual(labels);
 
     await w.get('[data-test=nav-teams]').trigger('click');
-    await flushPromises();
+    // The Teams page is fetched when first opened, so its cards appear a moment after the click.
+    await vi.waitFor(() => expect(w.findAll('[data-test=team-card]').length).toBe(teams.length));
     const cards = w.findAll('[data-test=team-card]');
     expect(cards.map((c) => c.attributes('data-state'))).toEqual(states);
     expect(cards.map((c) => c.classes().find((k) => k.startsWith('is-')))).toEqual(states.map((s) => `is-${s}`));
@@ -68,7 +69,7 @@ describe('the app reads a waiting team as Waiting on you', () => {
 
     for (let i = 0; i < teams.length; i++) {
       await w.findAll('[data-test=team-item]')[i].trigger('click');
-      await flushPromises();
+      await vi.waitFor(() => expect(w.find('[data-test=team-page-state]').text()).toBe(labels[i]));
       const chip = w.get('[data-test=team-page-state]');
       expect([teams[i].name, chip.text(), chip.attributes('data-state')]).toEqual([teams[i].name, labels[i], states[i]]);
       expect(chip.classes()).toContain(`is-${states[i]}`);

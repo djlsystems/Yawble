@@ -100,7 +100,7 @@ public sealed partial class RunGateway
     }
 
     /// <summary>Most times a call that the cloud still rate-limits is held and sent again before its 429 goes to the CLI.</summary>
-    internal const int MaxCloudRateRetries = 3;
+    internal const int MaxCloudRateRetries = 6;
 
     /// <summary>
     /// Sends a request. A Yawble Cloud call first waits for its token in the computer's one bucket (queued, not failed),
@@ -147,7 +147,7 @@ public sealed partial class RunGateway
 
     /// <summary>
     /// Retry-After in whole seconds (at least 1), from its seconds or its date; null when it is missing or cannot be read.
-    /// A wait over a day is not believed (null).
+    /// A wait over the shared Retry-After ceiling is not believed (null).
     /// </summary>
     internal static int? CloudRetryAfterSeconds(HttpResponseMessage response, DateTimeOffset now)
     {
@@ -158,7 +158,7 @@ public sealed partial class RunGateway
             else if (ra.Date is { } at) seconds = (at - now).TotalSeconds;
         }
         if (seconds is null || double.IsNaN(seconds.Value)) return null;
-        if (seconds.Value > TimeSpan.FromDays(1).TotalSeconds) return null;
+        if (seconds.Value > Launch.UsageLimitEvidence.MaxRetryAfter.TotalSeconds) return null;
         return Math.Max(1, (int)Math.Ceiling(seconds.Value));
     }
 

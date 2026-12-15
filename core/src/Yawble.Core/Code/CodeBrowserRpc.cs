@@ -63,7 +63,7 @@ public sealed class CodeHost : ICodeHost
         else
         {
             var team = query.TeamId is { } teamId ? teams.FirstOrDefault(t => t.Id == teamId)
-                : teams.FirstOrDefault(t => string.Equals(t.Name, query.Team, StringComparison.OrdinalIgnoreCase));
+                : TeamNames.Find(teams, t => t.Name, query.Team);
             row = team is null ? null : members.FirstOrDefault(m => m.TeamId == team.Id && string.Equals(m.Name, query.Member, StringComparison.OrdinalIgnoreCase));
         }
         return row is null ? null : Describe(row);

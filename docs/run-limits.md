@@ -52,7 +52,7 @@ Their reasons: `timeout: ended at the N s wall-clock limit` and `idle: no progre
 
 ## Run slots
 
-`app.maxConcurrentAgents` (1 to 64, default 4) is how many sandboxed runs go at once, over every team. A run past it
+`app.maxConcurrentAgents` (1 to 64, default 8; a value the person already set stays) is how many sandboxed runs go at once, over every team. A run past it
 waits in the run queue ("waiting for a slot") and starts when a slot frees. The limit is read at every admission: a
 raised limit admits queued runs at once, a lowered one never stops a running run.
 

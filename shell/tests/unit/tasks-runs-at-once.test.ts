@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A program's "Runs at once" (the core's runsAtOnce, default 1): the program dialog shows it with one help line, a new
 // entry or one left at 1 sends no field, a raised one sends the number, an entry's own number is shown and can go back
-// to 1, the box goes from 1 to 8 (the core's range), and anything but a whole number from 1 to 8 holds Save. The entry says "Runs up to N at once" when above 1.
+// to 1, the box goes from 1 to 16 (the core's range), and anything but a whole number from 1 to 16 holds Save. The entry says "Runs up to N at once" when above 1.
 // Recent runs say which run covers a folded request instead of "queued". Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
@@ -72,7 +72,7 @@ describe('a program\'s Runs at once', () => {
     await openNew(w);
     expect(valueOf(w, '[data-test=task-runs-at-once]')).toBe('1');
     expect(w.find('[data-test=task-runs-at-once]').attributes('min')).toBe('1');
-    expect(w.find('[data-test=task-runs-at-once]').attributes('max')).toBe('8');
+    expect(w.find('[data-test=task-runs-at-once]').attributes('max')).toBe('16');
     expect(w.find('[data-test=task-runs-at-once-help]').text()).toBe('Raise it only when the task\'s runs are independent of each other.');
     await save(w);
     expect(lastSave(calls)).not.toHaveProperty('runsAtOnce');
@@ -88,16 +88,16 @@ describe('a program\'s Runs at once', () => {
     expect(lastSave(calls)).toMatchObject({ runsAtOnce: 3 });
   });
 
-  it('raised to 8, the most the core takes, it saves runsAtOnce 8', async () => {
+  it('raised to 16, the most the core takes, it saves runsAtOnce 16', async () => {
     const { api, calls } = setup([]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
     await openNew(w);
-    await w.find('[data-test=task-runs-at-once]').setValue('8');
+    await w.find('[data-test=task-runs-at-once]').setValue('16');
     await flushPromises();
     expect(w.find('[data-test=task-runs-at-once-problem]').exists()).toBe(false);
     await save(w);
-    expect(lastSave(calls)).toMatchObject({ runsAtOnce: 8 });
+    expect(lastSave(calls)).toMatchObject({ runsAtOnce: 16 });
   });
 
   it('the (i) tip still says 1 runs them one at a time', async () => {
@@ -142,7 +142,7 @@ describe('a program\'s Runs at once', () => {
     expect(lastSave(calls)).not.toHaveProperty('runsAtOnce');
   });
 
-  for (const bad of ['0', '-1', '1.5', '', '9', '100']) {
+  for (const bad of ['0', '-1', '1.5', '', '17', '100']) {
     it(`"${bad}" is not saved: Save is held and the field says why`, async () => {
       const { api, calls } = setup([]);
       const w = mount(TasksPanel, { props: { api, teams } });
@@ -150,7 +150,7 @@ describe('a program\'s Runs at once', () => {
       await openNew(w);
       await w.find('[data-test=task-runs-at-once]').setValue(bad);
       await flushPromises();
-      expect(w.find('[data-test=task-runs-at-once-problem]').text()).toBe('Runs at once is a whole number from 1 to 8.');
+      expect(w.find('[data-test=task-runs-at-once-problem]').text()).toBe('Runs at once is a whole number from 1 to 16.');
       expect((w.find('[data-test=task-save]').element as HTMLButtonElement).disabled).toBe(true);
       expect(calls.some((c) => c.method === 'tasks.save')).toBe(false);
     });

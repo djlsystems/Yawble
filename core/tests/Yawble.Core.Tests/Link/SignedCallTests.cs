@@ -652,25 +652,25 @@ public class SignedCallTests
     public async Task PendingRequests_AreLimited_AndExpire()
     {
         await using var fx = new Fixture();
-        var keys = Enumerable.Range(0, 12).Select(_ => new DeviceKey()).ToList();
+        var keys = Enumerable.Range(0, 22).Select(_ => new DeviceKey()).ToList();
         try
         {
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < 6; i++)
                 Assert.Null((await fx.AnswerAsync(fx.Call("device.enroll", keys[i].EnrollParams($"d{i}"), Ada, "full")))["error"]);
-            var fourth = await fx.AnswerAsync(fx.Call("device.enroll", keys[3].EnrollParams("d3"), Ada, "full"));
-            Assert.Equal("too_many_requests", fourth["error"]!["code"]!.GetValue<string>());
+            var seventh = await fx.AnswerAsync(fx.Call("device.enroll", keys[6].EnrollParams("d6"), Ada, "full"));
+            Assert.Equal("too_many_requests", seventh["error"]!["code"]!.GetValue<string>());
             // The same key again keeps its first request.
             Assert.Equal("pending", (await fx.AnswerAsync(fx.Call("device.enroll", keys[0].EnrollParams("renamed"), Ada, "full")))["result"]!["state"]!.GetValue<string>());
             Assert.Contains(fx.Link.Devices.ToJson()["pending"]!.AsArray(), p => p!["name"]!.GetValue<string>() == "d0");
 
-            // 10 in all.
-            for (var i = 3; i < 10; i++)
+            // 20 in all.
+            for (var i = 6; i < 20; i++)
                 Assert.Null((await fx.AnswerAsync(fx.Call("device.enroll", keys[i].EnrollParams($"d{i}"), $"user{i}@example.com", "full")))["error"]);
-            Assert.Equal("too_many_requests", (await fx.AnswerAsync(fx.Call("device.enroll", keys[10].EnrollParams("d10"), "user10@example.com", "full")))["error"]!["code"]!.GetValue<string>());
+            Assert.Equal("too_many_requests", (await fx.AnswerAsync(fx.Call("device.enroll", keys[20].EnrollParams("d20"), "user20@example.com", "full")))["error"]!["code"]!.GetValue<string>());
 
             fx.Clock.Advance(DeviceKeys.PendingFor + TimeSpan.FromSeconds(1));
             Assert.Empty(fx.Link.Devices.ToJson()["pending"]!.AsArray());
-            Assert.Null((await fx.AnswerAsync(fx.Call("device.enroll", keys[11].EnrollParams("d11"), Ada, "full")))["error"]);
+            Assert.Null((await fx.AnswerAsync(fx.Call("device.enroll", keys[21].EnrollParams("d21"), Ada, "full")))["error"]);
         }
         finally
         {

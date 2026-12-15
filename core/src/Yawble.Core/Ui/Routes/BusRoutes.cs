@@ -16,7 +16,7 @@ internal abstract class BusRoutes(BusEngine bus)
         await bus.MemberAsync(memberId, ct) ?? throw new RpcException("no_such_member", $"there is no member {memberId}");
 
     protected async Task<JsonNode?> TellManagerAsync(long teamId, string text, CancellationToken ct,
-        IReadOnlyList<(string Name, byte[] Bytes)>? images = null)
+        IReadOnlyList<(string Name, byte[] Bytes)>? images = null, long? deliverableId = null)
     {
         images ??= [];
         if (string.IsNullOrWhiteSpace(text) && images.Count > 0) text = images.Count == 1 ? "Look at this image." : "Look at these images.";
@@ -29,7 +29,9 @@ internal abstract class BusRoutes(BusEngine bus)
             var repos = bus.Repos ?? throw new RpcException("unavailable", "images need the app's data folder");
             text = Attachments.WithImages(text, Attachments.Save(Path.Combine(repos.TeamRoot(manager.Team), Teams.TeamDocuments.Folder), images));
         }
-        var message = await bus.PersonTellAsync(manager.Team, manager.Name, text.Trim(), null, ct);
+        var message = deliverableId is { } open
+            ? await bus.PersonTellOpenDeliverableAsync(manager.Team, manager.Name, text.Trim(), open, ct)
+            : await bus.PersonTellAsync(manager.Team, manager.Name, text.Trim(), null, ct);
         return new JsonObject { ["seq"] = message.Seq, ["deliverable"] = message.CorrelationId };
     }
 

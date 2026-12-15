@@ -226,3 +226,6 @@ export function hostTasksLogText(tasks: HostTask[] | null): string {
   if (tasks === null) return 'the host tasks could not be read';
   return hostTaskNames(tasks).join(', ') || 'none listed now';
 }
+
+/** How many program requests a team may have waiting for the person at once (the core's limit). */
+export const MAX_WAITING_ASKS = 10;

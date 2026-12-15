@@ -188,7 +188,7 @@ public class TranscriptRateHoldTests
         {
             var resume = s.Deliverable(root.Seq).Single(m => m.Payload.Contains($"\"{BusEngine.AutomaticResumeMarker}\":true"));
             // A stated reset: the resume is free (it does not count toward the cap).
-            Assert.Contains("does not count toward the 3 automatic resumes", JsonDocument.Parse(resume.Payload).RootElement.GetProperty("text").GetString());
+            Assert.Contains("does not count toward the 6 automatic resumes", JsonDocument.Parse(resume.Payload).RootElement.GetProperty("text").GetString());
             Assert.Contains("usage limit", resume.Payload);
         }
 

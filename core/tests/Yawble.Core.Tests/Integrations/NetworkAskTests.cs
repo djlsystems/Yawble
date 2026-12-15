@@ -192,14 +192,18 @@ public sealed class NetworkAskTests : IDisposable
     }
 
     [Fact]
-    public void AtMostFiveHostsWaitPerMember_ARepeatStillCountsUp()
+    public void AtMostTenHostsWaitPerMember_ARepeatStillCountsUp()
     {
+        Assert.Equal(10, NetworkAskService.MaxWaitingPerMember);
         for (var n = 1; n <= NetworkAskService.MaxWaitingPerMember; n++)
             Assert.Equal(HostAskOutcome.Asked, _asks.Refused("Alpha/Priya", $"h{n}.example.com", "CONNECT", null));
-        Assert.Equal(HostAskOutcome.None, _asks.Refused("Alpha/Priya", "h6.example.com", "CONNECT", null));
-        Assert.Contains("already wait", _asks.RequestFromAgent(Ref(_priya, _alpha, "Alpha", "Priya"), "h7.example.com", "need it", 1, 2));
+        Assert.Equal(HostAskOutcome.None, _asks.Refused("Alpha/Priya", "h11.example.com", "CONNECT", null));
+        var refusal = _asks.RequestFromAgent(Ref(_priya, _alpha, "Alpha", "Priya"), "h12.example.com", "need it", 1, 2);
+        Assert.Contains("already wait", refusal);
+        Assert.Contains("limit of 10 waiting network requests per member", refusal);
+        Assert.Contains("a place frees when the person answers", refusal);
         Assert.Equal(HostAskOutcome.Pending, _asks.Refused("Alpha/Priya", "h1.example.com", "CONNECT", null));
-        Assert.Equal(HostAskOutcome.Asked, _asks.Refused("Alpha/Bo", "h6.example.com", "CONNECT", null)); // another member has their own
+        Assert.Equal(HostAskOutcome.Asked, _asks.Refused("Alpha/Bo", "h11.example.com", "CONNECT", null)); // another member has their own
         Assert.Equal(NetworkAskService.MaxWaitingPerMember + 1, _asks.Asks().Count);
     }
 

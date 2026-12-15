@@ -21,10 +21,48 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// </summary>
     public bool ChangeEvents { get; set; }
 
+    /// <summary>How bus.openPath opens a checked path on this computer (the shell's default when null). Tests set a recording one.</summary>
+    public Func<string, CancellationToken, Task>? PathOpener { get; set; }
+
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
         routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
+        // The bell: { kind, id, fingerprint } hides that notification until its fingerprint changes (a new stall, conflict
+        // or warning shows again). It approves, denies and answers nothing. alerts.dismissed lists what is kept:
+        // [{ kind, id, fingerprint }].
+        routes.Change("alerts.dismiss", async (p, ct) =>
+        {
+            var d = await bus.DismissAlertAsync(p.OneOf("kind", BusStore.DismissableKinds), AlertId(p), p.OptStr("fingerprint") ?? "", ct);
+            return new JsonObject { ["kind"] = d.Kind, ["id"] = d.Id, ["fingerprint"] = d.Fingerprint };
+        });
+        routes.Read("alerts.dismissed", async (p, ct) =>
+            new JsonArray([.. (await bus.AlertDismissalsAsync(ct)).Select(d => (JsonNode)new JsonObject { ["kind"] = d.Kind, ["id"] = d.Id, ["fingerprint"] = d.Fingerprint })]));
+        // The stalled and blocked-on-the-person Needs you entries, oldest first: { entries: [...] } (entry shapes: StalledEntry, BlockedEntry).
+        routes.Read("app.needsYou", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject
+        {
+            ["entries"] = new JsonArray([.. bus.StallRaises().Select(s => StalledEntry(s)).Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
+                .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
+        }));
+        // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
+        routes.Change("bus.replyBlocked", async (p, ct) =>
+        {
+            var teams = await bus.TeamsAsync(ct);
+            var team = teams.FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("not_found", "no such team");
+            var sent = await bus.ReplyToBlockedAsync(team, p.Long("deliverable"), p.Str("text"), ct);
+            return new JsonObject { ["seq"] = sent.Seq, ["deliverable"] = sent.CorrelationId };
+        });
+        // Opens a file or folder an entry names (its path) on this computer: {teamId, path} -> {opened: true, path}. Only inside
+        // the team's documents and repository folders; '..', a link, a device form and a program or script are refused.
+        routes.Change("bus.openPath", async (p, ct) =>
+        {
+            var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("no_such_team", "no such team");
+            var repos = bus.Repos ?? throw new RpcException("unavailable", "opening a file needs the app's data folder");
+            var full = OpenPathRules.Resolve(p.Str("path"),
+                [new Teams.TeamDocuments(repos).Root(team), repos.DefaultRepoPath(team), repos.ClonePathFor(team)]);
+            await (PathOpener ?? OpenPathRules.OpenWithShell)(full, ct);
+            return new JsonObject { ["opened"] = true, ["path"] = full };
+        });
         // The Teams list's tile size, kept on this computer so the window and the cloud's remote view (whose opaque
         // origin keeps no localStorage) show the same: { size: { w, h } | null }. { w, h } keeps a size, { reset: true }
         // forgets it; both answer what is kept now.
@@ -54,6 +92,14 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.membersSort", async (p, ct) => MembersSortAnswer(await bus.MembersSortAsync(ct)));
         routes.Change("app.setMembersSort", async (p, ct) => MembersSortAnswer(await bus.SetMembersSortAsync(MembersSortArg(p), ct)));
     }
+
+    /// <summary>A notification's id: text or a whole number (a question's seq), kept as text.</summary>
+    private static string AlertId(RpcArgs p) => p["id"] switch
+    {
+        JsonValue v when v.TryGetValue<string>(out var s) && s.Length > 0 => s,
+        JsonValue v when v.TryGetValue<long>(out var n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        _ => throw new RpcException(ArgErrors.BadParams, "id is required"),
+    };
 
     private static JsonObject TeamsSortAnswer(TeamsTableSort? s) =>
         new() { ["sort"] = s is null ? null : new JsonObject { ["key"] = s.Key, ["dir"] = s.Dir } };
@@ -99,11 +145,11 @@ internal sealed class OverviewRoutes(BusEngine bus)
             if (!openByTeam.TryGetValue(t.Name, out var open)) continue;
             needsYou += open.Count;
             foreach (var d in open)
-                newest.Add(new(d.OccurredAt, "question", Bus.DecisionAsk.Read(d.Payload).Headline, t.Name));
+                newest.Add(new(d.OccurredAt, "question", Bus.DecisionAsk.Read(d.Payload).Headline, t.Name, d.Seq.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
         needsYou += bus.Integrations?.PendingCount() ?? 0; // calls waiting for the person's approval
         NewestAsks(newest, teams);
-        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team));
+        foreach (var (at, kind, title, team) in ExtraAlerts?.Invoke() ?? []) newest.Add(new(at, kind, title, team, kind == "action" ? $"{kind}:{team}:{title}" : $"{kind}:{team}", title)); // actions of one team stay apart
         var networkAsks = bus.NetworkAsks?.PendingCount() ?? 0; // hosts agents were refused, waiting for the person (network.asks)
         needsYou += networkAsks;
         var toolAsks = bus.ToolAsks?.PendingCount() ?? 0; // tools agents asked the person to install (tools.asks)
@@ -120,21 +166,37 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // member's conflict was escalated. One item per team, in the bell too.
         var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct) : [];
         needsYou += syncNotes.Count;
-        foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team));
+        foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team, s.Team, s.Note));
         // Deliverables the stall watcher raised to the person ("Team X: deliverable N stalled"), until something moves in them.
         var stalls = bus.StallRaises();
         needsYou += stalls.Count;
-        foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.Title, s.Team));
+        // The bell names the deliverable (the team shows beside it, once); a raise without a title keeps its own line.
+        foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.DeliverableTitle.Length > 0 ? $"{s.DeliverableTitle} (stalled)" : s.Title, s.Team, $"{s.TeamId}/{s.Deliverable}", s.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+        // A Manager or member blocked on the person (the ask, files to review, a reply): one entry per deliverable.
+        var blocked = bus.BlockedOnPersonNow();
+        needsYou += blocked.Count;
+        foreach (var b in blocked) newest.Add(new(b.At, NeedsYouRules.BlockedKind, $"{b.DeliverableTitle}: {b.Ask}", b.Team));
         // Deliverables declared complete with a card left out of Done ("Deliverable N completed but card M ... is still
         // In Progress"), one each, until the card is moved to Done or worked again.
         IReadOnlyList<Board.LeftOutEntry> leftOut;
         try { leftOut = bus.Board?.LeftOutEntries() ?? []; }
         catch (Microsoft.Data.Sqlite.SqliteException) { leftOut = []; }
         needsYou += leftOut.Count;
-        foreach (var l in leftOut) newest.Add(new(l.At, LeftOutKind, l.Title, l.Team));
+        foreach (var l in leftOut)
+            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order())));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
+        // A dismissed notification with the same fingerprint is hidden and not counted; a changed fingerprint shows it again.
+        var dismissed = await bus.AlertDismissalsAsync(ct);
+        if (dismissed.Count > 0)
+        {
+            var hidden = newest.Where(n => HiddenWhenDismissed.Contains(n.Kind)
+                && dismissed.Any(d => d.Kind == n.Kind && d.Id == n.Id && d.Fingerprint == n.Fingerprint)).ToList();
+            foreach (var h in hidden) newest.Remove(h);
+            needsYou = Math.Max(0, needsYou - hidden.Count);
+            stalls = [.. stalls.Where(s => !hidden.Any(h => h.Kind == "stalled" && h.Id == $"{s.TeamId}/{s.Deliverable}"))];
+        }
         var overview = new JsonObject
         {
             ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
@@ -149,19 +211,17 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["folderAsks"] = folderAsks,
             ["releaseChecks"] = releaseChecks,
             // Deliverables raised as stalled: { team, teamId, deliverable, at, title }, oldest first ([] when none).
-            ["stalls"] = new JsonArray([.. stalls.Select(s => (JsonNode)new JsonObject
-            {
-                ["team"] = s.Team,
-                ["teamId"] = s.TeamId,
-                ["deliverable"] = s.Deliverable,
-                ["at"] = s.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-                ["title"] = s.Title,
-            })]),
+            // Each also carries deliverableTitle, why (one sentence), expiresAt, nudgedAt and actions: see NeedsYouEntries.
+            ["stalls"] = new JsonArray([.. stalls.Select(s => StalledEntry(s))]),
+            // Deliverables a Manager or member is blocked on the person for: see NeedsYouEntries ([] when none).
+            ["blocked"] = new JsonArray([.. blocked.Select(b => BlockedEntry(b))]),
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
             // The window's bell lists them and marks their teams.
             ["alerts"] = new JsonArray([.. newest.OrderByDescending(n => n.At).Take(50).Select(n => (JsonNode)new JsonObject
             {
                 ["kind"] = n.Kind,
+                ["id"] = n.Id,
+                ["fingerprint"] = n.Fingerprint,
                 ["title"] = n.Title.Length <= 120 ? n.Title : n.Title[..120] + "…",
                 ["team"] = n.Team,
                 ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
@@ -180,7 +240,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
         var shown = bus.StallsNow();
         foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
-            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId)) row["stall"] = StallJson.OfTeam(shown, teamId);
+            if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
+            {
+                row["stall"] = StallJson.OfTeam(shown, teamId);
+                // The team header and the bell's "Waiting on you": a question, a blocked report or a raised stall is the person's move.
+                row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
+                    || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
+            }
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;
@@ -217,6 +283,50 @@ internal sealed class OverviewRoutes(BusEngine bus)
         })]);
     }
 
+    private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// A stalled deliverable's Needs you entry: { kind: 'stalled', team, teamId, deliverable, deliverableTitle, at, why,
+    /// expiresAt|null, nudgedAt|null, title (the raise's own line, "Team X: deliverable N stalled"), actions }. actions are
+    /// nudge (bus.nudgeDeliverable {teamId, deliverable, note?}), extend (bus.deliverableExtend {teamId, deliverable}), close
+    /// (bus.closeDeliverable {teamId, deliverable, reason?}) and open (the deliverable's page).
+    /// </summary>
+    internal static JsonObject StalledEntry(StallRaise s) => new()
+    {
+        ["kind"] = NeedsYouRules.StalledKind,
+        ["team"] = s.Team,
+        ["teamId"] = s.TeamId,
+        ["deliverable"] = s.Deliverable,
+        ["deliverableTitle"] = s.DeliverableTitle,
+        ["at"] = Iso(s.At),
+        ["why"] = s.Why,
+        ["expiresAt"] = s.ExpiresAt is { } e ? Iso(e) : null,
+        ["nudgedAt"] = s.NudgedAt is { } n ? Iso(n) : null,
+        ["title"] = s.Title,
+        ["path"] = null,
+        ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.StalledActions),
+    };
+
+    /// <summary>
+    /// A blocked-on-the-person Needs you entry: { kind: 'blocked', team, teamId, deliverable, deliverableTitle, member, ask,
+    /// links (files and web links named in the ask), at, actions }. actions are reply (bus.replyBlocked {teamId, deliverable,
+    /// text}: tells the Manager) and open.
+    /// </summary>
+    internal static JsonObject BlockedEntry(BlockedOnPerson b) => new()
+    {
+        ["kind"] = NeedsYouRules.BlockedKind,
+        ["team"] = b.Team,
+        ["teamId"] = b.TeamId,
+        ["deliverable"] = b.Deliverable,
+        ["deliverableTitle"] = b.DeliverableTitle,
+        ["member"] = b.Member,
+        ["ask"] = b.Ask,
+        ["links"] = new JsonArray([.. b.Links.Select(l => (JsonNode)JsonValue.Create(l)!)]),
+        ["path"] = NeedsYouRules.FirstFile(b.Links),
+        ["at"] = Iso(b.At),
+        ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.BlockedActions),
+    };
+
     /// <summary>A stored time as ISO 8601 in UTC ("…Z"); as stored when it does not read as a time.</summary>
     private static string Utc(string at) =>
         DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)
@@ -226,27 +336,37 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// <summary>The alert kind of a deliverable completed with a card left out of Done.</summary>
     internal const string LeftOutKind = "card";
 
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team);
+    /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "");
+
+    /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
+    private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",
+        "approval", "program", "host", "tool", "folder", "action", "release", LeftOutKind];
 
     /// <summary>The approvals, network, tool and folder requests waiting for the person, each with its time, kind, short title and team.</summary>
     private void NewestAsks(List<NeedsYouItem> into, IReadOnlyList<TeamSummary> teams)
     {
         string? TeamName(long id) => teams.FirstOrDefault(t => t.Id == id)?.Name;
-        void Add(string at, string kind, string title, string? team)
+        // The id names the ask (its row number); the fingerprint is its time, so a new ask of the same id shows again.
+        void Add(string at, string kind, string title, string? team, string id = "", string? fingerprint = null)
         {
-            if (DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) into.Add(new(when, kind, title, team));
+            if (DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var when)) into.Add(new(when, kind, title, team, id, fingerprint ?? at));
         }
+        string Id(long n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             // A program an agent asks to run on this computer is its own kind, named by its command line.
             foreach (var a in bus.Integrations?.HostTasks?.Service.Store.PendingAsks() ?? [])
-                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId));
+                Add(a.At, "program", Tasks.HostTaskRpc.AskTitle(a), TeamName(a.TeamId), Id(a.Id));
             foreach (var a in (bus.Integrations?.Asks(null, pendingOnly: true) ?? []).Where(a => !a.Integration.StartsWith("task:", StringComparison.Ordinal)))
-                Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId));
-            foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team);
-            foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team);
-            foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team);
-            foreach (var c in bus.ReleaseChecklist?.Entries() ?? []) Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team);
+                Add(a.At, "approval", $"{a.Integration} {a.Action ?? (a.Args.Count > 0 ? a.Args[0] : "")}".Trim(), TeamName(a.TeamId), Id(a.Id));
+            foreach (var a in bus.NetworkAsks?.Asks() ?? []) Add(a.At, "host", a.Host, a.Team, Id(a.Id));
+            foreach (var a in bus.ToolAsks?.Asks() ?? []) Add(a.At, "tool", a.Tool, a.Team, Id(a.Id));
+            foreach (var a in bus.FolderAsks?.Asks() ?? []) Add(a.At, "folder", a.Path, a.Team, Id(a.Id));
+            // A release checklist's id is its team and platform; its fingerprint changes with the lines still failing.
+            foreach (var c in bus.ReleaseChecklist?.Entries() ?? [])
+                Add(c.At, "release", $"{c.Platform} release setup: {c.Lines.Count(l => l.State == Tasks.ReleaseCheckLine.Fail)} to fix", c.Team,
+                    $"{c.TeamId}/{c.Platform}", c.State + "|" + string.Join("|", c.Lines.Where(l => l.State == Tasks.ReleaseCheckLine.Fail).Select(l => l.Text)));
         }
         catch (Microsoft.Data.Sqlite.SqliteException) { /* the counts stand; the notification just names nothing */ }
     }

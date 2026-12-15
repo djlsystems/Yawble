@@ -71,8 +71,12 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
     {
         // Settings > Health's last run as kept (running the checks, ops.doctor, is a read too).
         "ops.doctorLast",
+        // Update automatically's status as polled, and the window's input report (kept in memory, sent while the person works).
+        "updates.autoStatus", "updates.windowInput",
         // Needs you's old questions (closing one as obsolete, bus.closeObsolete, is audited).
         "bus.oldDecisions",
+        // The bell notifications the person dismissed (dismissing one, alerts.dismiss, is audited).
+        "alerts.dismissed",
         // Rate and usage holds as shown (Resume, bus.usageHoldResume, is audited).
         "bus.usageHolds",
         // The kernel memory watchdog's status, polled (Run anyway, ops.kernelMemoryOverride, is audited).
@@ -91,6 +95,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "app.membersView",
         // The member list's table sort as kept (app.setMembersSort is audited).
         "app.membersSort",
+        "app.needsYou",
         // Needs you's release setup checklists, polled (Check again and the checkout update are audited).
         "teams.releaseChecklists",
         // The Team page's bottleneck banner, polled beside teams.agents.

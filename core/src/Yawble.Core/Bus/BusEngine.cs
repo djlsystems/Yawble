@@ -177,6 +177,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         IReadOnlyList<(MemberRef, long)> cutOffDeclarations = [];
         await WithGate(() =>
         {
+            NormalizeTeamNames();
             SeedStatusLines();
             cutOffDeclarations = Recover();
             Pump();
@@ -289,6 +290,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     public async Task<long> CreateTeamAsync(string name, string managerName = "Manager", CancellationToken ct = default)
     {
         MemberRow? manager = null;
+        name = TeamNames.Normalize(name);
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseWhileFolderGoes(name);
