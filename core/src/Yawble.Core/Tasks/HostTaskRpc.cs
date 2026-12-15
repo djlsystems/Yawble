@@ -213,6 +213,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
         ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce,
+        ["osCommands"] = JsonNode.Parse(HostTaskStore.OsCommandsJson(d)),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
             ["name"] = b.Name, ["connectionId"] = b.ConnectionId, ["field"] = b.Field, ["connectionName"] = b.ConnectionName,
@@ -317,6 +318,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             EnvFromConnections = Bindings(d["envFromConnections"]),
             Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"), Folder = OptText(d, "folder"),
             Params = TaskParams.Parse(d["params"]),
+            OsCommands = OsCommandsOf(d["osCommands"]),
             RunsAtOnce = d["runsAtOnce"] switch
             {
                 null => 1,
@@ -325,6 +327,24 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 _ => throw new ArgumentException($"runs at once is a whole number from 1 to {HostTaskRules.MaxRunsAtOnce}"),
             },
         };
+    }
+
+    /// <summary>osCommands: {windows|linux|macos: {program, args}}; a system without a program is left out (it has no command of its own).</summary>
+    private static Dictionary<string, OsCommand> OsCommandsOf(JsonNode? n)
+    {
+        var map = new Dictionary<string, OsCommand>();
+        if (n is null) return map;
+        if (n is not JsonObject o) throw new ArgumentException("osCommands is an object: {windows, linux, macos: {program, args}}");
+        foreach (var (os, c) in o)
+        {
+            if (c is null) continue;
+            if (c is not JsonObject co) throw new ArgumentException($"osCommands.{os} is {{program, args}}");
+            var program = co["program"]?.GetValue<string>()?.Trim() ?? "";
+            var args = co["args"] is JsonArray a ? a.Select(x => x?.GetValue<string>() ?? "").ToArray() : [];
+            if (program.Length == 0 && args.Length == 0) continue;
+            map[os] = new OsCommand(program, args);
+        }
+        return map;
     }
 
     /// <summary>An optional free-text field: trimmed, null when absent, null or blank; anything but a string is refused.</summary>
