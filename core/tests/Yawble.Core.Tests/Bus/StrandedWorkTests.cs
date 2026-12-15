@@ -130,8 +130,10 @@ public class StrandedWorkTests
         string? first = null, second = null;
         long cardId = 0;
         BoardStore? boardRef = null;
+        var linked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new ScriptedRunner().On("Alpha/Manager", async (run, ct) =>
         {
+            await linked.Task.WaitAsync(ct); // the item and card are tied to the deliverable first
             try { await run.DeliverableCompleteAsync("all delivered", ct); }
             catch (BusRefusal e) { first = e.Code + ": " + e.Message; }
             var card = boardRef!.Card(cardId)!;
@@ -151,6 +153,7 @@ public class StrandedWorkTests
             var root = await engine.PersonTellAsync("Alpha", "Manager", "do the item", ct: Ct);
             board.SaveItem(item with { DispatchedTeam = "Alpha", DispatchedDeliverable = root.Seq });
             board.Save(board.Card(cardId)! with { Deliverable = root.Seq });
+            linked.SetResult();
             await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
 
             Assert.StartsWith("work_left:", first);
