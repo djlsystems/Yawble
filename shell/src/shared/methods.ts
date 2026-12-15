@@ -211,9 +211,9 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'alerts.dismiss': m<AlertRef, unknown>(),
+  'alerts.dismiss': m<AlertRef, AlertRef>(),
   'alerts.dismissed': m<None, AlertRef[]>(),
-  'agentProfiles.check':m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
+  'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
