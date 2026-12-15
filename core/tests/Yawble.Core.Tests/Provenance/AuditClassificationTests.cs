@@ -318,7 +318,7 @@ public class AuditClassificationTests
         try
         {
             var cs = $"Data Source={Path.Combine(dir, "yawble.db")};Pooling=False";
-            SchemaMigrator.Migrate(cs);
+            Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Path.Combine(dir, "yawble.db"));
             var audit = new AuditLog(cs);
             audit.Record(new Actor("app", "person"), method, new System.Text.Json.Nodes.JsonObject { ["team"] = "web" }, "done");
             audit.Record(new Actor("app", "person"), "teams.pause", new System.Text.Json.Nodes.JsonObject { ["team"] = "web" }, "done");
