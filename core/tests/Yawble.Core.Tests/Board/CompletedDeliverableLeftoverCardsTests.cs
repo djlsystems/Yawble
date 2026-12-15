@@ -66,7 +66,7 @@ public class CompletedDeliverableLeftoverCardsTests
 
         var entry = Assert.Single(LeftOutCards.Entries(store));
         Assert.Equal(("payments", 20L), (entry.Team, entry.Deliverable));
-        Assert.Equal($"Deliverable 20 completed but card {verify.Id} 'Verify the fix' is still In Progress", entry.Title);
+        Assert.Equal($"Card {verify.Id} was left In Progress when deliverable 20 completed: move it to Done or give it back to a member.", entry.Title);
         Assert.Equal(verify.Id, Assert.Single(entry.Cards).Id);
         Assert.Equal(BoardStore.Time(raise.At), entry.At);
         Assert.Equal(1, p.LeftOutRaised);
@@ -127,7 +127,7 @@ public class CompletedDeliverableLeftoverCardsTests
 
         var entry = Assert.Single(LeftOutCards.Entries(store));
         Assert.Equal(verify.Id, Assert.Single(entry.Cards).Id);
-        Assert.Equal($"Deliverable 23 completed but card {verify.Id} 'Verify' is still To Do", entry.Title);
+        Assert.Equal($"Card {verify.Id} was left To Do when deliverable 23 completed: move it to Done or give it back to a member.", entry.Title);
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public class CompletedDeliverableLeftoverCardsTests
         var entry = Assert.Single(LeftOutCards.Entries(store));
         var la = store.Card(a.Id)!.Lane;
         var lb = store.Card(b.Id)!.Lane;
-        Assert.Equal($"Deliverable 25 completed but cards {a.Id} 'Verify login' ({LeftOutCards.LaneLabel(la)}) and {b.Id} 'Verify logout' ({LeftOutCards.LaneLabel(lb)}) are still out of Done",
+        Assert.Equal($"Cards {a.Id} ({LeftOutCards.LaneLabel(la)}) and {b.Id} ({LeftOutCards.LaneLabel(lb)}) were left out of Done when deliverable 25 completed: move them to Done or give them back to a member.",
             entry.Title);
         Assert.Equal(2, p.LeftOutRaised);
     }
@@ -260,7 +260,9 @@ public class CompletedDeliverableLeftoverCardsTests
         var overview = (await OverviewAsync(engine, db))!.AsObject();
         Assert.Equal(1, overview["needsYou"]!.GetValue<int>());
         var alert = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "card")!;
-        Assert.Equal($"Deliverable {d} completed but card {verify.Id} 'Verify the fix' is still In Progress", alert["title"]!.GetValue<string>());
+        Assert.Equal($"Card {verify.Id} was left In Progress when deliverable {d} completed: move it to Done or give it back to a member.", alert["title"]!.GetValue<string>());
+        Assert.Equal(verify.Id, alert["cardId"]!.GetValue<long>());
+        Assert.Equal(verify.Id, overview["newest"]!["cardId"]!.GetValue<long>());
         Assert.Equal("payments", alert["team"]!.GetValue<string>());
 
         // The person moves it to Done: the entry goes, and the screens are told on the board's next page.
