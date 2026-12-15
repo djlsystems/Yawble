@@ -857,6 +857,26 @@ The event carries the sections that changed, each in full:
   no viewer tailing nothing is done.
 - `logs.untail` stops it. A viewer who disconnects stops it too.
 
+### Telling a Manager, replying, and opening what an entry names
+
+These are changes (a full viewer only; each is recorded in the audit log).
+
+- `bus.tellManager { teamId, text, images?, deliverableId? }` answers `{ seq, deliverable }`. Without `deliverableId` the
+  words start a new deliverable (`deliverable` is the new one's id). With `deliverableId` they are added to that open
+  deliverable of the team (`deliverable` is the same id, `seq` the new message). Refused with a named error: 
+  `deliverable_not_open` (it has ended; tell without `deliverableId` to start a new one) and `no_such_deliverable` (it is
+  not this team's, or does not exist). Nothing is sent when it is refused.
+- `bus.replyBlocked { teamId, deliverable, text }` answers a deliverable blocked on the person (same answer shape).
+- `app.needsYou` and the `blocked` list of `app.overview` carry `path` on every entry: the first file (a full path, not a
+  web link) the blocked entry's ask names, or `null` (a stalled entry always has `null`). `links` still lists every file and
+  web link.
+- `bus.openPath { teamId, path }` opens that file or folder on the computer with its usual application, and answers
+  `{ opened: true, path }` (the full path). `path` is a full path, or a path relative to the team's documents folder.
+  Only inside the team's documents folder and its repository folders (the folders themselves are not opened). Refused:
+  `bad_path` (empty, with `..`, a `\\server` or device form, a stream (`:`), outside those folders, or through a link),
+  `not_found`, and `not_allowed` for a program or script (`.exe`, `.bat`, `.cmd`, `.ps1`, `.js`, `.lnk` and the like:
+  opening one would run it).
+
 ## What people may do from the browser
 
 The organization's roles decide, and the site enforces them: the computer has no list of its own of what the browser

@@ -41,6 +41,7 @@ public class UiRouteTests
         bus.deliverables: read
         bus.nudgeDeliverable: change
         bus.oldDecisions: read
+        bus.openPath: change
         bus.replyBlocked: change
         bus.stopDeliverable: change
         bus.tellManager: change
