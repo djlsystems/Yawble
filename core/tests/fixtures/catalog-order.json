@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "note": "Rows are given shuffled; expected is the canonical order as agent/id. Rank: agent name (case-insensitive, then agent id ordinal), then tier premium, general, budget, unknown tier, then rows not in the catalog (kept in input order), then blended price descending (no price last), then id ascending (ordinal).",
+  "rows": [
+    { "agent": "grok", "agentName": "grok", "id": "g-budget", "tier": "budget", "blended": 1.0 },
+    { "agent": "codex", "agentName": "Codex", "id": "x-general-b", "tier": "general", "blended": 5.0 },
+    { "agent": "claude", "agentName": "Claude Code", "id": "opus", "tier": "premium", "blended": 30.0 },
+    { "agent": "codex", "agentName": "codex", "id": "y-cli-first", "tier": null, "blended": null, "notInCatalog": true },
+    { "agent": "claude", "agentName": "Claude Code", "id": "haiku", "tier": "budget", "blended": 1.0 },
+    { "agent": "codex", "agentName": "Codex", "id": "x-general-a", "tier": "general", "blended": 5.0 },
+    { "agent": "claude", "agentName": "Claude Code", "id": "sonnet", "tier": "general", "blended": 6.0 },
+    { "agent": "codex", "agentName": "Codex", "id": "x-premium", "tier": "premium", "blended": 20.0 },
+    { "agent": "codex", "agentName": "Codex", "id": "z-cli-second", "tier": null, "blended": null, "notInCatalog": true },
+    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-b", "tier": "premium", "blended": 30.0 },
+    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-nop", "tier": "premium", "blended": null },
+    { "agent": "codex", "agentName": "Codex", "id": "x-weird", "tier": "mystery", "blended": 99.0 },
+    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-a", "tier": "premium", "blended": 30.0 },
+    { "agent": "codex", "agentName": "Codex", "id": "x-general-cheap", "tier": "GENERAL", "blended": 2.0 }
+  ],
+  "expected": [
+    "claude/claude-premium-a",
+    "claude/claude-premium-b",
+    "claude/opus",
+    "claude/claude-premium-nop",
+    "claude/sonnet",
+    "claude/haiku",
+    "codex/x-premium",
+    "codex/x-general-a",
+    "codex/x-general-b",
+    "codex/x-general-cheap",
+    "codex/x-weird",
+    "codex/y-cli-first",
+    "codex/z-cli-second",
+    "grok/g-budget"
+  ],
+  "tierLabels": { "premium": "Premium", "general": "General", "budget": "Budget", "": "Not in catalog", "mystery": "Not in catalog" }
+}
