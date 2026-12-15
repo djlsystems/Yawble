@@ -396,13 +396,59 @@ public class HostTaskTests
         Assert.Equal(RequestKind.Refused, cooled.Kind);
         Assert.Contains("not now", cooled.Text);
 
-        // the rate limit: other tasks still ask, up to 5 asks an hour for the team
-        for (var i = 0; i < 4; i++) await f.SaveAsync(f.Def($"t{i}"));
-        for (var i = 0; i < 4; i++) Assert.Equal(RequestKind.Asked, (await f.Request($"t{i}")).Kind);
-        await f.SaveAsync(f.Def("t4"));
-        var limited = await f.Request("t4");
+        // the declined ask no longer waits, so it does not count: other tasks still ask, up to the limit of waiting asks
+        for (var i = 0; i < HostTaskService.MaxAsksPerTeamPerHour; i++) await f.SaveAsync(f.Def($"t{i}"));
+        for (var i = 0; i < HostTaskService.MaxAsksPerTeamPerHour; i++) Assert.Equal(RequestKind.Asked, (await f.Request($"t{i}")).Kind);
+        await f.SaveAsync(f.Def("tx"));
+        var limited = await f.Request("tx");
         Assert.Equal(RequestKind.Refused, limited.Kind);
-        Assert.Contains("too many", limited.Text);
+        Assert.Contains("requests waiting", limited.Text);
+    }
+
+    [Fact]
+    public void TheDefaults_AreTenWaitingAsksAnHour_AndSixteenRunsAtOnce()
+    {
+        Assert.Equal(10, HostTaskService.MaxAsksPerTeamPerHour);
+        Assert.Equal(16, HostTaskRules.MaxRunsAtOnce);
+    }
+
+    [Fact]
+    public async Task TheAskLimit_CountsWaitingAsksOnly_AnAnsweredAskFreesItsSlot_AndACompanionAskIsFree()
+    {
+        using var f = new TaskFixture();
+        var max = HostTaskService.MaxAsksPerTeamPerHour;
+        var asks = new List<long>();
+        for (var i = 0; i < max; i++)
+        {
+            await f.SaveAsync(f.Def($"t{i}"));
+            var r = await f.Request($"t{i}");
+            Assert.Equal(RequestKind.Asked, r.Kind);
+            asks.Add(r.AskId!.Value);
+        }
+        await f.SaveAsync(f.Def("more"));
+        var limited = await f.Request("more");
+        Assert.Equal(RequestKind.Refused, limited.Kind);
+        // the refusal says the limit, when the next ask is possible, and that the person can add the program themselves
+        Assert.Contains($"limit is {max}", limited.Text);
+        Assert.Matches(@"in \d+ minutes? at the latest", limited.Text);
+        Assert.Contains("when the person answers one of them", limited.Text);
+        Assert.Contains("Settings > Integrations > Programs agents may run > Add a program yourself", limited.Text);
+
+        // a companion asks at the person's word: never counted, never refused
+        var companion = await f.Svc.RequestAsync(f.TeamId, "more", "the person said so", "_companion/x", 1, 7, Ct, askerKind: "companion");
+        Assert.Equal(RequestKind.Asked, companion.Kind);
+        Assert.Equal(max, f.Svc.Store.AsksSince(f.TeamId, DateTimeOffset.UtcNow.AddHours(-1))); // the companion's ask is not among them
+        await f.Svc.DeclineAsync(companion.AskId!.Value, "no", Ct);
+
+        // allowed once: the ask is answered and its slot is free
+        await f.Finish(await f.Svc.ApproveAsync(asks[0], always: false, Ct));
+        Assert.Equal(max - 1, f.Svc.Store.AsksSince(f.TeamId, DateTimeOffset.UtcNow.AddHours(-1)));
+        await f.SaveAsync(f.Def("after"));
+        Assert.Equal(RequestKind.Asked, (await f.Request("after")).Kind);
+        // and a decline frees one as well
+        await f.Svc.DeclineAsync(asks[1], "no", Ct);
+        await f.SaveAsync(f.Def("again"));
+        Assert.Equal(RequestKind.Asked, (await f.Request("again")).Kind);
     }
 
     [Fact]
