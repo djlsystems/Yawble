@@ -349,8 +349,8 @@ public sealed class AlertDismissTests
             var db = r.F.Db;
             r.Repos = new TeamRepos(Path.Combine(db.Dir, "app"), db.ConnectionString);
             r.Engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false, Repos = r.Repos });
-            await r.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
-            await r.Engine.AddMemberAsync("Alpha", "TesterWren", ct: Ct);
+            foreach (var (name, role) in new[] { ("Manager", "manager"), ("Ada", "member"), ("TesterWren", "member") })
+                r.Exec("INSERT INTO members (team_id, name, role, created_at) VALUES ($t, $n, $r, '2026-12-01T00:00:00Z');", ("$t", r.F.TeamId), ("$n", name), ("$r", role));
             r.Integrations = new IntegrationService(db.ConnectionString, r.Engine) { HostTasks = new HostTaskRpc(r.F.Svc, _ => ["main"]) };
             r.Engine.Integrations = r.Integrations;
             var layout = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Claude);
@@ -465,7 +465,7 @@ public sealed class AlertDismissTests
         private async Task Check(string failing)
         {
             ReleaseHost.Runs.Enqueue(new ReleaseCheckRun(ReleaseCheckRun.Ran, "started", 1, ReleaseSetupChecklist.SetupExitCode,
-                $"ok    git: git version 2.47.1\nFAIL  {failing}: not set up\nRESULT: setup has 1 problem(s): {failing}"));
+                $"ok    git: git version 2.47.1\nFAIL  {failing}: {failing} is not set up\nRESULT: setup has 1 problem(s): {failing}"));
             await Release.RunCheckAsync(F.TeamId.ToString(System.Globalization.CultureInfo.InvariantCulture), "mac", Ct);
         }
 
