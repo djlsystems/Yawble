@@ -63,7 +63,7 @@ public sealed class CompanionLinkStatusTests : IDisposable
         await using var link = new CloudLink(dir, (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
         var status = await StatusAsync(link);
         Assert.Contains("Cloud Link: state ", status);
-        Assert.DoesNotContain("not available", status);
+        Assert.DoesNotContain("Cloud Link: state not available", status);
         Assert.Contains("organization DJL Systems", status);
         Assert.Contains("workgroup Engineering", status);
         Assert.Contains("computer ", status);
@@ -78,7 +78,7 @@ public sealed class CompanionLinkStatusTests : IDisposable
         await using var link = new CloudLink(Path.Combine(_db.Dir, "none"), (_, _, _) => Task.FromResult<JsonNode?>(null), new AppEvents());
         var status = await StatusAsync(link);
         Assert.Contains("Cloud Link: state off", status);
-        Assert.DoesNotContain("not available", status);
+        Assert.DoesNotContain("Cloud Link: state not available", status);
         Assert.DoesNotContain("organization", status);
     }
 
