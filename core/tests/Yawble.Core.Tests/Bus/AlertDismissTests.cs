@@ -200,7 +200,11 @@ public sealed class AlertDismissTests
     {
         await using var rig = await Rig.Make();
         await rig.Raise("release");
-        var alert = rig.Alert(await rig.Overview(), "release");
+        var overview = await rig.Overview();
+        var alert = rig.Alert(overview, "release");
+        var raw = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "release")!;
+        Assert.Null(raw["cardId"]); // the release alert keeps its own words and has no card
+        Assert.EndsWith(" release setup: 1 to fix", raw["title"]!.GetValue<string>());
         await rig.Rpc("alerts.dismiss", new { kind = "release", id = alert.Id, fingerprint = alert.Fingerprint });
 
         var entry = Assert.Single(rig.Release.Entries());
