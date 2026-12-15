@@ -41,5 +41,5 @@
     }
   ],
   "loosened": [],
-  "maxConcurrentAgents": 4
+  "maxConcurrentAgents": 8
 }

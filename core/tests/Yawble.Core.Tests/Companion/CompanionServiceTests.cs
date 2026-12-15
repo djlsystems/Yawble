@@ -987,12 +987,17 @@ public class CompanionServiceTests : IDisposable
         Assert.Null(o2.Key);
         Assert.DoesNotContain(rig.Clients.List(), c => c.Name == "denied-one");
 
-        // At most three pending; a fourth is busy; a pending name cannot be asked for twice.
+        // At most six pending; a seventh is busy and says which limit and when a place frees; a pending name cannot be asked for twice.
+        Assert.Equal(6, CompanionService.MaxPendingPairings);
         var a = rig.Service.BeginPairing("a", CompanionLevel.Read);
         rig.Service.BeginPairing("b", CompanionLevel.Read);
         Assert.Equal("exists", Assert.Throws<RpcException>(() => rig.Service.BeginPairing("b", CompanionLevel.Read)).Code);
-        rig.Service.BeginPairing("c", CompanionLevel.Read);
-        Assert.Equal("busy", Assert.Throws<RpcException>(() => rig.Service.BeginPairing("d", CompanionLevel.Read)).Code);
+        foreach (var name in new[] { "c", "e", "f", "g" }) rig.Service.BeginPairing(name, CompanionLevel.Read);
+        var busy = Assert.Throws<RpcException>(() => rig.Service.BeginPairing("d", CompanionLevel.Read));
+        Assert.Equal("busy", busy.Code);
+        Assert.Contains("pending-pairings limit", busy.Message);
+        Assert.Contains("6 pairings", busy.Message);
+        Assert.Contains("within 5 minutes", busy.Message);
 
         // Five minutes later they have expired: a waiting client hears so, and new pairings can start.
         var waitA = rig.Service.WaitPairingAsync(a.Id, Ct);
@@ -1531,15 +1536,15 @@ public class CompanionServiceTests : IDisposable
             await gate.Task;
         };
         // Each on its own target (a request of the same tool and target would replace the older one instead).
-        var calls = Enumerable.Range(0, 15)
+        var calls = Enumerable.Range(0, 30)
             .Select(i => Task.Run(() => rig.Service.CallAsync(cc, "git_push_branch", new JsonObject { ["team"] = "alpha", ["branch"] = $"members/m{i}" }, Ct))).ToList();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (Volatile.Read(ref entered) < 15 && DateTime.UtcNow < deadline) await Task.Delay(10, Ct);
-        Assert.Equal(15, Volatile.Read(ref entered)); // every call passed the first check while none was stored
+        while (Volatile.Read(ref entered) < 30 && DateTime.UtcNow < deadline) await Task.Delay(10, Ct);
+        Assert.Equal(30, Volatile.Read(ref entered)); // every call passed the first check while none was stored
         gate.SetResult();
         var results = await Task.WhenAll(calls);
         Assert.Equal(CompanionService.MaxPendingPerClient, results.Count(x => x.RequestId is not null));
-        Assert.Equal(5, results.Count(x => x.IsError && x.Text.Contains("already has 10 requests waiting")));
+        Assert.Equal(10, results.Count(x => x.IsError && x.Text.Contains("the limit of 20 waiting requests per client is reached") && x.Text.Contains("a place frees when one is decided or expires")));
         Assert.Equal(CompanionService.MaxPendingPerClient, rig.Service.PendingCount);
     }
 

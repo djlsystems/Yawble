@@ -419,7 +419,7 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
             """, ("$k", TellOtherTeamsKey), ("$v", on ? "true" : "false"), ("$t", Now()));
 
     public const string RunLimitKey = "scripts.runLimit";
-    public const int DefaultRunLimit = 4, MinRunLimit = 1, MaxRunLimit = 16;
+    public const int DefaultRunLimit = 8, MinRunLimit = 1, MaxRunLimit = 32;
 
     /// <summary>Settings > Scripts: how many script runs go at once (4 unless the person set another number from 1 to 16).</summary>
     public int RunLimit() =>
