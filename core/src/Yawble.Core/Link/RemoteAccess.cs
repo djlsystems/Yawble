@@ -216,7 +216,7 @@ public static class RemoteAccess
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
-            "members.add", "members.remove", "members.update",
+            "members.add", "members.remove", "members.update", "members.handOver",
             "alerts.dismiss",
             "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "bus.replyBlocked", "bus.openPath",
             "bus.deliverableExtend", "bus.usageHoldResume",

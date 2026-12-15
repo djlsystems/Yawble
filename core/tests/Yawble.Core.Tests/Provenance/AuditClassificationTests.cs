@@ -148,6 +148,7 @@ public class AuditClassificationTests
         "members.add",
         "members.remove",
         "members.update",
+        "members.handOver",
         "network.answer",
         "ops.backupNow",
         // Run anyway through a kernel memory hold.

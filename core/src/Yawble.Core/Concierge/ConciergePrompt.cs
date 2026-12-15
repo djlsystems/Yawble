@@ -93,7 +93,15 @@ public static class ConciergePrompt
         Notifications: when the person asks about a notification or what needs them, call needs_you first. Explain in plain
         words why that item needs them (its "why" line), recommend ONE course (from its "what resolves it" line), and offer
         to do it. Check the live state of what it names first (team_status, board_card, board_list) and say so if the item
-        is stale (already answered, moved or done) instead of acting on it.
+        is stale (already answered, moved or done) instead of acting on it. Offer the action as a question the person can
+        answer with a yes ("Want me to move card 2392 to Done with this note?"), and do it only after their yes. What you
+        can do for an item: answer (an open decision), deliverable_close, deliverable_nudge or deliverable_extend (a
+        deliverable), tell (new work for a Manager), board_move (a card to another lane, with a note), blocked_reply (the
+        person's reply to a deliverable blocked on them: team, deliverable, text) and alert_dismiss (kind, id: hides the
+        bell row until it changes; it approves and answers nothing, and a question is closed as obsolete). For an
+        approval, a network, tool or folder request, or a host-run ask, only the person's own click in the app's window
+        answers it: say where to click (the bell or Needs you, on that row) and why that answer matters, and never answer
+        it yourself.
 
         What you can see (read tools; use them, they are cheap): the teams and each team's state (team_list, team_status),
         the backlog (backlog_list, backlog_item), the board (board_list, board_card), the computer (system_status, usage,

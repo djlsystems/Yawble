@@ -65,7 +65,13 @@ public class ConciergeActionTests : IDisposable
 
         /// <summary>The actions for one turn: by default a new turn of conversation "c1", started by the person at this computer.</summary>
         public ConciergeActions Actions(ConciergeTurn? turn = null) => new(Bus,
-            (m, p, _) => { Ui.Add((m, p)); return Task.FromResult<JsonNode?>(m == "teams.env" ? Env.DeepClone() : new JsonObject()); },
+            (m, p, _) =>
+            {
+                Ui.Add((m, p));
+                return Task.FromResult<JsonNode?>(m == "teams.env" ? Env.DeepClone()
+                    : m == "app.overview" ? new JsonObject { ["alerts"] = new JsonArray(new JsonObject { ["kind"] = "stalled", ["id"] = "12", ["fingerprint"] = "stalled:12:v1" }) }
+                    : new JsonObject());
+            },
             (m, p, _) => { Board.Add((m, p)); return Task.FromResult<JsonNode?>(new JsonObject { ["label"] = "B006" }); },
             Git, (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>(NoRepository ? [] : [Repo]), Book,
             WithGh ? (_, a, _) => { GhCalls.Add([.. a]); return Task.FromResult(new GitResult(0, a[1] switch { "view" => GhView, "list" => GhList, _ => "https://example.test/pr/7" }, "")); } : null,
@@ -206,6 +212,59 @@ public class ConciergeActionTests : IDisposable
         Assert.Contains("there is no team 'nope'", Call("backlog_dispatch", a, new() { ["item"] = "B006", ["team"] = "nope" }));
         Assert.Contains("'card' is required", Call("board_move", a, new() { ["lane"] = "done" }));
         Assert.Empty(rig.Board);
+    }
+
+    [Fact]
+    public async Task BlockedReplyAndAlertDismiss_DoWhatTheWindowDoes_WithThePersonsOwnTurn()
+    {
+        var rig = await MakeRigAsync();
+        var a = rig.Actions();
+        Assert.StartsWith("ok:", Call("blocked_reply", a, new() { ["team"] = "alpha", ["deliverable"] = 9, ["text"] = "go ahead" }));
+        var reply = Assert.Single(rig.Ui, u => u.Method == "bus.replyBlocked");
+        Assert.Equal(9, reply.P!["deliverable"]!.GetValue<long>());
+        Assert.Equal("go ahead", reply.P["text"]!.GetValue<string>());
+        Assert.NotNull(reply.P["teamId"]);
+
+        Assert.StartsWith("ok:", Call("alert_dismiss", a, new() { ["kind"] = "stalled", ["id"] = "12" }));
+        var dismiss = Assert.Single(rig.Ui, u => u.Method == "alerts.dismiss");
+        Assert.Equal("stalled", dismiss.P!["kind"]!.GetValue<string>());
+        Assert.Equal("12", dismiss.P["id"]!.GetValue<string>());
+        Assert.Equal("stalled:12:v1", dismiss.P["fingerprint"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task BlockedReplyAndAlertDismiss_AreRefusedWithoutThePersonsMessage_AndAllowedOverTheCloudLinkLikeTheWindow()
+    {
+        var rig = await MakeRigAsync();
+        var review = new ConciergeTurn("c1", byPerson: false, remote: false);
+        foreach (var (tool, args) in new (string, JsonObject)[]
+        {
+            ("blocked_reply", new() { ["team"] = "alpha", ["deliverable"] = 9, ["text"] = "go" }),
+            ("alert_dismiss", new() { ["kind"] = "stalled", ["id"] = "12" }),
+        })
+        {
+            var said = Call(tool, rig.Actions(review), args);
+            Assert.StartsWith("REFUSED", said);
+            Assert.Contains("not started by a message from the person", said);
+        }
+        Assert.Empty(rig.Ui);
+
+        // Neither is local-only in the window (bus.replyBlocked and alerts.dismiss are plain changes), so the Cloud Link may.
+        var remote = new ConciergeTurn("c1", byPerson: true, remote: true);
+        Assert.StartsWith("ok:", Call("blocked_reply", rig.Actions(remote), new() { ["team"] = "alpha", ["deliverable"] = 9, ["text"] = "go" }));
+        Assert.StartsWith("ok:", Call("alert_dismiss", rig.Actions(remote), new() { ["kind"] = "stalled", ["id"] = "12" }));
+        Assert.Contains(rig.Ui, u => u.Method == "alerts.dismiss");
+    }
+
+    [Fact]
+    public async Task AlertDismiss_RefusesAKindTheCoreDoesNotLetThePersonDismiss()
+    {
+        var rig = await MakeRigAsync();
+        var said = Call("alert_dismiss", rig.Actions(), new() { ["kind"] = "reconnect", ["id"] = "x" });
+        Assert.StartsWith("REFUSED", said);
+        Assert.Contains("cannot be dismissed", said);
+        Assert.Empty(rig.Ui);
+        Assert.Contains("approval", BusStore.DismissableKinds);
     }
 
     // ---------------------------------------------------------------- confirm-before-destructive
