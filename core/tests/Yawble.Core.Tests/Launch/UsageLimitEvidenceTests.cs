@@ -345,6 +345,8 @@ public class UsageLimitEvidenceTests
     [InlineData("TRY AGAIN IN 10 MINUTES", 600)]
     [InlineData("try   again in  2h 13m", 2 * 3600 + 13 * 60)]
     [InlineData("Usage limit reached; resets in 3 hours and 12 minutes", 3 * 3600 + 12 * 60)]
+    [InlineData("You have exhausted your capacity on this model. Your quota will reset after 3h20m", 3 * 3600 + 20 * 60)]
+    [InlineData("Quota exceeded. It will reset after about 45 minutes", 45 * 60)]
     public void Relative(string text, double seconds) => Assert.Equal(Now.AddSeconds(seconds), Text(text));
 
     [Fact]
@@ -434,6 +436,8 @@ public class UsageLimitEvidenceTests
     [InlineData("Your team has reached its monthly spending limit.", UsageLimitKinds.Usage)]
     [InlineData("You have exceeded your premium request allowance.", UsageLimitKinds.Usage)]
     [InlineData("insufficient_quota", UsageLimitKinds.Usage)]
+    [InlineData("You have exhausted your capacity on this model.", UsageLimitKinds.Usage)]
+    [InlineData("You have EXHAUSTED  your capacity", UsageLimitKinds.Usage)]
     [InlineData("Rate Limit", UsageLimitKinds.Rate)]
     [InlineData("rate-limited", UsageLimitKinds.Rate)]
     [InlineData("TOO MANY REQUESTS", UsageLimitKinds.Rate)]

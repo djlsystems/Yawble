@@ -536,7 +536,7 @@ public static partial class UsageLimitEvidence
         + @"|weekly" + Gap + @"+limit|\d+" + Gap + @"*hour" + Gap + @"+limit|hit" + Gap + @"+your" + Gap + @"+(usage" + Gap + @"+)?limit"
         + @"|limit" + Gap + @"+reached|quota" + Gap + @"+(exceeded|limit|exhausted)|exceeded" + Gap + @"+your" + Gap + @"+(current" + Gap + @"+)?(usage|plan|quota)"
         + @"|out" + Gap + @"+of" + Gap + @"+credits|credit" + Gap + @"+balance|insufficient" + Gap + @"+(credit|quota)|premium" + Gap + @"+request"
-        + @"|credits?" + Gap + @"+exhausted)",
+        + @"|credits?" + Gap + @"+exhausted|exhausted" + Gap + @"+your" + Gap + @"+(capacity|quota|credits?))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UsageQuota();
 
@@ -558,7 +558,7 @@ public static partial class UsageLimitEvidence
 
     /// <summary>"try again in 2 days 3 hours", "retry in 41.5s", "resets in 3h 12m", "wait 1 minute", "back in 5 min".</summary>
     [GeneratedRegex(
-        @"(?:try" + Gap + @"+again|retry|resets?|available" + Gap + @"+again|back|wait)" + Gap + @"+(?:in" + Gap + @"+|for" + Gap + @"+)?(?:about" + Gap + @"+)?"
+        @"(?:try" + Gap + @"+again|retry|resets?|available" + Gap + @"+again|back|wait)" + Gap + @"+(?:in" + Gap + @"+|for" + Gap + @"+|after" + Gap + @"+)?(?:about" + Gap + @"+)?"
         + @"(?<d>(?:\d+(?:\.\d+)?\s*(?:milliseconds?|ms|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InDuration();
