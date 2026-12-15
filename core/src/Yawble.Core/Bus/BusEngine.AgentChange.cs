@@ -1,4 +1,5 @@
-﻿using System.Text.Json.Nodes;
+﻿using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Yawble.Core.Bus;
 
@@ -50,6 +51,34 @@ public sealed partial class BusEngine
         $"{member} moved from {Describe(before)} to {Describe(after)}";
 
     private static string Describe(Agents.Profiles.AgentSetting s) => string.IsNullOrEmpty(s.Model) ? s.Agent : $"{s.Agent} ({s.Model})";
+
+    /// <summary>
+    /// Cards belong to their backlog item wherever the work happens: when a deliverable is declared complete, every other open
+    /// deliverable that was dispatched as the item of one of its cards, whose cards are now all Done (those of the declared deliverable
+    /// count as done with it), is completed too, citing where the work landed. Nothing is left open as a duplicate. Under the gate.
+    /// </summary>
+    private void CompleteItemDeliverablesOf(long landedIn)
+    {
+        if (Board?.Store is not { } board) return;
+        var landedCards = board.CardsOfDeliverable(landedIn);
+        foreach (var itemId in landedCards.Select(c => Yawble.Core.Board.BoardStore.ItemId(c.Item)).Where(i => i is not null).Select(i => i!.Value).Distinct())
+        {
+            if (board.Item(itemId) is not { DispatchedDeliverable: { } own } item || own == landedIn) continue;
+            if (_store.DeliverableEnded(own) || RunsWorking(own).Count != 0) continue;
+            var cards = board.CardsOfItem(itemId);
+            if (cards.Any(c => c.Lane != Yawble.Core.Board.Lanes.Done && c.Deliverable != landedIn)) continue;
+            var text = $"{item.Label} was completed under deliverable {landedIn}: its card(s) {string.Join(", ", cards.Select(c => c.Id))} landed there, so this deliverable ends with it.";
+            _store.InTransaction(() =>
+            {
+                _store.CancelWakes(own);
+                _store.DropQueuedWorkOf(own);
+                return Publish(new NewMessage(MessageTypes.DeliverableCompleted,
+                    JsonSerializer.Serialize(new { delivered = text, declaredBy = "Yawble", landedIn, item = item.Label }),
+                    MessageTypes.HostSource, own));
+            });
+            Log($"deliverable {own}: completed with {item.Label}, whose cards landed in deliverable {landedIn}");
+        }
+    }
 
     /// <summary>The refusal text for a declaration (see <see cref="CompletionGate.Problem"/>); null when it may go through. Under the gate.</summary>
     private string? CompletionProblem(long correlation, string delivered)

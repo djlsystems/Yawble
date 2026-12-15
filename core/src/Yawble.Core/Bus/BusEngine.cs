@@ -631,7 +631,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             // deliverable's instruction as its title, the declared text as its body.
             var title = TitleOf(_store.Find(correlation));
             run.Declared = (title == "(gone)" ? $"Deliverable {correlation}" : title, delivered);
-            return Publish(new NewMessage(MessageTypes.DeliverableCompleted,
+            var declared = Publish(new NewMessage(MessageTypes.DeliverableCompleted,
                 JsonSerializer.Serialize(new
                 {
                     delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null, partial = partial ? true : (bool?)null,
@@ -639,6 +639,8 @@ public sealed partial class BusEngine : IAsyncDisposable
                     closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
                 }),
                 run.Member.Qualified, run.Causation));
+            if (!partial) CompleteItemDeliverablesOf(correlation);
+            return declared;
         }, ct);
 
     /// <summary>The deliverable's cards whose latest tester verdict is FAIL (TesterVerdicts.Outstanding).</summary>
