@@ -239,7 +239,7 @@ the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6
 1. The remote view calls `device.enroll {deviceName, publicKey}`. The app answers `{kid, fingerprint, state}` and
    records a **pending** request for the call's `user`. `deviceName` is trimmed and must be 1 to 60 characters with
    no control characters, and `publicKey` a P-256 key; otherwise the call fails with `bad_params`. A key already
-   enrolled answers `enrolled`; one already pending keeps its first request. At most 3 requests wait per user and 10
+   enrolled answers `enrolled`; one already pending keeps its first request. At most 6 requests wait per user and 20
    in all (`too_many_requests`); a request waits 10 minutes, then it is dropped.
 2. The window shows the request: the person (as the site names them: check it), the device name, the fingerprint and
    the access to give. **Approve** or **Deny** there. Only the window can approve: `link.` calls are refused from the

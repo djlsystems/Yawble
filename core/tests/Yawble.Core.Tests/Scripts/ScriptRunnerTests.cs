@@ -595,7 +595,8 @@ public sealed class ScriptRunnerTests : IDisposable
         var tired = _store.StartRun(script.Id, "tell", null, script.SavedCommit, false, false, restarts: ScriptRunner.MaxRestarts);
         Assert.Empty(runner.ResumeInterrupted());
         Assert.Equal(ScriptRunStatus.Failed, _store.Run(tired)!.Status);
-        Assert.Contains("4 times in a row", _store.Run(tired)!.Reason);
+        Assert.Equal(6, ScriptRunner.MaxRestarts);
+        Assert.Contains("7 times in a row", _store.Run(tired)!.Reason);
     }
 
     [Fact]
