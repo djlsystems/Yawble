@@ -92,6 +92,7 @@ public class UiRouteTests
         hostTerminal.start: change
         members.add: change
         members.get: read
+        members.handOver: change
         members.remove: change
         members.update: change
         monitor.codeEvents: read
