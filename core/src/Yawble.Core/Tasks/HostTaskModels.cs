@@ -451,7 +451,7 @@ public static partial class HostTaskRules
     }
 
     /// <summary>The most runs of one task that start together.</summary>
-    public const int MaxRunsAtOnce = 8;
+    public const int MaxRunsAtOnce = 16;
 
     public const int MaxParamNameLength = 20, MaxChoices = 20, MaxChoiceLength = 200;
 
