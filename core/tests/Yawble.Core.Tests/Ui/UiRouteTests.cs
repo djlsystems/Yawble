@@ -169,6 +169,7 @@ public class UiRouteTests
         teams.repos: read
         teams.reset: change
         teams.resume: change
+        teams.secretsManifest: read
         teams.setDefaults: change
         teams.setEnv: change
         teams.setHireList: change

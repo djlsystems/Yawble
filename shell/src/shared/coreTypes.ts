@@ -512,6 +512,17 @@ export const TEAM_LOCALHOST = 'teams.localhost';
  */
 export const TEAM_READ_WEB = 'teams.readWeb';
 export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
+
+/** teams.secretsManifest: what a team needs entered again on another computer. Names only, never a value. */
+export const TEAM_SECRETS_MANIFEST = 'teams.secretsManifest';
+
+/** One field of a Connection in the manifest (its key and label, and whether it is a secret). */
+export interface SecretsManifestField { key: string; label: string; secret: boolean }
+
+/** A Connection the team reaches: its uid (null for one without), name, kind and fields. */
+export interface SecretsManifestConnection { uid: string | null; name: string; kind: string; fields: SecretsManifestField[] }
+
+export interface SecretsManifest { env: string[]; connections: SecretsManifestConnection[]; agentClis: string[] }
 export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
 export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
 export const MONITOR_READ_WEB = 'monitor.readWeb';
@@ -843,7 +854,11 @@ export interface HostTaskDef {
   params?: TaskParam[] | null;
   /** How many of its runs may start together (1 to 8); omitted by an older core: 1, one at a time. */
   runsAtOnce?: number;
+  /** A different command on some systems (keys windows, linux, macos). Omitted or empty: the one command runs everywhere; with no program, only these systems are set up. */
+  osCommands?: Record<string, OsCommand> | null;
 }
+/** One system's own command of a program. */
+export interface OsCommand { program: string; args: string[] }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }

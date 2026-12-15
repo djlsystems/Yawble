@@ -109,6 +109,8 @@ public static class RemoteAccess
             "teams.defaults", "concierge.defaults",
             // The role catalog and a team's hire list as shown (saving and removing them are changes).
             "roles.list", "teams.hireList",
+            // The names (never values) a team needs re-entered on another computer: a Visitor may read them.
+            "teams.secretsManifest",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).

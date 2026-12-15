@@ -59,7 +59,7 @@ public sealed partial class BusStore
     public void SetPaused(long teamId, bool paused) =>
         Exec("UPDATE teams SET paused_at = $at WHERE id = $id;", ("$at", paused ? Now() : null), ("$id", teamId));
 
-    /// <summary>The team's drain (0103): its state ("draining" or "drained"), the state it had before ("running" or "paused") and when it began; null when it is not draining.</summary>
+    /// <summary>The team's drain (0105): its state ("draining" or "drained"), the state it had before ("running" or "paused") and when it began; null when it is not draining.</summary>
     public (string State, string Prior, string StartedAt)? DrainOf(long teamId)
     {
         using var cmd = Command("SELECT drain_state, drain_prior, drain_started_at FROM teams WHERE id = $id;", ("$id", teamId));

@@ -55,9 +55,25 @@ public sealed record HostTaskDef(
     /// </summary>
     public int RunsAtOnce { get; init; } = 1;
 
+    /// <summary>
+    /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
+    /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
+    /// definition hash, so changing any system's command asks again.
+    /// </summary>
+    public IReadOnlyDictionary<string, OsCommand> OsCommands { get; init; } = new Dictionary<string, OsCommand>();
+
+    /// <summary>
+    /// The definition as it runs on <paramref name="os"/> (<see cref="HostOs"/>): that system's command when it has one, else the
+    /// default command; null when it has neither (the task is not set up for that system).
+    /// </summary>
+    public HostTaskDef? ForOs(string os) =>
+        OsCommands.TryGetValue(os, out var c) ? this with { Program = c.Program, Args = c.Args }
+        : string.IsNullOrWhiteSpace(Program) ? null : this;
+
     /// <summary>The same entry apart from <see cref="RunsAtOnce"/>: a save that changes only that keeps the standing approval.</summary>
     public bool SameApartFromRunsAtOnce(HostTaskDef o) =>
         Name == o.Name && Repo == o.Repo && Program == o.Program && Args.SequenceEqual(o.Args) && Workdir == o.Workdir && TimeoutSeconds == o.TimeoutSeconds
+        && OsCommands.Count == o.OsCommands.Count && OsCommands.All(kv => o.OsCommands.TryGetValue(kv.Key, out var x) && x.Program == kv.Value.Program && x.Args.SequenceEqual(kv.Value.Args))
         && EnvNames.SequenceEqual(o.EnvNames) && Watch.SequenceEqual(o.Watch) && PinMode == o.PinMode && CommandLineOnly == o.CommandLineOnly
         && EnvFromConnections.SequenceEqual(o.EnvFromConnections) && Description == o.Description && CheckAfter == o.CheckAfter && Folder == o.Folder
         && System.Text.Json.Nodes.JsonNode.DeepEquals(TaskParams.Json(Params), TaskParams.Json(o.Params));
@@ -73,6 +89,26 @@ public sealed record HostTaskDef(
             CheckAfter = checkAfter,
             Params = (parameters ?? []).ToArray(),
         };
+}
+
+/// <summary>One system's command of a host task: a program and its arguments as a list (never a shell line).</summary>
+public sealed record OsCommand(string Program, IReadOnlyList<string> Args);
+
+/// <summary>The systems a host task can have its own command for, and the one this computer is.</summary>
+public static class HostOs
+{
+    public const string Windows = "windows", Linux = "linux", MacOs = "macos";
+
+    public static readonly IReadOnlyList<string> All = [Windows, Linux, MacOs];
+
+    public static string Current => OperatingSystem.IsWindows() ? Windows : OperatingSystem.IsMacOS() ? MacOs : Linux;
+
+    /// <summary>"Windows", "Linux" or "macOS".</summary>
+    public static string Label(string os) => os switch { Windows => "Windows", MacOs => "macOS", Linux => "Linux", _ => os };
+
+    /// <summary>The refusal for a computer the task has no command for.</summary>
+    public static string NotSetUp(string os) =>
+        $"not set up for {Label(os)}: the task has no command for {Label(os)} and no default command. Add one in the task's editor (Different command on...).";
 }
 
 public static class ParamKinds
@@ -415,11 +451,15 @@ public static partial class HostTaskRules
             if (d.PinMode != PinModes.Files) throw new ArgumentException("a program that runs outside a repository is pinned by its files");
             if (d.Watch.Count > 0) throw new ArgumentException("extra files to watch are files of a repository; this program runs outside one");
         }
-        if (string.IsNullOrWhiteSpace(d.Program)) throw new ArgumentException("which program?");
+        if (string.IsNullOrWhiteSpace(d.Program) && d.OsCommands.Count == 0) throw new ArgumentException("which program?");
+        foreach (var (os, c) in d.OsCommands)
+        {
+            if (!HostOs.All.Contains(os)) throw new ArgumentException($"'{os}' is not a system: windows, linux or macos");
+            if (string.IsNullOrWhiteSpace(c.Program)) throw new ArgumentException($"which program on {HostOs.Label(os)}?");
+        }
         if (d.TimeoutSeconds is < MinTimeoutSeconds or > MaxTimeoutSeconds)
             throw new ArgumentException($"the time limit is {MinTimeoutSeconds} to {MaxTimeoutSeconds} seconds; there is no 'no limit'");
         if (d.PinMode is not (PinModes.Files or PinModes.Commit)) throw new ArgumentException("pin mode is 'files' or 'commit'");
-        if (d.Args.Any(a => a.Contains('\0') || a.Contains('\n') || a.Contains('\r'))) throw new ArgumentException("an argument holds a line break or a NUL");
         foreach (var n in d.EnvNames)
         {
             if (!EnvShape().IsMatch(n)) throw new ArgumentException($"'{n}' is not an environment variable name (names only, never values)");
@@ -443,11 +483,23 @@ public static partial class HostTaskRules
         if (d.Folder is null && !IsInsideRelative(d.Workdir)) throw new ArgumentException("the working folder must be a relative path inside the repository");
         foreach (var w in d.Watch)
             if (!IsInsideRelative(w.Replace('*', 'x').Replace('?', 'x'))) throw new ArgumentException($"watch path '{w}' must be relative and inside the repository");
+        if (!string.IsNullOrWhiteSpace(d.Program)) ValidateCommand(d);
+        foreach (var (os, c) in d.OsCommands)
+        {
+            try { ValidateCommand(d with { Program = c.Program, Args = c.Args }); }
+            catch (ArgumentException e) { throw new ArgumentException($"on {HostOs.Label(os)}: {e.Message}"); }
+        }
+        if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
+    }
+
+    /// <summary>The checks of one command (a program and its arguments) of the definition: lines, shells, parameter places.</summary>
+    private static void ValidateCommand(HostTaskDef d)
+    {
+        if (d.Args.Any(a => a.Contains('\0') || a.Contains('\n') || a.Contains('\r'))) throw new ArgumentException("an argument holds a line break or a NUL");
         var program = Path.GetFileNameWithoutExtension(d.Program.Replace('\\', '/').Split('/')[^1]);
         if (Shells.Contains(program) && d.Args.Any(IsInlineCommandFlag))
             throw new ArgumentException("a shell with an inline command is not allowed (it could not be pinned): put the commands in a script in the repository and run it with -File or by path");
         ValidateParams(d);
-        if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
     }
 
     /// <summary>The most runs of one task that start together.</summary>

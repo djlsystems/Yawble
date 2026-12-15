@@ -157,6 +157,10 @@ public sealed partial class BusEngine
     /// The team's environment variables: every name with its value. A value this computer cannot read (its key is not
     /// in this computer's credential store) comes as <see cref="TeamEnv.UnreadableValue"/>.
     /// </summary>
+    /// <summary>What the team needs re-entered elsewhere, by name only (<see cref="BusStore.TeamSecretsManifest"/>): no value is read.</summary>
+    public Task<SecretsManifest> TeamSecretsManifestAsync(string team, CancellationToken ct = default) =>
+        WithGate(() => _store.TeamSecretsManifest(TeamId(team)), ct);
+
     public Task<IReadOnlyDictionary<string, string>> TeamEnvAsync(string team, CancellationToken ct = default) =>
         WithGate(() => TeamEnvVault.Read(_options.EnvVault, _store.TeamEnvJson(TeamId(team))).Shown, ct);
 

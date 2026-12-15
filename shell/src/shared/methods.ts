@@ -615,6 +615,7 @@ export const CORE_METHODS = {
   'teams.localhost': m<{ teamId: number; on?: boolean }, { on: boolean }>(),
   'teams.readWeb': m<{ teamId: number; on?: boolean; confirm?: boolean }, import('./coreTypes').ReadWebState>(),
   'teams.readWebSites': m<{ teamId: number }, { sites: import('./coreTypes').ReadWebSite[] }>(),
+  'teams.secretsManifest': m<{ teamId: number }, import('./coreTypes').SecretsManifest>(),
   'teams.releaseChecklists': m<{ teamId?: number; all?: boolean }, import('./coreTypes').ReleaseChecklist[]>(),
   'teams.releaseCheckAgain': m<{ teamId: number; platform: 'mac' | 'linux' }, import('./coreTypes').ReleaseChecklist>(),
   'teams.releaseUpdateCheckout': m<{ teamId: number; platform: 'mac' | 'linux' }, { message: string; entry: import('./coreTypes').ReleaseChecklist | null }>(),

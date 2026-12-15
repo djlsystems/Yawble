@@ -294,6 +294,7 @@ public class AuditClassificationTests
     [InlineData("monitor.codeEvents")]
     [InlineData("monitor.readWeb")]
     [InlineData("teams.readWebSites")]
+    [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
     [InlineData("org.summary.watch")]
