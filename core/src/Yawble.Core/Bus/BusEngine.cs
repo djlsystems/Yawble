@@ -180,6 +180,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             NormalizeTeamNames();
             SeedStatusLines();
             cutOffDeclarations = Recover();
+            ResumeDrains();
             Pump();
             Schedule();
         }, ct);

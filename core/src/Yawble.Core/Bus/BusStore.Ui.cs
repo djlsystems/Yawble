@@ -5,7 +5,7 @@ namespace Yawble.Core.Bus;
 public sealed record MemberRow(
     long Id, long TeamId, string Team, string Name, string Role, string Cli, string Instructions, string Model, string Credential, string? HireRole = null);
 
-public sealed record TeamRow(long Id, string Name, string? RepoPath, string CreatedAt, string? PausedAt = null, string? ArchivedAt = null, int? DeliverableExpiryDays = null)
+public sealed record TeamRow(long Id, string Name, string? RepoPath, string CreatedAt, string? PausedAt = null, string? ArchivedAt = null, int? DeliverableExpiryDays = null, string? DrainState = null)
 {
     public bool Paused => PausedAt is not null;
     public bool Archived => ArchivedAt is not null;
@@ -25,12 +25,12 @@ public sealed partial class BusStore
 
     private List<TeamRow> ReadTeams(string where, params (string, object?)[] args)
     {
-        using var cmd = Command($"SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id {where} ORDER BY t.id;", args);
+        using var cmd = Command($"SELECT t.id, t.name, s.repo_path, t.created_at, t.paused_at, t.archived_at, s.deliverable_expiry_days, t.drain_state FROM teams t LEFT JOIN team_settings s ON s.team_id = t.id {where} ORDER BY t.id;", args);
         using var r = cmd.ExecuteReader();
         var list = new List<TeamRow>();
         while (r.Read())
             list.Add(new TeamRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3),
-                r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetInt32(6)));
+                r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(7) ? null : r.GetString(7)));
         return list;
     }
 
@@ -58,6 +58,39 @@ public sealed partial class BusStore
 
     public void SetPaused(long teamId, bool paused) =>
         Exec("UPDATE teams SET paused_at = $at WHERE id = $id;", ("$at", paused ? Now() : null), ("$id", teamId));
+
+    /// <summary>The team's drain (0103): its state ("draining" or "drained"), the state it had before ("running" or "paused") and when it began; null when it is not draining.</summary>
+    public (string State, string Prior, string StartedAt)? DrainOf(long teamId)
+    {
+        using var cmd = Command("SELECT drain_state, drain_prior, drain_started_at FROM teams WHERE id = $id;", ("$id", teamId));
+        using var r = cmd.ExecuteReader();
+        if (!r.Read() || r.IsDBNull(0)) return null;
+        return (r.GetString(0), r.IsDBNull(1) ? "running" : r.GetString(1), r.IsDBNull(2) ? "" : r.GetString(2));
+    }
+
+    /// <summary>Records the team's drain, or clears it when <paramref name="state"/> is null. The start time and prior state stay while the state changes.</summary>
+    public void SetDrain(long teamId, string? state, string? prior = null)
+    {
+        if (state is null)
+            Exec("UPDATE teams SET drain_state = NULL, drain_prior = NULL, drain_started_at = NULL WHERE id = $id;", ("$id", teamId));
+        else if (prior is not null)
+            Exec("UPDATE teams SET drain_state = $s, drain_prior = $p, drain_started_at = $at WHERE id = $id;", ("$s", state), ("$p", prior), ("$at", Now()), ("$id", teamId));
+        else
+            Exec("UPDATE teams SET drain_state = $s WHERE id = $id;", ("$s", state), ("$id", teamId));
+    }
+
+    /// <summary>The teams that are draining now (not yet drained): a restart finishes their drain.</summary>
+    public IReadOnlyList<long> DrainingTeams()
+    {
+        using var cmd = Command("SELECT id FROM teams WHERE drain_state = 'draining' ORDER BY id;");
+        using var r = cmd.ExecuteReader();
+        var list = new List<long>();
+        while (r.Read()) list.Add(r.GetInt64(0));
+        return list;
+    }
+
+    /// <summary>Writes the write-ahead log into the database file and empties it, so a copy of the file alone is whole.</summary>
+    public void CheckpointWal() => Exec("PRAGMA wal_checkpoint(TRUNCATE);");
 
     public void SetArchived(long teamId, bool archived) =>
         Exec(archived ? "UPDATE teams SET archived_at = $at, paused_at = coalesce(paused_at, $at) WHERE id = $id;" : "UPDATE teams SET archived_at = NULL WHERE id = $id;",
