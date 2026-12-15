@@ -273,9 +273,12 @@ public sealed class ConciergeActions(
         $"refused: {tool} was not run: this turn was not started by a message from the person (it reviews updates that arrived), and actions run only when the person asks. " +
         "Nothing was changed. Tell them what you found and recommend the next step; they can ask for it in their next message.";
 
+    /// <summary>The Reply in Needs you (bus.replyBlocked) and the bell's x (alerts.dismiss), as the person's own buttons do them.</summary>
+    public const string BlockedReplyTool = "blocked_reply", AlertDismissTool = "alert_dismiss";
+
     public static readonly IReadOnlyList<string> ToolNames =
     [
-        "backlog_edit", "backlog_ready", "backlog_dispatch", "backlog_archive", "backlog_restore", "board_move", "board_comment",
+        "backlog_edit", "backlog_ready", "backlog_dispatch", "backlog_archive", "backlog_restore", "board_move", "board_comment", BlockedReplyTool, AlertDismissTool,
         "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_unarchive", "team_delete", "team_env_set", "team_agent_change", "doctor_fix", "folder_request",
     ];
@@ -309,7 +312,7 @@ public sealed class ConciergeActions(
     private static JsonObject SafeParams(JsonObject args)
     {
         var o = new JsonObject();
-        foreach (var k in new[] { "team", "item", "card", "lane", "repo", "branch", "name", "member", "pr", "fix" })
+        foreach (var k in new[] { "team", "item", "card", "lane", "deliverable", "kind", "id", "repo", "branch", "name", "member", "pr", "fix" })
             if (args[k] is JsonValue v) o[k] = v.ToString();
         return o;
     }
@@ -358,6 +361,28 @@ public sealed class ConciergeActions(
             case "board_comment":
                 await board("board.comment", new JsonObject { ["id"] = Long(args, "card") ?? throw new ArgumentException("'card' is required"), ["text"] = args.Text("text", trim: false) }, ct);
                 return $"ok: commented on card {args["card"]}; the team's Manager is told.";
+            case BlockedReplyTool:
+            {
+                var team = await TeamAsync(args.Text("team", trim: false), ct);
+                var deliverable = Long(args, "deliverable") ?? throw new ArgumentException("'deliverable' is required");
+                var r = await ui("bus.replyBlocked", new JsonObject { ["teamId"] = team.Id, ["deliverable"] = deliverable, ["text"] = args.Text("text", trim: false) }, ct);
+                return $"ok: replied in deliverable {deliverable} of {team.Name} (message {r?["seq"]}); its Manager is told.";
+            }
+            case AlertDismissTool:
+            {
+                var kind = args.Text("kind", trim: true);
+                if (!BusStore.DismissableKinds.Contains(kind))
+                    throw new ArgumentException($"refused: a notification of kind '{kind}' cannot be dismissed (only {string.Join(", ", BusStore.DismissableKinds)}); it is answered in the app's window. Nothing was changed.");
+                var id = Long(args, "id")?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? args.Text("id", trim: true);
+                // The bell's own fingerprint, so the dismissal hides the row exactly as its x does (until the row changes).
+                var overview = await ui("app.overview", null, ct) as JsonObject;
+                var row = (overview?["alerts"] as JsonArray ?? []).OfType<JsonObject>()
+                    .FirstOrDefault(a => a["kind"]?.ToString() == kind && a["id"]?.ToString() == id);
+                await ui("alerts.dismiss", new JsonObject { ["kind"] = kind, ["id"] = id, ["fingerprint"] = row?["fingerprint"]?.ToString() ?? "" }, ct);
+                return kind == "question"
+                    ? $"ok: closed question {id} as obsolete (nobody was woken, nothing was answered)."
+                    : $"ok: dismissed the {kind} notification {id}; it is hidden until it changes. Nothing was approved, denied or answered.";
+            }
 
             case "git_branches_delete":
             {
@@ -818,6 +843,11 @@ public sealed class ConciergeActions(
         Tool("board_move", "Move a board card to a lane (todo, in-progress, blocked, done); the team's Manager is told.",
             ("card", "integer", "The card's number.", true), ("lane", "string", "todo, in-progress, blocked or done.", true), ("note", "string", "Why (optional).", false)),
         Tool("board_comment", "Comment on a board card; the team's Manager is told.", ("card", "integer", "The card's number.", true), ("text", "string", "The comment.", true)),
+        Tool(BlockedReplyTool, "Reply for the person to a deliverable blocked on them (the Reply in Needs you): tells the team's Manager in that deliverable. Only with the person's own words, after their yes.",
+            ("team", "string", "The team's name.", true), ("deliverable", "integer", "The deliverable's number.", true), ("text", "string", "The reply, as the person gave it.", true)),
+        Tool(AlertDismissTool, "Dismiss a bell notification (the bell's x), only a kind the bell lets the person dismiss: it is hidden until it changes and nothing is approved, denied or answered (a question is closed as obsolete). " +
+                               "Approvals, network, tool, folder and host-run requests are answered only in the app's window, never here. When the person asks.",
+            ("kind", "string", "The notification's kind, from needs_you.", true), ("id", "string", "The notification's id, from needs_you.", true)),
         Tool("git_branches_delete", "Delete branches of a team's repository (local, and on origin with remote). DESTRUCTIVE: the first call (no confirm) changes nothing and returns the exact list and a token: make it in the same turn as git_tidy_plan, show that list to the person and end your turn; " +
                                     "only after they say yes in their next message, call again with the same arguments (and the token). " +
                                     "Each deleted branch's SHA is recorded. Never deletes the base branch, a branch checked out anywhere, or an unmerged branch unless it is named in unmerged_ok. " +

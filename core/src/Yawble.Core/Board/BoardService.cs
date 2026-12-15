@@ -748,7 +748,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     store.SetHosts(card.Id, hosts);
                     store.AddTrail(card.Id, run.Member.Name, "hosts", $"Hosts: {string.Join(", ", hosts)}");
                 }
-                return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id})." +
+                // Another deliverable owns this item: planning its cards here splits the item's work from its own deliverable.
+                var elsewhere = itemLabel is not null && BoardStore.ItemId(itemLabel) is { } owned && store.Item(owned) is { DispatchedDeliverable: { } own } owner
+                    && run.Deliverable != 0 && own != run.Deliverable
+                    ? $" Warning: {owner.Label} is deliverable {own}'s item, and you are planning it under deliverable {run.Deliverable}. Prefer doing its cards in deliverable {own}; " +
+                      $"if they are done here, {owner.Label}'s own deliverable is completed with this one, citing where the work landed." : "";
+                return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id})." + elsewhere +
                        (hosts is { Count: > 0 } ? $" Its hosts ({string.Join(", ", hosts)}) not already allowed are asked in one Needs you entry when you tell the member." : "");
             }
             case "move":

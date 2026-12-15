@@ -6,6 +6,7 @@ import { errorText } from '../api';
 import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
+import { alertPrompt, discussWithConcierge } from '../conciergeDiscuss';
 import { alertKindSays, alertsSay, canDismiss, dismissAlerts, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
@@ -46,6 +47,10 @@ function toggle() {
   place.value = { top: `${Math.round(r.bottom + 6)}px`, right: `${Math.round(right)}px`, width: `${width}px` };
 }
 
+function discuss(a: TeamAlert) {
+  open.value = false;
+  discussWithConcierge(a.teamId, alertPrompt(a, alertKindSays(a.kind)));
+}
 function choose(a: TeamAlert) {
   open.value = false;
   emit('open', a);
@@ -92,6 +97,7 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
           <span v-if="waitsOnYou(a)" class="bell-waiting" data-test="alert-waiting">{{ WaitingOnYouText }}</span>
           <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
         </button>
+        <button class="bell-x" type="button" data-test="alert-discuss" title="Discuss with the Concierge" aria-label="Discuss with the Concierge" @click="discuss(a)"><Icon name="chat" :size="14" /></button>
         <button v-if="canDismiss(a)" class="bell-x" type="button" data-test="alert-dismiss" title="Remove this notification" aria-label="Remove this notification" @click="dismiss(a)"><Icon name="close" :size="14" /></button>
         </div>
         <div v-if="api && offersRunAnyway(a)" class="bell-act">

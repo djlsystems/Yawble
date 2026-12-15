@@ -338,6 +338,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     public JsonObject Status()
     {
+        var signing = Devices.Signing; // read before the link's own lock: the device store has its own
         lock (_lock)
         {
             var starting = _settings is null && _pending is { Awaiting: null } ? _pending : null;
@@ -364,6 +365,8 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                 ["attachedAt"] = _settings?.AttachedAt,
                 // The yawble-agent allowance (on as a new link starts).
                 ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true },
+                // Signed calls: off | warn | required.
+                ["signing"] = signing,
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
                 ["cloudVersion"] = _state == "connected" ? _cloudVersion : null,
                 ["error"] = _error,

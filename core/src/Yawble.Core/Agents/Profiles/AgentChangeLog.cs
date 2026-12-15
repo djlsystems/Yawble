@@ -52,6 +52,10 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
             detail is null ? note : note is null ? detail : $"{detail}; {note}");
     }
 
+    /// <summary>A member was removed from its team: one row, from what it ran with to nothing; the detail says what was handed over.</summary>
+    public AgentChange RecordRemoval(string kind, string subject, AgentSetting from, string how, string detail, Actor? actor = null) =>
+        Append(kind, subject, from.Agent, "", from.Model, "", "", how, actor, detail);
+
     /// <summary>The detail a hire's first row carries for its role.</summary>
     public static string RoleDetail(string role) => $"role {role}";
 

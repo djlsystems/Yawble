@@ -244,8 +244,12 @@ public sealed partial class BusEngine
         }), ct);
 
     /// <summary>Removes an agent. Refused for the Manager and while it runs; its queued work is dropped with it.</summary>
-    public async Task RemoveMemberAsync(long memberId, CancellationToken ct = default)
+    public async Task<MemberHandOver> RemoveMemberAsync(long memberId, CancellationToken ct = default, string? handOverTo = null)
     {
+        var handOver = await MemberHandOverAsync(memberId, ct);
+        var row = await WithGate(() => _store.MemberRows(memberId: memberId).Single(), ct);
+        if (handOverTo is not null && !handOver.CanTakeOver.Contains(handOverTo, StringComparer.OrdinalIgnoreCase))
+            throw new BusRefusal("no_such_member", $"{handOverTo} is not another member of team {row.Team}");
         var closedAsks = await WithGate(() => _store.InTransaction(() =>
         {
             var member = _store.Member(memberId) ?? throw new BusRefusal("no_such_member", $"there is no member {memberId}");
@@ -259,6 +263,10 @@ public sealed partial class BusEngine
         // Its waiting network and folder asks closed with it: Needs you refreshes.
         if (closedAsks.NetworkAsks > 0) NetworkAsks?.Changed?.Invoke();
         if (closedAsks.FolderAsks > 0) FolderAsks?.Changed?.Invoke();
+        // Its work is handed over (cards to the member named, or to the Manager's attention; its verdicts stay on their cards), and logged.
+        await WithGate(() => HandOverWork(row, handOver, handOverTo), ct);
+        LogRemoval(row, handOver, handOverTo);
+        return handOver;
     }
 
     public async Task<MemberRow> UpdateMemberAsync(long memberId, string cli, string instructions, string model, string credential, CancellationToken ct = default, bool removeConflictingGrants = false)
@@ -272,6 +280,12 @@ public sealed partial class BusEngine
             var subject = before.Role == "manager" ? Agents.Profiles.AgentChangeLog.ManagerSubject(before.Team) : Agents.Profiles.AgentChangeLog.MemberSubject(before.Team, before.Name);
             var how = HowNow();
             changes.RecordSubjectChange(kind, subject, new Agents.Profiles.AgentSetting(before.Cli, before.Model), new Agents.Profiles.AgentSetting(after.Cli, after.Model), how);
+        }
+        // The agent or model changed: the team's open deliverables nobody works wake in place (no new deliverable needed).
+        if (before is not null && (!string.Equals(before.Cli, after.Cli, StringComparison.Ordinal) || !string.Equals(before.Model, after.Model, StringComparison.Ordinal)))
+        {
+            await WakeStoppedDeliverablesAsync(after.Team, ChangeText(after.Name, new Agents.Profiles.AgentSetting(before.Cli, before.Model),
+                new Agents.Profiles.AgentSetting(after.Cli, after.Model)), ct);
         }
         return after;
     }

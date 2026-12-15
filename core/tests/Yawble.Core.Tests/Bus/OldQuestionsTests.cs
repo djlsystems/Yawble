@@ -44,7 +44,7 @@ public sealed class OldQuestionsTests
                 if (run.Items.All(i => i.CausationSeq is null))
                 {
                     rig.Asked = await run.NeedsDecisionAsync("MIT or Apache?", ct);
-                    if (complete) await run.DeliverableCompleteAsync("the licence question is left open", ct);
+                    if (complete) await run.DeliverableCompleteAsync("the licence question was never answered", ct);
                 }
                 return RunResult.Ok;
             });

@@ -18,7 +18,7 @@ public static class CompanionTools
     public static readonly IReadOnlyList<string> Read =
     [
         "team_list", "team_status", "team_activity", "team_deliverables", "documents_list", "documents_read", "team_repos",
-        "backlog_list", "backlog_item", "board_list", "board_card", "system_status", "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
+        "backlog_list", "backlog_item", "board_list", "board_card", "system_status", ConciergeReadTools.NeedsYou, "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
         "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status", NetworkList, ConciergeReadTools.RestartCheck,
         GoalTools.GoalsList,
         .. ScriptChatTools.Reads,
@@ -27,7 +27,7 @@ public static class CompanionTools
     public static readonly IReadOnlyList<string> Act =
     [
         "tell", "answer", ConciergeTools.CloseObsoleteTool, "team_pause", "team_resume", "deliverable_nudge", "backlog_add", "backlog_edit", "backlog_ready", "backlog_dispatch",
-        "backlog_archive", "backlog_restore", "board_move", "board_comment", "team_unarchive", "team_agent_change",
+        "backlog_archive", "backlog_restore", "board_move", "board_comment", ConciergeActions.BlockedReplyTool, ConciergeActions.AlertDismissTool, "team_unarchive", "team_agent_change",
         GoalTools.GoalSave, GoalTools.DeliverableGoalSet,
         // Asking for a program on a team's list: it only raises a request the person answers under the bell (Allow once /
         // Always allow / Don't allow), so it needs no approval of its own. Taking a host off a team's list only narrows.

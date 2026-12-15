@@ -1,23 +1,41 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
-import { alertsSay, dismissAlerts, shownOfTeam } from '../teamAlerts';
+import { alertKindSays, alertsSay, cardAlertOfTeam, dismissAlerts, openShownAlert, shownAlerts, shownOfTeam } from '../teamAlerts';
+import { alertsPrompt, discussWithConcierge } from '../conciergeDiscuss';
 
 // The mark of "something here needs you": a bell with how many. The same mark in the title bar (AlertBell.vue), on a
 // team's row in the sidebar and on its tile in the Teams list, so it reads the same wherever it shows.
 // With a teamId the mark has a small x that removes that team's alerts (a role=button span: the mark sits inside the
 // team's own button, which cannot hold another button).
 const props = defineProps<{ count: number; size?: number; teamId?: number }>();
+function discuss(e: Event) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (props.teamId == null) return;
+  const list = shownAlerts.value.filter((a) => a.teamId === props.teamId);
+  if (list.length) discussWithConcierge(props.teamId, alertsPrompt(list, alertKindSays));
+}
 function dismiss(e: Event) {
   e.preventDefault();
   e.stopPropagation();
   if (props.teamId != null) void dismissAlerts(shownOfTeam(props.teamId)).catch(() => { /* the alerts come back */ });
 }
+// The team's mark opens its card alert (the board with that card open); a team with none leaves the click to its row.
+function open(e: Event) {
+  const a = props.teamId != null ? cardAlertOfTeam(props.teamId) : null;
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openShownAlert(a);
+}
 </script>
 
 <template>
-  <span v-if="count > 0" class="alert-mark" data-test="alert-mark" role="img" :title="alertsSay(count)" :aria-label="alertsSay(count)">
+  <span v-if="count > 0" class="alert-mark" data-test="alert-mark" :role="teamId != null && cardAlertOfTeam(teamId) ? 'button' : 'img'" @click="open" :title="alertsSay(count)" :aria-label="alertsSay(count)">
     <Icon name="bell" :size="size ?? 14" filled />
     <span class="alert-num" data-test="alert-count">{{ count > 99 ? '99+' : count }}</span>
+    <span v-if="teamId != null && shownOfTeam(teamId).length" class="alert-x" role="button" tabindex="0" data-test="alert-mark-discuss" title="Discuss with the Concierge" aria-label="Discuss with the Concierge"
+      @click="discuss" @keydown.enter="discuss" @keydown.space="discuss"><Icon name="chat" :size="10" /></span>
     <span v-if="teamId != null && shownOfTeam(teamId).length" class="alert-x" role="button" tabindex="0" data-test="alert-mark-dismiss" title="Remove this notification" aria-label="Remove this notification"
       @click="dismiss" @keydown.enter="dismiss" @keydown.space="dismiss"><Icon name="close" :size="10" /></span>
   </span>

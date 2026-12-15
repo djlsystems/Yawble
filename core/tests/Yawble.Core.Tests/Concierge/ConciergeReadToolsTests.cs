@@ -293,6 +293,33 @@ public class ConciergeReadToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task SystemStatus_ForACompanionOnThisComputer_ShowsTheLinkFieldsNamed_AndKeepsBackupNowRefused()
+    {
+        var link = JsonNode.Parse("""
+            {"state":"connected","url":"https://manage.example.test/","machineName":"DESK-1","appVersion":"1.2.3","org":"Acme","workgroup":"Engineering",
+             "attachedBy":"pat","attachedAt":"2026-12-01T10:00:00Z","instanceKey":"KEY-SECRET-9","accessToken":"TOKEN-SECRET-7","code":"CODE-5",
+             "allows":{"yawbleAgent":false},"signing":"required"}
+            """)!.AsObject();
+        var tools = new ConciergeReadTools(_bus, (method, _, _) => Task.FromResult<JsonNode?>(method == "link.status" ? link.DeepClone() : null),
+            _db.ConnectionString, remote: true, companion: true);
+        var status = await Run(tools, "system_status");
+        Assert.Contains("Cloud Link: state connected, site https://manage.example.test/, organization Acme, workgroup Engineering, computer DESK-1", status);
+        Assert.Contains("attached by pat", status);
+        Assert.Contains("yawble-agent not allowed", status);
+        Assert.Contains("signed calls required", status);
+        foreach (var secret in new[] { "KEY-SECRET-9", "TOKEN-SECRET-7", "CODE-5" }) Assert.DoesNotContain(secret, status);
+        Assert.Contains("backup_now is only for the person at this computer", await Refused(tools, "backup_now"));
+
+        // A real Cloud Link caller (no companion flag) keeps the hidden line, and the link is never asked.
+        var asked = false;
+        var viewer = new ConciergeReadTools(_bus, (method, _, _) => { asked |= method == "link.status"; return Task.FromResult<JsonNode?>(link.DeepClone()); }, _db.ConnectionString, remote: true);
+        var hidden = await Run(viewer, "system_status");
+        Assert.Contains("Cloud Link: only on the computer itself", hidden);
+        Assert.DoesNotContain("Acme", hidden);
+        Assert.False(asked);
+    }
+
+    [Fact]
     public async Task OverTheCloudLink_TheReadsShowOnlyWhatRemoteAccessShows_AndBackupNowIsRefused()
     {
         await using var integrations = await SeedIntegrationsAsync();

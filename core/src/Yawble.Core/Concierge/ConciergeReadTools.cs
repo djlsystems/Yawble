@@ -34,8 +34,11 @@ public sealed class ConciergeReadTools(
     Func<GitRepoTarget, CancellationToken, Task<IReadOnlyDictionary<string, string>?>>? openPrs = null,
     TimeProvider? clock = null,
     bool remote = true,
-    bool? actsRemote = null)
+    bool? actsRemote = null,
+    bool companion = false)
 {
+    // companion: the caller is a client the person paired on this computer (the companion). It stays remote in every other
+    // way, but system_status shows it the Cloud Link's state in named fields. A real Cloud Link caller never sets it.
     // remote: whether this turn's message came from anywhere but the app's window on this computer. Not said means remote:
     // the reads keep to what RemoteAccess shows a Cloud Link viewer. actsRemote (else remote): whether backup_now is refused,
     // as the turn's other actions are (a Cloud Link turn from a viewer with full access acts as the window's).
@@ -44,13 +47,16 @@ public sealed class ConciergeReadTools(
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];
 
     public static readonly IReadOnlyList<string> Names =
-        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", RestartCheck, "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
+        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", NeedsYou, RestartCheck, "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
          "skills_list", "skills_get", .. ConciergeCodeTools.Names];
 
     public static bool Handles(string name) => Names.Contains(name);
 
     /// <summary>"Is it safe to restart?": the host runs and agent runs a restart, update or quit would stop.</summary>
     public const string RestartCheck = "restart_check";
+
+    /// <summary>"What is in the bell, and why?": every item the bell shows, with why it needs the person and what resolves it.</summary>
+    public const string NeedsYou = "needs_you";
 
     private readonly HostGit? _git = git ?? bus.Repos?.Git;
     private readonly Func<string?, CancellationToken, Task<IReadOnlyList<GitRepoTarget>>> _targets = gitTargets ?? ((team, ct) => TargetsFromAsync(bus, team, ct));
@@ -65,6 +71,7 @@ public sealed class ConciergeReadTools(
             "board_list" => await BoardListAsync(Optional(args, "team"), ct),
             "board_card" => await BoardCardAsync(Required(args, "card"), ct),
             "system_status" => await SystemStatusAsync(ct),
+            NeedsYou => await NeedsYouAsync(ct),
             RestartCheck => await RestartCheckAsync(ct),
             "team_git" => await TeamGitAsync(Optional(args, "team"), ct),
             "git_tidy_plan" => await TidyPlanAsync(Optional(args, "team"), ct),
@@ -104,6 +111,73 @@ public sealed class ConciergeReadTools(
         var skill = skills.FirstOrDefault(s => string.Equals(s.Name, wanted, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"no skill named '{wanted}' is offered to you. Offered: {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}");
         return skill.Body;
+    }
+
+    // ------------------------------------------------------------------------------------------------ needs_you
+
+    /// <summary>
+    /// Every item the bell shows now, from app.overview itself (one source, no second list): kind, id, fingerprint, team, title,
+    /// time, the deliverable, card and request it names, whether it is dismissed, and per kind why it needs the person and what resolves it.
+    /// Dismissed items (alerts.dismissed) are listed after, marked dismissed.
+    /// </summary>
+    private async Task<string> NeedsYouAsync(CancellationToken ct)
+    {
+        JsonObject? overview;
+        try { overview = await ui("app.overview", null, ct) as JsonObject; }
+        catch (Ipc.RpcException e) { throw new ArgumentException($"the bell is not available from here ({e.Message}); check not run."); }
+        var alerts = (overview?["alerts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        JsonArray? kept = null;
+        try { kept = await ui("alerts.dismissed", null, ct) as JsonArray; }
+        catch (Ipc.RpcException) { /* said below */ }
+        var counted = overview?["needsYou"] is JsonValue c && c.TryGetValue<int>(out var n) ? n : alerts.Count;
+        var sb = new StringBuilder($"Needs you: {counted} counted, {alerts.Count} listed in the bell (newest first, at most 50). Same list as app.overview.\n");
+        foreach (var a in alerts)
+        {
+            var kind = S(a, "kind");
+            var id = S(a, "id");
+            var guide = NeedsYouGuide.For(kind);
+            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (id {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            foreach (var (label, value) in NamedIds(kind, id, S(a, "fingerprint"))) sb.Append($" | {label}: {value}");
+            sb.AppendLine();
+            sb.AppendLine($"    why it needs the person: {guide.Why}");
+            sb.AppendLine($"    what resolves it: {guide.Resolves}");
+        }
+        if (alerts.Count == 0) sb.AppendLine("Nothing is listed in the bell.");
+        if (counted > alerts.Count)
+            sb.AppendLine($"{counted - alerts.Count} more are counted but have no bell row here (failing health checks: use doctor; connections to reconnect: {S(overview, "needsReconnect")}; or past the 50 listed).");
+        if (kept is null) sb.AppendLine("Dismissed items: could not be read from here (check not run).");
+        else
+        {
+            var dismissed = kept.OfType<JsonObject>().ToList();
+            sb.AppendLine(dismissed.Count == 0 ? "Dismissed items: none." : "Dismissed items (hidden in the bell until their fingerprint changes; dismissing is not answering):");
+            foreach (var d in dismissed)
+                sb.AppendLine($"- [{S(d, "kind")}] id: {S(d, "id")} | fingerprint: {Clip(S(d, "fingerprint"), 160)} | dismissed: yes{string.Concat(NamedIds(S(d, "kind"), S(d, "id"), S(d, "fingerprint")).Select(x => $" | {x.Label}: {x.Value}"))}");
+        }
+        sb.AppendLine("This is the state as of this call; check the live state of what an item names before acting, and say so if it has moved on.");
+        return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>The deliverable, card and request ids an alert's id and fingerprint carry, by kind.</summary>
+    private static IEnumerable<(string Label, string Value)> NamedIds(string kind, string id, string fingerprint)
+    {
+        switch (kind)
+        {
+            case "question" or "program" or "approval" or "host" or "tool" or "folder" when id.Length > 0:
+                yield return ("request", id);
+                break;
+            case "stalled" when id.Split('/') is [var team, var deliverable]:
+                yield return ("team id", team);
+                yield return ("deliverable", deliverable);
+                break;
+            case "card" when id.Split('/') is [_, var del]:
+                yield return ("deliverable", del);
+                if (fingerprint.Length > 0) yield return ("cards", fingerprint);
+                break;
+            case "release" when id.Split('/') is [var rt, var platform]:
+                yield return ("team id", rt);
+                yield return ("platform", platform);
+                break;
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ doctor and backups
@@ -399,7 +473,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count + blocked.Count + stalls.Count} item(s) " +
                       $"({needsYou} decision(s), {asks} approval(s), {hostLines.Count} network request(s), {toolLines.Count} tool request(s), " +
                       $"{folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s), {blocked.Count} blocked deliverable(s), {stalls.Count} stalled deliverable(s)).");
-        if (remote)
+        if (remote && !companion)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
             return sb.ToString().TrimEnd();
@@ -408,6 +482,7 @@ public sealed class ConciergeReadTools(
         {
             var link = await ui("link.status", null, ct) as JsonObject;
             sb.AppendLine(link is null ? "Cloud Link: state not available from here (check not run)."
+                : remote ? CompanionLinkLine(link)
                 : "Cloud Link: " + string.Join(", ", link.Where(kv => kv.Value is JsonValue && !SecretKey(kv.Key)).Select(kv => $"{kv.Key} {kv.Value}")));
         }
         catch (Exception e) when (e is Ipc.RpcException or ArgumentException)
@@ -415,6 +490,29 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The Cloud Link line for a companion client: only the fields named here (state, site, organization, workgroup, computer,
+    /// version, who and when, the yawble-agent allowance, signed calls), each through the secret filter and the scrub. Not the
+    /// attach code, instance id, pair address or anything else link.status carries.
+    /// </summary>
+    private static string CompanionLinkLine(JsonObject link)
+    {
+        string? Text(string key) => link[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? Scrub(s) : null;
+        var parts = new List<string> { $"state {Text("state") ?? "unknown"}" };
+        void Add(string label, string? value) { if (value is not null) parts.Add($"{label} {value}"); }
+        Add("site", Text("url") is { } url ? OriginForDisplay(url) : null);
+        Add("organization", Text("org"));
+        Add("workgroup", Text("workgroup"));
+        Add("computer", Text("machineName"));
+        Add("version", Text("appVersion"));
+        Add("attached by", Text("attachedBy"));
+        Add("attached at", Text("attachedAt"));
+        if (link["allows"] is JsonObject allows && allows[Link.LinkSettings.YawbleAgentKey] is JsonValue a && a.TryGetValue<bool>(out var on))
+            parts.Add($"yawble-agent {(on ? "allowed" : "not allowed")}");
+        Add("signed calls", Text("signing"));
+        return "Cloud Link: " + string.Join(", ", parts) + ".";
     }
 
     /// <summary>
@@ -1054,7 +1152,10 @@ public sealed class ConciergeReadTools(
                                            "the host runs (programs run on this computer for a team, running or queued) per team, " +
                                            "open decisions across teams, approvals waiting, deliverables blocked on the person and stalled ones (the bell's Blocked on you and Stalled deliverable), " +
                                            "and the Cloud Link state.");
-        yield return Tool(RestartCheck, "Is it safe to restart, update or quit the app now? Answers {safe, hostRuns, agentRuns, says}: the host runs (programs run on this computer for a team) " +
+        yield return Tool(NeedsYou, "Every item the bell shows now (the same list as app.overview, newest first): kind, id, fingerprint, team, title, time, the deliverable, card and request it names, whether it is dismissed, " +
+                                    "and for each kind a plain sentence on why it needs the person and one on what resolves it. Dismissed items are listed after. Reads only. " +
+                                    "Call it first when asked about a notification; it is the state as of the call, so check the live state of what an item names before acting.");
+        yield return Tool(RestartCheck,"Is it safe to restart, update or quit the app now? Answers {safe, hostRuns, agentRuns, says}: the host runs (programs run on this computer for a team) " +
                                         "running or queued and the agent runs going, which a restart would stop. Safe only when both lists are empty. Reads only.");
         yield return Tool("team_git", "Git state per team and writable repository: local and origin branches with last commit, ahead/behind base, merged or not, " +
                                       "open PRs (through gh, when it is signed in on this computer); each member clone's commits not yet in the team repository and its local-only branches; " +

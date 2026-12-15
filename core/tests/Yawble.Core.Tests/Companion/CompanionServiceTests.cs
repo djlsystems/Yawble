@@ -59,6 +59,14 @@ public class CompanionServiceTests : IDisposable
         public List<(string Method, JsonObject? P, Actor? Actor)> Ui { get; } = [];
         public List<(string Method, JsonObject? P)> Board { get; } = [];
         public JsonObject Env = new() { ["KEEP"] = "s3cret-old" };
+        /// <summary>What link.status answers: an attached link carrying fields that must never be shown.</summary>
+        public JsonObject Link = JsonNode.Parse("""
+            {"state":"connected","url":"https://manage.example.test/","machineName":"DESK-1","appVersion":"1.2.3","account":"person@example.test",
+             "org":"Acme","workgroup":"Engineering","attachedBy":"pat","attachedAt":"2026-12-01T10:00:00Z",
+             "instanceId":"inst-abc123","instanceKey":"KEY-SECRET-9","accessToken":"TOKEN-SECRET-7","code":"ATTACH-CODE-5",
+             "pairUrl":"https://manage.example.test/pair?code=ATTACH-CODE-5","allows":{"yawbleAgent":true},"signing":"warn"}
+            """)!.AsObject();
+        public bool LinkFails;
         public JsonObject GitStatus = JsonNode.Parse("""
             {"repoPath":"x","managed":true,"baseBranch":"main","teamBranch":"team/alpha","teamSha":"abc","teamAheadOfBase":2,"teamBehindBase":0,
              "merge":"fast-forward","conflictFiles":[],"origin":null}
@@ -91,7 +99,9 @@ public class CompanionServiceTests : IDisposable
                 }
                 case "teams.env": return Env.DeepClone();
                 case "docs.read": return new JsonObject { ["kind"] = "text", ["text"] = "Release notes: commit 0123456789abcdef shipped the login form." };
-                case "link.status": return new JsonObject { ["state"] = "connected", ["account"] = "person@example.test" };
+                case "link.status":
+                    if (LinkFails) throw new RpcException("link_failed", "the link is not running");
+                    return Link.DeepClone();
                 case "git.status": return GitStatus.DeepClone();
                 case "git.merge": return GitMerge?.DeepClone() ?? new JsonObject { ["outcome"] = "fast-forward", ["message"] = "Fast-forwarded main to team/alpha.", ["changed"] = true, ["sha"] = "abc" };
                 case "policy.teamHosts" or "policy.addTeamHost" or "policy.removeTeamHost":
@@ -387,12 +397,37 @@ public class CompanionServiceTests : IDisposable
 
         var status = await rig.Service.CallAsync(cc, "system_status", [], Ct);
         Assert.False(status.IsError, status.Text);
-        Assert.Contains("Cloud Link: only on the computer itself", status.Text);
-        Assert.DoesNotContain("person@example.test", status.Text);
-        Assert.DoesNotContain(rig.Methods, m => m == "link.status");
+        // The companion is on this computer: it sees the Cloud Link's named fields and never a secret.
+        Assert.Contains("Cloud Link: state connected", status.Text);
+        Assert.Contains("organization Acme", status.Text);
+        Assert.Contains("workgroup Engineering", status.Text);
+        Assert.Contains("computer DESK-1", status.Text);
+        Assert.Contains("site https://manage.example.test/", status.Text);
+        Assert.Contains("yawble-agent allowed", status.Text);
+        Assert.Contains("signed calls warn", status.Text);
+        foreach (var secret in new[] { "KEY-SECRET-9", "TOKEN-SECRET-7", "ATTACH-CODE-5", "inst-abc123", "person@example.test" })
+            Assert.DoesNotContain(secret, status.Text);
 
         var teams = await rig.Service.CallAsync(cc, "team_list", [], Ct);
         Assert.Contains("alpha", teams.Text);
+    }
+
+    [Fact]
+    public async Task CompanionSystemStatus_DetachedLinkSaysOff_AndAFailingCheckSaysNotAvailable()
+    {
+        var rig = await MakeRigAsync();
+        var cc = rig.Client("cc", CompanionLevel.Destructive);
+
+        rig.Link = new JsonObject { ["state"] = "off", ["machineName"] = "DESK-1", ["org"] = null, ["code"] = "ATTACH-CODE-5" };
+        var off = await rig.Service.CallAsync(cc, "system_status", [], Ct);
+        Assert.Contains("Cloud Link: state off", off.Text);
+        Assert.DoesNotContain("organization", off.Text);
+        Assert.DoesNotContain("ATTACH-CODE-5", off.Text);
+
+        rig.LinkFails = true;
+        var failed = await rig.Service.CallAsync(cc, "system_status", [], Ct);
+        Assert.False(failed.IsError, failed.Text);
+        Assert.Contains("Cloud Link: state not available from here", failed.Text);
     }
 
     [Fact]

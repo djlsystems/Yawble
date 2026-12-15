@@ -137,12 +137,15 @@ internal sealed class TriggerSweep
                 WarnTriggerFailed(row, ex);
             }
         }
+        var heldTeams = _store.HeldTeams();
         foreach (var wake in _store.DueWakes(now))
         {
             try
             {
                 var member = _store.Member(wake.MemberId)
                     ?? throw new InvalidOperationException("its member is gone");
+                // A paused (or draining) team is not woken: the wake stays due and is delivered once the team is resumed.
+                if (heldTeams.Contains(member.TeamId)) continue;
                 if (_store.Find(wake.CausationSeq) is null) throw new InvalidOperationException("the message it was asked from is gone");
                 var text = $"Wake-up you asked for earlier (wake_me): {wake.Note}";
                 var seq = _store.InTransaction(() =>

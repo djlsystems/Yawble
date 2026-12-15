@@ -99,7 +99,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.keyNotice",
@@ -109,6 +109,8 @@ public static class RemoteAccess
             "teams.defaults", "concierge.defaults",
             // The role catalog and a team's hire list as shown (saving and removing them are changes).
             "roles.list", "teams.hireList",
+            // The names (never values) a team needs re-entered on another computer: a Visitor may read them.
+            "teams.secretsManifest",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
@@ -201,7 +203,7 @@ public static class RemoteAccess
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
-            "teams.create", "teams.pause", "teams.resume", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
+            "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
             // A team's key, and the one-time notice of the keys the update gave.
@@ -216,7 +218,7 @@ public static class RemoteAccess
             "teams.setDefaults", "teams.generateNames", "concierge.setDefaults",
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
-            "members.add", "members.remove", "members.update",
+            "members.add", "members.remove", "members.update", "members.handOver",
             "alerts.dismiss",
             "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "bus.replyBlocked", "bus.openPath",
             "bus.deliverableExtend", "bus.usageHoldResume",
