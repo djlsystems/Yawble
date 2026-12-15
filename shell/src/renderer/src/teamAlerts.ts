@@ -19,9 +19,11 @@ const KindWords: Record<string, string> = {
   blocked: 'Blocked on you',
   kernelMemoryWarn: 'Kernel memory',
   kernelMemoryHold: 'Runs held',
+  card: 'Card not done',
+  release: 'Release setup',
 };
 
-/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held"; anything else reads "Needs you". */
+/** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held", "Card not done", "Release setup"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
 
 /** The words on a team header, a bell row and a member tile for what is the person's move. */
@@ -45,6 +47,18 @@ export function blockedMembersByTeam(overview: Overview | null | undefined): Rec
 /** The kernel memory watchdog's hold: the one alert that offers Run anyway (ops.kernelMemoryOverride) on itself. */
 export const KernelMemoryHoldKind = 'kernelMemoryHold';
 export const offersRunAnyway = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === KernelMemoryHoldKind;
+
+/** A card left out of Done: its alert opens the board at its team with that card open (the core's cardId; without it, the team's board). */
+export const opensCard = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'card';
+export const cardIdOf = (a: Pick<TeamAlert, 'cardId'>): number | null => (typeof a.cardId === 'number' && Number.isFinite(a.cardId) ? a.cardId : null);
+
+/** What the team's mark in the sidebar opens: the first shown card alert of the team, else nothing (the mark leaves the click to the row). */
+export const cardAlertOfTeam = (teamId: number): TeamAlert | null => shownAlerts.value.find((a) => a.teamId === teamId && opensCard(a)) ?? null;
+
+/** Opens an alert as the bell does (App binds it), so the sidebar's mark does the same. */
+let alertOpener: ((a: TeamAlert) => void) | null = null;
+export function bindAlertOpener(fn: ((a: TeamAlert) => void) | null): void { alertOpener = fn; }
+export function openShownAlert(a: TeamAlert): void { alertOpener?.(a); }
 
 /** Everything that waits for the person, newest first. */
 export function alertsOf(overview: Overview | null | undefined): TeamAlert[] {
