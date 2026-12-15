@@ -65,10 +65,10 @@ public static class BusLimits
     // ------------------------------------------------------------------ write rate, per member
 
     /// <summary>The most bus writes one member makes in <see cref="ShortWindow"/> (a minute, as the refusal says).</summary>
-    public const int WritesPerShortWindow = 100;
+    public const int WritesPerShortWindow = 200;
 
     /// <summary>The most bus writes one member makes in <see cref="LongWindow"/>.</summary>
-    public const int WritesPerLongWindow = 300;
+    public const int WritesPerLongWindow = 600;
 
     public static readonly TimeSpan ShortWindow = TimeSpan.FromMinutes(1);
 
@@ -163,7 +163,7 @@ public static class BusLimits
 
     /// <summary>The refusal a member over its write rate reads.</summary>
     public static BusRefusal TooFast(RateRefusal r) =>
-        new("too_fast", $"you made {N(r.Count)} bus writes in the last {Words(r.Window)}; the limit is {N(WritesPerShortWindow)} a minute and " +
+        new("too_fast", $"the bus write rate limit is reached: you made {N(r.Count)} bus writes in the last {Words(r.Window)}; the limit is {N(WritesPerShortWindow)} a minute and " +
                         $"{N(WritesPerLongWindow)} in {Words(LongWindow)}. Nothing was stored. Slow down: do the work, report once when something changes, " +
                         $"and end your turn when you are done or stuck. The bus takes your next write in about {N((int)Math.Ceiling(r.RetryAfter.TotalSeconds))} seconds.");
 

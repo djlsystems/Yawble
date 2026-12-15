@@ -21,6 +21,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// </summary>
     public bool ChangeEvents { get; set; }
 
+    /// <summary>How bus.openPath opens a checked path on this computer (the shell's default when null). Tests set a recording one.</summary>
+    public Func<string, CancellationToken, Task>? PathOpener { get; set; }
+
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
@@ -38,6 +41,17 @@ internal sealed class OverviewRoutes(BusEngine bus)
             var team = teams.FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("not_found", "no such team");
             var sent = await bus.ReplyToBlockedAsync(team, p.Long("deliverable"), p.Str("text"), ct);
             return new JsonObject { ["seq"] = sent.Seq, ["deliverable"] = sent.CorrelationId };
+        });
+        // Opens a file or folder an entry names (its path) on this computer: {teamId, path} -> {opened: true, path}. Only inside
+        // the team's documents and repository folders; '..', a link, a device form and a program or script are refused.
+        routes.Change("bus.openPath", async (p, ct) =>
+        {
+            var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("no_such_team", "no such team");
+            var repos = bus.Repos ?? throw new RpcException("unavailable", "opening a file needs the app's data folder");
+            var full = OpenPathRules.Resolve(p.Str("path"),
+                [new Teams.TeamDocuments(repos).Root(team), repos.DefaultRepoPath(team), repos.ClonePathFor(team)]);
+            await (PathOpener ?? OpenPathRules.OpenWithShell)(full, ct);
+            return new JsonObject { ["opened"] = true, ["path"] = full };
         });
         // The Teams list's tile size, kept on this computer so the window and the cloud's remote view (whose opaque
         // origin keeps no localStorage) show the same: { size: { w, h } | null }. { w, h } keeps a size, { reset: true }
@@ -258,6 +272,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         ["expiresAt"] = s.ExpiresAt is { } e ? Iso(e) : null,
         ["nudgedAt"] = s.NudgedAt is { } n ? Iso(n) : null,
         ["title"] = s.Title,
+        ["path"] = null,
         ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.StalledActions),
     };
 
@@ -276,6 +291,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         ["member"] = b.Member,
         ["ask"] = b.Ask,
         ["links"] = new JsonArray([.. b.Links.Select(l => (JsonNode)JsonValue.Create(l)!)]),
+        ["path"] = NeedsYouRules.FirstFile(b.Links),
         ["at"] = Iso(b.At),
         ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.BlockedActions),
     };

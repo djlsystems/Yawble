@@ -49,6 +49,10 @@ internal static partial class NeedsYouRules
         return found;
     }
 
+    /// <summary>The first file (not a web link) among an entry's links: the entry's <c>path</c>; null when it names none.</summary>
+    public static string? FirstFile(IReadOnlyList<string> links) =>
+        links.FirstOrDefault(l => !l.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !l.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The blocked report the person has not yet answered, as an entry; null when the thread has none, a question is open
     /// (its own entry), or the person has said something after the report.
