@@ -42,7 +42,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
-import { alertCounts, alertsOf } from './teamAlerts';
+import { alertCounts, alertsOf, bindAlertApi, dismissedAlerts, loadDismissed, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -209,13 +209,17 @@ async function loadAgents() {
 }
 
 /** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
-const alerts = computed(() => alertsOf(overview.value));
+// What the person removed with the x (alerts.dismissed) is left out; an alert whose fingerprint changed shows again.
+bindAlertApi(api);
+const alerts = computed(() => withoutDismissed(alertsOf(overview.value), dismissedAlerts.value));
 const teamAlerts = computed(() => alertCounts(alerts.value));
+watch(alerts, (a) => { shownAlerts.value = a; }, { immediate: true });
+watch(overview, (o) => { if (o && alertsOf(o).length) void loadDismissed(); });
 // The bell's sound, in the app's window only (a remote view is a browser tab, which may not start audio by itself):
 // something new that waits for the person sounds once; what already waits when the window opens does not.
 const alertSoundOn = ref(readAlertSound());
 const alertSound = new AlertSound();
-watch(overview, (o) => { if (o && !api.remote) alertSound.hear(alertsOf(o), alertSoundOn.value); });
+watch(overview, (o) => { if (o && !api.remote) alertSound.hear(withoutDismissed(alertsOf(o), dismissedAlerts.value),alertSoundOn.value); });
 onBeforeUnmount(() => alertSound.destroy());
 /** The bell list's Sound switch: kept, and turning it on plays the sound once so the person knows it. */
 function setAlertSound(on: boolean) {

@@ -25,6 +25,7 @@ import type {
   Trigger, TriggerFire, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
+import type { AlertRef } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
@@ -210,7 +211,9 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
+  'alerts.dismiss': m<AlertRef, unknown>(),
+  'alerts.dismissed': m<None, AlertRef[]>(),
+  'agentProfiles.check':m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
