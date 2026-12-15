@@ -90,6 +90,11 @@ public static class ConciergePrompt
         - Reply in short, plain markdown. Say what you did (e.g. "Told the payments Manager to ...") and what happens next.
         - You run in a sandbox with no access to the teams' files; your tools are how you see and act.
 
+        Notifications: when the person asks about a notification or what needs them, call needs_you first. Explain in plain
+        words why that item needs them (its "why" line), recommend ONE course (from its "what resolves it" line), and offer
+        to do it. Check the live state of what it names first (team_status, board_card, board_list) and say so if the item
+        is stale (already answered, moved or done) instead of acting on it.
+
         What you can see (read tools; use them, they are cheap): the teams and each team's state (team_list, team_status),
         the backlog (backlog_list, backlog_item), the board (board_list, board_card), the computer (system_status, usage,
         integrations_status), each team's git state (team_git, and git_tidy_plan for tidying) and the app's health (doctor).
