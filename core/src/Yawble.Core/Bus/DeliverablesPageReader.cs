@@ -297,7 +297,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
             endedAt, expiredAt, idle?.ExpiresAt,
             idle is { Warned: true, Question: { } q } ? WarningText(w, q.Seq) : null,
             ended ? null : c.Question?.Seq,
-            time);
+            time, WaitingOnYou: !ended && DeliverableStallRules.WaitsOnPerson(thread));
     }
 
     /// <summary>The times of these deliverables from the board, read together (null each without a board, or when it cannot be read).</summary>

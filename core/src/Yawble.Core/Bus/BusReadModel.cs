@@ -165,7 +165,8 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
             endedAt, expiredAt, idle?.ExpiresAt,
             idle is { Warned: true, Question: { } q } ? WarningText(w.Id, q.Seq) : null,
             ended ? null : (idle?.Question ?? OpenQuestion(thread))?.Seq,
-            time ? TimeOf(w.Id, thread, now, () => LiveActivity(now, store, runs, activityOf)) : null);
+            time ? TimeOf(w.Id, thread, now, () => LiveActivity(now, store, runs, activityOf)) : null,
+            WaitingOnYou: !ended && DeliverableStallRules.WaitsOnPerson(thread));
     }
 
     /// <summary>The deliverable's time from the board (null without one, or when it cannot be read: the list still answers).</summary>

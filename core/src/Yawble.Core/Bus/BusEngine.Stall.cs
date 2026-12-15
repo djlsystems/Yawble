@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Yawble.Core.Bus;
 
 /// <summary>
@@ -73,6 +75,50 @@ public sealed partial class BusEngine
     /// oldest first. Never waits for the gate: app.overview answers while it is held.
     /// </summary>
     public IReadOnlyList<StallRaise> StallRaises() => _stall.Raises();
+
+    /// <summary>Called (under the gate: it must not call back into the bus) once per deliverable newly blocked on the person: the core tells the screens that Needs you changed.</summary>
+    public Action<BlockedOnPerson>? BlockedRaised
+    {
+        get => _stall.BlockedRaised;
+        set => _stall.BlockedRaised = value;
+    }
+
+    /// <summary>
+    /// The open deliverables a Manager or member is blocked on the person for, at the watcher's last check, oldest first (the
+    /// Needs you entries with the ask and the files to review). A question (needs_decision) is its own entry, not here.
+    /// Never waits for the gate.
+    /// </summary>
+    public IReadOnlyList<BlockedOnPerson> BlockedOnPersonNow() => _stall.Blocked();
+
+    /// <summary>
+    /// The person's reply to a deliverable blocked on them: the team's Manager is told it, in the deliverable (which wakes it,
+    /// and settles the entry). Refused when the text is empty, the deliverable is not the team's, or it is not blocked on the person.
+    /// </summary>
+    public async Task<Message> ReplyToBlockedAsync(string team, long correlation, string reply, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reply)) throw new BusRefusal("empty_reply", "say what to tell the Manager");
+        BlockedOnPerson entry;
+        string managerName;
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var teamId = TeamId(team);
+            EnsureTeamDeliverable(teamId, correlation);
+            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation))
+                ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
+            managerName = _store.TeamMembers(teamId).Single(m => m.Role == MemberRole.Manager).Name;
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+        var text = $"The person replied to {entry.Member}'s blocked report (\"{Clip(entry.Ask)}\"):\n\n{reply.Trim()}";
+        var sent = await PersonTellAsync(team, managerName, text, correlation, ct, new JsonObject { [NeedsYouRules.ReplyMarker] = true });
+        await WithGate(() => { _stall.ForgetBlocked(correlation); return 0; }, ct);
+        return sent;
+    }
+
+    private static string Clip(string s) => s.Length <= 200 ? s : s[..199] + "…";
 
     /// <summary>
     /// The deliverables at a dead end at the watcher's last check, with when it first saw each (the team row's "stalled

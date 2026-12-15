@@ -13,13 +13,14 @@ namespace Yawble.Core.Bus;
 /// <param name="ExpiresAt">When it will expire if nothing happens (open and idle only; null while something works it or is due to).</param>
 /// <param name="ExpiryWarning">The warning given for a deliverable that waits on the person's answer ("#12 will expire tomorrow; ...").</param>
 /// <param name="Question">The question an open deliverable waits on the person's answer to (its needs-decision message, as bus.decisions' id); null when none.</param>
+/// <param name="WaitingOnYou">Open, and the next move is the person's: a question waits on their answer, or a Manager or member is blocked on them with no word from them since. The team header and the bell say "Waiting on you" from it.</param>
 /// <param name="Time">Its overall time (created to its end, or now while open) and where that time went; null without a board.</param>
 /// <param name="RetroOf">A Manager's retrospective: the completed deliverable it looks back on (its root's retroOf); null for any other.</param>
 public sealed record DeliverableSummary(
     long Id, string Title, string? Owner, string State, bool Undeclared, IReadOnlyList<string> Busy, string? Ending,
     DateTimeOffset StartedAt, DateTimeOffset LastAt, int Messages,
     DateTimeOffset? EndedAt = null, DateTimeOffset? ExpiredAt = null, DateTimeOffset? ExpiresAt = null, string? ExpiryWarning = null, long? Question = null,
-    Board.TimeSummary? Time = null, long? RetroOf = null);
+    Board.TimeSummary? Time = null, long? RetroOf = null, bool WaitingOnYou = false);
 
 /// <summary>
 /// The person's hold on a deliverable: see each one's state, close one, stop what

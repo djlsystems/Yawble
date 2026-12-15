@@ -94,7 +94,7 @@ public static class RemoteAccess
             // app.teamsSort: the Teams page's table sort as kept (keeping one, app.setTeamsSort, is a change).
             // app.membersView: the member list's view (tiles or details) as kept (keeping one, app.setMembersView, is a change).
             // app.membersSort: the member list's table sort as kept (keeping one, app.setMembersSort, is a change).
-            "app.overview", "app.version", "app.teamTiles", "app.teamsView", "app.teamsSort", "app.membersView", "app.membersSort", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
+            "app.overview", "app.needsYou", "app.version", "app.teamTiles", "app.teamsView", "app.teamsSort", "app.membersView", "app.membersSort", "monitor.snapshot", "monitor.messages", "monitor.message.get", "monitor.steps", "monitor.codeEvents",
             // The Monitor's Read the web lines (one per run and host) and the sites a team read (Team settings > Network).
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
@@ -218,7 +218,7 @@ public static class RemoteAccess
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
             "alerts.dismiss",
-            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
+            "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "bus.replyBlocked",
             "bus.deliverableExtend", "bus.usageHoldResume",
             "goals.save", "goals.delete", "goals.assign",
             "policy.saveGlobal", "policy.saveOverride", "policy.saveLoosen", "policy.removeTeamHost", "policy.addTeamHost", "policy.addTeamFolder", "policy.removeTeamFolder",
