@@ -28,12 +28,23 @@ public class TeamsUnderOneLimitTests
     {
         using var db = new TempDb();
         await using var sandboxes = new StandInSandboxes();
-        // The queue is watched by snapshots, and a queued entry can live for less than one snapshot interval (the
-        // Managers' runs end right after their tells). So each Manager holds its slot after telling until the watcher has
-        // seen agents of BOTH teams queued: the test waits for that state instead of hoping a snapshot catches it.
-        var bothTeamsSeenQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var runner = new ScriptedRunner { Default = (run, ct) => TeamScript(run, sandboxes, bothTeamsSeenQueued.Task, ct) };
-        var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { MaxConcurrentAgents = () => 3, SafetyPoll = TimeSpan.FromMilliseconds(200) });
+        // A queued entry can live for less than any sampling interval (the Managers' runs end right after their tells).
+        // So each Manager holds its slot after telling until the scheduler's snapshot shows agents of BOTH teams queued:
+        // the state is held steady by the Managers themselves, so reading it is not a race. Every queue the Manager
+        // reads is kept for the assertions below.
+        var labels = new List<QueuedEntry>();
+        BusEngine engine = null!;
+        async Task BothTeamsQueued() => await Wait.UntilAsync(async () =>
+        {
+            var snap = await engine.SchedulerSnapshotAsync(Ct);
+            lock (labels)
+            {
+                labels.AddRange(snap.Queue);
+                return labels.Any(q => q.Team == "Alpha") && labels.Any(q => q.Team == "Beta");
+            }
+        }, "agents of both teams queued", TimeSpan.FromSeconds(20));
+        var runner = new ScriptedRunner { Default = (run, ct) => TeamScript(run, sandboxes, BothTeamsQueued, ct) };
+        engine = new BusEngine(db.OpenStore(), runner, new BusOptions { MaxConcurrentAgents = () => 3, SafetyPoll = TimeSpan.FromMilliseconds(200) });
         try
         {
             foreach (var team in new[] { "Alpha", "Beta" })
@@ -47,7 +58,6 @@ public class TeamsUnderOneLimitTests
             var beta = await engine.PersonTellAsync("Beta", "Manager", "add a /version endpoint and its test", ct: Ct);
 
             // Watch what the UI would show while the teams contend.
-            var labels = new List<QueuedEntry>();
             var maxRunning = 0;
             using var watching = new CancellationTokenSource();
             var watcher = Task.Run(async () =>
@@ -61,11 +71,7 @@ public class TeamsUnderOneLimitTests
                     Assert.Equal(Enumerable.Range(1, snap.Queue.Count), snap.Queue.Select(q => q.Position));
                     Assert.Equal(snap.Running, snap.Teams.Sum(t => t.Running));
                     Assert.Equal(snap.Queued, snap.Teams.Sum(t => t.Queued));
-                    lock (labels)
-                    {
-                        labels.AddRange(snap.Queue);
-                        if (labels.Any(q => q.Team == "Alpha") && labels.Any(q => q.Team == "Beta")) bothTeamsSeenQueued.TrySetResult();
-                    }
+                    lock (labels) labels.AddRange(snap.Queue);
                     try { await Task.Delay(10, watching.Token); } catch (OperationCanceledException) { }
                 }
             }, Ct);
@@ -128,7 +134,7 @@ public class TeamsUnderOneLimitTests
     }
 
     /// <summary>A Manager splits the task between ada and ben, then declares; members hold a stand-in sandbox.</summary>
-    private static async Task<RunResult> TeamScript(RunContext run, StandInSandboxes sandboxes, Task bothTeamsSeenQueued, CancellationToken ct)
+    private static async Task<RunResult> TeamScript(RunContext run, StandInSandboxes sandboxes, Func<Task> bothTeamsQueued, CancellationToken ct)
     {
         if (run.Member.Role == MemberRole.Manager)
         {
@@ -138,7 +144,7 @@ public class TeamsUnderOneLimitTests
                 await run.TellAsync("ben", "part 2: its test", ct);
                 // Hold the slot until both teams' agents have been seen queued (bounded: after a timeout the test's
                 // "agents of both teams waited" assertion reports it).
-                try { await bothTeamsSeenQueued.WaitAsync(TimeSpan.FromSeconds(20), ct); } catch (TimeoutException) { }
+                try { await bothTeamsQueued(); } catch (Xunit.Sdk.XunitException) { }
                 return RunResult.Ok;
             }
             try

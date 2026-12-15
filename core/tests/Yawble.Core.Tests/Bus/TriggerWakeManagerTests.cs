@@ -89,7 +89,7 @@ public class TriggerWakeManagerTests
             var t = await engine.SaveTriggerAsync(Daily(ada.Id), Ct);
             await engine.RunTriggerNowAsync(t.Id, Ct);
             await handedBack.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-            await Task.Delay(600, Ct); // several pump passes while Ada's run is still open
+            await WaitUntilManagerWaitsForRun(engine); // the bus has seen the hand-back and holds it while Ada's run is still open
             Assert.Equal(0, ManagerRuns(runner));
 
             release.SetResult();
@@ -184,6 +184,10 @@ public class TriggerWakeManagerTests
         Assert.Null(WakeManagerPolicy.OfRun([Instruction("trigger:4"), Instruction("Alpha/Manager")])); // the Manager waits on its tell
     }
 
+    private static Task WaitUntilManagerWaitsForRun(BusEngine engine) =>
+        Wait.UntilAsync(async () => (await engine.TeamStatusAsync("Alpha", Ct)).Single(s => s.Name == "Manager").WaitState == WaitStates.WaitsForRun,
+            "the Manager's delivery to wait for Ada's run");
+
     [Fact]
     public async Task AMembersHandback_WaitsForTheEndOfItsRun_ThenReachesTheManagerWithTheRunsEnd_InOneRun()
     {
@@ -202,7 +206,7 @@ public class TriggerWakeManagerTests
         {
             await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
             await handedBack.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-            await Task.Delay(600, Ct);
+            await WaitUntilManagerWaitsForRun(engine);
             Assert.Equal(0, ManagerRuns(runner));
 
             release.SetResult();
