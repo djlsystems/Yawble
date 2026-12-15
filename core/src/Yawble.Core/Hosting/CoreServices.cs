@@ -501,7 +501,7 @@ public sealed class CoreServices : IAsyncDisposable
         {
             var link = Link.Status();
             return Yawble.Core.Credentials.YawbleCloudLink.From(Text(link["url"]), Text(link["instanceId"]),
-                Text(link["instanceName"]) ?? Environment.MachineName);
+                Environment.MachineName);
         };
         _yawbleAgent.LinkOrgName = () => Text(Link.Status()["org"]);
         Link.AgentAccess = _yawbleAgent.Access;
