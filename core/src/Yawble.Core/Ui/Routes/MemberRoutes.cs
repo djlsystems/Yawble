@@ -13,7 +13,7 @@ internal sealed class MemberRoutes(BusEngine engine, TerminalHub terminals) : Bu
     {
         routes.Read("members.get", async (p, ct) => S(await MemberAsync(p.Long("memberId"), ct)));
         routes.Change("members.add", async (p, ct) => S(await bus.AddMemberAsync(p.Long("teamId"), p.Str("name"), p.Str("cli"), ct)));
-        routes.Read("members.handOver", async (p, ct) => S(await bus.MemberHandOverAsync(p.Long("memberId"), ct)));
+        routes.Change("members.handOver", async (p, ct) => S(await bus.MemberHandOverAsync(p.Long("memberId"), ct)));
         routes.Change("members.remove", async (p, ct) => await RemoveMemberAsync(p.Long("memberId"), p.OptStr("handOverTo"), ct));
         routes.Change("members.update", async (p, ct) => S(await bus.UpdateMemberAsync(p.Long("memberId"), p.Str("cli"), p.OptStr("instructions") ?? "",
             p.OptStr("model") ?? "", p.OptStr("credential") ?? "default", ct, p.Flag("removeConflictingGrants"))));
