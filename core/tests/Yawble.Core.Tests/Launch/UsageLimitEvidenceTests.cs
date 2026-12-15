@@ -450,6 +450,51 @@ public class UsageLimitEvidenceTests
     [InlineData("")]
     public void NoLimit_IsNoReading(string text) => Assert.Null(UsageLimitEvidence.FromText(text, Now, TimeZoneInfo.Utc));
 
+    // ------------------------------------------------------------------ copilot quota wording (not from a real capture)
+
+    [Theory]
+    [InlineData("You've reached your monthly chat messages quota.")]
+    [InlineData("Error: YOU HAVE REACHED YOUR MONTHLY CHAT MESSAGES QUOTA")]
+    [InlineData("monthly chat message quota reached")]
+    [InlineData("Copilot: no quota remaining")]
+    [InlineData("No Quota Left for this account")]
+    [InlineData("error: no_quota_remaining")]
+    public void CopilotQuotaWording_IsAUsageLimit(string text)
+    {
+        Assert.True(UsageLimitEvidence.NamesAUsageLimit(text));
+        var reading = UsageLimitEvidence.FromText(text, Now, TimeZoneInfo.Utc);
+        Assert.NotNull(reading);
+        Assert.Equal(UsageLimitKinds.Usage, reading!.Kind);
+        Assert.False(reading.Known);
+    }
+
+    [Theory]
+    [InlineData("write failed: disk quota for user build is low")]
+    [InlineData("the quota file was updated")]
+    [InlineData("quota check passed, 5 remaining")]
+    [InlineData("monthly report generated; quota unchanged")]
+    [InlineData("monthly one two three four five quota")]
+    [InlineData("there is no quota to remaining configure")]
+    public void OrdinaryQuotaMentions_AreNotAUsageLimit(string text)
+    {
+        Assert.False(UsageLimitEvidence.NamesAUsageLimit(text));
+        Assert.Null(UsageLimitEvidence.FromText(text, Now, TimeZoneInfo.Utc));
+    }
+
+    [Fact]
+    public void RateLimitWithQuotaWord_StaysARateLimit()
+    {
+        var reading = UsageLimitEvidence.FromText("429 per-minute rate limit, quota window 60s", Now, TimeZoneInfo.Utc);
+        Assert.Equal(UsageLimitKinds.Rate, reading!.Kind);
+    }
+
+    [Fact]
+    public void CopilotQuotaWording_MaskingIsUnchanged()
+    {
+        var kept = UsageLimitEvidence.Evidence("monthly chat messages quota reached for Bearer FAKEtokenvalue123", null)!;
+        Assert.Equal("monthly chat messages quota reached for <redacted>", kept);
+    }
+
     // ------------------------------------------------------------------ evidence
 
     [Fact]
