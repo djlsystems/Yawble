@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -7,6 +7,7 @@ import { ago } from '../board/cards';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
 import { agentPillText, agentPillTitle } from '../memberModel';
 import { newestAt, nextMembersSort, orderMembers, reportOf, shownRole } from '../membersOrder';
+import { placePopover, type PopoverPlacement } from '../popoverPlacement';
 import { membersSort, setMembersSort, type MembersSortKey } from '../membersSort';
 import { usePhone } from '../phone';
 import { openScript } from '../scripts/scripts';
@@ -78,22 +79,52 @@ const canStop = (c: AgentCard) => c.state === 'running';
 const openMenu = ref<number | null>(null);
 const opening = ref<number | null>(null);
 const rowError = ref<{ id: number; text: string } | null>(null);
+/** The open menu lives in the page's body (a portal), not in the table's scroll box; this is where it sits. */
+let menuEl: HTMLElement | null = null;
+/** A function ref: the menu is inside the rows' v-for, where a plain ref would be an array. */
+function setMenuEl(el: unknown) { menuEl = el instanceof HTMLElement ? el : null; }
+const menuAt = ref<PopoverPlacement | null>(null);
+let menuButton: HTMLElement | null = null;
+const menuStyle = computed(() => {
+  const p = menuAt.value;
+  if (!p) return { visibility: 'hidden' };
+  return { right: `${p.right}px`, maxHeight: `${p.maxHeight}px`, ...(p.side === 'up' ? { bottom: `${p.bottom}px` } : { top: `${p.top}px` }) };
+});
+function placeMenu() {
+  if (!menuButton || !menuEl) return;
+  const r = menuButton.getBoundingClientRect();
+  menuAt.value = placePopover(r, menuEl.getBoundingClientRect().height, window.innerHeight, window.innerWidth);
+}
+function closeMenu() { openMenu.value = null; }
 function onDocDown(e: Event) {
   const t = e.target;
   if (!(t instanceof Node)) return;
   if ((t instanceof Element ? t : t.parentElement)?.closest?.('[data-test=member-more-menu], [data-test=member-more]')) return;
-  openMenu.value = null;
+  closeMenu();
 }
-function onKey(e: KeyboardEvent) { if (e.key === 'Escape') openMenu.value = null; }
+function onKey(e: KeyboardEvent) { if (e.key === 'Escape') closeMenu(); }
+function onScroll(e: Event) { if (!(e.target instanceof Node && menuEl?.contains(e.target))) closeMenu(); }
+function listen(on: boolean) {
+  const f = on ? document.addEventListener : document.removeEventListener;
+  const w = on ? window.addEventListener : window.removeEventListener;
+  f.call(document, 'pointerdown', onDocDown, true); f.call(document, 'keydown', onKey as EventListener);
+  f.call(document, 'scroll', onScroll, true); w.call(window, 'resize', closeMenu);
+}
 watch(openMenu, (id) => {
-  if (id != null) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey); }
-  else { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
+  menuAt.value = null;
+  listen(id != null);
+  if (id == null) menuButton = null;
 });
-onBeforeUnmount(() => { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); });
+onBeforeUnmount(() => listen(false));
 
-function toggleMenu(id: number) { openMenu.value = openMenu.value === id ? null : id; }
-function pickMenu(c: AgentCard, f: () => void) { openMenu.value = null; f(); }
-
+async function toggleMenu(id: number, e: Event) {
+  if (openMenu.value === id) { closeMenu(); return; }
+  menuButton = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+  openMenu.value = id;
+  await nextTick();
+  placeMenu();
+}
+function pickMenu(c: AgentCard, f: () => void) { closeMenu(); f(); }
 async function openInteractive(c: AgentCard) {
   if (opening.value != null || !canOpen(c)) return;
   rowError.value = null;
@@ -155,8 +186,8 @@ function exactTime(c: AgentCard): string | undefined {
             <button v-if="c.kind === 'script'" type="button" class="row-btn" data-test="script-member-open" @click="openMemberScript(c)">Open script</button>
             <span v-else class="menu-wrap">
               <button type="button" class="row-btn icon" :class="{ on: openMenu === c.member.id }" title="Actions" :aria-label="`${displayName(c.member.name)}: actions`"
-                aria-haspopup="menu" :aria-expanded="openMenu === c.member.id" data-test="member-more" @click="toggleMenu(c.member.id)"><Icon name="menu" :size="16" /></button>
-              <span v-if="openMenu === c.member.id" class="menu" role="menu" data-test="member-more-menu">
+                aria-haspopup="menu" :aria-expanded="openMenu === c.member.id" data-test="member-more" @click="toggleMenu(c.member.id, $event)"><Icon name="menu" :size="16" /></button>
+              <Teleport to="body"><span v-if="openMenu === c.member.id" :ref="setMenuEl" class="menu" :class="{ phone }" :style="menuStyle" role="menu" data-test="member-more-menu" :data-side="menuAt?.side">
                 <button v-if="!remote" type="button" role="menuitem" data-test="open-interactive-cli" :disabled="!canOpen(c) || opening === c.member.id" :aria-busy="opening === c.member.id"
                   title="Opens this agent's terminal window, where the interactive CLI runs" @click="pickMenu(c, () => openInteractive(c))"><span class="mi">&gt;_</span> Open interactive CLI</button>
                 <button v-if="c.hasClone" type="button" role="menuitem" data-test="open-code" @click="pickMenu(c, () => emit('code', c))"><span class="mi mono">&lt;/&gt;</span> Code</button>
@@ -166,7 +197,7 @@ function exactTime(c: AgentCard): string | undefined {
                   <span class="mi">■</span> {{ hold(c) === 'stop' ? 'Stopping…' : 'Stop' }}</button>
                 <button v-if="c.member.role === 'member'" type="button" role="menuitem" class="danger" data-test="remove-agent" :disabled="c.state === 'running' || !!hold(c)" :aria-busy="hold(c) === 'remove'"
                   @click="pickMenu(c, () => emit('remove', c))"><span class="mi">🗑</span> {{ hold(c) === 'remove' ? 'Removing…' : 'Remove agent' }}</button>
-              </span>
+              </span></Teleport>
             </span>
             <span v-if="rowError?.id === c.member.id" class="error" data-test="member-row-error">{{ rowError.text }}</span>
           </td>
@@ -178,9 +209,9 @@ function exactTime(c: AgentCard): string | undefined {
 
 <style scoped>
 /* The table scrolls sideways in its own wrapper when the page is narrower (a phone), never the page. */
-.members-table-wrap { overflow-x: auto; max-width: 100%; margin: 12px 0; }
+.members-table-wrap { overflow: auto; max-width: 100%; margin: 12px 0; flex: 1 1 0; min-height: 0; }
 .list { width: 100%; border-collapse: collapse; font-size: 13px; }
-.list th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.list th { position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .list td { padding: 6px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
 .list tr[data-test=members-row]:hover td { background: var(--hover); }
 .list tr.picked td { background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
@@ -202,7 +233,7 @@ function exactTime(c: AgentCard): string | undefined {
 .row-btn:disabled { opacity: .5; }
 .row-btn.icon { justify-content: center; padding: 0 6px; min-width: 30px; }
 .row-btn.on { background: var(--chip); }
-.menu { position: absolute; right: 0; top: calc(100% + 2px); z-index: 5; display: flex; flex-direction: column; min-width: 240px; padding: 4px;
+.menu { position: fixed; z-index: 1000; overflow-y: auto; box-sizing: border-box; max-width: calc(100vw - 16px); display: flex; flex-direction: column; min-width: 240px; padding: 4px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
 .menu button { display: flex; align-items: center; gap: 8px; justify-content: flex-start; text-align: left; border: 0; background: transparent;
   padding: 0 10px; min-height: 32px; font-size: 13px; white-space: nowrap; color: inherit; cursor: pointer; }
@@ -232,7 +263,7 @@ function exactTime(c: AgentCard): string | undefined {
 .phone .pk input { width: 20px; height: 20px; }
 .phone .sort { min-height: 44px; }
 .phone .row-btn { height: 44px; min-width: 44px; padding: 0 10px; }
-.phone .menu button { min-height: 44px; font-size: 14px; }
+.menu.phone button { min-height: 44px; font-size: 14px; }
 @media (max-width: 759.98px) {
   .pkhit { width: 44px; height: 44px; }
   .pk input { width: 20px; height: 20px; }
