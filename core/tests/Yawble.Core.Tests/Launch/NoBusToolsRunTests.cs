@@ -19,10 +19,9 @@ namespace Yawble.Core.Tests.Launch;
 /// Copilot runs on its gateway-held sign-in: its launch first asks GitHub whether the stored token is accepted, and that
 /// answer is faked here (<see cref="CopilotSignInCheck.Send"/>), so no request leaves the process and no real token is held.
 /// The check does not depend on the CLI (the bus server and the bus runner decide it).
-/// Antigravity's and Copilot's sign-ins are read from the host credential store, faked here, so the class runs in the
-/// store's collection (which also keeps the swapped GitHub answer to this class).
+/// Antigravity's and Copilot's sign-ins are read from the host credential store, faked here; the swapped store and
+/// GitHub answer belong to each test's own flow, so the class runs beside others.
 /// </summary>
-[Collection(SignInStoreCollection.Name)]
 public class NoBusToolsRunTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
