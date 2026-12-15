@@ -98,7 +98,7 @@ const openFile = (e: NeedsYouBlocked) => run(`file:${keyOf(e)}`, async () => {
   if (e.path) await props.api.call('bus.openPath', { teamId: e.teamId, path: e.path });
 }, (err) => openPathErrorText(err, e.path ?? ''));
 
-const replyText =(e: NeedsYouBlocked) => replies.value[keyOf(e)] ?? '';
+const replyText = (e: NeedsYouBlocked) => replies.value[keyOf(e)] ?? '';
 const canReply = (e: NeedsYouBlocked) => replyText(e).trim().length > 0;
 const reply = (e: NeedsYouBlocked) => run(`reply:${keyOf(e)}`, async () => {
   if (!canReply(e)) return;
