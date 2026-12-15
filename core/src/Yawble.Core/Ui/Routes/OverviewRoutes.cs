@@ -26,7 +26,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
     {
         routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
         // The stalled and blocked-on-the-person Needs you entries, oldest first: { entries: [...] } (entry shapes: StalledEntry, BlockedEntry).
-        routes.Read("needsYou.entries", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject
+        routes.Read("app.needsYou", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject
         {
             ["entries"] = new JsonArray([.. bus.StallRaises().Select(s => StalledEntry(s)).Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
                 .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),

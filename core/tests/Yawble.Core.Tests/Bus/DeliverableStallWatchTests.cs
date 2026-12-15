@@ -296,7 +296,8 @@ public class DeliverableStallWatchTests
             var overview = (await OverviewAsync(engine, db))!.AsObject();
             Assert.Equal(1, overview["needsYou"]!.GetValue<int>());
             var alert = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "stalled")!;
-            Assert.Equal(($"Team Alpha: deliverable {root.Seq} stalled", "Alpha"), (alert["title"]!.GetValue<string>(), alert["team"]!.GetValue<string>()));
+            // The bell names the deliverable and the team shows once beside it (no "Team Alpha: ..." in the title).
+            Assert.Equal(("plan the work (stalled)", "Alpha"), (alert["title"]!.GetValue<string>(), alert["team"]!.GetValue<string>()));
             Assert.Equal("stalled", overview["newest"]!["kind"]!.GetValue<string>());
             var listed = Assert.Single(overview["stalls"]!.AsArray())!;
             Assert.Equal((root.Seq, "Alpha"), (listed["deliverable"]!.GetValue<long>(), listed["team"]!.GetValue<string>()));
