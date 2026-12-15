@@ -26,6 +26,7 @@ public class AuditClassificationTests
         "agents.stopTest",
         "agents.test",
         "agents.update",
+        "alerts.dismiss",
         "backlog.add",
         "backlog.archive",
         "backlog.attach",

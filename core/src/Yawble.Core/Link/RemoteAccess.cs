@@ -113,6 +113,8 @@ public static class RemoteAccess
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
             "bus.decisions", "bus.oldDecisions", "bus.deliverables",
+            // The bell notifications the person dismissed (dismissing one, alerts.dismiss, is a change).
+            "alerts.dismissed",
             // Rate and usage holds as shown (Resume, bus.usageHoldResume, is a change).
             "bus.usageHolds",
             // The Deliverables page: every team's deliverables, and one in full (its spec only when the viewer may read the backlog; ShapeResult).
@@ -215,6 +217,7 @@ public static class RemoteAccess
             "roles.save", "roles.remove", "teams.setHireList",
             "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog",
             "members.add", "members.remove", "members.update",
+            "alerts.dismiss",
             "bus.tellManager", "bus.answer", "bus.closeObsolete", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable",
             "bus.deliverableExtend", "bus.usageHoldResume",
             "goals.save", "goals.delete", "goals.assign",

@@ -25,6 +25,16 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal void Register(RouteTable routes)
     {
         routes.Read("app.overview", async (p, ct) => await OverviewAsync(ct));
+        // The bell: { kind, id, fingerprint } hides that notification until its fingerprint changes (a new stall, conflict
+        // or warning shows again). It approves, denies and answers nothing. alerts.dismissed lists what is kept:
+        // [{ kind, id, fingerprint }].
+        routes.Change("alerts.dismiss", async (p, ct) =>
+        {
+            var d = await bus.DismissAlertAsync(p.OneOf("kind", BusStore.DismissableKinds), AlertId(p), p.OptStr("fingerprint") ?? "", ct);
+            return new JsonObject { ["kind"] = d.Kind, ["id"] = d.Id, ["fingerprint"] = d.Fingerprint };
+        });
+        routes.Read("alerts.dismissed", async (p, ct) =>
+            new JsonArray([.. (await bus.AlertDismissalsAsync(ct)).Select(d => (JsonNode)new JsonObject { ["kind"] = d.Kind, ["id"] = d.Id, ["fingerprint"] = d.Fingerprint })]));
         // The Teams list's tile size, kept on this computer so the window and the cloud's remote view (whose opaque
         // origin keeps no localStorage) show the same: { size: { w, h } | null }. { w, h } keeps a size, { reset: true }
         // forgets it; both answer what is kept now.
@@ -54,6 +64,14 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.membersSort", async (p, ct) => MembersSortAnswer(await bus.MembersSortAsync(ct)));
         routes.Change("app.setMembersSort", async (p, ct) => MembersSortAnswer(await bus.SetMembersSortAsync(MembersSortArg(p), ct)));
     }
+
+    /// <summary>A notification's id: text or a whole number (a question's seq), kept as text.</summary>
+    private static string AlertId(RpcArgs p) => p["id"] switch
+    {
+        JsonValue v when v.TryGetValue<string>(out var s) && s.Length > 0 => s,
+        JsonValue v when v.TryGetValue<long>(out var n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        _ => throw new RpcException(ArgErrors.BadParams, "id is required"),
+    };
 
     private static JsonObject TeamsSortAnswer(TeamsTableSort? s) =>
         new() { ["sort"] = s is null ? null : new JsonObject { ["key"] = s.Key, ["dir"] = s.Dir } };
