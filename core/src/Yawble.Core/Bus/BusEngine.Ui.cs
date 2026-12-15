@@ -272,6 +272,12 @@ public sealed partial class BusEngine
             var how = HowNow();
             changes.RecordSubjectChange(kind, subject, new Agents.Profiles.AgentSetting(before.Cli, before.Model), new Agents.Profiles.AgentSetting(after.Cli, after.Model), how);
         }
+        // The agent or model changed: the team's open deliverables nobody works wake in place (no new deliverable needed).
+        if (before is not null && (!string.Equals(before.Cli, after.Cli, StringComparison.Ordinal) || !string.Equals(before.Model, after.Model, StringComparison.Ordinal)))
+        {
+            await WakeStoppedDeliverablesAsync(after.Team, ChangeText(after.Name, new Agents.Profiles.AgentSetting(before.Cli, before.Model),
+                new Agents.Profiles.AgentSetting(after.Cli, after.Model)), ct);
+        }
         return after;
     }
 
