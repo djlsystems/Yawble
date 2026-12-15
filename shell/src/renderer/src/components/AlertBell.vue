@@ -6,7 +6,7 @@ import { errorText } from '../api';
 import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
-import { alertKindSays, alertsSay, dismissAlerts, offersRunAnyway } from '../teamAlerts';
+import { alertKindSays, alertsSay, dismissAlerts, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
 // person. A click lists what waits, newest first, each with its team; choosing one opens that team's page (one with
@@ -89,6 +89,7 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
         <button class="bell-row" type="button" role="menuitem" data-test="alert-row" :data-kind="a.kind" @click="choose(a)">
           <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
           <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
+          <span v-if="waitsOnYou(a)" class="bell-waiting" data-test="alert-waiting">{{ WaitingOnYouText }}</span>
           <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
         </button>
         <button class="bell-x" type="button" data-test="alert-dismiss" title="Remove this notification" aria-label="Remove this notification" @click="dismiss(a)"><Icon name="close" :size="14" /></button>
@@ -124,6 +125,7 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 .bell-row:hover, .bell-row:focus-visible { background: var(--hover); }
 .bell-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bell-kind { font-size: 12px; color: var(--state-decision); white-space: nowrap; }
+.bell-waiting { grid-column: 1 / -1; justify-self: start; padding: 0 8px; border-radius: 10px; background: var(--state-decision); color: var(--on-accent); font-size: 11px; font-weight: 700; line-height: 16px; }
 .bell-title { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .bell-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; }
 .bell-run { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font-size: 12px; cursor: pointer; }

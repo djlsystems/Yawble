@@ -2,6 +2,7 @@
 import { vChange } from '../remoteAccess';
 import TeamStateChip from './TeamStateChip.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
@@ -65,6 +66,8 @@ const PhoneActivityRows = 5;
 
 /** The header's host-run counts (TeamSummary hostRunning / hostQueued) and the team's runs from the overview. */
 const hostChips = computed(() => hostCountChips(props.team));
+/** The header's "Waiting on you": a question, a blocked report or a stall of this team waits on the person. */
+const teamWaiting = computed(() => !props.team.archived && teamWaitsOnYou(props.team, shownAlerts.value));
 const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
@@ -413,6 +416,7 @@ defineExpose({ refresh, openDocuments });
       <div class="titleline" data-test="team-title">
         <h2><span class="title-prefix">Team </span>{{ team.name }}</h2>
         <TeamStateChip :team="team" :hold="teamHold" class="page-state" data-test="team-page-state" />
+        <span v-if="teamWaiting" class="waiting-on-you" data-test="team-waiting-on-you" title="A question, a blocked report or a stalled deliverable of this team waits on you">{{ WaitingOnYouText }}</span>
         <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
@@ -596,6 +600,7 @@ h2 { font-size: 16px; margin: 0; }
 .teamhead { display: flex; flex-direction: column; gap: 8px; }
 .titleline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titleline h2 { font-size: 18px; margin: 0 6px 0 0; }
+.waiting-on-you { font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 12px; background: var(--state-decision); color: var(--on-accent); white-space: nowrap; }
 .kpi { font-size: 12.5px; color: var(--ink-soft); background: var(--chip); border-radius: 12px; padding: 2px 10px; white-space: nowrap; }
 .kpi b { color: var(--ink); font-weight: 600; margin-right: 3px; }
 .kpi.live { background: var(--ok-bg); color: var(--ok); }
