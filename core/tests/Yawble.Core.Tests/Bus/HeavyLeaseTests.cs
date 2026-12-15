@@ -746,7 +746,7 @@ public class HeavyLeaseTests
     }
 
     [Fact]
-    public void HeavyWorkAtOnce_IsAGlobalPolicySetting_DefaultOne_OneToEight()
+    public void HeavyWorkAtOnce_IsAGlobalPolicySetting_DefaultOne_OneToSixteen()
     {
         Assert.Equal(1, GlobalPolicy.Default.App.HeavyWorkAtOnce);
         var json = GlobalPolicy.Default.ToJson();
@@ -755,9 +755,9 @@ public class HeavyLeaseTests
         Assert.Equal(3, GlobalPolicy.Parse(json.ToJsonString()).App.HeavyWorkAtOnce);
         json["app"]!.AsObject().Remove("heavyWorkAtOnce");
         Assert.Equal(1, GlobalPolicy.Parse(json.ToJsonString()).App.HeavyWorkAtOnce); // a saved policy from before
-        Assert.Empty(PolicyMerger.CheckGlobal(GlobalPolicy.Default with { App = GlobalPolicy.Default.App with { HeavyWorkAtOnce = 8 } }));
-        Assert.Contains(PolicyMerger.CheckGlobal(GlobalPolicy.Default with { App = GlobalPolicy.Default.App with { HeavyWorkAtOnce = 9 } }),
-            e => e.Contains("heavyWorkAtOnce must be 1..8"));
+        Assert.Empty(PolicyMerger.CheckGlobal(GlobalPolicy.Default with { App = GlobalPolicy.Default.App with { HeavyWorkAtOnce = 16 } }));
+        Assert.Contains(PolicyMerger.CheckGlobal(GlobalPolicy.Default with { App = GlobalPolicy.Default.App with { HeavyWorkAtOnce = 17 } }),
+            e => e.Contains("heavyWorkAtOnce must be 1..16"));
         Assert.NotEmpty(PolicyMerger.CheckGlobal(GlobalPolicy.Default with { App = GlobalPolicy.Default.App with { HeavyWorkAtOnce = 0 } }));
     }
 }

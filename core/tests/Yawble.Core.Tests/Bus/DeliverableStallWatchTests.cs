@@ -67,7 +67,7 @@ public class DeliverableStallWatchTests
         var due = Decide(t, early.Clock, T0 + Grace);
         Assert.Equal(StallAction.Nudge, due.Action);
         Assert.Equal(new StallClock(T0, T0 + Grace), due.Clock); // the stall keeps its start; a new grace period starts
-        Assert.Contains("nudge 1 of 2", due.Why);
+        Assert.Contains("nudge 1 of 4", due.Why);
 
         // The nudge is in the thread now; the next check, a minute later, does nothing more.
         t.Nudge(T0 + Grace);
@@ -141,22 +141,24 @@ public class DeliverableStallWatchTests
     }
 
     [Fact]
-    public void TheCap_IsTwoNudgesInTwoHours_ThenTheStallIsRaised_AndAThirdNudgeComesOnlyAfterTwoHours()
+    public void TheCap_IsFourNudgesInTwoHours_ThenTheStallIsRaised_AndAFurtherNudgeComesOnlyAfterTwoHours()
     {
-        // Two nudges, each answered by work that moved (a member handed back), then a dead end again.
+        // Four nudges, each answered by work that moved (a member handed back), then a dead end again.
         var t = new Thread().Root(T0)
             .Nudge(T0).Tell(T0.AddMinutes(1)).Handback(T0.AddMinutes(20))
-            .Nudge(T0.AddMinutes(40)).Tell(T0.AddMinutes(41)).Handback(T0.AddMinutes(60)).ManagerEnds(T0.AddMinutes(61));
-        var stalled = new StallClock(T0.AddMinutes(61), T0.AddMinutes(61));
+            .Nudge(T0.AddMinutes(30)).Tell(T0.AddMinutes(31)).Handback(T0.AddMinutes(50))
+            .Nudge(T0.AddMinutes(60)).Tell(T0.AddMinutes(61)).Handback(T0.AddMinutes(80))
+            .Nudge(T0.AddMinutes(90)).Tell(T0.AddMinutes(91)).Handback(T0.AddMinutes(100)).ManagerEnds(T0.AddMinutes(101));
+        var stalled = new StallClock(T0.AddMinutes(101), T0.AddMinutes(101));
 
-        var capped = Decide(t, stalled, T0.AddMinutes(70));
+        var capped = Decide(t, stalled, T0.AddMinutes(110));
         Assert.Equal(StallAction.Raise, capped.Action);
-        Assert.Contains("2 nudges in the last 2h", capped.Why);
+        Assert.Contains("4 nudges in the last 2h", capped.Why);
 
-        // The first nudge is more than 2 hours old: one in the window, so a nudge again.
+        // The first nudge is more than 2 hours old: three in the window, so a nudge again.
         var later = Decide(t, new StallClock(T0.AddMinutes(121), T0.AddMinutes(121)), T0.AddMinutes(126));
         Assert.Equal(StallAction.Nudge, later.Action);
-        Assert.Contains("nudge 2 of 2", later.Why);
+        Assert.Contains("nudge 4 of 4", later.Why);
     }
 
     [Fact]

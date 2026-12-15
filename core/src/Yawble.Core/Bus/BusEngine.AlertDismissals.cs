@@ -3,8 +3,8 @@ namespace Yawble.Core.Bus;
 /// <summary>The bell's dismissed notifications kept on this computer (<see cref="BusStore.AlertDismissals"/>).</summary>
 public sealed partial class BusEngine
 {
-    /// <summary>The kept dismissals.</summary>
-    public Task<IReadOnlyList<AlertDismissal>> AlertDismissalsAsync(CancellationToken ct = default) => WithGate(() => _store.AlertDismissals(), ct);
+    /// <summary>The kept dismissals, read without the gate so a screen that polls never waits behind a long call.</summary>
+    public Task<IReadOnlyList<AlertDismissal>> AlertDismissalsAsync(CancellationToken ct = default) => Screens.AlertDismissalsForScreenAsync(ct);
 
     /// <summary>
     /// Keeps a dismissal of a bell notification (refused unless the kind is one the bell shows and the id is not empty).

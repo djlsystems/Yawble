@@ -183,7 +183,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         catch (Microsoft.Data.Sqlite.SqliteException) { leftOut = []; }
         needsYou += leftOut.Count;
         foreach (var l in leftOut)
-            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order())));
+            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order()), l.Cards.Count > 0 ? l.Cards.Min(c => c.Id) : null));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -224,12 +224,14 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["fingerprint"] = n.Fingerprint,
                 ["title"] = n.Title.Length <= 120 ? n.Title : n.Title[..120] + "…",
                 ["team"] = n.Team,
+                // The card a "card" alert is about (the lowest when several are left out); null for every other kind.
+                ["cardId"] = n.CardId,
                 ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
-                ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
+                ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["cardId"] = top.CardId, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
             // The host tasks running (oldest first) and then queued (in queue order): { task, team, teamId, runId, startedAt,
             // script, state, values, requestedBy, member, deliverable, waitsFor }. Restart, update and Quit would cut them
@@ -337,7 +339,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal const string LeftOutKind = "card";
 
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "");
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null);
 
     /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
     private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",

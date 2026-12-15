@@ -27,6 +27,8 @@ const props = defineProps<{
   api?: YawbleApi; tab: SettingsTab; teams: TeamSummary[]; pollMs?: number; integrationsTab?: 'cli' | 'api' | 'mcp' | 'connections' | null;
   /** On a phone: start at the list of sections (Settings opened as a place) rather than in `tab` (a link to one section). */
   landing?: boolean;
+  /** A link to one of General's sub-tabs (Settings > General > Backups); none opens Updates. */
+  generalSub?: 'updates' | 'running' | 'backups' | null;
 }>();
 const emit = defineEmits<{ tab: [tab: SettingsTab]; connections: []; changed: []; link: [status: unknown] }>();
 const api = resolveApi(props.api);
@@ -66,7 +68,9 @@ const fill = computed(() => props.tab === 'skills' && !phone.value);
 const shell = ref<ShellSettings | null>(null);
 const shellError = ref<string | null>(null);
 const desktop = computed(() => typeof api.shellSettings === 'function');
-const generalTab = ref<'running' | 'updates' | 'backups'>('running');
+/** General's sub-tabs, in the order they show: Updates (where a person lands), Running, Backups. A link may name one (generalSub). */
+const generalTab = ref<'running' | 'updates' | 'backups'>(props.generalSub ?? 'updates');
+watch(() => props.generalSub, (s) => { if (s) generalTab.value = s; });
 
 onMounted(async () => {
   if (!desktop.value) return;
@@ -93,8 +97,8 @@ async function set(patch: Partial<ShellSettings>) {
     <div v-if="showPane" class="pane" :class="{ fill }" data-test="settings-pane">
       <section v-if="tab === 'general'" class="general" data-test="settings-general">
         <nav class="subtabs" role="tablist" aria-label="General sections">
-          <button role="tab" data-test="general-tab-running" :aria-selected="generalTab === 'running'" :class="{ on: generalTab === 'running' }" @click="generalTab = 'running'">Running</button>
           <button role="tab" data-test="general-tab-updates" :aria-selected="generalTab === 'updates'" :class="{ on: generalTab === 'updates' }" @click="generalTab = 'updates'">Updates</button>
+          <button role="tab" data-test="general-tab-running" :aria-selected="generalTab === 'running'" :class="{ on: generalTab === 'running' }" @click="generalTab = 'running'">Running</button>
           <button role="tab" data-test="general-tab-backups" :aria-selected="generalTab === 'backups'" :class="{ on: generalTab === 'backups' }" @click="generalTab = 'backups'">Backups</button>
         </nav>
         <template v-if="generalTab === 'running' && desktop">

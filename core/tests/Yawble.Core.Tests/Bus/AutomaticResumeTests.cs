@@ -40,7 +40,7 @@ public class AutomaticResumeTests
     }
 
     [Fact]
-    public async Task AfterTheTimePasses_TheManagerIsToldOnce_PerFailure_AndAtMostThreeTimesADeliverable()
+    public async Task AfterTheTimePasses_TheManagerIsToldOnce_PerFailure_AndAtMostSixTimesADeliverable()
     {
         var retryAt = Now.AddMinutes(30);
         var details = new Dictionary<string, object?> { ["retryAfter"] = retryAt.ToString("O") };
@@ -68,15 +68,15 @@ public class AutomaticResumeTests
 
         using (var s = db.OpenStore())
         {
-            // The provider stated the reset: the resume is free, it does not count toward the three.
+            // The provider stated the reset: the resume is free, it does not count toward the six.
             var resume = s.Deliverable(root.Seq).Single(m => m.Payload.Contains(BusEngine.AutomaticResumeMarker));
             Assert.Equal(MessageTypes.InstructionPrefix + "Alpha/Manager", resume.Type);
             var payload = JsonDocument.Parse(resume.Payload).RootElement;
-            Assert.Contains("does not count toward the 3 automatic resumes", payload.GetProperty("text").GetString());
+            Assert.Contains("does not count toward the 6 automatic resumes", payload.GetProperty("text").GetString());
             Assert.True(payload.GetProperty(UsageLimitPolicy.FreeResumeField).GetBoolean());
 
-            // Limits whose reset was not stated count: three are resumed, the fourth asks the person (Needs you).
-            for (var i = 0; i < 4; i++)
+            // Limits whose reset was not stated count: six are resumed, the seventh asks the person (Needs you).
+            for (var i = 0; i < 7; i++)
             {
                 s.Append(new NewMessage(MessageTypes.Failed,
                     JsonSerializer.Serialize(new
@@ -88,13 +88,13 @@ public class AutomaticResumeTests
             }
             var counted = s.Deliverable(root.Seq).Where(m => m.Payload.Contains($"\"{BusEngine.AutomaticResumeMarker}\":true")).Skip(1)
                 .Select(m => JsonDocument.Parse(m.Payload).RootElement.GetProperty("text").GetString()).ToList();
-            Assert.Equal(3, counted.Count);
-            Assert.Contains("automatic resume 1 of 3", counted[0]);
-            Assert.Contains("automatic resume 3 of 3", counted[2]);
+            Assert.Equal(6, counted.Count);
+            Assert.Contains("automatic resume 1 of 6", counted[0]);
+            Assert.Contains("automatic resume 6 of 6", counted[5]);
             var asked = Assert.Single(s.OpenDecisions("Alpha"));
             Assert.Equal("Alpha/Manager", asked.Source);
             Assert.Contains("\"usageHoldKey\":\"agent:claude/default\"", asked.Payload);
         }
-        Assert.Equal(4, Resumes());
+        Assert.Equal(7, Resumes());
     }
 }

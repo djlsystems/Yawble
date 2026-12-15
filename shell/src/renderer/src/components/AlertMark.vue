@@ -18,7 +18,7 @@ function dismiss(e: Event) {
   <span v-if="count > 0" class="alert-mark" data-test="alert-mark" role="img" :title="alertsSay(count)" :aria-label="alertsSay(count)">
     <Icon name="bell" :size="size ?? 14" filled />
     <span class="alert-num" data-test="alert-count">{{ count > 99 ? '99+' : count }}</span>
-    <span v-if="teamId != null" class="alert-x" role="button" tabindex="0" data-test="alert-mark-dismiss" title="Remove this notification" aria-label="Remove this notification"
+    <span v-if="teamId != null && shownOfTeam(teamId).length" class="alert-x" role="button" tabindex="0" data-test="alert-mark-dismiss" title="Remove this notification" aria-label="Remove this notification"
       @click="dismiss" @keydown.enter="dismiss" @keydown.space="dismiss"><Icon name="close" :size="10" /></span>
   </span>
 </template>

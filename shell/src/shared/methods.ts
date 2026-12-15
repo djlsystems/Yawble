@@ -22,7 +22,7 @@ import type {
   OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
-  Trigger, TriggerFire, UpdateStatus, WatchInfo,
+  Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, TaskStopAnswer } from './coreTypes';
 import type { AlertRef, NeedsYouList } from './coreTypes';
@@ -211,9 +211,9 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'alerts.dismiss': m<AlertRef, unknown>(),
+  'alerts.dismiss': m<AlertRef, AlertRef>(),
   'alerts.dismissed': m<None, AlertRef[]>(),
-  'agentProfiles.check':m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
+  'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
   'agentProfiles.list': m<None, AgentProfileRow[]>(),
@@ -667,10 +667,17 @@ export const CORE_METHODS = {
   'triggers.runNow': m<{ id: number }, TriggerFire>(),
   'triggers.save': m<TriggerSaveParams, Trigger>(),
 
+  'updates.autoBegin': m<None, UpdateAutoStatus>(),
+  'updates.autoDismiss': m<None, UpdateAutoStatus>(),
+  'updates.autoNotNow': m<None, UpdateAutoStatus>(),
+  'updates.autoRestartNow': m<None, UpdateAutoStatus>(),
+  'updates.autoStatus': m<None, UpdateAutoStatus>(),
   'updates.check': m<None, UpdateStatus>(),
   'updates.download': m<None, UpdateStatus>(),
   'updates.setAuto': m<{ on: boolean }, UpdateStatus>(),
+  'updates.setAutoRestart': m<{ on: boolean }, UpdateAutoStatus>(),
   'updates.status': m<None, UpdateStatus>(),
+  'updates.windowInput': m<{ otherSessions?: number }, UpdateAutoStatus>(),
 } as const;
 
 /** The name of a core method a window may call. */
