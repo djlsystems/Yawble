@@ -80,11 +80,27 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // answer; a save that sends that text back for a variable keeps the variable's stored value.
         routes.Read("teams.env", async (p, ct) => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), ct))));
         routes.Change("teams.setEnv", async (p, ct) => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))));
+        // Team settings > Secrets this team uses: { env: [name], connections: [{uid, name, kind, fields: [{key, label, secret}]}],
+        // agentClis: [name] }. Names only, for every caller: no value and no credential-store read.
+        routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)));
     }
+
+    private static JsonObject ManifestJson(SecretsManifest m) => new()
+    {
+        ["env"] = new JsonArray(m.Env.Select(n => (JsonNode?)n).ToArray()),
+        ["connections"] = new JsonArray(m.Connections.Select(c => (JsonNode?)new JsonObject
+        {
+            ["uid"] = c.Uid,
+            ["name"] = c.Name,
+            ["kind"] = c.Kind,
+            ["fields"] = new JsonArray(c.Fields.Select(f => (JsonNode?)new JsonObject { ["key"] = f.Key, ["label"] = f.Label, ["secret"] = f.Secret }).ToArray()),
+        }).ToArray()),
+        ["agentClis"] = new JsonArray(m.AgentClis.Select(n => (JsonNode?)n).ToArray()),
+    };
 
     /// <summary>A team's key as the window shows it: {teamId, name, uid, key, keyConfirmed, aliases}.</summary>
     private static JsonObject KeyJson(TeamKeyRow k) => new()

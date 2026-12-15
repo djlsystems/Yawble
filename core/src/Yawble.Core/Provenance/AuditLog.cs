@@ -131,6 +131,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "stats.workSeries",
         // A team's hire list as Team settings > Hiring shows it (teams.setHireList is audited).
         "teams.hireList",
+        // The names a team needs re-entered on another computer (Team settings > Secrets this team uses): never a value.
+        "teams.secretsManifest",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
         // Team keys as shown, the suggestion for a new team's name and the one-time notice (teams.setKey and

@@ -512,6 +512,17 @@ export const TEAM_LOCALHOST = 'teams.localhost';
  */
 export const TEAM_READ_WEB = 'teams.readWeb';
 export const TEAM_READ_WEB_SITES = 'teams.readWebSites';
+
+/** teams.secretsManifest: what a team needs entered again on another computer. Names only, never a value. */
+export const TEAM_SECRETS_MANIFEST = 'teams.secretsManifest';
+
+/** One field of a Connection in the manifest (its key and label, and whether it is a secret). */
+export interface SecretsManifestField { key: string; label: string; secret: boolean }
+
+/** A Connection the team reaches: its uid (null for one without), name, kind and fields. */
+export interface SecretsManifestConnection { uid: string | null; name: string; kind: string; fields: SecretsManifestField[] }
+
+export interface SecretsManifest { env: string[]; connections: SecretsManifestConnection[]; agentClis: string[] }
 export const TEAM_READ_WEB_ADD_PASSTHROUGH = 'teams.addReadWebPassthrough';
 export const TEAM_READ_WEB_REMOVE_PASSTHROUGH = 'teams.removeReadWebPassthrough';
 export const MONITOR_READ_WEB = 'monitor.readWeb';

@@ -23,6 +23,7 @@ import TeamKeyDialog from './TeamKeyDialog.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamReadWeb from './TeamReadWeb.vue';
+import TeamSecretsUsed from './TeamSecretsUsed.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -437,6 +438,8 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
         <button class="primary" data-test="env-save" :disabled="busy" @click="saveEnv"><BusyLabel :busy="doing('teams.setEnv')" text="Saving…">Save</BusyLabel></button>
       </div>
       <p class="muted small">The app's own variables (HOME, PATH, the sandbox's folders, sign-in and gateway settings) always win and cannot be set here.</p>
+      <TeamSecretsUsed :team-id="team.id" :api="api" />
+
     </section>
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
