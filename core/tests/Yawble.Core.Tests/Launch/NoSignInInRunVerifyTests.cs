@@ -20,13 +20,6 @@ using Xunit;
 
 namespace Yawble.Core.Tests.Launch;
 
-/// <summary>The tests that swap <see cref="SignInCatalog.Store"/> (a static) run alone.</summary>
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class SignInStoreCollection
-{
-    public const string Name = "sign-in store swapped";
-}
-
 /// <summary>
 /// No sign-in written into a run. With the app's own wiring
 /// (<see cref="HostSignInModes"/>, what LaunchWiring uses), real members of a fake team, a fake Codex install and sign-in,
@@ -37,7 +30,6 @@ public sealed class SignInStoreCollection
 /// runs another CLI. After each run every file under the kit (the members' homes, the app data, the database) and the
 /// run's environment and argv are searched for the secrets. Nothing real is run or read.
 /// </summary>
-[Collection(SignInStoreCollection.Name)]
 public class NoSignInInRunVerifyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

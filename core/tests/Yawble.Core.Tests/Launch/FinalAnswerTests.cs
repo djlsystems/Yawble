@@ -23,7 +23,7 @@ public class FinalAnswerTests
     }
 
     private const string ClaudeResult =
-        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":8,\"result\":\"Done. Ünïcode ✓\",\"terminal_reason\":\"completed\"}\n";
+        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":8,\"result\":\"Done. ÃœnÃ¯code âœ“\",\"terminal_reason\":\"completed\"}\n";
 
     private const string GrokSummary = """
         {
@@ -87,12 +87,18 @@ public class FinalAnswerTests
     {
         var p = new FakeProcess(RunKind.Headless) { Stdout = new MemoryStream(Encoding.UTF8.GetBytes(ClaudeResult)) };
         var output = new RunOutputBuffer();
-        var answer = new FinalAnswer(AgentCli.Claude);
+        var clock = new SteppedTimeProvider();
+        var answer = new FinalAnswer(AgentCli.Claude, clock);
         output.Data += answer.Write;
-        var s = new RunSupervisor(p, 3600, 0, new RunActivity(TimeProvider.System), output,
-            options: new SupervisorOptions { Poll = TimeSpan.FromMilliseconds(10), AfterAnswer = TimeSpan.FromMilliseconds(300) },
+        var s = new RunSupervisor(p, 3600, 0, new RunActivity(clock), output, clock,
+            options: new SupervisorOptions { Poll = TimeSpan.FromMilliseconds(10), AfterAnswer = TimeSpan.FromSeconds(30) },
             answeredAt: () => answer.At);
-        var exit = await s.RunAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var run = s.RunAsync(Ct);
+        await Wait.UntilAsync(() => answer.At is not null, "the answer seen");
+        await clock.PolledAfterAsync();
+        Assert.Equal(0, p.KillCalls); // inside the allowance the CLI is left to exit on its own
+        clock.Advance(TimeSpan.FromSeconds(31));
+        var exit = await run.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Assert.Equal(RunEnd.Completed, exit.End);
         Assert.True(exit.EndedAfterAnswer);
         Assert.Equal(1, p.KillCalls);
@@ -137,12 +143,14 @@ public class FinalAnswerTests
     [Fact]
     public async Task WithoutAFinalAnswerTheRunKeepsGoing()
     {
-        await using var kit = await LaunchKit.StartAsync(idleSec: 3600, wallSec: 3600);
+        var clock = new SteppedTimeProvider();
+        await using var kit = await LaunchKit.StartAsync(idleSec: 3600, wallSec: 3600, timeProvider: clock);
         kit.Backend.Stdout = "{\"type\":\"assistant\",\"text\":\"still working\"}\n";
         kit.Backend.Script = (_, _) => Task.CompletedTask;
         await kit.Bus.PersonTellAsync("alpha", "dev1", "do the thing", ct: Ct);
         await Wait.UntilAsync(() => kit.Backend.Spawned.Count == 1, "the run started");
-        await Task.Delay(TimeSpan.FromSeconds(1.5), Ct); // well past the 30 s allowance on the kit's scaled clock
+        clock.Advance(TimeSpan.FromSeconds(90)); // well past the 30 s allowance
+        await clock.PolledAfterAsync();
         Assert.Equal(0, kit.Backend.Spawned.Single().KillCalls);
         Assert.True(kit.Registry.Stop("alpha", "dev1"));
         Assert.Equal(MessageTypes.Failed, (await kit.OutcomeAsync("dev1")).Type);

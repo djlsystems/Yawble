@@ -291,8 +291,8 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
     [Fact]
     public async Task APausedRun_DoesNotUseUpItsTimeout_AndStopEndsItAtOnce()
     {
-        // The clock runs 60 times as fast: a 1 min timeout passes in a second.
-        Make(new ScaledTimeProvider(60));
+        var clock = new SteppedTimeProvider();
+        Make(clock);
         var id = await NewScript();
         await Call("scripts.settings", new JsonObject { ["id"] = id, ["timeoutMin"] = 1 });
         _launcher.Run = async (request, ct) =>
@@ -302,7 +302,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         };
         var runId = (await Call("scripts.debugStart", new JsonObject { ["id"] = id }))["runId"]!.GetValue<long>();
         await Wait.UntilAsync(() => _runner.DebugOf(runId)?.Paused is not null, "the run to pause");
-        await Task.Delay(3000, Ct); // three timeouts' worth of sitting at the breakpoint
+        await clock.RunForAsync(TimeSpan.FromMinutes(3)); // three timeouts' worth of sitting at the breakpoint, checked each second
         Assert.Equal(ScriptRunStatus.Running, _store.Run(runId)!.Status);
         await Call("scripts.debugCommand", new JsonObject { ["runId"] = runId, ["command"] = "stepOver" });
         await _runner.WhenIdleAsync();

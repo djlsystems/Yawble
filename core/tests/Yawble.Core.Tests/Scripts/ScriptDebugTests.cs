@@ -38,8 +38,8 @@ public sealed class ScriptDebugTests : IDisposable
 
     private static JsonObject PausedAt(string reason, params JsonObject[] frames) => new() { ["reason"] = reason, ["frames"] = new JsonArray([.. frames]) };
 
-    private ScriptDebugSession Session(Action? idle = null, TimeSpan? idleAfter = null, params ScriptBreakpoint[] breakpoints) =>
-        new(7, _script.Id, breakpoints, _waits, TimeProvider.System, idle ?? (() => { }))
+    private ScriptDebugSession Session(Action? idle = null, TimeSpan? idleAfter = null, TimeProvider? clock = null, params ScriptBreakpoint[] breakpoints) =>
+        new(7, _script.Id, breakpoints, _waits, clock ?? TimeProvider.System, idle ?? (() => { }))
         {
             CommandWait = TimeSpan.FromMilliseconds(400), IdleAfter = idleAfter ?? ScriptDebugSession.IdleLimit,
         };
@@ -242,32 +242,34 @@ public sealed class ScriptDebugTests : IDisposable
     {
         Assert.Equal(TimeSpan.FromMinutes(30), ScriptDebugSession.IdleLimit);
         var idle = new TaskCompletionSource();
-        using var session = Session(() => idle.TrySetResult(), TimeSpan.FromMilliseconds(600));
+        var clock = new SteppedTimeProvider();
+        using var session = Session(() => idle.TrySetResult(), TimeSpan.FromMilliseconds(600), clock: clock);
 
         // A run that goes is never stopped for sitting.
-        await Task.Delay(800, Ct);
+        clock.Advance(TimeSpan.FromMilliseconds(800));
         Assert.False(idle.Task.IsCompleted);
 
         session.OnPaused(PausedAt("breakpoint", Frame("f0", "", "main.js", 4)));
-        var began = DateTime.UtcNow;
+        var began = clock.Now;
         // The person does something before the limit: the wait starts again each time.
         for (var i = 0; i < 3; i++)
         {
-            await Task.Delay(300, Ct);
+            clock.Advance(TimeSpan.FromMilliseconds(300));
             var doing = session.PropertiesAsync("o1", Ct);
             var asked = (await session.NextAsync(TimeSpan.FromSeconds(5), Ct))["command"]!.AsObject();
             session.OnResult(new JsonObject { ["id"] = asked["id"]!.GetValue<string>(), ["value"] = new JsonObject() });
             await doing;
         }
         Assert.False(idle.Task.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(600));
         await idle.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
-        Assert.True(DateTime.UtcNow - began >= TimeSpan.FromMilliseconds(1400));
+        Assert.True(clock.Now - began >= TimeSpan.FromMilliseconds(1400));
     }
 
     [Fact]
     public async Task ABreakpointTheRunMoved_IsToldOnce_AndChangedBreakpointsGoToTheRun()
     {
-        using var session = Session(null, null, new ScriptBreakpoint("main.js", 4), new ScriptBreakpoint("lib/pipes.js", 2));
+        using var session = Session(null, null, null, new ScriptBreakpoint("main.js", 4), new ScriptBreakpoint("lib/pipes.js", 2));
         Assert.Equal(["main.js:4", "lib/pipes.js:2"], session.Start()["breakpoints"]!.AsArray().Select(b => $"{b!["file"]!.GetValue<string>()}:{b["line"]!.GetValue<int>()}"));
         var moved = new List<(ScriptBreakpoint From, int To)>();
         session.Moved += (_, from, to) => moved.Add((from, to));
@@ -318,7 +320,7 @@ public sealed class ScriptDebugTests : IDisposable
     [Fact]
     public async Task ADebugRunsHelper_GetsItsBreakpoints_SaysWhereItPaused_AndIsGivenThePersonsCommands()
     {
-        using var session = Session(null, null, new ScriptBreakpoint("main.js", 4));
+        using var session = Session(null, null, null, new ScriptBreakpoint("main.js", 4));
         var bus = Bus(session);
 
         var start = (await Call(bus, "debug.start"))["result"]!;

@@ -547,8 +547,7 @@ public class HostTaskTests
             Assert.True(watch.Elapsed < TimeSpan.FromSeconds(25), "the run ended with its program, not at the time limit");
             Assert.True(File.Exists(pidFile), "the stand-in did not start its second copy before the time limit");
             var pid = int.Parse(File.ReadAllText(pidFile).Trim());
-            await Task.Delay(500, Ct);
-            Assert.False(IsAlive(pid), "the grandchild survived the time limit");
+            await Wait.UntilAsync(() => !IsAlive(pid), "the grandchild to be gone after the time limit");
         }
         finally
         {
@@ -573,8 +572,7 @@ public class HostTaskTests
             Assert.True(m.Success, r.Tail);
             Assert.Equal(m.Groups[1].Value, m.Groups[2].Value);
             var pid = int.Parse(File.ReadAllText(pidFile).Trim());
-            await Task.Delay(500, Ct);
-            Assert.False(IsAlive(pid), "the background child outlived the task");
+            await Wait.UntilAsync(() => !IsAlive(pid), "the background child to be gone after the task");
             Assert.DoesNotContain("No such process", r.Tail);
         }
         finally
@@ -600,8 +598,7 @@ public class HostTaskTests
             var r = await run;
             Assert.Equal("person", r.KilledBy);
             var pid = int.Parse(File.ReadAllText(pidFile).Trim());
-            await Task.Delay(500, Ct);
-            Assert.False(IsAlive(pid), "the background child survived the cancel");
+            await Wait.UntilAsync(() => !IsAlive(pid), "the background child to be gone after the cancel");
             var log = File.ReadAllText(o.LogPath);
             Assert.DoesNotContain("kill:", log);
             Assert.DoesNotContain("No such process", log);

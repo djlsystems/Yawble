@@ -111,6 +111,8 @@ if (!skipStage) {
       run(process.execPath, [path.join(repo, 'toolchain', 'fetch-wxc-exec.mjs'), '--platform', rid]);
     }
   }
+  // A release build ships the live model catalog as the app's built-in one (best effort: offline keeps the tree's copy).
+  if (process.env.YAWBLE_BUILD_VERSION) run(process.execPath, [path.join(repo, 'scripts', 'catalog-snapshot.mjs'), '--best-effort']);
   const publish = (project, dir, ...extra) =>
     run('dotnet', ['publish', project, '-c', 'Release', '-r', rid, '-o', path.join(stage, dir), '-p:DebugType=none', '-p:DebugSymbols=false', ...dotnetVersion, ...extra]);
   // Self-contained: the person installing needs no .NET runtime. Not single-file: the sandbox's native lib is

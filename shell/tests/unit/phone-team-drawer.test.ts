@@ -15,6 +15,7 @@ import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
+import { screensLoaded } from './screens-loaded';
 
 type Listener = (e: { matches: boolean }) => void;
 const screen = { width: 1280, listeners: new Set<Listener>() };
@@ -64,6 +65,7 @@ function fakeApi(): YawbleApi {
 }
 
 async function mountApp() {
+  await screensLoaded();
   const w = keep(mount(App, { props: { api: fakeApi(), pollMs: 60_000 }, attachTo: document.body }));
   await flushPromises();
   await flushPromises();

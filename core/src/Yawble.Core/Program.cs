@@ -170,6 +170,8 @@ Console.WriteLine($"YAWBLE-READY {server.Address}");
 // The Concierge keeps tabs on what it promised to follow up (its watches), with no agent running.
 _ = core.Concierge.WatchAsync(stop.Token);
 _ = core.Board.RunAsync(stop.Token);
+_ = new Yawble.Core.Agents.CatalogRefresher(new Yawble.Core.Agents.CatalogStore(Path.Combine(options.DataDir!, "catalog")),
+    new Yawble.Core.Agents.CatalogClient(log: line => Console.Error.WriteLine(line)), log: line => Console.Error.WriteLine(line)).RunAsync(stop.Token); // the public model catalog: at start when the copy is over a day old, then daily
 _ = core.Uploads.RunAsync(stop.Token); // a file somebody stopped sending is removed after ten minutes
 _ = core.Logs.RunDailyAsync(stop.Token); // each log kept to its retention: on start, then daily
 _ = core.Updates.RunAsync(stop.Token); // updates to the app: a minute after start, then every 6 hours (when on)

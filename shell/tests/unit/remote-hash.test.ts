@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/renderer/src/App.vue';
 import { parseRemoteHash } from '../../src/renderer/src/remoteHash';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
+import { screensLoaded } from './screens-loaded';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 describe('parseRemoteHash (the remote view opened from the org dashboard)', () => {
@@ -119,6 +120,7 @@ async function settle(w: VueWrapper, page: boolean) {
 async function open(hash: string, opts: { readOnly?: boolean; page?: boolean } = {}) {
   window.location.hash = hash;
   applyRemoteAccess(opts.readOnly ? 'read' : 'full');
+  await screensLoaded();
   const w = mount(App, { props: { api: remoteApi(), pollMs: 60_000 }, attachTo: document.body });
   await settle(w, opts.page ?? true);
   return w;

@@ -40,7 +40,9 @@ public class ConciergeWatchTests
         public static async Task<Rig> StartAsync()
         {
             var rig = new Rig();
-            rig.Bus = new BusEngine(rig.Db.OpenStore(), new UnavailableRunner());
+            // The Managers' runs the bus starts for a failure just sit there: a run that failed to start would post "failed"
+            // updates from the background pump at any moment, racing the test's own ticks and its exact counts.
+            rig.Bus = new BusEngine(rig.Db.OpenStore(), new ScriptedRunner { Default = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return RunResult.Ok; } });
             await rig.Bus.StartAsync(Ct);
             await rig.Bus.CreateTeamAsync("alpha", "Manager", "claude", null, Ct);
             await rig.Bus.CreateTeamAsync("beta", "Manager", "claude", null, Ct);
@@ -108,7 +110,7 @@ public class ConciergeWatchTests
         await rig.Service.TickAsync(Ct);
         await rig.Service.TickAsync(Ct);                                                              // nothing new: nothing posted
 
-        // This bus has no agent runner, so the Manager's own run fails to start: that is reported too (from alpha/Manager).
+        // The Managers' runs on this bus never end, so nothing from them is reported (a failed one would be, from alpha/Manager).
         var all = rig.Store.Messages("c1").Where(m => m.Role == "update").ToList();
         Assert.All(all.Where(u => u.Kind == "failed"), u => Assert.StartsWith("**alpha** · Manager", u.Text));
         var updates = all.Where(u => u.Kind != "failed").ToList();
