@@ -108,6 +108,36 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
         return (o["folderAsks"]!.GetValue<int>(), o["needsYou"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task AFolderAsk_CarriesIdAndFingerprint_AKeptDismissalHidesIt_AChangedFingerprintShowsItAgain()
+    {
+        var (_, _, ada, _) = await Team();
+        var baseline = await Overview();
+        await Ask(ada, Sessions);
+        var alert = (await Call("app.overview"))!["alerts"]!.AsArray().Single(a => a!["kind"]!.GetValue<string>() == "folder")!.AsObject();
+        var id = alert["id"]!.GetValue<string>();
+        var fingerprint = alert["fingerprint"]!.GetValue<string>();
+        Assert.NotEmpty(id);
+        Assert.NotEmpty(fingerprint);
+
+        // A dismissal of an older fingerprint hides nothing.
+        await Call("alerts.dismiss", new { kind = "folder", id, fingerprint = "an older ask" });
+        var shown = (await Call("app.overview"))!.AsObject();
+        Assert.Single(shown["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "folder");
+        Assert.Equal(baseline.NeedsYou + 1, shown["needsYou"]!.GetValue<int>());
+
+        // The same kind, id and fingerprint hides it and takes it out of needsYou; the ask itself stays open.
+        await Call("alerts.dismiss", new { kind = "folder", id, fingerprint });
+        var hidden = (await Call("app.overview"))!.AsObject();
+        Assert.DoesNotContain(hidden["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "folder");
+        Assert.Equal(baseline.NeedsYou, hidden["needsYou"]!.GetValue<int>());
+        Assert.Equal(1, hidden["folderAsks"]!.GetValue<int>());
+
+        // A different fingerprint kept for it (the ask changed) shows it again.
+        await Call("alerts.dismiss", new { kind = "folder", id, fingerprint = "an older ask" });
+        Assert.Single((await Call("app.overview"))!["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "folder");
+    }
+
     // ------------------------------------------------------------------ at once, never blocks; a repeat reuses
 
     [Fact]

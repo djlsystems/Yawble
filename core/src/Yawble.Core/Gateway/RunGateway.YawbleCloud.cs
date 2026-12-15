@@ -100,7 +100,7 @@ public sealed partial class RunGateway
     }
 
     /// <summary>Most times a call that the cloud still rate-limits is held and sent again before its 429 goes to the CLI.</summary>
-    internal const int MaxCloudRateRetries = 3;
+    internal const int MaxCloudRateRetries = 6;
 
     /// <summary>
     /// Sends a request. A Yawble Cloud call first waits for its token in the computer's one bucket (queued, not failed),

@@ -119,7 +119,8 @@ public sealed class NetworkAskGroupTests : IDisposable
     {
         Assert.Contains("no host was given", Assert.Throws<ArgumentException>(() => NetworkAskFilter.ParseHosts(["", " , "])).Message);
         var many = Enumerable.Range(1, NetworkAskFilter.MaxHostsPerRequest + 1).Select(i => (string?)$"h{i}.example.com").ToList();
-        Assert.Contains($"at most {NetworkAskFilter.MaxHostsPerRequest}", Assert.Throws<ArgumentException>(() => NetworkAskFilter.ParseHosts(many)).Message);
+        Assert.Equal(100, NetworkAskFilter.MaxHostsPerRequest);
+        Assert.Contains($"the limit is {NetworkAskFilter.MaxHostsPerRequest} hosts per request", Assert.Throws<ArgumentException>(() => NetworkAskFilter.ParseHosts(many)).Message);
         Assert.Equal(NetworkAskFilter.MaxHostsPerRequest, NetworkAskFilter.ParseHosts(many.Take(NetworkAskFilter.MaxHostsPerRequest)).Hosts.Count);
     }
 
@@ -185,8 +186,8 @@ public sealed class NetworkAskGroupTests : IDisposable
         _asks.RequestFromAgent(Priya, hosts, "a mirror per host", 40, 41);
         Assert.Equal(hosts.Count, _asks.Asks().Count); // one item, so the cap on items does not cut it
 
-        // Four more items (asks from other deliverables, no card): five items now wait, so a sixth is refused.
-        for (var d = 50; d < 54; d++) _asks.RequestFromAgent(Priya, $"x{d}.example.com", "other", d, d + 1);
+        // Nine more items (asks from other deliverables, no card): ten items now wait, so an eleventh is refused.
+        for (var d = 50; d < 59; d++) _asks.RequestFromAgent(Priya, $"x{d}.example.com", "other", d, d + 1);
         Assert.Contains("already wait for the person", _asks.RequestFromAgent(Priya, "x60.example.com", "one more", 60, 61));
         Assert.StartsWith("asked:", _asks.RequestFromAgent(Priya, "h99.example.com", "the card again", 40, 42)); // joins its item
     }

@@ -49,8 +49,8 @@ public sealed class DeviceKeys
 
     public static readonly TimeSpan PendingFor = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan DeniedFor = TimeSpan.FromMinutes(10);
-    public const int MaxPendingPerUser = 3;
-    public const int MaxPending = 10;
+    public const int MaxPendingPerUser = 6;
+    public const int MaxPending = 20;
 
     /// <summary>In warn mode, one Diagnostics line per (user, method) at most this often.</summary>
     public static readonly TimeSpan WarnEvery = TimeSpan.FromMinutes(10);
@@ -418,7 +418,7 @@ public sealed class DeviceKeys
             else
             {
                 if (_pending.Values.Count(p => p.User == user) >= MaxPendingPerUser || _pending.Count >= MaxPending)
-                    throw new RpcException("too_many_requests", "too many devices wait for approval on this computer; approve or deny them in the Yawble window first");
+                    throw new RpcException("too_many_requests", $"the waiting-devices limit is reached ({MaxPendingPerUser} per user, {MaxPending} in all): too many devices wait for approval on this computer; a place frees when one is approved or denied in the Yawble window, or after {(int)PendingFor.TotalMinutes} minutes");
                 _pending[kid] = new Pending(kid, name, publicKey, user, cloudAccess, now);
                 state = "pending";
             }

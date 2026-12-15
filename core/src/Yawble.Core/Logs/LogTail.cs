@@ -163,7 +163,7 @@ public sealed class LogTail : IDisposable
     public const string EntryEvent = "logs.tailEntry";
 
     /// <summary>Tails one viewer may keep open: a further one ends that viewer's oldest (a page reloaded without untail).</summary>
-    public const int MaxPerViewer = 4;
+    public const int MaxPerViewer = 8;
 
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
 

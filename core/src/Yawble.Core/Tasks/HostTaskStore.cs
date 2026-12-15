@@ -174,9 +174,21 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         "SELECT decided_at, note FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND definition_hash = $h AND state = 'declined' AND (note IS NULL OR note NOT LIKE 'stale:%') ORDER BY id DESC LIMIT 1;",
         r => (r.GetString(0), r.StringOrNull(1)), ("$t", teamId), ("$h", definitionHash)).Select(x => ((string, string?)?)x).FirstOrDefault();
 
-    public int AsksSince(long teamId, DateTimeOffset since) => (int)Scalar(
-        "SELECT count(*) FROM integration_asks WHERE team_id = $t AND task_id IS NOT NULL AND at >= $s;",
-        ("$t", teamId), ("$s", since.ToString("O", CultureInfo.InvariantCulture)));
+    /// <summary>
+    /// The asks of the team since the time that still wait for the person. An ask the person answered (allowed or declined) no
+    /// longer counts, and neither does one a paired companion made: the person told it to. Only the waiting ones can flood the person.
+    /// </summary>
+    public int AsksSince(long teamId, DateTimeOffset since) => WaitingAsks(teamId, since).Count;
+
+    /// <summary>The times (ISO 8601, oldest first) of the asks <see cref="AsksSince"/> counts.</summary>
+    public IReadOnlyList<string> WaitingAsks(long teamId, DateTimeOffset since) => Query(
+        """
+        SELECT at FROM integration_asks
+        WHERE team_id = $t AND task_id IS NOT NULL AND state = 'pending' AND at >= $s
+          AND member NOT LIKE '\_companion%' ESCAPE '\'
+          AND COALESCE(json_extract(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, '$.asker'), '') <> 'companion'
+        ORDER BY at;
+        """, r => r.GetString(0), ("$t", teamId), ("$s", since.ToString("O", CultureInfo.InvariantCulture)));
 
     // ------------------------------------------------------------------ calls (the existing log)
 

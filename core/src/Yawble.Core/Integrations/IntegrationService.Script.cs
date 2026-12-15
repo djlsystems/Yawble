@@ -280,9 +280,12 @@ public sealed partial class IntegrationService
     private (long Id, string Name) ScriptTeam(string team)
     {
         using var c = Open();
-        using var cmd = c.Command("SELECT id, name FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", team?.Trim() ?? ""));
+        using var cmd = c.Command("SELECT id, name FROM teams;");
         using var r = cmd.ExecuteReader();
-        return r.Read() ? (r.GetInt64(0), r.GetString(1)) : throw new ScriptApiRefusedException($"refused: no team named '{Clip(team ?? "", 60)}'");
+        var names = new List<(long Id, string Name)>();
+        while (r.Read()) names.Add((r.GetInt64(0), r.GetString(1)));
+        if (Bus.TeamNames.Normalize(team).Length > 0 && names.FirstOrDefault(t => Bus.TeamNames.Same(t.Name, team)) is { Id: > 0 } hit) return hit;
+        throw new ScriptApiRefusedException($"refused: no team named '{Clip(team ?? "", 60)}'. Teams: {string.Join(", ", names.Select(t => t.Name))}");
     }
 
     /// <summary>The web API by its name ("name" or "api:name"), turned on for the team.</summary>

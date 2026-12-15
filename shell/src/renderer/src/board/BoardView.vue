@@ -18,6 +18,7 @@ import ToolAsks from '../components/ToolAsks.vue';
 import FolderAsks from '../components/FolderAsks.vue';
 import ProgramAsks from '../components/ProgramAsks.vue';
 import DeliverableExpiryAsks from '../components/DeliverableExpiryAsks.vue';
+import NeedsYouEntries from '../components/NeedsYouEntries.vue';
 import RunLimitDialog from '../components/RunLimitDialog.vue';
 import { useBusy } from '../busy';
 import { useNarrow, useSwipe } from '../narrowScreen';
@@ -199,6 +200,8 @@ const folderAsks = ref(0);
 const programAsks = ref(0);
 /** Deliverables that wait on the person and will expire within a day, shown in Needs You with Extend. */
 const expiryAsks = ref(0);
+/** Stalled and blocked-on-the-person deliverables shown in Needs You (NeedsYouEntries loads and answers them). */
+const entryAsks = ref(0);
 
 function clear() { team.value = ''; member.value = ''; search.value = ''; }
 /** The Deliverables page, filtered to the team the board shows (all teams when it shows every team). */
@@ -220,7 +223,7 @@ async function loadLimit() {
 const shownRuns = computed(() => hostRuns.value.filter((r) => (!team.value || r.team === team.value) && (!member.value || r.member === member.value)));
 
 /** A lane's count: its cards shown, and in Needs You what else needs the person. */
-const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + programAsks.value + expiryAsks.value : 0);
+const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + programAsks.value + expiryAsks.value + entryAsks.value : 0);
 
 // A phone: one lane at a time, chosen with the lane tabs (each with its count) or by swiping left or right.
 // The other lanes stay mounted (hidden), so Needs You's asks keep counting.
@@ -297,10 +300,11 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
           <ToolAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="toolAsks = $event" />
           <FolderAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" :member="member" @count="folderAsks = $event" />
           <DeliverableExpiryAsks v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :cards="board.cards" :team="team" @count="expiryAsks = $event" />
+          <NeedsYouEntries v-if="l.id === 'blocked'" class="cards reconnect" :api="api" :poll-ms="pollMs" :team="team" @count="entryAsks = $event" />
           <TransitionGroup tag="div" name="card" class="cards">
             <BoardCardItem v-for="c in inLane(shown, l.id)" :key="c.id" :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
           </TransitionGroup>
-          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
+          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks || entryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
           <button v-if="l.id === 'done' && doneMore" type="button" class="link small show-more" data-test="board-done-more"
             :title="doneMoreTitle" @click="showMoreDone">Show more</button>
           <template v-if="l.id === 'done' && clearedCount > 0">

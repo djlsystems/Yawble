@@ -165,7 +165,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     screen with one header row; its **⋯** holds the state line and Stop, and **✕** goes back to the Report. The
     transcript gets at least 60% of the screen's height. Every target is at least 44 px.
 - Members ask you through the team page. **Approve** answers once; **Always approve for this team…** remembers it.
-- One global run limit (default 4) covers every team. Runs and interactive sessions wait in one first-come,
+- One global run limit (default 8) covers every team. Runs and interactive sessions wait in one first-come,
   first-served queue.
 - **Bottleneck line.** When the members who close cards (job word Tester or Reviewer) fall behind, one line says so:
   "TesterWren has 4 cards queued; 5 developers idle: hire a tester?" ("1 developer idle" for one; "hire a reviewer?"
@@ -176,7 +176,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - It is in the Manager's `status` (beside the run-slot line), as a banner on the team page, and in the Manager's
     wake, only when present. The Manager then hires another tester (within the hire list and the run slots) or gives
     an idle developer work that needs no verify; a developer never verifies its own card.
-- After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 3 times per
+- After a model usage limit, the Manager is told to pick the work up again once the limit resets, up to 6 times per
   deliverable.
 - When a run ends with its deliverable still open and nothing else working on it, the Manager gets one reminder.
 - **Stalled deliverables.** At every run end, and once a minute, the app looks for an open deliverable at a dead end: no
@@ -188,6 +188,13 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
+  `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
+  fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
+  answers nothing, and the stall, ask or conflict stays as it was. When the fingerprint changes (a new stall, a new
+  request, another failing line) the alert shows again. The kinds are question (closed as obsolete instead), stalled, sync,
+  kernelMemoryWarn, kernelMemoryHold, approval, program, host, tool, folder, action, release and card. `alerts.dismissed`
+  lists what is kept.
   While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
   (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
   automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and
@@ -228,7 +235,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     A separate retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
     dashboard and the Deliverables page's counts. On the Deliverables page, tick **Retrospectives** (shown with how many
     there are) to list them, each marked "Retro of #N" with the deliverable it looks back on.
-    The tool writes only its own team's team_retros, nothing else; it refuses a text over 4000 characters (saying its
+    The tool writes only its own team's team_retros, nothing else; it refuses a text over 8000 characters (saying its
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
   - **Lesson topics.** A lesson only some work needs (one tool, one part of the repository, releases) goes to a topic
@@ -236,7 +243,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     such as `lessons-git`), written with the Manager-only tool **team_lessons_topic_write** (the whole new text, and a
     one-line "about" for a new topic). A topic is not in the prompt: every run of the team sees it in its list of
     skills ("Team lessons: <about>. Load it when your work touches this.") and loads it when its work touches it. A
-    team keeps at most 8 topics of at most 6,000 characters each; an empty text removes a topic. Writes are refused
+    team keeps at most 16 topics of at most 12,000 characters each; an empty text removes a topic. Writes are refused
     when the topic changed since that run read it, and every write is a version, as for team_retros.
   - **Lessons review.** At most once a week, after the Manager writes lessons, it gets a review item: check every
     lesson (team_retros and its topics) against the repository as it is now, drop what is no longer true, merge, and
@@ -418,7 +425,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     Deny denies each of them and tells the member once. Only the hosts the item listed when you clicked are answered:
     a host that arrives after is its own answer. Each host's decision is stored on its own, as for a single request.
     The domain allow is offered only when every host of the item is under one domain.
-  - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 50 hosts in one call, and they
+  - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 100 hosts in one call, and they
     are one item. Each entry is read as a host name: case and a trailing dot are normalised, a URL is read as its host
     (https://x.com/a is x.com), a repeat counts once, an empty entry is skipped; a port, a path without a scheme, an IP
     address, a private or vendor name is refused with its reason and not asked. More than 50 refuses the whole call.
@@ -656,7 +663,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     deliverable's completion 50,000; a progress line 4,000; a question's text and its details 20,000 each; a card's
     description 50,000, a card comment or move note 20,000; a backlog item's text 100,000; a wake note 5,000; a
     script's input and the arguments of one Integration call 100,000; titles 500; reasons 2,000.
-  - Rate: each member makes at most 100 writes a minute and 300 in 10 minutes (messages, card and backlog changes,
+  - Rate: each member makes at most 200 writes a minute and 600 in 10 minutes (messages, card and backlog changes,
     requests, hires, wakes, script runs, Integration calls). Reading is never counted.
   - A call over a limit is refused and stores nothing. The agent is told the limit, what it sent and what to do:
     shorten the text or write it to a file in the team's documents and name the file; slow down and end its turn.
@@ -1306,7 +1313,7 @@ now**, or that is always allowed) while another uses the same checkout waits its
 36 (test-ref-credits) to finish", and starts by itself when that one ends, however it ended. Your answer is kept
 meanwhile. **Cancel** takes a waiting run out of the queue (it does not run), and so can the companion client that asked
 for it; if the app restarts first, a waiting run does not run and whoever asked is told.
-- **Runs at once.** An entry's **Runs at once** (1 to 8, 1 by default) lets that many of its runs start together on
+- **Runs at once.** An entry's **Runs at once** (1 to 16, 1 by default) lets that many of its runs start together on
   its checkout; another entry still waits for the checkout. Changing only this keeps Always allow. A host run takes no
   heavy-work lease or run memory, at any setting.
 - **The same run twice.** A request for the same entry, team and values as a run that is running or waiting (a commit
@@ -1332,7 +1339,10 @@ for it; if the app restarts first, a waiting run does not run and whoever asked 
 
 A program can take checked
 parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's
-name) is filled in for each run with a value that must pass its check before anything is asked or run. A commit must
+name) is filled in for each run with a value that must pass its check before anything is asked or run. The place may
+also stand inside a longer argument (`sha={commit}`): only that text is replaced, the argument stays one argument,
+and each parameter has exactly one place. Fast-forwarding master to a verified commit is one entry, `gh api -X PATCH
+repos/OWNER/REPO/git/refs/heads/master -f sha={commit} -F force=false`, with a commit parameter. A commit must
 be a commit of that repository (a sha, the team's branch, a member's branch or a tag) and is passed as its full sha; a
 number must be within its range; a choice must be one of its listed texts. There is no free text. Always allow covers
 every value that passes; changing the command, a parameter or a file it runs asks you again. The request shows the
@@ -1362,6 +1372,13 @@ a Connection**, **Check afterwards (optional)**, **Ask me again if these files c
 closes only the explanation, not the dialog. A program can take a secret from a
 Connection (such as `GH_TOKEN` for a release script); the value is hidden in the log and never reaches an agent. See
 [Connections and integrations](connections-and-integrations.md#programs-agents-may-run).
+
+**The limit on asks.** A team may have at most 10 requests to run a program waiting for you at once (counted over the
+last hour); Settings shows the limit next to the list. A request you already answered (allowed or declined) no longer
+counts, and a request from a paired companion client does not count, as you told it to ask. Past the limit, the
+agent's request is refused with the limit, when it can ask again (when you answer one of them, or in how many minutes
+at the latest) and that you can add the program yourself under **Add a program yourself**. A command you declined is
+not asked again for 10 minutes.
 
 ## Triggers
 
@@ -1603,7 +1620,7 @@ when none is found, or with the version it found when that is older. Where the a
   nothing until the script is saved once.
 - **One run at a time** per team that uses the script. A trigger that fires while that team's run goes is recorded as skipped; a folder trigger's
   changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
-  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 16. A run over the
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 32. A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
   going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
   does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
@@ -1888,7 +1905,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit, including the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
-| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (4 by default, 1 to 16): how many script runs go at the same time |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (8 by default, 1 to 32): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |
@@ -1900,3 +1917,36 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - Each run's output is kept in an owner-only transcript file. The terminal shows it as **Formatted** or **Raw**.
 - A member's terminal is in its pane on the team page (the **Terminal** side of its toggle). An agent's **Terminal**
   and **Test** sessions from Settings > Agents open in the window's terminal pane.
+
+## Limits
+
+The default limits, doubled from the first release. Cooldowns and wait times did not change, and neither did the size
+and safety caps (the largest an email attachment may be, 25 MB; the team documents folder; a person's own settings, which
+stay as set). A call refused for a limit says which limit it is and when a place frees up: when the person answers or
+decides, when the window passes (a time or seconds), or never in this run.
+
+| Limit | Default | Notes |
+| --- | --- | --- |
+| Runs at once (`app.maxConcurrentAgents`) | 8 | 1 to 64; a value the person already set stays |
+| Heavy work at once (`app.heavyWorkAtOnce`) | up to 16 | the most the setting may take; the default is still 1 |
+| Script runs at once | 8 | 1 to 32 (Settings > Scripts) |
+| A script's restarts after the app closed | 6 | then it fails |
+| Bus writes per member | 200 a minute, 600 in 10 minutes | reads are never counted |
+| Waiting network requests per member | 10 | a place frees when the person answers |
+| Hosts in one `request_host` | 100 | a size limit |
+| Pairings waiting for the person | 6 | each waits 5 minutes at most |
+| Requests waiting per paired program | 20 | |
+| Devices waiting for approval (Cloud Link) | 6 per user, 20 in all | each waits 10 minutes at most |
+| Log viewers per window | 8 | |
+| Automatic resumes after a model usage limit | 6 per deliverable | |
+| Nudges for a stalled deliverable | 4 | in the nudge window |
+| Concierge carry-on turns in a row | 16 | |
+| Members of one role in a hire list | 40 per row | |
+| Team retros text | 8,000 characters | |
+| Team lesson topics | 16 topics, 12,000 characters each | |
+| Team environment variables | 128 entries, 8,192 characters each | |
+| Email sends per team | 100 in 24 hours (1 to 1,000) | |
+| Email sends per script run | 20 (1 to 100) | |
+| Email recipients and domains allowed per team | 400 | |
+| Email attachments per send | 20 MB by default (0 to 25 MB) | |
+| Cloud rate-limit retries of one call | 6 | |

@@ -630,7 +630,7 @@ public sealed class CoreServices : IAsyncDisposable
         };
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
-            async (name, ct) => (await Bus.TeamsAsync(ct)).FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))?.Id,
+            async (name, ct) => Yawble.Core.Bus.TeamNames.Find(await Bus.TeamsAsync(ct), t => t.Name, name)?.Id,
             (teamId, team, path, baseBranch, ct) => taskRepos.CheckoutUpdateAsync(teamId, team, path, baseBranch, ct)));
         Bus.ReleaseChecklist = releaseChecklist;
         var interrupted = hostTasks.Recover();
@@ -1050,6 +1050,7 @@ public sealed class CoreServices : IAsyncDisposable
         }
         if (Bus.ReleaseChecklist is { } releaseChecklist) releaseChecklist.Changed = Changes.Overview; // Needs you's release setup checklists
         Bus.StallRaised = _ => Changes.Overview(); // a deliverable raised as stalled: Needs you and the OS notification
+        Bus.BlockedRaised = _ => Changes.Overview(); // a deliverable blocked on the person: Needs you and the OS notification
         Board.LeftOutChanged = Changes.Overview; // a completed deliverable's card left out of Done raised or settled: Needs you
     }
 

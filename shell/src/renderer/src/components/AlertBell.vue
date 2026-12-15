@@ -5,7 +5,8 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
-import { alertKindSays, alertsSay, offersRunAnyway } from '../teamAlerts';
+import Icon from './Icon.vue';
+import { alertKindSays, alertsSay, dismissAlerts, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while something waits for the
 // person. A click lists what waits, newest first, each with its team; choosing one opens that team's page (one with
@@ -24,6 +25,12 @@ async function runAnyway() {
   try {
     await props.api.call('ops.kernelMemoryOverride', {});
   } catch (e) { overrideError.value = errorText(e); } finally { overriding.value = false; }
+}
+
+const dismissError = ref<string | null>(null);
+async function dismiss(a: TeamAlert) {
+  dismissError.value = null;
+  try { await dismissAlerts([a]); } catch (e) { dismissError.value = errorText(e); open.value = true; }
 }
 
 const open = ref(false);
@@ -76,12 +83,17 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
           :title="sound ? 'A sound plays when something new needs you. Click to turn it off.' : 'No sound plays when something new needs you. Click to turn it on.'"
           @click="emit('sound', !sound)">Sound {{ sound ? 'on' : 'off' }}</button>
       </p>
+      <p v-if="dismissError" class="bell-error bell-dismiss-error" data-test="alert-dismiss-error">{{ dismissError }}</p>
       <template v-for="(a, i) in alerts" :key="i">
+        <div class="bell-item">
         <button class="bell-row" type="button" role="menuitem" data-test="alert-row" :data-kind="a.kind" @click="choose(a)">
           <span class="bell-team" data-test="alert-team">{{ a.team ?? 'Needs you' }}</span>
           <span class="bell-kind">{{ alertKindSays(a.kind) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
+          <span v-if="waitsOnYou(a)" class="bell-waiting" data-test="alert-waiting">{{ WaitingOnYouText }}</span>
           <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
         </button>
+        <button class="bell-x" type="button" data-test="alert-dismiss" title="Remove this notification" aria-label="Remove this notification" @click="dismiss(a)"><Icon name="close" :size="14" /></button>
+        </div>
         <div v-if="api && offersRunAnyway(a)" class="bell-act">
           <button type="button" class="bell-run" data-test="alert-run-anyway" :disabled="overriding" :aria-busy="overriding"
             title="Let new runs start even though the kernel paged pool is above the hold, until it falls below the hold or Yawble restarts."
@@ -104,11 +116,16 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 .bell-sound { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .bell-sound[aria-checked="true"] { color: var(--ink); }
 .bell-sound:hover { background: var(--hover); }
-.bell-row { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
+.bell-item { display: flex; align-items: stretch; }
+.bell-x { flex: none; width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.bell-x:hover, .bell-x:focus-visible { background: var(--hover); color: var(--ink); }
+.bell-dismiss-error { margin: 0 8px 6px; }
+.bell-row { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
   text-align: left; cursor: pointer; }
 .bell-row:hover, .bell-row:focus-visible { background: var(--hover); }
 .bell-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bell-kind { font-size: 12px; color: var(--state-decision); white-space: nowrap; }
+.bell-waiting { grid-column: 1 / -1; justify-self: start; padding: 0 8px; border-radius: 10px; background: var(--state-decision); color: var(--on-accent); font-size: 11px; font-weight: 700; line-height: 16px; }
 .bell-title { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .bell-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; }
 .bell-run { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font-size: 12px; cursor: pointer; }

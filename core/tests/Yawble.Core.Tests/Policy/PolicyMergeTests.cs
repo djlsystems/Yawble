@@ -257,7 +257,7 @@ public class PolicyMergeTests
         Assert.Equal(PolicyFixtures.Global.ToJson().ToJsonString(), GlobalPolicy.Parse(json).ToJson().ToJsonString());
         var e = Assert.Throws<PolicyException>(() => GlobalPolicy.Parse("""{"network":{"allowHosts":[],"audit":true}}"""));
         Assert.Contains(e.Errors, x => x.Contains("network.audit"));
-        Assert.Equal(4, GlobalPolicy.Default.App.MaxConcurrentAgents);
+        Assert.Equal(8, GlobalPolicy.Default.App.MaxConcurrentAgents);
         Assert.Empty(GlobalPolicy.Default.Network.AllowHosts);
     }
 

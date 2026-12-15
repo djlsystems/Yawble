@@ -760,8 +760,8 @@ public sealed class ConciergeActions(
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return teams.FirstOrDefault(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
-               ?? throw new ArgumentException($"there is no team '{name}'. Teams: {string.Join(", ", teams.Select(t => t.Name))}");
+        return TeamNames.Find(teams, t => t.Name, name)
+               ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
     /// <summary>

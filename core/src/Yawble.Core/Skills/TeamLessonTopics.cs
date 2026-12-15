@@ -16,10 +16,10 @@ public static class TeamLessonTopics
     public const string Prefix = "lessons-";
 
     /// <summary>The most one topic may hold.</summary>
-    public const int MaxChars = 6_000;
+    public const int MaxChars = 12_000;
 
     /// <summary>The most topics a team keeps: each is a line in every run's list of skills.</summary>
-    public const int MaxTopics = 8;
+    public const int MaxTopics = 16;
 
     /// <summary>The most characters of a topic's name (after the prefix).</summary>
     public const int TopicChars = 30;

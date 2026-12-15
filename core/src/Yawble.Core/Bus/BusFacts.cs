@@ -14,8 +14,8 @@ internal static class BusFacts
     /// </summary>
     internal static long TeamId(BusStore store, string team) =>
         store.TeamIdOf(team)
-        ?? store.AllMembers().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))?.TeamId
-        ?? throw new BusRefusal("no_such_team", $"there is no team named '{team}'");
+        ?? TeamNames.Find(store.AllMembers(), m => m.Team, team)?.TeamId
+        ?? throw new BusRefusal("no_such_team", TeamNames.NotFound(team, store.Teams().Select(t => t.Name)));
 
     /// <summary>The member a deliverable's root instruction addressed (its owner), from the store given; null when none was.</summary>
     internal static MemberRef? OwnerOf(BusStore store, long correlation)

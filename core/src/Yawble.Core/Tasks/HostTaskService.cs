@@ -61,7 +61,7 @@ public sealed class HostTaskService
     /// </summary>
     internal TimeSpan SecondLength { get; set; } = TimeSpan.FromSeconds(1);
 
-    public const int DeclineCooldownMinutes = 10, MaxAsksPerTeamPerHour = 5, KeepLogsPerTask = 20;
+    public const int DeclineCooldownMinutes = 10, MaxAsksPerTeamPerHour = 10, KeepLogsPerTask = 20;
 
     /// <summary>The note of an ask closed because what would run changed while it waited: a fresh ask of the same requester replaces it.</summary>
     public const string ReplacedNote = "stale: the code or the definition changed while the request waited";
@@ -352,15 +352,44 @@ public sealed class HostTaskService
             return Refused(task, 0, MemberMayNotAsk);
         }
 
-        if (_store.AsksSince(teamId, _clock.GetUtcNow().AddHours(-1)) >= MaxAsksPerTeamPerHour)
+        if (AskLimitText(teamId, askerKind, member) is { } limited)
         {
             _store.Call(task, member, deliverable, "deny", "too many requests", null, Actor.Current);
-            return Refused(task, 0, "too many task requests from this team in the last hour; say what you need in your report instead.");
+            return Refused(task, 0, limited);
         }
         var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind, runAnyway);
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
             $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+    }
+
+    /// <summary>Where the person can add a program themselves, as the refusal says it.</summary>
+    public const string AddYourselfRoute = "Settings > Integrations > Programs agents may run > Add a program yourself";
+
+    /// <summary>True for an asker that is a paired companion (or MCP client): the person told it to ask, so the guard does not apply.</summary>
+    private static bool IsCompanion(string? askerKind, string member) =>
+        string.Equals(askerKind, "companion", StringComparison.Ordinal) || member.StartsWith("_companion", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The refusal for a team that already has <see cref="MaxAsksPerTeamPerHour"/> asks waiting for the person within the last
+    /// hour, or null. Says the limit, when the next ask can be made (the person answers one, or the oldest is an hour old) and
+    /// that the person can add the program themselves. Asks the person answered are not counted: the guard stops a flood of
+    /// open asks, not a team the person is answering.
+    /// </summary>
+    private string? AskLimitText(long teamId, string? askerKind, string member)
+    {
+        if (IsCompanion(askerKind, member)) return null;
+        var now = _clock.GetUtcNow();
+        var waiting = _store.WaitingAsks(teamId, now.AddHours(-1));
+        if (waiting.Count < MaxAsksPerTeamPerHour) return null;
+        var when = "when the person answers one of them";
+        if (DateTimeOffset.TryParse(waiting[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var oldest))
+        {
+            var minutes = Math.Max(1, (int)Math.Ceiling((oldest.AddHours(1) - now).TotalMinutes));
+            when += $", or in {minutes} minute{(minutes == 1 ? "" : "s")} at the latest";
+        }
+        return $"this team already has {waiting.Count} requests waiting for the person (the limit is {MaxAsksPerTeamPerHour} waiting at once in the last hour). "
+            + $"You can ask again {when}. Say what you need in your report instead; the person can also add the program themselves: {AddYourselfRoute}.";
     }
 
     /// <summary>The precondition number of a refusal for a run's values (missing, extra or failing a check).</summary>
@@ -438,8 +467,8 @@ public sealed class HostTaskService
             && _clock.GetUtcNow() - at < TimeSpan.FromMinutes(DeclineCooldownMinutes))
             return new TaskRequestResult(RequestKind.Refused, $"refused: the person did not allow this program a moment ago{(string.IsNullOrWhiteSpace(d.Note) ? "" : $": {d.Note.Trim()}")}. "
                 + $"Do not ask again for {DeclineCooldownMinutes} minutes; carry on without it or say what you need.", Precondition: 0);
-        if (_store.AsksSince(teamId, _clock.GetUtcNow().AddHours(-1)) >= MaxAsksPerTeamPerHour)
-            return new TaskRequestResult(RequestKind.Refused, "refused: too many requests to run a program from this team in the last hour; say what you need instead.", Precondition: 0);
+        if (AskLimitText(teamId, askerKind, requester) is { } limited)
+            return new TaskRequestResult(RequestKind.Refused, "refused: " + limited, Precondition: 0);
 
         var entry = _store.Save(teamId, def, null, (requester, request.Reason.Trim()));
         TaskRequestResult result;

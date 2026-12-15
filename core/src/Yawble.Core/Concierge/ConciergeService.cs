@@ -72,7 +72,7 @@ public sealed class ConciergeService
     /// <summary>The least time between two compaction turns.</summary>
     public static readonly TimeSpan CompactEvery = TimeSpan.FromHours(6);
     /// <summary>After this many turns in a row without a message from the person, a result is only posted: the person writes to go on.</summary>
-    public const int MaxCarryOnTurns = 8;
+    public const int MaxCarryOnTurns = 16;
     /// <summary>Whether each conversation's latest message from the person came through the Cloud Link: its review turns keep that scope.</summary>
     private readonly ConcurrentDictionary<string, bool> _remote = new();
 

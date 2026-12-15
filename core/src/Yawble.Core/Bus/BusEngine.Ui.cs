@@ -153,12 +153,13 @@ public sealed partial class BusEngine
     private async Task<long> CreateTeamRowAsync(string name, string managerName, string managerCli, string? repoPath, CancellationToken ct, string? key = null, string? folder = null)
     {
         MemberRow? manager = null;
+        name = TeamNames.Normalize(name);
         var uid = Teams.TeamKeys.NewUid(_store.Clock.GetUtcNow());
         (string Key, bool Confirmed)? given = string.IsNullOrWhiteSpace(key) ? null : await CheckNewTeamKeyAsync(key, uid, ct);
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             if (string.IsNullOrWhiteSpace(name) || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");
-            if (_store.Teams().Any(t => string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)))
+            if (_store.Teams().Any(t => TeamNames.Same(t.Name, name)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
             if (given is { } g) RefuseKeyHeldByAnother(g.Key, null);
             // The team's folder is named after its key, never after its name: a digit is added when a team or a folder on

@@ -69,7 +69,7 @@ public class HostTaskParamsTests
     // ------------------------------------------------------------------ the definition
 
     [Fact]
-    public void TheRules_RefuseAPlaceInsideAnArgument_AnUndeclaredPlace_AnUnusedOrTwiceUsedParameter_AndBadParameters()
+    public void TheRules_RefuseATwiceUsedPlace_AnUndeclaredPlace_AnUnusedOrTwiceUsedParameter_AndBadParameters()
     {
         static HostTaskDef D(IEnumerable<string> args, params TaskParam[] ps) => HostTaskDef.Make("t", "prog", args) with { Params = ps };
         static string Refusal(HostTaskDef d) => Assert.Throws<ArgumentException>(() => HostTaskRules.Validate(d)).Message;
@@ -79,12 +79,14 @@ public class HostTaskParamsTests
         HostTaskRules.Validate(D(["{a}", "{b}", "{c}"], TaskParam.Commit("a"), TaskParam.Int("b", -5, 5), TaskParam.Choice("c", "debug", "release")));
         HostTaskRules.Validate(D(["{}", "{\"a\":1}"])); // not shaped like a place: plain arguments
 
-        Assert.Contains("whole argument", Refusal(D(["--sha={commit}"], commit)));
-        Assert.Contains("whole argument", Refusal(D(["{commit}", "x{commit}"], commit)));
+        HostTaskRules.Validate(D(["--sha={commit}"], commit)); // a place inside a longer argument
+        Assert.Contains("2 places", Refusal(D(["{commit}", "x{commit}"], commit)));
+        Assert.Contains("2 places", Refusal(D(["a={commit}", "b={commit}"], commit)));
+        Assert.Contains("2 places", Refusal(D(["{commit}{commit}"], commit)));
         Assert.Contains("no parameter x is declared", Refusal(D(["{x}"])));
         Assert.Contains("no parameter x is declared", Refusal(D(["{commit}", "{x}"], commit)));
         Assert.Contains("is not used", Refusal(D(["test"], commit)));
-        Assert.Contains("used in 2 arguments", Refusal(D(["{commit}", "{commit}"], commit)));
+        Assert.Contains("2 places", Refusal(D(["{commit}", "{commit}"], commit)));
         Assert.Contains("declared twice", Refusal(D(["{commit}"], commit, commit)));
         Assert.Contains("1-20 characters", Refusal(D(["{Commit}"], TaskParam.Commit("Commit"))));
         Assert.Contains("1-20 characters", Refusal(D(["{a-b}"], TaskParam.Commit("a-b"))));
@@ -193,6 +195,35 @@ public class HostTaskParamsTests
         // No run, no ask and no request were left behind, and the refusals were logged as calls without anything else.
         Assert.Empty(f.Svc.Store.PendingAsks(f.TeamId));
         Assert.Empty(f.Wakes);
+    }
+
+    [Fact]
+    public async Task APlaceInsideALongerArgument_IsFilledInThatOneArgument_AndABadValueIsRefusedBeforeAnything()
+    {
+        using var f = new TaskFixture();
+        f.Write(ArgsScript, "args");
+        f.Commit("args script");
+        var commit = TaskParam.Commit("commit");
+        var def = f.Def("check", script: ArgsScript, args: l => { l.Add("sha={commit}"); l.Add("force=false"); }) with { Params = [commit] };
+        await f.SaveAsync(def);
+        var head = f.G("rev-parse", "HEAD");
+
+        var ask = await Request(f, V(("commit", head[..7])));
+        Assert.Equal(RequestKind.Asked, ask.Kind);
+        var ran = await f.Finish(await Approve(f, ask.AskId!.Value, always: true));
+        Assert.Equal([$"sha={head}", "force=false"], ArgsPrinted(ran)); // the short sha passed as the full one, in the same argument
+        var detail = JsonNode.Parse(f.Svc.Store.Ask(ask.AskId.Value)!.DetailJson!)!;
+        Assert.Equal([2], detail["paramArgs"]!.AsArray().Select(a => a!.GetValue<int>())); // marks the argument that holds it
+
+        // a value that looks like another place is only a value too: nothing is filled twice
+        var runs = f.Svc.Store.Runs(f.Svc.Store.Task(f.TeamId, "check")!.Id).Count;
+        foreach (var bad in new[] { "x y", "--force", head + " --force", "a\nb", "zzzzzzz", "HEAD~1", "{commit}" })
+        {
+            var r = await Request(f, V(("commit", bad)));
+            Assert.Equal(RequestKind.Refused, r.Kind);
+            Assert.Equal(HostTaskService.ValuesPrecondition, r.Precondition);
+        }
+        Assert.Equal(runs, f.Svc.Store.Runs(f.Svc.Store.Task(f.TeamId, "check")!.Id).Count);
     }
 
     [Fact]

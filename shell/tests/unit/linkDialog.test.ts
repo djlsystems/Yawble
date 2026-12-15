@@ -319,3 +319,77 @@ describe('the Cloud Link dialog: the yawble-agent item', () => {
     expect(f.calls.some((c) => c.method === 'credentials.status')).toBe(false);
   });
 });
+
+describe('the Cloud Link dialog: the cloud site link', () => {
+  it('connected: the site beside the status; a click opens the organization page in the browser', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const f = fake(ATTACHED);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    const a = w.get('[data-test=link-site]');
+    expect(a.element.tagName).toBe('A');
+    expect(a.text()).toBe('https://cloud.yawble.ai');
+    expect(a.attributes('href')).toBe('https://cloud.yawble.ai/#/org');
+    // Beside the status line, not somewhere else in the dialog.
+    expect(w.get('[data-test=link-state]').element.parentElement!.contains(a.element)).toBe(true);
+    await a.trigger('click');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('https://cloud.yawble.ai/#/org', '_blank');
+    open.mockRestore();
+  });
+
+  it('awaiting approval: the site beside the waiting text, opening the organization page', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const f = fake({ state: 'awaiting', url: 'https://cloud.example.org/', awaiting: AWAITING });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    const a = w.get('[data-test=link-site]');
+    expect(a.text()).toBe('https://cloud.example.org');
+    expect(w.get('[data-test=link-awaiting-text]').element.parentElement!.contains(a.element)).toBe(true);
+    await a.trigger('click');
+    expect(open).toHaveBeenCalledWith('https://cloud.example.org/#/org', '_blank');
+    open.mockRestore();
+  });
+
+  it('a site under a path keeps the path, without a doubled slash', async () => {
+    const f = fake({ ...ATTACHED, url: 'https://example.com/yawble/' });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-site]').attributes('href')).toBe('https://example.com/yawble/#/org');
+  });
+
+  it('unlinked: no site link, also while the last request\'s end is shown', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const f = fake({ url: 'https://cloud.yawble.ai/', ended: { outcome: 'denied', reason: 'An Org Admin denied it.', rule: null, at: '2026-12-11T10:00:00Z' } });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-state]').text()).toBe('Not attached');
+    expect(w.find('[data-test=link-site]').exists()).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('goes away on Detach and appears when the request is approved', async () => {
+    const f = fake({ state: 'awaiting', url: 'https://cloud.yawble.ai/', awaiting: AWAITING });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=link-site]').exists()).toBe(true);
+    f.push(ATTACHED);
+    await flushPromises();
+    expect(w.get('[data-test=link-site]').text()).toBe('https://cloud.yawble.ai');
+    await w.get('[data-test=link-forget]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=link-site]').exists()).toBe(false);
+  });
+
+  it('not a web address, no address, or not connected yet: no link', async () => {
+    for (const s of [{ ...ATTACHED, url: 'javascript:alert(1)' }, { ...ATTACHED, url: null }, { ...ATTACHED, state: 'connecting' as const }]) {
+      const f = fake(s);
+      const w = mount(LinkDialog, { props: { api: f.api } });
+      await flushPromises();
+      expect(w.find('[data-test=link-state]').exists()).toBe(true);
+      expect(w.find('[data-test=link-site]').exists()).toBe(false);
+      w.unmount();
+    }
+  });
+});

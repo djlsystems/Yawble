@@ -32,7 +32,7 @@ import { orderTeams } from '../teamsOrder';
 // backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
 // selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
-const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number> }>();
+const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number>; waitingMembers?: Record<number, string[]> }>();
 const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
 
 const cards = useBusy();
@@ -165,8 +165,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
-          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" /><TeamStateChip :team="t" :hold="holdOf(t)" data-test="team-state" /></span>
-          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
+          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" :team-id="t.id" /><TeamStateChip :team="t" :hold="holdOf(t)" data-test="team-state" /></span>
+          <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :waiting-on="waitingMembers?.[t.id]" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
           <StallLine :stall="t.stall" />
         </button>
         <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">

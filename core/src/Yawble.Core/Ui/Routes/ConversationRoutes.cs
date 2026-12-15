@@ -26,7 +26,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
-        routes.Change("bus.tellManager", async (p, ct) => await TellManagerAsync(p.Long("teamId"), p.OptStr("text") ?? "", ct, Attachments.Read(p.Object)));
+        routes.Change("bus.tellManager", async (p, ct) => await TellManagerAsync(p.Long("teamId"), p.OptStr("text") ?? "", ct, Attachments.Read(p.Object), p.OptLong("deliverableId")));
         routes.Read("bus.decisions", async (p, ct) => await DecisionsAsync(p.Long("teamId"), ct));
         // optionIndex (0-based, optional) picks one of the decision's options: its reply is the answer (text, when
         // also given, follows it), and its action, if any, is applied first as Team settings would (teams.localhost).

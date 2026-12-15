@@ -26,7 +26,7 @@ interface BindingRow { name: string; connectionId: number | null; field: string;
 /** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
 interface Form {
   name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string;
-  /** How many of its runs may start together: 1 to 8 (the number box may hold anything while typed). */
+  /** How many of its runs may start together: 1 to 16 (the number box may hold anything while typed). */
   runsAtOnce: number | string;
 }
 const NO_REPO = '';
@@ -70,7 +70,7 @@ function runsARepositoryScript(program: string, args: string): boolean {
 }
 
 /** The most runs of one task the core lets start together. */
-const MAX_RUNS_AT_ONCE = 8;
+const MAX_RUNS_AT_ONCE = 16;
 
 /** A runs at once value: a whole number from 1 to MAX_RUNS_AT_ONCE, else undefined. */
 function runsAtOnceOf(v: unknown): number | undefined {
