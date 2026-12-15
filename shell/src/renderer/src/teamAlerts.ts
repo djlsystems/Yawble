@@ -16,12 +16,31 @@ const KindWords: Record<string, string> = {
   action: 'Action to approve',
   sync: 'Team sync',
   stalled: 'Stalled deliverable',
+  blocked: 'Blocked on you',
   kernelMemoryWarn: 'Kernel memory',
   kernelMemoryHold: 'Runs held',
 };
 
 /** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
+
+/** The words on a team header, a bell row and a member tile for what is the person's move. */
+export const WaitingOnYouText = 'Waiting on you';
+
+/** The alerts that are the person's move (an answer, a reply, a stalled deliverable), not a request to approve. */
+const WaitingKinds = new Set(['question', 'blocked', 'stalled']);
+export const waitsOnYou = (a: Pick<TeamAlert, 'kind'>): boolean => WaitingKinds.has(a.kind);
+
+/** Whether the team's header says Waiting on you: the core's flag (app.overview), else a question, a blocked report or a stall of it in the alerts. */
+export const teamWaitsOnYou = (team: { id: number; waitingOnYou?: boolean }, alerts: readonly TeamAlert[]): boolean =>
+  team.waitingOnYou ?? alerts.some((a) => a.teamId === team.id && waitsOnYou(a));
+
+/** The members each team's blocked entries name, by team id: their tiles say Waiting on you. */
+export function blockedMembersByTeam(overview: Overview | null | undefined): Record<number, string[]> {
+  const out: Record<number, string[]> = {};
+  for (const b of overview?.blocked ?? []) (out[b.teamId] ??= []).push(b.member);
+  return out;
+}
 
 /** The kernel memory watchdog's hold: the one alert that offers Run anyway (ops.kernelMemoryOverride) on itself. */
 export const KernelMemoryHoldKind = 'kernelMemoryHold';

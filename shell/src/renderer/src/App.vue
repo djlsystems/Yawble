@@ -42,7 +42,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
-import { alertCounts, alertsOf, bindAlertApi, dismissedAlerts, loadDismissed, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -213,6 +213,7 @@ async function loadAgents() {
 bindAlertApi(api);
 const alerts = computed(() => withoutDismissed(alertsOf(overview.value), dismissedAlerts.value));
 const teamAlerts = computed(() => alertCounts(alerts.value));
+const waitingMembers = computed(() => blockedMembersByTeam(overview.value));
 watch(alerts, (a) => { shownAlerts.value = a; }, { immediate: true });
 watch(overview, (o) => { if (o && alertsOf(o).length) void loadDismissed(); });
 // The bell's sound, in the app's window only (a remote view is a browser tab, which may not start audio by itself):
@@ -502,7 +503,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            :team-alerts="teamAlerts" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            :team-alerts="teamAlerts" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>
