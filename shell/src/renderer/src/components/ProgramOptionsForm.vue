@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId } from 'vue';
-import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, TaskPreview } from '../../../shared/coreTypes';
+import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, OsCommand, TaskPreview } from '../../../shared/coreTypes';
+import OsCommandsDialog from './OsCommandsDialog.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { programNameFor } from '../programAsks';
@@ -42,6 +43,7 @@ const tips = {
   folder: 'Where it runs when it is in no repository: the full path of one of the team\'s folders, e.g. D:\\data\\reports. Empty: the team\'s documents folder.',
   args: 'What follows the program on its command line, one per line, e.g. run and then test for npm run test.',
   timeout: 'How long it may run before it is stopped, in seconds (10 to 7200), e.g. 600 for ten minutes.',
+  osCommands: 'A program or arguments of its own on Windows, Linux or macOS, e.g. a .cmd script on Windows and a .sh script elsewhere. A system left empty runs the main command.',
   atOnce: 'How many of its runs may start together, e.g. 2 to test two commits side by side. 1 runs them one at a time, the others waiting their turn.',
   secret: 'A secret it needs, read from one of your Connections when it starts and given to it in a variable, e.g. DEPLOY_TOKEN from the Azure connection. The value is never shown and never reaches an agent.',
   checkAfter: 'What to look at once it has run, to know it worked, e.g. a URL that must answer 200: https://example.org/health.',
@@ -93,6 +95,13 @@ const form = ref<Form>(kept
     bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '',
     runsAtOnce: keptRunsAtOnce ?? 1 }
   : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', runsAtOnce: 1 });
+/** The program's own command on some systems (windows, linux, macos), edited in the "Different command on…" dialog. */
+const osCommands = ref<Record<string, OsCommand>>(Object.fromEntries(Object.entries(kept?.osCommands ?? {}).map(([k, c]) => [k, { program: c.program, args: [...c.args] }])));
+const osDialog = ref(false);
+const hasOsCommands = computed(() => Object.keys(osCommands.value).length > 0);
+const SYSTEM_LABELS: Record<string, string> = { windows: 'Windows', linux: 'Linux', macos: 'macOS' };
+const osSummary = computed(() => Object.entries(osCommands.value).map(([k, c]) => `${SYSTEM_LABELS[k] ?? k}: ${[c.program, ...c.args].join(' ')}`));
+function applyOsCommands(c: Record<string, OsCommand>) { osCommands.value = c; osDialog.value = false; void refreshPreview(); }
 const preview = ref<TaskPreview | null>(null);
 const error = ref<string | null>(null);
 const noRepo = computed(() => form.value.repo === NO_REPO);
@@ -125,7 +134,7 @@ function defOf(f: Form): HostTaskDef {
   const folder = f.folder.trim();
   const runsAtOnce = runsAtOnceOf(f.runsAtOnce) ?? 1;
   return {
-    name: f.name.trim() || programNameFor(f.program, args), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
+    name: f.name.trim() || (f.program.trim() ? programNameFor(f.program, args) : programNameFor(Object.values(osCommands.value)[0]?.program ?? '', Object.values(osCommands.value)[0]?.args ?? [])), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
     timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
     commandLineOnly: kept?.commandLineOnly ?? false,
     envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
@@ -133,6 +142,8 @@ function defOf(f: Form): HostTaskDef {
     ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
     // Sent when it is not the default, or to change an entry's back to 1.
     ...(runsAtOnce !== 1 || keptRunsAtOnce !== undefined ? { runsAtOnce } : {}),
+    // Sent when there are some, or to clear an entry's.
+    ...(hasOsCommands.value || Object.keys(kept?.osCommands ?? {}).length > 0 ? { osCommands: osCommands.value } : {}),
   };
 }
 
@@ -199,7 +210,7 @@ const bindingsProblem = computed(() => form.value.bindings.some((b) => rowProble
 const bindingText = (b: Pick<EnvFromConnection, 'name' | 'connectionName' | 'field'>) => `${b.name} ← Connection '${b.connectionName}' (${b.field})`;
 
 async function refreshPreview() {
-  if (!form.value.program.trim()) { preview.value = null; return; }
+  if (!form.value.program.trim() && !hasOsCommands.value) { preview.value = null; return; }
   try { preview.value = await props.api.call('tasks.preview', { teamId: props.teamId, def: defOf(form.value) }); error.value = null; }
   catch (e) { preview.value = null; error.value = errorText(e); }
 }
@@ -248,6 +259,13 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
       <span class="head"><label :for="`${uid}-args`">Arguments</label><InfoTip :text="tips.args" label="Arguments" test="tip-args" /></span>
       <textarea :id="`${uid}-args`" v-model="form.args" rows="3" class="mono" data-test="task-args" @input="onCommandInput"></textarea>
     </div>
+    <div class="field block" data-test="task-os-commands">
+      <span class="head"><span class="label">Different command on…</span><InfoTip :text="tips.osCommands" label="Different command on" test="tip-os-commands" /></span>
+      <p v-for="line in osSummary" :key="line" class="mono small" data-test="task-os-summary">{{ line }}</p>
+      <p v-if="!hasOsCommands" class="muted small">The program and arguments above run on every system.</p>
+      <button v-if="maySave" type="button" class="small-btn" data-test="task-os-open" @click="osDialog = true">{{ hasOsCommands ? 'Change…' : 'Different command on…' }}</button>
+    </div>
+    <OsCommandsDialog v-if="osDialog" :commands="osCommands" @close="osDialog = false" @apply="applyOsCommands" />
     <div class="field block">
       <span class="head"><label :for="`${uid}-timeout`">Time limit (seconds)</label><InfoTip :text="tips.timeout" label="Time limit" test="tip-timeout" /></span>
       <input :id="`${uid}-timeout`" v-model.number="form.timeoutSeconds" type="number" min="10" max="7200" data-test="task-timeout" />
@@ -311,7 +329,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
     <div class="row foot">
-      <button class="primary" v-change :disabled="!maySave || busy || !form.program.trim() || bindingsProblem || !!runsAtOnceProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
+      <button class="primary" v-change :disabled="!maySave || busy || (!form.program.trim() && !hasOsCommands) || bindingsProblem || !!runsAtOnceProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>
     </div>

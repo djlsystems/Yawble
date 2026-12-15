@@ -843,7 +843,11 @@ export interface HostTaskDef {
   params?: TaskParam[] | null;
   /** How many of its runs may start together (1 to 8); omitted by an older core: 1, one at a time. */
   runsAtOnce?: number;
+  /** A different command on some systems (keys windows, linux, macos). Omitted or empty: the one command runs everywhere; with no program, only these systems are set up. */
+  osCommands?: Record<string, OsCommand> | null;
 }
+/** One system's own command of a program. */
+export interface OsCommand { program: string; args: string[] }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
 export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
