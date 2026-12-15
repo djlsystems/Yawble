@@ -143,7 +143,7 @@ internal static class DeliverableStallRules
     public const int MinGraceMinutes = 1, MaxGraceMinutes = 240;
 
     /// <summary>At most this many automatic nudges per deliverable in <see cref="NudgeWindow"/>.</summary>
-    public const int MaxNudges = 2;
+    public const int MaxNudges = 4;
 
     public static readonly TimeSpan NudgeWindow = TimeSpan.FromHours(2);
 
