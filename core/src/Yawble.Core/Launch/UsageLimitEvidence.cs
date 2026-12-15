@@ -536,7 +536,8 @@ public static partial class UsageLimitEvidence
         + @"|weekly" + Gap + @"+limit|\d+" + Gap + @"*hour" + Gap + @"+limit|hit" + Gap + @"+your" + Gap + @"+(usage" + Gap + @"+)?limit"
         + @"|limit" + Gap + @"+reached|quota" + Gap + @"+(exceeded|limit|exhausted)|exceeded" + Gap + @"+your" + Gap + @"+(current" + Gap + @"+)?(usage|plan|quota)"
         + @"|out" + Gap + @"+of" + Gap + @"+credits|credit" + Gap + @"+balance|insufficient" + Gap + @"+(credit|quota)|premium" + Gap + @"+request"
-        + @"|credits?" + Gap + @"+exhausted)",
+        + @"|credits?" + Gap + @"+exhausted"
+        + @"|monthly" + Gap + @"+(?:[a-z]+" + Gap + @"+){0,3}quota\b|no" + Gap + @"+quota" + Gap + @"+(?:remaining|left)|quota" + Gap + @"+(?:remaining" + Gap + @"+)?(?:is" + Gap + @"+)?(?:used" + Gap + @"+up|depleted))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UsageQuota();
 
