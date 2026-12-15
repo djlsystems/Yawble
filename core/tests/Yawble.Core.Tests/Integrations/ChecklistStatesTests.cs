@@ -321,6 +321,27 @@ public class ChecklistStatesTests
     }
 
     [Fact]
+    public async Task ExactRulesWithArguments_UnderADiscoveredCommand_AreListedInEveryView()
+    {
+        using var rig = await GhRig();
+        var alpha = rig.AddTeam("Alpha");
+        var beta = rig.AddTeam("Beta");
+        AddRule(rig, alpha, "pr create --title x", Decisions.Allow);
+        AddRule(rig, beta, "pr create --title y", Decisions.Ask);
+        AddRule(rig, null, "pr create --fill", Decisions.Deny);
+        AddRule(rig, alpha, "pr create", Decisions.Allow); // exact, no arguments
+        Assert.Contains(rig.Svc.GetChecklist("gh", alpha).OtherRules, o => o.Pattern == "pr create --title x" && o.TeamId == alpha && o.Decision == Decisions.Allow);
+        Assert.Contains(rig.Svc.GetChecklist("gh", alpha).OtherRules, o => o.Pattern == "pr create --fill" && o.TeamId is null);
+        Assert.Contains(rig.Svc.GetChecklist("gh", alpha).OtherRules, o => o.Pattern == "pr create" && o.TeamId == alpha);
+        Assert.DoesNotContain(rig.Svc.GetChecklist("gh", alpha).OtherRules, o => o.TeamId == beta);
+        // the every-team view (and Settings) lists every rule of every team, each with its scope
+        var all = rig.Svc.GetChecklist("gh", null).OtherRules;
+        Assert.Contains(all, o => o.Pattern == "pr create --title x" && o.TeamId == alpha);
+        Assert.Contains(all, o => o.Pattern == "pr create --title y" && o.TeamId == beta);
+        Assert.Contains(all, o => o.Pattern == "pr create --fill" && o.TeamId is null);
+    }
+
+    [Fact]
     public async Task GroupPrefixRulesAndSecondRulesForARow_AreOtherRules()
     {
         using var rig = await GhRig();

@@ -259,7 +259,8 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
                 if (!choices.Any(ch => ch.TeamId == sc && ch.Path == n.Path)
                     && rules.FirstOrDefault(r => r.TeamId == sc && DiscoverStore.IsPatternOf(r.Pattern, n.Path)) is { Pattern: not null } shownRule)
                     shownOnRows.Add(shownRule.Id);
-        var other = rules.Where(r => !shownOnRows.Contains(r.Id) && (r.TeamId == teamId || r.TeamId is null))
+        // The every-team view lists the rules of every team too (each shows its scope), so none is hidden; a team's view lists its own and the global ones.
+        var other = rules.Where(r => (r.TeamId == teamId || r.TeamId is null) ? !shownOnRows.Contains(r.Id) : teamId is null)
             .Select(r => new OtherRule(r.Id, r.TeamId, r.Pattern, r.Decision)).ToList();
         return new Checklist(name, teamId, disc?.Version, disc?.DiscoveredAt, disc?.Runs ?? 0, disc?.Partial ?? false, disc?.PartialReason, disc?.Error, view, other,
             nodes.Count(n => n.Badge == "new" && !first), nodes.Count(n => n.Badge == "changed"), nodes.Count(n => n.Gone), choices.Count(c => c.TeamId == teamId),
