@@ -10,7 +10,25 @@ public sealed partial class BusEngine
     /// Keeps a dismissal of a bell notification (refused unless the kind is one the bell shows and the id is not empty).
     /// It only hides the notification until its fingerprint changes: nothing is approved, denied or answered.
     /// </summary>
-    public Task<AlertDismissal> DismissAlertAsync(string kind, string id, string fingerprint, CancellationToken ct = default) =>
+    public async Task<AlertDismissal> DismissAlertAsync(string kind, string id, string fingerprint, CancellationToken ct = default)
+    {
+        // A question (open, or an old one of an ended deliverable) is closed as obsolete: nobody is woken, nothing is
+        // answered and its deliverable stays as it is. The question then leaves the bell by being settled, so no
+        // dismissal is kept for it.
+        if (kind == "question")
+        {
+            if (!long.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seq))
+                throw new BusRefusal("bad_id", "a question's id is its number");
+            var question = await WithGate(() => _store.Find(seq), ct);
+            if (question is null || question.Type != MessageTypes.NeedsDecision || question.Source.IndexOf('/') <= 0)
+                throw new BusRefusal("no_such_decision", AnsweredAlready);
+            await CloseDecisionObsoleteAsync(question.Source[..question.Source.IndexOf('/')], seq, ct);
+            return new AlertDismissal(kind, id, fingerprint);
+        }
+        return await DismissKeptAsync(kind, id, fingerprint, ct);
+    }
+
+    private Task<AlertDismissal> DismissKeptAsync(string kind, string id, string fingerprint, CancellationToken ct) =>
         WithGate(() =>
         {
             if (!BusStore.DismissableKinds.Contains(kind))
