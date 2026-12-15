@@ -388,6 +388,19 @@ export interface DeliverableStall { stalledSince: string | null; nudges: number;
 export interface TeamStall extends DeliverableStall { deliverable: number; count: number }
 /** app.overview stalls: a deliverable raised to the person as stalled (a Needs you entry). */
 export interface StallRaiseRow { team: string; teamId: number; deliverable: number; at: string; title: string }
+/** app.needsYou entry: a stalled deliverable (actions nudge with a note, extend, close with a reason, open). */
+export interface NeedsYouStalled {
+  kind: 'stalled'; team: string; teamId: number; deliverable: number; deliverableTitle: string; at: string; why: string;
+  expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+}
+/** app.needsYou entry: a deliverable blocked on the person (actions reply, which tells the Manager, and open). */
+export interface NeedsYouBlocked {
+  kind: 'blocked'; team: string; teamId: number; deliverable: number; deliverableTitle: string; member: string; ask: string;
+  links: string[]; at: string; actions: string[];
+}
+export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
+/** app.needsYou: the stalled and blocked entries, oldest first. */
+export interface NeedsYouList { entries: NeedsYouEntry[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
