@@ -26,7 +26,8 @@ public sealed class ConciergeTools(
     ConciergeActions? actions = null,
     bool? remote = null,
     ConciergeTurn? turn = null,
-    Provenance.Actor? actingFor = null) : IBusEndpoint
+    Provenance.Actor? actingFor = null,
+    bool companion = false) : IBusEndpoint
 {
     /// <summary>Whether this turn's message came from anywhere but the app's window on this computer (given by the service;
     /// else the caller at construction, and an unknown caller counts as remote). The read tools then keep to what a Cloud
@@ -73,7 +74,7 @@ public sealed class ConciergeTools(
          .. ConciergeHostTasks.Names, .. ConciergeReadTools.Names, .. GoalTools.Names, .. ScriptChatTools.Names];
 
     private readonly ConciergeReadTools _read = new(bus, ui, store.ConnectionString,
-        openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote), actsRemote: turn?.Remote);
+        openPrs: actions is null ? null : actions.OpenPullRequestsAsync, remote: Remote(remote), actsRemote: turn?.Remote, companion: companion);
 
     /// <summary>The goal tools, onto the goals.* RPC.</summary>
     private readonly GoalTools _goals = new(ui);

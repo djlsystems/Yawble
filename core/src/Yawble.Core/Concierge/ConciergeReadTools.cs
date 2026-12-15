@@ -34,8 +34,11 @@ public sealed class ConciergeReadTools(
     Func<GitRepoTarget, CancellationToken, Task<IReadOnlyDictionary<string, string>?>>? openPrs = null,
     TimeProvider? clock = null,
     bool remote = true,
-    bool? actsRemote = null)
+    bool? actsRemote = null,
+    bool companion = false)
 {
+    // companion: the caller is a client the person paired on this computer (the companion). It stays remote in every other
+    // way, but system_status shows it the Cloud Link's state in named fields. A real Cloud Link caller never sets it.
     // remote: whether this turn's message came from anywhere but the app's window on this computer. Not said means remote:
     // the reads keep to what RemoteAccess shows a Cloud Link viewer. actsRemote (else remote): whether backup_now is refused,
     // as the turn's other actions are (a Cloud Link turn from a viewer with full access acts as the window's).
@@ -470,7 +473,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count + blocked.Count + stalls.Count} item(s) " +
                       $"({needsYou} decision(s), {asks} approval(s), {hostLines.Count} network request(s), {toolLines.Count} tool request(s), " +
                       $"{folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s), {blocked.Count} blocked deliverable(s), {stalls.Count} stalled deliverable(s)).");
-        if (remote)
+        if (remote && !companion)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
             return sb.ToString().TrimEnd();
@@ -479,6 +482,7 @@ public sealed class ConciergeReadTools(
         {
             var link = await ui("link.status", null, ct) as JsonObject;
             sb.AppendLine(link is null ? "Cloud Link: state not available from here (check not run)."
+                : remote ? CompanionLinkLine(link)
                 : "Cloud Link: " + string.Join(", ", link.Where(kv => kv.Value is JsonValue && !SecretKey(kv.Key)).Select(kv => $"{kv.Key} {kv.Value}")));
         }
         catch (Exception e) when (e is Ipc.RpcException or ArgumentException)
@@ -486,6 +490,29 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The Cloud Link line for a companion client: only the fields named here (state, site, organization, workgroup, computer,
+    /// version, who and when, the yawble-agent allowance, signed calls), each through the secret filter and the scrub. Not the
+    /// attach code, instance id, pair address or anything else link.status carries.
+    /// </summary>
+    private static string CompanionLinkLine(JsonObject link)
+    {
+        string? Text(string key) => link[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? Scrub(s) : null;
+        var parts = new List<string> { $"state {Text("state") ?? "unknown"}" };
+        void Add(string label, string? value) { if (value is not null) parts.Add($"{label} {value}"); }
+        Add("site", Text("url") is { } url ? OriginForDisplay(url) : null);
+        Add("organization", Text("org"));
+        Add("workgroup", Text("workgroup"));
+        Add("computer", Text("machineName"));
+        Add("version", Text("appVersion"));
+        Add("attached by", Text("attachedBy"));
+        Add("attached at", Text("attachedAt"));
+        if (link["allows"] is JsonObject allows && allows[Link.LinkSettings.YawbleAgentKey] is JsonValue a && a.TryGetValue<bool>(out var on))
+            parts.Add($"yawble-agent {(on ? "allowed" : "not allowed")}");
+        Add("signed calls", Text("signing"));
+        return "Cloud Link: " + string.Join(", ", parts) + ".";
     }
 
     /// <summary>
