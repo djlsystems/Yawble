@@ -7,6 +7,7 @@ import {
   YuriRequestDialog, OrgActionPrompt,
 } from './lazy';
 import { skillLink } from './skillLink';
+import { archivedTeams as archivedOf, unarchivedTeams } from './archivedTeams';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { loadTeamAgents, loadUsageHolds } from './usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from './usePoll';
@@ -42,7 +43,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
-import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -126,9 +127,9 @@ async function dismissLinkEnded() {
 }
 
 const allTeams = computed(() => overview.value?.teams ?? []);
-/** Archived teams are put away: not in the sidebar or the grid, only under "Show archived". */
-const teams = computed(() => allTeams.value.filter((t) => !t.archived));
-const archivedTeams = computed(() => allTeams.value.filter((t) => t.archived));
+/** Archived teams are put away: not in the sidebar, the grid or the Monitor, only under "Show archived". */
+const teams = computed(() => unarchivedTeams(allTeams.value));
+const archivedTeams = computed(() => archivedOf(allTeams.value));
 const team = computed(() => allTeams.value.find((t) => t.id === selected.value) ?? null);
 /** The team whose page is open: on a phone the drawer offers its Documents and Deliverables. */
 const openTeamName = computed(() => (view.value === 'teams' && team.value ? team.value.name : null));
@@ -234,9 +235,14 @@ function setAlertSound(on: boolean) {
  */
 function openAlert(a: TeamAlert) {
   const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
+  // A card left out of Done: the board at its team with that card open (no cardId: just the team's board).
+  if (opensCard(a)) { focusCardId.value = cardIdOf(a); focusTeamId.value = known ? a.teamId! : null; go('board'); return; }
   if (known && !opensNeedsYou(a)) openTeam(a.teamId!);
   else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
 }
+const focusCardId = ref<number | null>(null);
+bindAlertOpener(openAlert);
+watch(view, (v) => { if (v !== 'board') focusCardId.value = null; });
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
 function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {
   if (panel === 'deliverables') openDeliverablesPage(deliverable !== undefined ? { teamId: id, deliverable } : { teamId: id });
@@ -518,7 +524,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; go('board')" />
-        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
+        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" @card-shown="focusCardId = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
         <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"

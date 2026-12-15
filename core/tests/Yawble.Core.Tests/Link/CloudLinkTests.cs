@@ -256,6 +256,25 @@ public class CloudLinkTests
     }
 
     [Fact]
+    public async Task TheApprovedBeforeCancelError_SurvivesSeveralAwaitingPolls()
+    {
+        using var dir = new TempDb();
+        var cloud = new FakeCloud { Poll = Awaiting(), CancelStatus = HttpStatusCode.Conflict };
+        var waits = new List<TimeSpan>();
+        await using var link = Link(dir, cloud, waits: waits);
+        await link.StartPairingAsync(Site, Ct);
+        await WaitFor(() => State(link) == "awaiting");
+        await link.CancelPairingAsync(Ct);
+        int before;
+        lock (waits) before = waits.Count;
+
+        await WaitFor(() => { lock (waits) return waits.Count >= before + 4; });
+
+        Assert.Equal("awaiting", State(link));
+        Assert.Equal(CloudLink.ApprovedBeforeCancel, link.Status()["error"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task CancelThatCannotReachTheSite_IsRefused_AndTheRequestStaysOpen()
     {
         using var dir = new TempDb();
@@ -412,7 +431,7 @@ public class CloudLinkTests
         Assert.Equal(new[]
         {
             "allows", "appVersion", "attachedAt", "attachedBy", "awaiting", "cloudVersion", "code", "codeExpiresAt", "defaultUrl", "ended",
-            "error", "instanceId", "instanceName", "machineName", "org", "pairUrl", "state", "url", "viewers", "workgroup",
+            "error", "instanceId", "instanceName", "machineName", "org", "pairUrl", "signing", "state", "url", "viewers", "workgroup",
         }, keys);
         Assert.Equal(new JsonObject { ["yawbleAgent"] = true }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
         Assert.Equal("https://cloud.yawble.ai/", link.Status()["defaultUrl"]!.GetValue<string>());

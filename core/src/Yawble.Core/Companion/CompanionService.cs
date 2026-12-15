@@ -277,7 +277,7 @@ public sealed partial class CompanionService(
         // it runs as a local call, and only raises a request the person answers under the bell.
         var local = tool == ConciergeHostTasks.RequestTool;
         var turn = new ConciergeTurn("external:" + name, byPerson: true, remote: !local);
-        var tools = new ConciergeTools(bus, store, route, () => null, null, _clock, actionsFor(turn, _book), remote: !local, turn, Actor.ExternalClient(name));
+        var tools = new ConciergeTools(bus, store, route, () => null, null, _clock, actionsFor(turn, _book), remote: !local, turn, Actor.ExternalClient(name), companion: true);
         var (text, isError) = await tools.CallToolAsync(tool, args, ct);
         // Every act call is audited. The Concierge's action tools audit themselves (concierge.<tool>); the rest are its older
         // tools, which go to the app's operations without passing the dispatcher's audit, so they are recorded here.

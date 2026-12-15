@@ -92,6 +92,7 @@ public class UiRouteTests
         hostTerminal.start: change
         members.add: change
         members.get: read
+        members.handOver: change
         members.remove: change
         members.update: change
         monitor.codeEvents: read
@@ -133,12 +134,15 @@ public class UiRouteTests
         teams.approvals: read
         teams.archive: change
         teams.bottleneck: read
+        teams.cancelDrain: change
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
         teams.dismissKeyNotice: change
+        teams.drain: change
+        teams.drainStatus: read
         teams.env: read
         teams.generateNames: change
         teams.githubRepos: change
@@ -165,12 +169,14 @@ public class UiRouteTests
         teams.repos: read
         teams.reset: change
         teams.resume: change
+        teams.secretsManifest: read
         teams.setDefaults: change
         teams.setEnv: change
         teams.setHireList: change
         teams.setKey: change
         teams.setRepo: change
         teams.setRepoPullRequests: change
+        teams.stopDrainWork: change
         teams.suggestKey: read
         teams.syncToBase: read, change with on
         teams.unarchive: change

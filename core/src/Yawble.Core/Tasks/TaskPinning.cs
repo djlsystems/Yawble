@@ -216,6 +216,11 @@ public static class TaskPinning
         // Absent for a task without parameters, so such a definition keeps the hash it was approved at. The parameters
         // (names, kinds, ranges, choices) are pinned; the values a run gives are not, so Always allow covers each value that passes.
         if (d.Params.Count > 0) node["params"] = TaskParams.Json(d.Params);
+        // Absent for a task with one command everywhere, so such a definition keeps the hash it was approved at. Otherwise every
+        // system's command is pinned (not just the one that runs here), so changing any of them asks again.
+        if (d.OsCommands.Count > 0)
+            node["os_commands"] = new JsonObject(d.OsCommands.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => KeyValuePair.Create<string, JsonNode?>(kv.Key,
+                new JsonObject { ["program"] = kv.Value.Program, ["args"] = new JsonArray(kv.Value.Args.Select(a => (JsonNode?)a).ToArray()) })));
         var json = node.ToJsonString();
         return (json, Sha256(json));
     }

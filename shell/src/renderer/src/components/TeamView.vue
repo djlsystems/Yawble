@@ -204,7 +204,7 @@ const sendTell = busyFor('tell', async () => {
   try {
     r = await api.call('bus.tellManager', { teamId: props.team.id, text: tell.value, ...(images.length ? { images } : {}), ...(target ? { deliverableId: target } : {}) });
   } catch (e) {
-    if (target) { void loadOpenOnes(); throw new Error(tellErrorText(e, target)); }
+    if (target) { void loadOpenOnes(); throw new Error(tellErrorText(e, target), { cause: e }); }
     throw e;
   }
   told.value = `${target ? 'Added to' : 'Sent to'} the Manager · deliverable ${r.deliverable}${images.length ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`;

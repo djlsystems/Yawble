@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "version": 0,
+  "generatedAt": "2026-12-15T00:00:00Z",
+  "agents": [
+    { "id": "antigravity", "name": "Antigravity", "billing": "api" },
+    { "id": "claude", "name": "Claude Code", "billing": "subscription" },
+    { "id": "codex", "name": "Codex", "billing": "api" },
+    { "id": "copilot", "name": "GitHub Copilot", "billing": "subscription" },
+    { "id": "grok", "name": "Grok", "billing": "api" },
+    { "id": "grok-unified", "name": "Grok (unified)", "billing": "api" },
+    { "id": "yawble-agent", "name": "Yawble Agent", "billing": "api" }
+  ],
+  "models": [
+    { "agent": "claude", "id": "opus", "alias": true },
+    { "agent": "claude", "id": "sonnet", "alias": true },
+    { "agent": "claude", "id": "haiku", "alias": true },
+    { "agent": "claude", "id": "claude-fable-5-2" },
+    { "agent": "claude", "id": "claude-opus-5-5" },
+    { "agent": "claude", "id": "claude-sonnet-5-5" },
+    { "agent": "claude", "id": "claude-haiku-5-5" },
+    { "agent": "codex", "id": "gpt-6.1-sol" },
+    { "agent": "codex", "id": "gpt-6.1-terra" },
+    { "agent": "grok", "id": "grok-4.7" },
+    { "agent": "grok", "id": "grok-4.7-build-fast" },
+    { "agent": "grok", "id": "grok-4-fast", "state": "retired" },
+    { "agent": "grok-unified", "id": "grok-4.7" },
+    { "agent": "grok-unified", "id": "grok-4.6" },
+    { "agent": "grok-unified", "id": "grok-4.5" },
+    { "agent": "copilot", "id": "mai-code-2-flash" },
+    { "agent": "antigravity", "id": "gemini-4-carbon-medium" },
+    { "agent": "antigravity", "id": "gemini-4-neon-medium" },
+    { "agent": "antigravity", "id": "gemini-3.8-flash-medium" },
+    { "agent": "antigravity", "id": "gemini-3.1-pro-high" },
+    { "agent": "yawble-agent", "id": "gpt-5.4-mini" }
+  ]
+}

@@ -66,6 +66,9 @@ public sealed class RpcDispatcher(
     /// </summary>
     public Action? Changed { get; set; }
 
+    /// <summary>The machine's name; a test replaces it so it never runs the real hostname lookup.</summary>
+    public Func<string> MachineName { get; set; } = () => Environment.MachineName;
+
     private async Task<JsonNode?> RunAsync(Provenance.Actor actor, string method, JsonObject? parameters, string? names, CancellationToken ct)
     {
         try
@@ -257,8 +260,8 @@ public sealed class RpcDispatcher(
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["dotnet"] = Environment.Version.ToString(),
         ["pid"] = Environment.ProcessId,
-        // This computer's name as the person knows it: the name the Cloud Link attached it under, else the machine's.
-        ["computerName"] = link?.InstanceName is { } n && !string.IsNullOrWhiteSpace(n) ? n.Trim() : Environment.MachineName,
+        // This computer's name: always its machine name, which is also what the cloud shows after each connect.
+        ["computerName"] = MachineName(),
         ["sandbox"] = new JsonObject
         {
             ["sdkVersion"] = sandbox.SdkVersion,

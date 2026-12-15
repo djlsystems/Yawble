@@ -64,7 +64,7 @@ describe('Members table Actions menu', () => {
   });
 
   it('flips upward for the last row near the bottom of the window', async () => {
-    const w = await open(740, 220);
+    await open(740, 220);
     const menu = document.body.querySelector('[data-test=member-more-menu]') as HTMLElement;
     expect(menu.getAttribute('data-side')).toBe('up');
     expect(menu.style.bottom).toBe('62px');
@@ -72,7 +72,7 @@ describe('Members table Actions menu', () => {
   });
 
   it('closes on Escape and on picking an item', async () => {
-    const w = await open(100, 220);
+    await open(100, 220);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(document.body.querySelector('[data-test=member-more-menu]')).toBeNull();

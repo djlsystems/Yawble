@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
 import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
@@ -19,16 +19,19 @@ import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
 import TeamRenameDialog from './TeamRenameDialog.vue';
+import TeamDrainDialog from './TeamDrainDialog.vue';
+import TeamKeyDialog from './TeamKeyDialog.vue';
 import { IntegrationDialog, TeamMailboxes } from '../lazy';
 import TeamNetworkAllows from './TeamNetworkAllows.vue';
 import TeamReadWeb from './TeamReadWeb.vue';
+import TeamSecretsUsed from './TeamSecretsUsed.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
-import { vChange } from '../remoteAccess';
+import { readOnly, vChange } from '../remoteAccess';
 import { envEntries, envHint, envRows, type EnvRow } from '../teamEnv';
 
 /**
@@ -134,6 +137,17 @@ async function checkQuiet() {
 }
 const checkAgain = () => work.run('quiet', checkQuiet);
 
+// ---- Pause and let current work finish (TeamDrainDialog): the button starts the drain and opens the dialog; a drain
+// already going (after a restart) opens it when this dialog opens.
+const drainShown = ref<{ team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] } | null>(null);
+const startDrain = () => act('teams.drain', {}, (r) => { drainShown.value = r; });
+async function loadDrain() {
+  try {
+    const s = await api.call('teams.drainStatus', { teamId: props.team.id });
+    if (s.state === 'draining') drainShown.value = s;
+  } catch { /* an older core has no drain: the button's own call reports it */ }
+}
+
 // ---- pushing to origin
 const push = ref<{ on: boolean; origin: string | null } | null>(null);
 async function loadPush() { try { push.value = await api.call('teams.push', { teamId: props.team.id }); } catch { push.value = null; } finally { ready.push = true; } }
@@ -222,8 +236,16 @@ const renamedTo = ref<string | null>(null);
 const shownName = computed(() => renamedTo.value ?? props.team.name);
 function renamed(name: string) { renamedTo.value = name; emit('changed'); }
 
-watch(() => props.team.id, () => { void loadHiring(); });
-onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); });
+// ---- Team key (teams.keys, then Change key… in TeamKeyDialog): an older core without keys shows no key and no button.
+const teamKey = ref<TeamKeyInfo | null>(null);
+const changingKey = ref(false);
+async function loadKey() {
+  try { teamKey.value = (await api.call('teams.keys')).teams.find((t) => t.teamId === props.team.id) ?? null; } catch { teamKey.value = null; }
+}
+function keyChanged(info: TeamKeyInfo) { teamKey.value = info; emit('changed'); }
+
+watch(() => props.team.id, () => { void loadHiring(); void loadKey(); });
+onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring(); void loadLessons(); void loadExpiry(); void checkQuiet(); void loadEnv(); void loadMembers(); void loadPush(); void loadSync(); void loadLocalhost(); void loadRepos(); void loadApprovals(); void loadIntegrations(); void loadDrain(); });
 </script>
 
 <template>
@@ -243,8 +265,11 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     <section v-if="tab === 'general'" class="pane" data-test="team-general">
       <div class="block">
         <h4>Team</h4>
-        <p><b data-test="team-general-name">{{ shownName }}</b> <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span>
-          <button v-change class="rename-open" data-test="team-rename-open" :disabled="busy" @click="renaming = true">Rename…</button></p>
+        <p><b data-test="team-general-name">{{ shownName }}</b> <span v-if="teamKey" class="muted small">· <b data-test="team-general-key">{{ teamKey.key }}</b></span>
+          <span class="muted small">· {{ team.paused ? 'paused' : 'running' }}{{ team.archived ? ' · archived' : '' }}</span>
+          <button v-change class="rename-open" data-test="team-rename-open" :disabled="busy" @click="renaming = true">Rename…</button>
+          <button v-if="teamKey && !readOnly" v-change class="rename-open" data-test="team-key-open" :disabled="busy" @click="changingKey = true">Change key…</button></p>
+        <p v-if="teamKey && teamKey.aliases.length" class="muted small" data-test="team-general-aliases">Old keys, kept for this team: {{ teamKey.aliases.join(', ') }}</p>
       </div>
       <div class="block">
         <h4>Repository</h4>
@@ -305,6 +330,7 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
           A run already going finishes. Its schedules skip while it is paused.
         </p>
         <button v-if="!team.paused" data-test="team-pause" :disabled="busy" @click="act('teams.pause')"><BusyLabel :busy="doing('teams.pause')" text="Pausing…">Pause the team</BusyLabel></button>
+        <button v-if="!team.paused" data-test="team-drain" title="The team starts nothing new and pauses when the work already running has finished" :disabled="busy" @click="startDrain"><BusyLabel :busy="doing('teams.drain')" text="Pausing…">Pause and let current work finish</BusyLabel></button>
         <button v-else class="primary" data-test="team-resume" :disabled="busy || team.archived" @click="act('teams.resume')"><BusyLabel :busy="doing('teams.resume')" text="Resuming…">Resume the team</BusyLabel></button>
       </div>
       <div v-if="push" class="block">
@@ -425,6 +451,8 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
         <button class="primary" data-test="env-save" :disabled="busy" @click="saveEnv"><BusyLabel :busy="doing('teams.setEnv')" text="Saving…">Save</BusyLabel></button>
       </div>
       <p class="muted small">The app's own variables (HOME, PATH, the sandbox's folders, sign-in and gateway settings) always win and cannot be set here.</p>
+      <TeamSecretsUsed :team-id="team.id" :api="api" />
+
     </section>
 
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
@@ -505,6 +533,9 @@ onMounted(() => { void models.loadProfiles(); void loadHiring(); void loadLesson
     </section>
     </template>
     </div>
+    <TeamDrainDialog v-if="drainShown" :api="api" :team="{ id: team.id, name: shownName }" :initial="drainShown" @changed="emit('changed')" @close="drainShown = null" />
+    <TeamKeyDialog v-if="changingKey && teamKey" :api="api" :team="{ id: team.id, name: shownName }" :current="teamKey.key" @saved="keyChanged" @close="changingKey = false" />
+
     <TeamRenameDialog v-if="renaming" :api="api" :team="{ id: team.id, name: shownName }" @renamed="renamed" @close="renaming = false" />
   </Modal>
 </template>

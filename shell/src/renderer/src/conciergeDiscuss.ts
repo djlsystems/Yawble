@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { BoardCardDetail, NetworkAsk, ToolAsk } from '../../shared/coreTypes';
+import type { BoardCardDetail, NetworkAsk, TeamAlert, ToolAsk } from '../../shared/coreTypes';
 import { displayName } from './faces/faces';
 
 /**
@@ -57,6 +57,26 @@ export function cardPrompt(c: BoardCardDetail, laneLabel: string, statusLabel: s
     ...(c.body.trim() ? [`The card says:\n\n${quoted(c.body)}`] : []),
     ...(recent.length ? [`Its latest updates:\n${recent.join('\n')}`] : []),
     'Help me understand where this stands, whether it needs anything from me, and what I should do next.',
+  ].join('\n\n');
+}
+
+/** One notification (a bell row or an item behind a team's alert mark), named exactly: kind, id, team and title. */
+export function alertPrompt(a: TeamAlert, kindLabel: string): string {
+  const ref = a.id !== undefined && a.id !== null && a.id !== '' ? ` #${a.id}` : '';
+  return [
+    `A notification needs me: ${kindLabel} (kind "${a.kind}"${ref ? `, id${ref}` : ''}), team ${a.team ?? 'none'}${a.teamId != null ? ` (team id ${a.teamId})` : ''}${a.at ? `, raised ${a.at}` : ''}.`,
+    `Its title, exactly:\n\n${quoted(a.title)}`,
+    'Explain why this needs me and what I should do.',
+  ].join('\n\n');
+}
+
+/** The mark on a team lists every notification behind it in one draft. */
+export function alertsPrompt(list: TeamAlert[], kindLabel: (kind: string) => string): string {
+  if (list.length === 1) return alertPrompt(list[0], kindLabel(list[0].kind));
+  return [
+    `${list.length} notifications need me${list[0]?.team ? ` in team ${list[0].team}` : ''}:`,
+    list.map((a, i) => `${i + 1}. ${kindLabel(a.kind)} (kind "${a.kind}"${a.id !== undefined && a.id !== '' ? `, id #${a.id}` : ''}): ${a.title.replace(/\s+/g, ' ')}`).join('\n'),
+    'Explain why each needs me and what I should do.',
   ].join('\n\n');
 }
 

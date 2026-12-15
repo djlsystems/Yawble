@@ -55,13 +55,14 @@ internal sealed class LaunchKit : IAsyncDisposable
         double speed = Speed, IReadOnlyList<string>? allowHosts = null, Func<IAgentRunner, LaunchHost, string, IAgentRunner>? wrapRunner = null,
         ICliDetector? clis = null, Func<string, string?>? realPath = null, Func<int, RunTree?>? runTrees = null,
         Yawble.Core.Agents.ICliModelSettings? cliSettings = null, Func<string, LaunchHost, LaunchHost>? hostWith = null,
-        Action<string>? log = null, int? diskMb = null, IDiskMeasurer? diskMeasurer = null)
+        Action<string>? log = null, int? diskMb = null, IDiskMeasurer? diskMeasurer = null,
+        TimeProvider? timeProvider = null)
     {
         var ownsDb = db is null;
         db ??= new TempDb();
         // Canonical from the start, so the kit's own paths are the ones the launcher compiles (a symlinked temp root).
         var root = HostPathCanonicalizer.Canonicalize(Path.Combine(db.Dir, "machine"));
-        var clock = new ScaledTimeProvider(speed);
+        var clock = timeProvider ?? new ScaledTimeProvider(speed);
         // The agent CLIs are stand-ins "installed on the host" outside the home and the app root (<root>/host-clis/<cli>/).
         Directory.CreateDirectory(Path.Combine(root, "home"));
         clis ??= TestClis.StandIns(root, Path.Combine(root, "home"));
@@ -378,14 +379,29 @@ public class LauncherTests
     [Fact]
     public async Task ProgressThroughTheGatewayKeepsAnIdleRunAlive()
     {
-        await using var kit = await LaunchKit.StartAsync(idleSec: 60, wallSec: 3600);
-        kit.Gateways.ProgressEvery = TimeSpan.FromMilliseconds(100); // 6 s in run time, against a 60 s limit
+        var clock = new SteppedTimeProvider();
+        await using var kit = await LaunchKit.StartAsync(idleSec: 60, wallSec: 3600, timeProvider: clock);
+        kit.Gateways.ProgressEvery = TimeSpan.FromMilliseconds(100);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         kit.Backend.Script = async (_, p) =>
         {
-            await Task.Delay(2500); // 150 s in run time: well past the idle limit
+            await finish.Task;
             p.Exit(0);
         };
         await kit.Bus.PersonTellAsync("alpha", "dev1", "busy but reporting", ct: Ct);
+        await Wait.UntilAsync(() => kit.Gateways.Started.Count > 0 && kit.Backend.Spawned.Count > 0, "the run started");
+        var gateway = kit.Gateways.Started[0];
+        // 150 s of run time in 30 s steps, well past the 60 s idle limit; each step waits for fresh progress touches
+        // and for the supervisor's polls, so the idle check has looked at every new time.
+        for (var step = 0; step < 5; step++)
+        {
+            var touched = gateway.Touches;
+            clock.Advance(TimeSpan.FromSeconds(30));
+            await Wait.UntilAsync(() => gateway.Touches >= touched + 2, "progress touches after the step");
+            await clock.PolledAfterAsync();
+            Assert.DoesNotContain(kit.Messages(), m => m.Source == "alpha/dev1" && m.Type is MessageTypes.Completed or MessageTypes.Failed);
+        }
+        finish.SetResult();
         var outcome = await kit.OutcomeAsync("dev1");
         Assert.Equal(MessageTypes.Completed, outcome.Type);
     }
@@ -667,7 +683,8 @@ public class LauncherTests
     [Fact]
     public async Task AnInteractiveSessionTakesASlotHoldsTheMembersWorkAndTakesInput()
     {
-        await using var kit = await LaunchKit.StartAsync(limit: 1, idleSec: 60, wallSec: 3600);
+        var clock = new SteppedTimeProvider();
+        await using var kit = await LaunchKit.StartAsync(limit: 1, idleSec: 60, wallSec: 3600, timeProvider: clock);
         kit.Backend.Script = (_, p) => Task.CompletedTask;
         var ended = new TaskCompletionSource<LaunchOutcome>();
         var ticket = await kit.Sessions.OpenAsync("alpha", "dev1", new PtySize(30, 100), o => ended.TrySetResult(o), Ct);
@@ -685,7 +702,8 @@ public class LauncherTests
         Assert.Equal(new PtySize(50, 160), process.Resizes.Single());
 
         // No idle watchdog for a session: 2 s here is 120 s of run time against a 60 s idle limit.
-        await Task.Delay(2000, Ct);
+        clock.Advance(TimeSpan.FromSeconds(120));
+        await clock.PolledAfterAsync();
         Assert.False(ended.Task.IsCompleted);
 
         // While the session holds the only slot, work for dev1 and dev2 waits.

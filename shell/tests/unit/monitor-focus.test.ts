@@ -139,16 +139,21 @@ describe('focus on a team', () => {
   });
 
   it('a focused team that is gone from the next snapshot leaves the focus', async () => {
-    const w = mount(MonitorView, { props: { api: api(), pollMs: 30 }, attachTo: document.body });
-    mounted.push(w);
-    await settle();
-    const scene = scenes.at(-1)!;
-    scene.onPick!('t:payments');
-    await settle(2);
-    expect(scene.focus).toEqual([1]);
-    teams = teams.filter((t) => t.id !== 1);
-    await vi.waitFor(async () => { await settle(); expect(scene.focus).toEqual([1, null]); }, { timeout: 4000 });
-    expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      const w = mount(MonitorView, { props: { api: api(), pollMs: 30 }, attachTo: document.body });
+      mounted.push(w);
+      await settle();
+      const scene = scenes.at(-1)!;
+      scene.onPick!('t:payments');
+      await settle(2);
+      expect(scene.focus).toEqual([1]);
+      teams = teams.filter((t) => t.id !== 1);
+      await vi.advanceTimersByTimeAsync(100);
+      await settle();
+      expect(scene.focus).toEqual([1, null]);
+      expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it('a scene without setFocus: the view still shows the chip, no error', async () => {

@@ -33,7 +33,13 @@ public sealed partial class BusEngine
         {
             var row = TeamRow(team);
             if (row.Archived) throw new BusRefusal("archived", $"'{team}' is archived; unarchive it first (it comes back paused), then resume it");
-            _store.SetPaused(row.Id, false);
+            if (_store.DrainOf(row.Id) is { State: Draining })
+                throw new BusRefusal("draining", $"'{team}' is still pausing; cancel that first, then resume it");
+            _store.InTransaction(() =>
+            {
+                _store.SetPaused(row.Id, false);
+                _store.SetDrain(row.Id, null); // a drained team the person resumes is an ordinary team again
+            });
             Log($"team {team}: resumed");
             Signal();
             return true;
@@ -50,11 +56,14 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var id = TeamId(team);
+            if (_store.DrainOf(id) is { State: Draining })
+                throw new BusRefusal("draining", $"'{team}' is still pausing; cancel that first. Nothing was changed.");
             var quiet = Quiet(id);
             if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(team, quiet));
             _store.InTransaction(() =>
             {
                 _store.SetArchived(id, true);
+                _store.SetDrain(id, null);
                 _store.DequeueTeamRuns(id);
             });
             Log($"team {team}: archived");
@@ -148,6 +157,10 @@ public sealed partial class BusEngine
     /// The team's environment variables: every name with its value. A value this computer cannot read (its key is not
     /// in this computer's credential store) comes as <see cref="TeamEnv.UnreadableValue"/>.
     /// </summary>
+    /// <summary>What the team needs re-entered elsewhere, by name only (<see cref="BusStore.TeamSecretsManifest"/>): no value is read.</summary>
+    public Task<SecretsManifest> TeamSecretsManifestAsync(string team, CancellationToken ct = default) =>
+        WithGate(() => _store.TeamSecretsManifest(TeamId(team)), ct);
+
     public Task<IReadOnlyDictionary<string, string>> TeamEnvAsync(string team, CancellationToken ct = default) =>
         WithGate(() => TeamEnvVault.Read(_options.EnvVault, _store.TeamEnvJson(TeamId(team))).Shown, ct);
 

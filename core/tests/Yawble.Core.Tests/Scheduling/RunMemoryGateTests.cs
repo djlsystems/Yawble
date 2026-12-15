@@ -181,8 +181,9 @@ public class RunMemoryGateTests : IDisposable
     [Fact]
     public void TheSavedSetting_DrivesTheGate_WithoutARestart_AndClearedItIsSixtyPercentOfTheMachine()
     {
-        var cs = $"Data Source={Path.Combine(_dir, "p.db")};Pooling=False";
-        Yawble.Core.Storage.SchemaMigrator.Migrate(cs);
+        var dbPath = Path.Combine(_dir, "p.db");
+        var cs = $"Data Source={dbPath};Pooling=False";
+        Yawble.Core.Tests.Bus.TemplateDb.CopyTo(dbPath); // the migrated copy, not 105 migration steps
         var store = new Yawble.Core.Policy.PolicyStore(cs);
         var global = Yawble.Core.Tests.Policy.PolicyFixtures.Global;
         long machine = 16384; // a fake 16 GB computer

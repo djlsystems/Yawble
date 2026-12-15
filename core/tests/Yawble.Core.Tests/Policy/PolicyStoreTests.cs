@@ -14,7 +14,7 @@ public sealed class PolicyStoreTests : IDisposable
     public PolicyStoreTests()
     {
         cs = $"Data Source={Path.Combine(dir, "t.db")};Pooling=False";
-        SchemaMigrator.Migrate(cs);
+        Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Path.Combine(dir, "t.db"));
     }
 
     public void Dispose() => Directory.Delete(dir, true);

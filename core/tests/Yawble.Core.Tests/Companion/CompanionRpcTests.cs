@@ -315,7 +315,7 @@ public class CompanionRpcTests : IDisposable
 
         // The companion's route adds the backups (list and an approved restore) to the Concierge's, and nothing else.
         var backups = new List<string>();
-        var companionRoute = CompanionHost.Route(route, (m, _, _) => { backups.Add(m); return Task.FromResult<JsonNode?>(new JsonArray()); });
+        var companionRoute = CompanionHost.Route(route, (m, _, _) => { backups.Add(m); return Task.FromResult<JsonNode?>(new JsonArray()); }, () => new JsonObject());
         await companionRoute("ops.backups", null, Ct);
         await companionRoute("ops.restore", new JsonObject { ["backup"] = "x" }, Ct);
         await companionRoute("teams.list", null, Ct);

@@ -172,6 +172,8 @@ public sealed class HostTaskService
     {
         HostTaskRules.Validate(def);
         def = HostTaskRules.ValidateBindings(def, _connections);
+        // A task with commands only for other systems saves as it is: this computer has nothing to resolve, and the task says "not set up" when asked to run.
+        if (def.ForOs(HostOs.Current) is null) return _store.Save(teamId, def, Who.User);
         var (eval, refusal) = await EvaluateAsync(new HostTask(0, teamId, def, "", null), strict: false, ct);
         if (refusal is not null) throw new ArgumentException(refusal.Message);
         // Nothing but the command line to pin (no script, no package files, no extra files): the entry says so itself.
@@ -922,6 +924,10 @@ public sealed class HostTaskService
 
     private async Task<(TaskEvaluation? Eval, TaskRefusal? Refusal)> EvaluateAsync(HostTask task, bool strict, CancellationToken ct)
     {
+        // The command this computer runs: its own system's, else the default; with neither, nothing is set up here.
+        var here = HostOs.Current;
+        if (task.Def.ForOs(here) is not { } effective) return (null, new TaskRefusal(1, HostOs.NotSetUp(here)));
+        task = task with { Def = effective };
         try
         {
             return task.Def.Folder is null ? await EvaluateInRepoAsync(task, strict, ct) : EvaluateInFolder(task);

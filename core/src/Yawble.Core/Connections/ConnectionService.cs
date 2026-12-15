@@ -138,8 +138,9 @@ public sealed class ConnectionService
             {
                 foreach (var f in fields.Where(f => f.Secret))
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
-                c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at) VALUES ($n, $k, $kind, $f, 'untested', $t, $t);",
-                    ("$n", name), ("$kind", kind ?? "secret"), ("$k", Guid.NewGuid().ToString("N")), ("$f", storedJson), ("$t", now));
+                c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at, uid) VALUES ($n, $k, $kind, $f, 'untested', $t, $t, $u);",
+                    ("$n", name), ("$kind", kind ?? "secret"), ("$k", Guid.NewGuid().ToString("N")), ("$f", storedJson), ("$t", now),
+                    ("$u", ConnectionUids.Bytes(ConnectionUids.New(_clock.GetUtcNow()))));
                 id = c.ScalarLong(tx, "SELECT last_insert_rowid();");
             }
             else

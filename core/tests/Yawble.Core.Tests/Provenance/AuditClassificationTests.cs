@@ -148,6 +148,7 @@ public class AuditClassificationTests
         "members.add",
         "members.remove",
         "members.update",
+        "members.handOver",
         "network.answer",
         "ops.backupNow",
         // Run anyway through a kernel memory hold.
@@ -214,6 +215,9 @@ public class AuditClassificationTests
         "teams.releaseCheckAgain",
         "teams.releaseUpdateCheckout",
         "teams.pause",
+        "teams.drain",
+        "teams.cancelDrain",
+        "teams.stopDrainWork",
         "teams.push",
         "teams.removeApproval",
         "teams.removeRepo",
@@ -290,6 +294,7 @@ public class AuditClassificationTests
     [InlineData("monitor.codeEvents")]
     [InlineData("monitor.readWeb")]
     [InlineData("teams.readWebSites")]
+    [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
     [InlineData("org.summary.watch")]
@@ -313,7 +318,7 @@ public class AuditClassificationTests
         try
         {
             var cs = $"Data Source={Path.Combine(dir, "yawble.db")};Pooling=False";
-            SchemaMigrator.Migrate(cs);
+            Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Path.Combine(dir, "yawble.db"));
             var audit = new AuditLog(cs);
             audit.Record(new Actor("app", "person"), method, new System.Text.Json.Nodes.JsonObject { ["team"] = "web" }, "done");
             audit.Record(new Actor("app", "person"), "teams.pause", new System.Text.Json.Nodes.JsonObject { ["team"] = "web" }, "done");

@@ -85,6 +85,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "monitor.snapshot", "monitor.codeEvents",
         // The Monitor's Read the web lines (polled) and the sites a team read (adding and removing a passthrough host are audited).
         "monitor.readWeb", "teams.readWebSites",
+        // A team's drain as polled (starting, cancelling and stopping its work are audited).
+        "teams.drainStatus",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
         // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).
@@ -131,6 +133,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "stats.workSeries",
         // A team's hire list as Team settings > Hiring shows it (teams.setHireList is audited).
         "teams.hireList",
+        // The names a team needs re-entered on another computer (Team settings > Secrets this team uses): never a value.
+        "teams.secretsManifest",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
         // Team keys as shown, the suggestion for a new team's name and the one-time notice (teams.setKey and

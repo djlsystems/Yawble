@@ -77,11 +77,12 @@ public class PushAccessTests
     [InlineData("scripts.debugResumed")]
     [InlineData("scripts.breakpointsChanged")]
     [InlineData("scripts.explainChanged")]
+    [InlineData("teams.drainProgress")]
     public void TheRefreshAndStateEventsAReadOnlyViewMayRead_AreRead(string name) => Assert.Equal(RemoteAccess.Read, PushAccess.Of(name));
 
     [Fact]
-    public void TheReadEvents_AreExactlyTheTwentyOneListed() =>
-        Assert.Equal(21, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
+    public void TheReadEvents_AreExactlyTheTwentyTwoListed() =>
+        Assert.Equal(22, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
 
     [Fact]
     public void APushGoesUpMarkedAsAnEvent_WithItsLeastAccess()

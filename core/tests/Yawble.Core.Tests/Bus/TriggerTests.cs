@@ -170,6 +170,33 @@ public class TriggerTests
     }
 
     [Fact]
+    public async Task WakeMe_OfAPausedTeam_WaitsUntilTheTeamIsResumed()
+    {
+        var runner = new ScriptedRunner();
+        DateTimeOffset? due = null;
+        runner.On("Alpha/Ada", async (run, ct) =>
+        {
+            if (due is null) due = await run.WakeMeAsync(30, "see if the deploy finished", ct);
+            return RunResult.Ok;
+        });
+        var (db, engine, _) = await Team(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            await engine.PersonTellAsync("Alpha", "Ada", "deploy it", ct: Ct);
+            await Wait.UntilAsync(() => due is not null, "the wake asked for");
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            await engine.PauseTeamAsync("Alpha", Ct);
+            await engine.SweepTriggersAsync(due!.Value.AddSeconds(1), Ct);
+            using (var store = db.OpenStore()) Assert.DoesNotContain(store.AllMessages(), m => m.Source == BusEngine.WakeSource);
+            await engine.ResumeTeamAsync("Alpha", Ct);
+            await engine.SweepTriggersAsync(due!.Value.AddSeconds(2), Ct);
+            using (var store = db.OpenStore()) Assert.Single(store.AllMessages(), m => m.Source == BusEngine.WakeSource);
+        }
+    }
+
+    [Fact]
     public async Task WakeMe_TellsTheSameMemberItsNote_InsideTheSameDeliverable()
     {
         var runner = new ScriptedRunner();

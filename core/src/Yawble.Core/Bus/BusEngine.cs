@@ -180,6 +180,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             NormalizeTeamNames();
             SeedStatusLines();
             cutOffDeclarations = Recover();
+            ResumeDrains();
             Pump();
             Schedule();
         }, ct);
@@ -623,6 +624,9 @@ public sealed partial class BusEngine : IAsyncDisposable
             if (open.Count != 0) throw TesterVerdicts.Refusal(open);
             var closedOverFail = fails.Count == 0 ? null
                 : fails.Select(f => new FailClosure(f.Card, f.Tester, f.FailLine, f.Yes!.Kind, f.Yes.Reason, f.ToldCard)).ToList();
+            // Never with the backlog item's cards left undone or the text itself listing work as left, unless it says "Partially done".
+            var partial = CompletionGate.IsPartial(delivered);
+            if (!partial && CompletionProblem(correlation, delivered) is { } problem) throw new BusRefusal("work_left", problem);
             _statusLines[run.Member.Id] = "declared complete: " + delivered;
             var conflict = check is { Clean: false } ? check : null;
             if (conflict is not null) delivered += $"\n\nNot ready to land: {conflict.Text}.";
@@ -630,14 +634,16 @@ public sealed partial class BusEngine : IAsyncDisposable
             // deliverable's instruction as its title, the declared text as its body.
             var title = TitleOf(_store.Find(correlation));
             run.Declared = (title == "(gone)" ? $"Deliverable {correlation}" : title, delivered);
-            return Publish(new NewMessage(MessageTypes.DeliverableCompleted,
+            var declared = Publish(new NewMessage(MessageTypes.DeliverableCompleted,
                 JsonSerializer.Serialize(new
                 {
-                    delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null,
+                    delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null, partial = partial ? true : (bool?)null,
                     mergeConflict = conflict is null ? null : new { into = conflict.BaseBranch, files = conflict.Files },
                     closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
                 }),
                 run.Member.Qualified, run.Causation));
+            if (!partial) CompleteItemDeliverablesOf(correlation);
+            return declared;
         }, ct);
 
     /// <summary>The deliverable's cards whose latest tester verdict is FAIL (TesterVerdicts.Outstanding).</summary>

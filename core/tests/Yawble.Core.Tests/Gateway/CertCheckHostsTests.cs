@@ -89,11 +89,17 @@ public class CertCheckHostsTests
             while (true)
             {
                 using var timer = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-                timer.CancelAfter(TimeSpan.FromSeconds(5));
+                timer.CancelAfter(TimeSpan.FromSeconds(30)); // a busy machine is slow, never silent
                 int n;
                 try
                 {
                     n = await stream.ReadAsync(buffer, timer.Token);
+                }
+                catch (OperationCanceledException) when (!Ct.IsCancellationRequested && !Encoding.UTF8.GetString(bytes.ToArray()).Contains("\r\n\r\n", StringComparison.Ordinal))
+                {
+                    // Not even a whole head arrived: that is a partial reply, not a refusal that ended the connection.
+                    Assert.Fail($"no complete reply head within 30 s; read so far ({bytes.Count} bytes): {Encoding.UTF8.GetString(bytes.ToArray())}");
+                    throw;
                 }
                 catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException)
                 {
