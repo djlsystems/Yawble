@@ -107,7 +107,17 @@ if ($TagOnly) { return }
 Write-Host '== Signed installer =='
 $env:YAWBLE_BUILD_VERSION = $version
 $env:YAWBLE_BUILD_COMMIT = $head
-Invoke-Checked 'The signed build' { node (Join-Path $root 'packaging\build.mjs') --sign }
+# The app's built-in model catalog is written from the live one just before the build embeds it. A catalog that cannot be
+# fetched or fails its checks leaves the committed snapshot in the build, with a warning. The checkout is restored after the
+# build, so the tagged tree stays clean.
+$snapshot = 'core/src/Yawble.Core/Agents/Catalog/catalog-snapshot.json'
+node (Join-Path $PSScriptRoot 'generate-catalog-snapshot.mjs')
+if ($LASTEXITCODE -ne 0) { Write-Warning 'The live model catalog could not be used; this build carries the committed snapshot.' }
+try {
+    Invoke-Checked 'The signed build' { node (Join-Path $root 'packaging\build.mjs') --sign }
+} finally {
+    git checkout -- $snapshot
+}
 $out = Join-Path $root 'artifacts\installers\win-x64'
 $installer = Join-Path $out "Yawble-Setup-$version-x64.exe"
 $sums = Join-Path $out 'SHA256SUMS'

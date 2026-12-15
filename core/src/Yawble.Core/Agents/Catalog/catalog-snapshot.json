@@ -1,0 +1,289 @@
+{
+    "schema":  1,
+    "version":  0,
+    "generatedAt":  "2026-12-15T00:00:00Z",
+    "agents":  [
+                   {
+                       "id":  "antigravity",
+                       "name":  "Antigravity",
+                       "billing":  "api"
+                   },
+                   {
+                       "id":  "claude",
+                       "name":  "Claude Code",
+                       "billing":  "subscription"
+                   },
+                   {
+                       "id":  "codex",
+                       "name":  "Codex",
+                       "billing":  "api"
+                   },
+                   {
+                       "id":  "copilot",
+                       "name":  "GitHub Copilot",
+                       "billing":  "subscription"
+                   },
+                   {
+                       "id":  "grok",
+                       "name":  "Grok",
+                       "billing":  "api"
+                   },
+                   {
+                       "id":  "grok-unified",
+                       "name":  "Grok (unified)",
+                       "billing":  "api"
+                   },
+                   {
+                       "id":  "yawble-agent",
+                       "name":  "Yawble Agent",
+                       "billing":  "api"
+                   }
+               ],
+    "models":  [
+                   {
+                       "agent":  "claude",
+                       "id":  "opus",
+                       "name":  "opus",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  "",
+                       "alias":  true
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "sonnet",
+                       "name":  "sonnet",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  "",
+                       "alias":  true
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "haiku",
+                       "name":  "haiku",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  "",
+                       "alias":  true
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "claude-fable-5-2",
+                       "name":  "claude-fable-5-2",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "claude-opus-5-5",
+                       "name":  "claude-opus-5-5",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "claude-sonnet-5-5",
+                       "name":  "claude-sonnet-5-5",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "claude",
+                       "id":  "claude-haiku-5-5",
+                       "name":  "claude-haiku-5-5",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "codex",
+                       "id":  "gpt-6.1-sol",
+                       "name":  "gpt-6.1-sol",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "codex",
+                       "id":  "gpt-6.1-terra",
+                       "name":  "gpt-6.1-terra",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok",
+                       "id":  "grok-4.7",
+                       "name":  "grok-4.7",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok",
+                       "id":  "grok-4.7-build-fast",
+                       "name":  "grok-4.7-build-fast",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok",
+                       "id":  "grok-4-fast",
+                       "name":  "grok-4-fast",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "retired",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok-unified",
+                       "id":  "grok-4.7",
+                       "name":  "grok-4.7",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok-unified",
+                       "id":  "grok-4.6",
+                       "name":  "grok-4.6",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok-unified",
+                       "id":  "grok-4.5",
+                       "name":  "grok-4.5",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "grok-unified",
+                       "id":  "grok-4-fast",
+                       "name":  "grok-4-fast",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "retired",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "copilot",
+                       "id":  "mai-code-2-flash",
+                       "name":  "mai-code-2-flash",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "antigravity",
+                       "id":  "gemini-4-carbon-medium",
+                       "name":  "gemini-4-carbon-medium",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "antigravity",
+                       "id":  "gemini-4-neon-medium",
+                       "name":  "gemini-4-neon-medium",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "antigravity",
+                       "id":  "gemini-3.8-flash-medium",
+                       "name":  "gemini-3.8-flash-medium",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "antigravity",
+                       "id":  "gemini-3.1-pro-high",
+                       "name":  "gemini-3.1-pro-high",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   },
+                   {
+                       "agent":  "yawble-agent",
+                       "id":  "gpt-5.4-mini",
+                       "name":  "gpt-5.4-mini",
+                       "maker":  "",
+                       "tier":  null,
+                       "state":  "active",
+                       "price":  null,
+                       "blended":  null,
+                       "description":  ""
+                   }
+               ]
+}
