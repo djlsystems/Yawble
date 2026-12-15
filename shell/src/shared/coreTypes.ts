@@ -933,7 +933,7 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null; id?: string | number; fingerprint?: string }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: number }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
