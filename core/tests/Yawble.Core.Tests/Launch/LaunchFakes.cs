@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Policy;
+using Yawble.Core.Tests.Bus;
 
 namespace Yawble.Core.Tests.Launch;
 
@@ -67,11 +68,17 @@ internal sealed class FakeGatewayFactory : IRunGatewayFactory
                     while (!_stop.IsCancellationRequested)
                     {
                         activity.Touch();
+                        Interlocked.Increment(ref _touches);
                         try { await Task.Delay(every, _stop.Token); } catch (OperationCanceledException) { }
                     }
                 });
             }
         }
+
+        private int _touches;
+
+        /// <summary>How many progress touches this gateway has made (with <see cref="ProgressEvery"/>).</summary>
+        public int Touches => Volatile.Read(ref _touches);
 
         public RunIdentity Run { get; }
 
