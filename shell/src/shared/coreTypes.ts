@@ -169,6 +169,8 @@ export interface LinkStatus {
   attachedAt?: string | null;
   /** The yawble-agent allowance (link.setAllows {yawbleAgent} sets it). */
   allows?: LinkAllows;
+  /** Signed calls mode: off | warn | required. */
+  signing?: 'off' | 'warn' | 'required';
   viewers: string[];
   /** The cloud site's version while connected (newer sites say it in their welcome); null otherwise. */
   cloudVersion?: string | null;
