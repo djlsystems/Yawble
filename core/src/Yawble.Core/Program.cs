@@ -173,6 +173,7 @@ _ = core.Board.RunAsync(stop.Token);
 _ = core.Uploads.RunAsync(stop.Token); // a file somebody stopped sending is removed after ten minutes
 _ = core.Logs.RunDailyAsync(stop.Token); // each log kept to its retention: on start, then daily
 _ = core.Updates.RunAsync(stop.Token); // updates to the app: a minute after start, then every 6 hours (when on)
+_ = core.AutoRestart.RunAsync(stop.Token); // Update automatically: a quiet moment is looked for every minute while an update is ready
 _ = core.Integrations.RunWatchesAsync(stop.Token); // integrations' watches: their new items become events
 // About once a minute: was our executable deleted, or the data folder removed or replaced? The shell then offers Quit.
 _ = new Yawble.Core.Lifetime.RemovalWatch(new Yawble.Core.Lifetime.SystemInstallProbe(dataLock.StillOurs), core.Events.Publish,

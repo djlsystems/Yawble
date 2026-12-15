@@ -1015,6 +1015,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// </summary>
     public event Action<IReadOnlyList<string>>? ViewersChanged;
 
+    /// <summary>How many viewers the site lists now (none while the link is not connected).</summary>
+    public int ViewerCount { get { lock (_lock) return _viewers.Length; } }
+
     internal void ViewersNow(IReadOnlyList<string> users)
     {
         try { ViewersChanged?.Invoke(users); }
