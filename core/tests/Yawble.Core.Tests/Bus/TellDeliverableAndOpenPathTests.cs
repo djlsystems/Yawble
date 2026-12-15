@@ -66,7 +66,9 @@ public class TellDeliverableAndOpenPathTests
         await using (r.Engine)
         {
             var root = await r.Engine.PersonTellAsync("Alpha", "Manager", "finished thing", ct: Ct);
+            await Wait.UntilAsync(() => r.Engine.IsQuiescentAsync(Ct), "quiet");
             await r.Engine.CloseDeliverableAsync("Alpha", root.Seq, "done", Ct);
+            await Wait.UntilAsync(() => r.Engine.IsQuiescentAsync(Ct), "quiet");
             var count = r.Db.OpenStore().Deliverable(root.Seq).Count;
 
             var ended = await Assert.ThrowsAsync<RpcException>(() => Call(r, "bus.tellManager", new JsonObject { ["teamId"] = r.TeamId, ["text"] = "more", ["deliverableId"] = root.Seq }));
