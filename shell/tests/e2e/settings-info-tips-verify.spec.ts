@@ -22,6 +22,7 @@ const extra: Record<string, unknown> = {
   'scripts.appSettings': { tellOtherTeams: true, runLimit: 4 },
   'network.certCheckHosts': { port: 80, methods: ['GET', 'POST'], hosts: [{ pattern: '*.digicert.com', authority: 'DigiCert', pathPrefix: '/pki/' }] },
   'updates.status': { state: 'upToDate', current: '1.0.0', latest: '1.0.0', auto: true, managed: false, canInstall: true, available: false, notesUrl: '', checkedAt: null },
+  'updates.autoStatus': { on: false, effective: true, disabledReason: null, phase: 'off', waitingFor: [], readySince: null, longWait: false, longWaitText: null, countdown: null, notNowUntil: null, updatedItself: null },
   'concierge.defaults': { defaultAgent: null, notesLimit: 10000, notesLimits: [10000, 20000], lessonsLimit: 4000, lessonsLimits: [4000, 8000] },
   'teams.defaults': { manager: { name: 'Manager', cli: 'claude' }, members: [], memberNames: ['Ana'], countries: [{ code: 'en-US', label: 'United States' }], country: 'en-US', usedCount: 0, hireList: [] },
   'link.status': {

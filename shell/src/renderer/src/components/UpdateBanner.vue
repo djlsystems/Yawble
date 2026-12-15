@@ -61,7 +61,12 @@ async function refresh() {
   try { status.value = await props.api.call('updates.status'); }
   catch { return false; /* an older core: no updates */ }
   if (updateBusy(status.value)) fast.follow();
-  await readAuto();
+  // The automatic restart only matters once a download is ready (or while one is pending): read it on the first
+  // load, when the state changes, and while ready, not on every poll at rest.
+  const st = status.value?.state ?? 'none';
+  const want = autoReadState === undefined || st !== autoReadState || st === 'ready' || st === 'downloading';
+  autoReadState = st;
+  if (want) await readAuto();
 }
 
 // ---- Update automatically (core updates.auto*): the window tells the core when it is used, shows the countdown, and
@@ -72,6 +77,7 @@ const COUNTDOWN_READ_MS = 4000;
 const auto = ref<UpdateAutoStatus | null>(null);
 const nowMs = ref(Date.now());
 let lastInput = 0;
+let autoReadState: string | undefined;
 let beginning = false;
 let countTimer: ReturnType<typeof setInterval> | null = null;
 let tickTimer: ReturnType<typeof setInterval> | null = null;

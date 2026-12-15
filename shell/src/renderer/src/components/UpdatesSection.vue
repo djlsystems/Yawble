@@ -23,9 +23,16 @@ const auto = ref<UpdateAutoStatus | null>(null);
 /** Why the Update automatically switch cannot be used now (the core's reason: checks off, a development run, managed), or null. */
 const autoWhyNot = computed(() => auto.value?.disabledReason ?? (status.value && !status.value.auto ? 'Check for updates automatically is off' : null));
 
+let autoReadState: string | undefined;
+
 async function load() {
   try { status.value = await props.api.call('updates.status'); }
   catch (e) { error.value = errorText(e); return false; }
+  // The automatic restart is read on the first load, when the state changes, and while a download is ready, not every poll.
+  const st = status.value?.state ?? 'none';
+  const want = autoReadState === undefined || st !== autoReadState || st === 'ready' || st === 'downloading';
+  autoReadState = st;
+  if (!want) return true;
   try { const a = await props.api.call('updates.autoStatus'); if (a && typeof a === 'object' && 'on' in a) auto.value = a; }
   catch { auto.value = null; /* an older core: no switch */ }
 }
@@ -33,7 +40,7 @@ async function load() {
 async function setAutoRestart(on: boolean) {
   error.value = null;
   try { auto.value = await props.api.call('updates.setAutoRestart', { on }); }
-  catch (e) { error.value = errorText(e); await load(); }
+  catch (e) { error.value = errorText(e); autoReadState = undefined; await load(); }
 }
 
 // updates.check waits for the download and its checks: meanwhile the status is read every second, so its progress shows.
