@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } from 'vue';
 import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -85,7 +85,7 @@ let menuEl: HTMLElement | null = null;
 function setMenuEl(el: unknown) { menuEl = el instanceof HTMLElement ? el : null; }
 const menuAt = ref<PopoverPlacement | null>(null);
 let menuButton: HTMLElement | null = null;
-const menuStyle = computed(() => {
+const menuStyle = computed<CSSProperties>(() => {
   const p = menuAt.value;
   if (!p) return { visibility: 'hidden' };
   return { right: `${p.right}px`, maxHeight: `${p.maxHeight}px`, ...(p.side === 'up' ? { bottom: `${p.bottom}px` } : { top: `${p.top}px` }) };
