@@ -64,7 +64,7 @@ export const snapshotText = (snapshot) => `${JSON.stringify(snapshot, null, 2)}\
 
 /** Fetches the catalog and writes the snapshot. Returns 'written', 'unchanged'. Throws on any failure (nothing is written). */
 export async function generate({ url = DEFAULT_URL, out = DEFAULT_OUT, fetchImpl = fetch } = {}) {
-  const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000), redirect: 'error' });
   if (!response.ok) throw new Error(`the catalog answered ${response.status}`);
   const body = await response.text();
   if (body.length > MAX_BYTES) throw new Error('the catalog is too large');
