@@ -95,8 +95,38 @@ public class UsageLimitEvidenceTests
         Assert.Equal(Now.AddSeconds(120), Headers(("Retry-After", "120")).At);
         Assert.Equal(Now.AddMinutes(10), Headers(("retry-after", "Mon, 14 Dec 2026 12:10:00 GMT")).At);
         Assert.Null(Headers(("Retry-After", "soon")).At);
-        Assert.Null(Headers(("Retry-After", "172800")).At);
         Assert.Equal(UsageLimitKinds.Rate, Headers(("Retry-After", "120")).Kind);
+    }
+
+    [Theory]
+    [InlineData("86400", true)]
+    [InlineData("86401", true)]
+    [InlineData("172800", true)]
+    [InlineData("691200", true)]
+    [InlineData("691201", false)]
+    [InlineData("-1", false)]
+    [InlineData("1e400", false)]
+    [InlineData("NaN", false)]
+    public void RetryAfter_IsBelievedUpToTheSharedCeiling(string value, bool believed)
+    {
+        var at = Headers(("Retry-After", value)).At;
+        if (believed) Assert.Equal(Now.AddSeconds(double.Parse(value, System.Globalization.CultureInfo.InvariantCulture)), at);
+        else Assert.Null(at);
+    }
+
+    [Fact]
+    public void RetryAfter_HttpDateUpToTheCeiling_AndOneSecondBeyondIsNot()
+    {
+        Assert.Equal(Now.AddDays(8), Headers(("Retry-After", Now.AddDays(8).ToString("R"))).At);
+        Assert.Null(Headers(("Retry-After", Now.AddDays(8).AddSeconds(1).ToString("R"))).At);
+        Assert.Null(Headers(("Retry-After", Now.AddSeconds(-1).ToString("R"))).At);
+    }
+
+    [Fact]
+    public void RetryAfter_CeilingIsOneConstantAcrossTheReaders()
+    {
+        Assert.Equal(UsageLimitEvidence.MaxReset, UsageLimitEvidence.MaxRetryAfter);
+        Assert.Equal(UsageLimitEvidence.MaxRetryAfter, TranscriptRateLimit.MaxReadableWait);
     }
 
     [Fact]
@@ -106,6 +136,113 @@ public class UsageLimitEvidenceTests
             ("anthropic-ratelimit-unified-reset", Now.AddHours(3).ToUnixTimeSeconds().ToString()), ("retry-after", "30"));
         Assert.Equal(Now.AddHours(3), r.At);
         Assert.Equal(UsageLimitKinds.Usage, r.Kind);
+    }
+
+    private static string Unix(DateTimeOffset t) => t.ToUnixTimeSeconds().ToString();
+
+    private static UsageReset Rejected(string? claim, DateTimeOffset? h5, DateTimeOffset? d7, DateTimeOffset? unified = null, DateTimeOffset? overage = null)
+    {
+        var h = new List<(string, string)> { ("anthropic-ratelimit-unified-status", "rejected") };
+        if (claim is not null) h.Add(("anthropic-ratelimit-unified-representative-claim", claim));
+        if (h5 is { } a) h.Add(("anthropic-ratelimit-unified-5h-reset", Unix(a)));
+        if (d7 is { } b) h.Add(("anthropic-ratelimit-unified-7d-reset", Unix(b)));
+        if (unified is { } u) h.Add(("anthropic-ratelimit-unified-reset", Unix(u)));
+        if (overage is { } o) h.Add(("anthropic-ratelimit-unified-overage-reset", Unix(o)));
+        return Headers(h.ToArray());
+    }
+
+    [Theory]
+    [InlineData("five_hour", 3)]
+    [InlineData("FIVE_HOUR", 3)]
+    [InlineData("5h", 3)]
+    [InlineData("seven_day", 50)]
+    [InlineData("seven_day_opus", 50)]
+    [InlineData("7d", 50)]
+    public void Claude_Rejected_TheRepresentativeWindowsResetIsTheWait(string claim, int hours)
+    {
+        var r = Rejected(claim, Now.AddHours(3), Now.AddHours(50), unified: Now.AddHours(10));
+        Assert.Equal(Now.AddHours(hours), r.At);
+        Assert.Equal(UsageLimitKinds.Usage, r.Kind);
+    }
+
+    [Fact]
+    public void Claude_Rejected_OverageClaimReadsTheOverageReset()
+    {
+        Assert.Equal(Now.AddHours(70), Rejected("overage", Now.AddHours(3), Now.AddHours(50), overage: Now.AddHours(70)).At);
+    }
+
+    [Fact]
+    public void Claude_Rejected_NoOrUnknownClaim_FallsBackToTheUnifiedReset_ThenTheLaterWindow()
+    {
+        Assert.Equal(Now.AddHours(10), Rejected(null, Now.AddHours(3), Now.AddHours(50), unified: Now.AddHours(10)).At);
+        Assert.Equal(Now.AddHours(10), Rejected("mystery", Now.AddHours(3), Now.AddHours(50), unified: Now.AddHours(10)).At);
+        Assert.Equal(Now.AddHours(50), Rejected(null, Now.AddHours(3), Now.AddHours(50)).At);
+        Assert.Equal(Now.AddHours(3), Rejected("seven_day", Now.AddHours(3), null).At);
+    }
+
+    [Fact]
+    public void Claude_Rejected_AGarbledRepresentativeReset_FallsBack()
+    {
+        var r = Headers(("anthropic-ratelimit-unified-status", "rejected"), ("anthropic-ratelimit-unified-representative-claim", "five_hour"),
+            ("anthropic-ratelimit-unified-5h-reset", "soon"), ("anthropic-ratelimit-unified-reset", Unix(Now.AddHours(4))));
+        Assert.Equal(Now.AddHours(4), r.At);
+    }
+
+    [Fact]
+    public void Claude_Rejected_PastWindowIsNow_BeyondTheCeilingIsNotBelieved_MixedCaseNames()
+    {
+        Assert.Equal(Now, Rejected("five_hour", Now.AddHours(-2), null).At);
+        Assert.Null(Rejected("seven_day", null, Now.AddDays(8).AddSeconds(1)).At);
+        Assert.Equal(Now.AddDays(8), Rejected("seven_day", null, Now.AddDays(8)).At);
+        var r = Headers(("Anthropic-RateLimit-Unified-Status", "REJECTED"), ("ANTHROPIC-RATELIMIT-UNIFIED-REPRESENTATIVE-CLAIM", "Seven_Day"),
+            ("Anthropic-Ratelimit-Unified-7D-Reset", Unix(Now.AddHours(60))), ("anthropic-ratelimit-unified-5h-reset", Unix(Now.AddHours(1))));
+        Assert.Equal(Now.AddHours(60), r.At);
+        Assert.Equal(UsageLimitKinds.Usage, r.Kind);
+    }
+
+    [Fact]
+    public void Claude_NotRejected_WindowResetsAreNotUsed()
+    {
+        var r = Headers(("anthropic-ratelimit-unified-status", "allowed_warning"), ("anthropic-ratelimit-unified-5h-reset", Unix(Now.AddHours(3))));
+        Assert.Null(r.At);
+        Assert.Equal(UsageLimitKinds.Rate, r.Kind);
+    }
+
+    private static string Iso(DateTimeOffset t) => t.ToString("yyyy-MM-dd'T'HH':'mm':'ss'Z'");
+
+    [Fact]
+    public void ApiKey_TheLatestExhaustedFamilyIsTheWait()
+    {
+        var r = Headers(("anthropic-ratelimit-requests-remaining", "0"), ("anthropic-ratelimit-requests-reset", Iso(Now.AddSeconds(20))),
+            ("anthropic-ratelimit-tokens-remaining", "0"), ("anthropic-ratelimit-tokens-reset", Iso(Now.AddSeconds(45))),
+            ("anthropic-ratelimit-input-tokens-remaining", "900"), ("anthropic-ratelimit-input-tokens-reset", Iso(Now.AddSeconds(600))));
+        Assert.Equal(Now.AddSeconds(45), r.At);
+        Assert.Equal(UsageLimitKinds.Rate, r.Kind);
+    }
+
+    [Fact]
+    public void ApiKey_WithoutRemaining_TheLatestResetPresentIsTheWait()
+    {
+        var r = Headers(("anthropic-ratelimit-requests-reset", Iso(Now.AddSeconds(20))), ("Anthropic-RateLimit-Output-Tokens-Reset", Iso(Now.AddSeconds(70))));
+        Assert.Equal(Now.AddSeconds(70), r.At);
+    }
+
+    [Fact]
+    public void ApiKey_NothingExhausted_AndRemainingStated_IsNoReading_PastIsNow_GarbageIgnored()
+    {
+        Assert.Null(Headers(("anthropic-ratelimit-requests-remaining", "5"), ("anthropic-ratelimit-requests-reset", Iso(Now.AddSeconds(20)))).At);
+        Assert.Equal(Now, Headers(("anthropic-ratelimit-tokens-remaining", "0"), ("anthropic-ratelimit-tokens-reset", Iso(Now.AddSeconds(-30)))).At);
+        Assert.Null(Headers(("anthropic-ratelimit-tokens-remaining", "0"), ("anthropic-ratelimit-tokens-reset", "tomorrow")).At);
+        Assert.Null(Headers(("anthropic-ratelimit-tokens-remaining", "0"), ("anthropic-ratelimit-tokens-reset", Iso(Now.AddDays(9)))).At);
+        Assert.Equal(Now.AddSeconds(20), Headers(("anthropic-ratelimit-requests-remaining", "0"), ("anthropic-ratelimit-requests-reset", Iso(Now.AddSeconds(20))),
+            ("anthropic-ratelimit-tokens-remaining", "0"), ("anthropic-ratelimit-tokens-reset", "garbled")).At);
+    }
+
+    [Fact]
+    public void ApiKey_LaterThanRetryAfterWins()
+    {
+        var r = Headers(("retry-after", "10"), ("anthropic-ratelimit-requests-remaining", "0"), ("anthropic-ratelimit-requests-reset", Iso(Now.AddSeconds(30))));
+        Assert.Equal(Now.AddSeconds(30), r.At);
     }
 
     [Fact]
@@ -227,7 +364,8 @@ public class UsageLimitEvidenceTests
         Assert.Equal(Now.AddMinutes(10), Text("Retry-After: Mon, 14 Dec 2026 12:10:00 GMT"));
         Assert.Null(Text("Retry-After: soon"));
         Assert.Null(Text("Retry-After: -5"));
-        Assert.Null(Text("Retry-After: 172800"));
+        Assert.Equal(Now.AddSeconds(172800), Text("Retry-After: 172800"));
+        Assert.Null(Text("Retry-After: 691201"));
     }
 
     [Fact]

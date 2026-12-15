@@ -75,7 +75,9 @@ public sealed record UsageReset(DateTimeOffset? At, bool Known, string Kind)
 /// the seven agent CLIs: claude, codex, copilot, grok, grok-unified, antigravity and yawble-agent. Only words, fields and headers
 /// those CLIs and their providers are known to send are read; anything else is no reading. Nothing here calls anything.
 /// <list type="bullet">
-/// <item>Headers: Retry-After (seconds or a date), anthropic-ratelimit-unified-reset (unix) with -status rejected, Codex's
+/// <item>Headers: Retry-After (seconds or a date), anthropic-ratelimit-unified-reset (unix) with -status rejected (then the
+/// -5h-reset, -7d-reset or -overage-reset the -representative-claim names), an API key's anthropic-ratelimit-requests, -tokens,
+/// -input-tokens and -output-tokens -reset (RFC 3339; those with -remaining 0), Codex's
 /// x-codex-primary-* and x-codex-secondary-* (used-percent, reset-after-seconds, reset-at), x-ratelimit-reset-* (seconds or "1m30s").</item>
 /// <item>Bodies: JSON error objects (after a BOM, warning or info lines, or an empty {} before them) with type or code
 /// usage_limit_reached, rate_limit_*, insufficient_quota or RESOURCE_EXHAUSTED, and resets_at, resets_in_seconds,
@@ -91,8 +93,8 @@ public static partial class UsageLimitEvidence
     /// <summary>A reset further off than this is not believed (a weekly window and a day's slack).</summary>
     public static readonly TimeSpan MaxReset = TimeSpan.FromDays(8);
 
-    /// <summary>A Retry-After longer than this is not believed (as <see cref="TranscriptRateLimit.MaxReadableWait"/>).</summary>
-    public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromDays(1);
+    /// <summary>A Retry-After longer than this is not believed: the same ceiling as any other reset.</summary>
+    public static readonly TimeSpan MaxRetryAfter = MaxReset;
 
     /// <summary>How much evidence (masked first, then cut) a failed row keeps.</summary>
     public const int MaxEvidence = 240;
@@ -116,10 +118,19 @@ public static partial class UsageLimitEvidence
 
         if (header("Retry-After") is { } ra) Add(RetryAfterValue(ra, now), UsageLimitKinds.Rate);
 
-        // Anthropic's unified limit: the reset in unix seconds; status "rejected" is the plan's limit itself.
-        var unifiedKind = string.Equals(header("anthropic-ratelimit-unified-status")?.Trim(), "rejected", StringComparison.OrdinalIgnoreCase)
-            ? UsageLimitKinds.Usage : UsageLimitKinds.Rate;
-        if (header("anthropic-ratelimit-unified-reset") is { } unified) Add(Stamp(unified, now), unifiedKind);
+        // Anthropic's unified limit: the reset in unix seconds; status "rejected" is the plan's limit itself, and then the
+        // window the representative claim names (5h, 7d, overage) says when it lifts.
+        var rejected = string.Equals(header("anthropic-ratelimit-unified-status")?.Trim(), "rejected", StringComparison.OrdinalIgnoreCase);
+        var unifiedAt = header("anthropic-ratelimit-unified-reset") is { } unified ? Stamp(unified, now) : null;
+        if (rejected)
+        {
+            Add(ClaudeRejectedReset(header, unifiedAt, now), UsageLimitKinds.Usage);
+        }
+        else Add(unifiedAt, UsageLimitKinds.Rate);
+
+        // An API key's own limits: each family states its reset as an RFC 3339 time. Those with nothing remaining apply;
+        // when no family says how much remains, the latest reset stated applies.
+        AddApiKeyReset(header, now, Add);
 
         // Codex: a primary (session) and a secondary (weekly) window. Those at or over 100% apply; when none says so, every
         // window that names a reset applies. The later applicable reset wins.
@@ -147,6 +158,49 @@ public static partial class UsageLimitEvidence
             if (header(name) is { } v && Duration(v) is { } span && span <= MaxReset) Add(now + span, UsageLimitKinds.Rate);
 
         return best ?? UsageReset.Unknown(UsageLimitKinds.Rate);
+    }
+
+    /// <summary>
+    /// The reset of a rejected Claude plan limit: that of the window the representative claim names, else the unified reset,
+    /// else the later of the windows stated. Null when none reads.
+    /// </summary>
+    private static DateTimeOffset? ClaudeRejectedReset(Func<string, string?> header, DateTimeOffset? unifiedAt, DateTimeOffset now)
+    {
+        DateTimeOffset? Window(string name) => header($"anthropic-ratelimit-unified-{name}-reset") is { } v ? Stamp(v, now) : null;
+        var windows = new (string Name, DateTimeOffset? At)[] { ("5h", Window("5h")), ("7d", Window("7d")), ("overage", Window("overage")) };
+
+        var claim = header("anthropic-ratelimit-unified-representative-claim")?.Trim().ToLowerInvariant().Replace('-', '_') ?? "";
+        string? named = claim switch
+        {
+            "" => null,
+            _ when claim.Contains("overage") => "overage",
+            _ when claim.StartsWith("five") || claim.StartsWith("5h") || claim.StartsWith("5_h") => "5h",
+            _ when claim.StartsWith("seven") || claim.StartsWith("7d") || claim.StartsWith("7_d") => "7d",
+            _ => null,
+        };
+        if (named is not null && windows.First(w => w.Name == named).At is { } representative) return representative;
+        if (unifiedAt is { } unified) return unified;
+        DateTimeOffset? latest = null;
+        foreach (var w in windows)
+            if (w.At is { } at && (latest is null || at > latest)) latest = at;
+        return latest;
+    }
+
+    private static void AddApiKeyReset(Func<string, string?> header, DateTimeOffset now, Action<DateTimeOffset?, string> add)
+    {
+        var exhausted = new List<DateTimeOffset>();
+        var unstated = new List<DateTimeOffset>();
+        foreach (var family in new[] { "requests", "tokens", "input-tokens", "output-tokens" })
+        {
+            if (header($"anthropic-ratelimit-{family}-reset") is not { } raw || Stamp(raw, now) is not { } at) continue;
+            if (Number(header($"anthropic-ratelimit-{family}-remaining")) is { } remaining)
+            {
+                if (remaining <= 0) exhausted.Add(at);
+            }
+            else unstated.Add(at);
+        }
+        var chosen = exhausted.Count > 0 ? exhausted : unstated;
+        if (chosen.Count > 0) add(chosen.Max(), UsageLimitKinds.Rate);
     }
 
     // ------------------------------------------------------------------ bodies
@@ -373,7 +427,7 @@ public static partial class UsageLimitEvidence
 
     // ------------------------------------------------------------------ values
 
-    /// <summary>A Retry-After value: seconds (0 to a day) or an HTTP date no more than a day ahead; null otherwise.</summary>
+    /// <summary>A Retry-After value: seconds (0 to <see cref="MaxRetryAfter"/>) or an HTTP date no further ahead than that; null otherwise.</summary>
     internal static DateTimeOffset? RetryAfterValue(string value, DateTimeOffset now)
     {
         value = value.Trim();
