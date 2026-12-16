@@ -84,7 +84,7 @@ public class TeamHiddenRowNumbersTests : IDisposable
         Run(c, """
             WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < $n)
             INSERT INTO code_events (kind, team, branch, sha, at, recorded_at)
-            SELECT 'commit', CASE i % 3 WHEN 0 THEN 'ALPHA' WHEN 1 THEN 'Beta' ELSE 'Gone' END, 'b', 's', 't', 't' FROM s;
+            SELECT 'commit', CASE i % 3 WHEN 0 THEN 'ALPHA' WHEN 1 THEN 'Beta' ELSE 'Gone' END, 'b', 's' || i, 't', 't' FROM s;
             """, ("$n", events));
         Run(c, """
             WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < $n)
@@ -93,7 +93,7 @@ public class TeamHiddenRowNumbersTests : IDisposable
             """, ("$n", events));
         Run(c, """
             WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < $n)
-            INSERT INTO network_asks (at, team_id, member, host, last_seen) SELECT 't', 1 + i % 2, 'm', 'h', 't' FROM s;
+            INSERT INTO network_asks (at, team_id, member, host, last_seen) SELECT 't', 1 + i % 2, 'm', 'h' || i, 't' FROM s;
             """, ("$n", Math.Max(2, events / 4)));
         tx.Commit();
     }
@@ -123,8 +123,9 @@ public class TeamHiddenRowNumbersTests : IDisposable
         Assert.Equal(1, One(d, "SELECT number FROM skills WHERE team_id IS NULL"));
         Assert.Equal(0, One(d, "SELECT count(*) FROM skills WHERE number IS NOT id"));
 
-        // Counters: every team has every one of the 36 kinds; highest + 1; legacy_below the same.
-        Assert.Equal(3 * 36, One(d, "SELECT count(*) FROM team_counters"));
+        // Counters: every team has every one of the 30 kinds (the teams were added after 0106, so it made none for them);
+        // highest + 1; legacy_below the same.
+        Assert.Equal(3 * 30, One(d, "SELECT count(*) FROM team_counters"));
         Assert.Equal(0, One(d, "SELECT count(*) FROM team_counters WHERE legacy_below <> next_number"));
         Assert.Equal(6, One(d, "SELECT next_number FROM team_counters WHERE team_id = 2 AND kind = 'members'"));
         Assert.Equal(4, One(d, "SELECT next_number FROM team_counters WHERE team_id = 1 AND kind = 'team_approvals'"));
@@ -133,8 +134,8 @@ public class TeamHiddenRowNumbersTests : IDisposable
         Assert.Equal(4, One(d, "SELECT next_number FROM team_counters WHERE team_id = 1 AND kind = 'skills'"));
         Assert.Equal(1, One(d, "SELECT next_number FROM team_counters WHERE team_id = 2 AND kind = 'skills'"));
         Assert.Equal(0, One(d, "SELECT count(*) FROM number_aliases"));
-        // The six kinds of 0106 keep their counters.
-        Assert.Equal(1, One(d, "SELECT count(*) FROM team_counters WHERE team_id = 1 AND kind = 'message'"));
+        // The counters table now takes any kind: a message counter can still be written.
+        Run(d, "INSERT INTO team_counters (team_id, kind, next_number, legacy_below) VALUES (1, 'message', 1, 1);");
     }
 
     [Fact]
