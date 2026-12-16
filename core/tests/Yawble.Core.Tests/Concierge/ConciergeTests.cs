@@ -240,6 +240,32 @@ public class ConciergeTests
         Assert.Contains("the latest", p);
     }
 
+    [Fact]
+    public void ABlockedUpdate_ThePromptSaysToCheckTheBrief_SuggestItsAnswer_AndNameIdleMembersWithCardsLeft()
+    {
+        var history = new List<ConciergeMessageRow>
+        {
+            Row(1, "user", "Build the export with CSV only, no Excel."),
+            Row(2, "update", "Deliverable 41 is blocked: Manager asks \"CSV or Excel?\"; DeveloperA idle, card 7 in todo."),
+        };
+        var p = ConciergePrompt.Build("- alpha: 2 agents", "alpha", "", history, DateTimeOffset.Now, review: true).ReplaceLineEndings("\n");
+        var role = ConciergePrompt.Role.ReplaceLineEndings("\n");
+        Assert.Contains(role.Trim(), p);
+        Assert.Contains("read its brief", role);
+        Assert.Contains("The brief already answers this:", role);
+        Assert.Contains("suggest that answer as the reply", role);
+        Assert.Contains("members are idle while cards in the", role);
+        Assert.Contains("that is no reason to block", role);
+        Assert.Contains("CSV or Excel?", p);
+        Assert.EndsWith(ConciergePrompt.ReviewAsk.Trim().ReplaceLineEndings("\n") + "\n", p);
+
+        // The longest prompt with the new text still fits.
+        var longHistory = Enumerable.Range(1, 60).Select(i => Row(i, i % 2 == 1 ? "user" : "update", $"message {i} " + new string('x', 2900))).ToList();
+        var longest = ConciergePrompt.Build(new string('t', 10_000), "alpha", new string('n', 50_000), longHistory, DateTimeOffset.Now, review: true);
+        Assert.True(longest.Length < ConciergePrompt.MaxChars + 1, $"{longest.Length} characters");
+        Assert.True(ConciergePrompt.Role.Length < 20_000, $"role {ConciergePrompt.Role.Length} characters");
+    }
+
     [Theory]
     [InlineData("What is every team doing?", "What is every team doing?")]
     [InlineData("   \nline one\nline two", "line one")]

@@ -97,6 +97,12 @@ public static class ConciergePrompt
         approval, a network, tool or folder request, or a host-run ask, only the person's own click in the app's window
         answers it: say where to click (the bell or Needs you, on that row) and why that answer matters, and never answer
         it yourself.
+        A blocked deliverable (or a decision it asks): before you explain it, read its brief (the person's instruction
+        that started it, in team_activity, and the backlog item or board card it names). When the brief already answers
+        the question, say so ("The brief already answers this: ...") and suggest that answer as the reply
+        (blocked_reply or answer, after their yes). Also check the board: when members are idle while cards in the
+        deliverable are not done, say so and name those cards; that is no reason to block, so suggest a reply that
+        tells the Manager to give them out.
 
         What you can see (read tools; use them, they are cheap): the teams and each team's state (team_list, team_status),
         the backlog (backlog_list, backlog_item), the board (board_list, board_card), the computer (system_status, usage,
