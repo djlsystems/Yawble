@@ -260,6 +260,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     private void ForgetKeys()
     {
         Devices.Forget();
+        PolicyLink?.Forget();
         Actions.Store.Forget();
         Actions.Changed?.Invoke();
     }
@@ -934,10 +935,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // the site has not acknowledged go again.
             // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
             if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null));
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }));
             await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _helloAgain, SayHello);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
+            if (PolicyLink is { } policy2) _ = Task.Run(() => policy2.ConnectedAsync(Send, ct), ct);
             // Team keys and branch parts: the org confirms every one it has not, now that the site can answer.
             if (TeamKeys is { } keys)
             {
@@ -958,6 +960,10 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                         break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
+                        break;
+                    // The site's word on the latest release and this computer's standing (policy2).
+                    case PolicyLinkMessages.LatestType or PolicyLinkMessages.StatusType:
+                        PolicyLink?.Handle(message);
                         break;
                     // yawble-agent's access: given, renewed and ended by the site (in memory only).
                     case Credentials.LinkAgentAccess.AccessType or Credentials.LinkAgentAccess.EndedType:
@@ -1018,6 +1024,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         {
             Volatile.Write(ref _helloAgain, null);
             TeamKeys?.Disconnected();
+            PolicyLink?.Disconnected();
             AgentAccess?.LinkDisconnected();
             Actions.Disconnected();
             // The link is gone: nobody is viewing any more, so every cloud watch (org.summary.watch, logs.tail) ends.
@@ -1053,24 +1060,28 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
     /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = Caps(agentAccess, teamKeys),
+        ["caps"] = Caps(agentAccess, teamKeys, policy2),
         ["actionKid"] = actionKid,
         ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
 
-    private static JsonArray Caps(bool agentAccess, bool teamKeys)
+    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2)
     {
         var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
+        if (policy2) caps.Add(PolicyLinkMessages.Cap);
         return caps;
     }
+
+    /// <summary>The policy2 messages (desktop.latest, policy.status, policy.applied, agents.report); null: the hello does not list the capability.</summary>
+    public PolicyLinkMessages? PolicyLink { get; set; }
 
     /// <summary>Where this computer's team keys and branch parts are reserved over the link; null: the hello does not list the capability.</summary>
     public LinkTeamKeyReservations? TeamKeys { get; set; }
