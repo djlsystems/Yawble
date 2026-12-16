@@ -125,7 +125,7 @@ public static class RemoteAccess
             "stats.workSeries",
             // The Goals page (saving, deleting and assigning goals are changes).
             "goals.list",
-            "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts", "policy.teamFolders",
+            "policy.getGlobal", "policy.getMember", "policy.previewLoosen", "policy.teamHosts", "policy.checkHosts", "policy.teamFolders", "policy.view",
             "credentials.status",
             "terminal.banner",
             "skills.list",

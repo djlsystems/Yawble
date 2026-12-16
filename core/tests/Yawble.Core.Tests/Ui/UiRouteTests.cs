@@ -114,6 +114,7 @@ public class UiRouteTests
         policy.saveOverride: change
         policy.teamFolders: read
         policy.teamHosts: read
+        policy.view: read
         roles.list: read
         roles.remove: change
         roles.save: change

@@ -173,4 +173,49 @@ public sealed class PolicyViewTests
         Assert.Equal("off", keys.Signing);
         Assert.False(keys.SigningManaged);
     }
+
+    [Fact]
+    public void Describe_ShowsTheManagedStateWithNoTeamOrMemberName()
+    {
+        using var dir = new TempDir();
+        var v = ViewOf("""
+            {"agents.allowed":{"claude":["*"],"codex":["gpt-6.1-sol","gpt-5"]},
+             "agents.default":{"agent":"codex","model":"gpt-6.1-sol"},
+             "desktop.signedCalls":"required","desktop.requireLatest":{"graceDays":7}}
+            """, dir.Path).View;
+        var d = v.Describe();
+        Assert.True(d["managed"]!.GetValue<bool>());
+        Assert.Equal("Acme", d["org"]!.GetValue<string>());
+        Assert.Equal(["*"], d["allowed"]!["claude"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal(["gpt-5", "gpt-6.1-sol"], d["allowed"]!["codex"]!.AsArray().Select(x => x!.GetValue<string>()));
+        Assert.Equal("codex", d["default"]!["agent"]!.GetValue<string>());
+        Assert.Equal("required", d["signingMode"]!.GetValue<string>());
+        Assert.Equal(7, d["requireLatest"]!["graceDays"]!.GetValue<int>());
+        Assert.True(d["compliance"]!["defaultAllowed"]!.GetValue<bool>());
+        Assert.DoesNotContain("team", d.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("member", d.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Describe_ADefaultTheListRefusesIsNotCompliant_AndNoPolicyIsUnmanaged()
+    {
+        using var dir = new TempDir();
+        var v = ViewOf("""{"agents.allowed":{"claude":["*"]},"agents.default":{"agent":"codex","model":"gpt-5"}}""", dir.Path).View;
+        Assert.False(v.Describe()["compliance"]!["defaultAllowed"]!.GetValue<bool>());
+
+        using var dir2 = new TempDir();
+        var none = ViewOf(null, dir2.Path).View.Describe();
+        Assert.False(none["managed"]!.GetValue<bool>());
+        Assert.Empty(none["allowed"]!.AsObject());
+        Assert.Null(none["default"]);
+        Assert.Equal(none.ToJsonString(), PolicyView.DescribeUnmanaged().ToJsonString());
+    }
+
+    [Fact]
+    public void PolicyView_IsAReadRouteEverywhere()
+    {
+        Assert.Equal(Yawble.Core.Link.RemoteAccess.Kind.Reads, Yawble.Core.Link.RemoteAccess.Kinds["policy.view"]);
+        Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.view", null, Yawble.Core.Link.RemoteAccess.Read));
+        Assert.True(Yawble.Core.Provenance.AuditLog.IsReadOnly("policy.view"));
+    }
 }

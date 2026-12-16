@@ -582,6 +582,7 @@ public sealed class CoreServices : IAsyncDisposable
         // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
         PolicyView = new Yawble.Core.Link.PolicyView(ComputerPolicy);
+        Window.ComputerPolicy = PolicyView;
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
         // An org agent.run gets the same policy file a member's Yawble Agent run does, written fresh before each launch.
         OrgAgentSteps.Environment = Yawble.Core.Link.YawbleAgentSteps.PolicyEnvironment(ComputerPolicy.AgentFile,
