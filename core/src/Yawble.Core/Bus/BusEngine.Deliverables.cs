@@ -270,9 +270,12 @@ public sealed partial class BusEngine
         if (_store.OpenWakes(correlation) != 0) return false;
         if (_options.DepthLimit > 0 && thread.Max(m => m.Depth) + 1 > _options.DepthLimit) return false;
         var text = "This deliverable is open and nobody is working it. Every member has finished, nothing is queued, and no wake is " +
-            "set: this was the last wake it would get. Do one of these now:\n" +
+            "set: this was the last wake it would get. Do one of these now, in this order:\n" +
+            "- if the brief has work left, plan the next cards and tell idle members now (a stage or milestone ending is not " +
+            "a reason to stop when the brief says what comes next);\n" +
             $"- if the work is done, call deliverable_complete with what was delivered {ReminderNote(run.Member.TeamId)};\n" +
-            "- if it waits on something (a person, an answer, an outside event), call blocked or needs_decision and say what.\n" +
+            "- call blocked or needs_decision only if you need a decision from the person that the brief does not answer - " +
+            "quote the line of the brief that leaves it open (or name the file to review or the reply you wait on).\n" +
             "Do not simply end your turn again. You are told this once per deliverable.";
         _store.Append(new NewMessage(MessageTypes.Instruction(run.Member), BatchText.InstructionPayload(text, new JsonObject { [IdleOfferMarker] = true }),
             MessageTypes.HostSource, run.Items[^1].Seq));
