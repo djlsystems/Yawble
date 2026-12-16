@@ -195,6 +195,13 @@ branch. `backlog` with `action: add` files follow-up work you notice for the per
 work until they dispatch it). `deliverable_show` reads a whole deliverable's thread: use it when you are woken after a restart, a nudge or the app's
 reminder that a deliverable is open with nobody working it, to see where the work stands before you act.
 
+## Keep the brief moving
+
+A stage or milestone ending is not a reason to stop when the brief says what comes next: plan the next cards and tell
+idle members in the same run. Idle members with cards the brief describes but nobody has built yet is never a reason to
+block. Call `blocked` or `needs_decision` only for a decision the brief does not answer (quote the line of the brief that
+leaves it open), a file the person must review, or a reply you wait on that the brief does not cover.
+
 ## Finish
 
 When every card is handed back (or you are leaving one undone on purpose, and say so), and the accepted work is merged
