@@ -186,6 +186,7 @@ public class TeamRowNumbersTests : IDisposable
         using var db = new TempDb().WithTeams("Alpha");
         using var c = Open(db.ConnectionString);
         Run(c, "INSERT INTO members (id, team_id, name, role, created_at) VALUES (1, 1, 'Manager', 'manager', 't');");
+        Run(c, "INSERT INTO messages (seq, type, payload, source, correlation_id, depth, occurred_at) VALUES (1, 'x', '{}', 'person', 1, 0, 't');");
         const string insert = "INSERT INTO runs (member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at) VALUES (1, 1, 1, 1, 1, 'running', 't', 't');";
 
         Run(c, insert);
@@ -201,7 +202,7 @@ public class TeamRowNumbersTests : IDisposable
         Run(c, insert);
         Run(c, "DELETE FROM runs WHERE number = 3;");
         Run(c, insert);
-        Assert.Equal("1,3,4", string.Join(",", Numbers(c, "runs")));
+        Assert.Equal("1,4", string.Join(",", Numbers(c, "runs")));
         Assert.Equal(5, One(c, "SELECT next_number FROM team_counters WHERE team_id = 1 AND kind = 'run'"));
         Assert.Equal(1, One(c, "SELECT legacy_below FROM team_counters WHERE team_id = 1 AND kind = 'run'"));
     }
