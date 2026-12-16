@@ -52,7 +52,7 @@ public sealed class MonitorSnapshotTests
                 snapshot.Select(t => t!["name"]!.GetValue<string>()));
             foreach (var team in snapshot)
             {
-                var cards = (await rpc.DispatchAsync("teams.agents", new JsonObject { ["teamId"] = team!["id"]!.GetValue<long>() }, Ct))!.AsArray();
+                var cards = (await rpc.DispatchAsync("teams.agents", new JsonObject { ["teamId"] = team!["id"]!.GetValue<string>() }, Ct))!.AsArray();
                 var members = team["members"]!.AsArray();
                 Assert.Equal(cards.Count, members.Count);
                 for (var i = 0; i < members.Count; i++)

@@ -126,6 +126,18 @@ public sealed class UiRpc
             else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
         }
         if (deliverable is { } n) o["deliverable"] = n;
+        // A message named by its identifier (ENG-M18474) in seq.
+        if (o["seq"] is JsonValue q && q.TryGetValue<string>(out var seqText) && Teams.Ident.Read(seqText) is { Kind: null or Teams.IdentKind.Message } msg) o["seq"] = msg.Number;
+    }
+
+    /// <summary>
+    /// Puts names in an answer for the areas that still keep numbers inside (see <see cref="Routes.Wire.Applies"/>): the team
+    /// by its uid, a deliverable, card, message or run by its identifier.
+    /// </summary>
+    public async Task NameAnswerAsync(string method, JsonNode? answer, CancellationToken ct)
+    {
+        if (answer is null || !Yawble.Core.Ui.Routes.Wire.Applies(method)) return;
+        Yawble.Core.Ui.Routes.Wire.Of(method, await Yawble.Core.Ui.Routes.Wire.ReadAsync(_bus, ct), answer);
     }
 
     private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)

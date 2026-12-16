@@ -42,12 +42,14 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.needsYou", async (p, ct) =>
         {
             var waits = await bus.LimitWaitsAsync(ct);
-            return (JsonNode?)new JsonObject
+            var entries = new JsonObject
             {
                 ["entries"] = new JsonArray([.. bus.StallRaises().Where(s => !waits.Any(w => w.Deliverable == s.Deliverable)).Select(s => StalledEntry(s))
                     .Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
                     .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
             };
+            (await Wire.ReadAsync(bus, ct)).Rename(entries);
+            return (JsonNode?)entries;
         });
         // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
         routes.Change("bus.replyBlocked", async (p, ct) =>
@@ -271,6 +273,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
             }
             row["id"] = row["uid"]?.DeepClone(); // the uid is the id a call names the team by
         }
+        // What waits for the person and what runs names its team by uid and its deliverable, card and run by identifier.
+        var wire = await Wire.ReadAsync(bus, ct);
+        foreach (var name in new[] { "stalls", "blocked", "alerts", "newest" }) wire.Rename(overview[name]);
+        wire.Rename(overview["hostTasks"], Teams.IdentKind.HostTaskRun);
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;

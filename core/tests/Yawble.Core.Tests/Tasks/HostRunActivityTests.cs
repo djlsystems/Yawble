@@ -98,9 +98,9 @@ public class HostRunActivityTests
         Assert.Equal(1, team["hostQueued"]!.GetValue<int>());
         var entry = Assert.Single(overview["hostTasks"]!.AsArray())!;
         Assert.Equal("queued", entry["state"]!.GetValue<string>());
-        Assert.Equal(queued, entry["runId"]!.GetValue<long>());
+        Assert.Equal(queued, WireId.Number(entry["runId"]));
         Assert.Equal(999, entry["waitsFor"]!.GetValue<long>());
-        Assert.Equal(42, entry["deliverable"]!.GetValue<long>());
+        Assert.Equal(42, WireId.Number(entry["deliverable"]));
         Assert.Equal("Beta/Manager", entry["requestedBy"]!.GetValue<string>());
         Assert.Equal("Manager", entry["member"]!.GetValue<string>());
 
@@ -108,7 +108,7 @@ public class HostRunActivityTests
         var running = rig.Start("build", requestedBy: null, values: """{"commit":"0123456789abcdef0123456789abcdef01234567"}""");
         overview = await rig.OverviewAsync();
         var list = overview["hostTasks"]!.AsArray();
-        Assert.Equal([running, queued], list.Select(n => n!["runId"]!.GetValue<long>()).ToArray());
+        Assert.Equal([running, queued], list.Select(n => WireId.Number(n!["runId"])).ToArray());
         Assert.Equal("running", list[0]!["state"]!.GetValue<string>());
         Assert.Equal("0123456789abcdef0123456789abcdef01234567", list[0]!["values"]!["commit"]!.GetValue<string>());
         Assert.Null(list[0]!["requestedBy"]);
@@ -141,7 +141,7 @@ public class HostRunActivityTests
         // On the wire: the Monitor's cards carry it.
         var snapshot = (await rig.Ui.DispatchAsync("monitor.snapshot", null, Ct))!.AsArray();
         var member = snapshot[0]!["members"]![0]!;
-        Assert.Equal(run, member["waitingOnHostRun"]!["runId"]!.GetValue<long>());
+        Assert.Equal(run, WireId.Number(member["waitingOnHostRun"]!["runId"]));
         Assert.Equal("test-ref", member["waitingOnHostRun"]!["task"]!.GetValue<string>());
 
         // Another member's run, or the person's own, is no wait of the Manager's; an ended run is none.
@@ -207,7 +207,7 @@ public class HostRunActivityTests
         var busy = JsonNode.Parse(await rig.Reads().CallAsync(ConciergeReadTools.RestartCheck, new JsonObject(), Ct))!;
         Assert.False(busy["safe"]!.GetValue<bool>());
         var host = Assert.Single(busy["hostRuns"]!.AsArray())!;
-        Assert.Equal(queued, host["runId"]!.GetValue<long>());
+        Assert.Equal(queued, WireId.Number(host["runId"]));
         Assert.Equal("Beta", host["team"]!.GetValue<string>());
         Assert.Equal("test-ref", host["task"]!.GetValue<string>());
         Assert.Equal("queued", host["state"]!.GetValue<string>());

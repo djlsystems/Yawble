@@ -101,7 +101,18 @@ public sealed class RpcDispatcher(
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    public Task<JsonNode?> DispatchAsync(string method, JsonObject? parameters, CancellationToken ct) =>
+    /// <summary>
+    /// Runs a call. What the areas of integrations, host tasks, triggers, scripts, the board and the backlog answer names a team
+    /// by its uid and a deliverable, card, message or run by its identifier, never by the integer the database keeps.
+    /// </summary>
+    public async Task<JsonNode?> DispatchAsync(string method, JsonObject? parameters, CancellationToken ct)
+    {
+        var result = await RouteAsync(method, parameters, ct).ConfigureAwait(false);
+        if (ui is not null && result is not null) await ui.NameAnswerAsync(method, result, ct).ConfigureAwait(false);
+        return result;
+    }
+
+    private Task<JsonNode?> RouteAsync(string method, JsonObject? parameters, CancellationToken ct) =>
         method switch
         {
             "core.getInfo" => Task.FromResult(GetInfo()),

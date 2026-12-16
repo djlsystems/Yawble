@@ -216,7 +216,7 @@ public class ScreenReadsTests
         async Task<JsonNode?> Call(string method, object args) =>
             await rpc.DispatchAsync(method, JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
         var page = (await rpc.DispatchAsync("monitor.messages", null, Ct).WaitAsync(Wait.DefaultTimeout, Ct))!["messages"]!.AsArray();
-        Assert.EndsWith("…", page.Single(r => r!["seq"]!.GetValue<long>() == seq)!["text"]!.GetValue<string>());
+        Assert.EndsWith("…", page.Single(r => WireId.Number(r!["seq"]) == seq)!["text"]!.GetValue<string>());
         var row = await Call("monitor.message.get", new { seq });
         Assert.Equal(text, row!["text"]!.GetValue<string>());
         Assert.Equal("Ada", row["member"]!.GetValue<string>());

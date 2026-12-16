@@ -196,12 +196,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         {
             "board.list" => await ListAsync(p, ct),
             "board.clearDone" => ClearDone(Ids(p, "ids")),
-            "board.restore" => Restore(p.Long("id")),
-            "board.card" => await CardAsync(p.Long("id"), ct),
-            "board.move" => await MoveAsync(p.Long("id"), p.Str("lane"), p.OptText("note", trim: false), ct),
-            "board.edit" => await EditAsync(p.Long("id"), p.OptText("title", trim: false), p.OptText("status", trim: false), p.OptText("note", trim: false), ct),
-            "board.comment" => await CommentAsync(p.Long("id"), p.Str("text"), ct),
-            "timeline.get" => await TimelineAsync(p.OptLong("card"), p.OptLong("deliverable"), ct),
+            "board.restore" => Restore(CardNo(p, "id")),
+            "board.card" => await CardAsync(CardNo(p, "id"), ct),
+            "board.move" => await MoveAsync(CardNo(p, "id"), p.Str("lane"), p.OptText("note", trim: false), ct),
+            "board.edit" => await EditAsync(CardNo(p, "id"), p.OptText("title", trim: false), p.OptText("status", trim: false), p.OptText("note", trim: false), ct),
+            "board.comment" => await CommentAsync(CardNo(p, "id"), p.Str("text"), ct),
+            "timeline.get" => await TimelineAsync(p["card"] is JsonValue cv && cv.TryGetValue<string>(out _) ? CardNo(p, "card") : p.OptLong("card"), p.OptLong("deliverable"), ct),
 
             "backlog.list" => Items(store.Items(p.Flag("archived"))),
             "backlog.add" => AddItem(p),
@@ -222,6 +222,10 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             _ => throw new RpcException("method_not_found", $"unknown method '{method}'"),
         };
     }
+
+    /// <summary>The card a call names in <paramref name="key"/>: its identifier (ENG-3, "card 3"), or the whole number the window still sends.</summary>
+    private static long CardNo(RpcArgs p, string key) =>
+        p[key] is JsonValue v && v.TryGetValue<string>(out var text) && Ident.Read(text) is { Kind: null or IdentKind.Card } read ? read.Number : p.Long(key);
 
     /// <summary>The audit method of one card closed by a sweep (deliverable ended or backlog item archived).</summary>
     public const string SweepAuditMethod = "board.sweepClosed";
