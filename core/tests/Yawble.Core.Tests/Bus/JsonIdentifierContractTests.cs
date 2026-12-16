@@ -38,15 +38,6 @@ public class JsonIdentifierContractTests
     /// </summary>
     private static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
     {
-        ["route app.overview:id"] = "overview team/deliverable id",
-        ["route app.overview:teamId"] = "overview team id",
-        ["route deliverables.get:id"] = "deliverable id",
-        ["route deliverables.get:ownerId"] = "owner member id",
-        ["route deliverables.get:seq"] = "message sequence in the deliverable trail",
-        ["route deliverables.get:teamId"] = "team id",
-        ["route deliverables.list:id"] = "deliverable id",
-        ["route deliverables.list:ownerId"] = "owner member id",
-        ["route deliverables.list:teamId"] = "team id",
         ["route monitor.messages:deliverable"] = "message deliverable number",
         ["route monitor.messages:seq"] = "message sequence number",
         ["route monitor.snapshot:decisionId"] = "decision id",

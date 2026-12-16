@@ -108,9 +108,10 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         var page = await bus.DeliverablesPageAsync(f.TeamId, f.Q, f.State, f.Limit, f.Include, f.Retros, ct, zone);
         var (assigned, goals) = (f.Assigned, f.Goals);
         var stalls = bus.StallsNow();
+        var keys = await TeamKeysByIdAsync(ct);
         return new JsonObject
         {
-            ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r, stalls), r.Summary.Id, assigned, goals))]),
+            ["deliverables"] = new JsonArray([.. page.Rows.Select(r => (JsonNode)WithGoal(DeliverableRowJson(r, stalls, keys), r.Summary.Id, assigned, goals))]),
             ["counts"] = new JsonObject([.. page.Counts.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))]),
             ["truncated"] = page.Truncated,
             // The window may always read the backlog; the Cloud Link sets this per viewer (RemoteAccess.ShapeResult).
@@ -138,12 +139,24 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             (int)(p.OptLong("limit") ?? BusScreens.DefaultPageLimit), assigned, goals);
     }
 
-    /// <summary>deliverables.get {deliverable}: {deliverable, cards, messages, spec, backlog}.</summary>
+    /// <summary>The team keys by the team's integer id (read without the gate), for the identifiers a row's answer shows.</summary>
+    private async Task<IReadOnlyDictionary<long, TeamKeyRow>> TeamKeysByIdAsync(CancellationToken ct) =>
+        (await bus.TeamKeysForScreenAsync(ct)).ToDictionary(k => k.TeamId);
+
+    /// <summary>Row <paramref name="number"/> of <paramref name="kind"/> as its team shows it (ENG-D12); the bare number for a team without a key.</summary>
+    private static string Shown(IReadOnlyDictionary<long, TeamKeyRow> keys, long teamId, Teams.IdentKind kind, long number) =>
+        Teams.Ident.Show(keys.TryGetValue(teamId, out var k) && k.Key.Length > 0 ? [k.Key] : null, kind, number);
+
+    /// <summary>
+    /// deliverables.get {deliverable (ENG-D12, 12 or "12")}: {deliverable, cards, messages, spec, backlog}. The deliverable, its
+    /// cards and its messages are named by their identifiers (ENG-D12, ENG-3, ENG-M18474), never by an integer.
+    /// </summary>
     private async Task<JsonNode> DeliverableGetAsync(long deliverable, CancellationToken ct)
     {
         var board = bus.Board;
         if (board is not null) await board.ProjectAsync(ct);
         var row = await bus.DeliverableRowAsync(deliverable, ct) ?? throw new RpcException("no_such_deliverable", $"there is no deliverable {deliverable}");
+        var keys = await TeamKeysByIdAsync(ct);
         var cards = new JsonArray();
         if (board is not null)
         {
@@ -155,7 +168,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             foreach (var c in board.Store.CardsOfDeliverable(deliverable).OrderBy(c => lanes.IndexOf(c.Lane) is var i && i < 0 ? lanes.Count : i).ThenBy(c => c.Id))
                 cards.Add(new JsonObject
                 {
-                    ["id"] = c.Id, ["title"] = c.Title, ["lane"] = c.Lane, ["member"] = c.Member, ["status"] = c.Status,
+                    ["id"] = Shown(keys, row.TeamId, Teams.IdentKind.Card, c.Id), ["title"] = c.Title, ["lane"] = c.Lane, ["member"] = c.Member, ["status"] = c.Status,
                     ["time"] = board.Timeline.OfCard(c, live, now).Time.ToJson(),
                     // What a finished card not yet in Done waits on, as the board's cards carry it; null otherwise.
                     ["waiting"] = Board.BoardService.Waiting(c, teams),
@@ -166,12 +179,12 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         foreach (var m in thread.Reverse())
         {
             if (messages.Count >= DeliverableMessages) break;
-            if (DeliverableMessageRow(m) is { } node) messages.Add(node);
+            if (DeliverableMessageRow(m, n => Shown(keys, row.TeamId, Teams.IdentKind.Message, n)) is { } node) messages.Add(node);
         }
         var (assigned, goals) = await bus.DeliverableGoalsAsync(ct);
         return new JsonObject
         {
-            ["deliverable"] = WithGoal(DeliverableRowJson(row, bus.StallsNow()), deliverable, assigned, goals),
+            ["deliverable"] = WithGoal(DeliverableRowJson(row, bus.StallsNow(), keys), deliverable, assigned, goals),
             ["cards"] = cards,
             ["messages"] = messages,
             ["spec"] = row.Item?.Spec,
@@ -203,13 +216,17 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         Func<long, bool> ById(long id) => d => goals.ContainsKey(id) && assigned.TryGetValue(d, out var g) && g == id;
     }
 
-    /// <summary>A DeliverableRow on the wire: bus.deliverables' summary fields, then the Deliverables page's own.</summary>
-    internal static JsonObject DeliverableRowJson(DeliverableRow r, IReadOnlyDictionary<long, StallShown> stalls)
+    /// <summary>
+    /// A DeliverableRow on the wire: bus.deliverables' summary fields, then the Deliverables page's own. The deliverable is
+    /// its identifier (ENG-D12), the team its uid and key, the owner and each working member their name: no integer id.
+    /// </summary>
+    internal static JsonObject DeliverableRowJson(DeliverableRow r, IReadOnlyDictionary<long, StallShown> stalls, IReadOnlyDictionary<long, TeamKeyRow> keys)
     {
         var node = S(r.Summary)!.AsObject();
-        node["ownerId"] = r.OwnerId;
+        node["id"] = Shown(keys, r.TeamId, Teams.IdentKind.Deliverable, r.Summary.Id);
         node["team"] = r.Team;
-        node["teamId"] = r.TeamId;
+        node["teamUid"] = keys.GetValueOrDefault(r.TeamId)?.Uid;
+        node["teamKey"] = keys.GetValueOrDefault(r.TeamId)?.Key;
         node["status"] = r.Status;
         node["waitingFor"] = r.WaitingFor;
         // With waitingFor slot: {inUseMb, budgetMb, text} when the queue waits for memory rather than a run slot.
@@ -222,7 +239,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         // memoryWait (queued only) says the queue waits for memory; kernelMemoryHold (queued only) that the watchdog holds it.
         node["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode)new JsonObject
         {
-            ["id"] = m.Id, ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
+            ["name"] = m.Name, ["state"] = m.State, ["waitsFor"] = m.WaitsFor, ["memoryWait"] = S(m.MemoryWait),
             ["kernelMemoryHold"] = S(m.KernelMemoryHold),
         })]);
         // The stall watcher nudged its Manager or raised it, and nothing is in motion: { stalledSince, nudges, raised }; null otherwise.
@@ -231,14 +248,14 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     }
 
     /// <summary>One message of deliverables.get in plain words (the Monitor's wording, plus a deliverable's close and expiry); null for the rest.</summary>
-    internal static JsonObject? DeliverableMessageRow(Message m)
+    internal static JsonObject? DeliverableMessageRow(Message m, Func<long, string> shownSeq)
     {
         if (MonitorRow(m) is { } row)
         {
             row.Remove("team");
             row.Remove("deliverable");
             row.Remove("failureClass");
-            return Ordered(row["seq"]!.GetValue<long>(), row["at"]!.GetValue<string>(), row["kind"]!.GetValue<string>(),
+            return Ordered(shownSeq(row["seq"]!.GetValue<long>()),row["at"]!.GetValue<string>(), row["kind"]!.GetValue<string>(),
                 row["from"]?.GetValue<string>(), row["member"]?.GetValue<string>(), row["text"]?.GetValue<string>());
         }
         if (m.Type is not (MessageTypes.DeliverableClosed or MessageTypes.DeliverableExpired)) return null;
@@ -250,9 +267,9 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         }
         catch (JsonException) { }
         if (text is { Length: > 240 }) text = text[..240] + "…";
-        return Ordered(m.Seq, m.OccurredAt.ToString("O"), m.Type == MessageTypes.DeliverableClosed ? "closed" : "expired", m.Source, null, text);
+        return Ordered(shownSeq(m.Seq), m.OccurredAt.ToString("O"), m.Type == MessageTypes.DeliverableClosed ? "closed" : "expired", m.Source, null, text);
 
-        static JsonObject Ordered(long seq, string at, string kind, string? from, string? member, string? text) => new()
+        static JsonObject Ordered(string seq, string at, string kind, string? from, string? member, string? text) => new()
         {
             ["seq"] = seq, ["at"] = at, ["kind"] = kind, ["from"] = from, ["member"] = member, ["text"] = text,
         };

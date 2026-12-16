@@ -21,6 +21,12 @@ public sealed record TeamSummary(long Id, string Name, string? RepoPath, int Mem
 
     /// <summary>How many of the team's host task runs are queued (allowed, waiting for the run ahead).</summary>
     public int HostQueued { get; init; }
+
+    /// <summary>The team's uid: what a call names it by (the integer <see cref="Id"/> stays inside the database). Null for a team without one.</summary>
+    public string? Uid { get; init; }
+
+    /// <summary>The team's key (ENG), which its rows' identifiers start with; null for a team without one.</summary>
+    public string? Key { get; init; }
 }
 
 /// <summary>

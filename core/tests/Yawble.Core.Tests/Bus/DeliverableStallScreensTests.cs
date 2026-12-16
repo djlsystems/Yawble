@@ -59,7 +59,7 @@ public class DeliverableStallScreensTests
         /// <summary>The stall field of deliverable <paramref name="d"/> in each read that carries it: deliverables.list and deliverables.get.</summary>
         public async Task<JsonNode?[]> DeliverableStalls(long d)
         {
-            var list = (await Call("deliverables.list", new { state = "all" }))["deliverables"]!.AsArray().Single(r => r!["id"]!.GetValue<long>() == d)!.AsObject();
+            var list = (await Call("deliverables.list", new { state = "all" }))["deliverables"]!.AsArray().Single(r => WireId.Number(r!["id"]) == d)!.AsObject();
             var get = (await Call("deliverables.get", new { deliverable = d }))["deliverable"]!.AsObject();
             foreach (var row in new[] { list, get }) Assert.True(row.ContainsKey("stall"), "the stall key is always sent");
             return [list["stall"], get["stall"]];

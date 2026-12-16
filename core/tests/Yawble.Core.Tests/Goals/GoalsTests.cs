@@ -92,10 +92,10 @@ public class GoalsTests
     private static async Task<string> Refused(Func<Task> call) =>
         (await Assert.ThrowsAsync<RpcException>(call)).Code;
 
-    private static long Id(JsonNode? n) => n!["id"]!.GetValue<long>();
+    private static long Id(JsonNode? n) => WireId.Number(n!["id"]);
 
     private static JsonObject Row(JsonObject page, long id) =>
-        page["deliverables"]!.AsArray().Single(d => d!["id"]!.GetValue<long>() == id)!.AsObject();
+        page["deliverables"]!.AsArray().Single(d => WireId.Number(d!["id"]) == id)!.AsObject();
 
     private static List<long> Ids(JsonNode? array) => [.. array!.AsArray().Select(d => d!.GetValue<long>())];
 

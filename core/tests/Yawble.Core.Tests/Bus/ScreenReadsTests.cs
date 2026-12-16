@@ -197,10 +197,10 @@ public class ScreenReadsTests
             Assert.Equal(2, (await Call("monitor.snapshot"))!.AsArray().Single()!["members"]!.AsArray().Count);
             Assert.Equal(w, (await Call("monitor.messages"))!["end"]!.GetValue<long>());
             var listed = (await Call("deliverables.list", new { state = "open", limit = 1 }))!["deliverables"]!.AsArray().Single()!.AsObject();
-            Assert.Equal(w, listed["id"]!.GetValue<long>());
+            Assert.Equal(w, WireId.Number(listed["id"]));
             Assert.True(listed.ContainsKey("stall") && listed["stall"] is null);
             var got = (await Call("deliverables.get", new { deliverable = w }))!["deliverable"]!.AsObject();
-            Assert.Equal(w, got["id"]!.GetValue<long>());
+            Assert.Equal(w, WireId.Number(got["id"]));
             Assert.True(got.ContainsKey("stall") && got["stall"] is null);
             Assert.Empty((await Call("goals.list"))!["goals"]!.AsArray());
         });

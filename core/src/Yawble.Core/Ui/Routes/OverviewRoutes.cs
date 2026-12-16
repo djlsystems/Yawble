@@ -233,7 +233,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["team"] = n.Team,
                 // The card a "card" alert is about (the lowest when several are left out); null for every other kind.
                 ["cardId"] = n.CardId,
-                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
+                ["teamUid"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Uid,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
@@ -248,7 +248,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         };
         // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
         var shown = bus.StallsNow();
+        // A team row names the team by its uid and key; the integer id stays inside the database (a call still takes it as teamId).
         foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
+        {
             if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
             {
                 row["stall"] = StallJson.OfTeam(shown, teamId);
@@ -267,6 +269,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
                     || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
             }
+            row.Remove("id");
+        }
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;

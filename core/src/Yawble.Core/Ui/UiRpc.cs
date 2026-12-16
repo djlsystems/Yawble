@@ -17,6 +17,7 @@ public sealed class UiRpc
 {
     public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles.", "stats.", "alerts."];
 
+    private readonly BusEngine _bus;
     private readonly RouteTable _routes = new();
     private readonly OverviewRoutes _overview;
     private readonly TeamRoutes _teams;
@@ -37,6 +38,7 @@ public sealed class UiRpc
         Monitor.StepFeed? steps = null,
         Monitor.CodeEvents? codeEvents = null)
     {
+        _bus = bus;
         _overview = new OverviewRoutes(bus);
         _teams = new TeamRoutes(bus, policies, layouts);
         _docs = new DocRoutes(bus);
@@ -106,12 +108,36 @@ public sealed class UiRpc
 
     public Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => HandleAsync(method, p, ct);
 
+    /// <summary>
+    /// A call names a team by its uid in teamId and a deliverable by its identifier ("ENG-D12", "12", "deliverable 12") in
+    /// deliverable; both still take the old whole number. The routes read whole numbers, so a name is turned into its number
+    /// here, once, and the integers stay inside the core. A uid no team has is no_such_team; text that names no deliverable
+    /// is left for the route to refuse as it always did.
+    /// </summary>
+    private async Task<RpcArgs> ResolveNamesAsync(RpcArgs p, CancellationToken ct)
+    {
+        if (p.Object is not { } o) return p;
+        var uid = o["teamId"] is JsonValue t && t.TryGetValue<string>(out var s) && !long.TryParse(s, out _) ? s.Trim() : null;
+        var deliverable = o["deliverable"] is JsonValue d && d.TryGetValue<string>(out var text) && Teams.Ident.Read(text) is { Kind: null or Teams.IdentKind.Deliverable } read ? read.Number : (long?)null;
+        if (uid is null && deliverable is null) return p;
+        var copy = (JsonObject)o.DeepClone();
+        if (uid is not null)
+        {
+            var row = (await _bus.TeamKeysForScreenAsync(ct)).FirstOrDefault(k => string.Equals(k.Uid, uid, StringComparison.OrdinalIgnoreCase));
+            if (row is not null) copy["teamId"] = row.TeamId;
+            else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
+        }
+        if (deliverable is { } n) copy["deliverable"] = n;
+        return new RpcArgs(copy);
+    }
+
     private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)
     {
         if (ScriptsRpc.Handles(method))
             return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p.Object, ct);
         try
         {
+            p = await ResolveNamesAsync(p, ct);
             var route = _routes.Find(method) ?? throw new RpcException("unknown_method", $"no method named '{method}'");
             return await route.Handler(p, ct);
         }
