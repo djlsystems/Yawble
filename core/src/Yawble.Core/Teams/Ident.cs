@@ -85,7 +85,7 @@ public readonly record struct Ident(string Key, IdentKind Kind, long Number)
     /// <summary>
     /// Reads one number as it is written today or as an identifier: <c>ENG-1713</c>, <c>eng-d18398</c>, <c>1713</c>,
     /// <c>(10853)</c>, <c>#17712</c>, <c>card 1713</c>, <c>Card ENG-1713</c>, <c>deliverable 17712</c>. A word ahead of the
-    /// number gives the kind, and must agree with the identifier's letter ("card ENG-D5" is refused). A backlog label (B347)
+    /// number gives the kind, and must agree with the identifier's letter ("card ENG-D5" is refused). A backlog label (B and a number)
     /// is no row here. Null when the text is none of these.
     /// </summary>
     public static Reading? Read(string? text)

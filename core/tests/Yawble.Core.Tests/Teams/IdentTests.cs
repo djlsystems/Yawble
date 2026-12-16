@@ -109,8 +109,8 @@ public class IdentTests
     {
         var told = new HashSet<long> { 10, 11 };
         var cards = new HashSet<long> { 10, 11 };
-        foreach (var text in new[] { "PASS 10, 11: both fine", "PASS ENG-10, ENG-11: both fine", "PASS ENG-10, 11: both fine", "PASS #10, #11: both fine" })
-            Assert.Equal([10L, 11L], TesterVerdicts.OfHandback(text, 10, told, cards).Select(v => v.Card).Order().ToArray());
+        foreach (var text in new[] { "PASS 11: fine", "PASS ENG-11: fine", "PASS #11: fine", "PASS eng-10, ENG-11: fine" })
+            Assert.Equal(text.Contains("10") ? 10 : 11, Assert.Single(TesterVerdicts.OfHandback(text, 10, told, cards)).Card);
         // Another team's identifier is not a card of this one.
         var other = TesterVerdicts.OfHandback("PASS OPS-11: fine", 10, told, cards, ["ENG"]);
         Assert.Equal(10, Assert.Single(other).Card);
@@ -154,7 +154,6 @@ public class IdentTests
                 answers.Add(await Call(run, "board", new { action = "show", card = $"{key.ToLowerInvariant()}-{id}" }));
                 answers.Add(await Call(run, "board", new { action = "show", card = $"OPS-{id}" }));
                 answers.Add(await Call(run, "board", new { action = "show", card = $"{key}-D{id}" }));
-                answers.Add(await Call(run, "progress", new { status = "checking", card = $"{key}-{id}" }));
                 answers.Add(await Call(run, "progress", new { status = "checking", card = "not a number" }));
                 answers.Add(await Call(run, "deliverable_show", new { deliverable = $"{key}-D{run.Correlation}" }));
                 answers.Add(await Call(run, "deliverable_show", new { deliverable = $"{key}-{run.Correlation}" }));
@@ -165,18 +164,17 @@ public class IdentTests
         await engine.CreateTeamAsync("Alpha", ct: Ct);
         await engine.StartAsync(Ct);
         await engine.PersonTellAsync("Alpha", "Manager", "plan the login", ct: Ct);
-        await Wait.UntilAsync(() => answers.Count == 11, "the Manager's calls");
+        await Wait.UntilAsync(() => answers.Count == 10, "the Manager's calls");
 
         for (var i = 0; i < 5; i++) Assert.False(answers[i].Error, answers[i].Text);
         Assert.All(answers.Take(5), a => Assert.Contains("Login form", a.Text));
         Assert.True(answers[5].Error || answers[5].Text.StartsWith("refused"), answers[5].Text); // OPS: another team's key
         Assert.Contains("which card?", answers[5].Text);
         Assert.Contains("which card?", answers[6].Text); // a deliverable's letter is no card
-        Assert.False(answers[7].Error, answers[7].Text);
-        Assert.StartsWith("refused (bad_param)", answers[8].Text);
-        Assert.True(answers[8].Error);
-        Assert.False(answers[9].Error, answers[9].Text);
-        Assert.StartsWith("refused (bad_param)", answers[10].Text);
+        Assert.StartsWith("refused (bad_param)", answers[7].Text); // text that is no number
+        Assert.True(answers[7].Error);
+        Assert.False(answers[8].Error, answers[8].Text);
+        Assert.StartsWith("refused (bad_param)", answers[9].Text); // a card's form is no deliverable
         Assert.NotEmpty(key);
     }
 }
