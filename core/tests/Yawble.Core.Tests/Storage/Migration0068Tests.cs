@@ -191,8 +191,11 @@ public sealed class Migration0068Tests : IDisposable
 
         // nothing in the schema is named after workflows or the schema library
         Assert.Equal(0L, Scalar("SELECT count(*) FROM sqlite_master WHERE name LIKE '%workflow%' OR sql LIKE '%workflow%' OR name LIKE 'schemas%' OR name LIKE 'schema\\_versions%' ESCAPE '\\' OR name LIKE '%\\_0068' ESCAPE '\\';"));
+        // (the columns this step leaves, in order; a later step may add columns after them or among them)
+        var memberColumns = Column("SELECT name FROM pragma_table_info('members') ORDER BY cid;");
         Assert.Equal(["id", "team_id", "name", "role", "cli", "instructions", "created_at", "given_name", "kind", "settings", "hire_role"],
-            Column("SELECT name FROM pragma_table_info('members') ORDER BY cid;"));
+            memberColumns.Where(n => n != "number"));
+        Assert.DoesNotContain("workflow_id", memberColumns);
 
         // members: the rows that stay keep every value; the counter is kept, so a used id is not given again
         Assert.Equal("1|Ada|member|codex|be brief|then|Ada L.|agent|developer",
@@ -219,7 +222,10 @@ public sealed class Migration0068Tests : IDisposable
             Assert.Equal(51L, Scalar("SELECT id FROM run_records WHERE run_key = 'r-new';"));
         }
         // The rebuilt tables keep every index they had; run_records has one more, the Logs' index by time (0073).
-        Assert.Equal(indexesBefore.Append("ix_run_records_at").Order(StringComparer.Ordinal), Column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('members', 'run_records') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;"));
+        // Later steps may add more (0106: the members' per-team number).
+        var indexesAfter = Column("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('members', 'run_records') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY name;");
+        foreach (var index in indexesBefore.Append("ix_run_records_at"))
+            Assert.Contains(index, indexesAfter);
 
         // the keys are on and hold: deleting a member takes its trigger and its team's use of the script with it (0071: the script itself stays)
         using (var c = Open())
