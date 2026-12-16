@@ -316,25 +316,26 @@ public static class TesterVerdicts
     }
 
     /// <summary>The refusal of deliverable_complete while <paramref name="open"/> (FAILs without the person's yes) is outstanding.</summary>
-    public static BusRefusal Refusal(IReadOnlyList<OutstandingFail> open)
+    public static BusRefusal Refusal(IReadOnlyList<OutstandingFail> open, IReadOnlyCollection<string>? teamKeys = null)
     {
+        string C(long n) => Ident.Show(teamKeys, IdentKind.Card, n);
         var first = open[0];
         var tester = NameOf(first.Tester);
         var what = open.Count == 1
-            ? $"card {first.Card}'s latest test is a FAIL: {tester} handed back \"{first.FailLine}\"{From(first)}"
+            ? $"card {C(first.Card)}'s latest test is a FAIL: {tester} handed back \"{first.FailLine}\"{From(first, teamKeys)}"
             : "these cards' latest tests are FAILs: " + string.Join("; ", open.Select(f =>
-                $"card {f.Card} ({NameOf(f.Tester)}: \"{f.FailLine}\"{From(f)})"));
+                $"card {C(f.Card)} ({NameOf(f.Tester)}: \"{f.FailLine}\"{From(f, teamKeys)})"));
         return new BusRefusal("tester_fail",
             $"deliverable completion refused: {what}. A deliverable is not declared complete over a tester's FAIL. Do one of these:\n" +
-            $"- fix it and have the tester verify card {first.Card} again (a later PASS clears the FAIL);\n" +
-            $"- ask the person with needs_decision, card {first.Card} and kind accept-fail, saying why, e.g. \"{tester} failed card {first.Card} on X; " +
+            $"- fix it and have the tester verify card {C(first.Card)} again (a later PASS clears the FAIL);\n" +
+            $"- ask the person with needs_decision, card {C(first.Card)} and kind accept-fail, saying why, e.g. \"{tester} failed card {C(first.Card)} on X; " +
             "I think the criterion is too strict because Y: accept and close?\". When the person picks the yes, declare again;\n" +
-            $"- mark card {first.Card} won't-do: needs_decision with card {first.Card}, kind wont-do and the reason. That also needs the person's yes.");
+            $"- mark card {C(first.Card)} won't-do: needs_decision with card {C(first.Card)}, kind wont-do and the reason. That also needs the person's yes.");
     }
 
     private static string NameOf(string qualified) => qualified[(qualified.IndexOf('/') + 1)..];
 
     /// <summary>", from X's hand-back on card M" when the FAIL came from a hand-back on another card; empty otherwise.</summary>
-    private static string From(OutstandingFail f) =>
-        f.ToldCard is { } told && told != f.Card ? $", from {NameOf(f.Tester)}'s hand-back on card {told}" : "";
+    private static string From(OutstandingFail f, IReadOnlyCollection<string>? teamKeys) =>
+        f.ToldCard is { } told && told != f.Card ? $", from {NameOf(f.Tester)}'s hand-back on card {Ident.Show(teamKeys, IdentKind.Card, told)}" : "";
 }

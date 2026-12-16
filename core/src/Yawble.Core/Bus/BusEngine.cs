@@ -635,7 +635,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             // Never over a tester's FAIL, unless the person said yes to closing over it.
             var fails = OutstandingFails(correlation, run.Member);
             var open = fails.Where(f => f.Yes is null).ToList();
-            if (open.Count != 0) throw TesterVerdicts.Refusal(open);
+            if (open.Count != 0) throw TesterVerdicts.Refusal(open, KeysOfTeam(run.Member.TeamId));
             var closedOverFail = fails.Count == 0 ? null
                 : fails.Select(f => new FailClosure(f.Card, f.Tester, f.FailLine, f.Yes!.Kind, f.Yes.Reason, f.ToldCard)).ToList();
             // Never with the backlog item's cards left undone or the text itself listing work as left, unless it says "Partially done".

@@ -54,6 +54,13 @@ public readonly record struct Ident(string Key, IdentKind Kind, long Number)
     public static string Format(string key, IdentKind kind, long number) =>
         key.ToUpperInvariant() + "-" + LetterOf(kind) + number.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// <see cref="Format(string, IdentKind, long)"/> with the team's first key of <paramref name="teamKeys"/>; the bare number
+    /// when the team has no key (a team not yet keyed shows what it always showed).
+    /// </summary>
+    public static string Show(IReadOnlyCollection<string>? teamKeys, IdentKind kind, long number) =>
+        teamKeys?.FirstOrDefault() is { Length: > 0 } key ? Format(key, kind, number) : number.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>The pattern of an identifier in running text (any case), as the design states it: key, optional letter, number.</summary>
     public const string Pattern = @"\b([A-Za-z][A-Za-z0-9]{1,9})-([DRMTSdrmts]?)([0-9]+)\b";
 

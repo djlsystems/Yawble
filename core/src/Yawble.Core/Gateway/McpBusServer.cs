@@ -209,7 +209,11 @@ public sealed class McpBusServer : IBusEndpoint
 
     private static readonly JsonSerializerOptions RpcJson = new(JsonSerializerDefaults.Web);
 
-    private static string Sent(Message m) => $"ok: message {m.Seq} in deliverable {m.CorrelationId}";
+    private string Sent(Message m)
+    {
+        var keys = run.Engine.KeysOfTeam(run.Member.TeamId);
+        return $"ok: message {Ident.Show(keys, IdentKind.Message, m.Seq)} in deliverable {Ident.Show(keys, IdentKind.Deliverable, m.CorrelationId)}";
+    }
 
     /// <summary>What deliverable_complete's answer adds: what the app does after the run (Teams.TeamRepoRunner), so nobody promises more.</summary>
     internal const string DeclaredNext = ". After this run ends the app pushes the team branch and tries to open its pull request into the base; " +
