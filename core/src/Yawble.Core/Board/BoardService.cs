@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Board;
 
@@ -789,7 +790,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             case "show" when args["card"] is not null:
             {
                 // One card in full: what a member reads before working it ("as described on the card").
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var sb = new StringBuilder();
                 sb.AppendLine($"card {card.Id}: {card.Title}");
                 sb.AppendLine($"lane {card.Lane}, {card.Status}, {(card.Member ?? "unassigned")}{(card.Item is null ? "" : $", backlog {card.Item}")}");
@@ -842,7 +843,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             }
             case "move":
             {
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var lane = a.OptText("lane", trim: false) ?? throw new BusRefusal("bad_params", "move needs a lane: todo, in-progress, blocked or done");
                 if (!Lanes.IsLane(lane)) throw new BusRefusal("bad_params", "lane is todo, in-progress, blocked or done");
                 var note = a.OptText("note", trim: false);
@@ -862,14 +863,14 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             }
             case "comment":
             {
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 store.AddTrail(card.Id, run.Member.Name, "comment", Required(a.OptText("text", trim: false), "text"));
                 return $"ok: commented on card {card.Id}.";
             }
             case "edit":
             {
                 if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager edits cards");
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var title = a.OptText("title", trim: false);
                 var body = a.OptText("body", trim: false);
                 var hosts = CardHostsArg(args);
@@ -971,9 +972,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         return hosts.Count == 0 ? null : (card.Title, hosts);
     }
 
-    private CardRow TeamCard(JsonObject args, string team)
+    /// <summary>The card number a tool gives: a JSON number, or text ("ENG-1713", "1713", "card 1713") of this team's.</summary>
+    private static long? CardNumber(JsonNode? value, IReadOnlyCollection<string> teamKeys) =>
+        value is JsonValue v ? v.TryGetValue<long>(out var n) ? n : v.TryGetValue<string>(out var s) ? Ident.NumberOf(s, IdentKind.Card, teamKeys) : null : null;
+
+    private CardRow TeamCard(JsonObject args, string team, IReadOnlyCollection<string> teamKeys)
     {
-        var id = new RpcArgs(args).OptLong("card", fromText: true) ?? throw new BusRefusal("bad_params", "which card? (card: its id)");
+        var id = CardNumber(args["card"], teamKeys) ?? throw new BusRefusal("bad_params", $"which card? (card: {Ident.Expected(IdentKind.Card)})");
         var card = store.Card(id);
         if (card is null || !string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) throw new BusRefusal("not_found", $"your team has no card {id}");
         return card;

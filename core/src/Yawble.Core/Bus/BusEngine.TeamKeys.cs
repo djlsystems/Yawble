@@ -17,6 +17,10 @@ public sealed partial class BusEngine
     /// <summary>Every team's key, uid and old keys.</summary>
     public Task<IReadOnlyList<TeamKeyRow>> TeamKeysAsync(CancellationToken ct = default) => WithGate(() => _store.TeamKeys(), ct);
 
+    /// <summary>The team's key and its old keys, the keys an identifier may name this team by; empty when the team is unknown.</summary>
+    public IReadOnlyList<string> KeysOfTeam(long teamId) =>
+        _store.TeamKey(teamId) is { } row ? [row.Key, .. row.Aliases] : [];
+
     /// <summary>The key suggested for a new team of this name: free of every key and old key on this computer.</summary>
     public Task<string> SuggestTeamKeyAsync(string? name, CancellationToken ct = default) =>
         WithGate(() => KeyRules.Suggest(name, _store.KeyTaken), ct);
