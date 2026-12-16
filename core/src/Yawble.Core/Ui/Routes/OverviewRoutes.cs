@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Teams;
 using static Yawble.Core.Ui.Routes.RouteResults;
 
 namespace Yawble.Core.Ui.Routes;
@@ -57,7 +58,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
             var teams = await bus.TeamsAsync(ct);
             var team = teams.FirstOrDefault(t => t.Id == p.Long("teamId"))?.Name ?? throw new RpcException("not_found", "no such team");
             var sent = await bus.ReplyToBlockedAsync(team, p.Long("deliverable"), p.Str("text"), ct);
-            return new JsonObject { ["seq"] = sent.Seq, ["deliverable"] = sent.CorrelationId };
+            var wire = await Wire.ReadAsync(bus, ct);
+            var teamId = p.Long("teamId");
+            return new JsonObject
+            {
+                ["seq"] = wire.Shown(teamId, IdentKind.Message, sent.Seq),
+                ["deliverable"] = sent.CorrelationId is { } d ? wire.Shown(teamId, IdentKind.Deliverable, d) : null,
+            };
         });
         // Opens a file or folder an entry names (its path) on this computer: {teamId, path} -> {opened: true, path}. Only inside
         // the team's documents and repository folders; '..', a link, a device form and a program or script are refused.

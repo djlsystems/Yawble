@@ -237,7 +237,7 @@ export const CORE_METHODS = {
   'app.membersView': m<None, MembersViewAnswer>(),
   'app.overview': m<None, Overview>(),
   'app.needsYou': m<None, NeedsYouList>(),
-  'bus.replyBlocked': m<{ teamId: number; deliverable: number; text: string }, { seq: number; deliverable: number }>(),
+  'bus.replyBlocked': m<{ teamId: number | string; deliverable: number | string; text: string }, { seq: string; deliverable: string }>(),
   'app.setMembersSort': m<{ sort: MembersSort }, MembersSortAnswer>(),
   'app.setMembersView': m<{ view: MembersView }, MembersViewAnswer>(),
   'app.setTeamTiles': m<{ w: number; h: number } | { reset: true }, TeamTilesAnswer>(),

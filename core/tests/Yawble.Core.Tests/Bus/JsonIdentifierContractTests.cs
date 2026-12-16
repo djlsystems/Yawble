@@ -29,36 +29,34 @@ public class JsonIdentifierContractTests
 
     /// <summary>
     /// Integer properties whose name looks like an identifier but is not one, as "source:name" (source "*" is any),
-    /// with why. Nothing is here today: add an entry only with a reason a reviewer accepts.
+    /// with why: a row with no identifier kind, or a window screen that passes the number back. An entry that no longer
+    /// occurs fails the walk. Add an entry only with a reason a reviewer accepts.
     /// </summary>
-    private static readonly Dictionary<string, string> Allowlist = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// The integers that are identifiers and still go out as JSON integers, as "source:name": the offenders the
-    /// contract is meant to remove. Each is a gap to close, not a decision.
-    /// </summary>
-    private static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> Allowlist = new(StringComparer.Ordinal)
     {
-        // Rows with no identifier kind yet (the six kinds are card, deliverable, bus run, message, host task run, script run).
-        ["route monitor.snapshot:id"] = "a member's number (a member has no identifier kind)",
-        ["route backlog.item:id"] = "backlog item number (its label is B and the number)",
-        ["route backlog.list:id"] = "backlog item number (its label is B and the number)",
-        ["route board.card:id"] = "a card's trail line number",
-        ["route integrations.checklist:id"] = "an integration rule's number",
-        ["route integrations.list:id"] = "an integration rule's number",
-        // Reached once the walk passes the team and member numbers and the person's actor.
-        ["route bus.decisions:deliverable"] = "an ask's deliverable number",
-        ["route bus.decisions:seq"] = "an ask's message sequence",
-        ["route bus.deliverables:id"] = "a deliverable's number in the team's list",
-        ["route members.get:id"] = "a member's number",
-        ["route members.get:teamId"] = "the team number",
-        ["route policy.getMember:memberId"] = "a member's number",
-        ["route policy.teamHosts:teamId"] = "the team number",
-        ["route tasks.asks:id"] = "a host task ask's number",
-        ["route tasks.list:id"] = "a host task's number",
-        ["route tasks.list:pendingAskId"] = "a host task ask's number",
+        // Rows with no identifier kind (the six kinds are card, deliverable, bus run, message, host task run, script run):
+        // a local row number the window (and an older Cloud Link caller) passes back to the core as it is.
+        ["route monitor.snapshot:id"] = "a member's number; a member has no identifier kind",
+        ["route members.get:id"] = "a member's number; a member has no identifier kind",
+        ["route policy.getMember:memberId"] = "a member's number; a member has no identifier kind",
+        ["route backlog.item:id"] = "a backlog item's number; its label is B and the number",
+        ["route backlog.list:id"] = "a backlog item's number; its label is B and the number",
+        ["route board.card:id"] = "a card's trail line number; a trail line has no identifier kind",
+        ["route integrations.checklist:id"] = "an integration rule's number; a rule has no identifier kind",
+        ["route integrations.list:id"] = "an integration rule's number; a rule has no identifier kind",
+        ["route tasks.asks:id"] = "a host task ask's number; an ask has no identifier kind",
+        ["route tasks.list:id"] = "a host task's number; a task is named by its name within a team",
+        ["route tasks.list:pendingAskId"] = "a host task ask's number; an ask has no identifier kind",
+        // Window routes outside the named areas (Wire.Applies): the screens pass these numbers back as they are.
+        ["route bus.decisions:deliverable"] = "an ask's deliverable number on a window screen that passes it back (a name is accepted on input)",
+        ["route bus.decisions:seq"] = "an ask's message sequence on a window screen that passes it back (a name is accepted on input)",
+        ["route bus.deliverables:id"] = "a deliverable's number on the team's window list that passes it back (a name is accepted on input)",
+        ["route members.get:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
+        ["route policy.teamHosts:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
     };
 
+    /// <summary>Integers that are identifiers and still go out: none; a gap is a conversion to do, an allowlist entry a reviewed decision.</summary>
+    private static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal);
     private static bool LooksLikeIdentifier(string name) =>
         name is "id" or "deliverable" or "seq" or "run" || (name.Length > 2 && name.EndsWith("Id", StringComparison.Ordinal));
 
@@ -278,8 +276,26 @@ public class JsonIdentifierContractTests
         var offenders = found.Where(f => !Allowlist.ContainsKey(f) && !Allowlist.ContainsKey("*:" + f[(f.IndexOf(':') + 1)..])).ToList();
         var unlisted = offenders.Where(f => !KnownGaps.ContainsKey(f)).ToList();
         var stale = KnownGaps.Keys.Where(g => !found.Contains(g)).ToList();
+        var staleAllowed = Allowlist.Keys.Where(k => !k.StartsWith("*:", StringComparison.Ordinal) && !found.Contains(k)).ToList();
+        Assert.True(staleAllowed.Count == 0, "allowlist entries that no longer occur (remove them):\n" + string.Join("\n", staleAllowed));
         Assert.True(unlisted.Count == 0, "identifiers sent as JSON integers, neither allowlisted nor a known gap:\n" + string.Join("\n", unlisted));
         Assert.True(stale.Count == 0, "known gaps that no longer occur (remove them):\n" + string.Join("\n", stale));
+    }
+
+    [Fact]
+    public async Task ACloudLinkCaller_StillPassingTheOldIntegers_GetsTheSameAnswerAsOneUsingNames()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var deliverable = rig.Tell("Ada", "Fix the login bug");
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single().Id;
+        var uid = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Uid;
+        using var viewer = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("pat@example.com"));
+
+        var old = await rig.Rpc.DispatchAsync("deliverables.get", new JsonObject { ["teamId"] = team, ["deliverable"] = deliverable }, Ct);
+        var named = await rig.Rpc.DispatchAsync("deliverables.get", new JsonObject { ["teamId"] = uid, ["deliverable"] = deliverable.ToString() }, Ct);
+
+        Assert.NotNull(old);
+        Assert.Equal(named!.ToJsonString(), old!.ToJsonString());
     }
 
     [Fact]

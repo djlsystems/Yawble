@@ -242,7 +242,8 @@ public class NeedsYouEntriesTests
             // The reply is told to the Manager in the deliverable, wakes it, and settles the entry.
             var teamId = (await engine.TeamsAsync(Ct)).Single().Id;
             var sent = await Call(engine, db, "bus.replyBlocked", new JsonObject { ["teamId"] = teamId, ["deliverable"] = root.Seq, ["text"] = "approved" });
-            Assert.Equal(root.Seq, sent["deliverable"]!.GetValue<long>());
+            Assert.EndsWith(root.Seq.ToString(), sent["deliverable"]!.GetValue<string>()); // an identifier, never an integer
+            Assert.IsType<string>(sent["seq"]!.GetValue<string>());
             await Quiet(engine);
             Assert.Equal(2, runs);
             var told = ThreadOf(db, root.Seq).Single(m => m.Source == MessageTypes.PersonSource && m.Payload.Contains("approved"));
