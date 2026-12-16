@@ -78,6 +78,27 @@ public class DoctorTests : IDisposable
         (await d.RunAsync(Ct)).Single(c => c.Id == id);
 
     [Fact]
+    public async Task Two_teams_sharing_a_branch_part_are_named_and_one_is_to_be_renamed_even_when_archived()
+    {
+        var archived = Team("Alpha Team") with { Archived = true };
+        var c = await Check(Doctor(t: new FakeTeams(Team("alpha-team"), archived, Team("Other"))), "teams");
+        Assert.Equal(DoctorStatus.Warn, c.Status);
+        Assert.Contains("alpha-team", c.Detail);
+        Assert.Contains("Alpha Team (archived)", c.Detail);
+        Assert.Contains("share the branch part 'alpha-team'", c.Detail);
+        Assert.Contains("rename one", c.Detail);
+        Assert.DoesNotContain("Other", c.Detail);
+    }
+
+    [Fact]
+    public async Task Teams_with_different_branch_parts_raise_no_clash()
+    {
+        var c = await Check(Doctor(t: new FakeTeams(Team("Alpha"), Team("Beta"))), "teams");
+        Assert.Equal(DoctorStatus.Ok, c.Status);
+        Assert.DoesNotContain("branch part", c.Detail);
+    }
+
+    [Fact]
     public async Task A_run_that_ends_with_another_number_of_failing_checks_says_so_once()
     {
         var system = new FakeSystem();
