@@ -171,7 +171,45 @@ public interface ITeamKeyReservations
     /// when the org has the key for another team.
     /// </summary>
     Task<bool> ReserveAsync(Guid teamUid, string key, CancellationToken ct);
+
+    /// <summary>
+    /// Asks the org to reserve everything of one team (<paramref name="why"/>: new, key, rename or import). True when the org
+    /// confirmed it, false when the org was not asked or did not answer (saved unconfirmed). Throws
+    /// <see cref="TeamKeyRefusedException"/> when the org holds a value for another team; nothing is kept then.
+    /// </summary>
+    Task<bool> ReserveAsync(TeamKeyClaim claim, string why, CancellationToken ct) => ReserveAsync(claim.Uid, claim.Key, ct);
+
+    /// <summary>
+    /// Confirms the keys, old keys and branch parts of these teams in one batch (on link and on reconnect). Null when the org
+    /// was not asked or did not answer; else one result per team. A clash changes nothing for the asking team.
+    /// </summary>
+    Task<IReadOnlyList<TeamKeyConfirmResult>?> ConfirmAsync(IReadOnlyList<TeamKeyClaim> teams, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(null);
+
+    /// <summary>Asks the org to free an old key of a team (Settings > Team > Old keys > Release). Not answered: the key is kept.</summary>
+    Task<TeamKeyReleaseResult> ReleaseKeyAsync(Guid teamUid, string key, CancellationToken ct) => Task.FromResult(TeamKeyReleaseResult.NotAsked);
+
+    /// <summary>
+    /// Asks the org to free a deleted team's key, old keys and branch part. True when the org has none of it now (freed, or never
+    /// held); false when the org was not asked or did not answer: the delete is kept to be asked again on the next link.
+    /// </summary>
+    Task<bool> DeleteTeamAsync(Guid teamUid, CancellationToken ct) => Task.FromResult(false);
 }
+
+/// <summary>The org's answer to a release. <c>Answered</c> false: not asked or no answer. Else <c>Ok</c>, or the org's <c>Reason</c> (not_held, current_key, bad_key, not_linked).</summary>
+public sealed record TeamKeyReleaseResult(bool Answered, bool Ok, string? Reason)
+{
+    public static readonly TeamKeyReleaseResult NotAsked = new(false, false, null);
+}
+
+/// <summary>What a team asks the org to hold: its uid, key, old keys and branch part.</summary>
+public sealed record TeamKeyClaim(Guid Uid, string Key, IReadOnlyList<string> Aliases, string BranchPart);
+
+/// <summary>A value the org holds for another team. <c>Reason</c>: key_taken | alias_taken | part_taken; <c>Kind</c>: key | alias | part.</summary>
+public sealed record TeamKeyClash(string Reason, string Kind, string Value, string HeldByTeamUid, string HeldByAs, string? HeldByComputer);
+
+/// <summary>The org's answer for one team of a confirm batch.</summary>
+public sealed record TeamKeyConfirmResult(Guid Uid, bool Confirmed, IReadOnlyList<TeamKeyClash> Clashes);
 
 /// <summary>This computer alone: no org to ask, so every key is saved unconfirmed.</summary>
 public sealed class LocalTeamKeyReservations : ITeamKeyReservations
@@ -182,7 +220,10 @@ public sealed class LocalTeamKeyReservations : ITeamKeyReservations
 }
 
 /// <summary>The org refused a key: another team in it holds the key or keeps it as an old key.</summary>
-public sealed class TeamKeyRefusedException(string key, string message) : Exception(message)
+public sealed class TeamKeyRefusedException(string key, string message, string reason = "key_taken") : Exception(message)
 {
     public string Key { get; } = key;
+
+    /// <summary>The org's reason: key_taken, alias_taken or part_taken.</summary>
+    public string Reason { get; } = reason;
 }

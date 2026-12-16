@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Board;
 
@@ -783,17 +784,19 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         await ProjectAsync(ct);
         RpcArgs a = args;
         var team = run.Member.Team;
+        var keys = run.Engine.KeysOfTeam(run.Member.TeamId);
+        string C(long n) => Ident.Show(keys, IdentKind.Card, n);
         var action = a.OptText("action", trim: false) ?? "show";
         switch (action)
         {
             case "show" when args["card"] is not null:
             {
                 // One card in full: what a member reads before working it ("as described on the card").
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var sb = new StringBuilder();
-                sb.AppendLine($"card {card.Id}: {card.Title}");
+                sb.AppendLine($"card {C(card.Id)}: {card.Title}");
                 sb.AppendLine($"lane {card.Lane}, {card.Status}, {(card.Member ?? "unassigned")}{(card.Item is null ? "" : $", backlog {card.Item}")}");
-                if (RetriedIn(card.Id) is { } retried) sb.AppendLine($"{retried} (a host the person allowed after it was blocked)");
+                if (RetriedIn(card.Id, keys) is { } retried) sb.AppendLine($"{retried} (a host the person allowed after it was blocked)");
                 sb.AppendLine();
                 if (store.Hosts(card.Id) is { Count: > 0 } named) sb.AppendLine($"hosts: {string.Join(", ", named)}");
                 sb.AppendLine(string.IsNullOrWhiteSpace(card.Body) ? "(no description: the instruction you were given is the card)" : card.Body.Trim());
@@ -814,8 +817,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     var cards = store.Cards(team).Where(c => c.Lane == laneId).ToList();
                     sb.AppendLine($"{label} ({cards.Count})");
                     foreach (var c in cards)
-                        sb.AppendLine($"  card {c.Id}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}" +
-                                      (RetriedIn(c.Id) is { } retried ? $" ({retried})" : ""));
+                        sb.AppendLine($"  card {C(c.Id)}: {c.Title} [{c.Status}] {(c.Member ?? "unassigned")}{(c.Item is null ? "" : $" {c.Item}")}{(c.AwaitingManager ? " (awaiting you)" : "")}" +
+                                      (RetriedIn(c.Id, keys) is { } retried ? $" ({retried})" : ""));
                 }
                 return sb.ToString().TrimEnd();
             }
@@ -837,12 +840,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     && run.Deliverable != 0 && own != run.Deliverable
                     ? $" Warning: {owner.Label} is deliverable {own}'s item, and you are planning it under deliverable {run.Deliverable}. Prefer doing its cards in deliverable {own}; " +
                       $"if they are done here, {owner.Label}'s own deliverable is completed with this one, citing where the work landed." : "";
-                return $"ok: planned card {card.Id} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {card.Id})." + elsewhere +
+                return $"ok: planned card {C(card.Id)} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {C(card.Id)})." + elsewhere +
                        (hosts is { Count: > 0 } ? $" Its hosts ({string.Join(", ", hosts)}) not already allowed are asked in one Needs you entry when you tell the member." : "");
             }
             case "move":
             {
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var lane = a.OptText("lane", trim: false) ?? throw new BusRefusal("bad_params", "move needs a lane: todo, in-progress, blocked or done");
                 if (!Lanes.IsLane(lane)) throw new BusRefusal("bad_params", "lane is todo, in-progress, blocked or done");
                 var note = a.OptText("note", trim: false);
@@ -853,23 +856,23 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 if (untested is not null && string.Equals(untested, run.Member.Name, StringComparison.OrdinalIgnoreCase)) untested = null;
                 if (untested is not null && string.IsNullOrWhiteSpace(note))
                     throw new BusRefusal("needs_reason",
-                        $"card {card.Id} is {untested}'s and {untested} has not run on it yet. Give it to {untested} with tell (card: {card.Id}), " +
+                        $"card {C(card.Id)} is {untested}'s and {untested} has not run on it yet. Give it to {untested} with tell (card: {C(card.Id)}), " +
                         "or move it to done with the reason in note (for example \"no tester on this team\" or \"the person asked to skip testing\").");
                 store.Save(card with { Lane = lane, Placed = true });
                 store.AddTrail(card.Id, run.Member.Name, "moved", $"Moved to {Lanes.All.First(x => x.Id == lane).Label}{Note(note)}");
                 if (untested is not null) store.AddTrail(card.Id, run.Member.Name, "comment", $"Done without {untested}'s test: {note!.Trim()}");
-                return $"ok: card {card.Id} is in {lane}.";
+                return $"ok: card {C(card.Id)} is in {lane}.";
             }
             case "comment":
             {
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 store.AddTrail(card.Id, run.Member.Name, "comment", Required(a.OptText("text", trim: false), "text"));
-                return $"ok: commented on card {card.Id}.";
+                return $"ok: commented on card {C(card.Id)}.";
             }
             case "edit":
             {
                 if (run.Member.Role != MemberRole.Manager) throw new BusRefusal("not_allowed", "only the Manager edits cards");
-                var card = TeamCard(args, team);
+                var card = TeamCard(args, team, run.Engine.KeysOfTeam(run.Member.TeamId));
                 var title = a.OptText("title", trim: false);
                 var body = a.OptText("body", trim: false);
                 var hosts = CardHostsArg(args);
@@ -884,7 +887,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                     store.SetHosts(card.Id, hosts);
                     store.AddTrail(card.Id, run.Member.Name, "hosts", hosts.Count == 0 ? "Hosts cleared" : $"Hosts: {string.Join(", ", hosts)}");
                 }
-                return $"ok: card {card.Id} edited.";
+                return $"ok: card {C(card.Id)} edited.";
             }
             default:
                 throw new BusRefusal("bad_params", "action is show, plan, edit, move or comment");
@@ -971,9 +974,13 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         return hosts.Count == 0 ? null : (card.Title, hosts);
     }
 
-    private CardRow TeamCard(JsonObject args, string team)
+    /// <summary>The card number a tool gives: a JSON number, or text ("ENG-1713", "1713", "card 1713") of this team's.</summary>
+    private static long? CardNumber(JsonNode? value, IReadOnlyCollection<string> teamKeys) =>
+        value is JsonValue v ? v.TryGetValue<long>(out var n) ? n : v.TryGetValue<string>(out var s) ? Ident.NumberOf(s, IdentKind.Card, teamKeys) : null : null;
+
+    private CardRow TeamCard(JsonObject args, string team, IReadOnlyCollection<string> teamKeys)
     {
-        var id = new RpcArgs(args).OptLong("card", fromText: true) ?? throw new BusRefusal("bad_params", "which card? (card: its id)");
+        var id = CardNumber(args["card"], teamKeys) ?? throw new BusRefusal("bad_params", $"which card? (card: {Ident.Expected(IdentKind.Card)})");
         var card = store.Card(id);
         if (card is null || !string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) throw new BusRefusal("not_found", $"your team has no card {id}");
         return card;
@@ -982,9 +989,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     // ---------------------------------------------------------------- JSON and plumbing
 
     /// <summary>"retried in deliverable 12" / "retried in deliverables 12 and 15" for a card with retries (0079); null for none.</summary>
-    private string? RetriedIn(long cardId)
+    private string? RetriedIn(long cardId, IReadOnlyCollection<string>? keys = null)
     {
-        var retries = store.Retries(cardId).Select(r => r.Deliverable.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        var retries = store.Retries(cardId).Select(r => Ident.Show(keys, IdentKind.Deliverable, r.Deliverable)).ToList();
         return retries.Count switch
         {
             0 => null,

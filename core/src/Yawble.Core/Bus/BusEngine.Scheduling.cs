@@ -223,7 +223,7 @@ public sealed partial class BusEngine
             {
                 _stopRequested[run.Context.RunId] = StoppedReason;
                 run.Cancel.Cancel();
-                Log($"run {run.Context.RunId} of {run.Context.Member.Qualified}: stop requested");
+                Log($"run {Shown(run.Context.Member.TeamId, Teams.IdentKind.BusRun, run.Context.RunId)} of {run.Context.Member.Qualified}: stop requested");
                 return true;
             }
             if (_sessions.TryGetValue(memberId, out var session))

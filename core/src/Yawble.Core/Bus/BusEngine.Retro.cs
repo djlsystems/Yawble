@@ -142,7 +142,7 @@ public sealed partial class BusEngine
                 if (!RetroStillWanted(correlation)) return;
                 run.RetroDue = correlation;
                 run.RetroDigestRead = false;
-                Log($"deliverable {correlation}: retrospective due in {run.Member.Qualified}'s declaring run {run.RunId}");
+                Log($"deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, correlation)}: retrospective due in {run.Member.Qualified}'s declaring run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)}");
             }, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -209,7 +209,7 @@ public sealed partial class BusEngine
         if (run.RetroDue is not { } correlation) return null;
         if (succeeded && run.RetroDigestRead)
         {
-            Log($"deliverable {correlation}: retrospective done in {run.Member.Qualified}'s run {run.RunId}");
+            Log($"deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, correlation)}: retrospective done in {run.Member.Qualified}'s run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)}");
             return correlation;
         }
         PublishRetroItem(run.Member.TeamId, correlation);

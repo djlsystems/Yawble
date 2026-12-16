@@ -271,8 +271,11 @@ public class TeamKeyTests
                 ? new { noRepo = true, name, managerCli = "claude", members = Array.Empty<object>() }
                 : (object)new { noRepo = true, name, managerCli = "claude", members = Array.Empty<object>(), key }))!["teamId"]!.GetValue<long>();
 
-        public async Task<JsonObject> Key(long teamId) =>
-            (await Call("teams.keys"))!["teams"]!.AsArray().Select(t => t!.AsObject()).Single(t => t["teamId"]!.GetValue<long>() == teamId);
+        public async Task<JsonObject> Key(long teamId)
+        {
+            var uid = (await Engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == teamId).Uid;
+            return (await Call("teams.keys"))!["teams"]!.AsArray().Select(t => t!.AsObject()).Single(t => t["uid"]!.GetValue<string>() == uid);
+        }
 
         public async Task<string[]> Aliases(long teamId) => (await Key(teamId))["aliases"]!.AsArray().Select(a => a!.GetValue<string>()).ToArray();
 
@@ -321,6 +324,27 @@ public class TeamKeyTests
         var e = await rig.Refused("teams.create", new { noRepo = true, name = "Other", managerCli = "claude", members = Array.Empty<object>(), key });
         Assert.Equal(code, e.Code);
         Assert.DoesNotContain(await rig.Engine.TeamsAsync(Ct), t => t.Name == "Other");
+    }
+
+    [Fact]
+    public async Task ATeamIsNamedByItsUid_TheListAndTheKeysSendNoIntegerId_AndTheOldTeamIdStillWorks()
+    {
+        await using var rig = await Rig.StartAsync();
+        var id = await rig.Create("Engineering");
+        var key = await rig.Key(id);
+        var uid = key["uid"]!.GetValue<string>();
+        Assert.False(key.ContainsKey("teamId"));
+
+        var listed = (await rig.Call("teams.list"))!.AsArray().Single()!.AsObject();
+        Assert.False(listed.ContainsKey("id"));
+        Assert.Equal(uid, listed["uid"]!.GetValue<string>());
+        Assert.Equal("ENG", listed["key"]!.GetValue<string>());
+
+        Assert.Equal("CORE", (await rig.Call("teams.setKey", new { team = uid, key = "core" }))!["key"]!.GetValue<string>());
+        Assert.Equal("CORE", (await rig.Call("teams.setKey", new { teamId = uid, key = "CORE" }))!["key"]!.GetValue<string>());
+        Assert.Equal("CORE2", (await rig.Call("teams.setKey", new { teamId = id, key = "core2" }))!["key"]!.GetValue<string>());
+        Assert.Equal("no_such_team", (await rig.Refused("teams.setKey", new { team = Guid.NewGuid().ToString(), key = "ABC" })).Code);
+        Assert.Equal("bad_params", (await rig.Refused("teams.setKey", new { key = "ABC" })).Code);
     }
 
     [Fact]
@@ -447,6 +471,26 @@ public class TeamKeyTests
         org.Confirm = false; // offline: saved unconfirmed
         var later = (await rig.Call("teams.setKey", new { teamId = id, key = "CORE" }))!;
         Assert.False(later["keyConfirmed"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task KeyClashes_AreReadOverTheRoute_AndReleaseKeyIsAuditedAndKeepsTheKeyOffline()
+    {
+        await using var rig = await Rig.StartAsync(new FakeOrg { Confirm = false });
+        var id = await rig.Create("Engineering", "ENG");
+        await rig.Call("teams.setKey", new { teamId = id, key = "CORE" });
+        Assert.Empty((await rig.Call("teams.keyClashes"))!["clashes"]!.AsArray());
+
+        var uid = (await rig.Key(id))["uid"]!.GetValue<string>();
+        await rig.Engine.RecordToldKeyClashAsync(uid, new TeamKeyClash("key_taken", "key", "CORE", Guid.NewGuid().ToString("D"), "key", "Other PC"), Ct);
+        var clash = Assert.Single((await rig.Call("teams.keyClashes"))!["clashes"]!.AsArray())!.AsObject();
+        Assert.Equal(("CORE", "key", uid), (clash["value"]!.GetValue<string>(), clash["kind"]!.GetValue<string>(), clash["uid"]!.GetValue<string>()));
+
+        // Not answered by the org: refused, the old key stays.
+        Assert.Equal("offline", (await rig.Refused("teams.releaseKey", new { team = uid, key = "ENG" })).Code);
+        Assert.Equal(["ENG"], (await rig.Key(id))["aliases"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Contains(rig.Audit.Recent(), r => r.Method == "teams.releaseKey");
+        Assert.NotNull(RemoteAccess.Refusal("teams.releaseKey", new JsonObject { ["teamId"] = id, ["key"] = "ENG" }, RemoteAccess.Read));
     }
 
     [Fact]

@@ -36,7 +36,7 @@ async function dismiss() {
 <template>
   <p v-if="teams.length" class="banner team-key-notice" data-test="team-key-notice" role="status">
     <span>Each team now has a short key:
-      <template v-for="(t, i) in teams" :key="t.teamId"><span class="pair" :data-test="`team-key-notice-${t.teamId}`">{{ t.name }} <code>{{ t.key }}</code></span><template v-if="i < teams.length - 1">, </template></template>.
+      <template v-for="(t, i) in teams" :key="t.uid"><span class="pair" :data-test="`team-key-notice-${i + 1}`">{{ t.name }} <code>{{ t.key }}</code></span><template v-if="i < teams.length - 1">, </template></template>.
       <span v-if="error" class="error" data-test="team-key-notice-error"> {{ error }}</span>
     </span>
     <button type="button" data-test="team-key-notice-open" @click="emit('open')">Change keys</button>

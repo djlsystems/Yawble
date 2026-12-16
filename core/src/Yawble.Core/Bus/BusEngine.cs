@@ -279,7 +279,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                 _store.SetFailureClass(run.Id, FailureClasses.Interrupted);
                 if (member is not null) interrupted.Add((member, failed));
             });
-            Log($"run {run.Id} of {member?.Qualified} marked interrupted");
+            Log($"run {(member is null ? run.Id.ToString() : Shown(member.TeamId, Teams.IdentKind.BusRun, run.Id))} of {member?.Qualified} marked interrupted");
         }
         WakeCutOffManagers(interrupted);
         RecoverSessions();
@@ -295,6 +295,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseWhileFolderGoes(name);
+            RefuseBranchPartTaken(name, null);
             var team = _store.CreateTeam(name);
             Teams.TeamRepos.KeepBranchPart(name, null);
             var m = AddMember(team, managerName, MemberRole.Manager, "claude");
@@ -635,7 +636,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             // Never over a tester's FAIL, unless the person said yes to closing over it.
             var fails = OutstandingFails(correlation, run.Member);
             var open = fails.Where(f => f.Yes is null).ToList();
-            if (open.Count != 0) throw TesterVerdicts.Refusal(open);
+            if (open.Count != 0) throw TesterVerdicts.Refusal(open, KeysOfTeamGated(run.Member.TeamId));
             var closedOverFail = fails.Count == 0 ? null
                 : fails.Select(f => new FailClosure(f.Card, f.Tester, f.FailLine, f.Yes!.Kind, f.Yes.Reason, f.ToldCard)).ToList();
             // Never with the backlog item's cards left undone or the text itself listing work as left, unless it says "Partially done".
@@ -1139,7 +1140,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                     _store.UnstartPendingOfRun(run.RunId);
                     _leaseWaiters.RemoveAll(w => w.MemberId == run.Member.Id);
                     _leaseWaiters.Add((run.Member.Id, run.Member.Qualified, [.. requeued], _store.Clock.GetUtcNow(), run.Correlation));
-                    Log($"run {run.RunId} of {run.Member.Qualified} ended queued for the heavy-work lease: its {requeued.Length} item(s) " +
+                    Log($"run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)} of {run.Member.Qualified} ended queued for the heavy-work lease: its {requeued.Length} item(s) " +
                         "go again when a lease place frees; the Manager is not woken");
                 }
                 else _store.RemovePendingOfRun(run.RunId);
@@ -1181,7 +1182,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         });
         var delay = _options.NotStartedRetryDelay;
         _notStartedUntil[run.Member.Id] = DateTime.UtcNow + delay;
-        Log($"run {run.RunId} of {run.Member.Qualified} did not start ({result.Reason}); its {run.Items.Count} item(s) go again in {delay.TotalSeconds:0}s (try {tries + 2} of {_options.NotStartedRetries + 1})");
+        Log($"run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)} of {run.Member.Qualified} did not start ({result.Reason}); its {run.Items.Count} item(s) go again in {delay.TotalSeconds:0}s (try {tries + 2} of {_options.NotStartedRetries + 1})");
         _ = Task.Delay(delay, _stop.Token).ContinueWith(_ => Signal(), TaskScheduler.Default);
         Signal();
         return true;
@@ -1202,7 +1203,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _store.Append(new NewMessage(MessageTypes.DeliverableCompleted,
             JsonSerializer.Serialize(new { delivered, declaredBy = MessageTypes.HostSource, declaredByPlatform = true, onBehalfOf = run.Member.Qualified }),
             MessageTypes.HostSource, run.Causation));
-        Log($"deliverable {correlation}: declared by the app after {run.Member.Qualified}'s quiet scheduled run");
+        Log($"deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, correlation)}: declared by the app after {run.Member.Qualified}'s quiet scheduled run");
     }
 
     /// <summary>

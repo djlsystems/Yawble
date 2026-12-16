@@ -23,7 +23,8 @@ public sealed record OrgAgent(string Member, string Role, string State, bool Las
 /// <paramref name="WaitingOnYou"/>: how many of its agents have an open needs_decision (TeamSummary.Waiting).
 /// <paramref name="Scripts"/>: how many scripts the team has; a script's member is never among <paramref name="Agents"/>.</summary>
 public sealed record OrgTeam(string Name, bool Paused, bool Archived, IReadOnlyList<OrgAgent> Agents,
-    int DeliverableExpiryDays = Bus.BusEngine.DefaultDeliverableExpiryDays, int WaitingOnYou = 0, int Scripts = 0);
+    int DeliverableExpiryDays = Bus.BusEngine.DefaultDeliverableExpiryDays, int WaitingOnYou = 0, int Scripts = 0,
+    string? Uid = null, string? Key = null);
 
 /// <summary>
 /// A deliverable. <paramref name="State"/> is one of <see cref="OrgSummary.DeliverableStates"/>; <paramref name="Item"/> is the
@@ -32,7 +33,7 @@ public sealed record OrgTeam(string Name, bool Paused, bool Archived, IReadOnlyL
 /// </summary>
 public sealed record OrgDeliverable(long Id, string Team, string Title, string? Item, string? ItemTitle, string State, int CardsDone, int CardsTotal,
     DateTimeOffset StartedAt, DateTimeOffset LastActivity, string? Owner, DateTimeOffset? EndedAt = null, DateTimeOffset? ExpiredAt = null,
-    DateTimeOffset? ExpiresAt = null, Board.TimeSummary? Time = null, string? WaitingFor = null);
+    DateTimeOffset? ExpiresAt = null, Board.TimeSummary? Time = null, string? WaitingFor = null, string? TeamKey = null);
 
 /// <summary>Something waiting for the person: <paramref name="Kind"/> is decision | toolCall | network | tool.</summary>
 public sealed record OrgAsk(string Kind, string? Team, string Title);
@@ -118,6 +119,9 @@ public static class OrgSummary
         return (JsonNode)new JsonObject
         {
             ["name"] = t.Name,
+            // The team's identity: its uid (stable) and its key (what its identifiers start with); null for a team not yet keyed.
+            ["uid"] = t.Uid,
+            ["key"] = t.Key,
             ["paused"] = t.Paused,
             ["archived"] = t.Archived,
             ["deliverableExpiryDays"] = t.DeliverableExpiryDays,
@@ -166,7 +170,8 @@ public static class OrgSummary
         .OrderByDescending(w => w.LastActivity).ThenByDescending(w => w.Id)
         .Select(w => (JsonNode)new JsonObject
         {
-            ["id"] = w.Id,
+            // The identifier (ENG-D12); the bare number as text for a team without a key. Never a JSON integer.
+            ["id"] = Teams.Ident.Show(w.TeamKey is { Length: > 0 } k ? [k] : null, Teams.IdentKind.Deliverable, w.Id),
             ["team"] = w.Team,
             ["title"] = Title(w.Title),
             ["item"] = w.Item is null ? null : new JsonObject { ["id"] = w.Item, ["title"] = w.ItemTitle is null ? null : Title(w.ItemTitle) },

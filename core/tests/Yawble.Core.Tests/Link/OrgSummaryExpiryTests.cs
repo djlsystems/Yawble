@@ -59,7 +59,7 @@ public class OrgSummaryExpiryTests
         }
 
         public async Task<JsonObject> SummaryDeliverable(long id) =>
-            (await Summary())["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
+            (await Summary())["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<string>().EndsWith("-D" + id, StringComparison.Ordinal))!.AsObject();
 
         public async Task<JsonObject> BusItem(long id) =>
             (await Call("bus.deliverables", new { teamId = TeamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
@@ -152,8 +152,8 @@ public class OrgSummaryExpiryTests
         Assert.Equal(3, teams.Single(t => t!["name"]!.GetValue<string>() == "api")!["deliverableExpiryDays"]!.GetValue<int>());
         Assert.Equal(7, teams.Single(t => t!["name"]!.GetValue<string>() == "web")!["deliverableExpiryDays"]!.GetValue<int>());
         var deliverables = s["deliverables"]!.AsArray();
-        Assert.Equal("2026-11-24T09:00:00Z", deliverables.Single(w => w!["id"]!.GetValue<long>() == 1)!["expiresAt"]!.GetValue<string>());
-        var worked = deliverables.Single(w => w!["id"]!.GetValue<long>() == 2)!.AsObject();
+        Assert.Equal("2026-11-24T09:00:00Z", deliverables.Single(w => w!["id"]!.GetValue<string>() == "1")!["expiresAt"]!.GetValue<string>());
+        var worked = deliverables.Single(w => w!["id"]!.GetValue<string>() == "2")!.AsObject();
         Assert.True(worked.ContainsKey("expiresAt"));
         Assert.Null(worked["expiresAt"]);
     }

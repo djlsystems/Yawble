@@ -95,7 +95,7 @@ public class TimelineWireTests
     {
         var open = Time(open: true, working: 60_000, waiting: 30_000);
         var s = OrgSummary.Build(Facts(open, Time(open: false, 3_000_000, 600_000)), Now);
-        var rows = s["deliverables"]!.AsArray().ToDictionary(r => r!["id"]!.GetValue<long>(), r => r!.AsObject());
+        var rows = s["deliverables"]!.AsArray().ToDictionary(r => long.Parse(r!["id"]!.GetValue<string>()), r => r!.AsObject());
 
         // Exactly the bus.deliverables item's time (TimeSummary.ToJson, the wire contract on the card).
         Assert.Equal(open.ToJson().ToJsonString(), rows[3573]["time"]!.ToJsonString());

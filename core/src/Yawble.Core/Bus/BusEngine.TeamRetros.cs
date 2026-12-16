@@ -45,7 +45,7 @@ public sealed partial class BusEngine
             throw new BusRefusal(refusal.Code, refusal.Message);
         }
         run.RetrosSeenVersion = v.Version;
-        Log($"team {run.Member.Team}: team_retros version {v.Version} written by {run.Member.Name} in deliverable {run.Deliverable}{(deliverable != run.Deliverable ? $" (retro of deliverable {deliverable})" : "")}");
+        Log($"team {run.Member.Team}: team_retros version {v.Version} written by {run.Member.Name} in deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, run.Deliverable)}{(deliverable != run.Deliverable ? $" (retro of deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, deliverable)})" : "")}");
         await QueueLessonsReviewAsync(run.Member, ct);
         return $"ok: team_retros version {v.Version} saved ({v.Body.Length} of {TeamRetros.MaxChars} characters, {TeamRetros.CountLessons(v.Body)} lessons). " +
                $"Every later run of team {run.Member.Team} gets it in its prompt; the person can read, edit and restore it in Settings > Skills.";
@@ -71,11 +71,11 @@ public sealed partial class BusEngine
         if (v is null)
         {
             run.LessonTopicsSeen.Remove(name);
-            Log($"team {run.Member.Team}: lesson topic {name} removed by {run.Member.Name} in deliverable {run.Deliverable}");
+            Log($"team {run.Member.Team}: lesson topic {name} removed by {run.Member.Name} in deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, run.Deliverable)}");
             return $"ok: lesson topic {name} removed (its versions stay: the person can restore it in Settings > Skills).";
         }
         run.LessonTopicsSeen[name] = v.Version;
-        Log($"team {run.Member.Team}: lesson topic {name} version {v.Version} written by {run.Member.Name} in deliverable {run.Deliverable}");
+        Log($"team {run.Member.Team}: lesson topic {name} version {v.Version} written by {run.Member.Name} in deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, run.Deliverable)}");
         await QueueLessonsReviewAsync(run.Member, ct);
         var count = catalog.LessonTopics(run.Member.TeamId).Count;
         return $"ok: {name} version {v.Version} saved ({v.Body.Length} of {TeamLessonTopics.MaxChars} characters, {TeamRetros.CountLessons(v.Body)} lessons; " +

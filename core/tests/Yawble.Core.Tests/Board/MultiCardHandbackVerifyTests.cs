@@ -455,7 +455,7 @@ public class MultiCardHandbackVerifyTests
 
         var refused = Assert.Single(refusals);
         // The FAIL names the developer's card 72, but it is the tester's verdict on its own card 71.
-        Assert.Contains("card 71's latest test is a FAIL: TesterGary handed back \"- FAIL: card 72 the Save button does nothing\"", refused);
+        Assert.Contains("card ALP-71's latest test is a FAIL: TesterGary handed back \"- FAIL: card 72 the Save button does nothing\"", refused);
         Assert.DoesNotContain("hand-back on card", refused);
         Assert.DoesNotContain("card 72's latest test", refused);
         Assert.Empty(await engine.OpenDecisionsAsync("Alpha", Ct));

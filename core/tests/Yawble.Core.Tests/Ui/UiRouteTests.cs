@@ -136,6 +136,7 @@ public class UiRouteTests
         teams.archive: change
         teams.bottleneck: read
         teams.cancelDrain: change
+        teams.checkBranchName: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
@@ -148,6 +149,7 @@ public class UiRouteTests
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
+        teams.keyClashes: read
         teams.keyNotice: read
         teams.keys: read
         teams.lessons: read
@@ -162,6 +164,7 @@ public class UiRouteTests
         teams.readWebSites: read
         teams.releaseCheckAgain: change
         teams.releaseChecklists: read
+        teams.releaseKey: change
         teams.releaseUpdateCheckout: change
         teams.removeApproval: change
         teams.removeReadWebPassthrough: change

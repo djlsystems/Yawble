@@ -240,7 +240,7 @@ function renamed(name: string) { renamedTo.value = name; emit('changed'); }
 const teamKey = ref<TeamKeyInfo | null>(null);
 const changingKey = ref(false);
 async function loadKey() {
-  try { teamKey.value = (await api.call('teams.keys')).teams.find((t) => t.teamId === props.team.id) ?? null; } catch { teamKey.value = null; }
+  try { teamKey.value = (await api.call('teams.keys')).teams.find((t) => t.name === props.team.name) ?? null; } catch { teamKey.value = null; }
 }
 function keyChanged(info: TeamKeyInfo) { teamKey.value = info; emit('changed'); }
 

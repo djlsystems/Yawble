@@ -142,8 +142,8 @@ describe('New team dialog: the key', () => {
 });
 
 const KEYS = [
-  { teamId: 1, name: 'Engineering', uid: '0190a1b2-0000-7000-8000-000000000001', key: 'ENG', keyConfirmed: false, aliases: [] as string[] },
-  { teamId: 2, name: 'Web Platform', uid: '0190a1b2-0000-7000-8000-000000000002', key: 'WP', keyConfirmed: false, aliases: ['WEB'] },
+  { name: 'Engineering', uid: '0190a1b2-0000-7000-8000-000000000001', key: 'ENG', keyConfirmed: false, aliases: [] as string[] },
+  { name: 'Web Platform', uid: '0190a1b2-0000-7000-8000-000000000002', key: 'WP', keyConfirmed: false, aliases: ['WEB'] },
 ];
 
 async function section(answers: Record<string, Answer> = {}) {
@@ -173,7 +173,7 @@ describe('Settings > Teams > Team keys', () => {
     await w.get('[data-test=team-key-input-1]').setValue('core');
     await w.get('[data-test=team-key-save-1]').trigger('click');
     await flushPromises();
-    expect(of('teams.setKey')[0].params).toEqual({ teamId: 1, key: 'CORE' });
+    expect(of('teams.setKey')[0].params).toEqual({ team: '0190a1b2-0000-7000-8000-000000000001', key: 'CORE' });
     expect((w.get('[data-test=team-key-input-1]').element as HTMLInputElement).value).toBe('CORE');
     expect(w.get('[data-test=team-key-aliases-1]').text()).toBe('Old keys, kept for this team: ENG');
     expect(w.find('[data-test=team-key-saved-1]').exists()).toBe(true);

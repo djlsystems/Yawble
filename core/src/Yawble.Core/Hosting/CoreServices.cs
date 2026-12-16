@@ -583,6 +583,31 @@ public sealed class CoreServices : IAsyncDisposable
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
         PolicyView = new Yawble.Core.Link.PolicyView(ComputerPolicy);
         Window.ComputerPolicy = PolicyView;
+        // The policy2 link messages: the release and the standing, the report of agents and what was applied. The lever
+        // computer_policy.v2.enabled is off when YAWBLE_COMPUTER_POLICY_V2 is "0" or "false".
+        var policy2 = new Yawble.Core.Link.PolicyLinkMessages(PolicyView, ComputerPolicy, _dataDir, () => Link.InstanceId)
+        {
+            EnabledNow = () => Environment.GetEnvironmentVariable("YAWBLE_COMPUTER_POLICY_V2") is not ("0" or "false"),
+            Agents = async ct =>
+            {
+                var found = await Clis.DetectAllAsync(ct);
+                return Enum.GetValues<Yawble.Core.Policy.AgentCli>().Select(cli =>
+                {
+                    var id = Yawble.Core.Policy.AgentClis.Id(cli);
+                    var d = found.FirstOrDefault(c => string.Equals(c.CliId, id, StringComparison.OrdinalIgnoreCase));
+                    var models = d is { Found: true } ? Yawble.Core.Agents.ModelCatalog.Known(cli).Select(m => new Yawble.Core.Link.ReportedModel(m, "known")).ToList() : [];
+                    return new Yawble.Core.Link.ReportedAgent(id, d is { Found: true }, d?.Version, models);
+                }).ToList();
+            },
+        };
+        PolicyView.Updates = policy2;
+        Link.PolicyLink = policy2;
+        var beforeChanged = Link.Actions.Changed;
+        Link.Actions.Changed = () =>
+        {
+            beforeChanged?.Invoke();
+            _ = policy2.ChangedAsync();
+        };
         Bus.PolicyDefaultAgent = () => PolicyView.Default() is { } d && PolicyView.IsModelAllowed(d.Agent, d.Model) ? d.Agent : null;
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
         // An org agent.run gets the same policy file a member's Yawble Agent run does, written fresh before each launch.
@@ -642,7 +667,7 @@ public sealed class CoreServices : IAsyncDisposable
                 var slash = wake.Member.IndexOf('/');
                 await Bus.PersonTellAsync(wake.Member[..slash], wake.Member[(slash + 1)..], wake.Text, wake.CausationSeq);
             },
-            log: line => _log($"tasks: {line}"), connections: Connections)
+            log: line => _log($"tasks: {line}"), connections: Connections, teamKeyOf: teamId => Bus.KeysOfTeam(teamId).FirstOrDefault())
         {
             // Where a program may be asked to run: the team's repositories, its documents folder and the folders on its list.
             ShimDir = Path.Combine(_dataDir, "program-shims"),
@@ -1074,6 +1099,7 @@ public sealed class CoreServices : IAsyncDisposable
         ToolAsks.Progress = e => Events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
+        Bus.KeyClashesChanged += () => Events.Publish(Yawble.Core.Bus.BusEngine.KeyClashesEvent, null); // the clash window refreshes
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Bus.Repos is { } movedRepos
             ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle
@@ -1106,6 +1132,12 @@ public sealed class CoreServices : IAsyncDisposable
     {
         Approvals.Changed = () => { Events.Publish(Yawble.Core.Companion.CompanionService.ChangedEvent, null); Changes.Overview(); };
         Link.ViewersChanged += OrgSummary.ViewersPresent;
+        // Team keys and branch parts are reserved with the org over the link; each connect confirms what is unconfirmed.
+        var teamKeys = new Yawble.Core.Link.LinkTeamKeyReservations();
+        Link.TeamKeys = teamKeys;
+        Bus.KeyReservations = teamKeys;
+        Link.TeamKeysConnected += async () => await Bus.ConfirmTeamKeysAsync();
+        teamKeys.ClashTold += (uid, clash) => _ = Bus.RecordToldKeyClashAsync(uid, clash);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }
