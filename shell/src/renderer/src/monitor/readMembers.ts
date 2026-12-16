@@ -1,5 +1,6 @@
 import type { AgentCard, Overview } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
+import { unarchivedTeams } from '../archivedTeams';
 import { memberStateOf } from '../faces/faces';
 import { hostWaitLine, hostWaitOf } from '../hostRuns';
 import type { TeamSnapshot } from './model';
@@ -27,7 +28,10 @@ const teamOf = (id: number, name: string, cards: AgentCard[]): TeamSnapshot => (
 });
 
 /**
- * Reads the overview's teams with their members. monitor.snapshot answers every team's members in one call. When it
+ * Reads the overview's teams with their members, leaving out the archived ones (the sidebar's own rule,
+ * unarchivedTeams): this is the one place the Monitor drops them, so the wall, its counts, the legend, the
+ * deliverables and the spacing never see an archived team, and an archive or unarchive shows at the next read.
+ * A paused team stays. monitor.snapshot answers every team's members in one call. When it
  * does not answer (an older core seen through the Cloud Link does not know it), each team's cards are asked for
  * (teams.agents; a team whose call fails has none), and the snapshot is not asked for again. An answer that lacks one
  * of the overview's teams (a team made between the two reads) is not used for that read.
@@ -43,6 +47,9 @@ export function membersReader(api: YawbleApi): (teams: Overview['teams']) => Pro
     if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
     return teams.map((t) => teamOf(t.id, t.name, byId.get(t.id)!.members!));
   }
-  return async (teams) => await membersInOneCall(teams) ?? await Promise.all(teams.map(async (t) =>
+  return async (all) => {
+    const teams = unarchivedTeams(all);
+    return await membersInOneCall(teams) ?? await Promise.all(teams.map(async (t) =>
     teamOf(t.id, t.name, await (api.call('teams.agents', { teamId: t.id }) as Promise<AgentCard[]>).catch(() => [] as AgentCard[]))));
+  };
 }

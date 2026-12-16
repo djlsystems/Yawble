@@ -46,6 +46,8 @@ public static class TeamPrompt
             if (c.CloneBaseCommit is { } built)
                 lines.Add($"Your branch was built on {c.BaseBranch} at {built}: report this base commit in your hand-back (and merge {c.BaseBranch} into your branch first if you are told it is behind).");
         }
+        if (run.Member.Role != MemberRole.Manager && run.Card is { } assigned)
+            lines.Add($"You are on card {assigned}: pass card {assigned} with blocked, progress and handback (left out, it defaults to this card).");
         lines.Add("");
         lines.Add(run.Items.Count == 1 ? "Your instruction:" : "Your run:");
         lines.Add("");

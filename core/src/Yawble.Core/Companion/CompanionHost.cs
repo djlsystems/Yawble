@@ -138,10 +138,24 @@ public sealed class CompanionHost : IAsyncDisposable
     /// </summary>
     public static Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> Route(
         Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> concierge,
-        Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> backups) =>
+        Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> backups,
+        Func<JsonObject> linkStatus) =>
         (method, p, ct) => CompanionRpc.Handles(method) ? throw new RpcException("forbidden", CompanionRpc.WindowOnly)
             : method is "ops.restore" or "ops.backups" ? backups(method, p, ct)
+            : method == "link.status" ? Task.FromResult<JsonNode?>(SafeLinkStatus(linkStatus()))
             : concierge(method, p, ct);
+
+    /// <summary>The Cloud Link fields a companion client may read: whether this computer is attached and to what, never a secret.</summary>
+    internal static readonly string[] LinkStatusFields = ["state", "url", "org", "workgroup", "machineName", "appVersion", "attachedBy", "attachedAt", "allows", "signing"];
+
+    /// <summary>link.status cut to <see cref="LinkStatusFields"/>: no attach code, pair address, instance id, viewers or error text.</summary>
+    internal static JsonObject SafeLinkStatus(JsonObject full)
+    {
+        var safe = new JsonObject();
+        foreach (var key in LinkStatusFields)
+            if (full[key] is { } v) safe[key] = v.DeepClone();
+        return safe;
+    }
 
     /// <summary>
     /// Needs You: the other counts plus the pairings and action requests waiting for the person, for the person at this

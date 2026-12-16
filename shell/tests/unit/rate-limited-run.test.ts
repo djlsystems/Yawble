@@ -6,8 +6,8 @@ import MemberPane from '../../src/renderer/src/components/MemberPane.vue';
 import TeamMembers from '../../src/renderer/src/components/TeamMembers.vue';
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
 import { cardFace, cardStatusLook, trailKind } from '../../src/renderer/src/board/cards';
-import { isRateLimitedText, memberStateLabel, memberStateOf, rateLimitedLine } from '../../src/renderer/src/faces/faces';
-import { isRateLimitedFeed, MonitorModel, type Effect, type FeedRow, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
+import { isRateLimitedText, localClock, memberStateLabel, memberStateOf, rateLimitedLine } from '../../src/renderer/src/faces/faces';
+import { isLimitPauseFeed, isRateLimitedFeed, MonitorModel, type Effect, type FeedRow, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
 import { MonitorSound } from '../../src/renderer/src/monitor/sound';
 import { ReplayStates, toneOfRow } from '../../src/renderer/src/monitor/timeline';
 import { Palette } from '../../src/renderer/src/monitor/scene';
@@ -146,6 +146,84 @@ describe('MemberPane: the state line says rate limited and the time', () => {
   });
 });
 
+describe('a usage limit the core marks paused: amber, local reset time, never failed', () => {
+  // As the core sends it now: attention "paused", pausedForLimit, the reset as a UTC instant; the reason keeps its UTC words.
+  const resumes = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const paused = (over: Partial<AgentCard> = {}) =>
+    limited({ lastRunReason: Usage, attention: 'paused', pausedForLimit: true, limitResumesAt: resumes, limitResetKnown: true, ...over });
+
+  it('localClock: the person\'s own clock, the date only when not today, never UTC words', () => {
+    // 03:55 UTC on the 16th is 22:55 on the 15th in New York: the same day as 20:00 there.
+    expect(localClock('2026-12-16T03:55:00Z', new Date('2026-12-16T01:00:00Z'), 'America/New_York')).toMatch(/^(10:55\s?PM|22:55)$/);
+    // The same instant in Tokyo is 12:55 on the 16th.
+    expect(localClock('2026-12-16T03:55:00Z', new Date('2026-12-16T03:00:00Z'), 'Asia/Tokyo')).toMatch(/^(12:55\s?PM|12:55)$/);
+    // Another day: the date comes first.
+    const other = localClock('2026-12-16T19:55:00Z', new Date('2026-12-15T12:00:00Z'), 'UTC');
+    expect(other).toMatch(/16/);
+    expect(other).toMatch(/(7:55\s?PM|19:55)$/);
+    expect(other).not.toContain('UTC');
+    expect(localClock('not a time')).toBe('');
+    // The default is the computer's own zone: the hour is the local one.
+    const d = new Date(resumes);
+    expect(localClock(resumes, d)).toBe(d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  });
+
+  it('the ring and label: paused with the local time; untimed says no time; an older core\'s usage limit stays failed', () => {
+    expect(memberStateOf(paused())).toBe('paused');
+    expect(memberStateLabel(paused())).toBe(`Paused: usage limit, resumes ${localClock(resumes)}`);
+    expect(memberStateLabel(paused({ limitResumesAt: null }))).toBe('Paused: usage limit');
+    expect(memberStateOf({ state: 'idle', attention: 'paused', lastRunFailureClass: 'rate', lastRunReason: Usage })).toBe('paused');
+    expect(memberStateOf({ state: 'held', attention: 'paused', pausedForLimit: true, lastRunFailureClass: 'rate', lastRunReason: Usage })).toBe('paused');
+    // A run going, a question or a blocked report still wins.
+    expect(memberStateOf(paused({ state: 'running', attention: null }))).toBe('running');
+    expect(memberStateOf(paused({ attention: 'decision' }))).toBe('decision');
+    expect(memberStateOf(paused({ attention: 'blocked' }))).toBe('blocked');
+    // A rate-limited wait keeps its own neutral look even when the core marks it paused.
+    expect(memberStateOf(paused({ lastRunReason: Reason }))).toBe('stopped');
+    expect(memberStateLabel(paused({ lastRunReason: Reason }))).toBe('Rate limited');
+    // An older core (attention failed, no pausedForLimit): unchanged.
+    expect(memberStateOf({ state: 'idle', attention: 'failed', lastRunFailureClass: 'rate', lastRunReason: Usage })).toBe('failed');
+  });
+
+  it('MemberPane: amber card, "Paused: usage limit, resumes <local>", details line in local time, no UTC text', () => {
+    const w = pane(paused());
+    const at = localClock(resumes);
+    expect(w.get('[data-test=agent-face-state]').text()).toBe(`Paused: usage limit, resumes ${at}`);
+    expect(w.get('[data-test=agent-DeveloperMarlo]').classes()).toContain('is-paused');
+    expect(w.get('[data-test=agent-DeveloperMarlo]').classes()).not.toContain('is-failed');
+    expect(w.get('[data-test=member-avatar]').attributes('data-state')).toBe('paused');
+    const line = w.get('[data-test=agent-state]').text();
+    expect(line).toBe(`paused for usage limit · resumes ${at}`);
+    expect(line).not.toContain('UTC');
+    expect(line).not.toContain('last run failed');
+  });
+
+  it('MemberPane: an estimated reset says so, an untimed one says no time, waiting work keeps its count', () => {
+    const at = localClock(resumes);
+    expect(pane(paused({ limitResetKnown: false })).get('[data-test=agent-state]').text()).toBe(`paused for usage limit · resumes ${at} (estimated)`);
+    const untimed = pane(paused({ limitResumesAt: null, limitResetKnown: null }));
+    expect(untimed.get('[data-test=agent-state]').text()).toBe('paused for usage limit · no reset time given');
+    expect(untimed.get('[data-test=agent-face-state]').text()).toBe('Paused: usage limit');
+    const held = pane(paused({ state: 'held', queuedInstructions: 2 }));
+    expect(held.get('[data-test=agent-state]').text()).toBe(`paused for usage limit · resumes ${at} · 2 instructions`);
+    expect(held.get('[data-test=agent-DeveloperMarlo]').classes()).toContain('is-paused');
+  });
+
+  it('a real failure stays red: Last run failed, the failed ring', () => {
+    const w = pane(card({ lastRunState: 'failed', lastRunReason: 'exit 1', lastRunFailureClass: 'failed', attention: 'failed' }));
+    expect(w.get('[data-test=agent-face-state]').text()).toBe('Last run failed');
+    expect(w.get('[data-test=agent-DeveloperMarlo]').classes()).toContain('is-failed');
+    expect(w.get('[data-test=member-avatar]').attributes('data-state')).toBe('failed');
+    expect(w.get('[data-test=agent-state]').text()).toContain('last run failed: exit 1');
+  });
+
+  it('the Monitor never counts a paused member as needing the person', () => {
+    const m = new MonitorModel();
+    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', memberStateOf(paused())), snap('Bo', 'failed')] }], 0);
+    expect(m.needYouItems().map((i) => i.member)).toEqual(['Bo']);
+  });
+});
+
 type State = TeamSnapshot['members'][number]['state'];
 const snap = (name: string, state: State) => ({ id: 1, name, role: 'member' as const, state, queued: 0, statusLine: null, cli: 'claude' });
 const row = (seq: number, kind: FeedRow['kind'], m: string, extra: Partial<FeedRow> = {}): FeedRow =>
@@ -164,15 +242,21 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
     expect(m.effects.some((e) => e.kind === 'comet' || e.kind === 'you' || ('color' in e && e.color === 'fail'))).toBe(false);
     expect(Palette.stopped).not.toBe(Palette.fail);
   });
-  it('class "rate" without those words, or another class that happens to say them, stays a failure', () => {
+  it('class "rate" without those words is a usage-limit pause; another class that happens to say them stays a failure', () => {
     const m = new MonitorModel();
     m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running'), snap('Bo', 'running')] }], 0);
     m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: Usage }), 1);
-    expect(m.activity[0]).toMatchObject({ verb: 'run failed', tone: 'fail' });
-    expect(m.effects.some((e) => e.kind === 'burst' && e.color === 'fail')).toBe(true);
-    expect(m.effects.some((e) => e.kind === 'comet' && (e as Extract<Effect, { kind: 'comet' }>).mark === 'cross')).toBe(true);
+    expect(m.activity[0]).toMatchObject({ verb: 'paused for usage limit', tone: 'stopped' });
+    expect(m.effects.map((e) => [e.kind, 'color' in e ? e.color : null, 'text' in e ? e.text : null])).toEqual([
+      ['burst', 'stopped', null], ['float', 'stopped', 'paused'],
+    ]);
+    expect(isLimitPauseFeed({ kind: 'failed', failureClass: 'rate', text: Usage })).toBe(true);
+    expect(isLimitPauseFeed({ kind: 'failed', failureClass: 'rate', text: Reason })).toBe(false);
+    expect(isLimitPauseFeed({ kind: 'failed', failureClass: 'failed', text: Usage })).toBe(false);
     m.effects.length = 0;
     m.apply(row(2, 'failed', 'Bo', { failureClass: 'timeout', text: Reason }), 2);
+    expect(m.effects.some((e) => e.kind === 'burst' && e.color === 'fail')).toBe(true);
+    expect(m.effects.some((e) => e.kind === 'comet' && (e as Extract<Effect, { kind: 'comet' }>).mark === 'cross')).toBe(true);
     expect(m.activity[0]).toMatchObject({ verb: 'run failed', tone: 'fail' });
     expect(isRateLimitedFeed({ kind: 'failed', failureClass: 'rate', text: null })).toBe(false);
     expect(isRateLimitedFeed({ kind: 'progress', failureClass: 'rate', text: Reason })).toBe(false);
@@ -186,17 +270,20 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
     s.on = true;
     expect(s.hear(m.effects, 10_000)).toEqual([]);
   });
-  it('the timeline uses the stopped tone, and a replay shows the member stopped, not failed', () => {
+  it('the timeline uses the stopped tone, and a replay shows the member stopped (rate) or paused (usage), not failed', () => {
     const failed = row(1, 'failed', 'Ana', { failureClass: 'rate', text: Reason });
     const usage = row(2, 'failed', 'Bo', { failureClass: 'rate', text: Usage });
+    const real = row(3, 'failed', 'Cy', { failureClass: 'failed', text: 'exit 1' });
     expect(toneOfRow(failed)).toBe('stopped');
-    expect(toneOfRow(usage)).toBe('fail');
+    expect(toneOfRow(usage)).toBe('stopped');
     expect(toneOfRow({ kind: 'failed', from: 'Ana', failureClass: 'timeout', text: Reason })).toBe('fail');
     const r = new ReplayStates();
     r.row(failed);
     r.row(usage);
+    r.row(real);
     expect(r.of('m:payments/ana', Date.now())).toBe('stopped');
-    expect(r.of('m:payments/bo', Date.now())).toBe('failed');
+    expect(r.of('m:payments/bo', Date.now())).toBe('paused');
+    expect(r.of('m:payments/cy', Date.now())).toBe('failed');
   });
 });
 

@@ -251,7 +251,8 @@ function exactTime(c: AgentCard): string | undefined {
 .list tr.is-blocked { --card-state: var(--state-blocked); }
 .list tr.is-failed { --card-state: var(--state-failed); }
 .list tr.is-stopped { --card-state: var(--state-stopped); }
-.list tr.is-waiting td.pk, .list tr.is-decision td.pk, .list tr.is-blocked td.pk, .list tr.is-failed td.pk, .list tr.is-stopped td.pk { border-left-color: var(--card-state); }
+.list tr.is-paused { --card-state: var(--state-paused); }
+.list tr.is-waiting td.pk, .list tr.is-decision td.pk, .list tr.is-blocked td.pk, .list tr.is-failed td.pk, .list tr.is-stopped td.pk, .list tr.is-paused td.pk { border-left-color: var(--card-state); }
 .list tr.is-running td.pk { position: relative; }
 .list tr.is-running td.pk::before { content: ''; position: absolute; left: -3px; top: 0; bottom: 0; width: 3px; pointer-events: none;
   background: repeating-linear-gradient(to bottom, var(--card-state) 0 4px, transparent 4px 7px); animation: members-row-running .7s linear infinite; }

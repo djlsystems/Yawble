@@ -109,6 +109,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 });
                 read += page.Count;
                 TellIfLeftOutChanged(_projector.LeftOutRaised != raisedBefore);
+                if (_projector.Swept.Count != 0)
+                {
+                    var swept = _projector.Swept.ToList();
+                    _projector.Swept.Clear();
+                    await AfterSweepAsync(swept, ct);
+                }
             }
         }
         finally { _gate.Release(); }
@@ -201,7 +207,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             "backlog.edit" => EditItem(p.Long("id"), p.OptText("title", trim: false), EditedText(p, "body"), p.OptText("state", trim: false), EditedText(p, "team"),
                 p["type"] is null ? null : ItemType(p["type"])),
             "backlog.move" => MoveItem(p.Long("id"), p.Str("direction")),
-            "backlog.archive" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = store.Now() })),
+            "backlog.archive" => await ArchiveItemAsync(p.Long("id"), ct),
             "backlog.restore" => ItemJson(Save(ItemOr(p.Long("id")) with { ArchivedAt = null })),
             "backlog.delete" => new JsonObject { ["deleted"] = DeleteItem(p.Long("id")) },
             "backlog.attach" => Attach(p.Long("id"), p.OptText("name", trim: false), p.OptText("base64", trim: false)),
@@ -214,6 +220,84 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 p.OptText("repoPath", trim: false), p.OptText("repoUrl", trim: false), ct),
             _ => throw new RpcException("method_not_found", $"unknown method '{method}'"),
         };
+    }
+
+    /// <summary>The audit method of one card closed by a sweep (deliverable ended or backlog item archived).</summary>
+    public const string SweepAuditMethod = "board.sweepClosed";
+
+    /// <summary>
+    /// Archives an item: its cards still in Needs You (Blocked) go to Done with the trail note "closed: backlog item
+    /// archived", as a deliverable's end closes its own (<see cref="AfterSweepAsync"/>). Archiving again changes nothing.
+    /// </summary>
+    private async Task<JsonNode> ArchiveItemAsync(long id, CancellationToken ct)
+    {
+        var item = ItemOr(id);
+        var alreadyArchived = item.ArchivedAt is not null;
+        var json = ItemJson(Save(item with { ArchivedAt = store.Now() }));
+        if (alreadyArchived) return json;
+        var label = BoardStore.Label(id);
+        var swept = new List<SweptCard>();
+        foreach (var card in store.CardsOfItem(id).Where(c => c.Lane == Lanes.NeedsYou).OrderBy(c => c.Id))
+        {
+            var note = "closed: backlog item archived" + (card.Status == "needs-decision" ? "; its unanswered question was closed as obsolete" : "");
+            store.Save(card with { Status = "done", Lane = Lanes.Done });
+            store.AddTrail(card.Id, BoardSource, "item archived", note);
+            swept.Add(new SweptCard(card.Id, card.Title, card.Team, card.Member, card.Status, card.Deliverable, $"backlog item {label} archived", note));
+        }
+        if (swept.Count != 0) await AfterSweepAsync(swept, ct);
+        return json;
+    }
+
+    private const string BoardSource = BoardProjector.BoardSource;
+
+    /// <summary>
+    /// After cards were closed by a sweep: each one's unanswered question is closed as obsolete (as question_close_obsolete
+    /// does), one audit line is written per card, the team's Manager gets one summary per deliverable, and the screens (Needs
+    /// You, the bell, the board's badges, the team's Waiting on you) are told at once. A failure of one step is logged and
+    /// never stops the rest: the cards are closed already.
+    /// </summary>
+    private async Task AfterSweepAsync(IReadOnlyList<SweptCard> swept, CancellationToken ct)
+    {
+        var closedQuestions = new Dictionary<long, int>();
+        foreach (var card in swept)
+        {
+            try
+            {
+                var questions = 0;
+                if (card.PriorStatus == "needs-decision" && card.Deliverable is { } d && card.Member is { } member)
+                    foreach (var seq in await bus.QuestionsOfAsync(card.Team, member, d, ct))
+                    {
+                        try { await bus.CloseDecisionObsoleteAsync(card.Team, seq, ct); questions++; }
+                        catch (BusRefusal) { } // answered or closed meanwhile
+                    }
+                closedQuestions[card.Card] = questions;
+                bus.Audit?.Record(new Provenance.Actor(Provenance.Actor.Host, null), SweepAuditMethod,
+                    new JsonObject { ["team"] = card.Team, ["card"] = card.Card, ["deliverable"] = card.Deliverable },
+                    questions == 0 ? card.Note : $"{card.Note} ({questions} question{(questions == 1 ? "" : "s")} closed as obsolete)");
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log?.Invoke($"board: closing card {card.Card}'s question after its sweep failed: {e.Message}");
+            }
+        }
+        foreach (var group in swept.Where(c => c.Deliverable is not null).GroupBy(c => (Team: c.Team.ToLowerInvariant(), Deliverable: c.Deliverable!.Value)))
+        {
+            try
+            {
+                var cards = group.ToList();
+                var closedAsks = cards.Sum(c => closedQuestions.GetValueOrDefault(c.Card));
+                var text = $"{string.Join(", ", cards.Select(c => c.Cause).Distinct())}: closed {cards.Count} card{(cards.Count == 1 ? "" : "s")} waiting on the person " +
+                    $"({string.Join("; ", cards.Select(c => $"{c.Card} \"{c.Title}\""))})" +
+                    (closedAsks == 0 ? "." : $", and {closedAsks} unanswered question{(closedAsks == 1 ? "" : "s")} as obsolete.");
+                await bus.NoteSweepAsync(cards[0].Team, group.Key.Deliverable, text, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                log?.Invoke($"board: the summary of a sweep of deliverable {group.Key.Deliverable} was not written: {e.Message}");
+            }
+        }
+        _changed?.Invoke();
+        LeftOutChanged?.Invoke();
     }
 
     /// <summary>

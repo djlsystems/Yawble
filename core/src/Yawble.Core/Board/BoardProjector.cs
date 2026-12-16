@@ -34,6 +34,14 @@ public static class Lanes
 }
 
 /// <summary>
+/// A card closed by a sweep: its deliverable ended (completed or closed) or its backlog item was archived.
+/// </summary>
+/// <param name="PriorStatus">The card's status before: needs-decision means it had a question to close.</param>
+/// <param name="Deliverable">Its deliverable (the Manager's one summary is about it); null for a card with none.</param>
+/// <param name="Cause">What ended it, in words ("deliverable 5 completed", "backlog item B7 archived").</param>
+/// <param name="Note">The trail line written on the card (the audit line repeats it).</param>
+public sealed record SweptCard(long Card, string Title, string Team, string? Member, string PriorStatus, long? Deliverable, string Cause, string Note);
+/// <summary>
 /// Keeps the stored cards in step with the bus. Read in order, once:
 /// <list type="bullet">
 /// <item>An instruction to a member makes its card for that deliverable, or puts new work on it (back to queued, To Do).
@@ -112,6 +120,18 @@ public sealed class BoardProjector(BoardStore store)
         var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;
         if (read is { } r && store.Card(r.Told) is { } toldCard && string.Equals(toldCard.Team, team, StringComparison.OrdinalIgnoreCase))
             exact = card = toldCard;
+        // A card the member named (payload card) wins when it exists, is the team's and is the member's.
+        if (m.Type is MessageTypes.Progress or MessageTypes.Blocked or MessageTypes.Handback && NamedCardId(p) is { } named)
+        {
+            if (CardRefusal(store.Card(named), team, sender) is { } why)
+            {
+                if (card is not null)
+                    store.AddTrail(card.Id, BoardSource, "comment", $"{sender} named card {named}, which could not be used ({why}); " +
+                        $"this {m.Type} went to the newest open card by the usual rule.", _at);
+            }
+            else
+                exact = card = store.Card(named);
+        }
         // The time of this deliverable's work goes on the member's card in it, or, with none (the Manager's own runs),
         // on the member's card-less work in the deliverable. Read before the report moves the card.
         var lastActivity = exact is null || m.Type != MessageTypes.Failed ? null : store.Trail(exact.Id).LastOrDefault()?.At;
@@ -152,6 +172,20 @@ public sealed class BoardProjector(BoardStore store)
             }
         }
         Time(m, p, exact is null ? null : store.Card(exact.Id), sender, lastActivity);
+    }
+
+    /// <summary>The card id a member's report names (payload <c>card</c>), or null.</summary>
+    public static long? NamedCardId(JsonObject? p) =>
+        p?["card"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
+
+    /// <summary>Why the member may not report on the card (it does not exist, is another team's, or is not the member's); null when it may.</summary>
+    public static string? CardRefusal(CardRow? card, string team, string member)
+    {
+        if (card is null) return "there is no such card";
+        if (!string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) return "it belongs to another team";
+        if (!string.Equals(card.Member, member, StringComparison.OrdinalIgnoreCase))
+            return card.Member is null ? "it is not assigned to anyone" : $"it belongs to {card.Member}, not {member}";
+        return null;
     }
 
     /// <summary>
@@ -440,10 +474,19 @@ public sealed class BoardProjector(BoardStore store)
                 store.AddMarker(card.Id, card.Deliverable, card.Member, TimeMarkers.Expired, _at!);
                 continue;
             }
-            if (m.Type == MessageTypes.DeliverableClosed && card.Lane != Lanes.Done && Lanes.Loudness(card.Status) > 0)
+            // A card waiting on the person (Needs You) goes to Done with the deliverable, completed or closed: nobody works it
+            // any more. Its unanswered question is closed as obsolete by the board's sweep (see Swept).
+            if (m.Type is MessageTypes.DeliverableClosed or MessageTypes.DeliverableCompleted && card.Lane != Lanes.Done
+                && (card.Lane == Lanes.NeedsYou || Lanes.Loudness(card.Status) > 0))
             {
+                var closed = m.Type == MessageTypes.DeliverableClosed;
+                var cause = $"deliverable {m.CorrelationId} {(closed ? "closed" : "completed")}";
+                var note = $"closed with deliverable {m.CorrelationId}, {(closed ? "closed" : "completed")}";
+                if (closed && Text(p, "reason") is { } why) note += $" ({why})";
+                if (card.Status == "needs-decision") note += "; its unanswered question was closed as obsolete";
                 store.Save(card with { Status = "done", Lane = Lanes.Done }, _at);
-                store.AddTrail(card.Id, Who(m.Source), "deliverable closed", Text(p, "reason") ?? "closed without being declared complete", _at);
+                store.AddTrail(card.Id, Who(m.Source), closed ? "deliverable closed" : "deliverable done", note, _at);
+                Swept.Add(new SweptCard(card.Id, card.Title, card.Team, card.Member, card.Status, m.CorrelationId, cause, note));
                 continue;
             }
             // A member's card waiting on the person stays; the Manager's own card of the deliverable ends with it.
@@ -471,6 +514,12 @@ public sealed class BoardProjector(BoardStore store)
         if (m.Type == MessageTypes.DeliverableCompleted) RaiseLeftOut(m.CorrelationId);
         if (m.Type == MessageTypes.DeliverableCompleted && store.ItemDispatchedAs(m.CorrelationId) is { State: "ready" } item) store.SaveItem(item with { State = "declared" });
     }
+
+    /// <summary>
+    /// The cards a deliverable's end moved out of Needs You to Done since the board last took them (<see cref="BoardService"/>
+    /// closes their questions, writes their audit lines and tells the Manager once per deliverable).
+    /// </summary>
+    public List<SweptCard> Swept { get; } = [];
 
     /// <summary>How many cards were raised in Needs you as left out of Done since this projector was made.</summary>
     public int LeftOutRaised { get; private set; }

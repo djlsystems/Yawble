@@ -76,6 +76,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         var lastRuns = store.LastRuns(teamId);
         // A member with an open needs_decision shows "Waiting on you" (and the decision's id), whatever it said after.
         var asking = rows.Count == 0 ? new Dictionary<string, Message>(StringComparer.OrdinalIgnoreCase) : OpenDecisionByMember(store, rows[0].Team);
+        var limitRows = new Lazy<IReadOnlyList<UsageHold>>(() => [.. store.RecentOfType(MessageTypes.Failed, UsageHolds.Window).Select(UsageHolds.FromRow).OfType<UsageHold>()]);
         IReadOnlyList<HostRunNow> hostRuns = rows.Count == 0 ? [] : [.. store.HostRunsNow().Where(r => r.TeamId == teamId)];
         return rows.Select(m =>
         {
@@ -88,6 +89,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
             var mine = unstarted.Where(p => string.Equals(p.Subscriber, qualified, StringComparison.OrdinalIgnoreCase)).ToList();
             var (waitState, waitsFor) = mine.Count == 0 ? (null, null) : WaitOf(m.Id, m.TeamId, mine, queue, held, view.Runs);
             var running = active is not null || view.Sessions.Contains(m.Id);
+            var limit = last is { State: "failed", FailureClass: FailureClasses.Rate } ? LimitOf(limitRows, qualified) : null;
             return new AgentCard(m,
                 // A live interactive session holds a slot: the card shows it running (and Stop ends it).
                 // Work not started and not in the run queue says why (waits-for-run, held, pending), as WaitOf does.
@@ -106,9 +108,15 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
                 WaitingOnHostRun = running ? null : HostRunWait.Of(hostRuns, qualified),
                 MemoryWait = !running && position is not null ? view.MemoryWait : null,
                 KernelMemoryHold = !running && position is not null ? view.KernelMemoryHold : null,
+                LimitResumesAt = limit?.Until?.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                LimitResetKnown = limit is null ? null : limit.ResetKnown,
             };
         }).ToArray();
     }
+
+    /// <summary>The member's newest limit row (its hold, active or ended), read once per call; null when it has none.</summary>
+    private static UsageHold? LimitOf(Lazy<IReadOnlyList<UsageHold>> rows, string qualified) =>
+        rows.Value.LastOrDefault(h => string.Equals(h.Member, qualified, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The list, from the store, the active runs and their quiet stretches given: the bus store and the state now under the gate, or a screen's reader and view.</summary>
     /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives (the person's lists hide them).</remarks>

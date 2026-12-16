@@ -20,7 +20,6 @@ namespace Yawble.Core.Tests.Launch;
 /// and nothing is deleted when .gemini or .gemini\antigravity-cli leads elsewhere. The app's own wiring
 /// (<see cref="HostSignInModes"/>), a fake credential store, fake CLIs and a scripted sandbox; nothing real is run.
 /// </summary>
-[Collection(SignInStoreCollection.Name)]
 public class AntigravitySignInFileTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

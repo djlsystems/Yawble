@@ -109,9 +109,21 @@ public sealed record AgentCard(
     [System.Text.Json.Serialization.JsonIgnore]
     public bool LastRunStopped => LastRunState == "failed" && LastRunFailureClass == FailureClasses.Stopped;
 
-    /// <summary>The last run failed in a way that wants the person's eye (any failure but a stop).</summary>
+    /// <summary>
+    /// The last run ended on a rate or usage limit (failure class "rate"): the member is paused, not failed. Its work waits
+    /// and resumes by itself at <see cref="LimitResumesAt"/>; the run's row keeps the real end reason.
+    /// </summary>
+    public bool PausedForLimit => LastRunState == "failed" && LastRunFailureClass == FailureClasses.Rate;
+
+    /// <summary>When the paused member's wait ends, as an instant in UTC ("O" format); null when the limit has no time (it waits on a person).</summary>
+    public string? LimitResumesAt { get; init; }
+
+    /// <summary>Whether the provider stated the reset (true) or the app chose the wait because none was stated (false); null when not paused.</summary>
+    public bool? LimitResetKnown { get; init; }
+
+    /// <summary>The last run failed in a way that wants the person's eye (any failure but a stop or a limit pause).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool LastRunFailed => LastRunState == "failed" && !LastRunStopped;
+    public bool LastRunFailed => LastRunState == "failed" && !LastRunStopped && !PausedForLimit;
 }
 
 /// <summary>

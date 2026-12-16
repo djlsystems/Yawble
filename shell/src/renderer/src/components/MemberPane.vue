@@ -14,7 +14,7 @@ import FolderAsks from './FolderAsks.vue';
 import TerminalApp from '../TerminalApp.vue';
 import { cardText, holdForMember, usageHolds } from '../usageHolds';
 import { cloudPace, paceCardText, paceSecondsLeft } from '../cloudPace';
-import { displayName, isPolicyRefusedStart, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, rateLimitedLine } from '../faces/faces';
+import { displayName, isPolicyRefusedStart, isRateLimitedText, memberStateOf, memberStateLabel, NotBroughtIn, pausedLine, rateLimitedLine } from '../faces/faces';
 import MemberSettingsDialog from './MemberSettingsDialog.vue';
 import { renderMarkdown } from '../markdown';
 import { memberReport, WaitingLabel } from '../reportFormat';
@@ -65,6 +65,12 @@ const stateLine = computed(() => {
     ? rateLimitedLine(c.lastRunReason) : '';
   const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
+  // A usage limit ended the last run: paused, with the local time it resumes (not the run's own UTC words).
+  if (face.value === 'paused') {
+    const line = pausedLine(c, new Date(clock.value));
+    return c.state === 'queued' || c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending'
+      ? `${line} · ${c.queuedInstructions} instruction${c.queuedInstructions === 1 ? '' : 's'}` : line;
+  }
   // A usage limit holds this member (its own, or its agent account's): the wait in words, with the time it resets.
   const limit = holdForMember(usageHolds.value, `${c.member.team}/${c.member.name}`, c.member.cli);
   if (limit && c.state !== 'running') return cardText(limit);
@@ -354,6 +360,7 @@ defineExpose({ el: () => root.value });
 .is-blocked { --card-state: var(--state-blocked); border-left-color: var(--state-blocked); }
 .is-failed { --card-state: var(--state-failed); border-left-color: var(--state-failed); }
 .is-stopped { --card-state: var(--state-stopped); border-left-color: var(--state-stopped); }
+.is-paused { --card-state: var(--state-paused); border-left-color: var(--state-paused); }
 /* A phone: stacked - the title (☰ a 44 px target), the tabs (44 px) with the details under them, then the
    chosen view at its own height (the page is the one scroller); the terminal is the whole screen over the page. */
 @media (max-width: 759.98px) {
