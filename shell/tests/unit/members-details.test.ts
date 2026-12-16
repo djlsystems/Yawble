@@ -127,10 +127,36 @@ describe('members view', () => {
     expect(w.get('[role=dialog]').attributes('aria-label')).toBe('New member · payments');
     expect(w.find('[data-test=add-agent-form]').exists()).toBe(true);
     expect(w.find('[data-test=member-grid] [data-test=add-agent-form]').exists()).toBe(false);
-    // A sort does not reorder the tiles.
+  });
+});
+
+describe('member tiles follow the members sort', () => {
+  const tileNames = (w: VueWrapper) => w.findAll('[data-test=member-cell] section').map((s) => s.attributes('data-test')!.replace('agent-', ''));
+  it('no sort keeps the order given; a name sort in Details orders the tiles the same; reversing reorders', async () => {
+    const { w } = await page([zoe(), ada(), manager()]);
+    expect(tileNames(w)).toEqual(['DeveloperZoe', 'DeveloperAda', 'Manager']);
+    setMembersViewMode('details');
+    await flushPromises();
+    await w.get('[data-test=members-sort-name]').trigger('click');
+    await w.get('[data-test=members-sort-name]').trigger('click');
+    const table = w.findAll('[data-test=members-row]').map((r) => r.attributes('data-member'));
+    expect(table).toEqual(['Manager', 'DeveloperZoe', 'DeveloperAda']);
+    setMembersViewMode('tiles');
+    await flushPromises();
+    expect(tileNames(w)).toEqual(table);
     setMembersSort({ key: 'name', dir: 'asc' });
-    await w.vm.$nextTick();
-    expect(w.findAll('[data-test=member-cell] section').map((s) => s.attributes('data-test'))).toEqual(['agent-DeveloperZoe', 'agent-DeveloperAda', 'agent-Manager']);
+    await flushPromises();
+    expect(tileNames(w)).toEqual(['DeveloperAda', 'DeveloperZoe', 'Manager']);
+    setMembersSort(null);
+    await flushPromises();
+    expect(tileNames(w)).toEqual(['DeveloperZoe', 'DeveloperAda', 'Manager']);
+  });
+
+  it('the setting survives a reload', async () => {
+    setMembersSort({ key: 'name', dir: 'desc' });
+    reloadMembersSort();
+    const { w } = await page([zoe(), ada(), manager()]);
+    expect(tileNames(w)).toEqual(['Manager', 'DeveloperZoe', 'DeveloperAda']);
   });
 });
 
