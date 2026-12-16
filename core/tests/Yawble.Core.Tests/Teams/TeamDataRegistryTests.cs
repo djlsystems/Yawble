@@ -150,7 +150,7 @@ public class TeamDataRegistryTests : IDisposable
     [Fact]
     public void AShownTableHasANumberColumnAndAUniqueIndexOnItsTeamAndNumber() => AssertNumbered(TeamRowKey.OwnShown, unique: true);
 
-    [Fact(Skip = "P2b: the 30 hidden kinds")]
+    [Fact]
     public void AnOwnTableHasANumberColumnAndAnIndexOnIt() => AssertNumbered(TeamRowKey.Own, unique: false, TeamRowKey.OwnTeamRows);
 
     private void AssertNumbered(TeamRowKey key, bool unique, params TeamRowKey[] more)

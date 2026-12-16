@@ -50,6 +50,7 @@ public class TeamRowNumbersTests : IDisposable
         var cs = Cs(name);
         SchemaMigrator.Migrate(cs);
         using var c = Open(cs);
+        TeamHiddenRowNumbersTests.RollBackTo0106(c);
         foreach (var trigger in new[] { "board_cards", "runs", "host_task_runs", "script_runs", "messages", "deliverable_heads" })
             Run(c, $"DROP TRIGGER tr_{trigger}_number;");
         foreach (var table in NumberedTables) Run(c, $"DROP INDEX ux_{table}_team_number;");
@@ -144,7 +145,7 @@ public class TeamRowNumbersTests : IDisposable
         Assert.Null(One(d, "SELECT team_id FROM board_cards WHERE id = 3"));
 
         // The counters: the highest number plus one; legacy_below the same; every team has every kind.
-        Assert.Equal(12, One(d, "SELECT count(*) FROM team_counters"));
+        Assert.Equal(12, One(d, "SELECT count(*) FROM team_counters WHERE kind IN ('card', 'deliverable', 'run', 'message', 'host_task_run', 'script_run')"));
         Assert.Equal(0, One(d, "SELECT count(*) FROM team_counters WHERE legacy_below <> next_number"));
         Assert.Equal(37, One(d, "SELECT next_number FROM team_counters WHERE team_id = 1 AND kind = 'message'"));
         Assert.Equal(43, One(d, "SELECT next_number FROM team_counters WHERE team_id = 2 AND kind = 'message'"));
