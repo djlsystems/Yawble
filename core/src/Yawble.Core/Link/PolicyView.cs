@@ -121,6 +121,7 @@ public sealed class PolicyView(ComputerPolicyStore store)
                 allowed[agent] = new JsonArray((models is null ? new[] { AllModels } : models.Order(StringComparer.Ordinal).ToArray()).Select(m => (JsonNode?)m).ToArray());
         var def = Default();
         var grace = GraceDays();
+        var (update, due) = Updates?.Compliance() ?? (PolicyLinkMessages.Ok, null);
         return new JsonObject
         {
             ["managed"] = Managed,
@@ -136,9 +137,15 @@ public sealed class PolicyView(ComputerPolicyStore store)
             {
                 ["defaultAllowed"] = def is null ? null : IsModelAllowed(def.Agent, def.Model),
                 ["agentsLimited"] = ManagedBy(AllowedKey),
+                // From the latest release and the grace, worked out here: ok, update_due or out_of_policy.
+                ["update"] = update,
+                ["updateDueBy"] = due?.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             },
         };
     }
+
+    /// <summary>The latest release and the update state, from the policy2 link messages; null: always ok.</summary>
+    public PolicyLinkMessages? Updates { get; set; }
 
     /// <summary>The answer of <see cref="Describe"/> when no policy is applied (or this core has none).</summary>
     public static JsonObject DescribeUnmanaged() => new()
