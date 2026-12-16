@@ -37,13 +37,31 @@ public sealed partial class BusEngine
         }, ct);
         if (string.Equals(current.Key, key, StringComparison.Ordinal)) return current;
         var confirmed = await ReserveKeyAsync(Guid.Parse(current.Uid), key, ct, "key", current.Name, [.. current.Aliases, current.Key]);
-        return await WithGate(() => _store.InTransaction(() =>
+        var saved = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseKeyHeldByAnother(key, teamId);
             _store.SetTeamKey(teamId, key, confirmed);
             Log($"team {current.Name}: key {current.Key} changed to {key}{(confirmed ? "" : " (not confirmed by the org)")}; {current.Key} is kept as its old key");
             return _store.TeamKey(teamId)!;
         }), ct);
+        await RecheckKeyClashesAsync(saved, ct);
+        return await WithGate(() => _store.TeamKey(teamId) ?? saved, ct);
+    }
+
+    /// <summary>
+    /// A team with a recorded clash got a new key or name (the clash window's two choices): it is asked of the org again, which
+    /// rewrites the team's clashes (none when the org holds it now) and tells the window. Offline or unlinked: the clash stays
+    /// until the next confirm.
+    /// </summary>
+    internal async Task RecheckKeyClashesAsync(TeamKeyRow team, CancellationToken ct)
+    {
+        var has = await WithGate(() =>
+        {
+            if (!_store.KeyClashes().Any(c => string.Equals(c.TeamUid, team.Uid, StringComparison.OrdinalIgnoreCase))) return false;
+            _store.SetTeamKeyConfirmed(team.TeamId, false);
+            return true;
+        }, ct);
+        if (has) await ConfirmTeamKeysAsync(ct);
     }
 
     /// <summary>The teams the update gave a key, for the one-time notice; empty once dismissed.</summary>

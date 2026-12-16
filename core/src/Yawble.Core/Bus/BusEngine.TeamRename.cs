@@ -41,7 +41,11 @@ public sealed partial class BusEngine
             if (!reserved) _store.SetTeamKeyConfirmed(teamId, false);
             return (_store.Team(teamId)!, was);
         }, ct);
-        if (old is not null) Log($"team {old}: renamed to {row.Name} (its key, folder and branches stay)");
+        if (old is not null)
+        {
+            Log($"team {old}: renamed to {row.Name} (its key, folder and branches stay)");
+            if (before is not null) await RecheckKeyClashesAsync(before, ct);
+        }
         return row;
     }
 

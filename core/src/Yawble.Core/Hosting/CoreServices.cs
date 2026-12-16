@@ -1066,6 +1066,7 @@ public sealed class CoreServices : IAsyncDisposable
         ToolAsks.Progress = e => Events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
+        Bus.KeyClashesChanged += () => Events.Publish(Yawble.Core.Bus.BusEngine.KeyClashesEvent, null); // the clash window refreshes
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Bus.Repos is { } movedRepos
             ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle

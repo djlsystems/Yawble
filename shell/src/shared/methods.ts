@@ -607,6 +607,7 @@ export const CORE_METHODS = {
   'teams.checkBranchName': m<{ name: string; teamId?: number }, { free: boolean; team?: string | null; suggestion?: string | null; message?: string | null }>(),
   'teams.setKey': m<{ teamId: number; key: string }, import('./coreTypes').TeamKeyInfo>(),
   'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
+  'teams.keyClashes': m<None, { clashes: import('./coreTypes').TeamKeyClashInfo[] }>(),
   'teams.dismissKeyNotice': m<None, { ok: true }>(),
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
   'teams.rename': m<{ teamId: number; name: string }, { teamId: number; name: string; key: string | null; folder: string | null }>(),

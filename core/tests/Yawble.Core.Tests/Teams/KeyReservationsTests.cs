@@ -132,6 +132,65 @@ public class KeyReservationsTests
     }
 
     [Fact]
+    public async Task ANewKeyOrANewName_AsksTheOrgAgain_SettlesTheClash_AndTellsTheWindow()
+    {
+        var org = new FakeOrg { Online = false };
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var web = await engine.CreateTeamAsync("Web Platform", "Manager", "claude", null, Ct);
+        var billing = await engine.CreateTeamAsync("Billing", "Manager", "claude", null, Ct);
+        var keys = await engine.TeamKeysAsync(Ct);
+        var webKey = keys.Single(k => k.TeamId == web).Key;
+        var billingKey = keys.Single(k => k.TeamId == billing).Key;
+        org.Online = true;
+        org.ClashOn[webKey] = new TeamKeyClash("key_taken", "key", webKey, Guid.NewGuid().ToString("D"), "key", "Other PC");
+        org.ClashOn[billingKey] = new TeamKeyClash("key_taken", "key", billingKey, Guid.NewGuid().ToString("D"), "key", null);
+        await engine.ConfirmTeamKeysAsync(Ct);
+        Assert.Equal(2, (await engine.TeamKeyClashesAsync(Ct)).Count);
+        var told = 0;
+        engine.KeyClashesChanged += () => told++;
+
+        // A new key (the org holds it as asked): that team's clash is gone, the other stays.
+        var row = await engine.SetTeamKeyAsync(web, "WEBP", Ct);
+        Assert.True(row.KeyConfirmed);
+        var left = Assert.Single(await engine.TeamKeyClashesAsync(Ct));
+        Assert.Equal(billingKey, left.Clash.Value);
+        Assert.Equal(1, told);
+
+        // A new name asks again too; the claim the org clashes on is still there, so the clash stays and the team stays unconfirmed.
+        await engine.RenameTeamAsync(billing, "Invoicing", Ct);
+        Assert.Single(await engine.TeamKeyClashesAsync(Ct));
+        Assert.False((await engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == billing).KeyConfirmed);
+        org.ClashOn.Clear();
+        await engine.RenameTeamAsync(billing, "Invoices", Ct);
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.True((await engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == billing).KeyConfirmed);
+    }
+
+    [Fact]
+    public async Task ANewKeyOffline_KeepsTheClash_UntilTheNextConfirm()
+    {
+        var org = new FakeOrg { Online = false };
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        var key = (await engine.TeamKeysAsync(Ct)).Single().Key;
+        org.Online = true;
+        org.ClashOn[key] = new TeamKeyClash("key_taken", "key", key, Guid.NewGuid().ToString("D"), "key", null);
+        await engine.ConfirmTeamKeysAsync(Ct);
+        org.Online = false;
+        org.ClashOn.Clear();
+
+        var row = await engine.SetTeamKeyAsync(id, "CORE", Ct);
+
+        Assert.False(row.KeyConfirmed);
+        Assert.Single(await engine.TeamKeyClashesAsync(Ct)); // nothing was asked of the org: the window keeps showing it
+        org.Online = true;
+        Assert.Equal(1, await engine.ConfirmTeamKeysAsync(Ct));
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+    }
+
+    [Fact]
     public async Task Detach_KeepsEveryKey_AndLaterEditsSaveUnconfirmed()
     {
         var org = new FakeOrg();
