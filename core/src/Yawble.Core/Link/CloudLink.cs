@@ -693,6 +693,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         lock (_lock)
         {
             if (_settings is not null || _pending?.PairingId != pairing.PairingId || _error == error) return;
+            if (error is null && _error == ApprovedBeforeCancel) return;
             _error = error;
         }
         PublishState();
@@ -704,10 +705,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         lock (_lock)
         {
             if (_settings is not null || _pending is not { } p || p.PairingId != pairing.PairingId) return;
-            if (p.Awaiting == awaiting && _state == "awaiting" && _error is null) return;
+            // The approved-before-cancel notice stays until the state changes or the person acts.
+            var keep = _error == ApprovedBeforeCancel;
+            if (p.Awaiting == awaiting && _state == "awaiting" && (_error is null || keep)) return;
             _pending = p with { Awaiting = awaiting };
             _state = "awaiting";
-            _error = null;
+            if (!keep) _error = null;
             SaveFile();
         }
         _log?.Invoke($"Cloud Link: the attach request waits for an Org Admin of {awaiting.Org} ({awaiting.Workgroup}), asked by {awaiting.RequestedBy}");

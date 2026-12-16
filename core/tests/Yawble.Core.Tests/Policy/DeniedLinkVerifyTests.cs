@@ -1126,7 +1126,7 @@ public sealed class DeniedLinkVerifyTests
 
             var db = Path.Combine(dir, "p.db");
             var cs = $"Data Source={db};Pooling=False";
-            SchemaMigrator.Migrate(cs);
+            Yawble.Core.Tests.Bus.TemplateDb.CopyTo(db);
             var store = new PolicyStore(cs, PolicyStore.ThroughSandbox);
             store.SaveGlobal(global, layout);
         }
@@ -1773,7 +1773,7 @@ public sealed class DeniedLinkVerifyTests
             Assert.Contains(reasons2, r => r.Contains(valid) && r.Contains(grant));
 
             var cs = $"Data Source={Path.Combine(dir, "p.db")};Pooling=False";
-            SchemaMigrator.Migrate(cs);
+            Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Path.Combine(dir, "p.db"));
             Assert.ThrowsAny<Exception>(() => new PolicyStore(cs, PolicyStore.ThroughSandbox).SaveGlobal(global, layout));
         }
         finally

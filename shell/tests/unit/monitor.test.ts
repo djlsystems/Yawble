@@ -277,13 +277,16 @@ describe('the Monitor view', () => {
         },
         onEvent: () => () => {},
       } as unknown as YawbleApi;
-      const w = mount(MonitorView, { props: { api, pollMs: 20 } });
-      for (let i = 0; i < 5; i++) await flushPromises();
-      await new Promise((r) => setTimeout(r, 90));
-      for (let i = 0; i < 5; i++) await flushPromises();
-      const counts = w.get('[data-test=monitor-counts]').text();
-      w.unmount();
-      return { calls, counts };
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      try {
+        const w = mount(MonitorView, { props: { api, pollMs: 20 } });
+        for (let i = 0; i < 5; i++) await flushPromises();
+        await vi.advanceTimersByTimeAsync(90);
+        for (let i = 0; i < 5; i++) await flushPromises();
+        const counts = w.get('[data-test=monitor-counts]').text();
+        w.unmount();
+        return { calls, counts };
+      } finally { vi.useRealTimers(); }
     };
     const one = await run(true);
     expect(one.counts).toContain('1 need you');
