@@ -255,7 +255,9 @@ native library.
     the macOS firewall blocks it. The person keeps the macOS firewall on; the setting's warning says so.
   - Egress stays deny with no rules, and the gateway is still the only proxy: outbound traffic goes only through the
     gateway.
-  - Windows and Linux ignore it, because their sandboxes give each run its own loopback.
+  - Windows and Linux ignore it. Linux gives each run its own loopback. On Windows a run can listen on loopback but
+    can connect only to its own gateway port (measured: WSAEACCES 10013), so classic VSTest `dotnet test` hangs there;
+    xUnit v3 / Microsoft.Testing.Platform test executables are the supported way to run tests.
 - **Invariants.** Every compiled request is checked before launch, so a forbidden option can never run. Golden files
   (`core/tests/Yawble.Core.Tests/Golden/`) hold the exact request per OS and CLI; regenerate them with
   `YAWBLE_UPDATE_GOLDEN=1` and review the diff.
