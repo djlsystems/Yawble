@@ -76,6 +76,8 @@ const style = computed(() => ({
 /* STOPPED: the person stopped its last run - a still, solid neutral ring; no throb, nothing waits on the person. */
 .member-avatar.is-stopped .ring { border: 2px solid var(--avatar-ring); }
 .member-avatar.is-stopped .face { box-shadow: none; }
+/* PAUSED: a usage limit ended its last run and it resumes by itself - a still, solid amber ring; no throb. */
+.member-avatar.is-paused .ring { border: 2px solid var(--avatar-ring); }
 /* IDLE: a thin line. */
 .member-avatar.is-idle .ring { border: 1.2px solid color-mix(in srgb, var(--avatar-ring) 70%, transparent); }
 

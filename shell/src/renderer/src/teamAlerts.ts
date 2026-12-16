@@ -33,9 +33,14 @@ export const WaitingOnYouText = 'Waiting on you';
 const WaitingKinds = new Set(['question', 'blocked', 'stalled']);
 export const waitsOnYou = (a: Pick<TeamAlert, 'kind'>): boolean => WaitingKinds.has(a.kind);
 
-/** Whether the team's header says Waiting on you: the core's flag (app.overview), else a question, a blocked report or a stall of it in the alerts. */
-export const teamWaitsOnYou = (team: { id: number; waitingOnYou?: boolean }, alerts: readonly TeamAlert[]): boolean =>
-  team.waitingOnYou ?? alerts.some((a) => a.teamId === team.id && waitsOnYou(a));
+/**
+ * Whether the team's header says Waiting on you: the core's flag (app.overview), else a question, a blocked report or a
+ * stall of it in the alerts. A timed limit wait (limitWait) ends by itself, so a stall alone during it is not the
+ * person's move; a question or a blocked report still is. An untimed limit asks a question, which counts.
+ */
+export const teamWaitsOnYou = (team: { id: number; waitingOnYou?: boolean; limitWait?: { resumesAt?: string | null } | null },
+  alerts: readonly TeamAlert[]): boolean =>
+  team.waitingOnYou ?? alerts.some((a) => a.teamId === team.id && waitsOnYou(a) && !(a.kind === 'stalled' && !!team.limitWait?.resumesAt));
 
 /** The members each team's blocked entries name, by team id: their tiles say Waiting on you. */
 export function blockedMembersByTeam(overview: Overview | null | undefined): Record<number, string[]> {

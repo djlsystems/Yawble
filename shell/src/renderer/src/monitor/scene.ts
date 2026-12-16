@@ -59,7 +59,7 @@ function stateColors(): Record<MemberState, string> {
   const pick = (s: MemberState, fallback: string) => lift(css.getPropertyValue(`--state-${s}`).trim() || fallback);
   return {
     running: pick('running', '#2e7d4f'), waiting: pick('waiting', '#5f7385'), decision: pick('decision', '#7a4fc4'),
-    blocked: pick('blocked', '#b26a00'), failed: pick('failed', '#c62828'), stopped: pick('stopped', '#6b7280'), idle: pick('idle', '#8a847c'),
+    blocked: pick('blocked', '#b26a00'), failed: pick('failed', '#c62828'), stopped: pick('stopped', '#6b7280'), paused: pick('paused', '#b8860b'), idle: pick('idle', '#8a847c'),
   };
 }
 
