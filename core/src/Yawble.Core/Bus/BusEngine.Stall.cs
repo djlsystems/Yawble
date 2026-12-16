@@ -104,9 +104,9 @@ public sealed partial class BusEngine
         {
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
-            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation))
-                ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
             managerName = _store.TeamMembers(teamId).Single(m => m.Role == MemberRole.Manager).Name;
+            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow())
+                ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
         }
         finally
         {

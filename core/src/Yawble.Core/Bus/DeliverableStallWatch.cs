@@ -160,7 +160,7 @@ internal sealed class DeliverableStallWatch
                 else _shown.Remove(id);
             }
         }
-        ScanBlocked();
+        ScanBlocked(now);
         // Ended (or gone) deliverables keep no stall.
         foreach (var id in _clocks.Keys.Where(k => !open.Contains(k)).ToList()) _clocks.Remove(id);
         foreach (var id in _raised.Keys.Where(k => !open.Contains(k)).ToList()) _raised.Remove(id);
@@ -175,13 +175,16 @@ internal sealed class DeliverableStallWatch
     private volatile IReadOnlyList<BlockedOnPerson> _blockedNow = [];
 
     /// <summary>Looks at every open deliverable for one blocked on the person (see <see cref="NeedsYouRules.BlockedEntry"/>) and tells of the new ones.</summary>
-    private void ScanBlocked()
+    private void ScanBlocked(DateTimeOffset at)
     {
         var before = _blockedNow.ToDictionary(b => b.Deliverable, b => b.Seq);
         var now = new List<BlockedOnPerson>();
         foreach (var team in _store.Teams())
+        {
+            var managerName = _store.TeamMembers(team.Id).FirstOrDefault(m => m.Role == MemberRole.Manager)?.Name;
             foreach (var id in _store.OpenDeliverablesOf(team.Name))
-                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id)) is { } entry) now.Add(entry);
+                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at) is { } entry) now.Add(entry);
+        }
         _blockedNow = [.. now.OrderBy(b => b.At)];
         foreach (var b in now.Where(b => !before.TryGetValue(b.Deliverable, out var seq) || seq != b.Seq))
         {

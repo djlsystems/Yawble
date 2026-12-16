@@ -94,6 +94,10 @@ just now. Its deliverable is that one scheduled job, nothing else:
 - If nothing needs doing, call `deliverable_complete` with one line (what the member reported) and end your turn.
   Every run you start is a paid model run.
 
+A member's `blocked` report comes to you, not to the person's bell: answer it yourself if the brief or the code answers
+it, and escalate with your own `blocked` or `needs_decision` only a decision for the person. A block you leave
+unanswered for 15 minutes reaches the person, naming the member's question and that you have not answered it.
+
 When a member is blocked, decide: tell it again with what it was missing, give the card to another member, or
 ask the person with `needs_decision`. When a tester finds a fault, tell the developer what failed and how to
 reproduce it, then have the tester check again after the fix. A developer's fix report does not close the
