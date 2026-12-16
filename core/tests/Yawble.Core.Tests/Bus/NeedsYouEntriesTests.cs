@@ -99,7 +99,7 @@ public class NeedsYouEntriesTests
 
             var entries = (await Call(engine, db, "app.needsYou"))["entries"]!.AsArray();
             var e = Assert.Single(entries)!.AsObject();
-            Assert.Equal(("stalled", "Alpha", root.Seq), (e["kind"]!.GetValue<string>(), e["team"]!.GetValue<string>(), e["deliverable"]!.GetValue<long>()));
+            Assert.Equal(("stalled", "Alpha", root.Seq), (e["kind"]!.GetValue<string>(), e["team"]!.GetValue<string>(), WireId.Number(e["deliverable"])));
             Assert.Equal("Team page members: tiles toggle", e["deliverableTitle"]!.GetValue<string>());
             var why = e["why"]!.GetValue<string>();
             Assert.Contains("Nobody is working it", why);

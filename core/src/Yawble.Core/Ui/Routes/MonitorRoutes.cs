@@ -18,7 +18,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         routes.Read("monitor.snapshot", async (p, ct) => await MonitorSnapshotAsync(ct));
         routes.Read("monitor.messages", async (p, ct) => await MonitorMessagesAsync(p.OptLong("after") ?? 0, (int)(p.OptLong("limit") ?? 200), ct));
         // One feed row with its whole text (the feed cuts it at 240 characters): an activity line opened to read it all.
-        routes.Read("monitor.message.get", async (p, ct) => await bus.FindMessageAsync(p.Long("seq"), ct) is { } m ? MonitorRow(m, whole: true) : null);
+        routes.Read("monitor.message.get", async (p, ct) => await bus.FindMessageAsync(p.Long("seq"), ct) is { } m ? MonitorRow(m, whole: true, wire: await Wire.ReadAsync(bus, ct)) : null);
         routes.Read("monitor.steps", (p, ct) => MonitorSteps(p.OptLong("after") ?? 0, (int)(p.OptLong("sinceMinutes") ?? 30), (int)(p.OptLong("limit") ?? 2000)));
         routes.Read("monitor.codeEvents", (p, ct) => MonitorCodeEvents(p));
         routes.Read("monitor.readWeb", async (p, ct) => await MonitorReadWebAsync(p, ct));
@@ -59,6 +59,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
     private async Task<JsonNode?> MonitorSnapshotAsync(CancellationToken ct)
     {
         var list = new JsonArray();
+        var wire = await Wire.ReadAsync(bus, ct);
         foreach (var team in await bus.MonitorSnapshotAsync(ct))
         {
             var asking = team.Cards.Where(c => c.DecisionId is not null).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -66,10 +67,11 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
             foreach (var card in team.Cards)
             {
                 var node = S(card)!.AsObject();
-                node["attention"] = Attention(card, asking, team.Reports);
+                WireCard(node, team.Id, wire);
+                node["attention"] =Attention(card, asking, team.Reports);
                 members.Add(node);
             }
-            list.Add(new JsonObject { ["id"] = team.Id, ["name"] = team.Name, ["members"] = members });
+            list.Add(new JsonObject { ["id"] = wire.Uid(team.Id), ["name"] = team.Name, ["members"] = members });
         }
         return list;
     }
@@ -98,8 +100,9 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
     {
         var (end, messages) = await bus.MessagesPageAsync(after, limit, ct);
         var list = new JsonArray();
+        var wire = await Wire.ReadAsync(bus, ct);
         foreach (var m in messages)
-            if (MonitorRow(m) is { } row) list.Add(row);
+            if (MonitorRow(m, wire: wire) is { } row) list.Add(row);
         return new JsonObject { ["end"] = end, ["messages"] = list };
     }
 
@@ -138,8 +141,24 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         return array;
     }
 
+    /// <summary>
+    /// A member card on the wire: the team its uid (a member keeps its number, which has no identifier kind), and the
+    /// run, host run, open question and deliverables as identifiers.
+    /// </summary>
+    internal static void WireCard(JsonObject card, long teamId, Wire wire)
+    {
+        if (card["member"] is JsonObject m)
+        {
+            if (m.ContainsKey("teamId")) m["teamId"] = wire.Uid(teamId);
+        }
+        if (card["runId"] is JsonValue run && run.TryGetValue<long>(out var runId)) card["runId"] = wire.Shown(teamId, Teams.IdentKind.BusRun, runId);
+        if (card["decisionId"] is JsonValue d && d.TryGetValue<long>(out var seq)) card["decisionId"] = wire.Shown(teamId, Teams.IdentKind.Message, seq);
+        if (card["runDeliverables"] is JsonArray ds) card["runDeliverables"] = wire.ShownAll(teamId, Teams.IdentKind.Deliverable, ds.Select(n => n!.GetValue<long>()));
+        if (card["waitingOnHostRun"] is JsonObject w && w["runId"] is JsonValue hr && hr.TryGetValue<long>(out var hostRun)) w["runId"] = wire.Shown(teamId, Teams.IdentKind.HostTaskRun, hostRun);
+    }
+
     /// <summary>A bus message as a feed row, or null when the feed leaves it out; its text cut at 240 characters unless whole.</summary>
-    internal static JsonObject? MonitorRow(Message m, bool whole = false)
+    internal static JsonObject? MonitorRow(Message m, bool whole = false, Wire? wire = null)
     {
         static (string? Team, string? Member) Split(string qualified) =>
             qualified.IndexOf('/') is > 0 and var i ? (qualified[..i], qualified[(i + 1)..]) : (null, null);
@@ -178,8 +197,8 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         if (!whole && text is { Length: > 240 }) text = text[..240] + "…";
         var row = new JsonObject
         {
-            ["seq"] = m.Seq, ["kind"] = kind, ["team"] = about.team, ["member"] = about.member, ["from"] = from,
-            ["text"] = text, ["deliverable"] = m.CorrelationId, ["at"] = m.OccurredAt.ToString("O"),
+            ["seq"] = wire is null ? m.Seq : wire.Shown(about.team, Teams.IdentKind.Message, m.Seq), ["kind"] = kind, ["team"] = about.team, ["member"] = about.member, ["from"] = from,
+            ["text"] = text, ["deliverable"] = wire is null ? m.CorrelationId : wire.Shown(about.team, Teams.IdentKind.Deliverable, m.CorrelationId), ["at"] = m.OccurredAt.ToString("O"),
         };
         // A run's end row says how it ended: failureClass is null for a completed run.
         if (m.Type is MessageTypes.Failed or MessageTypes.Completed)

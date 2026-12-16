@@ -42,12 +42,14 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("app.needsYou", async (p, ct) =>
         {
             var waits = await bus.LimitWaitsAsync(ct);
-            return (JsonNode?)new JsonObject
+            var entries = new JsonObject
             {
                 ["entries"] = new JsonArray([.. bus.StallRaises().Where(s => !waits.Any(w => w.Deliverable == s.Deliverable)).Select(s => StalledEntry(s))
                     .Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
                     .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
             };
+            (await Wire.ReadAsync(bus, ct)).Rename(entries);
+            return (JsonNode?)entries;
         });
         // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
         routes.Change("bus.replyBlocked", async (p, ct) =>
@@ -233,7 +235,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["team"] = n.Team,
                 // The card a "card" alert is about (the lowest when several are left out); null for every other kind.
                 ["cardId"] = n.CardId,
-                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Id,
+                ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Uid,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
@@ -248,7 +250,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         };
         // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
         var shown = bus.StallsNow();
+        // A team row names the team by its uid (also as id, the name the window reads it by) and key; the integer id stays inside the database. A call takes the uid or the old whole number in teamId.
         foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
+        {
             if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
             {
                 row["stall"] = StallJson.OfTeam(shown, teamId);
@@ -267,6 +271,12 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
                     || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
             }
+            row["id"] = row["uid"]?.DeepClone(); // the uid is the id a call names the team by
+        }
+        // What waits for the person and what runs names its team by uid and its deliverable, card and run by identifier.
+        var wire = await Wire.ReadAsync(bus, ct);
+        foreach (var name in new[] { "stalls", "blocked", "alerts", "newest" }) wire.Rename(overview[name]);
+        wire.Rename(overview["hostTasks"], Teams.IdentKind.HostTaskRun);
         // This core tells the screens when to read again (teams.changed, overview.changed).
         if (ChangeEvents) overview["changeEvents"] = true;
         return overview;

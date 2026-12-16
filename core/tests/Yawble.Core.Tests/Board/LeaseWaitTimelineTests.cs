@@ -292,7 +292,7 @@ public class LeaseWaitTimelineTests
         }
         async Task<string[]> Holders() => [.. (await engine.LeaseSnapshotAsync(Ct)).Holders.Select(h => h.Member)];
         async Task<JsonObject> ListRow(long w) =>
-            (await Call("deliverables.list", new { state = "all" }))["deliverables"]!.AsArray().Single(r => r!["id"]!.GetValue<long>() == w)!.AsObject();
+            (await Call("deliverables.list", new { state = "all" }))["deliverables"]!.AsArray().Single(r => WireId.Number(r!["id"]) == w)!.AsObject();
         async Task<JsonObject> PaneCard(long w, string member) =>
             (await Call("deliverables.get", new { deliverable = w }))["cards"]!.AsArray().Single(c => c!["member"]!.GetValue<string>() == member)!.AsObject();
         async Task<JsonNode> CardRow(long cardId) => (await Call("timeline.get", new { card = cardId }))["rows"]![0]!;
@@ -305,7 +305,7 @@ public class LeaseWaitTimelineTests
         {
             var pane = await PaneCard(w, member);
             Same(expected, Breakdown(pane["time"]!), $"{when}: {member}'s card on the pane (deliverables.get)");
-            var cardId = pane["id"]!.GetValue<long>();
+            var cardId = WireId.Number(pane["id"]);
             Same(expected, Bands(await CardRow(cardId)), $"{when}: {member}'s card timeline bands (timeline.get card)");
             Same(expected, Breakdown((await Call("timeline.get", new { card = cardId }))["time"]!), $"{when}: {member}'s card time (timeline.get card)");
             Same(expected, Bands(MemberRow(await DeliverableTimeline(w), member, cardLess: false)), $"{when}: {member}'s row on the deliverable timeline");

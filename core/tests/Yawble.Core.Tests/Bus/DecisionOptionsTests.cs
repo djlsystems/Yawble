@@ -548,7 +548,7 @@ public class DecisionOptionsTests
         Assert.StartsWith(BusEngine.WaitingOnYou, status.StatusLine);
         // teams.agents (the shell's cards) carries both.
         var agent = (await rig.Call("teams.agents", new { teamId = rig.TeamId }))!.AsArray().Single(a => a!["member"]!["name"]!.GetValue<string>() == "Ada")!;
-        Assert.Equal(decisionId, agent["decisionId"]!.GetValue<long>());
+        Assert.Equal(decisionId, WireId.Number(agent["decisionId"]));
         Assert.StartsWith(BusEngine.WaitingOnYou, agent["statusLine"]!.GetValue<string>());
         Assert.Equal("decision", agent["attention"]!.GetValue<string>());
     }

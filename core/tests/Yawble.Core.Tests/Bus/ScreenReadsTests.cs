@@ -197,10 +197,10 @@ public class ScreenReadsTests
             Assert.Equal(2, (await Call("monitor.snapshot"))!.AsArray().Single()!["members"]!.AsArray().Count);
             Assert.Equal(w, (await Call("monitor.messages"))!["end"]!.GetValue<long>());
             var listed = (await Call("deliverables.list", new { state = "open", limit = 1 }))!["deliverables"]!.AsArray().Single()!.AsObject();
-            Assert.Equal(w, listed["id"]!.GetValue<long>());
+            Assert.Equal(w, WireId.Number(listed["id"]));
             Assert.True(listed.ContainsKey("stall") && listed["stall"] is null);
             var got = (await Call("deliverables.get", new { deliverable = w }))!["deliverable"]!.AsObject();
-            Assert.Equal(w, got["id"]!.GetValue<long>());
+            Assert.Equal(w, WireId.Number(got["id"]));
             Assert.True(got.ContainsKey("stall") && got["stall"] is null);
             Assert.Empty((await Call("goals.list"))!["goals"]!.AsArray());
         });
@@ -216,7 +216,7 @@ public class ScreenReadsTests
         async Task<JsonNode?> Call(string method, object args) =>
             await rpc.DispatchAsync(method, JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
         var page = (await rpc.DispatchAsync("monitor.messages", null, Ct).WaitAsync(Wait.DefaultTimeout, Ct))!["messages"]!.AsArray();
-        Assert.EndsWith("…", page.Single(r => r!["seq"]!.GetValue<long>() == seq)!["text"]!.GetValue<string>());
+        Assert.EndsWith("…", page.Single(r => WireId.Number(r!["seq"]) == seq)!["text"]!.GetValue<string>());
         var row = await Call("monitor.message.get", new { seq });
         Assert.Equal(text, row!["text"]!.GetValue<string>());
         Assert.Equal("Ada", row["member"]!.GetValue<string>());

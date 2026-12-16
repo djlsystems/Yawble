@@ -60,7 +60,7 @@ public class AgentCardRunDeliverablesTests
     private static long[] Numbers(JsonObject card)
     {
         Assert.True(card.ContainsKey("runDeliverables"), "teams.agents carries runDeliverables: " + card.ToJsonString());
-        return [.. card["runDeliverables"]!.AsArray().Select(n => n!.GetValue<long>())];
+        return [.. card["runDeliverables"]!.AsArray().Select(n => WireId.Number(n))];
     }
 
     [Fact]

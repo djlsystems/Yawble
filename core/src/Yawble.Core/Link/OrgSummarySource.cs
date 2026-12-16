@@ -9,8 +9,8 @@ namespace Yawble.Core.Link;
 /// org.summary's facts from the running app: the bus (teams, agents, run slots, deliverables, decisions), the board (cards and
 /// the backlog item a deliverable came from), the asks waiting for the person (tool-call approvals, network and tool requests)
 /// and the logs (warnings and errors of the last hour). It reads; it never changes anything, and it is read again and
-/// again while a viewer watches, so its reads of the bus are the screens' reads, not under the bus gate, except the
-/// team keys (TeamKeysAsync), which are read under it as the keys route reads them. Never
+/// again while a viewer watches, so its reads of the bus are the screens' reads, not under the bus gate (a team's uid
+/// and key come with its summary). Never
 /// read: the model usage log and the token counts on run records (no tokens, cost or usage in the summary).
 /// </summary>
 public sealed class AppOrgSummarySource(
@@ -41,12 +41,10 @@ public sealed class AppOrgSummarySource(
             .Rows.ToDictionary(r => r.Summary.Id, r => (r.Status, r.WaitingFor));
         // A team whose sync needs the person (as app.overview counts it): a member conflict the team is handling is not one.
         var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct).ConfigureAwait(false) : [];
-        var keys = (await bus.TeamKeysAsync(ct).ConfigureAwait(false)).ToDictionary(k => k.TeamId);
         foreach (var t in await bus.TeamsForScreenAsync(ct).ConfigureAwait(false))
         {
-            keys.TryGetValue(t.Id, out var teamKey);
-            var key = string.IsNullOrEmpty(teamKey?.Key) ? null : teamKey.Key;
-            var uid = string.IsNullOrEmpty(teamKey?.Uid) ? null : teamKey.Uid;
+            var key = string.IsNullOrEmpty(t.Key) ? null : t.Key;
+            var uid = string.IsNullOrEmpty(t.Uid) ? null : t.Uid;
             asks.AddRange(syncNotes.Where(s => s.TeamId == t.Id).Select(s => new OrgAsk("sync", t.Name, s.Note.Split('\n', 2)[0])));
             var cards = await bus.AgentCardsForScreenAsync(t.Id, ct).ConfigureAwait(false);
             teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Where(c => !scriptMembers.Contains(c.Member.Id)).Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,

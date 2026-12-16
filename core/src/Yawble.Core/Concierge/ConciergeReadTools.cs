@@ -136,7 +136,7 @@ public sealed class ConciergeReadTools(
             var kind = S(a, "kind");
             var id = S(a, "id");
             var guide = NeedsYouGuide.For(kind);
-            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (id {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             foreach (var (label, value) in NamedIds(kind, id, S(a, "fingerprint"))) sb.Append($" | {label}: {value}");
             sb.AppendLine();
             sb.AppendLine($"    why it needs the person: {guide.Why}");

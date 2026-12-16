@@ -378,7 +378,7 @@ public class KernelMemoryHoldTests
         {
             var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
             var item = (await Call("bus.deliverables", new { teamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
-            var row = (await Call("deliverables.list", new { teamId }))!["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var row = (await Call("deliverables.list", new { teamId }))!["deliverables"]!.AsArray().Single(w => WireId.Number(w!["id"]) == deliverable)!.AsObject();
             var worker = row["members"]!.AsArray().Single(m => m!["name"]!.GetValue<string>() == member)!.AsObject();
             return (item, row, worker);
         }

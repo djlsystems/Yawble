@@ -434,7 +434,7 @@ public class ProgramRequestTests
         var alert = Assert.Single(overview["alerts"]!.AsArray())!;
         Assert.Equal("program", alert["kind"]!.GetValue<string>());
         Assert.Equal("Alpha", alert["team"]!.GetValue<string>());
-        Assert.Equal(f.TeamId, alert["teamId"]!.GetValue<long>());
+        Assert.Equal((await engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == f.TeamId).Uid, alert["teamId"]!.GetValue<string>());
         Assert.EndsWith(StandInTask.ScriptArgument + " scripts/run.task", alert["title"]!.GetValue<string>());
 
         using (Actor.Use(Actor.Window)) await f.Svc.DeclineAsync(asked.AskId!.Value, null, Ct);

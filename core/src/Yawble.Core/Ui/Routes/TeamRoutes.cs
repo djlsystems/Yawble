@@ -437,9 +437,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         var shared = cards.Count == 0 ? null : policies.SharedOf(teamId);
         var reports = team is null ? new Dictionary<string, Message>() : await bus.LatestReportsAsync(team, ct);
         var list = new JsonArray();
+        var wire = await Wire.ReadAsync(bus, ct);
         foreach (var card in cards)
         {
             var node = S(card)!.AsObject();
+            MonitorRoutes.WireCard(node, teamId, wire);
             node["attention"] = Attention(card, asking, reports);
             // Cleared by a policy save even though the last run's class and reason stay on the card.
             node["policyRefusedStart"] = policies.PolicyRefusedStart(card.Member.Id) is not null;

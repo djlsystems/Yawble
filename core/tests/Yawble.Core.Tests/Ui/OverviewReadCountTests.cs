@@ -128,9 +128,9 @@ public class OverviewReadCountTests
         Assert.All(alerts, a => Assert.Equal("question", a!["kind"]!.GetValue<string>()));
         Assert.Equal("Team1", alerts[0]!["team"]!.GetValue<string>());
         Assert.Contains("the newest one?", alerts[0]!["title"]!.GetValue<string>());
-        // Each names its team by id too, and they come newest first.
-        var ids = overview["teams"]!.AsArray().ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["id"]!.GetValue<long>());
-        Assert.All(alerts, a => Assert.Equal(ids[a!["team"]!.GetValue<string>()], a["teamId"]!.GetValue<long>()));
+        // Each names its team by uid too, and they come newest first.
+        var ids = overview["teams"]!.AsArray().ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["uid"]!.GetValue<string>());
+        Assert.All(alerts, a => Assert.Equal(ids[a!["team"]!.GetValue<string>()], a["teamId"]!.GetValue<string>()));
         var times = alerts.Select(a => DateTimeOffset.Parse(a!["at"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture)).ToList();
         Assert.Equal(times.OrderByDescending(t => t), times);
         Assert.Equal(alerts[0]!["title"]!.GetValue<string>(), overview["newest"]!["title"]!.GetValue<string>());

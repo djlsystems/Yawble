@@ -96,9 +96,9 @@ public class DeliverablesPageTests
         }
     }
 
-    private static List<long> Ids(JsonObject page) => [.. page["deliverables"]!.AsArray().Select(w => w!["id"]!.GetValue<long>())];
+    private static List<long> Ids(JsonObject page) => [.. page["deliverables"]!.AsArray().Select(w => WireId.Number(w!["id"]))];
 
-    private static JsonObject Row(JsonObject page, long id) => page["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
+    private static JsonObject Row(JsonObject page, long id) => page["deliverables"]!.AsArray().Single(w => WireId.Number(w!["id"]) == id)!.AsObject();
 
     private static string? S(JsonNode? n) => n?.GetValue<string>();
 
@@ -127,9 +127,9 @@ public class DeliverablesPageTests
 
         var r = Row(all, idle);
         Assert.Equal(("Alpha", rig.Teams["Alpha"], "Fix the login bug", "open", "idle"),
-            (S(r["team"]), r["teamId"]!.GetValue<long>(), S(r["title"]), S(r["state"]), S(r["status"])));
+            (S(r["team"]), (await rig.Engine.TeamKeysAsync(Ct)).Single(k => S(r["teamId"]) == k.Uid).TeamId, S(r["title"]), S(r["state"]), S(r["status"])));
         Assert.Equal("Ada", S(r["owner"]));
-        Assert.NotNull(r["ownerId"]);
+        Assert.False(r.ContainsKey("ownerId")); // no integer id on the wire
         Assert.NotNull(r["expiresAt"]); // idle: the expiry countdown
         Assert.Null(r["item"]);         // started by a tell, not the backlog
         Assert.Empty(r["members"]!.AsArray());
@@ -256,7 +256,7 @@ public class DeliverablesPageTests
         rig.Store.AddPending("Alpha/Ada", queued);
 
         var items = (await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"] }, Ct))!.AsArray();
-        JsonObject Item(long id) => items.Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
+        JsonObject Item(long id) => items.Single(w => WireId.Number(w!["id"]) == id)!.AsObject();
         Assert.Equal(("waiting", "pending"), (S(Item(queued)["status"]), S(Item(queued)["waitingFor"]))); // not in the run queue: pending
         Assert.NotEmpty(Item(queued)["busy"]!.AsArray()); // the busy list still names the pending delivery
         Assert.Equal(("idle", null), (S(Item(idle)["status"]), S(Item(idle)["waitingFor"])));
@@ -286,6 +286,32 @@ public class DeliverablesPageTests
     }
 
     [Fact]
+    public async Task RowsAreNamedByIdentifierAndUid_AndCallsTakeThem_OrTheOldWholeNumbers()
+    {
+        await using var rig = await Rig.CreateAsync("Alpha:Ada", "Beta:Ben");
+        var a = rig.Tell("Alpha", "Ada", "one");
+        var b = rig.Tell("Beta", "Ben", "two");
+        var keys = await rig.Engine.TeamKeysAsync(Ct);
+        var alpha = keys.Single(k => k.Name == "Alpha");
+
+        var row = Row(await rig.List(), a);
+        Assert.Equal(Yawble.Core.Teams.Ident.Format(alpha.Key, Yawble.Core.Teams.IdentKind.Deliverable, a), S(row["id"]));
+        Assert.Equal((alpha.Uid, alpha.Key), (S(row["teamId"]), S(row["teamKey"])));
+        Assert.False(row.ContainsKey("ownerId"));
+        Assert.All(row["members"]!.AsArray(), m => Assert.False(m!.AsObject().ContainsKey("id")));
+
+        // The uid names the team, the identifier the deliverable; the old whole numbers still work.
+        Assert.Equal([a], Ids(await rig.List(new { teamId = alpha.Uid })));
+        Assert.Equal([a], Ids(await rig.List(new { teamId = alpha.TeamId })));
+        foreach (var name in new object[] { S(row["id"])!, a.ToString(System.Globalization.CultureInfo.InvariantCulture), a })
+            Assert.Equal(S(row["id"]), S((await rig.Call("deliverables.get", new { deliverable = name }))["deliverable"]!["id"]));
+        Assert.Equal(b, Ids(await rig.List()).Single(i => i != a));
+
+        var e = await Assert.ThrowsAsync<RpcException>(() => rig.List(new { teamId = "0194c1a0-0000-7000-8000-00000000dead" }));
+        Assert.Equal("no_such_team", e.Code);
+    }
+
+    [Fact]
     public async Task Get_CarriesTheRow_ItsCards_ItsMessagesNewestFirst_AndTheSpec()
     {
         await using var rig = await Rig.CreateAsync("Alpha:Ada:Ben");
@@ -300,13 +326,13 @@ public class DeliverablesPageTests
 
         var got = await rig.Call("deliverables.get", new { deliverable = w }); // the board has read the bus: its cards are the projector's
         var row = got["deliverable"]!.AsObject();
-        Assert.Equal((w, "Commit view", "Alpha", "B001"), (row["id"]!.GetValue<long>(), S(row["title"]), S(row["team"]), S(row["item"]!["label"])));
+        Assert.Equal((w, "Commit view", "Alpha", "B001"), (WireId.Number(row["id"]), S(row["title"]), S(row["team"]), S(row["item"]!["label"])));
         // Exactly the row the list gives.
         Assert.Equal(Row(await rig.List(), w).ToJsonString(), row.ToJsonString());
 
         var cards = got["cards"]!.AsArray();
-        Assert.Equal(rig.Board.CardsOfDeliverable(w).Select(c => c.Id).Order(), cards.Select(c => c!["id"]!.GetValue<long>()).Order());
-        Assert.DoesNotContain(rig.Board.CardsOfDeliverable(other).Single().Id, cards.Select(c => c!["id"]!.GetValue<long>()));
+        Assert.Equal(rig.Board.CardsOfDeliverable(w).Select(c => c.Id).Order(), cards.Select(c => WireId.Number(c!["id"])).Order());
+        Assert.DoesNotContain(rig.Board.CardsOfDeliverable(other).Single().Id, cards.Select(c => WireId.Number(c!["id"])));
         var lanes = Lanes.All.Select(l => l.Id).ToList();
         var order = cards.Select(c => lanes.IndexOf(S(c!["lane"])!)).ToList();
         Assert.Equal(order.Order(), order); // by lane: To Do, In Progress, Needs You, Done
@@ -343,7 +369,7 @@ public class DeliverablesPageTests
 
         async Task<Dictionary<long, JsonNode?>> Waiting(long deliverable) =>
             (await rig.Call("deliverables.get", new { deliverable }))["cards"]!.AsArray()
-                .ToDictionary(c => c!["id"]!.GetValue<long>(), c => { Assert.True(c!.AsObject().ContainsKey("waiting")); return c!["waiting"]; });
+                .ToDictionary(c => WireId.Number(c!["id"]), c => { Assert.True(c!.AsObject().ContainsKey("waiting")); return c!["waiting"]; });
 
         // Exactly the object board.list gives the same card.
         async Task AssertAsTheBoardSays(Dictionary<long, JsonNode?> got, params long[] ids)

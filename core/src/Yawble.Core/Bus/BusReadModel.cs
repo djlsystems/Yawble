@@ -33,6 +33,7 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         // A script is a member too (it runs and queues like one), but it is not an agent: it is counted apart.
         var scripts = store.ScriptMemberIds();
         var hostRuns = store.HostRunsNow();
+        var keys = store.TeamKeys().ToDictionary(k => k.TeamId);
         var teams = store.Teams().Select(t =>
         {
             var mine = members.Where(m => m.TeamId == t.Id).ToList();
@@ -49,6 +50,8 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
                 // A program run on this computer for the team is its activity too, when no agent runs.
                 HostRunning = hostRuns.Count(r => r.TeamId == t.Id && r.Running),
                 HostQueued = hostRuns.Count(r => r.TeamId == t.Id && !r.Running),
+                Uid = keys.GetValueOrDefault(t.Id)?.Uid,
+                Key = keys.GetValueOrDefault(t.Id)?.Key,
             };
         }).ToArray();
         return new TeamsOverview(teams, open);
