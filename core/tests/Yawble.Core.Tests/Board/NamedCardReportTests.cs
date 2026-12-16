@@ -104,7 +104,7 @@ public class NamedCardReportTests : IAsyncDisposable
         Say(MessageTypes.Blocked, new JsonObject { ["reason"] = "stuck", ["card"] = bobs.Id }, "Ada", d);
         await _board.ProjectAsync(Ct);
         Assert.Equal("queued", _store.Card(bobs.Id)!.Status);
-        Assert.Empty(_store.Trail(bobs.Id).Where(t => t.Kind is "blocked" or "comment"));
+        Assert.DoesNotContain(_store.Trail(bobs.Id), t => t.Kind is "blocked" or "comment");
         Assert.Equal("blocked", _store.Card(b.Id)!.Status);
         Assert.True(FellBack(b.Id));
         Assert.Contains(_store.Trail(b.Id), t => t.Text.Contains($"card {bobs.Id}") && t.Text.Contains("belongs to Bob"));
@@ -121,7 +121,7 @@ public class NamedCardReportTests : IAsyncDisposable
         Say(MessageTypes.Progress, new JsonObject { ["status"] = "y", ["card"] = 999999 }, "Ada", d);
         await _board.ProjectAsync(Ct);
         Assert.Equal("queued", _store.Card(foreign.Id)!.Status);
-        Assert.Empty(_store.Trail(foreign.Id).Where(t => t.Kind == "progress"));
+        Assert.DoesNotContain(_store.Trail(foreign.Id), t => t.Kind == "progress");
         Assert.Contains(_store.Trail(b.Id), t => t.Text.Contains("belongs to another team"));
         Assert.Contains(_store.Trail(b.Id), t => t.Text.Contains("there is no such card"));
     }
@@ -139,7 +139,7 @@ public class NamedCardReportTests : IAsyncDisposable
         await _board.ProjectAsync(Ct);
         Assert.Equal("blocked", _store.Card(a.Id)!.Status);
         Assert.Equal("running", _store.Card(b.Id)!.Status);
-        Assert.Empty(_store.Trail(b.Id).Where(t => t.Kind == "blocked"));
+        Assert.DoesNotContain(_store.Trail(b.Id), t => t.Kind == "blocked");
     }
 
     [Fact]
