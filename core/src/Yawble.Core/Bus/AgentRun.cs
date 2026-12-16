@@ -130,14 +130,21 @@ public sealed class RunContext
     public Task<DateTimeOffset> WakeMeAsync(int minutes, string note, CancellationToken ct = default) =>
         _engine.WakeMeAsync(this, minutes, note, ct);
 
-    public Task<Message> ProgressAsync(string status, CancellationToken ct = default) =>
-        _engine.ReportAsync(this, MessageTypes.Progress, new { status }, ct, statusLine: status);
+    /// <summary>progress, optionally on a named card (refused when it is not the member's own card of its team).</summary>
+    public Task<Message> ProgressAsync(string status, CancellationToken ct = default) => ProgressAsync(status, null, ct);
 
-    public Task<Message> HandbackAsync(string delivered, CancellationToken ct = default) =>
-        _engine.HandbackAsync(this, delivered, ct);
+    public Task<Message> ProgressAsync(string status, long? card, CancellationToken ct = default) =>
+        _engine.ReportAsync(this, MessageTypes.Progress, card is null ? new { status } : new { status, card }, ct, statusLine: status, card: card);
 
-    public Task<Message> BlockedAsync(string reason, int? item = null, CancellationToken ct = default) =>
-        _engine.BlockedAsync(this, reason, item, ct);
+    public Task<Message> HandbackAsync(string delivered, CancellationToken ct = default) => HandbackAsync(delivered, null, ct);
+
+    public Task<Message> HandbackAsync(string delivered, long? card, CancellationToken ct = default) =>
+        _engine.HandbackAsync(this, delivered, card, ct);
+
+    public Task<Message> BlockedAsync(string reason, int? item = null, CancellationToken ct = default) => BlockedAsync(reason, item, null, ct);
+
+    public Task<Message> BlockedAsync(string reason, int? item, long? card, CancellationToken ct = default) =>
+        _engine.BlockedAsync(this, reason, item, card, ct);
 
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);
