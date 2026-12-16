@@ -581,6 +581,7 @@ public sealed class CoreServices : IAsyncDisposable
         BindFolderAsksToBus();
         // The computer policy: policy bundles, the hello's version, the plan, and the file every Yawble Agent run reads.
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
+        PolicyView = new Yawble.Core.Link.PolicyView(ComputerPolicy);
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
         // An org agent.run gets the same policy file a member's Yawble Agent run does, written fresh before each launch.
         OrgAgentSteps.Environment = Yawble.Core.Link.YawbleAgentSteps.PolicyEnvironment(ComputerPolicy.AgentFile,
@@ -589,11 +590,15 @@ public sealed class CoreServices : IAsyncDisposable
         {
             policyLauncher.YawbleAgentPolicy = ComputerPolicy.AgentFile;
             policyLauncher.YawbleAgentNoYolo = ComputerPolicy.NoYolo;
+            policyLauncher.Policy = PolicyView;
         }
     }
 
     /// <summary>The computer policy applied on this computer (from the Cloud Link's policy bundles).</summary>
     public Yawble.Core.Link.ComputerPolicyStore ComputerPolicy { get; private set; } = null!;
+
+    /// <summary>The policy as an overlay: what this computer may run and which settings are locked.</summary>
+    public Yawble.Core.Link.PolicyView PolicyView { get; private set; } = null!;
 
     /// <summary>
     /// Host tasks: the programs a team may have run on this computer, outside any sandbox, under the person's approval pinned to what runs.

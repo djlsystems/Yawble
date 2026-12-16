@@ -362,4 +362,47 @@ public sealed class YawbleAgentModelLaunchTests
         Assert.DoesNotContain("YAWBLE_AGENT_BASE_URL", described.Headless.EnvNames);
         Assert.Equal(CredentialMode.YawbleAgentGatewayModel, described.HeadlessMode);
     }
+
+    [Fact]
+    public async Task AgentsAllowed_AnAgentNotListedIsRefusedBeforeAnythingStarts_AndAListedOneRuns()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var store = PolicyStoreIn(creds, kit);
+        kit.Launcher.Policy = new PolicyView(store);
+        store.Save(PolicyVersion(4, """{"agents.allowed":{"claude":["*"]}}"""));
+        var layout = kit.Layout(Member, AgentCli.YawbleAgent);
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+
+        await kit.Bus.PersonTellAsync("alpha", Member, "build it", ct: Ct);
+        await kit.Bus.PersonTellAsync("alpha", "dev1", "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync(Member);
+
+        Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.Equal("Acme does not allow yawble-agent here. Choose an allowed one.", Payload.Field(outcome, "reason"));
+        lock (kit.Gateways.Started) Assert.DoesNotContain(kit.Gateways.Started, g => g.Run.Member == Member);
+        lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, Member));
+        Assert.False(File.Exists(AgentPresets.YawbleAgentPolicyPath(layout)));
+
+        var claude = await kit.OutcomeAsync("dev1");
+        Assert.NotEqual(FailureClasses.StartFailed, Payload.Field(claude, "failureClass"));
+    }
+
+    [Fact]
+    public async Task AgentsAllowed_ANamedModelListRefusesARunThatWouldUseAnotherModel()
+    {
+        using var creds = new TempDb();
+        await using var kit = await KitAsync(SignedInModelIn(creds));
+        var store = PolicyStoreIn(creds, kit);
+        kit.Launcher.Policy = new PolicyView(store);
+        store.Save(PolicyVersion(4, """{"agents.allowed":{"claude":["not-a-model-dev1-has"],"yawble-agent":["*"]}}"""));
+        kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
+
+        await kit.Bus.PersonTellAsync("alpha", "dev1", "build it", ct: Ct);
+        var outcome = await kit.OutcomeAsync("dev1");
+
+        Assert.Equal(FailureClasses.StartFailed, Payload.Field(outcome, "failureClass"));
+        Assert.StartsWith("Acme does not allow claude", (string)Payload.Field(outcome, "reason")!);
+        lock (kit.Backend.Requests) Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, "dev1"));
+    }
 }

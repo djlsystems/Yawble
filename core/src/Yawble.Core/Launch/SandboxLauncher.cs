@@ -775,12 +775,22 @@ public sealed class SandboxLauncher(
     /// </summary>
     public async Task<Agents.ModelResolution> ResolveRunModelAsync(LaunchMember member, CancellationToken ct)
     {
+        var managed = Policy is { Managed: true };
         var plain = ResolveModel(member);
-        if (OfferedModels is null || plain.Source == Agents.ModelSources.Cli) return plain;
-        var offered = await OfferedModels(member.Cli, ct);
-        return Agents.AgentModels.Resolve(member.Model, member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli),
-            () => cliSettings?.DefaultModel(member.Cli), offered);
+        if (!managed && (OfferedModels is null || plain.Source == Agents.ModelSources.Cli)) return plain;
+        Func<string, bool> offered = OfferedModels is null ? (static _ => true) : await OfferedModels(member.Cli, ct);
+        var agentDefault = member.Agent is not null ? member.AgentModel : agentDefaults?.Get(member.Cli);
+        if (Policy is not { Managed: true } view)
+            return Agents.AgentModels.Resolve(member.Model, agentDefault, () => cliSettings?.DefaultModel(member.Cli), offered);
+        return Agents.AgentModels.Resolve(member.Model, agentDefault, () => cliSettings?.DefaultModel(member.Cli), offered,
+            name => view.IsModelAllowed(member.Cli, name), view.DefaultModelFor(member.Cli));
     }
+
+    /// <summary>
+    /// The organization's computer policy (<see cref="PolicyView"/>): a run whose agent or model it does not allow is refused
+    /// before anything starts, and a fall-through to a default never lands on a model it refuses. Null: no policy.
+    /// </summary>
+    public Yawble.Core.Link.PolicyView? Policy { get; set; }
 
     /// <summary>
     /// The model a run's record names at launch: the resolved one, except that a Grok (unified) run with none is given
@@ -917,6 +927,10 @@ public sealed class SandboxLauncher(
         if (probe is null && member.Cli == AgentCli.YawbleAgent && this.YawbleAgentNoYolo?.Invoke() is { } noYolo)
             return Fail(noYolo.Refusal);
 
+        // The organization's computer policy: an agent it does not allow never starts.
+        if (probe is null && Policy is { Managed: true } agentGate && !agentGate.IsAgentAllowed(member.Cli))
+            return Fail(agentGate.Refusal(cliName, null));
+
         // A probe never uses the model credential (it makes no model call), so it runs under the default mode when the
         // person has not set one up yet, and says so; an agent run cannot start without one.
         var configuredMode = credentials.ModeFor(member.Cli);
@@ -1048,6 +1062,13 @@ public sealed class SandboxLauncher(
         }
 
         var resolvedModel = await ResolveRunModelAsync(member, ct);
+        // A model the policy refuses pauses the run with the reason (the stored choice is left as it is); so does a run on
+        // the CLI's own default model while the policy names the models the agent may use.
+        if (probe is null && Policy is { Managed: true } modelGate)
+        {
+            if (resolvedModel.ReplacedByPolicy) return Fail(modelGate.Refusal(cliName, resolvedModel.Replaced));
+            if (!modelGate.IsModelAllowed(member.Cli, resolvedModel.Model)) return Fail(modelGate.Refusal(cliName, resolvedModel.Model));
+        }
         if (resolvedModel.Replaced is not null)
         {
             var note = Agents.AgentModels.ReplacedNote(resolvedModel, member.Cli);

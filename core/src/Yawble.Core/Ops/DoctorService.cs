@@ -444,6 +444,13 @@ public sealed class DoctorService(
                 fixes.Add(new DoctorFix(ArchiveFixPrefix + t.Name, $"Archive {t.Name}", "run", true));
             }
         }
+        // Two teams (archived and paused too) with the same branch part would share member and team branch names.
+        foreach (var g in all.GroupBy(t => Yawble.Core.Teams.TeamRepos.BranchPartOf(t.Name), StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            status = DoctorStatus.Worst(status, DoctorStatus.Warn);
+            var names = g.Select(t => t.Archived ? $"{t.Name} (archived)" : t.Name).ToList();
+            parts.Add($"{string.Join(" and ", names)} share the branch part '{g.Key}', so their branches (members/{g.Key}/..., team/{g.Key}) collide: rename one of them");
+        }
         if (parts.Count == 0) parts.Add($"{all.Count(t => !t.Archived)} team(s), all in order");
         return new DoctorCheck("teams", "Teams", status, string.Join("; ", parts), fixes);
     }

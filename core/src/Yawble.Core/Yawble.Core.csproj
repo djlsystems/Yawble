@@ -30,8 +30,6 @@
     <!-- IANA time zone id -> Windows id, for stats.workSeries' tz on Windows (Stats/IanaZones.cs): the core runs without ICU. -->
     <EmbeddedResource Include="Agents/catalog-snapshot.json" LogicalName="Yawble.Core.Agents.catalog-snapshot.json" />
     <EmbeddedResource Include="Stats/iana-windows-zones.tsv" LogicalName="Yawble.Core.Stats.iana-windows-zones.tsv" />
-    <!-- The release's model catalog (Agents/Catalog/CatalogStore.cs): scripts/generate-catalog-snapshot.mjs rewrites it at release. -->
-    <EmbeddedResource Include="Agents/Catalog/catalog-snapshot.json" LogicalName="Yawble.Core.CatalogSnapshot.json" />
     <Content Include="../../../sandbox.lock.json" Link="sandbox.lock.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The test runners and stand-ins (TestRunners/: YAWBLE_RUNNER=fake-hang, fake-complete, fake-pty, YAWBLE_FAKE_RUN_TICKS)
