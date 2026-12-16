@@ -454,7 +454,9 @@ public class HostTaskQueueTests
             Exec(db, "DELETE FROM host_tasks WHERE id = 1;");
             Assert.Equal("", Text(db, "SELECT ifnull(task_id, '') FROM host_task_runs WHERE id = 5;"));
             var indexes = Text(db, "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'host_task_runs' ORDER BY name);");
-            Assert.Equal("ix_host_task_runs_queued,ix_host_task_runs_running,ix_host_task_runs_task", indexes);
+            // The rebuild keeps its three indexes; a later step may add more (0106: the per-team number).
+            foreach (var index in new[] { "ix_host_task_runs_queued", "ix_host_task_runs_running", "ix_host_task_runs_task" })
+                Assert.Contains(index, indexes.Split(','));
             Assert.Equal("", Text(db, "SELECT group_concat(name) FROM sqlite_master WHERE name LIKE '%0086%';"));
         }
         finally

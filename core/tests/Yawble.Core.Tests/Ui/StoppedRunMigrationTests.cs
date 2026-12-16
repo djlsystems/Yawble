@@ -74,15 +74,17 @@ public partial class StoppedRunTests
             Assert.Contains("0048_board_card_stopped", applied);
 
             using var db = Open(cs);
-            // The columns a later step added (0099: the team's id) are not the 0047 database's.
-            var columns = string.Join(", ", Rows(db, "SELECT name FROM pragma_table_info('board_cards') WHERE name <> 'team_id' ORDER BY cid;"));
+            // The columns later steps added (0099: the team's id; 0106: the per-team number) are not the 0047 database's.
+            var columns = string.Join(", ", Rows(db, "SELECT name FROM pragma_table_info('board_cards') WHERE name NOT IN ('team_id', 'number') ORDER BY cid;"));
             Assert.Equal(cardsBefore, Dump(db, $"SELECT {columns} FROM board_cards ORDER BY id;"));
             Assert.Equal(["0"], Rows(db, "SELECT count(*) FROM board_cards WHERE team_id IS NULL;")); // each card found its team
             Assert.Equal(trailBefore, Dump(db, "SELECT * FROM board_trail ORDER BY id;"));
             Assert.Equal(timelineBefore, Dump(db, "SELECT * FROM board_timeline ORDER BY id;"));
             Assert.Equal(seqBefore, Dump(db, "SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'board_%' ORDER BY name;"));
-            Assert.Equal(["board_trail_card", "ix_board_cards_deliverable", "ix_board_cards_lane_cleared", "ix_board_cards_team_member"],
-                Rows(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('board_cards', 'board_trail') AND sql IS NOT NULL ORDER BY name;"));
+            // The rebuild keeps its four indexes; later steps may add more (0106: the unique per-team number).
+            var indexes = Rows(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('board_cards', 'board_trail') AND sql IS NOT NULL ORDER BY name;");
+            foreach (var index in new[] { "board_trail_card", "ix_board_cards_deliverable", "ix_board_cards_lane_cleared", "ix_board_cards_team_member" })
+                Assert.Contains(index, indexes);
             Assert.Equal(["ok"], Rows(db, "PRAGMA integrity_check;"));
             Assert.Empty(Rows(db, "PRAGMA foreign_key_check;"));
             Assert.Empty(Rows(db, "SELECT name FROM sqlite_master WHERE name LIKE '%0048%';"));
