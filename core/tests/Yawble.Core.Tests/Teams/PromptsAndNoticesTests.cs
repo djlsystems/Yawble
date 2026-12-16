@@ -14,6 +14,25 @@ public class PromptsAndNoticesTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public void ManagerRoleText_KeepsTheBriefMoving_AndBlocksOnlyForWhatTheBriefDoesNotCover()
+    {
+        var manager = global::Yawble.Core.Gateway.RoleText.For("manager").Replace("\r\n", "\n").Replace("\n", " ");
+        foreach (var needle in new[]
+                 {
+                     "A stage or milestone ending is not a reason to stop when the brief says what comes next",
+                     "plan the next cards and tell idle members in the same run",
+                     "Idle members with cards the brief describes but nobody has built yet is never a reason to block",
+                     "only for a decision the brief does not answer (quote the line of the brief that leaves it open)",
+                     "a file the person must review, or a reply you wait on that the brief does not cover",
+                 })
+        {
+            Assert.Contains(needle, manager);
+        }
+        // The rule comes before the Finish section, so it is read before deciding to declare or stop.
+        Assert.True(manager.IndexOf("## Keep the brief moving", StringComparison.Ordinal) < manager.IndexOf("## Finish", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void RoleTexts_TellTheManagerHowToSplitAndDeclare_AndTheMemberToCommitAndNeverPush()
     {
         var manager = global::Yawble.Core.Gateway.RoleText.For("manager");

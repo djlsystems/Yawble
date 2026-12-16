@@ -41,6 +41,34 @@ public class DeliverableControlTests
     }
 
     [Fact]
+    public async Task TheIdleOffer_ListsContinuingTheBriefFirst_ThenComplete_ThenBlockedOnlyForADecisionTheBriefLeavesOpen()
+    {
+        var runner = new ScriptedRunner();
+        var (db, engine) = await Team(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "build stage 1, then stage 2", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            using var store = db.OpenStore();
+            var offer = Assert.Single(store.Deliverable(root.Seq), m => m.Payload.Contains(BusEngine.IdleOfferMarker));
+            var text = Payload.Field(offer, "text");
+            Assert.NotNull(text);
+
+            var lines = text.Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(3, lines.Length);
+            Assert.StartsWith("- if the brief has work left, plan the next cards and tell idle members now", lines[0]);
+            Assert.Contains("a stage or milestone ending is not a reason to stop when the brief says what comes next", lines[0]);
+            Assert.StartsWith("- if the work is done, call deliverable_complete", lines[1]);
+            Assert.StartsWith("- call blocked or needs_decision only if you need a decision from the person that the brief does not answer", lines[2]);
+            Assert.Contains("quote the line of the brief that leaves it open", lines[2]);
+            Assert.Contains("in this order", text);
+            Assert.Contains("Do not simply end your turn again", text);
+        }
+    }
+
+    [Fact]
     public async Task TheIdleOffer_GetsAFreshChanceAfterThePersonSaysSomethingInTheDeliverable()
     {
         // The Manager keeps ending its runs without declaring or asking. One offer per word from the person: the
