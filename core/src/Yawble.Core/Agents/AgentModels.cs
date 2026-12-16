@@ -12,14 +12,14 @@ namespace Yawble.Core.Agents;
 /// </summary>
 public static class ModelSources
 {
-    public const string Member = "member", Agent = "agent", Settings = "settings", Cli = "cli";
+    public const string Member = "member", Agent = "agent", Settings = "settings", Cli = "cli", Policy = "policy";
 }
 
 /// <summary>
 /// The model a run uses and why. <see cref="Model"/> is empty only for <see cref="ModelSources.Cli"/>: the CLI picks its own.
 /// <see cref="Replaced"/> is the stored name the agent no longer offers that this resolution passed over, or null.
 /// </summary>
-public sealed record ModelResolution(string Model, string Source, string? Replaced = null);
+public sealed record ModelResolution(string Model, string Source, string? Replaced = null, bool ReplacedByPolicy = false);
 
 /// <summary>Default model resolution: member override, then the agent's default, then the CLI settings' model, then the CLI's default.</summary>
 public static class AgentModels
@@ -43,23 +43,47 @@ public static class AgentModels
     /// model, then the agent's default, then the settings' model (read only when reached), down to the CLI's own default.
     /// The first name passed over is kept as <see cref="ModelResolution.Replaced"/>.
     /// </summary>
-    public static ModelResolution Resolve(string? memberModel, string? agentDefault, Func<string?> settingsModel, Func<string, bool> offered)
+    public static ModelResolution Resolve(string? memberModel, string? agentDefault, Func<string?> settingsModel, Func<string, bool> offered) =>
+        Resolve(memberModel, agentDefault, settingsModel, offered, null, null);
+
+    /// <summary>
+    /// As above, also passing over each name <paramref name="allowed"/> (the computer policy) refuses, and, when nothing the
+    /// member or the agent names stands, using <paramref name="policyDefault"/> (the policy's default, already allowed)
+    /// before the settings' model. <see cref="ModelResolution.ReplacedByPolicy"/> says the first name passed over was the
+    /// policy's doing, not the agent's.
+    /// </summary>
+    public static ModelResolution Resolve(string? memberModel, string? agentDefault, Func<string?> settingsModel, Func<string, bool> offered,
+        Func<string, bool>? allowed, string? policyDefault)
     {
         string? replaced = null;
+        var byPolicy = false;
         string? Keep(string? model)
         {
             if (string.IsNullOrWhiteSpace(model)) return null;
-            if (offered(model.Trim())) return model;
-            replaced ??= model.Trim();
+            var name = model.Trim();
+            if (allowed is not null && !allowed(name))
+            {
+                if (replaced is null) byPolicy = true;
+                replaced ??= name;
+                return null;
+            }
+            if (offered(name)) return model;
+            replaced ??= name;
             return null;
         }
         var member = Keep(memberModel);
         var agent = member is null ? Keep(agentDefault) : agentDefault;
-        var settings = member is null && agent is null
-            ? settingsModel() is { } s && IsValidModel(s.Trim()) ? Keep(s) : null
-            : null;
-        var r = Resolve(member, agent, settings);
-        return replaced is null ? r : r with { Replaced = replaced };
+        ModelResolution r;
+        if (member is null && agent is null && !string.IsNullOrWhiteSpace(policyDefault) && offered(policyDefault.Trim()))
+            r = new(policyDefault.Trim(), ModelSources.Policy);
+        else
+        {
+            var settings = member is null && agent is null
+                ? settingsModel() is { } s && IsValidModel(s.Trim()) ? Keep(s) : null
+                : null;
+            r = Resolve(member, agent, settings);
+        }
+        return replaced is null ? r : r with { Replaced = replaced, ReplacedByPolicy = byPolicy };
     }
 
     /// <summary>What a run says when it passed over a name: "The model grok-4-fast is no longer offered by Grok; this run uses the CLI's default."</summary>
@@ -67,6 +91,7 @@ public static class AgentModels
         $"The model {r.Replaced} is no longer offered by {cli.DisplayName()}; this run uses " + r.Source switch
         {
             ModelSources.Agent => $"the agent's default ({r.Model}).",
+            ModelSources.Policy => $"your organization's default ({r.Model}).",
             ModelSources.Settings => $"the model your {cli.DisplayName()} settings name ({r.Model}).",
             ModelSources.Cli => "the CLI's default.",
             _ => $"{r.Model}.",
@@ -76,6 +101,7 @@ public static class AgentModels
     public static string Label(ModelResolution r, AgentCli cli) => r.Source switch
     {
         ModelSources.Agent => $"Agent default ({r.Model})",
+        ModelSources.Policy => $"Organization default ({r.Model})",
         ModelSources.Settings => $"Your {cli.DisplayName()} settings ({r.Model})",
         ModelSources.Cli => "The CLI's default",
         _ => r.Model,

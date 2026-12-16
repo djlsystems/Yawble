@@ -213,8 +213,16 @@ public sealed class DeviceKeys
     /// <summary>off | warn | required.</summary>
     public string Signing
     {
-        get { lock (_lock) return _store.Signing; }
+        get { lock (_lock) return Effective(); }
     }
+
+    /// <summary>The mode an attached organization's computer policy sets (off | warn | required), or null: the person's own mode applies. An overlay: the stored mode is never changed.</summary>
+    public Func<string?>? ManagedSigning { get; set; }
+
+    /// <summary>Whether the signing mode is set by the organization (link.setSigning is refused then).</summary>
+    public bool SigningManaged => ManagedSigning?.Invoke() is not null;
+
+    private string Effective() => ManagedSigning?.Invoke() is { } managed ? managed : _store.Signing;
 
     // ---------- signed calls ----------
 
@@ -441,7 +449,7 @@ public sealed class DeviceKeys
         lock (_lock)
         {
             Prune(now);
-            signing = _store.Signing;
+            signing = Effective();
             if (_store.People.Any(p => p.User == user && p.Devices.Any(d => d.Kid == kid))) state = "enrolled";
             else if (_pending.TryGetValue(kid, out var w) && w.User == user) state = "pending";
             else if (_denied.TryGetValue(kid, out var d) && d.User == user) (state, denial) = ("denied", d);
@@ -613,7 +621,8 @@ public sealed class DeviceKeys
             PruneYuri(Clock.GetUtcNow());
             return new JsonObject
             {
-                ["signing"] = _store.Signing,
+                ["signing"] = Effective(),
+                ["signingManaged"] = SigningManaged,
                 ["people"] = new JsonArray(_store.People.Select(p => (JsonNode)new JsonObject
                 {
                     ["user"] = p.User,
@@ -745,6 +754,7 @@ public sealed class DeviceKeys
     {
         var mode = Text(parameters?["mode"]);
         if (mode is not (Off or Warn or Required)) throw new RpcException("bad_params", "mode must be off, warn or required");
+        if (SigningManaged) throw new RpcException("policy_locked", "the signed-calls mode is set by your organization's computer policy");
         lock (_lock)
         {
             _store.Signing = mode;

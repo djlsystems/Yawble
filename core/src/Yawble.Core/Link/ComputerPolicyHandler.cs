@@ -44,7 +44,8 @@ public sealed class ComputerPolicyHandler(ComputerPolicyStore policies, OrgActio
             };
             var locked = settings[OrgActionsLockKey] is JsonValue v && v.TryGetValue<string>(out var value) && value == OrgActionsLockValue;
             var unknown = settings.Select(p => p.Key)
-                .Where(k => !k.StartsWith(AgentPrefix, StringComparison.Ordinal) && !(k == OrgActionsLockKey && locked))
+                .Where(k => !k.StartsWith(AgentPrefix, StringComparison.Ordinal) && !(k == OrgActionsLockKey && locked)
+                            && !PolicyView.DesktopKeys.Contains(k))
                 .ToList();
             policies.Save(applied);
             actions.SetLock(locked, locked ? $"{applied.ShownOrg} (version {version})" : null);
@@ -77,6 +78,7 @@ public static class ComputerPolicy
     {
         var store = new ComputerPolicyStore(dataDir, () => link.InstanceId, log);
         store.ForgetIfDetached();
+        link.Devices.ManagedSigning = new PolicyView(store).SigningMode;
         var actions = link.Actions;
         actions.SetHandler(OrgActionKind.Policy, new ComputerPolicyHandler(store, actions.Store, () => OrgName(link), () => actions.Changed?.Invoke()));
         actions.PolicyVersion = () => store.Version;
