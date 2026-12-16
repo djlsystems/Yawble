@@ -1,0 +1,265 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Yawble.Core.Board;
+using Yawble.Core.Bus;
+using Yawble.Core.Gateway;
+using Yawble.Core.Ipc;
+using Yawble.Core.Link;
+using Yawble.Core.Policy;
+using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
+using Xunit;
+
+namespace Yawble.Core.Tests.Bus;
+
+/// <summary>
+/// The identifier contract (2.4): an identifier on the wire is a string, never a JSON integer. This walks the JSON of
+/// the route answers a test fixture can produce, of the bus tools' answers that are JSON, and of the org summary, and
+/// fails on any JSON integer named id, *Id, teamId, deliverable, seq or run unless it is on the reviewed allowlist
+/// (a count, size or time that merely has such a name), each with its reason. Integers that are still emitted today
+/// are listed in <see cref="KnownGaps"/>, each named; a gap that no longer occurs fails too, so the list shrinks as
+/// the identifiers are converted and never keeps a stale entry.
+/// </summary>
+public class JsonIdentifierContractTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private static readonly DateTimeOffset Start = new(2026, 11, 18, 9, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Integer properties whose name looks like an identifier but is not one, as "source:name" (source "*" is any),
+    /// with why. Nothing is here today: add an entry only with a reason a reviewer accepts.
+    /// </summary>
+    private static readonly Dictionary<string, string> Allowlist = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The integers that are identifiers and still go out as JSON integers, as "source:name": the offenders the
+    /// contract is meant to remove. Each is a gap to close, not a decision.
+    /// </summary>
+    private static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
+    {
+        ["org.summary:id"] = "org summary deliverable id",
+        ["route app.overview:id"] = "overview team/deliverable id",
+        ["route app.overview:teamId"] = "overview team id",
+        ["route deliverables.get:id"] = "deliverable id",
+        ["route deliverables.get:ownerId"] = "owner member id",
+        ["route deliverables.get:seq"] = "message sequence in the deliverable trail",
+        ["route deliverables.get:teamId"] = "team id",
+        ["route deliverables.list:id"] = "deliverable id",
+        ["route deliverables.list:ownerId"] = "owner member id",
+        ["route deliverables.list:teamId"] = "team id",
+        ["route monitor.messages:deliverable"] = "message deliverable number",
+        ["route monitor.messages:seq"] = "message sequence number",
+        ["route monitor.snapshot:decisionId"] = "decision id",
+        ["route monitor.snapshot:id"] = "snapshot row id",
+        ["route monitor.snapshot:teamId"] = "team id",
+        ["route teams.keys:teamId"] = "team id",
+        ["route teams.list:id"] = "team id",
+    };
+
+    private static bool LooksLikeIdentifier(string name) =>
+        name is "id" or "deliverable" or "seq" or "run" || (name.Length > 2 && name.EndsWith("Id", StringComparison.Ordinal));
+
+    private static bool IsInteger(JsonNode? n) =>
+        n is JsonValue v && (v.TryGetValue<long>(out _) || v.TryGetValue<int>(out _)) && !v.TryGetValue<string>(out _);
+
+    private static void Walk(JsonNode? node, string source, SortedSet<string> found)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach (var (name, child) in o)
+                {
+                    if (LooksLikeIdentifier(name) && IsInteger(child)) found.Add(source + ":" + name);
+                    Walk(child, source, found);
+                }
+                break;
+            case JsonArray a:
+                foreach (var child in a) Walk(child, source, found);
+                break;
+        }
+    }
+
+    private static void WalkText(string text, string source, SortedSet<string> found)
+    {
+        var t = text.TrimStart();
+        if (t.Length == 0 || (t[0] != '{' && t[0] != '[')) return;
+        try { Walk(JsonNode.Parse(t), source, found); }
+        catch (JsonException) { /* prose that starts with a bracket */ }
+    }
+
+    private sealed class Rig : IAsyncDisposable
+    {
+        public TempDb Db { get; } = new();
+        public DeliverableExpiryTests.ManualClock Clock { get; } = new(Start);
+        public BusStore Store { get; private set; } = null!;
+        public BoardStore Board { get; private set; } = null!;
+        public BusEngine Engine { get; private set; } = null!;
+        public RpcDispatcher Rpc { get; private set; } = null!;
+
+        public static async Task<Rig> CreateAsync()
+        {
+            var rig = new Rig();
+            rig.Store = new BusStore(rig.Db.ConnectionString, rig.Clock);
+            rig.Engine = new BusEngine(rig.Store, new ScriptedRunner(), new BusOptions { IdleOffer = false });
+            rig.Board = new BoardStore(rig.Db.ConnectionString, rig.Clock);
+            rig.Engine.Board = new BoardService(rig.Board, rig.Engine);
+            await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+            await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+            var terminals = new TerminalHub(new AppEvents());
+            var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+            var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+            var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+            var ui = new UiRpc(rig.Engine, new PolicyStore(rig.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384);
+            rig.Rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+            return rig;
+        }
+
+        public long Tell(string member, string text)
+        {
+            Clock.Advance(TimeSpan.FromMinutes(1));
+            var payload = new JsonObject { ["text"] = text };
+            return Store.Append(new NewMessage(MessageTypes.InstructionPrefix + "Alpha/" + member, payload.ToJsonString(), MessageTypes.PersonSource, null)).Seq;
+        }
+
+        public void Say(long deliverable, string type, string source, object payload)
+        {
+            Clock.Advance(TimeSpan.FromMinutes(1));
+            var last = Store.Deliverable(deliverable)[^1].Seq;
+            Store.Append(new NewMessage(type, JsonSerializer.Serialize(payload), source, last));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Engine.DisposeAsync();
+            Db.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task NoRouteBusToolOrOrgSummaryAnswerHasAnIdentifierAsAJsonInteger_ExceptTheKnownGaps()
+    {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        var reached = new List<string>();
+
+        // Route answers: the read routes of the screens, over a team with a member, an open, a done and a question.
+        await using (var rig = await Rig.CreateAsync())
+        {
+            var open = rig.Tell("Ada", "Fix the login bug");
+            var done = rig.Tell("Ada", "Write the release notes");
+            rig.Say(done, MessageTypes.DeliverableCompleted, "Alpha/Ada", new { delivered = "done" });
+            var asking = rig.Tell("Ada", "Pick a colour");
+            rig.Say(asking, MessageTypes.NeedsDecision, "Alpha/Ada", new { question = "dark or light?" });
+            var item = rig.Board.AddItem("A spec", "## Why\nbecause", "Alpha");
+            rig.Board.AddDispatch(item.Id, "Alpha", open, "you");
+            var teamId = (await rig.Rpc.DispatchAsync("teams.list", null, Ct))!.ToJsonString();
+            var team = JsonNode.Parse(teamId)!;
+            var firstTeam = (team is JsonObject to ? to["teams"]?.AsArray() : team.AsArray())?.FirstOrDefault()?.AsObject();
+            var tid = firstTeam?["id"]?.GetValue<long>() ?? 1;
+
+            var calls = new (string Method, object? Args)[]
+            {
+                ("teams.list", null), ("teams.agents", new { team = "Alpha" }), ("teams.defaults", null), ("teams.keys", null),
+                ("teams.hireList", new { team = "Alpha" }), ("teams.quiet", null), ("teams.repos", new { team = "Alpha" }),
+                ("teams.drainStatus", null), ("teams.approvals", null), ("teams.bottleneck", null), ("teams.lessons", new { team = "Alpha" }),
+                ("app.overview", null), ("app.needsYou", null), ("app.teamTiles", null), ("alerts.dismissed", null),
+                ("bus.deliverables", null), ("bus.decisions", null), ("bus.oldDecisions", null), ("bus.usageHolds", null),
+                ("deliverables.list", new { }), ("deliverables.list", new { teamId = tid }), ("deliverables.list", new { state = "all", retros = true }),
+                ("deliverables.get", new { deliverable = open }), ("deliverables.get", new { deliverable = done }), ("deliverables.get", new { deliverable = asking }),
+                ("members.get", new { team = "Alpha", member = "Ada" }), ("monitor.snapshot", null), ("monitor.messages", new { team = "Alpha" }),
+                ("monitor.steps", new { team = "Alpha" }), ("roles.list", null), ("goals.list", null), ("triggers.list", null),
+                ("stats.workSeries", null), ("runs.processes", null), ("runs.cloudPace", null), ("skills.list", null),
+                ("policy.getGlobal", null), ("policy.getMember", new { team = "Alpha", member = "Ada" }), ("policy.teamFolders", new { team = "Alpha" }),
+                ("policy.teamHosts", new { team = "Alpha" }), ("credentials.status", null), ("docs.list", new { team = "Alpha" }),
+            };
+            foreach (var (method, args) in calls)
+            {
+                try
+                {
+                    var answer = await rig.Rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+                    reached.Add(method);
+                    Walk(answer, "route " + method, found);
+                }
+                catch (Exception e) when (e is RpcException or ArgumentException or InvalidOperationException or KeyNotFoundException or IOException)
+                {
+                    // A route this fixture cannot satisfy (it needs a git clone, a model, a folder): not walked.
+                }
+            }
+        }
+        Assert.True(reached.Distinct().Count() >= 15, "too few routes answered to trust the walk: " + string.Join(", ", reached.Distinct()));
+        Assert.Contains("deliverables.list", reached);
+        Assert.Contains("deliverables.get", reached);
+
+        // Bus tool answers: the tools whose answer is JSON, called from a real run.
+        var toolAnswers = new List<(string Tool, string Text)>();
+        var runner = new ScriptedRunner().On("Alpha/Manager", async (run, ct) =>
+        {
+            async Task<string> Call(string tool, object args)
+            {
+                var body = new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
+                    ["params"] = new JsonObject { ["name"] = tool, ["arguments"] = JsonSerializer.SerializeToNode(args) },
+                };
+                var reply = await new McpBusServer(run).HandleAsync(Encoding.UTF8.GetBytes(body.ToJsonString()), ct);
+                var text = JsonNode.Parse(reply.Json!)!["result"]!["content"]![0]!["text"]!.GetValue<string>();
+                toolAnswers.Add((tool, text));
+                return text;
+            }
+            var planned = await Call("board", new { action = "plan", title = "A card", body = "the card" });
+            await Call("board", new { });
+            await Call("board", new { action = "show", card = 1 });
+            await Call("backlog", new { action = "add", title = "Follow up", body = "why", type = "Feature" });
+            await Call("backlog", new { });
+            await Call("status", new { });
+            await Call("lease", new { action = "status" });
+            await Call("deliverable_show", new { });
+            await Call("deliverable_digest", new { });
+            await Call("hiring", new { });
+            await Call("repo", new { });
+            await Call("skills_list", new { });
+            await Call("scripts_list", new { });
+            return RunResult.Ok;
+        });
+        using (var db = new TempDb())
+        {
+            await using var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+            engine.Board = new BoardService(new BoardStore(db.ConnectionString), engine);
+            await engine.CreateTeamAsync("Alpha", ct: Ct);
+            await engine.StartAsync(Ct);
+            await engine.PersonTellAsync("Alpha", "Manager", "plan something", ct: Ct);
+            await Wait.UntilAsync(() => toolAnswers.Any(a => a.Tool == "scripts_list"), "the Manager's tool calls");
+        }
+        Assert.True(toolAnswers.Count >= 10, "too few tool answers to trust the walk");
+        foreach (var (tool, text) in toolAnswers) WalkText(text, "tool " + tool, found);
+
+        // The org summary's snapshot shape, built over facts with a deliverable, a team and an ask.
+        var now = Start.AddHours(2);
+        var facts = new OrgSummaryFacts(
+            new OrgComputer("PC", "pc", "1.0", "windows", Start, 1, 4, 0),
+            [new OrgTeam("Alpha", false, false, [new OrgAgent("Ada", "developer", "running", false, "a card", Start)])],
+            [new OrgDeliverable(7, "Alpha", "Fix it", "B001", "A spec", OrgSummary.Running, 1, 3, Start, now, "Ada")],
+            [new OrgAsk("decision", "Alpha", "Dark or light?")],
+            [new OrgProblem("bus", "Alpha", "Ada", now, "warning", "slow")]);
+        Walk(OrgSummary.Build(facts, now), "org.summary", found);
+
+        var offenders = found.Where(f => !Allowlist.ContainsKey(f) && !Allowlist.ContainsKey("*:" + f[(f.IndexOf(':') + 1)..])).ToList();
+        var unlisted = offenders.Where(f => !KnownGaps.ContainsKey(f)).ToList();
+        var stale = KnownGaps.Keys.Where(g => !found.Contains(g)).ToList();
+        Assert.True(unlisted.Count == 0, "identifiers sent as JSON integers, neither allowlisted nor a known gap:\n" + string.Join("\n", unlisted));
+        Assert.True(stale.Count == 0, "known gaps that no longer occur (remove them):\n" + string.Join("\n", stale));
+    }
+
+    [Fact]
+    public void TheWalk_FlagsIdentifierIntegers_AndLeavesStringsAndOtherNamesAlone()
+    {
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        Walk(JsonNode.Parse("""{"id":5,"teamId":2,"items":[{"seq":1,"run":3,"deliverable":9}],"nested":{"ownerId":"A1","count":4,"valid":2,"width":12,"id2":1}}"""), "t", found);
+        Assert.Equal(["t:deliverable", "t:id", "t:run", "t:seq", "t:teamId"], found.ToArray());
+        found.Clear();
+        WalkText("plain words { not json", "t", found);
+        WalkText("""[{"id":1}]""", "t", found);
+        Assert.Equal(["t:id"], found.ToArray());
+    }
+}
