@@ -104,8 +104,48 @@ export function initials(name: string): string {
 /**
  * A member's state as its ring shows it, loudest first. stopped: the person stopped its last run, or a rate-limited
  * wait - a neutral ring that does not throb, never a failure and never "needs you". The label tells those two apart.
+ * paused: its last run ended on a usage limit and it resumes by itself - an amber ring that does not throb, never a
+ * failure and never "needs you".
  */
-export type MemberState = 'decision' | 'blocked' | 'failed' | 'running' | 'waiting' | 'stopped' | 'idle';
+export type MemberState = 'decision' | 'blocked' | 'failed' | 'running' | 'waiting' | 'paused' | 'stopped' | 'idle';
+
+/**
+ * A reset time in the person's own clock: "7:55 PM" today, "Dec 16, 7:55 PM" on another day (the locale's own form).
+ * Never UTC words. Empty for a value that is not a time. timeZone: a test seam (the default is the computer's own).
+ */
+export function localClock(iso: string, now: Date = new Date(), timeZone?: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const zone = timeZone ? { timeZone } : {};
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...zone });
+  const day = (x: Date) => x.toLocaleDateString('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', ...zone });
+  return day(d) === day(now) ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...zone })}, ${time}`;
+}
+
+/** The fields that say a member is paused for a usage limit (the core's card; older cores send none of them). */
+type LimitFields = Partial<Pick<AgentCard, 'attention' | 'pausedForLimit' | 'limitResumesAt' | 'limitResetKnown' | 'lastRunFailureClass' | 'lastRunReason'>>;
+
+/**
+ * The last run ended on a usage limit and the member resumes by itself: the core's pausedForLimit or attention
+ * "paused". A rate-limited wait (its own words) keeps its neutral look and label, so it is left out here.
+ */
+export function isPausedForLimit(card: LimitFields): boolean {
+  if (card.attention !== 'paused' && card.pausedForLimit !== true) return false;
+  return !isRateLimitedText(card.lastRunFailureClass ?? 'rate', card.lastRunReason);
+}
+
+/** "Paused: usage limit, resumes 7:55 PM" in local time; without a reset time "Paused: usage limit". */
+export function pausedLabel(card: Pick<LimitFields, 'limitResumesAt'>, now?: Date): string {
+  const at = card.limitResumesAt ? localClock(card.limitResumesAt, now) : '';
+  return at ? `Paused: usage limit, resumes ${at}` : 'Paused: usage limit';
+}
+
+/** The member's details line: "paused for usage limit · resumes 7:55 PM" (local time; "(estimated)" when the app chose the wait). */
+export function pausedLine(card: Pick<LimitFields, 'limitResumesAt' | 'limitResetKnown'>, now?: Date): string {
+  const at = card.limitResumesAt ? localClock(card.limitResumesAt, now) : '';
+  if (!at) return 'paused for usage limit · no reset time given';
+  return `paused for usage limit · resumes ${at}${card.limitResetKnown === false ? ' (estimated)' : ''}`;
+}
 
 /** The words a rate-limited wait uses. A usage limit is the same failure class without them. */
 export const RateLimitedWords = 'rate limited';
@@ -147,11 +187,13 @@ export function isPolicyRefusedStart(card: Partial<Pick<AgentCard, 'policyRefuse
     && (card.lastRunReason ?? '').includes(PolicyRefusedPhrase);
 }
 
-export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'lastRunReason' | 'decisionId' | 'waitState' | 'policyRefusedStart'>>): MemberState {
+export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Partial<Pick<AgentCard, 'lastRunFailureClass' | 'lastRunReason' | 'decisionId' | 'waitState' | 'policyRefusedStart' | 'pausedForLimit' | 'limitResumesAt' | 'limitResetKnown'>>): MemberState {
   const card = { ...input, state: cardState(input) };
   // An open decision (decisionId) waits on the person whatever else the card says.
   if (card.attention === 'decision' || card.decisionId != null) return 'decision';
   if (card.attention === 'blocked') return 'blocked';
+  // A usage limit ended the last run: paused until it resumes by itself (also while its work waits to start), never failed.
+  if (card.state !== 'running' && isPausedForLimit(card)) return 'paused';
   // A run the person stopped is recorded failed with class "stopped": it is stopped, whichever the core sent.
   const stopped = card.attention === 'stopped' || (card.attention === 'failed' && card.lastRunFailureClass === 'stopped');
   // A rate-limited wait is recorded failed with class "rate". The class and the reason decide, so attention "failed"
@@ -167,7 +209,7 @@ export function memberStateOf(input: Pick<AgentCard, 'state' | 'attention'> & Pa
 
 export const MemberStateLabel: Record<MemberState, string> = {
   decision: 'Needs you', blocked: 'Blocked', failed: 'Last run failed', running: 'Running', waiting: 'Waiting to start',
-  stopped: 'Stopped', idle: 'Idle',
+  paused: 'Paused: usage limit', stopped: 'Stopped', idle: 'Idle',
 };
 
 /** The failure class of a run whose agent finished, but whose branch the app could not bring into the team repository. */
@@ -177,8 +219,9 @@ export const NotBroughtIn = 'not_brought_in';
  * A member's state in words. A run that finished but whose work was not brought in says that, not "Last run failed":
  * the agent did its part, and what needs a look is the branch.
  */
-export function memberStateLabel(card: Parameters<typeof memberStateOf>[0]): string {
+export function memberStateLabel(card: Parameters<typeof memberStateOf>[0], now?: Date): string {
   const state = memberStateOf(card);
+  if (state === 'paused') return pausedLabel(card, now);
   // The ring reuses the neutral stopped colour. The label says which wait it is, including while the member waits to start.
   if ((state === 'stopped' || state === 'waiting') && isRateLimitedText(card.lastRunFailureClass, card.lastRunReason)) return 'Rate limited';
   // The ring stays the failed one. The words are the refusal, until a policy save clears the mark.

@@ -107,7 +107,7 @@ public class CompletedDeliverableLeftoverCardsTests
 
         p.Apply(Complete(22));
 
-        Assert.Equal(Lanes.NeedsYou, store.Card(fix.Id)!.Lane); // it stays, waiting on the person, as before
+        Assert.Equal(Lanes.Done, store.Card(fix.Id)!.Lane); // it ends with the deliverable, never raised
         Assert.Empty(Raises(store, fix.Id));
         Assert.Empty(LeftOutCards.Entries(store));
     }

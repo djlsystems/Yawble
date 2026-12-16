@@ -36,6 +36,16 @@ export function isRateLimitedFeed(row: { kind?: string | null; failureClass?: st
   return row.kind === 'failed' && isRateLimitedText(row.failureClass, row.text);
 }
 
+/**
+ * A failed row a usage limit ended (class "rate" without the rate-limited words): the member is paused and resumes by
+ * itself, so it shows the neutral tone and the verb "paused for usage limit", never as a failure.
+ */
+export function isLimitPauseFeed(row: { kind?: string | null; failureClass?: string | null; text?: string | null }): boolean {
+  return row.kind === 'failed' && row.failureClass === 'rate' && !isRateLimitedFeed(row);
+}
+/** The verb of a usage-limit row. */
+export const LimitPauseVerb = 'paused for usage limit';
+
 export interface MemberSnapshot {
   name: string; role: 'manager' | 'member'; state: MemberState; queued: number; statusLine: string | null; cli: string; id: number;
 }
@@ -297,14 +307,16 @@ export class MonitorModel {
     // A run the person stopped may come as kind "failed" with class "stopped": it plays as stopped.
     // A rate-limited wait may come as kind "failed" with class "rate": the same neutral play, its own verb.
     const rateLimited = isRateLimitedFeed(input);
-    const kind = rateLimited ? 'stopped' : feedKindOf(input);
+    // A usage limit ended the run: paused, the same neutral play, its own verb.
+    const limitPause = isLimitPauseFeed(input);
+    const kind = rateLimited || limitPause ? 'stopped' : feedKindOf(input);
     const row = kind === input.kind ? input : { ...input, kind };
     const v = verbs[row.kind];
     const target = row.member ? memberKey(row.team, row.member) : teamKey(row.team);
     const whoName = row.kind === 'instruction' ? row.member ?? row.team : row.member ?? row.from;
     this.activity.unshift({
       key: `m${row.seq}`, seq: row.seq, tone: row.kind === 'instruction' && row.from === 'person' ? 'person' : v.tone, team: row.team, member: row.member,
-      verb: rateLimited ? 'rate limited' : row.kind === 'instruction' ? `${row.from === 'person' ? 'You' : row.from === 'host' ? 'Schedule' : spaced(row.from)} told` : v.verb,
+      verb: rateLimited ? 'rate limited' : limitPause ? LimitPauseVerb : row.kind === 'instruction' ? `${row.from === 'person' ? 'You' : row.from === 'host' ? 'Schedule' : spaced(row.from)} told` : v.verb,
       who: spaced(whoName), text: row.text, at: row.at,
     });
     if (this.activity.length > this.keep) for (const gone of this.activity.splice(this.keep)) this.gathered.delete(gone.key);
@@ -350,9 +362,9 @@ export class MonitorModel {
         back('cross', 'fail', 'failed');
         break;
       case 'stopped':
-        // A stop, or a rate-limited wait: a small neutral burst and a word; no cross carried home, no sound, no need-you.
+        // A stop, a rate-limited wait or a usage-limit pause: a small neutral burst and a word; no cross carried home, no sound, no need-you.
         this.effects.push({ kind: 'burst', node: target, color: 'stopped', big: false, at: now });
-        this.effects.push({ kind: 'float', node: target, color: 'stopped', text: rateLimited ? 'rate limited' : 'stopped', at: now });
+        this.effects.push({ kind: 'float', node: target, color: 'stopped', text: rateLimited ? 'rate limited' : limitPause ? 'paused' : 'stopped', at: now });
         break;
       case 'blocked':
         this.effects.push({ kind: 'burst', node: target, color: 'blocked', big: true, at: now });

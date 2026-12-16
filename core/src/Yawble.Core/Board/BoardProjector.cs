@@ -34,6 +34,14 @@ public static class Lanes
 }
 
 /// <summary>
+/// A card closed by a sweep: its deliverable ended (completed or closed) or its backlog item was archived.
+/// </summary>
+/// <param name="PriorStatus">The card's status before: needs-decision means it had a question to close.</param>
+/// <param name="Deliverable">Its deliverable (the Manager's one summary is about it); null for a card with none.</param>
+/// <param name="Cause">What ended it, in words ("deliverable 5 completed", "backlog item B7 archived").</param>
+/// <param name="Note">The trail line written on the card (the audit line repeats it).</param>
+public sealed record SweptCard(long Card, string Title, string Team, string? Member, string PriorStatus, long? Deliverable, string Cause, string Note);
+/// <summary>
 /// Keeps the stored cards in step with the bus. Read in order, once:
 /// <list type="bullet">
 /// <item>An instruction to a member makes its card for that deliverable, or puts new work on it (back to queued, To Do).
@@ -440,10 +448,19 @@ public sealed class BoardProjector(BoardStore store)
                 store.AddMarker(card.Id, card.Deliverable, card.Member, TimeMarkers.Expired, _at!);
                 continue;
             }
-            if (m.Type == MessageTypes.DeliverableClosed && card.Lane != Lanes.Done && Lanes.Loudness(card.Status) > 0)
+            // A card waiting on the person (Needs You) goes to Done with the deliverable, completed or closed: nobody works it
+            // any more. Its unanswered question is closed as obsolete by the board's sweep (see Swept).
+            if (m.Type is MessageTypes.DeliverableClosed or MessageTypes.DeliverableCompleted && card.Lane != Lanes.Done
+                && (card.Lane == Lanes.NeedsYou || Lanes.Loudness(card.Status) > 0))
             {
+                var closed = m.Type == MessageTypes.DeliverableClosed;
+                var cause = $"deliverable {m.CorrelationId} {(closed ? "closed" : "completed")}";
+                var note = $"closed with deliverable {m.CorrelationId}, {(closed ? "closed" : "completed")}";
+                if (closed && Text(p, "reason") is { } why) note += $" ({why})";
+                if (card.Status == "needs-decision") note += "; its unanswered question was closed as obsolete";
                 store.Save(card with { Status = "done", Lane = Lanes.Done }, _at);
-                store.AddTrail(card.Id, Who(m.Source), "deliverable closed", Text(p, "reason") ?? "closed without being declared complete", _at);
+                store.AddTrail(card.Id, Who(m.Source), closed ? "deliverable closed" : "deliverable done", note, _at);
+                Swept.Add(new SweptCard(card.Id, card.Title, card.Team, card.Member, card.Status, m.CorrelationId, cause, note));
                 continue;
             }
             // A member's card waiting on the person stays; the Manager's own card of the deliverable ends with it.
@@ -471,6 +488,12 @@ public sealed class BoardProjector(BoardStore store)
         if (m.Type == MessageTypes.DeliverableCompleted) RaiseLeftOut(m.CorrelationId);
         if (m.Type == MessageTypes.DeliverableCompleted && store.ItemDispatchedAs(m.CorrelationId) is { State: "ready" } item) store.SaveItem(item with { State = "declared" });
     }
+
+    /// <summary>
+    /// The cards a deliverable's end moved out of Needs You to Done since the board last took them (<see cref="BoardService"/>
+    /// closes their questions, writes their audit lines and tells the Manager once per deliverable).
+    /// </summary>
+    public List<SweptCard> Swept { get; } = [];
 
     /// <summary>How many cards were raised in Needs you as left out of Done since this projector was made.</summary>
     public int LeftOutRaised { get; private set; }
