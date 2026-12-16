@@ -20,10 +20,10 @@ export interface ComplianceLine { kind: 'update_due' | 'out_of_policy'; text: st
 export function complianceLine(p: ComputerPolicyDoc | null | undefined): ComplianceLine | null {
   if (!p?.managed) return null;
   const org = p.org?.trim() || 'your organization';
-  const state = p.compliance?.state;
+  const state = p.compliance?.update;
   if (state === 'out_of_policy') return { kind: 'out_of_policy', text: `This computer is out of ${org}'s policy until it is updated.` };
   if (state === 'update_due' || state === 'cannot_enforce') {
-    const date = dueDateText(p.compliance?.dueBy);
+    const date = dueDateText(p.compliance?.updateDueBy);
     return { kind: 'update_due', text: `A newer Yawble is required by ${org}${date ? ` by ${date}` : ''}.` };
   }
   return null;
