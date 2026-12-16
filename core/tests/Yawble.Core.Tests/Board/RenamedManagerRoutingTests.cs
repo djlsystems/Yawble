@@ -96,7 +96,7 @@ public class RenamedManagerRoutingTests
     [Theory]
     [InlineData(MessageTypes.Failed)]
     [InlineData(MessageTypes.Blocked)]
-    public void CompletingTheDeliverable_SendsBossLoudCardToDone_AMembersBlockedCardStays(string loud)
+    public void CompletingTheDeliverable_SendsBossLoudCardToDone_AMembersBlockedCardGoesToo(string loud)
     {
         var (db, store, p) = Board();
         using var _ = db;
@@ -114,8 +114,8 @@ public class RenamedManagerRoutingTests
         Assert.Equal("done", b.Status);
         Assert.Contains(store.Trail(boss.Id), t => t.Kind == "deliverable done");
         var priya = store.CardOf(Team, "DeveloperPriya", 30)!;
-        Assert.Equal(Lanes.NeedsYou, priya.Lane);
-        Assert.Equal("blocked", priya.Status);
+        Assert.Equal(Lanes.Done, priya.Lane);
+        Assert.Equal("done", priya.Status);
     }
 
     [Fact]
@@ -150,10 +150,10 @@ public class RenamedManagerRoutingTests
         p.Apply(M(MessageTypes.Progress, new { status = "still writing" }, $"{Team}/Manager", 51));
         Assert.Contains(store.Trail(card.Id), t => t.Kind == "progress" && t.Text == "still writing");
 
-        // Its blocked card waits on the person when the deliverable completes.
+        // Its blocked card ends with the deliverable, as any member's does.
         p.Apply(M(MessageTypes.Blocked, new { reason = "needs a decision" }, $"{Team}/Manager", 50));
         p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "done" }, $"{Team}/Boss", 50));
-        Assert.Equal(Lanes.NeedsYou, store.Card(card.Id)!.Lane);
+        Assert.Equal(Lanes.Done, store.Card(card.Id)!.Lane);
     }
 
     [Fact]

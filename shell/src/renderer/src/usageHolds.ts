@@ -1,5 +1,6 @@
 import { ref } from 'vue';
-import { USAGE_HOLDS, USAGE_HOLD_RESUME, type AgentCard, type UsageHold } from '../../shared/coreTypes';
+import { USAGE_HOLDS, USAGE_HOLD_RESUME, type AgentCard, type TeamLimitWait, type UsageHold } from '../../shared/coreTypes';
+import { localClock } from './faces/faces';
 import type { YawbleApi } from '../../shared/ipc';
 import { cliLabel } from './agentClis';
 import { sendsChangeEvents } from './usePoll';
@@ -43,12 +44,19 @@ export function holdAgentName(h: Pick<UsageHold, 'agent'>): string {
   return h.agent ? cliLabel(h.agent) : 'the agent';
 }
 
-/** Local time of a reset, in the person's own clock ("14:05", or with the day when it is not today). */
+/** Local time of a reset, in the person's own clock ("7:55 PM", or with the day when it is not today): the member card's form. */
 export function localResetTime(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+  return localClock(iso, now);
+}
+
+/** The team header's limit wait from app.overview's limitWait, as a timed hold of the agent (no Resume key: the notice reads bus.usageHolds). */
+export function holdOfLimitWait(w: TeamLimitWait | null | undefined, team: string): UsageHold | null {
+  if (!w || !w.resumesAt) return null;
+  return {
+    failedSeq: 0, deliverable: 0, key: '', scope: 'member', member: `${team}/${w.members[0] ?? ''}`, agent: w.agent ?? null, credential: null,
+    kind: 'usage', until: w.resumesAt, resetKnown: w.resetKnown, actionRequired: false, step: 0, reason: null, evidence: null,
+    since: w.resumesAt, active: true, endedBy: null,
+  };
 }
 
 /** A hold with no time to wait for: the Yawble Cloud monthly cap (or any limit the provider gave no reset for and the app does not time). */

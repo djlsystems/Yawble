@@ -81,7 +81,7 @@ public class ManagerByRoleTesterChecks
         using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
-        Assert.Equal((false, true, false), ThreeUses(store, p, Team, name, "Boss", 100));
+        Assert.Equal((false, true, true), ThreeUses(store, p, Team, name, "Boss", 100));
     }
 
     [Theory]
@@ -122,7 +122,7 @@ public class ManagerByRoleTesterChecks
         using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
-        Assert.Equal((false, true, false), ThreeUses(store, p, Team, "Boss", "Manager", 500));
+        Assert.Equal((false, true, true), ThreeUses(store, p, Team, "Boss", "Manager", 500));
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public class ManagerByRoleTesterChecks
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, "search", "Manager", "Manager", 600));
-        Assert.Equal((false, true, false), ThreeUses(store, p, "search", "Boss", "Manager", 700));
+        Assert.Equal((false, true, true), ThreeUses(store, p, "search", "Boss", "Manager", 700));
     }
 
     /// <summary>A real bus: "payments" created with Manager "Boss" plus members "Manager" and "Dev"; "search" with the default Manager.</summary>
@@ -192,7 +192,7 @@ public class ManagerByRoleTesterChecks
         await rig.Board.ProjectAsync(Ct);
         Assert.False(rig.Store.CardOf(Team, "Dev", d)!.AwaitingManager);
 
-        // Boss's failed card ends with its deliverable; the member named Manager's failed card waits on the person.
+        // A deliverable's completion sends a failed card of either to Done (the board's sweep).
         var a = rig.Instruct(Team, "Boss", MessageTypes.PersonSource);
         var b = rig.Instruct(Team, "Manager", MessageTypes.PersonSource);
         var failed = JsonSerializer.Serialize(Failure);
@@ -206,7 +206,12 @@ public class ManagerByRoleTesterChecks
         rig.Append(MessageTypes.DeliverableCompleted, """{"delivered":"done"}""", $"{Team}/Boss", b);
         await rig.Board.ProjectAsync(Ct);
         Assert.Equal(Lanes.Done, rig.Store.Card(boss.Id)!.Lane);
-        Assert.Equal(Lanes.NeedsYou, rig.Store.Card(named.Id)!.Lane);
+        Assert.Equal(Lanes.Done, rig.Store.Card(named.Id)!.Lane);
+
+        // The member named Manager has another open card.
+        var open = rig.Instruct(Team, "Manager", MessageTypes.PersonSource);
+        await rig.Board.ProjectAsync(Ct);
+        named = rig.Store.CardOf(Team, "Manager", open)!;
 
         // A Boss report in another deliverable does not fall back to its open failed card; the named member's does.
         var c = rig.Instruct(Team, "Boss", MessageTypes.PersonSource);

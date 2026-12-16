@@ -77,7 +77,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
     /// <summary>
     /// What the member needs from a person, loudest first: "decision" (a question of its is open), "blocked" (its last
     /// report said it is blocked), "failed" (its last run failed), "stopped" (the person stopped its last run: shown
-    /// quietly, not as a failure); null when nothing. The faces' rings show it.
+    /// quietly, not as a failure), "paused" (its last run ended on a usage or rate limit; it resumes by itself); null when nothing. The faces' rings show it.
     /// </summary>
     internal static string? Attention(AgentCard card, IReadOnlySet<string> asking, IReadOnlyDictionary<string, Message> reports)
     {
@@ -85,6 +85,7 @@ internal sealed class MonitorRoutes(BusEngine bus, Monitor.StepFeed? steps, Moni
         if (card.State == "running") return null;
         if (reports.TryGetValue(card.Member.Name, out var last) && last.Type == MessageTypes.Blocked) return "blocked";
         if (card.LastRunStopped) return "stopped";
+        if (card.PausedForLimit) return "paused";
         return card.LastRunFailed ? "failed" : null;
     }
 
