@@ -583,6 +583,7 @@ public sealed class CoreServices : IAsyncDisposable
         ComputerPolicy = Yawble.Core.Link.ComputerPolicy.Attach(Link, _dataDir, _log);
         PolicyView = new Yawble.Core.Link.PolicyView(ComputerPolicy);
         Window.ComputerPolicy = PolicyView;
+        Bus.PolicyDefaultAgent = () => PolicyView.Default() is { } d && PolicyView.IsModelAllowed(d.Agent, d.Model) ? d.Agent : null;
         Yawble.Core.Link.OrgActionsManagedBy.Attach(Link.Actions, ComputerPolicy);
         // An org agent.run gets the same policy file a member's Yawble Agent run does, written fresh before each launch.
         OrgAgentSteps.Environment = Yawble.Core.Link.YawbleAgentSteps.PolicyEnvironment(ComputerPolicy.AgentFile,
@@ -799,7 +800,8 @@ public sealed class CoreServices : IAsyncDisposable
         _agentInfoRpc = Launch.Launcher is null ? null : new Yawble.Core.Agents.AgentInfoRpc(Launch.Launcher, AgentDefaults, catalog, Clis,
             new Yawble.Core.Launch.RunRecordStore(_database), _memberDirectory, new Yawble.Core.Agents.WindowsUpdateTerminal(), AgentResolver, AgentChangeLog,
             // yawble-agent is installed and updated here, from Yawble Cloud's release list (SHA-256 checked).
-            new Yawble.Core.Agents.YawbleAgentInstaller());
+            new Yawble.Core.Agents.YawbleAgentInstaller())
+        { PolicyOf = () => PolicyView };
         // The read-only code browser of members' clones (watched while a member runs or a Code dialog is open on it).
         CodeBrowser = OwnAsync(new Yawble.CodeBrowser.CodeBrowserService(new Yawble.Core.Code.CodeHost(Bus, Runs, Events, Policies)));
         CodeBrowser.Start();

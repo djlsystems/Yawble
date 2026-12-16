@@ -48,6 +48,9 @@ public sealed partial class BusEngine
     /// <summary>Generate's run (Settings > Teams): the Concierge's default agent asked once for popular first names of a country (set by the app).</summary>
     public Func<string, CancellationToken, Task<IReadOnlyList<string>>>? NameGenerator { get; set; }
 
+    /// <summary>The agent the computer policy names as the default: the Manager of a new team when no choice is saved (never replaces one).</summary>
+    public Func<string?>? PolicyDefaultAgent { get => _hiring.PolicyDefaultAgent; set => _hiring.PolicyDefaultAgent = value; }
+
     // ---------------------------------------------------------------- the Concierge
 
     /// <summary>The saved default agent for new Concierge conversations; null = the first available on this computer.</summary>
