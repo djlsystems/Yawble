@@ -366,6 +366,38 @@ In every mode these run unsigned (and `warn` does not log them): `device.enroll`
 own reads for its org dashboard, which come in the site's session `org-hub` with read access: `org.summary`,
 `org.summary.watch`, `org.summary.unwatch`, `logs.tail`, `logs.untail` and `stats.workSeries`.
 
+#### When the organization sets the mode
+
+An organization's computer policy can decide the mode. Then `signing` (in `link.devices` and in every `device.status`
+and `device.enroll` answer) is the mode in effect, and `signingManagedBy` is `{org, version}`: the organization's name
+(null when it is not named) and the policy version. Without a policy `signingManagedBy` is null; an older computer
+leaves the field out, and the window and the remote view read that as null.
+
+- In Settings › Cloud Link the three choices show the mode in effect, locked, with "<Mode>, set by <Organization>".
+  The window reads `signingManagedBy` from the core first and falls back to the policy it already loaded.
+- `link.setSigning` is refused with `policy_locked` ("the signed-calls mode is set by your organization's computer
+  policy"). The window words it "Your organization sets this mode, so it cannot be changed here."
+- Enrolling, approving, denying and removing browsers work as in any mode.
+
+### What the remote view shows
+
+The remote view keeps a banner in one corner while its browser needs attention. It never raises it from the status
+check alone:
+
+- **Waiting for approval**: after `device.enroll`, with the fingerprint to compare. "Approve it in the Yawble window on
+  the computer; check the fingerprint <fingerprint>." It follows `device.status` until the request is approved, denied
+  or gone.
+- **This device is not enrolled on <computer>**: shown only when the computer is in **required** mode (or did not say
+  its mode) and a call from this view was just refused for a missing or unknown key: `remote_unsigned`, `unknown key`
+  or `another person's key`. In **warn** and **off** nothing is refused, so nothing shows. The banner offers a device
+  name and **Enrol**, and says when a request was denied or expired (10 minutes) and when it can ask again. It goes
+  when the device is enrolled, or when the computer's mode is no longer required.
+- **This device's clock differs from <computer>**: a call refused as `stale`. It is not an enrolment problem: the banner
+  says to set this device's clock, and that enrolling again will not help. It shows only in **required** mode.
+- **This view cannot sign its calls**: the browser gives the page no place to keep a device key.
+
+**Not now** hides the banner until the computer asks again.
+
 ### What the app keeps
 
 `cloud-link-devices.json`, next to `cloud-link.json` in the app's data folder, holds the mode and, per person, their
