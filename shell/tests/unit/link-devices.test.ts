@@ -24,6 +24,7 @@ function pendingOf(kid: string, over: Partial<LinkPendingDevice> = {}): LinkPend
 function start(): LinkDevices {
   return {
     signing: 'warn',
+    signingManagedBy: null,
     people: [
       { user: 'ana@example.com', access: 'full', devices: [
         { kid: KID_A, fingerprint: 'AAAA-BBBB-CCCC-DDDD', name: 'Work Chrome', enrolledAt: '2026-12-01T10:00:00Z', lastUsedAt: null },
@@ -125,6 +126,36 @@ describe('Settings › Cloud Link: the signing mode', () => {
     expect(w.get('[data-test=link-signing-locked]').text()).toMatch(/, set by Acme$/);
     await w.get('[data-test=link-signing-off]').trigger('change');
     expect(f.calls.map((c) => c.method)).toEqual(['link.devices']);
+  });
+
+  it('signingManagedBy from the core: the mode in effect shown chosen, every choice off, "set by <Org>", nothing sent; a push that clears it unlocks', async () => {
+    const f = fake({ ...start(), signing: 'required', signingManagedBy: { org: 'Acme', version: 3 } });
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect((w.get('[data-test=link-signing-required]').element as HTMLInputElement).checked).toBe(true);
+    for (const m of ['off', 'warn', 'required']) expect((w.get(`[data-test=link-signing-${m}]`).element as HTMLInputElement).disabled).toBe(true);
+    expect(w.get('[data-test=link-signing-locked]').text()).toBe('Required, set by Acme');
+    await w.get('[data-test=link-signing-off]').trigger('change');
+    expect(f.calls.map((c) => c.method)).toEqual(['link.devices']);
+    f.push({ signing: 'warn', signingManagedBy: null });
+    await flushPromises();
+    expect(w.find('[data-test=link-signing-locked]').exists()).toBe(false);
+    for (const m of ['off', 'warn', 'required']) expect((w.get(`[data-test=link-signing-${m}]`).element as HTMLInputElement).disabled).toBe(false);
+    expect((w.get('[data-test=link-signing-warn]').element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('a managed mode with no org name reads "set by your organization"; a policy_locked refusal says so', async () => {
+    const f = fake({ ...start(), signingManagedBy: { org: null, version: null } });
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-signing-locked]').text()).toBe('Warn (the default), set by your organization');
+    const g = fake();
+    const v = mount(LinkDevicesSection, { props: { api: g.api } });
+    await flushPromises();
+    g.refuseNext(coded('policy_locked', 'locked'));
+    await v.get('[data-test=link-signing-required]').setValue(true);
+    await flushPromises();
+    expect(v.get('[data-test=link-devices-error]').text()).toBe('Your organization sets this mode, so it cannot be changed here.');
   });
 
   it('sets the mode with link.setSigning and shows the answer', async () => {

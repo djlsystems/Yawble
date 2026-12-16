@@ -2,7 +2,8 @@ import { reactive } from 'vue';
 import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
 import type { YawbleApi } from '../../shared/ipc';
-import type { SigningMode } from '../../shared/methods';
+import type { SigningManagedBy, SigningMode } from '../../shared/methods';
+import { managedBy } from './linkDevices';
 
 // The remote view's device enrolment and call signing. On each connection the view asks the computer device.status for its key: "enrolled" turns
 // signing on (every call but device.enroll / device.status goes out with `sig`); anything else leaves calls unsigned
@@ -13,7 +14,10 @@ import type { SigningMode } from '../../shared/methods';
 // again, Enrol waits until then, and the view keeps asking device.status every 3 s meanwhile, so an "Allow it after all"
 // on the computer turns signing on with no second Enrol. At retryAt the denial is over: back to not enrolled. Without a
 // retryAt (an older computer) a denial reads as before: Enrol at once, no polling.
-// With the computer's signing mode off, a device that is not enrolled shows no banner (nothing asks for a signature).
+// The "not enrolled" banner shows only in the computer's Required mode, after a call from this view was refused for
+// a missing or unknown key (remote_unsigned, unknown key, another person's key). In Warn and Off nothing is refused,
+// so nothing shows; the status check alone never raises it. A refusal as stale (this device's clock differs from the
+// computer's) is not an enrolment problem: the banner then says so in its own words.
 //
 // The key is a DeviceSigner: the local IndexedDB key, or in the cloud site's frame the site's page (parentSigner.ts);
 // the view enrols and signs the same way with either. A call the signer cannot sign now goes out unsigned.
@@ -61,6 +65,10 @@ export interface DeviceView {
   retryAt: string | null;
   /** The computer's signing mode (device.status); null until known or from an older computer. */
   signing: SigningMode | null;
+  /** The organization whose computer policy sets that mode (org null: not named); null when the computer decides. */
+  managedBy: SigningManagedBy | null;
+  /** Set while the banner shows a refusal that enrolling does not fix: the device's clock differs from the computer's. */
+  problem: 'clock' | null;
 }
 
 /** A time of day in the browser's own zone and locale (9:58 AM); the text as sent when it does not parse. */
@@ -102,19 +110,24 @@ export interface DeviceSigning {
 }
 
 /** A device.status / device.enroll answer as the view reads it: anything missing or of the wrong kind is null. */
-interface StateAnswer { state: string | null; deniedAt: string | null; retryAt: string | null; signing: SigningMode | null }
+interface StateAnswer {
+  state: string | null; deniedAt: string | null; retryAt: string | null; signing: SigningMode | null;
+  /** undefined: the answer does not say (an older computer); null: the computer decides. */
+  managedBy: SigningManagedBy | null | undefined;
+}
 
 function readAnswer(answer: unknown): StateAnswer {
-  const o = (answer ?? {}) as { state?: unknown; deniedAt?: unknown; retryAt?: unknown; signing?: unknown };
+  const o = (answer ?? {}) as { state?: unknown; deniedAt?: unknown; retryAt?: unknown; signing?: unknown; signingManagedBy?: unknown };
   const text = (v: unknown) => (typeof v === 'string' ? v : null);
   const s = o.signing;
   return {
     state: text(o.state), deniedAt: text(o.deniedAt), retryAt: text(o.retryAt),
     signing: s === 'off' || s === 'warn' || s === 'required' ? s : null,
+    managedBy: 'signingManagedBy' in o ? managedBy(o.signingManagedBy) : undefined,
   };
 }
 
-/** The phases whose banner says "This device is not enrolled": none shows while the computer's signing is off. */
+/** The phases whose banner says "This device is not enrolled": each shows only after a refusal, in Required mode. */
 const NOT_ENROLLED: ReadonlySet<DevicePhase> = new Set<DevicePhase>(['unknown', 'denied', 'expired']);
 
 export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
@@ -122,7 +135,10 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   const view = reactive<DeviceView>({
     phase: 'checking', show: false, fingerprint: null, computer: opts.computer ?? null,
     deviceName: defaultDeviceName(opts.userAgent), message: null, deniedAt: null, retryAt: null, signing: null,
+    managedBy: null, problem: null,
   });
+  /** A call from this view was refused for want of an enrolled key, since the device was last enrolled. */
+  let refused = false;
   let call: YawbleApi['call'] | null = null;
   let key: DeviceSigner | null = null;
   let keyLoad: Promise<DeviceSigner | null> | null = null;
@@ -150,8 +166,11 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
   };
 
+  /** Whether the computer refuses what is not signed: Required, or a mode it did not say (only Required refuses). */
+  const requires = () => view.signing === null || view.signing === 'required';
+
   /** Whether a phase may show its banner under the computer's signing mode. */
-  const allowed = (phase: DevicePhase) => !(view.signing === 'off' && NOT_ENROLLED.has(phase));
+  const allowed = (phase: DevicePhase) => !NOT_ENROLLED.has(phase) || (refused && requires());
 
   /** Moves to a phase: any poll or denial timer of the old one stops (follow starts the new one's). */
   const set = (phase: DevicePhase, show: boolean, message: string | null = null) => {
@@ -160,12 +179,15 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     view.show = show && allowed(phase);
     view.message = message;
     if (phase !== 'denied') { view.deniedAt = null; view.retryAt = null; }
+    if (phase === 'enrolled') { refused = false; view.problem = null; }
   };
 
   const takeSigning = (a: StateAnswer) => {
+    if (a.managedBy !== undefined) view.managedBy = a.managedBy;
     if (!a.signing) return;
     view.signing = a.signing;
-    if (!allowed(view.phase)) view.show = false;
+    if (!requires()) { refused = false; view.problem = null; }
+    if (!allowed(view.phase) || (view.problem && !requires())) view.show = false;
   };
 
   /** Applies a device.status / device.enroll answer. */
@@ -290,12 +312,18 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
     active: (method) => view.phase === 'enrolled' && !!key && !UNSIGNED_METHODS.has(method),
     sign: (method, params): Promise<CallSig | null> => (key ? key.sign(method, params) : Promise.resolve(null)),
     refused: (code, message) => {
-      if (code === 'remote_bad_signature' && /unknown key/i.test(message)) {
+      if (code === 'remote_bad_signature' && /stale/i.test(message)) {
+        // Not an enrolment problem: the two clocks differ. Only Required shows it.
+        view.problem = requires() ? 'clock' : null;
+        view.show = requires();
+      } else if (code === 'remote_bad_signature' && /unknown key|another person's key/i.test(message)) {
         // The computer no longer knows this key (removed): unsigned from now on, then ask where it stands.
+        refused = true;
         set('unknown', true);
         void check();
       } else if (code === 'remote_unsigned') {
-        view.show = true;
+        refused = true;
+        view.show = requires();
       }
     },
   };

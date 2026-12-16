@@ -81,10 +81,13 @@ function noticeRevoked(kid: string) { return state.value?.revokedKeys.find((k) =
 
 // The organization's computer policy may decide the mode: the choice then shows that mode, locked, "Set by <Org>".
 const policy = usePolicy(props.api);
+// The core says it too (signingManagedBy on link.devices, its signing being the mode in effect): that is read first.
 const lockedMode = computed<SigningMode | null>(() => {
+  if (state.value?.signingManagedBy) return state.value.signing;
   const m = policy.policy.value?.managed ? policy.policy.value.signingMode : null;
   return m && SIGNING_MODES.includes(m) ? m : null;
 });
+const lockedOrg = computed(() => state.value?.signingManagedBy?.org ?? policy.org.value);
 void policy.load();
 function setSigning(mode: SigningMode) {
   if (lockedMode.value) return;
@@ -146,7 +149,7 @@ onBeforeUnmount(() => { off?.(); if (retryTimer) clearTimeout(retryTimer); });
           <span><b>{{ SIGNING_LABEL[m] }}</b> <span class="muted small" :data-test="`link-signing-${m}-text`">{{ SIGNING_TEXT[m] }}</span></span>
         </label>
       </div>
-      <p v-if="lockedMode" class="locked" data-test="link-signing-locked"><ManagedBy :org="policy.org.value" :prefix="`${SIGNING_LABEL[lockedMode]}, set by`" /></p>
+      <p v-if="lockedMode" class="locked" data-test="link-signing-locked"><ManagedBy :org="lockedOrg" :prefix="`${SIGNING_LABEL[lockedMode]}, set by`" /></p>
 
       <div v-if="state.pending.length" class="pending" data-test="link-pending">
         <p v-for="p in state.pending" :key="p.kid" class="row" data-test="link-pending-row">

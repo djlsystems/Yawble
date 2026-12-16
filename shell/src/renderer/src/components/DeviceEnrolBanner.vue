@@ -26,7 +26,12 @@ function enrol() { void props.device.enrol(name.value); }
 
 <template>
   <section v-if="view.show" class="device-enrol" data-test="device-enrol" :data-phase="view.phase" role="region" aria-label="Device enrolment">
-    <template v-if="view.phase === 'no-storage'">
+    <template v-if="view.problem === 'clock'">
+      <p class="lead" data-test="device-enrol-lead">This device's clock differs from {{ computer }}</p>
+      <p data-test="device-enrol-clock">The computer refused a call because its time is too far from this device's time. Set this device's clock
+        to the right time; enrolling it again will not help.</p>
+    </template>
+    <template v-else-if="view.phase === 'no-storage'">
       <p class="lead" data-test="device-enrol-lead">This view cannot sign its calls</p>
       <p>The browser gives this page no place to keep a device key, so {{ computer }} sees its calls as unsigned.</p>
     </template>

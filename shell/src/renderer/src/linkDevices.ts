@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import type {
   LinkAdminKey, LinkAdminNotice, LinkAttachOffer, LinkDeniedDevice, LinkDevices, LinkOfferedAdminKey, LinkPendingDevice,
-  LinkRevokedAdminKey, LinkYuriRequest, SigningMode,
+  LinkRevokedAdminKey, LinkYuriRequest, SigningManagedBy, SigningMode,
 } from '../../shared/methods';
 import { errorCode, errorText } from './api';
 
@@ -22,11 +22,22 @@ export const SIGNING_TEXT: Record<SigningMode, string> = {
   required: 'Only calls signed by a device you approved here run; enrolling a browser and the site\'s dashboard reads still work.',
 };
 
+/** A signingManagedBy field as the screens read it: anything but an object is null (the computer decides). */
+export function managedBy(v: unknown): SigningManagedBy | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as { org?: unknown; version?: unknown };
+  return {
+    org: typeof o.org === 'string' && o.org.trim() ? o.org : null,
+    version: typeof o.version === 'number' ? o.version : null,
+  };
+}
+
 /** link.devices' answer as the screens read it: an older core (or none) gives no lists, and the mode defaults to warn. */
 export function devicesOf(d: unknown): LinkDevices {
   const o = (d && typeof d === 'object' ? d : {}) as Partial<LinkDevices>;
   return {
     signing: SIGNING_MODES.includes(o.signing as SigningMode) ? o.signing as SigningMode : 'warn',
+    signingManagedBy: managedBy(o.signingManagedBy),
     people: Array.isArray(o.people) ? o.people.map((p) => ({ ...p, devices: Array.isArray(p.devices) ? p.devices : [] })) : [],
     pending: Array.isArray(o.pending) ? o.pending : [],
     yuriRequests: Array.isArray(o.yuriRequests) ? o.yuriRequests : [],
@@ -146,6 +157,7 @@ export function deviceErrorText(e: unknown, what: 'request' | 'denied' | 'device
     return 'That device is no longer enrolled on this computer. ' + errorText(e);
   }
   if (code === 'bad_params') return 'The app refused this: ' + errorText(e);
+  if (code === 'policy_locked') return 'Your organization sets this mode, so it cannot be changed here.';
   return errorText(e);
 }
 

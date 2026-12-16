@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+﻿// @vitest-environment happy-dom
 // The remote view's signed calls (remoteApi.ts with deviceEnrol.ts) and its Enrol banner (DeviceEnrolBanner.vue),
 // as the computer expects them: unsigned until device.status says "enrolled", then every call goes
 // out with `sig` and no outer params; an "unknown key" refusal asks device.status again and falls back to unsigned with
@@ -40,6 +40,9 @@ const sock = () => FakeSocket.all[FakeSocket.all.length - 1];
 const subtle = globalThis.crypto.subtle;
 const fromB64url = (s: string) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
+/** The computer refuses a call of this view for want of an enrolled key (what raises the banner). */
+const refuse = (device: DeviceSigning) => device.signer.refused('remote_unsigned', 'This device is not enrolled on this computer.', 'teams.list');
+
 /** Waits (real time) until `cond` holds. */
 async function until(cond: () => boolean, ms = 2000): Promise<void> {
   const end = Date.now() + ms;
@@ -77,10 +80,12 @@ function view(status: () => string | Error, instanceId: string | null = 'inst-7'
 }
 
 describe('signing the calls', () => {
-  it('unenrolled: calls go out unsigned with their params, and the banner shows', async () => {
+  it('unenrolled: calls go out unsigned with their params, and the banner waits for a refusal', async () => {
     const { device, api } = view(() => 'unknown');
     await device.check();
     expect(device.view.phase).toBe('unknown');
+    expect(device.view.show).toBe(false);
+    refuse(device);
     expect(device.view.show).toBe(true);
     expect(sock().sent.find((m) => m.method === 'device.status')).toMatchObject({ params: { kid: key.kid } });
     expect(sock().sent.find((m) => m.method === 'device.status')!.sig).toBeUndefined();
@@ -179,15 +184,25 @@ describe('refusals', () => {
     expect(last.sig).toBeUndefined();
   });
 
-  it('another bad_signature reason (stale) keeps signing and does not show the banner', async () => {
-    const { device, api } = view(() => 'enrolled');
-    await device.check();
-    sock().reply = ((orig) => (m: Sent) => m.method === 'teams.list'
-      ? { error: { code: 'remote_bad_signature', message: "This call's signature was refused (stale)." } }
-      : orig!(m))(sock().reply);
-    await expect(api('teams.list')).rejects.toThrow(/stale/);
-    expect(device.view.phase).toBe('enrolled');
-    expect(device.view.show).toBe(false);
+  it('stale (the clocks differ) keeps signing; Required shows its own clock message, not the enrol one; Warn and Off show nothing', async () => {
+    for (const [signing, shown] of [['required', true], ['warn', false], ['off', false]] as const) {
+      const { device, api } = statusView(() => ({ state: 'enrolled', signing }));
+      await device.check();
+      sock().reply = (m) => m.method === 'device.status'
+        ? { result: { state: 'enrolled', signing } }
+        : { error: { code: 'remote_bad_signature', message: "This call's signature was refused (stale)." } };
+      await expect(api('teams.list')).rejects.toThrow(/stale/);
+      expect(device.view.phase).toBe('enrolled');
+      expect(device.view.show).toBe(shown);
+      const w = mount(DeviceEnrolBanner, { props: { device } });
+      if (shown) {
+        expect(device.view.problem).toBe('clock');
+        expect(w.get('[data-test=device-enrol-lead]').text()).toBe("This device's clock differs from this computer");
+        expect(w.find('[data-test=device-enrol-clock]').exists()).toBe(true);
+        expect(w.find('[data-test=device-enrol-submit]').exists()).toBe(false);
+      } else expect(w.find('[data-test=device-enrol]').exists()).toBe(false);
+      w.unmount();
+    }
   });
 
   it('remote_unsigned shows the banner again after Not now', async () => {
@@ -226,6 +241,7 @@ describe('enrolling', () => {
     vi.useFakeTimers();
     const { device, sent } = enrolView('pending', ['pending', 'pending', 'enrolled']);
     await device.check();
+    refuse(device);
     const w = mount(DeviceEnrolBanner, { props: { device } });
     expect(w.get('[data-test=device-enrol-lead]').text()).toBe('This device is not enrolled on this computer');
     expect(w.get('[data-test=device-enrol-fingerprint]').text()).toBe(key.fingerprint);
@@ -262,6 +278,7 @@ describe('enrolling', () => {
     vi.useFakeTimers();
     const { device } = enrolView('pending', ['denied']);
     await device.check();
+    refuse(device);
     await device.enrol('Laptop');
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(device.view.phase).toBe('denied');
@@ -274,6 +291,7 @@ describe('enrolling', () => {
     vi.useFakeTimers();
     const { device, sent } = enrolView('pending', ['pending']);
     await device.check();
+    refuse(device);
     await device.enrol('Laptop');
     await vi.advanceTimersByTimeAsync(POLL_LIMIT_MS + POLL_MS);
     expect(device.view.phase).toBe('expired');
@@ -309,6 +327,7 @@ describe('enrolling', () => {
     vi.useFakeTimers();
     const { device, sent } = enrolView('pending', ['denied']);
     await device.check();
+    refuse(device);
     await device.enrol('Laptop');
     await vi.advanceTimersByTimeAsync(POLL_MS);
     const w = mount(DeviceEnrolBanner, { props: { device } });
@@ -347,7 +366,7 @@ function statusView(status: () => Record<string, unknown>, enroll: () => Record<
   };
   sock().open();
   const count = (method: string) => sock().sent.filter((m) => m.method === method).length;
-  return { device, count };
+  return { device, count, api: asLoose(api.call) };
 }
 
 describe('denied with a time to ask again', () => {
@@ -368,9 +387,10 @@ describe('denied with a time to ask again', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
     const { device, count } = statusView(() => (Date.now() < Date.parse(RETRY_AT)
-      ? { state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT, signing: 'warn' }
-      : { state: 'unknown', signing: 'warn' }));
+      ? { state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT, signing: 'required' }
+      : { state: 'unknown', signing: 'required' }));
     await device.check();
+    refuse(device);
     expect(device.view.phase).toBe('denied');
     expect(device.view.retryAt).toBe(RETRY_AT);
     const w = mount(DeviceEnrolBanner, { props: { device } });
@@ -408,6 +428,7 @@ describe('denied with a time to ask again', () => {
     vi.setSystemTime(new Date('2026-12-02T10:09:00Z'));
     const { device } = statusView(() => ({ state: 'denied', deniedAt: DENIED_AT, retryAt: RETRY_AT }));
     await device.check();
+    refuse(device);
     expect(device.view.phase).toBe('unknown');
     expect(device.view.show).toBe(true);
   });
@@ -458,42 +479,77 @@ describe('denied with a time to ask again', () => {
 });
 
 describe('the banner and the computer\'s signing mode', () => {
-  it('signing off: no "not enrolled" banner (unknown or denied); warn and required keep it', async () => {
-    for (const [signing, shown] of [['off', false], ['warn', true], ['required', true]] as const) {
+  it('the status check alone never shows the banner, in any mode', async () => {
+    for (const signing of ['off', 'warn', 'required'] as const) {
       const { device } = statusView(() => ({ state: 'unknown', signing }));
       await device.check();
       expect(device.view.signing).toBe(signing);
       expect(device.view.phase).toBe('unknown');
+      expect(device.view.show).toBe(false);
+    }
+  });
+
+  it('Required plus a refusal shows the banner; Warn and Off never do, even after a refusal', async () => {
+    for (const [signing, shown] of [['off', false], ['warn', false], ['required', true]] as const) {
+      const { device } = statusView(() => ({ state: 'unknown', signing }));
+      await device.check();
+      refuse(device);
       expect(device.view.show).toBe(shown);
       const w = mount(DeviceEnrolBanner, { props: { device } });
       expect(w.find('[data-test=device-enrol]').exists()).toBe(shown);
       if (shown) expect(w.get('[data-test=device-enrol-lead]').text()).toBe('This device is not enrolled on this computer');
       w.unmount();
     }
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
-    const { device } = statusView(() => ({ state: 'denied', deniedAt: '2026-12-02T09:58:00Z', retryAt: '2026-12-02T10:08:00Z', signing: 'off' }));
-    await device.check();
-    expect(device.view.phase).toBe('denied');
-    expect(device.view.show).toBe(false);
   });
 
-  it('an older computer that sends no signing keeps today\'s banner', async () => {
+  it('a refusal for a bad signature, a replay or a malformed call is a fault, not an enrolment: no banner', async () => {
+    const { device } = statusView(() => ({ state: 'unknown', signing: 'required' }));
+    await device.check();
+    for (const why of ['bad signature', 'replay', 'malformed']) {
+      device.signer.refused('remote_bad_signature', `This call's signature was refused (${why}).`, 'teams.list');
+      expect(device.view.show).toBe(false);
+    }
+  });
+
+  it('another person\'s key in Required is refused as not enrolled: the banner shows', async () => {
+    const { device } = statusView(() => ({ state: 'unknown', signing: 'required' }));
+    await device.check();
+    device.signer.refused('remote_bad_signature', "This call's signature was refused (another person's key).", 'teams.list');
+    expect(device.view.show).toBe(true);
+  });
+
+  it('an older computer that sends no signing: a refusal shows the banner (only Required refuses), a check alone does not', async () => {
     const { device } = statusView(() => ({ state: 'unknown' }));
     await device.check();
     expect(device.view.signing).toBeNull();
+    expect(device.view.show).toBe(false);
+    refuse(device);
     expect(device.view.show).toBe(true);
   });
 
-  it('signing turned off while denied hides the banner at the next poll', async () => {
+  it('signing turned down from Required while denied hides the banner at the next poll', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-02T09:59:00Z'));
-    let signing = 'warn';
+    let signing = 'required';
     const { device } = statusView(() => ({ state: 'denied', deniedAt: '2026-12-02T09:58:00Z', retryAt: '2026-12-02T10:08:00Z', signing }));
     await device.check();
+    refuse(device);
     expect(device.view.show).toBe(true);
-    signing = 'off';
+    signing = 'warn';
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(device.view.show).toBe(false);
+  });
+
+  it('reads who sets the mode: signingManagedBy from device.status, null when the computer decides, kept when an answer omits it', async () => {
+    let answer: Record<string, unknown> = { state: 'unknown', signing: 'required', signingManagedBy: { org: 'Acme', version: 4 } };
+    const { device } = statusView(() => answer);
+    await device.check();
+    expect(device.view.managedBy).toEqual({ org: 'Acme', version: 4 });
+    answer = { state: 'unknown', signing: 'warn', signingManagedBy: null };
+    await device.check();
+    expect(device.view.managedBy).toBeNull();
+    answer = { state: 'unknown', signing: 'warn' };
+    await device.check();
+    expect(device.view.managedBy).toBeNull();
   });
 });

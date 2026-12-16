@@ -88,7 +88,13 @@ export interface DeviceEnrollAnswer {
   deniedAt?: string; retryAt?: string;
 }
 /** device.status's answer: deniedAt / retryAt as in device.enroll's; signing is the computer's mode (absent from an older computer). */
-export interface DeviceStatusAnswer { state: DeviceState; deniedAt?: string; retryAt?: string; signing?: SigningMode }
+export interface DeviceStatusAnswer {
+  state: DeviceState; deniedAt?: string; retryAt?: string; signing?: SigningMode;
+  /** Who decides the signing mode: the organization's computer policy and its version; null when the computer decides. Absent from an older computer. */
+  signingManagedBy?: SigningManagedBy | null;
+}
+/** The organization whose computer policy sets the signing mode (org null: it is not named), and the policy version in effect. */
+export interface SigningManagedBy { org: string | null; version: number | null }
 /** One enrolled device of a person. Times are ISO 8601; lastUsedAt null until a signed call used it. */
 export interface LinkDevice { kid: string; fingerprint: string; name: string; enrolledAt: string; lastUsedAt: string | null }
 /** A device that waits for approval in the window: user and cloudAccess are the cloud's word. */
@@ -134,7 +140,10 @@ export interface LinkYuriRequest {
 }
 /** link.devices (and every link.* device call, and the link.devicesChanged push). */
 export interface LinkDevices {
+  /** The mode in effect: the organization's when signingManagedBy is set (link.setSigning is then refused with policy_locked). */
   signing: SigningMode;
+  /** Absent from an older core: read as null. */
+  signingManagedBy: SigningManagedBy | null;
   people: { user: string; access: 'full' | 'read'; devices: LinkDevice[] }[];
   pending: LinkPendingDevice[];
   /** Absent from an older core: the screens read it as []. */
