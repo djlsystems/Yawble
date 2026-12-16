@@ -103,7 +103,9 @@ public sealed class CatalogOrderTests
             if (allowed.Any(a => rel.EndsWith(a, StringComparison.Ordinal))) continue;
             var lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
-                if (sorts.IsMatch(lines[i]) && lines[i].Contains("model", StringComparison.OrdinalIgnoreCase))
+                // PolicyView.Describe sorts the allowed list's agent ids (the dictionary keys); "models" is only the loop variable on that line.
+                if (rel.EndsWith("Link/PolicyView.cs", StringComparison.Ordinal) && lines[i].Contains("a.OrderBy(k => k.Key, StringComparer.Ordinal)", StringComparison.Ordinal)) continue;
+                else if (sorts.IsMatch(lines[i]) && lines[i].Contains("model", StringComparison.OrdinalIgnoreCase))
                     found.Add($"{rel}:{i + 1} {lines[i].Trim()}");
         }
         Assert.True(found.Count == 0, "Sort models with CatalogOrder, not here:\n" + string.Join("\n", found));
