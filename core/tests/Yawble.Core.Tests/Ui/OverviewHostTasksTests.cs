@@ -92,8 +92,8 @@ public class OverviewHostTasksTests
         var listed = Assert.Single(await rig.HostTasksAsync())!;
         Assert.Equal("release-mac", listed["task"]!.GetValue<string>());
         Assert.Equal("Beta", listed["team"]!.GetValue<string>());
-        Assert.Equal(rig.TeamId, listed["teamId"]!.GetValue<long>());
-        Assert.Equal(run, listed["runId"]!.GetValue<long>());
+        Assert.Equal((await rig.Engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == rig.TeamId).Uid, listed["teamId"]!.GetValue<string>());
+        Assert.Equal(run, WireId.Number(listed["runId"]));
         Assert.Equal("2026-12-05T09:00:00.0000000Z", listed["startedAt"]!.GetValue<string>());
         Assert.Null(listed["script"]);
         Assert.Equal(["task", "team", "teamId", "runId", "startedAt", "script", "state", "values", "requestedBy", "member", "deliverable", "waitsFor", "coveredBy", "coverNote"],
@@ -119,7 +119,7 @@ public class OverviewHostTasksTests
         var earlier = rig.Start("release-mac");
 
         var listed = await rig.HostTasksAsync();
-        Assert.Equal([earlier, later], listed.Select(n => n!["runId"]!.GetValue<long>()).ToArray());
+        Assert.Equal([earlier, later], listed.Select(n => WireId.Number(n!["runId"])).ToArray());
         Assert.Equal(["release-mac", "release-linux"], listed.Select(n => n!["task"]!.GetValue<string>()).ToArray());
     }
 
@@ -169,8 +169,8 @@ public class OverviewHostTasksTests
         var byAgent = rig.Start("release-linux", "Beta/Manager");
 
         var listed = await rig.HostTasksAsync();
-        Assert.Equal("Release watcher", listed.Single(n => n!["runId"]!.GetValue<long>() == byScript)!["script"]!.GetValue<string>());
-        Assert.Null(listed.Single(n => n!["runId"]!.GetValue<long>() == byAgent)!["script"]);
+        Assert.Equal("Release watcher", listed.Single(n => WireId.Number(n!["runId"]) == byScript)!["script"]!.GetValue<string>());
+        Assert.Null(listed.Single(n => WireId.Number(n!["runId"]) == byAgent)!["script"]);
 
         // The script run ended (stopped): nothing waits on the task run any more, which runs on to its end.
         scripts.EndRun(scriptRun, ScriptRunStatus.Stopped, null, "stopped by the person");

@@ -261,8 +261,8 @@ public class CompletedDeliverableLeftoverCardsTests
         Assert.Equal(1, overview["needsYou"]!.GetValue<int>());
         var alert = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "card")!;
         Assert.Equal($"Card {verify.Id} was left In Progress when deliverable {d} completed: move it to Done or give it back to a member.", alert["title"]!.GetValue<string>());
-        Assert.Equal(verify.Id, alert["cardId"]!.GetValue<long>());
-        Assert.Equal(verify.Id, overview["newest"]!["cardId"]!.GetValue<long>());
+        Assert.Equal(verify.Id, WireId.Number(alert["cardId"]));
+        Assert.Equal(verify.Id, WireId.Number(overview["newest"]!["cardId"]));
         Assert.Equal("payments", alert["team"]!.GetValue<string>());
 
         // The person moves it to Done: the entry goes, and the screens are told on the board's next page.
