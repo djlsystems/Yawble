@@ -72,6 +72,7 @@ public sealed class PolicyLinkMessagesTests : IDisposable
         var (odd, _, _) = Make(Require, "dev");
         odd.Handle(Latest());
         Assert.Equal("ok", odd.Compliance().State);
+        File.Delete(Path.Combine(_dir, PolicyLinkMessages.FileName));
         var (bad, _, _) = Make(Require);
         bad.Handle(Latest("abc"));
         Assert.Null(bad.Latest);

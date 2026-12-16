@@ -152,7 +152,7 @@ public sealed class PolicyView(ComputerPolicyStore store)
     {
         ["managed"] = false, ["org"] = null, ["version"] = null, ["restrictsAgents"] = false, ["allowed"] = new JsonObject(),
         ["default"] = null, ["signingMode"] = null, ["requireLatest"] = null,
-        ["compliance"] = new JsonObject { ["defaultAllowed"] = null, ["agentsLimited"] = false },
+        ["compliance"] = new JsonObject { ["defaultAllowed"] = null, ["agentsLimited"] = false, ["update"] = PolicyLinkMessages.Ok, ["updateDueBy"] = null },
     };
 
     private static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var t) ? t.Trim() : null;
