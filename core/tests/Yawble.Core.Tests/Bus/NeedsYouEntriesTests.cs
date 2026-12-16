@@ -80,6 +80,93 @@ public class NeedsYouEntriesTests
         Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root]));
     }
 
+    private static Message MemberBlock(out Message root, out Message blocked)
+    {
+        root = M(1, "agent.instruction.Alpha/Manager", MessageTypes.PersonSource, BatchText.InstructionPayload("build the release"));
+        blocked = M(2, MessageTypes.Blocked, "Alpha/Dev", """{"reason":"which database should the migration use?"}""");
+        return blocked;
+    }
+
+    [Fact]
+    public void AMembersBlock_IsNotAnEntry_WhileItsManagerHasHadLessThan15Minutes()
+    {
+        var b = MemberBlock(out var root, out var blocked);
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", b.OccurredAt));
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", b.OccurredAt.AddMinutes(14)));
+    }
+
+    [Fact]
+    public void AMembersBlock_TheManagerAnswers_ClearsWithNoBellAtAnyPoint()
+    {
+        MemberBlock(out var root, out var blocked);
+        var tell = M(3, "agent.instruction.Alpha/Dev", "Alpha/Manager", BatchText.InstructionPayload("use the shared one"));
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked, tell], "Manager", blocked.OccurredAt.AddMinutes(5)));
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked, tell], "Manager", blocked.OccurredAt.AddMinutes(60)));
+    }
+
+    [Fact]
+    public void AMembersBlock_TheManagerLeavesFor15Minutes_RingsAndNamesTheQuestion()
+    {
+        MemberBlock(out var root, out var blocked);
+        var progress = M(3, MessageTypes.Progress, "Alpha/Manager", """{"status":"thinking"}""");
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked, progress], "Manager", blocked.OccurredAt.AddMinutes(15))!;
+        Assert.Equal("Dev", entry.Member);
+        Assert.Contains("which database should the migration use?", entry.Ask);
+        Assert.Contains("Manager", entry.Ask);
+        Assert.Contains("has not answered", entry.Ask);
+    }
+
+    [Fact]
+    public void AManagersOwnBlock_RingsAtOnce()
+    {
+        var root = M(1, "agent.instruction.Alpha/Manager", MessageTypes.PersonSource, BatchText.InstructionPayload("build"));
+        var blocked = M(2, MessageTypes.Blocked, "Alpha/Manager", """{"reason":"pick the vendor"}""");
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", blocked.OccurredAt)!;
+        Assert.Equal("pick the vendor", entry.Ask);
+    }
+
+    [Fact]
+    public async Task AMembersBlock_ThroughTheEngine_IsNotInTheBellUntilTheFallback()
+    {
+        var runner = new ScriptedRunner();
+        runner.On("Alpha/Dev", async (run, ct) =>
+        {
+            await run.BlockedAsync("which database?", ct: ct);
+            return RunResult.Ok;
+        });
+        var (db, clock, engine) = await Start(runner);
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "build the release", ct: Ct);
+            await Quiet(engine);
+            await engine.PersonTellAsync("Alpha", "Dev", "build it", root.Seq, Ct);
+            await Quiet(engine);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            Assert.Empty(engine.BlockedOnPersonNow());
+            clock.Advance(TimeSpan.FromMinutes(16));
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            var entry = Assert.Single(engine.BlockedOnPersonNow());
+            Assert.Contains("which database?", entry.Ask);
+        }
+    }
+
+    [Fact]
+    public void RoleTexts_PinTheBlockRule()
+    {
+        var asm = typeof(NeedsYouRules).Assembly;
+        string Read(string name)
+        {
+            using var s = asm.GetManifestResourceStream("Yawble.Core.Roles." + name)!;
+            using var r = new StreamReader(s);
+            return r.ReadToEnd();
+        }
+        Assert.Contains("A block is a question for", Read("member.md").Replace("\r", "").Replace("\n  ", " "));
+        var manager = Read("manager.md").Replace("\r", "").Replace("\n", " ");
+        Assert.Contains("answer it yourself if the brief or the code answers it", manager);
+        Assert.Contains("only a decision for the person", manager);
+    }
+
     // ------------------------------------------------------------------ the stalled entry
 
     [Fact]
@@ -185,8 +272,12 @@ public class NeedsYouEntriesTests
             await engine.PersonTellAsync("Alpha", "Dev", "sign the build", root.Seq, Ct);
             await Quiet(engine);
             await engine.CheckStallsAsync(clock.Now, Ct);
+            Assert.Empty(engine.BlockedOnPersonNow());
+            clock.Advance(TimeSpan.FromMinutes(16));
+            await engine.CheckStallsAsync(clock.Now, Ct);
             var b = Assert.Single(engine.BlockedOnPersonNow());
-            Assert.Equal(("Dev", "need the signing password", root.Seq), (b.Member, b.Ask, b.Deliverable));
+            Assert.Equal(("Dev", root.Seq), (b.Member, b.Deliverable));
+            Assert.Contains("need the signing password", b.Ask);
 
             var ex = await Assert.ThrowsAsync<BusRefusal>(() => engine.ReplyToBlockedAsync("Alpha", root.Seq, "   ", Ct));
             Assert.Equal("empty_reply", ex.Code);
