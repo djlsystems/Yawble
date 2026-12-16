@@ -78,7 +78,9 @@ public static class ComputerPolicy
     {
         var store = new ComputerPolicyStore(dataDir, () => link.InstanceId, log);
         store.ForgetIfDetached();
-        link.Devices.ManagedSigning = new PolicyView(store).SigningMode;
+        var view = new PolicyView(store);
+        link.Devices.ManagedSigning = view.SigningMode;
+        link.Devices.ManagedSigningBy = () => view.SigningMode() is null ? null : (view.Org, view.Version);
         var actions = link.Actions;
         actions.SetHandler(OrgActionKind.Policy, new ComputerPolicyHandler(store, actions.Store, () => OrgName(link), () => actions.Changed?.Invoke()));
         actions.PolicyVersion = () => store.Version;
