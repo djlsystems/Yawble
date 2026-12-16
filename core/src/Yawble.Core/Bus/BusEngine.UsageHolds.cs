@@ -126,23 +126,7 @@ public sealed partial class BusEngine
     /// automatic resume still left): nothing is the person's move for them. Switch agent and Resume now are optional. An untimed
     /// hold, or one whose automatic resumes are used up, is not here: the person is asked, and that question counts.
     /// </summary>
-    public Task<IReadOnlyList<LimitWait>> LimitWaitsAsync(CancellationToken ct) =>
-        WithGate(() =>
-        {
-            var keys = AgentKeys();
-            var now = _store.Clock.GetUtcNow();
-            var holds = UsageHolds.Read(_store, now, keys).Where(h => h.Active && h.Until is not null && !h.ActionRequired
-                && (h.ResetKnown || h.Step + 1 < MaxAutomaticResumes)).ToList();
-            var list = new List<LimitWait>();
-            if (holds.Count == 0) return (IReadOnlyList<LimitWait>)list;
-            foreach (var m in _store.MemberRows())
-            {
-                var q = $"{m.Team}/{m.Name}";
-                var mine = holds.Where(h => h.Holds(q, keys(q))).OrderByDescending(h => h.Until).FirstOrDefault();
-                if (mine is not null) list.Add(new LimitWait(m.TeamId, m.Team, m.Name, mine.Until!.Value, mine.ResetKnown, mine.Agent, mine.Kind, mine.Deliverable));
-            }
-            return list;
-        }, ct);
+    public Task<IReadOnlyList<LimitWait>> LimitWaitsAsync(CancellationToken ct) => Screens.LimitWaitsForScreenAsync(AgentIdOf, MaxAutomaticResumes, ct);
 
     /// <summary>The holds now: the active ones, or with <paramref name="all"/> every recent one (ended ones say how).</summary>
     public Task<IReadOnlyList<UsageHold>> UsageHoldsAsync(bool all, CancellationToken ct) =>
