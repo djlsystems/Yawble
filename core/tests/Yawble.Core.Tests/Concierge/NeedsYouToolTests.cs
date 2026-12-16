@@ -145,7 +145,7 @@ public class NeedsYouToolTests : IDisposable
 
     private static JsonObject Alert(string kind, string id, string fingerprint, string title) => new()
     {
-        ["kind"] = kind, ["id"] = id, ["fingerprint"] = fingerprint, ["title"] = title, ["team"] = "Alpha", ["teamUid"] = "0194c1a0-0000-7000-8000-000000000001", ["at"] = "2031-03-04T21:45:00.0000000Z",
+        ["kind"] = kind, ["id"] = id, ["fingerprint"] = fingerprint, ["title"] = title, ["team"] = "Alpha", ["teamId"] = "0194c1a0-0000-7000-8000-000000000001", ["at"] = "2031-03-04T21:45:00.0000000Z",
     };
 
     [Fact]

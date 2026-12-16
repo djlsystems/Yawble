@@ -127,9 +127,9 @@ public class DeliverablesPageTests
 
         var r = Row(all, idle);
         Assert.Equal(("Alpha", rig.Teams["Alpha"], "Fix the login bug", "open", "idle"),
-            (S(r["team"]), (await rig.Engine.TeamKeysAsync(Ct)).Single(k => S(r["teamUid"]) == k.Uid).TeamId, S(r["title"]), S(r["state"]), S(r["status"])));
+            (S(r["team"]), (await rig.Engine.TeamKeysAsync(Ct)).Single(k => S(r["teamId"]) == k.Uid).TeamId, S(r["title"]), S(r["state"]), S(r["status"])));
         Assert.Equal("Ada", S(r["owner"]));
-        Assert.False(r.ContainsKey("ownerId") || r.ContainsKey("teamId")); // no integer id on the wire
+        Assert.False(r.ContainsKey("ownerId")); // no integer id on the wire
         Assert.NotNull(r["expiresAt"]); // idle: the expiry countdown
         Assert.Null(r["item"]);         // started by a tell, not the backlog
         Assert.Empty(r["members"]!.AsArray());
@@ -296,8 +296,8 @@ public class DeliverablesPageTests
 
         var row = Row(await rig.List(), a);
         Assert.Equal(Yawble.Core.Teams.Ident.Format(alpha.Key, Yawble.Core.Teams.IdentKind.Deliverable, a), S(row["id"]));
-        Assert.Equal((alpha.Uid, alpha.Key), (S(row["teamUid"]), S(row["teamKey"])));
-        Assert.False(row.ContainsKey("teamId") || row.ContainsKey("ownerId"));
+        Assert.Equal((alpha.Uid, alpha.Key), (S(row["teamId"]), S(row["teamKey"])));
+        Assert.False(row.ContainsKey("ownerId"));
         Assert.All(row["members"]!.AsArray(), m => Assert.False(m!.AsObject().ContainsKey("id")));
 
         // The uid names the team, the identifier the deliverable; the old whole numbers still work.

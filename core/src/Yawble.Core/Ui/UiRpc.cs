@@ -114,21 +114,18 @@ public sealed class UiRpc
     /// here, once, and the integers stay inside the core. A uid no team has is no_such_team; text that names no deliverable
     /// is left for the route to refuse as it always did.
     /// </summary>
-    private async Task<RpcArgs> ResolveNamesAsync(RpcArgs p, CancellationToken ct)
+    public async Task ResolveNamesAsync(JsonObject? o, CancellationToken ct)
     {
-        if (p.Object is not { } o) return p;
+        if (o is null) return;
         var uid = o["teamId"] is JsonValue t && t.TryGetValue<string>(out var s) && !long.TryParse(s, out _) ? s.Trim() : null;
         var deliverable = o["deliverable"] is JsonValue d && d.TryGetValue<string>(out var text) && Teams.Ident.Read(text) is { Kind: null or Teams.IdentKind.Deliverable } read ? read.Number : (long?)null;
-        if (uid is null && deliverable is null) return p;
-        var copy = (JsonObject)o.DeepClone();
         if (uid is not null)
         {
             var row = (await _bus.TeamKeysForScreenAsync(ct)).FirstOrDefault(k => string.Equals(k.Uid, uid, StringComparison.OrdinalIgnoreCase));
-            if (row is not null) copy["teamId"] = row.TeamId;
+            if (row is not null) o["teamId"] = row.TeamId;
             else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
         }
-        if (deliverable is { } n) copy["deliverable"] = n;
-        return new RpcArgs(copy);
+        if (deliverable is { } n) o["deliverable"] = n;
     }
 
     private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)
@@ -137,7 +134,7 @@ public sealed class UiRpc
             return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p.Object, ct);
         try
         {
-            p = await ResolveNamesAsync(p, ct);
+            await ResolveNamesAsync(p.Object, ct);
             var route = _routes.Find(method) ?? throw new RpcException("unknown_method", $"no method named '{method}'");
             return await route.Handler(p, ct);
         }

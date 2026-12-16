@@ -225,7 +225,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         var node = S(r.Summary)!.AsObject();
         node["id"] = Shown(keys, r.TeamId, Teams.IdentKind.Deliverable, r.Summary.Id);
         node["team"] = r.Team;
-        node["teamUid"] = keys.GetValueOrDefault(r.TeamId)?.Uid;
+        node["teamId"] = keys.GetValueOrDefault(r.TeamId)?.Uid;
         node["teamKey"] = keys.GetValueOrDefault(r.TeamId)?.Key;
         node["status"] = r.Status;
         node["waitingFor"] = r.WaitingFor;

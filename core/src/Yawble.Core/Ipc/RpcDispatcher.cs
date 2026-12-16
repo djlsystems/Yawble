@@ -76,6 +76,9 @@ public sealed class RpcDispatcher(
             // A file or long text sent in pieces is put into the call here, so the call runs and is recorded as if
             // it had carried the content itself.
             uploads?.Resolve(actor, method, parameters);
+            // A team named by its uid in teamId, or a deliverable by its identifier, becomes the number every route reads,
+            // for every area's methods alike.
+            if (ui is not null && parameters is not null) await ui.ResolveNamesAsync(parameters, ct).ConfigureAwait(false);
             var result = await DispatchAsync(method, parameters, ct).ConfigureAwait(false);
             audit?.Record(actor, method, parameters, "done", names);
             return result;
