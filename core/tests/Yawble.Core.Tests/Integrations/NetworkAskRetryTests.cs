@@ -421,14 +421,15 @@ public sealed class NetworkAskRetryBoardTests
         Assert.NotEqual(first.CorrelationId, retryDeliverable);
         var lines = shown!.Split('\n').Where(l => l.TrimStart().StartsWith("card ", StringComparison.Ordinal)).ToList();
         var line = Assert.Single(lines); // the blocked card only: the retry is not a card of its own
-        Assert.Contains($"card {card.Id}:", line);
-        Assert.Contains($"(retried in deliverable {retryDeliverable})", line);
-        Assert.Contains($"retried in deliverable {retryDeliverable} (a host the person allowed after it was blocked)", cardShown);
+        Assert.Contains($"card {Yawble.Core.Teams.Ident.Format("PAY", Yawble.Core.Teams.IdentKind.Card, card.Id)}:", line);
+        var retryShown = Yawble.Core.Teams.Ident.Format("PAY", Yawble.Core.Teams.IdentKind.Deliverable, retryDeliverable!.Value);
+        Assert.Contains($"(retried in deliverable {retryShown})", line);
+        Assert.Contains($"retried in deliverable {retryShown} (a host the person allowed after it was blocked)", cardShown);
         Assert.Contains("retry: Retried in deliverable", cardShown);
 
         var json = (JsonObject)(await service.DispatchAsync("board.card", new JsonObject { ["id"] = card.Id }, Ct))!;
         var retry = Assert.Single(json["retries"]!.AsArray());
-        Assert.Equal(retryDeliverable, retry!["deliverable"]!.GetValue<long>());
+        Assert.Equal(retryDeliverable, WireId.Number(retry!["deliverable"]));
         var payload = (await bus.MessagesFromAsync(0, 500, Ct)).Single(m => m.Seq == retryDeliverable).Payload;
         Assert.Contains($"\"retryOfCards\":[{card.Id}]", payload);
     }

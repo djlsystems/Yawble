@@ -46,7 +46,7 @@ public class HostTaskCoverOverviewTests
         public async Task<JsonObject> RowAsync(long runId)
         {
             var overview = (await _ui.DispatchAsync("app.overview", null, Ct))!;
-            return overview["hostTasks"]!.AsArray().Single(n => n!["runId"]!.GetValue<long>() == runId)!.AsObject();
+            return overview["hostTasks"]!.AsArray().Single(n => WireId.Number(n!["runId"]) == runId)!.AsObject();
         }
 
         public ValueTask DisposeAsync() => _engine.DisposeAsync();
@@ -85,7 +85,7 @@ public class HostTaskCoverOverviewTests
     {
         var by = row["coveredBy"]!.AsObject();
         Assert.Equal(["runId", "relation", "commit", "coveringCommit"], by.Select(p => p.Key).ToArray());
-        Assert.Equal(runId, by["runId"]!.GetValue<long>());
+        Assert.Equal(runId, WireId.Number(by["runId"]));
         Assert.Equal(relation, by["relation"]!.GetValue<string>());
         Assert.Equal(commit, by["commit"]!.GetValue<string>());
         Assert.Equal(coveringCommit, by["coveringCommit"]!.GetValue<string>());
@@ -115,8 +115,13 @@ public class HostTaskCoverOverviewTests
         JsonNode? runs;
         using (Actor.Use(Actor.Window))
             runs = await new HostTaskRpc(f.Svc, _ => ["main"]).DispatchAsync("tasks.runs", new JsonObject { ["teamId"] = f.TeamId }, Ct);
-        var listed = runs!.AsArray().Single(r => r!["id"]!.GetValue<long>() == joined.RunId.Value)!;
-        Assert.Equal(listed["coveredBy"]!.ToJsonString(), row["coveredBy"]!.ToJsonString());
+        var listed = runs!.AsArray().Single(r => WireId.Number(r!["id"]) == joined.RunId.Value)!;
+        var listedBy = listed["coveredBy"]!.AsObject();
+        var rowBy = row["coveredBy"]!.AsObject();
+        Assert.Equal(listedBy.Select(p => p.Key), rowBy.Select(p => p.Key));
+        Assert.Equal(WireId.Number(listedBy["runId"]), WireId.Number(rowBy["runId"]));
+        foreach (var key in new[] { "relation", "commit", "coveringCommit" })
+            Assert.Equal(listedBy[key]!.ToJsonString(), rowBy[key]!.ToJsonString());
 
         await FinishAllAsync(f, c);
     }

@@ -392,7 +392,7 @@ public class DeliverableStallWatchTests
             Assert.Equal(("plan the work (stalled)", "Alpha"), (alert["title"]!.GetValue<string>(), alert["team"]!.GetValue<string>()));
             Assert.Equal("stalled", overview["newest"]!["kind"]!.GetValue<string>());
             var listed = Assert.Single(overview["stalls"]!.AsArray())!;
-            Assert.Equal((root.Seq, "Alpha"), (listed["deliverable"]!.GetValue<long>(), listed["team"]!.GetValue<string>()));
+            Assert.Equal((root.Seq, "Alpha"), (WireId.Number(listed["deliverable"]),listed["team"]!.GetValue<string>()));
 
             // The person's word moves it: the Needs you entry goes.
             await engine.PersonTellAsync("Alpha", "Manager", "carry on", root.Seq, Ct);

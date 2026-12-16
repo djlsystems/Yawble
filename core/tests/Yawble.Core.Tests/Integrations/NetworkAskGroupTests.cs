@@ -342,6 +342,7 @@ public sealed class NetworkAskCardHostsTests
         var boardStore = new BoardStore(db.ConnectionString);
         string? badPlan = null, planned = null, badEdit = null, told = null, requested = null;
         long cardId = 0;
+        var cardIdent = "";
         var managerRuns = 0;
         var adaRan = false;
         var runner = new ScriptedRunner()
@@ -350,9 +351,10 @@ public sealed class NetworkAskCardHostsTests
                 if (Interlocked.Increment(ref managerRuns) > 1) return RunResult.Ok;
                 badPlan = (await Call(run, "board", new { action = "plan", title = "Restore", hosts = new[] { "api.nuget.org", "10.0.0.5" } })).Text;
                 planned = (await Call(run, "board", new { action = "plan", title = "Restore", body = "restore the packages", hosts = new[] { "API.nuget.org", "https://registry.npmjs.org/x", "api.nuget.org" } })).Text;
-                cardId = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
-                badEdit = (await Call(run, "board", new { action = "edit", card = cardId, hosts = new[] { "pypi.org:443" } })).Text;
-                told = (await Call(run, "tell", new { member = "Ada", instruction = "Restore the packages", card = cardId })).Text;
+                cardIdent = System.Text.RegularExpressions.Regex.Match(planned, @"card ([A-Z0-9]+-\d+)").Groups[1].Value;
+                cardId = Yawble.Core.Teams.Ident.Read(cardIdent)!.Number;
+                badEdit = (await Call(run, "board", new { action = "edit", card = cardIdent, hosts = new[] { "pypi.org:443" } })).Text;
+                told = (await Call(run, "tell", new { member = "Ada", instruction = "Restore the packages", card = cardIdent })).Text;
                 return RunResult.Ok;
             })
             .On("Alpha/Ada", async (run, ct) =>
