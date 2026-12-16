@@ -755,7 +755,7 @@ public sealed class CoreServices : IAsyncDisposable
     /// </summary>
     private void MakeCompanion()
     {
-        var companionRoute = Yawble.Core.Companion.CompanionHost.Route(ConciergeRoute, _backupRpc.DispatchAsync);
+        var companionRoute = Yawble.Core.Companion.CompanionHost.Route(ConciergeRoute, _backupRpc.DispatchAsync, () => Link.Status());
         // Disposed on the way out (after the endpoints): an approved run still under way is cancelled and ends Failed, audited.
         Companion = OwnAsync(new Yawble.Core.Companion.CompanionService(Bus, new Yawble.Core.Concierge.ConciergeStore(_database), companionRoute,
             (turn, book) => Concierge.Actions?.ForTurn(turn, book),
