@@ -223,7 +223,7 @@ public sealed partial class BusEngine
                 "from where it stopped.";
             _store.Append(new NewMessage(MessageTypes.Instruction(member), BatchText.InstructionPayload(text, new JsonObject { [RestartWakeMarker] = true }),
                 MessageTypes.HostSource, failed.Seq));
-            Log($"deliverable {failed.CorrelationId}: woke {member.Qualified}, whose run the stop cut off");
+            Log($"deliverable {Shown(member.TeamId, Teams.IdentKind.Deliverable, failed.CorrelationId)}: woke {member.Qualified}, whose run the stop cut off");
         }
     }
 
@@ -276,7 +276,7 @@ public sealed partial class BusEngine
             "Do not simply end your turn again. You are told this once per deliverable.";
         _store.Append(new NewMessage(MessageTypes.Instruction(run.Member), BatchText.InstructionPayload(text, new JsonObject { [IdleOfferMarker] = true }),
             MessageTypes.HostSource, run.Items[^1].Seq));
-        Log($"deliverable {correlation}: idle offer to {run.Member.Qualified}");
+        Log($"deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, correlation)}: idle offer to {run.Member.Qualified}");
         return true;
     }
 

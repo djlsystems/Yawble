@@ -37,6 +37,22 @@ public sealed partial class BusEngine
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, IReadOnlyList<string>> _teamKeysSeen = new();
 
+    /// <summary>
+    /// A row's number as a log line names it: its identifier (<c>ENG-R482</c>) when the team has a key, else the bare number.
+    /// Safe to call with or without the gate held: when the key is not yet known and the gate is taken, the number is shown bare.
+    /// </summary>
+    internal string Shown(long teamId, IdentKind kind, long number)
+    {
+        if (!_teamKeysSeen.ContainsKey(teamId))
+        {
+            if (!_gate.Wait(0)) return Ident.Show(null, kind, number);
+            try { KeysOfTeamGated(teamId); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return Ident.Show(null, kind, number); }
+            finally { _gate.Release(); }
+        }
+        return Ident.Show(_teamKeysSeen.TryGetValue(teamId, out var keys) ? keys : null, kind, number);
+    }
+
     /// <summary>The key suggested for a new team of this name: free of every key and old key on this computer.</summary>
     public Task<string> SuggestTeamKeyAsync(string? name, CancellationToken ct = default) =>
         WithGate(() => KeyRules.Suggest(name, _store.KeyTaken), ct);
