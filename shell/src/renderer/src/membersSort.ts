@@ -6,7 +6,7 @@ import type { YawbleApi } from '../../shared/ipc';
  * column keys) and a direction (asc or desc), or null when none is chosen (the members in the order given, the
  * default). One setting for every team. Same pattern as teamsSort.ts: a reactive shared value, kept on the computer
  * (app.membersSort / app.setMembersSort) when the person sorts, and read again each time a team page is shown
- * (syncMembersSort). The tiles do not follow it.
+ * (syncMembersSort). The tiles follow it too.
  *
  * The computer is what counts: the cloud's remote view runs these screens in a sandboxed frame with an opaque origin,
  * where localStorage throws or is gone on the next load. localStorage stays as this window's quick first guess until

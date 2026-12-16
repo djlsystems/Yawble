@@ -20,7 +20,8 @@ import MembersTable from './MembersTable.vue';
 import MembersToolbar from './MembersToolbar.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
 import { membersViewMode, setMembersViewMode, syncMembersViewMode, type MembersViewMode } from '../membersViewMode';
-import { syncMembersSort } from '../membersSort';
+import { membersSort, syncMembersSort } from '../membersSort';
+import { orderMembers } from '../membersOrder';
 import { useTeamActivity } from '../monitor/teamActivity';
 import { LogsDialog, TriggersDialog, GitDialog, TeamManageDialog, DocumentsDialog, CodeDialog } from '../lazy';
 import TileGrip from './TileGrip.vue';
@@ -72,6 +73,9 @@ const teamWaiting = computed(() => !props.team.archived && teamWaitsOnYou(props.
 const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
+// The tiles follow the sort chosen in Details (membersSort.ts) with the table's comparers; no sort: the order given.
+// The Manager is ordered with the others; New member stays in the page head, as New team does on the Teams page.
+const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name)));
 const decisions = ref<Decision[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
 const declineNote = ref<Record<number, string>>({});
@@ -574,8 +578,8 @@ defineExpose({ refresh, openDocuments });
     <!-- Questions left in deliverables that have ended: collapsed, apart from the open ones (not in Needs You). -->
     <OldQuestions :decisions="oldDecisions" :team-id="team.id" :api="api" @changed="oldAnswered" @closed="oldClosed" />
 
-    <!-- The members, under their own header (not the team title). New member, then Tiles or Details. Tiles stay in
-         the order given. Details is one row per member. A phone: one full-width tile per row, no handles. -->
+    <!-- The members, under their own header (not the team title). New member, then Tiles or Details. Tiles follow
+         the Details sort (none: the order given). Details is one row per member. A phone: one full-width tile per row, no handles. -->
     <div class="members-head">
       <span class="members-label">Members</span>
       <span class="head-actions">
@@ -596,7 +600,7 @@ defineExpose({ refresh, openDocuments });
         @logs="logsFor = `${$event.member.team}/${$event.member.name}`" @stop="stop($event)" @remove="remove($event)" />
     </template>
     <div v-else ref="grid" class="member-grid" :style="phone ? undefined : gridStyle" data-test="member-grid">
-      <div v-for="c in cards" :key="c.member.id" class="member-cell" data-test="member-cell">
+      <div v-for="c in tileCards" :key="c.member.id" class="member-cell" data-test="member-cell">
         <ScriptMemberPane v-if="c.kind === 'script'" :card="c" :api="api" />
         <MemberPane v-else :ref="(p) => setPaneRef(c.member.name, p)" :card="c" :api="api" :poll-ms="pollMs"
           :pending="busy.is(`member-${c.member.id}`, 'stop') ? 'stop' : busy.is(`member-${c.member.id}`, 'remove') ? 'remove' : null"
