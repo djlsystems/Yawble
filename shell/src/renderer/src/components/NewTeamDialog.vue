@@ -100,6 +100,18 @@ onMounted(async () => {
   await models.loadProfiles();
   await loadModels(form.managerCli);
 });
+// The organization's default agent and model (computer policy) is what the Manager starts on, once both it and the saved
+// team defaults are read, unless the person's saved team defaults name their own allowed agent (their choice stays; a
+// disallowed agent never stays). The person may still pick another allowed one.
+const defaultsRead = ref(false);
+let savedManagerCli = false;
+let policyApplied = false;
+watch([() => models.policy.defaultChoice.value, defaultsRead], ([d, read]) => {
+  if (!d || !read || policyApplied) return;
+  policyApplied = true;
+  if (savedManagerCli && !models.agentReason(form.managerCli)) return;
+  form.managerCli = d.agent as AgentCliId; form.managerModel = d.model; void loadModels(d.agent);
+}, { immediate: true });
 /** A role picked on a row: its agent and model come from the role's suggestion, and a blank name takes the role word. */
 function roleChanged(row: { name: string; cli: AgentCliId; model: string; role: string }) {
   const r = roles.value.find((x) => x.name === row.role);
@@ -121,7 +133,9 @@ const added = ref(new Set<number>());
 
 onMounted(async () => {
   let d: TeamDefaults;
-  try { d = await api.call('teams.defaults'); } catch { return; } // an older core: the built-in start
+  try { d = await api.call('teams.defaults'); } catch { defaultsRead.value = true; return; } // an older core: the built-in start
+  savedManagerCli = !!d.manager?.cli;
+  defaultsRead.value = true;
   // (a field the person already changed while this loaded is kept)
   if (d.manager?.name && form.managerName === 'Manager') form.managerName = d.manager.name;
   if (d.manager?.cli) { if (form.managerCli === 'claude') form.managerCli = d.manager.cli as AgentCliId; memberCli.value = d.manager.cli as AgentCliId; }
@@ -224,7 +238,7 @@ async function create() {
     <div class="agent row">
       <input v-model="form.managerName" data-test="manager-name" />
       <span class="chip">manager</span>
-      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged"><option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option></select>
+      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
       <AgentModelPicker :key="`manager-${form.managerCli}`" v-model="form.managerModel" class="model" test-id="manager-model" :models="modelsOf(form.managerCli)"
         :default-label="defaultLabel(form.managerCli)" :note="false" />
     </div>
@@ -235,7 +249,7 @@ async function create() {
         <option value="">no role</option>
         <option v-for="r in roles" :key="r.name" :value="r.name">{{ r.name }}</option>
       </select>
-      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)"><option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option></select>
+      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
       <AgentModelPicker :key="`member-${i}-${m.cli}`" v-model="m.model" class="model" :test-id="`member-model-${i}`" :models="modelsOf(m.cli)"
         :default-label="defaultLabel(m.cli)" :note="false" />
       <button class="icon danger" title="Remove" @click="members.splice(i, 1)">✕</button>

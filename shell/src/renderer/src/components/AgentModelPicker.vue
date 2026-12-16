@@ -54,7 +54,7 @@ const id = computed(() => props.testId ?? 'model-pick');
     <select v-model="pick" :data-test="id" title="The model this agent runs" @change="onPick">
       <option v-if="pick === STALE" :value="STALE" disabled :data-test="`${id}-stale`">{{ notOfferedText(stale) }}</option>
       <option value="">{{ defaultLabel }}</option>
-      <option v-for="o in models" :key="o.model" :value="o.model" :data-from="o.from || undefined">{{ modelOptionText(o) }}</option>
+      <option v-for="o in models" :key="o.model" :value="o.model" :disabled="!!o.notAllowed" :title="o.notAllowed || undefined" :data-from="o.from || undefined" :data-not-allowed="o.notAllowed ? '1' : undefined">{{ modelOptionText(o) }}</option>
       <option :value="CUSTOM">Custom…</option>
     </select>
     <input v-if="pick === CUSTOM" v-model="text" placeholder="model name" :data-test="`${id}-text`" @input="onText" />

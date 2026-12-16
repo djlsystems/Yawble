@@ -47,7 +47,7 @@ function deniedOf(kid: string, over: Partial<LinkDeniedDevice> = {}): LinkDenied
 
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-function fake(initial: LinkDevices = start()) {
+function fake(initial: LinkDevices = start(), policy: unknown = null) {
   let state: LinkDevices = structuredClone(initial);
   const calls: { method: string; params: any }[] = [];
   const listeners = new Set<(e: CoreEvent) => void>();
@@ -57,6 +57,8 @@ function fake(initial: LinkDevices = start()) {
   let gate: Promise<void> | null = null;
   const api = {
     call: async (method: string, params?: any) => {
+      // policy.view (the organization's computer policy) is not one of the calls these tests count.
+      if (method === 'policy.view') return policy;
       calls.push({ method, params });
       if (gate) { const g = gate; gate = null; await g; }
       if (refuse) { const e = refuse; refuse = null; throw e; }
@@ -109,6 +111,20 @@ describe('Settings › Cloud Link: the signing mode', () => {
     }
     expect((w.get('[data-test=link-signing-warn]').element as HTMLInputElement).checked).toBe(true);
     expect((w.get('[data-test=link-signing-required]').element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('a mode the organization sets: that mode shown chosen, every choice off, "Required, set by <Org>", nothing sent', async () => {
+    const policy = { managed: true, org: 'Acme', version: 2, restrictsAgents: false, allowed: {}, default: null, signingMode: 'required', requireLatest: null,
+      compliance: { defaultAllowed: null, agentsLimited: false } };
+    const f = fake(start(), policy);
+    const w = mount(LinkDevicesSection, { props: { api: f.api } });
+    await flushPromises();
+    expect((w.get('[data-test=link-signing-required]').element as HTMLInputElement).checked).toBe(true);
+    expect((w.get('[data-test=link-signing-warn]').element as HTMLInputElement).checked).toBe(false);
+    for (const m of ['off', 'warn', 'required']) expect((w.get(`[data-test=link-signing-${m}]`).element as HTMLInputElement).disabled).toBe(true);
+    expect(w.get('[data-test=link-signing-locked]').text()).toMatch(/, set by Acme$/);
+    await w.get('[data-test=link-signing-off]').trigger('change');
+    expect(f.calls.map((c) => c.method)).toEqual(['link.devices']);
   });
 
   it('sets the mode with link.setSigning and shows the answer', async () => {

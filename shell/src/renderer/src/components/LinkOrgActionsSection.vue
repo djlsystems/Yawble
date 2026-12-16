@@ -5,6 +5,7 @@ import type { OrgActions, OrgActionsValue } from '../../../shared/methods';
 import { errorCode, errorText, when } from '../api';
 import { confirmDialog } from '../confirm';
 import BusyLabel from './BusyLabel.vue';
+import ManagedBy from './ManagedBy.vue';
 import {
   ORG_ACTIONS_CHANGED, SETTING_LABEL, SETTING_TEXT, SETTING_VALUES, orgActionsOf, promptTitle, reopenOrgAction, stillAsking,
 } from '../orgActions';
@@ -12,8 +13,8 @@ import {
 // Settings › Cloud Link, the organization's actions: the key this computer trusts and since when; the one-time notice
 // after the first pin (OK, or "This is not my organization…", which asks before it detaches); a key the site asks to
 // re-pin (Trust the new key / Not now); a key change that could not be verified (only a detach and a fresh attach start
-// again); "Actions from my organization" (Run and tell me / Ask me first / Never; "Managed by …" with the choices off
-// while the organization's computer policy locks it, "Managed by <Org> (version n)" with the choices on when a policy
+// again); "Actions from my organization" (Run and tell me / Ask me first / Never; "Set by <Org>" with the choices off
+// while the organization's computer policy locks it, "Set by <Org>" with the choices on when a policy
 // manages other settings only); the actions waiting for an answer (Review opens the prompt); and
 // the Activity list, newest first, a step's output under it. There is no Undo here: undoing an organization's action is
 // the organization's rollback. Follows the link.orgActionsChanged push. The window only.
@@ -135,9 +136,9 @@ onBeforeUnmount(() => off?.());
 
     <fieldset v-if="setting" class="setting" data-test="link-org-setting" :disabled="setting.locked">
       <legend>Actions from my organization</legend>
-      <p v-if="setting.locked" class="managed" data-test="link-org-setting-locked">Managed by {{ setting.lockedBy ?? 'your organization\'s policy' }}</p>
+      <p v-if="setting.locked" class="managed" data-test="link-org-setting-locked"><ManagedBy :org="setting.lockedBy" /></p>
       <template v-else-if="managedBy">
-        <p class="managed" data-test="link-org-managed">Managed by {{ managedBy.org }} (version {{ managedBy.version }})</p>
+        <p class="managed" data-test="link-org-managed"><ManagedBy :org="managedBy.org" /></p>
         <p class="muted small" data-test="link-org-managed-why">Your organization's computer policy manages some settings on this computer. This one is still yours to choose.</p>
       </template>
       <label v-for="v in SETTING_VALUES" :key="v" class="choice" :data-test="`link-org-setting-${v}`">

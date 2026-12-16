@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue';
 import type { AgentModelList, AgentProfileRow } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { isOffered, modelOptions, type ModelOption } from './modelOptions';
+import { usePolicy } from './policyView';
 
 /**
  * The models each agent offers to a model picker: the agent profiles (each with its base CLI and default model) and,
@@ -28,10 +29,20 @@ export function useAgentModels(api: YawbleApi) {
       if (answer) answers[base] = answer;
     } catch { /* the default only */ }
   }
+  const policy = usePolicy(api);
+  /** Why the organization's policy leaves an agent (by name; a custom one by its base CLI) out, or null when it can be picked. */
+  const agentReason = (cli: string) => policy.agentReason(baseOf(cli));
+  /** An agent's option text: its label, then "Not allowed by <Org>" when it cannot be picked. */
+  const agentText = (cli: string, label: string) => { const r = agentReason(cli); return r ? `${label} · ${r}` : label; };
   async function loadProfiles() {
-    try { const rows = await (api.call('agentProfiles.list') as Promise<AgentProfileRow[] | null>); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
+    await Promise.all([
+      (async () => {
+        try { const rows = await (api.call('agentProfiles.list') as Promise<AgentProfileRow[] | null>); profiles.value = Array.isArray(rows) ? rows : []; } catch { /* built-ins by name */ }
+      })(),
+      policy.load(),
+    ]);
   }
-  return { profiles, defaultLabel, modelsOf, offeredOf, loadModels, loadProfiles };
+  return { profiles, defaultLabel, modelsOf, offeredOf, loadModels, loadProfiles, policy, agentReason, agentText };
 }
 
 /** The role a member was hired as: member.hireRole from teams.agents; null when none. member.role stays

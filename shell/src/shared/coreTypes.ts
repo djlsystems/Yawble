@@ -354,12 +354,14 @@ export interface CommandLineKind { argv: string[]; env: string[]; launch?: strin
  *  removed = the customization described removes it. Per-run values are placeholders (<prompt>, <session id>, <workspace>/…). */
 export interface ArgGroup { tokens: string[]; locked: boolean; tail: boolean; removed: boolean; reason?: string | null }
 /** One model of agents.models and where the app found it; fromLabel is the hint shown beside it ("your Codex settings"). */
-export interface AgentModelItem { model: string; from: 'cli' | 'settings' | 'runs' | 'builtin' | string; fromLabel: string }
+export interface AgentModelItem { model: string; from: 'cli' | 'settings' | 'runs' | 'builtin' | string; fromLabel: string; /** "Not allowed by <Org>" while the computer policy leaves it out. */ notAllowed?: string | null }
 /** agents.models: the models (no CLI is run for it); items, when the core sends them, says where each comes from. */
 /** agents.models. listed: the CLI gave its own listing (a name not in models is no longer offered); retired: names the CLI dropped. */
 export interface AgentModelList {
   models: string[]; source: 'cli' | 'settings' | 'runs' | 'builtin' | string; items?: AgentModelItem[];
   listed?: boolean; retired?: string[];
+  /** "Not allowed by <Org>" when the computer policy leaves the whole agent out. */
+  notAllowed?: string | null;
 }
 export interface AgentVersionStatus { cli: string; detected: string | null; lastRun: string | null; changed: boolean }
 /** agentProfiles.list: every agent one can choose (built-ins with their default model, then the custom ones). */

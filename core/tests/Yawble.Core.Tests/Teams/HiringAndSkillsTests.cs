@@ -120,6 +120,16 @@ public class HiringAndSkillsTests
     }
 
     [Fact]
+    public void DevTools_WindowsSection_WarnsThatClassicVsTestHangsAndNamesTheRunnerRoute()
+    {
+        var body = SkillCatalog.BuiltIns.Single(s => s.Name == "dev-tools").Body;
+        var windows = body[body.IndexOf("## Windows", StringComparison.Ordinal)..body.IndexOf("## macOS", StringComparison.Ordinal)];
+        Assert.Contains("hangs", windows);
+        Assert.Contains("10013", windows);
+        Assert.Contains("dotnet exec", windows);
+    }
+
+    [Fact]
     public async Task SkillsAreListedAndLoadedByRole_AndThePersonsOwnReplaceABuiltIn()
     {
         using var db = new TempDb();

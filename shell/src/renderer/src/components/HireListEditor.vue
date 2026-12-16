@@ -165,7 +165,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           <option v-if="!roleOf(r.role)" :value="r.role">{{ r.role }}</option>
         </select>
         <select v-model="r.agent" :aria-label="`Row ${i + 1} agent`" :data-test="`${testId}-agent-${i}`" :disabled="readOnly" @change="agentChanged(r)">
-          <option v-for="c in agents" :key="c.id" :value="c.id">{{ c.label }}</option>
+          <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
           <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ r.agent }}</option>
         </select>
         <AgentModelPicker :key="`${i}-${r.agent}-${models.modelsOf(r.agent).length}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
@@ -207,7 +207,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           </label>
           <label>Agent
             <select v-model="draft.agent" aria-label="Agent" :data-test="`${testId}-agent`" :disabled="readOnly" @change="draftAgentChanged">
-              <option v-for="c in agents" :key="c.id" :value="c.id">{{ c.label }}</option>
+              <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
               <option v-if="draft.agent && !agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ draft.agent }}</option>
             </select>
           </label>

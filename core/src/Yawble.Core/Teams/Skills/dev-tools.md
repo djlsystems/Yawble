@@ -44,6 +44,11 @@ finished. This holds for any repository and toolchain (`dotnet test`, `npm test`
   has blocked this file"), because it is new and unsigned. That is the computer's setting, not a fault in your build:
   run .NET programs through the SDK instead (`dotnet run --project <project>`, `dotnet <path>\HelloApp.dll`), make
   tests run the program the same way, and tell the person the exe itself is blocked on this computer.
+- Classic VSTest `dotnet test` (xunit 2.x + Microsoft.NET.Test.Sdk) hangs after "A total of 1 test files matched":
+  your run may listen on a loopback port but cannot connect to one (error 10013) except its gateway, and VSTest's
+  runner and testhost talk over one. Do not wait it out or retry. Use xUnit v3 / Microsoft.Testing.Platform: build
+  (`dotnet build <test project>`), then `dotnet exec bin\Debug\<tfm>\<Project>.dll` with the runner's own options
+  (`-class`, `-method`, `-namespace`).
 
 ## macOS
 
