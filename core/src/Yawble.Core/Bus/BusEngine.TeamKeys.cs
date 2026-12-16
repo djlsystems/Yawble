@@ -18,8 +18,24 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<TeamKeyRow>> TeamKeysAsync(CancellationToken ct = default) => WithGate(() => _store.TeamKeys(), ct);
 
     /// <summary>The team's key and its old keys, the keys an identifier may name this team by; empty when the team is unknown.</summary>
-    public IReadOnlyList<string> KeysOfTeam(long teamId) =>
-        _store.TeamKey(teamId) is { } row ? [row.Key, .. row.Aliases] : [];
+    public IReadOnlyList<string> KeysOfTeam(long teamId)
+    {
+        if (_teamKeysSeen.TryGetValue(teamId, out var known)) return known;
+        // The store has one shared connection: a bare read would cross a gated write.
+        _gate.Wait();
+        try { return KeysOfTeamGated(teamId); }
+        finally { _gate.Release(); }
+    }
+
+    /// <summary><see cref="KeysOfTeam"/> for a caller that already holds the gate.</summary>
+    private IReadOnlyList<string> KeysOfTeamGated(long teamId)
+    {
+        if (_teamKeysSeen.TryGetValue(teamId, out var known)) return known;
+        if (_store.TeamKey(teamId) is not { } row) return [];
+        return _teamKeysSeen[teamId] = [row.Key, .. row.Aliases];
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, IReadOnlyList<string>> _teamKeysSeen = new();
 
     /// <summary>The key suggested for a new team of this name: free of every key and old key on this computer.</summary>
     public Task<string> SuggestTeamKeyAsync(string? name, CancellationToken ct = default) =>
@@ -45,6 +61,7 @@ public sealed partial class BusEngine
         {
             RefuseKeyHeldByAnother(key, teamId);
             _store.SetTeamKey(teamId, key, confirmed);
+            _teamKeysSeen.TryRemove(teamId, out _);
             Log($"team {current.Name}: key {current.Key} changed to {key}{(confirmed ? "" : " (not confirmed by the org)")}; {current.Key} is kept as its old key");
             return _store.TeamKey(teamId)!;
         }), ct);
