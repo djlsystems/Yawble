@@ -493,10 +493,22 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// <summary>The release setup checklists in Needs you (one per team and platform); null when there are no host tasks.</summary>
     public Tasks.ReleaseSetupChecklist? ReleaseChecklist { get; set; }
 
-    internal Task<Message> HandbackAsync(RunContext run, string delivered, CancellationToken ct) =>
+    /// <summary>
+    /// A report's optional card: refused (nothing stored, no card moved) when the card does not exist, is another team's or is not
+    /// this member's. Without a board the projector checks it again when it reads the report.
+    /// </summary>
+    private void CheckCard(RunContext run, long? card)
+    {
+        if (card is not { } id || Board?.Store is not { } store) return;
+        if (Yawble.Core.Board.BoardProjector.CardRefusal(store.Card(id), run.Member.Team, run.Member.Name) is { } why)
+            throw new BusRefusal("wrong_card", $"card {id} was not used: {why}. Name one of your own cards, or leave card out to report on your newest open card.");
+    }
+
+    internal Task<Message> HandbackAsync(RunContext run, string delivered, long? card, CancellationToken ct) =>
         WithGate(() =>
         {
             EnsureActive(run);
+            CheckCard(run, card);
             if (run.Member.Role == MemberRole.Manager)
             {
                 throw new BusRefusal("not_allowed", "the Manager has nobody to hand back to; declare with deliverable_complete");
@@ -505,17 +517,18 @@ public sealed partial class BusEngine : IAsyncDisposable
             _statusLines[run.Member.Id] = "handed back: " + delivered;
             run.HandedBack = true;
             // The run id ties the hand-back to the run that sent it (Ripe holds it only while that run is active).
-            return Publish(new NewMessage(MessageTypes.Handback, JsonSerializer.Serialize(new { delivered, runId = run.RunId }), run.Member.Qualified, run.Causation));
+            return Publish(new NewMessage(MessageTypes.Handback, JsonSerializer.Serialize(new { delivered, runId = run.RunId, card }), run.Member.Qualified, run.Causation));
         }, ct);
 
     /// <summary>
     /// blocked: gives up the whole run, or with <paramref name="item"/> just that numbered item of the batch. The
     /// item's instruction is carried in the report and in the run's ending notice, so the Manager sees which card.
     /// </summary>
-    internal Task<Message> BlockedAsync(RunContext run, string reason, int? item, CancellationToken ct) =>
+    internal Task<Message> BlockedAsync(RunContext run, string reason, int? item, long? card, CancellationToken ct) =>
         WithGate(() =>
         {
             EnsureActive(run);
+            CheckCard(run, card);
             if (string.IsNullOrWhiteSpace(reason)) throw new BusRefusal("empty", "say why you are blocked");
             if (item is { } n && (n < 1 || n > run.Items.Count))
             {
@@ -526,13 +539,14 @@ public sealed partial class BusEngine : IAsyncDisposable
             string? instruction = item is { } i ? BatchText.TextOf(run.Items[i - 1]) : null;
             run.Blocked.Add(new BlockedItem(item, instruction, reason));
             _statusLines[run.Member.Id] = "blocked: " + reason;
-            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction }), run.Member.Qualified, run.Causation));
+            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card }), run.Member.Qualified, run.Causation));
         }, ct);
 
-    internal Task<Message> ReportAsync(RunContext run, string type, object payload, CancellationToken ct, string statusLine) =>
+    internal Task<Message> ReportAsync(RunContext run, string type, object payload, CancellationToken ct, string statusLine, long? card = null) =>
         WithGate(() =>
         {
             EnsureActive(run);
+            CheckCard(run, card);
             if (type == MessageTypes.NeedsDecision)
             {
                 var asked = RaiseDecision(run.Member, JsonSerializer.Serialize(payload), run.Causation);

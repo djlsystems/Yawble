@@ -120,6 +120,18 @@ public sealed class BoardProjector(BoardStore store)
         var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;
         if (read is { } r && store.Card(r.Told) is { } toldCard && string.Equals(toldCard.Team, team, StringComparison.OrdinalIgnoreCase))
             exact = card = toldCard;
+        // A card the member named (payload card) wins when it exists, is the team's and is the member's.
+        if (m.Type is MessageTypes.Progress or MessageTypes.Blocked or MessageTypes.Handback && NamedCardId(p) is { } named)
+        {
+            if (CardRefusal(store.Card(named), team, sender) is { } why)
+            {
+                if (card is not null)
+                    store.AddTrail(card.Id, BoardSource, "comment", $"{sender} named card {named}, which could not be used ({why}); " +
+                        $"this {m.Type} went to the newest open card by the usual rule.", _at);
+            }
+            else
+                exact = card = store.Card(named);
+        }
         // The time of this deliverable's work goes on the member's card in it, or, with none (the Manager's own runs),
         // on the member's card-less work in the deliverable. Read before the report moves the card.
         var lastActivity = exact is null || m.Type != MessageTypes.Failed ? null : store.Trail(exact.Id).LastOrDefault()?.At;
@@ -160,6 +172,20 @@ public sealed class BoardProjector(BoardStore store)
             }
         }
         Time(m, p, exact is null ? null : store.Card(exact.Id), sender, lastActivity);
+    }
+
+    /// <summary>The card id a member's report names (payload <c>card</c>), or null.</summary>
+    public static long? NamedCardId(JsonObject? p) =>
+        p?["card"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : null;
+
+    /// <summary>Why the member may not report on the card (it does not exist, is another team's, or is not the member's); null when it may.</summary>
+    public static string? CardRefusal(CardRow? card, string team, string member)
+    {
+        if (card is null) return "there is no such card";
+        if (!string.Equals(card.Team, team, StringComparison.OrdinalIgnoreCase)) return "it belongs to another team";
+        if (!string.Equals(card.Member, member, StringComparison.OrdinalIgnoreCase))
+            return card.Member is null ? "it is not assigned to anyone" : $"it belongs to {card.Member}, not {member}";
+        return null;
     }
 
     /// <summary>
