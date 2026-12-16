@@ -104,7 +104,7 @@ public sealed partial class BusStore
     /// <summary>Drops one old key of a team, and the clashes recorded for it. True when the team had it.</summary>
     public bool ReleaseTeamKeyAlias(long teamId, string key)
     {
-        var uid = Scalar<string?>("SELECT uid FROM teams WHERE id = $id;", ("$id", teamId));
+        var uid = TeamKey(teamId)?.Uid;
         var had = Scalar<long>("SELECT COUNT(*) FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key)) > 0;
         Exec("DELETE FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key));
         if (uid is not null)
