@@ -143,6 +143,7 @@ public class AuditClassificationTests
         // Org actions: trusting a re-pinned key, the notice's OK or Not now, the setting, an Ask me first's answer.
         "link.trustActionKey", "link.dismissActionKey", "link.setOrgActions", "link.answerOrgAction",
         "device.enroll",
+        "device.remove",
         "logs.prune",
         "logs.setRetention",
         "members.add",
