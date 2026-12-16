@@ -132,6 +132,31 @@ public sealed partial class BusScreens
             return store.Teams().Select(t => new MonitorTeam(t.Id, t.Name, _model.CardsOf(store, view, t.Id, queue, unstarted, held), store.LatestReports(t.Name))).ToArray();
         }, ct, tidyLease: true);
 
+    /// <summary>
+    /// The members a timed usage or rate limit holds now, for a screen (app.overview, polled): read without the gate.
+    /// <paramref name="agentIdOf"/> maps a member's cli to its built-in agent id (it reads no bus state).
+    /// </summary>
+    public Task<IReadOnlyList<LimitWait>> LimitWaitsForScreenAsync(Func<string?, string> agentIdOf, int maxAutomaticResumes, CancellationToken ct = default) =>
+        ReadRowsAsync<IReadOnlyList<LimitWait>>(store =>
+        {
+            var members = store.MemberRows();
+            var map = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in members)
+                map[$"{m.Team}/{m.Name}"] = UsageLimitPolicy.AgentKey(agentIdOf(m.Cli), string.IsNullOrWhiteSpace(m.Credential) ? "default" : m.Credential.Trim());
+            Func<string, string?> keys = q => map.GetValueOrDefault(q);
+            var holds = UsageHolds.Read(store, store.Clock.GetUtcNow(), keys).Where(h => h.Active && h.Until is not null && !h.ActionRequired
+                && (h.ResetKnown || h.Step + 1 < maxAutomaticResumes)).ToList();
+            var list = new List<LimitWait>();
+            if (holds.Count == 0) return list;
+            foreach (var m in members)
+            {
+                var q = $"{m.Team}/{m.Name}";
+                var mine = holds.Where(h => h.Holds(q, keys(q))).OrderByDescending(h => h.Until).FirstOrDefault();
+                if (mine is not null) list.Add(new LimitWait(m.TeamId, m.Team, m.Name, mine.Until!.Value, mine.ResetKnown, mine.Agent, mine.Kind, mine.Deliverable));
+            }
+            return list;
+        }, ct);
+
     /// <summary>Every member's row for a screen (teams.agents, polled every second): read without the gate.</summary>
     public Task<IReadOnlyList<MemberRow>> AllMemberRowsForScreenAsync(CancellationToken ct = default) =>
         ReadRowsAsync(store => store.MemberRows(), ct);

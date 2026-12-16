@@ -73,6 +73,8 @@
   --state-failed: #c62828; --state-idle: #8a847c;
   /* A run the person stopped - neutral slate, never the failure red. */
   --state-stopped: #6b7280;
+  /* Paused for a usage limit - amber, it resumes by itself; never the failure red. */
+  --state-paused: #b8860b;
   /* The timeline's categories (timeline/time.ts TimeCategories), one token each. Stalled is Agent working's hue,
      drawn hatched (timeline.css), so it reads apart from it without a colour of its own. */
   --tl-agent-working: #2e7d4f; --tl-stalled: #2e7d4f; --tl-waiting-on-you: #7a4fc4; --tl-waiting-for-slot: #0891b2; --tl-waiting-on-host-run: #be185d;
@@ -122,7 +124,7 @@
    from <html>, so it keeps the light values in both themes; the .monitor block above resets them for its DOM. */
 :root[data-theme="dark"] body {
   --state-running: #4cc47f; --state-waiting: #93a6b8; --state-decision: #b493f0; --state-blocked: #e09a3e;
-  --state-failed: #f2736d; --state-idle: #a8a299; --state-stopped: #a3aab6;
+  --state-failed: #f2736d; --state-idle: #a8a299; --state-stopped: #a3aab6; --state-paused: #e8b84a;
 }
 
 /* A phone browser enlarges text in landscape unless told not to; the page keeps its own sizes in every

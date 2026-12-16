@@ -71,7 +71,7 @@ internal sealed class GuardrailKit : IAsyncDisposable
         var data = Path.Combine(root, "app", "data");
         Directory.CreateDirectory(data);
         var cs = $"Data Source={Path.Combine(data, "yawble.db")};Pooling=False";
-        SchemaMigrator.Migrate(cs);
+        Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Path.Combine(data, "yawble.db"));
         var kit = new GuardrailKit(root, install, realHome)
         {
             Host = host,

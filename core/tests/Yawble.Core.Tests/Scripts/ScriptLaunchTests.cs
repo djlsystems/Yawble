@@ -4,6 +4,7 @@ using Yawble.Core.Launch;
 using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
 using Yawble.Core.Scripts;
+using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Launch;
 using Xunit;
 
@@ -125,16 +126,28 @@ public sealed class ScriptLaunchTests : IDisposable
     [Fact]
     public async Task AScriptRunIsNotCutAtTheMembersWallClockLimit()
     {
-        // The member's limit is 60 s (1 s at the kit's clock speed); the script goes on for longer.
-        await using var kit = await LaunchKit.StartAsync(wallSec: 60, idleSec: 3600);
-        kit.Backend.Script = async (_, process) => { await Task.Delay(2500, Ct); process.Exit(0); };
-        var outcome = await kit.Launcher.RunAsync(Request(new ScriptLaunch(_exported, "main.js", new FakeNode("/usr/bin/node", new Version(22, 0)), _ => { })), Ct);
+        // The member's limit is 60 s; the script goes on for longer (150 s of run time, on a clock the test moves).
+        var clock = new SteppedTimeProvider();
+        await using var kit = await LaunchKit.StartAsync(wallSec: 60, idleSec: 3600, timeProvider: clock);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        kit.Backend.Script = async (_, process) => { await finish.Task; process.Exit(0); };
+        var script = kit.Launcher.RunAsync(Request(new ScriptLaunch(_exported, "main.js", new FakeNode("/usr/bin/node", new Version(22, 0)), _ => { })), Ct);
+        await Wait.UntilAsync(() => kit.Backend.Spawned.Count == 1, "the script run started");
+        await clock.PolledAfterAsync(6); // the supervisor has set its deadline from the clock and is polling
+        clock.Advance(TimeSpan.FromSeconds(150));
+        await clock.PolledAfterAsync();
+        Assert.False(script.IsCompleted);
+        finish.SetResult();
+        var outcome = await script;
         Assert.Equal(RunEnd.Completed, outcome.End);
 
         // An agent's run at the same limit is cut.
-        kit.Backend.Script = async (_, process) => { await Task.Delay(2500, Ct); process.Exit(0); };
-        var agent = await kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
-        Assert.Equal(RunEnd.Timeout, agent.End);
+        kit.Backend.Script = async (_, process) => { await Task.Delay(Timeout.Infinite, Ct); process.Exit(0); };
+        var agent = kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
+        await Wait.UntilAsync(() => kit.Backend.Spawned.Count == 2, "the agent run started");
+        await clock.PolledAfterAsync(6); // the supervisor has set its deadline from the clock and is polling
+        clock.Advance(TimeSpan.FromSeconds(150));
+        Assert.Equal(RunEnd.Timeout, (await agent).End);
     }
 
     [Fact]

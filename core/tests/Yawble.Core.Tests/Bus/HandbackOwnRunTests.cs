@@ -95,7 +95,8 @@ public class HandbackOwnRunTests
         await using var engine = await Team(db, runner);
         var wf = (await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct)).CorrelationId;
         await handedBack.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
-        await Task.Delay(600, Ct); // several pump passes while Ada's run is still open
+        // The bus has seen the hand-back and holds it while Ada's run is still open: the Manager has not run.
+        await Wait.UntilAsync(async () => (await Worker(engine, wf, "Manager"))?.State == WaitStates.WaitsForRun, "the Manager waits for Ada's run");
         Assert.Empty(ManagerRuns(runner));
 
         // The hand-back names its run.

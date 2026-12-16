@@ -10,6 +10,7 @@ import type { DeliverableRow } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
+import { screensLoaded } from './screens-loaded';
 
 function row(id: number, p: Partial<DeliverableRow> = {}): DeliverableRow {
   return {
@@ -142,6 +143,7 @@ describe('embedded: a Monitor deliverable node opens the page and yawble.nav rep
       onEvent: () => () => {},
       openTerminal: async () => {},
     } as unknown as YawbleApi;
+    await screensLoaded();
     const App = (await import('../../src/renderer/src/App.vue')).default;
     const w = mount(App, { props: { api, pollMs: 60_000 }, attachTo: document.body });
     await flushPromises();

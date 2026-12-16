@@ -110,9 +110,9 @@ public sealed class McpBusServer : IBusEndpoint
                 "tell" => await TellText(a, ct),
                 "board" => await (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BoardToolAsync(run, args, ct),
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
-                "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), ct)),
-                "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), ct)),
-                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), ct)),
+                "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), OptionalLong(a, "card"), ct)),
+                "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), OptionalLong(a, "card"), ct)),
+                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalLong(a, "card"), ct)),
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalLong(a, "card"), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
@@ -389,12 +389,12 @@ public sealed class McpBusServer : IBusEndpoint
             ("what", "string", "acquire or wait: the step, e.g. 'full test suite'.", false)),
         Tool("repo", "The team repository's branches: the team branch against the base, each member's branch (ahead of the base, merged into the team branch or not), and the origin if any."),
         Tool("progress", "Say what you are doing right now. Shown on your card; resets your idle clock.",
-            ("status", "string", "One short line of current state.", true)),
+            ("status", "string", "One short line of current state.", true), CardParam),
         Tool("handback", "Hand finished work back to your Manager; wakes it in the same deliverable.",
             ("delivered", "string", ReportText("What you finished: the summary names the branch and commit; then what changed, the tests " +
-                "(what ran and passed, what could not run and why) and anything left open"), true)),
+                "(what ran and passed, what could not run and why) and anything left open"), true), CardParam),
         Tool("blocked", "Stop without finishing, and say why. With item, blocks only that numbered item of your batch.",
-            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false)),
+            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false), CardParam),
         NeedsDecisionTool(),
         Tool("deliverable_complete", "Declare the deliverable done (its owner, or the Manager). Refused while other work in it is running or pending, " +
             "and while a card's latest tester hand-back is a FAIL unless the person said yes to closing over it (needs_decision with card and kind). " +
@@ -483,6 +483,10 @@ public sealed class McpBusServer : IBusEndpoint
     ];
 
     /// <summary>A long report is shown formatted on the card and in the deliverable: a summary line first, then Markdown.</summary>
+    private static ToolParam CardParam => ToolParam.Of("card", "integer",
+        "Optional: the board card this report is about (one of your own cards of your team). Without it, the report goes to your newest open card. " +
+        "A card that is not yours is refused and nothing moves.", false);
+
     private static string ReportText(string what) =>
         what + ". Write Markdown: a one-sentence summary on the first line, then the details as short bullet lists or short paragraphs, " +
         "one item per line, with real line breaks between them (never one long paragraph).";

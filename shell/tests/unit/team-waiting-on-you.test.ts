@@ -9,7 +9,9 @@ import App from '../../src/renderer/src/App.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
 import TeamStateChip from '../../src/renderer/src/components/TeamStateChip.vue';
 import { buildNav, type EmbedNavState } from '../../src/renderer/src/embed';
-import type { TeamSummary } from '../../src/shared/coreTypes';
+import { teamWaitsOnYou } from '../../src/renderer/src/teamAlerts';
+import { holdOfLimitWait, localResetTime } from '../../src/renderer/src/usageHolds';
+import type { TeamAlert, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 enableAutoUnmount(afterEach);
@@ -86,6 +88,38 @@ describe('the app reads a waiting team as Waiting on you', () => {
     expect(chip(core(1, 'c')).text()).toBe('Idle');
     expect(chip(older(1, 'd')).text()).toBe('Idle');
     expect(chip(core(1, 'e', { waiting: 1, paused: true, queued: 4 })).text()).toBe('Waiting on you');
+  });
+
+  it('a timed limit wait alone is not Waiting on you; another Needs you item, or an untimed limit\'s question, still is', () => {
+    const limitWait = { resumesAt: '2026-12-16T19:55:00Z', resetKnown: true, agent: 'claude', members: ['DeveloperMarlo'] };
+    const stall: TeamAlert = { kind: 'stalled', team: 'payments', teamId: 1, at: null, title: 'deliverable 3 stalled' };
+    const question: TeamAlert = { kind: 'question', team: 'payments', teamId: 1, at: null, title: 'Which one?' };
+    // The core's flag (app.overview) decides when it is sent: it already leaves out a stall during a timed limit wait.
+    expect(teamWaitsOnYou({ id: 1, waitingOnYou: false, limitWait }, [stall])).toBe(false);
+    expect(teamWaitsOnYou({ id: 1, waitingOnYou: true, limitWait }, [])).toBe(true);
+    // Without the flag: a stall alone during a timed wait is not the person's move ...
+    expect(teamWaitsOnYou({ id: 1, limitWait }, [stall])).toBe(false);
+    // ... another Needs you item is ...
+    expect(teamWaitsOnYou({ id: 1, limitWait }, [stall, question])).toBe(true);
+    expect(teamWaitsOnYou({ id: 1, limitWait }, [{ ...question, kind: 'blocked' }])).toBe(true);
+    // ... and with no timed wait (limitWait null: an untimed limit asks a question) the stall counts as before.
+    expect(teamWaitsOnYou({ id: 1, limitWait: null }, [stall])).toBe(true);
+    expect(teamWaitsOnYou({ id: 1, limitWait: null }, [question])).toBe(true);
+    // Another team's stall never counts.
+    expect(teamWaitsOnYou({ id: 2 }, [stall])).toBe(false);
+  });
+
+  it('the header chip reads the core\'s limitWait in local time when no hold was read', () => {
+    const hold = holdOfLimitWait({ resumesAt: '2026-12-16T19:55:00Z', resetKnown: true, agent: 'claude', members: ['DeveloperMarlo'] }, 'payments');
+    expect(hold).not.toBeNull();
+    const w = mount(TeamStateChip, { props: { team: core(1, 'payments') as any, hold } });
+    expect(w.text()).toBe(`Waiting: Claude Code usage limit, resumes ${localResetTime('2026-12-16T19:55:00Z')}`);
+    expect(w.text()).not.toContain('UTC');
+    expect(w.attributes('data-state')).toBe('limit');
+    expect(holdOfLimitWait(null, 'payments')).toBeNull();
+    expect(holdOfLimitWait(undefined, 'payments')).toBeNull();
+    // A running team keeps Running.
+    expect(mount(TeamStateChip, { props: { team: core(1, 'p', { running: 1 }) as any, hold } }).text()).toBe('Running');
   });
 
   it('embed: buildNav sends dot waiting, the same as Sidebar.vue draws', () => {

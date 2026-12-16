@@ -2,63 +2,72 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { sortModels, tierLabel, tierRank, type CatalogModel } from '../../src/renderer/src/catalogOrder';
+import { compare, sort, tierLabel, tierRank, type CatalogModel } from '../../src/renderer/src/catalogOrder';
 
-const vectorPath = resolve(__dirname, '../../../core/tests/fixtures/catalog-order.json');
-const vectors = JSON.parse(readFileSync(vectorPath, 'utf8')) as {
-  rows: CatalogModel[]; expected: string[]; tierLabels: Record<string, string>;
+// The vectors core and the cloud read too.
+const vectorsPath = resolve(__dirname, '../../../core/tests/fixtures/catalog-order.json');
+const raw = readFileSync(vectorsPath, 'utf8');
+const vectors = JSON.parse(raw) as {
+  cases: { name: string; rows: CatalogModel[]; expected: string[] }[];
+  tiers: { tier: string | null; rank: number; label: string }[];
 };
-const key = (m: CatalogModel) => `${m.agent}/${m.id}`;
+const key = (m: CatalogModel): string => `${m.agent}/${m.id}`;
 
-// The vector file is shared with core's CatalogOrderTests (and a copy in the cloud repository).
 describe('catalogOrder', () => {
-  it('sorts the shared vectors to the expected order', () => {
-    expect(sortModels(vectors.rows).map(key)).toEqual(vectors.expected);
+  it('reads the vector file the core and the cloud pin (same hash)', () => {
+    const hash = createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex');
+    expect(hash).toBe('1c12edfd28bae4b146a6d4f863657521b71a53eac8d3f836e9b268ed8b2a4eff');
   });
 
-  it('gives the same order from every rotation and the reverse, rows not in the catalog keeping their input order', () => {
-    const notIn = (m: CatalogModel) => !!m.notInCatalog;
-    const inputs = [vectors.rows.slice().reverse(), ...vectors.rows.map((_, i) => [...vectors.rows.slice(i), ...vectors.rows.slice(0, i)])];
-    for (const rows of inputs) {
-      const got = sortModels(rows).map((m) => m);
-      expect(got.filter((m) => !notIn(m)).map(key)).toEqual(vectors.expected.filter((k) => !rows.some((r) => notIn(r) && key(r) === k)));
-      expect(got.filter(notIn).map(key)).toEqual(rows.filter(notIn).map(key));
+  it.each(vectors.cases.map((c) => [c.name, c] as const))('sorts %s', (_name, c) => {
+    expect(sort(c.rows).map(key)).toEqual(c.expected);
+    const notIn = new Set(c.rows.filter((r) => r.notInCatalog).map(key));
+    const again = sort([...c.rows].reverse()).map(key).filter((k) => !notIn.has(k));
+    expect(again).toEqual(c.expected.filter((k) => !notIn.has(k)));
+  });
+
+  it('gives the tier rank and label of every vector', () => {
+    for (const t of vectors.tiers) {
+      expect(tierRank(t.tier)).toBe(t.rank);
+      expect(tierLabel(t.tier)).toBe(t.label);
     }
   });
 
-  it('does not change its input', () => {
-    const copy = JSON.stringify(vectors.rows);
-    sortModels(vectors.rows);
-    expect(JSON.stringify(vectors.rows)).toBe(copy);
+  it('leaves two models of one agent not in the catalog as given, and does not change its input', () => {
+    const a: CatalogModel = { agent: 'x', id: 'one', notInCatalog: true };
+    const b: CatalogModel = { agent: 'x', id: 'two', notInCatalog: true };
+    expect(compare(a, b)).toBe(0);
+    const input = [b, a];
+    expect(sort(input)).toEqual([b, a]);
+    expect(input).toEqual([b, a]);
   });
 
-  it('labels tiers as the vector file says', () => {
-    for (const [tier, label] of Object.entries(vectors.tierLabels)) expect(tierLabel(tier === '' ? null : tier)).toBe(label);
-    expect(tierRank(' Premium ')).toBe(0);
-    expect(tierRank(undefined)).toBe(3);
+  it('counts a price that is not finite as no price', () => {
+    const rows: CatalogModel[] = [
+      { agent: 'x', id: 'nan', tier: 'general', blended: Number.NaN },
+      { agent: 'x', id: 'ok', tier: 'general', blended: 1 },
+    ];
+    expect(sort(rows).map((m) => m.id)).toEqual(['ok', 'nan']);
   });
 
-  it('reads the same vector file as core (hash pinned, line endings ignored)', () => {
-    const text = readFileSync(vectorPath, 'utf8').replace(/\r\n/g, '\n');
-    expect(createHash('sha256').update(text).digest('hex')).toBe('bd7112c1e411190940c40ebe10efe7472498e34bf0ec47eb4579a8c96bdfdf81');
-  });
-
-  // A sort of a model list anywhere else fails here. The files listed sort things that are not model lists.
+  // Guard: one sort helper. A renderer line that sorts and speaks of a model must be a site below (each sorts something that
+  // is not a list of models shown to the person), so a new model sort fails here and goes through catalogOrder.
   it('has no other sort of a model list in the renderer', () => {
-    const allowed = new Set(['catalogOrder.ts', 'ListEditor.vue', 'MembersTable.vue', 'model.ts']);
+    const allowed = ['components/ListEditor.vue']; // sorts the plain strings of a generic list editor (its v-model)
     const root = resolve(__dirname, '../../src/renderer/src');
-    const bad: string[] = [];
-    const walk = (dir: string) => {
+    const found: string[] = [];
+    const walk = (dir: string): void => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) { walk(p); continue; }
-        if (!/\.(ts|vue)$/.test(name) || allowed.has(name)) continue;
+        const rel = relative(root, p).replace(/\\/g, '/');
+        if (!/\.(ts|vue)$/.test(name) || rel === 'catalogOrder.ts' || allowed.includes(rel)) continue;
         readFileSync(p, 'utf8').split(/\r?\n/).forEach((line, i) => {
-          if (/\.(sort|toSorted)\(/.test(line) && /model/i.test(line)) bad.push(`${relative(root, p)}:${i + 1}: ${line.trim()}`);
+          if (/(\.sort\(|\.toSorted\()/.test(line) && /model/i.test(line)) found.push(`${rel}:${i + 1} ${line.trim()}`);
         });
       }
     };
     walk(root);
-    expect(bad).toEqual([]);
+    expect(found, `Sort models with catalogOrder, not here:\n${found.join('\n')}`).toEqual([]);
   });
 });

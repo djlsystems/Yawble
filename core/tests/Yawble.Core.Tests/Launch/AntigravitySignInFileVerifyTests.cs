@@ -23,7 +23,6 @@ namespace Yawble.Core.Tests.Launch;
 /// another member's home, and the other files of .gemini\antigravity-cli. The app's own wiring, a fake store, fake CLIs,
 /// a scripted sandbox; nothing real is run.
 /// </summary>
-[Collection(SignInStoreCollection.Name)]
 public class AntigravitySignInFileVerifyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

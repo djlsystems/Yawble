@@ -99,11 +99,16 @@ public class CertCheckVerifyTests
             while (true)
             {
                 using var timer = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-                timer.CancelAfter(TimeSpan.FromSeconds(5));
+                timer.CancelAfter(TimeSpan.FromSeconds(30)); // a busy machine is slow, never silent: running out of it fails below
                 int n;
                 try
                 {
                     n = await stream.ReadAsync(buffer, timer.Token);
+                }
+                catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+                {
+                    Assert.Fail($"no reply within 30 s; read so far ({bytes.Count} bytes): {Encoding.Latin1.GetString(bytes.ToArray())}");
+                    throw;
                 }
                 catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException)
                 {

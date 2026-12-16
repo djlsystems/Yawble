@@ -1,37 +1,88 @@
 {
-  "schema": 1,
-  "note": "Rows are given shuffled; expected is the canonical order as agent/id. Rank: agent name (case-insensitive, then agent id ordinal), then tier premium, general, budget, unknown tier, then rows not in the catalog (kept in input order), then blended price descending (no price last), then id ascending (ordinal).",
-  "rows": [
-    { "agent": "grok", "agentName": "grok", "id": "g-budget", "tier": "budget", "blended": 1.0 },
-    { "agent": "codex", "agentName": "Codex", "id": "x-general-b", "tier": "general", "blended": 5.0 },
-    { "agent": "claude", "agentName": "Claude Code", "id": "opus", "tier": "premium", "blended": 30.0 },
-    { "agent": "codex", "agentName": "codex", "id": "y-cli-first", "tier": null, "blended": null, "notInCatalog": true },
-    { "agent": "claude", "agentName": "Claude Code", "id": "haiku", "tier": "budget", "blended": 1.0 },
-    { "agent": "codex", "agentName": "Codex", "id": "x-general-a", "tier": "general", "blended": 5.0 },
-    { "agent": "claude", "agentName": "Claude Code", "id": "sonnet", "tier": "general", "blended": 6.0 },
-    { "agent": "codex", "agentName": "Codex", "id": "x-premium", "tier": "premium", "blended": 20.0 },
-    { "agent": "codex", "agentName": "Codex", "id": "z-cli-second", "tier": null, "blended": null, "notInCatalog": true },
-    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-b", "tier": "premium", "blended": 30.0 },
-    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-nop", "tier": "premium", "blended": null },
-    { "agent": "codex", "agentName": "Codex", "id": "x-weird", "tier": "mystery", "blended": 99.0 },
-    { "agent": "claude", "agentName": "Claude Code", "id": "claude-premium-a", "tier": "premium", "blended": 30.0 },
-    { "agent": "codex", "agentName": "Codex", "id": "x-general-cheap", "tier": "GENERAL", "blended": 2.0 }
+  "note": "The canonical model order: agent display name (case-insensitive, then agent id ordinal), then tier premium > general > budget > anything else, then blended price descending (no price last), then model id ordinal. A row with notInCatalog true goes after every catalog row of its agent and keeps the order it was given. Expected ids are written agent/id. Core, shell and cloud tests read the same file; the copy in yawble-cloud must stay byte-for-byte equal (each test pins the file's hash).",
+  "cases": [
+    {
+      "name": "empty list",
+      "rows": [],
+      "expected": []
+    },
+    {
+      "name": "one agent: tier, then blended descending, then id",
+      "rows": [
+        { "agent": "claude", "agentName": "Claude Code", "id": "b-1", "tier": "budget", "blended": 1.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "p-20", "tier": "premium", "blended": 20.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "g-9", "tier": "general", "blended": 9.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "p-30", "tier": "premium", "blended": 30.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "g-5b", "tier": "general", "blended": 5.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "g-5a", "tier": "general", "blended": 5.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "b-2", "tier": "budget", "blended": 2.0 }
+      ],
+      "expected": [
+        "claude/p-30", "claude/p-20", "claude/g-9", "claude/g-5a", "claude/g-5b", "claude/b-2", "claude/b-1"
+      ]
+    },
+    {
+      "name": "null price last in its tier, tier in any letter case, unknown or missing tier after budget",
+      "rows": [
+        { "agent": "codex", "agentName": "Codex", "id": "x-notier", "tier": null, "blended": 50.0 },
+        { "agent": "codex", "agentName": "Codex", "id": "x-nullprice", "tier": "premium", "blended": null },
+        { "agent": "codex", "agentName": "Codex", "id": "x-b", "tier": "budget", "blended": 0.0 },
+        { "agent": "codex", "agentName": "Codex", "id": "x-unknown", "tier": "mystery", "blended": 100.0 },
+        { "agent": "codex", "agentName": "Codex", "id": "x-p", "tier": "premium", "blended": 1.0 },
+        { "agent": "codex", "agentName": "Codex", "id": "x-caps", "tier": "PREMIUM", "blended": 2.0 }
+      ],
+      "expected": [
+        "codex/x-caps", "codex/x-p", "codex/x-nullprice", "codex/x-b", "codex/x-unknown", "codex/x-notier"
+      ]
+    },
+    {
+      "name": "not in catalog: after every catalog row, in the order given, whatever tier or price it carries",
+      "rows": [
+        { "agent": "grok", "agentName": "Grok", "id": "z-cli2", "notInCatalog": true },
+        { "agent": "grok", "agentName": "Grok", "id": "c-budget", "tier": "budget", "blended": 1.0 },
+        { "agent": "grok", "agentName": "Grok", "id": "z-cli1", "notInCatalog": true },
+        { "agent": "grok", "agentName": "Grok", "id": "c-prem", "tier": "premium", "blended": 9.0 },
+        { "agent": "grok", "agentName": "Grok", "id": "z-odd", "tier": "premium", "blended": 99.0, "notInCatalog": true }
+      ],
+      "expected": [
+        "grok/c-prem", "grok/c-budget", "grok/z-cli2", "grok/z-cli1", "grok/z-odd"
+      ]
+    },
+    {
+      "name": "agents: display name ignoring case, agent id ordinal on a tie, agent id when no name; each group sorted inside",
+      "rows": [
+        { "agent": "zed", "id": "z1", "tier": "premium", "blended": 5.0 },
+        { "agent": "grok", "agentName": "grok build", "id": "g1", "tier": "general", "blended": 3.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "c-budget", "tier": "budget", "blended": 1.0 },
+        { "agent": "alpha-2", "agentName": "Same", "id": "s2", "tier": "general", "blended": 3.0 },
+        { "agent": "codex", "agentName": "codex", "id": "x1", "tier": "general", "blended": 3.0 },
+        { "agent": "alpha-1", "agentName": "same", "id": "s1", "tier": "general", "blended": 3.0 },
+        { "agent": "claude", "agentName": "Claude Code", "id": "c-prem", "tier": "premium", "blended": 9.0 }
+      ],
+      "expected": [
+        "claude/c-prem", "claude/c-budget", "codex/x1", "grok/g1", "alpha-1/s1", "alpha-2/s2", "zed/z1"
+      ]
+    },
+    {
+      "name": "same tier and price: model id ordinal (upper case before lower case)",
+      "rows": [
+        { "agent": "copilot", "agentName": "GitHub Copilot", "id": "a", "tier": "general", "blended": 4.0 },
+        { "agent": "copilot", "agentName": "GitHub Copilot", "id": "B", "tier": "general", "blended": 4.0 },
+        { "agent": "copilot", "agentName": "GitHub Copilot", "id": "a-2", "tier": "general", "blended": 4.0 }
+      ],
+      "expected": [
+        "copilot/B", "copilot/a", "copilot/a-2"
+      ]
+    }
   ],
-  "expected": [
-    "claude/claude-premium-a",
-    "claude/claude-premium-b",
-    "claude/opus",
-    "claude/claude-premium-nop",
-    "claude/sonnet",
-    "claude/haiku",
-    "codex/x-premium",
-    "codex/x-general-a",
-    "codex/x-general-b",
-    "codex/x-general-cheap",
-    "codex/x-weird",
-    "codex/y-cli-first",
-    "codex/z-cli-second",
-    "grok/g-budget"
-  ],
-  "tierLabels": { "premium": "Premium", "general": "General", "budget": "Budget", "": "Not in catalog", "mystery": "Not in catalog" }
+  "tiers": [
+    { "tier": "premium", "rank": 0, "label": "Premium" },
+    { "tier": "general", "rank": 1, "label": "General" },
+    { "tier": "budget", "rank": 2, "label": "Budget" },
+    { "tier": "PREMIUM", "rank": 0, "label": "Premium" },
+    { "tier": " Budget ", "rank": 2, "label": "Budget" },
+    { "tier": "mystery", "rank": 3, "label": "Not in catalog" },
+    { "tier": "", "rank": 3, "label": "Not in catalog" },
+    { "tier": null, "rank": 3, "label": "Not in catalog" }
+  ]
 }

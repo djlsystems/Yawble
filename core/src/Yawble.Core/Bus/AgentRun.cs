@@ -130,14 +130,45 @@ public sealed class RunContext
     public Task<DateTimeOffset> WakeMeAsync(int minutes, string note, CancellationToken ct = default) =>
         _engine.WakeMeAsync(this, minutes, note, ct);
 
-    public Task<Message> ProgressAsync(string status, CancellationToken ct = default) =>
-        _engine.ReportAsync(this, MessageTypes.Progress, new { status }, ct, statusLine: status);
+    /// <summary>
+    /// The board card this run was assigned: the card the Manager's tell carried, when the run's instructions name exactly one
+    /// card; null when none or several. An omitted card on progress, blocked and handback defaults to it.
+    /// </summary>
+    public long? Card
+    {
+        get
+        {
+            var cards = Items.Where(m => m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal))
+                .Select(m => Yawble.Core.Board.BoardProjector.NamedCardId(ParsePayload(m.Payload)))
+                .Where(c => c is not null).Distinct().ToList();
+            return cards.Count == 1 ? cards[0] : null;
+        }
+    }
 
-    public Task<Message> HandbackAsync(string delivered, CancellationToken ct = default) =>
-        _engine.HandbackAsync(this, delivered, ct);
+    private static System.Text.Json.Nodes.JsonObject? ParsePayload(string payload)
+    {
+        try { return System.Text.Json.Nodes.JsonNode.Parse(payload) as System.Text.Json.Nodes.JsonObject; }
+        catch (JsonException) { return null; }
+    }
 
-    public Task<Message> BlockedAsync(string reason, int? item = null, CancellationToken ct = default) =>
-        _engine.BlockedAsync(this, reason, item, ct);
+    /// <summary>progress, optionally on a named card (refused when it is not the member's own card of its team); omitted: the run's card.</summary>
+    public Task<Message> ProgressAsync(string status, CancellationToken ct = default) => ProgressAsync(status, null, ct);
+
+    public Task<Message> ProgressAsync(string status, long? card, CancellationToken ct = default)
+    {
+        card ??= Card;
+        return _engine.ReportAsync(this, MessageTypes.Progress, card is null ? new { status } : new { status, card }, ct, statusLine: status, card: card);
+    }
+
+    public Task<Message> HandbackAsync(string delivered, CancellationToken ct = default) => HandbackAsync(delivered, null, ct);
+
+    public Task<Message> HandbackAsync(string delivered, long? card, CancellationToken ct = default) =>
+        _engine.HandbackAsync(this, delivered, card ?? Card, ct);
+
+    public Task<Message> BlockedAsync(string reason, int? item = null, CancellationToken ct = default) => BlockedAsync(reason, item, null, ct);
+
+    public Task<Message> BlockedAsync(string reason, int? item, long? card, CancellationToken ct = default) =>
+        _engine.BlockedAsync(this, reason, item, card ?? Card, ct);
 
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);

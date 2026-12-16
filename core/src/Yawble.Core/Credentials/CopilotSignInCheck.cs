@@ -25,7 +25,14 @@ public static class CopilotSignInCheck
     /// How the check sends its request: <see cref="RealSend"/> unless a test put a fake in its place (and puts the real
     /// one back when done), so a test can drive a Copilot launch with GitHub's answer faked and no request leaving.
     /// </summary>
-    internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Send { get; set; } = RealSend;
+    internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Send
+    {
+        get => s_testSend.Value ?? RealSend;
+        set => s_testSend.Value = value;
+    }
+
+    // A replacement lives in the setting test's own async flow, so tests that replace it can run side by side.
+    private static readonly AsyncLocal<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>?> s_testSend = new();
 
     /// <summary>How many requests have gone to the real client in this process.</summary>
     internal static int RealRequests => Volatile.Read(ref s_realRequests);

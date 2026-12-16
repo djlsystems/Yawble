@@ -38,7 +38,7 @@ import TeamSyncBanner from './TeamSyncBanner.vue';
 import UsageWaitNotice from './UsageWaitNotice.vue';
 import CloudPaceNotice from './CloudPaceNotice.vue';
 import { loadCloudPace } from '../cloudPace';
-import { headline, holdsForTeam, setTeamAgents, usageHolds } from '../usageHolds';
+import { headline, holdOfLimitWait, holdsForTeam, setTeamAgents, usageHolds } from '../usageHolds';
 import { renderMarkdown } from '../markdown';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { useImageAttachments } from '../imageAttachments';
@@ -163,7 +163,8 @@ async function refresh(withBottleneck = true) {
 const busy = useBusy();
 /** The usage-limit holds that affect this team (its members', and an agent account's they share). */
 const teamHolds = computed(() => holdsForTeam(usageHolds.value, props.team.name, cards.value.map((c) => c.member.cli)));
-const teamHold = computed(() => headline(teamHolds.value));
+// The core's limitWait (app.overview) stands in when the holds have not been read yet or say nothing for this team.
+const teamHold = computed(() => headline(teamHolds.value) ?? holdOfLimitWait(props.team.limitWait, props.team.name));
 // The sidebar dot and the Teams list read the same agents, so header, dot and chip agree.
 watch(() => cards.value.map((c) => c.member.cli).join(','), () => setTeamAgents(props.team.name, cards.value.map((c) => c.member.cli)), { immediate: true });
 function switchAgents(affected: Card[]) { agentBatch.value = affected; }

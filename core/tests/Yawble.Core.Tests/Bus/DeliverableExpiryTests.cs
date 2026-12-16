@@ -376,14 +376,14 @@ public class DeliverableExpiryTests
         Assert.All(cards, c => Assert.Equal((Lanes.Done, "closed"), (c.Lane, c.EndedHow)));
         Assert.All(cards, c => Assert.Equal(at, DateTimeOffset.Parse(c.EndedAt!, System.Globalization.CultureInfo.InvariantCulture)));
 
-        // Completed: a card waiting on a person stays where it is, but its time stops too.
+        // Completed: a card waiting on a person ends with it too.
         p.Apply(M("agent.instruction.payments/Priya", new { text = "next" }, "payments/Manager", 8, Start));
         p.Apply(M("agent.instruction.payments/Wren", new { text = "check" }, "payments/Manager", 8, Start));
         p.Apply(M(MessageTypes.NeedsDecision, new { question = "which?" }, "payments/Wren", 8, Start));
         p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "shipped" }, "payments/Manager", 8, at));
         var done = board.CardsOfDeliverable(8);
         Assert.All(done, c => Assert.Equal("completed", c.EndedHow));
-        Assert.Equal(Lanes.NeedsYou, done.Single(c => c.Member == "Wren").Lane);
+        Assert.Equal(Lanes.Done, done.Single(c => c.Member == "Wren").Lane);
     }
 
     // ---------------------------------------------------------------- the Concierge
