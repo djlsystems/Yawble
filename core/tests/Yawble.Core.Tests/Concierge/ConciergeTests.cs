@@ -251,11 +251,11 @@ public class ConciergeTests
         var p = ConciergePrompt.Build("- alpha: 2 agents", "alpha", "", history, DateTimeOffset.Now, review: true).ReplaceLineEndings("\n");
         var role = ConciergePrompt.Role.ReplaceLineEndings("\n");
         Assert.Contains(role.Trim(), p);
-        Assert.Contains("read its brief", role);
+        Assert.Contains("A blocked deliverable: read its brief first", role);
         Assert.Contains("The brief already answers this:", role);
-        Assert.Contains("suggest that answer as the reply", role);
-        Assert.Contains("members are idle while cards in the", role);
-        Assert.Contains("that is no reason to block", role);
+        Assert.Contains("say \"The brief already answers this: ...\" and suggest that", role);
+        Assert.Contains("Members idle while its cards are not done is no reason to block", role);
+        Assert.Contains("telling the Manager to give them out", role);
         Assert.Contains("CSV or Excel?", p);
         Assert.EndsWith(ConciergePrompt.ReviewAsk.Trim().ReplaceLineEndings("\n") + "\n", p);
 
