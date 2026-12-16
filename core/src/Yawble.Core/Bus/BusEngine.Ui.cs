@@ -167,7 +167,7 @@ public sealed partial class BusEngine
         MemberRow? manager = null;
         name = TeamNames.Normalize(name);
         var uid = Teams.TeamKeys.NewUid(_store.Clock.GetUtcNow());
-        (string Key, bool Confirmed)? given = string.IsNullOrWhiteSpace(key) ? null : await CheckNewTeamKeyAsync(key, uid, ct);
+        (string Key, bool Confirmed)? given = string.IsNullOrWhiteSpace(key) ? null : await CheckNewTeamKeyAsync(key, uid, ct, name.Trim());
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             if (string.IsNullOrWhiteSpace(name) || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");

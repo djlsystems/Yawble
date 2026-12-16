@@ -1066,6 +1066,7 @@ public sealed class CoreServices : IAsyncDisposable
         ToolAsks.Progress = e => Events.Publish(Yawble.Core.Integrations.ToolAskService.ProgressEvent, e);
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
+        Bus.KeyClashesChanged += () => Events.Publish(Yawble.Core.Bus.BusEngine.KeyClashesEvent, null); // the clash window refreshes
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Bus.Repos is { } movedRepos
             ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle
@@ -1098,6 +1099,12 @@ public sealed class CoreServices : IAsyncDisposable
     {
         Approvals.Changed = () => { Events.Publish(Yawble.Core.Companion.CompanionService.ChangedEvent, null); Changes.Overview(); };
         Link.ViewersChanged += OrgSummary.ViewersPresent;
+        // Team keys and branch parts are reserved with the org over the link; each connect confirms what is unconfirmed.
+        var teamKeys = new Yawble.Core.Link.LinkTeamKeyReservations();
+        Link.TeamKeys = teamKeys;
+        Bus.KeyReservations = teamKeys;
+        Link.TeamKeysConnected += async () => await Bus.ConfirmTeamKeysAsync();
+        teamKeys.ClashTold += (uid, clash) => _ = Bus.RecordToldKeyClashAsync(uid, clash);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }
