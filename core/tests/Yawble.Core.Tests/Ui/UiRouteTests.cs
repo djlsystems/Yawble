@@ -135,6 +135,7 @@ public class UiRouteTests
         teams.archive: change
         teams.bottleneck: read
         teams.cancelDrain: change
+        teams.checkBranchName: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
@@ -177,7 +178,6 @@ public class UiRouteTests
         teams.setRepo: change
         teams.setRepoPullRequests: change
         teams.stopDrainWork: change
-        teams.checkBranchName: read
         teams.suggestKey: read
         teams.syncToBase: read, change with on
         teams.unarchive: change
