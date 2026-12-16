@@ -393,7 +393,14 @@ export interface TeamSummary {
   stall?: TeamStall | null;
   /** app.overview only: a question, a blocked report or a raised stall waits on the person (older cores: absent). */
   waitingOnYou?: boolean;
+  /**
+   * app.overview only: members a usage or rate limit holds whose wait ends by itself (never adds to waitingOnYou), or
+   * null when none; an untimed limit is not here (it asks the person). Older cores: absent.
+   */
+  limitWait?: TeamLimitWait | null;
 }
+/** A team's limit wait: resumesAt the latest end (UTC, ends in Z), resetKnown when every reset was stated, the agent, the members' names. */
+export interface TeamLimitWait { resumesAt: string; resetKnown: boolean; agent: string | null; members: string[] }
 /**
  * A deliverable the stall watcher nudged (its Manager, in the last 2 hours) or raised to the person, with nothing in motion.
  * stalledSince: ISO UTC; nudges: the automatic nudges in the last 2 hours; raised: it is in Needs you.
@@ -1478,8 +1485,15 @@ export interface AgentCard {
   /**
    * What the member needs from a person, loudest first: an open question, blocked, its last run failed (core
    * MonitorRoutes.Attention). "stopped": the person stopped its last run; shown neutral, never as needing the person.
+   * "paused": its last run ended on a usage or rate limit and it resumes by itself; never a failure.
    */
-  attention?: 'decision' | 'blocked' | 'failed' | 'stopped' | null;
+  attention?: 'decision' | 'blocked' | 'failed' | 'stopped' | 'paused' | null;
+  /** The last run ended on a usage or rate limit (class "rate"): paused, not failed (older cores: absent). */
+  pausedForLimit?: boolean;
+  /** When the paused member's wait ends, a UTC instant (ends in Z); null when the limit has no time (a person resumes it). */
+  limitResumesAt?: string | null;
+  /** The provider stated the reset (true) or the app chose the wait (false); null or absent when not paused. */
+  limitResetKnown?: boolean | null;
   /**
    * True while a start was refused by the effective policy, until a policy save. The last run's class and reason
    * stay after that save, so this is what the row reads. Absent on an older core: not marked.
@@ -1730,7 +1744,7 @@ export interface BoardCard {
   endedAt?: string | null; endedHow?: TimeEndedHow | null;
   /** The hosts the Manager named on the card, asked in one Needs you entry when a member is told it; none: []. Older cores: absent. */
   hosts?: string[];
-  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass']; lastRunReason?: AgentCard['lastRunReason']; policyRefusedStart?: boolean };
+  memberState?: { state: AgentCard['state']; attention: AgentCard['attention']; decisionId?: number | null; lastRunFailureClass?: AgentCard['lastRunFailureClass']; lastRunReason?: AgentCard['lastRunReason']; policyRefusedStart?: boolean; pausedForLimit?: boolean; limitResumesAt?: string | null };
   /** The heavy-work lease of the card's member, on the card it is working on only: held, or waited for (queue position). */
   lease?: { state: 'holding' | 'waiting'; what: string | null; position: number | null };
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
@@ -2106,7 +2120,7 @@ export interface LogsRetentionAnswer { source: string; retentionDays: number }
 // ---- monitor ----
 
 /** What a member needs from a person, loudest first; null when nothing. */
-export type MonitorAttention = 'decision' | 'blocked' | 'failed' | 'stopped';
+export type MonitorAttention = 'decision' | 'blocked' | 'failed' | 'stopped' | 'paused';
 
 /**
  * One member as monitor.snapshot draws it: its card as the core writes it, plus attention. Unlike teams.agents it never
@@ -2130,6 +2144,8 @@ export interface MonitorMemberCard {
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
   runDeliverables: number[];
   attention: MonitorAttention | null;
+  /** As AgentCard's: the last run ended on a usage or rate limit; it resumes by itself (older cores: absent). */
+  pausedForLimit?: boolean; limitResumesAt?: string | null; limitResetKnown?: boolean | null;
 }
 
 /** monitor.snapshot: every team in app.overview's order, with its members' cards. */

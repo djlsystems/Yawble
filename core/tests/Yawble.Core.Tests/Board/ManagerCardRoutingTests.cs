@@ -103,7 +103,7 @@ public class ManagerCardRoutingTests
     [Theory]
     [InlineData(MessageTypes.Failed)]
     [InlineData(MessageTypes.Blocked)]
-    public void CompletingTheDeliverable_SendsTheManagersLoudCardToDone_AMembersBlockedCardStays(string loud)
+    public void CompletingTheDeliverable_SendsTheManagersLoudCardToDone_AMembersBlockedCardGoesToo(string loud)
     {
         var (db, store, p) = Board();
         using var _ = db;
@@ -122,8 +122,8 @@ public class ManagerCardRoutingTests
         Assert.Equal("completed", m.EndedHow);
         Assert.Contains(store.Trail(manager.Id), t => t.Kind == "deliverable done");
         var priya = store.CardOf("payments", "DeveloperPriya", 30)!;
-        Assert.Equal(Lanes.NeedsYou, priya.Lane);
-        Assert.Equal("blocked", priya.Status);
+        Assert.Equal(Lanes.Done, priya.Lane);
+        Assert.Equal("done", priya.Status);
     }
 
     [Fact]

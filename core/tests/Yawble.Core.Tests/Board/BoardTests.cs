@@ -97,7 +97,7 @@ public class BoardTests
         var cards = store.Cards("payments").ToDictionary(c => c.Member!);
         Assert.Equal("B001", cards["DeveloperPriya"].Item);
         Assert.Equal(Lanes.Done, cards["DeveloperPriya"].Lane);
-        Assert.Equal(Lanes.NeedsYou, cards["TesterWren"].Lane); // a failed card still waits on the person
+        Assert.Equal(Lanes.Done, cards["TesterWren"].Lane); // a failed card waiting on the person ends with the deliverable
         Assert.Equal("declared", store.Item(item.Id)!.State);
     }
 
