@@ -130,6 +130,18 @@ public class HiringAndSkillsTests
     }
 
     [Fact]
+    public void MemberRoleText_SendsWindowsDotnetTestsToTheXunitV3Route_NotClassicVsTestOrACustomRunner()
+    {
+        var body = RoleTexts.Member;
+        Assert.Contains("do not run classic VSTest `dotnet test`", body);
+        Assert.Contains("dotnet exec <dll> -class", body);
+        Assert.Contains("-method", body);
+        Assert.Contains("Microsoft.Testing.Platform", body);
+        Assert.Contains("still classic VSTest", body);
+        Assert.Contains("`dev-tools` skill, Windows", body);
+    }
+
+    [Fact]
     public async Task SkillsAreListedAndLoadedByRole_AndThePersonsOwnReplaceABuiltIn()
     {
         using var db = new TempDb();

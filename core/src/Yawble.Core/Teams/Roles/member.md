@@ -56,6 +56,10 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 - The `dev-tools` skill lists the tools you have (git, .NET, Node.js, Python when installed) and how to use them
   here. A missing one from the app's catalog (.NET SDK, Node.js, Python): call `request_tool` (tool, reason), then hand
   back as blocked on it; never install one yourself.
+- .NET tests on Windows: do not run classic VSTest `dotnet test` (xunit 2.x + Microsoft.NET.Test.Sdk); it hangs. For an
+  xUnit v3 / Microsoft.Testing.Platform project (a developer's own tests and a tester's check alike), build it, then
+  run `dotnet exec <dll> -class <full name>` or `-method <name>`; no hand-written runner is needed. Only a project that
+  is still classic VSTest needs another way (the `dev-tools` skill, Windows).
 
 ## Report
 
