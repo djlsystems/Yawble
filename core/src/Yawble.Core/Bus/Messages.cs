@@ -49,6 +49,12 @@ public static class MessageTypes
     /// </summary>
     public const string DecisionObsolete = "decision.obsolete";
 
+    /// <summary>
+    /// The board closed cards waiting on the person when their deliverable ended or their backlog item was archived (source
+    /// host, one per deliverable): the Manager's summary of it. It is no instruction: it wakes nobody and reopens nothing.
+    /// </summary>
+    public const string DeliverableSwept = "deliverable.swept";
+
     public static string Instruction(MemberRef member) => InstructionPrefix + member.Qualified;
 
     /// <summary>
