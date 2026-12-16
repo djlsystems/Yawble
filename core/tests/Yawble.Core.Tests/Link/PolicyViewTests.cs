@@ -175,6 +175,55 @@ public sealed class PolicyViewTests
     }
 
     [Fact]
+    public void SigningManagedBy_NamesTheOrgAndVersion_OnLinkDevicesAndDeviceStatus_AndIsNullOtherwise()
+    {
+        using var dir = new TempDir();
+        var keys = new DeviceKeys(dir.Path);
+        string? managed = "required";
+        keys.ManagedSigning = () => managed;
+        keys.ManagedSigningBy = () => ("Acme", 3);
+
+        var json = keys.ToJson();
+        Assert.Equal("Acme", (string?)json["signingManagedBy"]!["org"]);
+        Assert.Equal(3, (int?)json["signingManagedBy"]!["version"]);
+        var status = keys.Status("a@x.test", new JsonObject { ["kid"] = new string('a', 43) });
+        Assert.Equal("required", (string?)status["signing"]);
+        Assert.Equal("Acme", (string?)status["signingManagedBy"]!["org"]);
+
+        managed = null;
+        Assert.Null(keys.ToJson()["signingManagedBy"]);
+        Assert.Null(keys.Status("a@x.test", new JsonObject { ["kid"] = new string('a', 43) })["signingManagedBy"]);
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("required")]
+    public void Forget_KeepsTheOwnMode_ThroughADetachAndARestart_WhileTheOverlayGoes(string own)
+    {
+        using var dir = new TempDir();
+        var keys = new DeviceKeys(dir.Path);
+        keys.SetSigning(new JsonObject { ["mode"] = own });
+        string? managed = "warn";
+        keys.ManagedSigning = () => managed;
+        Assert.Equal("warn", keys.Signing);
+
+        keys.Forget();
+        managed = null;
+        Assert.Equal(own, keys.Signing);
+        Assert.Equal(own, new DeviceKeys(dir.Path).Signing);
+    }
+
+    [Fact]
+    public void Forget_WithTheDefaultMode_LeavesNoFile_AndDropsTheEnrolments()
+    {
+        using var dir = new TempDir();
+        var keys = new DeviceKeys(dir.Path);
+        keys.Forget();
+        Assert.Empty(Directory.GetFiles(dir.Path, "cloud-link-devices.json"));
+        Assert.Equal("warn", new DeviceKeys(dir.Path).Signing);
+    }
+
+    [Fact]
     public void Describe_ShowsTheManagedStateWithNoTeamOrMemberName()
     {
         using var dir = new TempDir();

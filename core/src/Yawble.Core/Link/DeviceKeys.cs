@@ -196,6 +196,7 @@ public sealed class DeviceKeys
     {
         lock (_lock)
         {
+            var own = _store.Signing;
             _store = new Store();
             foreach (var held in _yuri.Values) held.Finish(Refused(UnknownKey));
             _yuri.Clear();
@@ -203,7 +204,13 @@ public sealed class DeviceKeys
             _denied.Clear();
             _nonces.Clear();
             _warned.Clear();
-            try { File.Delete(_file); } catch (IOException e) { _log?.Invoke($"Cloud Link: {FileName} not deleted: {e.Message}"); }
+            try
+            {
+                // The person's own signing mode is theirs, not the link's: it outlives a detach.
+                if (own is Off or Required) { _store.Signing = own; Save(); }
+                else File.Delete(_file);
+            }
+            catch (IOException e) { _log?.Invoke($"Cloud Link: {FileName} not deleted: {e.Message}"); }
         }
         Publish();
     }
@@ -221,6 +228,12 @@ public sealed class DeviceKeys
 
     /// <summary>Whether the signing mode is set by the organization (link.setSigning is refused then).</summary>
     public bool SigningManaged => ManagedSigning?.Invoke() is not null;
+
+    /// <summary>Who sets the mode while it is managed: the org's name and the policy version; null when it is not.</summary>
+    public Func<(string? Org, int? Version)?>? ManagedSigningBy { get; set; }
+
+    private JsonNode? ManagedByJson() =>
+        SigningManaged && ManagedSigningBy?.Invoke() is { } by ? new JsonObject { ["org"] = by.Org, ["version"] = by.Version } : null;
 
     private string Effective() => ManagedSigning?.Invoke() is { } managed ? managed : _store.Signing;
 
@@ -446,16 +459,18 @@ public sealed class DeviceKeys
         string state;
         string signing;
         Denied? denial = null;
+        JsonNode? by;
         lock (_lock)
         {
             Prune(now);
             signing = Effective();
+            by = ManagedByJson();
             if (_store.People.Any(p => p.User == user && p.Devices.Any(d => d.Kid == kid))) state = "enrolled";
             else if (_pending.TryGetValue(kid, out var w) && w.User == user) state = "pending";
             else if (_denied.TryGetValue(kid, out var d) && d.User == user) (state, denial) = ("denied", d);
             else state = "unknown";
         }
-        return WithDenial(new JsonObject { ["state"] = state, ["signing"] = signing }, denial);
+        return WithDenial(new JsonObject { ["state"] = state, ["signing"] = signing, ["signingManagedBy"] = by }, denial);
     }
 
     /// <summary>A denied answer says when it was denied and when the browser may ask again (UTC); other answers carry neither.</summary>
@@ -623,6 +638,7 @@ public sealed class DeviceKeys
             {
                 ["signing"] = Effective(),
                 ["signingManaged"] = SigningManaged,
+                ["signingManagedBy"] = ManagedByJson(),
                 ["people"] = new JsonArray(_store.People.Select(p => (JsonNode)new JsonObject
                 {
                     ["user"] = p.User,
