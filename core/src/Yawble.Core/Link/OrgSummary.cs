@@ -17,7 +17,7 @@ public sealed record OrgRunningAgent(string Member, string Role, string? Doing, 
 /// stopped its last run (a stopped run is not a failure). <paramref name="WaitsFor"/>: with waits-for-run, the member
 /// whose run must end first.</summary>
 public sealed record OrgAgent(string Member, string Role, string State, bool LastRunFailed, string? Doing = null, DateTimeOffset? Since = null,
-    bool LastRunStopped = false, string? WaitsFor = null);
+    bool LastRunStopped = false, string? WaitsFor = null, bool PausedForLimit = false, string? LimitResumesAt = null);
 
 /// <summary>A team and its agents; <paramref name="DeliverableExpiryDays"/> is its setting (an open deliverable nobody works expires after it).
 /// <paramref name="WaitingOnYou"/>: how many of its agents have an open needs_decision (TeamSummary.Waiting).
@@ -137,6 +137,8 @@ public static class OrgSummary
                 ["errored"] = idle.Count(a => a.LastRunFailed),
                 // An idle agent whose last run the person stopped: counted in idle (not errored), and said here.
                 ["stopped"] = idle.Count(a => a.LastRunStopped && !a.LastRunFailed),
+                // An idle agent whose last run a usage or rate limit ended: counted in idle (not errored); it resumes by itself.
+                ["pausedForLimit"] = idle.Count(a => a.PausedForLimit),
                 // Agents with an open needs_decision (whatever their state above): the team waits on the person.
                 ["waitingOnYou"] = t.WaitingOnYou,
             },

@@ -453,6 +453,8 @@ public sealed class ConciergeTools(
             if (c.QueuedInstructions > 0)
                 sb.Append($", {c.QueuedInstructions} instruction(s) waiting ({WaitStates.Text(c.WaitState ?? WaitStates.Pending, c.WaitsFor)})");
             if (c.StatusLine is { Length: > 0 } s) sb.Append($"; says: {s}");
+            else if (c.PausedForLimit)
+                sb.Append($"; paused for a usage limit{(c.LimitResumesAt is { } at ? $", resumes by itself at {at} (UTC)" : "")} (Switch agent or Resume now ends the wait sooner); not a failure");
             else if (c.LastRunState is { } last) sb.Append($"; last run {(c.LastRunStopped ? "stopped" : last)}{(c.LastRunReason is { } r ? $" ({r})" : "")}");
             sb.AppendLine();
         }
