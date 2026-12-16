@@ -37,7 +37,7 @@ public class RateLimitedMemberStateTests
                 .Select(n => n!.AsObject()).ToDictionary(n => n["member"]!.GetValue<string>());
             var state = list["Ada"]["memberState"]!.AsObject();
             Assert.Equal("idle", state["state"]!.GetValue<string>());
-            Assert.Equal("failed", state["attention"]!.GetValue<string>());
+            Assert.Equal("paused", state["attention"]!.GetValue<string>());
             Assert.Equal(FailureClasses.Rate, state["lastRunFailureClass"]!.GetValue<string>());
             Assert.Equal(reason, state["lastRunReason"]!.GetValue<string>());
         }

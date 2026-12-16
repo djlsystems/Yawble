@@ -39,11 +39,16 @@ internal sealed class OverviewRoutes(BusEngine bus)
         routes.Read("alerts.dismissed", async (p, ct) =>
             new JsonArray([.. (await bus.AlertDismissalsAsync(ct)).Select(d => (JsonNode)new JsonObject { ["kind"] = d.Kind, ["id"] = d.Id, ["fingerprint"] = d.Fingerprint })]));
         // The stalled and blocked-on-the-person Needs you entries, oldest first: { entries: [...] } (entry shapes: StalledEntry, BlockedEntry).
-        routes.Read("app.needsYou", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject
+        routes.Read("app.needsYou", async (p, ct) =>
         {
-            ["entries"] = new JsonArray([.. bus.StallRaises().Select(s => StalledEntry(s)).Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
-                .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
-        }));
+            var waits = await bus.LimitWaitsAsync(ct);
+            return (JsonNode?)new JsonObject
+            {
+                ["entries"] = new JsonArray([.. bus.StallRaises().Where(s => !waits.Any(w => w.Deliverable == s.Deliverable)).Select(s => StalledEntry(s))
+                    .Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
+                    .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
+            };
+        });
         // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
         routes.Change("bus.replyBlocked", async (p, ct) =>
         {
@@ -168,7 +173,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         needsYou += syncNotes.Count;
         foreach (var s in syncNotes) newest.Add(new(s.At, "sync", s.Note.Split('\n', 2)[0], s.Team, s.Team, s.Note));
         // Deliverables the stall watcher raised to the person ("Team X: deliverable N stalled"), until something moves in them.
-        var stalls = bus.StallRaises();
+        // A limit wait that ends by itself is a pause, not the person's move: a stall raised in a deliverable that waits on it is left out.
+        var limitWaits = await bus.LimitWaitsAsync(ct);
+        var stalls = bus.StallRaises().Where(s => !limitWaits.Any(w => w.Deliverable == s.Deliverable)).ToList();
         needsYou += stalls.Count;
         // The bell names the deliverable (the team shows beside it, once); a raise without a title keeps its own line.
         foreach (var s in stalls) newest.Add(new(s.At, "stalled", s.DeliverableTitle.Length > 0 ? $"{s.DeliverableTitle} (stalled)" : s.Title, s.Team, $"{s.TeamId}/{s.Deliverable}", s.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
@@ -245,6 +252,17 @@ internal sealed class OverviewRoutes(BusEngine bus)
             if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
             {
                 row["stall"] = StallJson.OfTeam(shown, teamId);
+                // Members a usage or rate limit holds whose wait ends by itself: { resumesAt (UTC instant, the latest), resetKnown,
+                // agent, members: [names] }; null when none. It never adds to waitingOnYou. The person may still switch the
+                // team's agent or resume now.
+                var mine = limitWaits.Where(w => w.TeamId == teamId).ToList();
+                row["limitWait"] = mine.Count == 0 ? null : new JsonObject
+                {
+                    ["resumesAt"] = mine.Max(w => w.Until).UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                    ["resetKnown"] = mine.All(w => w.ResetKnown),
+                    ["agent"] = mine.OrderByDescending(w => w.Until).First().Agent,
+                    ["members"] = new JsonArray([.. mine.Select(w => (JsonNode)JsonValue.Create(w.Member)!)]),
+                };
                 // The team header and the bell's "Waiting on you": a question, a blocked report or a raised stall is the person's move.
                 row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
                     || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
