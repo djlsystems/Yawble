@@ -64,6 +64,64 @@ public sealed partial class BusEngine
         if (has) await ConfirmTeamKeysAsync(ct);
     }
 
+    /// <summary>
+    /// Releases one of the team's old keys (Settings > Team > Old keys > Release): the org frees it first, then this computer
+    /// drops it. Not linked, or no answer: refused (offline) and the old key stays, so nothing is lost silently. The team's
+    /// current key is never released (current_key).
+    /// </summary>
+    public async Task<TeamKeyRow> ReleaseTeamKeyAsync(long teamId, string? typed, CancellationToken ct = default)
+    {
+        var key = KeyRules.Normalize(typed, out var problem) ?? throw new BusRefusal("bad_key", problem!);
+        var row = await WithGate(() =>
+        {
+            var r = _store.TeamKey(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+            if (string.Equals(r.Key, key, StringComparison.Ordinal)) throw new BusRefusal("current_key", $"{key} is the key of {r.Name}, not an old key. Change the key first.");
+            if (!r.Aliases.Contains(key, StringComparer.OrdinalIgnoreCase)) throw new BusRefusal("not_held", $"{key} is not an old key of {r.Name}.");
+            return r;
+        }, ct);
+        if (Guid.TryParse(row.Uid, out var uid))
+        {
+            var answer = await KeyReservations.ReleaseKeyAsync(uid, key, ct);
+            if (!answer.Answered)
+                throw new BusRefusal("offline", $"{key} is kept for {row.Name}: the organization could not be reached to free it. Release it when this computer is connected.");
+            // The org does not hold it (not_held) or this computer is not attached (not_linked): nothing to free there.
+            if (!answer.Ok && answer.Reason is not ("not_held" or "not_linked"))
+                throw new BusRefusal(answer.Reason == "current_key" ? "current_key" : "bad_key", $"The organization did not release {key}: {answer.Reason}.");
+        }
+        var changed = false;
+        var saved = await WithGate(() => _store.InTransaction(() =>
+        {
+            var before = _store.KeyClashes().Count;
+            _store.ReleaseTeamKeyAlias(teamId, key);
+            changed = _store.KeyClashes().Count != before;
+            Log($"team {row.Name}: old key {key} released");
+            return _store.TeamKey(teamId)!;
+        }), ct);
+        if (changed) KeyClashesChanged?.Invoke();
+        return saved;
+    }
+
+    /// <summary>
+    /// Tells the org about deleted teams it has not yet freed (their key, old keys and branch part). Each one the org answers for
+    /// leaves the list; the rest stay for the next link or reserve. Offline or unlinked: nothing happens.
+    /// </summary>
+    public async Task<int> FlushTeamKeyDeletesAsync(CancellationToken ct = default)
+    {
+        var pending = await WithGate(() => _store.PendingKeyDeletes(), ct);
+        var done = 0;
+        foreach (var uid in pending)
+        {
+            if (!Guid.TryParse(uid, out var g)) { await WithGate(() => { _store.SetPendingKeyDelete(uid, false); return true; }, ct); continue; }
+            bool freed;
+            try { freed = await KeyReservations.DeleteTeamAsync(g, ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { Log($"team keys: the org's delete failed: {e.Message}"); return done; }
+            if (!freed) return done;
+            await WithGate(() => { _store.SetPendingKeyDelete(uid, false); return true; }, ct);
+            done++;
+        }
+        return done;
+    }
+
     /// <summary>The teams the update gave a key, for the one-time notice; empty once dismissed.</summary>
     public Task<IReadOnlyList<TeamKeyRow>> TeamKeyNoticeAsync(CancellationToken ct = default) => WithGate(() => _store.TeamKeyNotice(), ct);
 
@@ -105,6 +163,8 @@ public sealed partial class BusEngine
     private async Task<bool> ReserveKeyAsync(Guid uid, string key, CancellationToken ct, string why = "key", string? teamName = null, IReadOnlyList<string>? aliases = null)
     {
         var claim = new TeamKeyClaim(uid, key, aliases ?? [], teamName is null ? "" : Teams.TeamRepos.BranchPartOf(teamName));
+        // A deleted team's key may still be held by the org: free it first so the new team can have it.
+        await FlushTeamKeyDeletesAsync(ct);
         try { return await KeyReservations.ReserveAsync(claim, why, ct); }
         catch (TeamKeyRefusedException e) when (e.Reason == "part_taken") { throw new BusRefusal("exists", e.Message); }
         catch (TeamKeyRefusedException e) { throw new BusRefusal("key_taken", e.Message); }
@@ -141,6 +201,7 @@ public sealed partial class BusEngine
     /// </summary>
     public async Task<int> ConfirmTeamKeysAsync(CancellationToken ct = default)
     {
+        await FlushTeamKeyDeletesAsync(ct);
         var claims = await WithGate(() => _store.TeamKeys()
             .Where(t => !t.KeyConfirmed && t.Uid.Length > 0 && t.Key.Length > 0)
             .Select(t => new TeamKeyClaim(Guid.Parse(t.Uid), t.Key, t.Aliases, Teams.TeamRepos.BranchPartOf(t.Name))).ToList(), ct);

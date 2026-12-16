@@ -185,6 +185,21 @@ public interface ITeamKeyReservations
     /// </summary>
     Task<IReadOnlyList<TeamKeyConfirmResult>?> ConfirmAsync(IReadOnlyList<TeamKeyClaim> teams, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(null);
+
+    /// <summary>Asks the org to free an old key of a team (Settings > Team > Old keys > Release). Not answered: the key is kept.</summary>
+    Task<TeamKeyReleaseResult> ReleaseKeyAsync(Guid teamUid, string key, CancellationToken ct) => Task.FromResult(TeamKeyReleaseResult.NotAsked);
+
+    /// <summary>
+    /// Asks the org to free a deleted team's key, old keys and branch part. True when the org has none of it now (freed, or never
+    /// held); false when the org was not asked or did not answer: the delete is kept to be asked again on the next link.
+    /// </summary>
+    Task<bool> DeleteTeamAsync(Guid teamUid, CancellationToken ct) => Task.FromResult(false);
+}
+
+/// <summary>The org's answer to a release. <c>Answered</c> false: not asked or no answer. Else <c>Ok</c>, or the org's <c>Reason</c> (not_held, current_key, bad_key, not_linked).</summary>
+public sealed record TeamKeyReleaseResult(bool Answered, bool Ok, string? Reason)
+{
+    public static readonly TeamKeyReleaseResult NotAsked = new(false, false, null);
 }
 
 /// <summary>What a team asks the org to hold: its uid, key, old keys and branch part.</summary>

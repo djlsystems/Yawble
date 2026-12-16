@@ -101,6 +101,41 @@ public sealed partial class BusStore
         SetAppDefault(ClashesKey, all.Count == 0 ? null : JsonSerializer.Serialize(all));
     }
 
+    /// <summary>Drops one old key of a team, and the clashes recorded for it. True when the team had it.</summary>
+    public bool ReleaseTeamKeyAlias(long teamId, string key)
+    {
+        var uid = Scalar<string?>("SELECT uid FROM teams WHERE id = $id;", ("$id", teamId));
+        var had = Scalar<long>("SELECT COUNT(*) FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key)) > 0;
+        Exec("DELETE FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key));
+        if (uid is not null)
+        {
+            var all = KeyClashes();
+            var kept = all.Where(c => !(string.Equals(c.TeamUid, uid, StringComparison.OrdinalIgnoreCase) && c.Clash.Kind == "alias"
+                && string.Equals(c.Clash.Value, key, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (kept.Count != all.Count) SetAppDefault(ClashesKey, kept.Count == 0 ? null : JsonSerializer.Serialize(kept));
+        }
+        return had;
+    }
+
+    /// <summary>Where the uids of deleted teams the org has not yet freed are kept (app_defaults).</summary>
+    public const string PendingDeletesKey = "teams.pendingKeyDeletes";
+
+    /// <summary>The deleted teams whose keys and branch part the org still holds.</summary>
+    public IReadOnlyList<string> PendingKeyDeletes()
+    {
+        if (AppDefault(PendingDeletesKey) is not { } json) return [];
+        try { return JsonSerializer.Deserialize<List<string>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Adds (or, with <paramref name="pending"/> false, removes) a deleted team's uid from the list the org must still be told.</summary>
+    public void SetPendingKeyDelete(string uid, bool pending)
+    {
+        var all = PendingKeyDeletes().Where(u => !string.Equals(u, uid, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (pending) all.Add(uid);
+        SetAppDefault(PendingDeletesKey, all.Count == 0 ? null : JsonSerializer.Serialize(all));
+    }
+
     /// <summary>Where the clashes are kept (app_defaults).</summary>
     public const string ClashesKey = "teams.keyClashes";
 

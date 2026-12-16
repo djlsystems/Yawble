@@ -207,7 +207,7 @@ public static class RemoteAccess
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
             // A team's key, and the one-time notice of the keys the update gave.
-            "teams.setKey", "teams.dismissKeyNotice",
+            "teams.setKey", "teams.releaseKey", "teams.dismissKeyNotice",
             // A team's new name (its key, folder and branches stay).
             "teams.rename",
             // The release setup checklist: Check again asks for the check task as any program is asked for (the person's

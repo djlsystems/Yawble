@@ -176,6 +176,7 @@ public class UiRouteTests
         teams.setEnv: change
         teams.setHireList: change
         teams.setKey: change
+        teams.releaseKey: change
         teams.setRepo: change
         teams.setRepoPullRequests: change
         teams.stopDrainWork: change

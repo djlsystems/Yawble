@@ -23,6 +23,25 @@ public class KeyReservationsTests
         public List<IReadOnlyList<TeamKeyClaim>> Batches { get; } = [];
         public Dictionary<string, TeamKeyClash> ClashOn { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+        public List<(Guid Uid, string Key)> Released { get; } = [];
+        public List<Guid> Deleted { get; } = [];
+        public string? ReleaseRefusal { get; set; }
+
+        public Task<TeamKeyReleaseResult> ReleaseKeyAsync(Guid teamUid, string key, CancellationToken ct)
+        {
+            if (!Online) return Task.FromResult(TeamKeyReleaseResult.NotAsked);
+            if (ReleaseRefusal is not null) return Task.FromResult(new TeamKeyReleaseResult(true, false, ReleaseRefusal));
+            Released.Add((teamUid, key));
+            return Task.FromResult(new TeamKeyReleaseResult(true, true, null));
+        }
+
+        public Task<bool> DeleteTeamAsync(Guid teamUid, CancellationToken ct)
+        {
+            if (!Online) return Task.FromResult(false);
+            Deleted.Add(teamUid);
+            return Task.FromResult(true);
+        }
+
         public Task<bool> ReserveAsync(Guid teamUid, string key, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> ReserveAsync(TeamKeyClaim claim, string why, CancellationToken ct)
@@ -188,6 +207,94 @@ public class KeyReservationsTests
         org.Online = true;
         Assert.Equal(1, await engine.ConfirmTeamKeysAsync(Ct));
         Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+    }
+
+    [Fact]
+    public async Task ReleaseAnOldKey_FreesItInTheOrgFirst_AndOfflineKeepsIt()
+    {
+        var org = new FakeOrg();
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(id, "CORE", Ct);
+        await engine.SetTeamKeyAsync(id, "PLAT", Ct);
+        var uid = Guid.Parse((await engine.TeamKeysAsync(Ct)).Single().Uid);
+        Assert.Equal(["ENG", "CORE"], (await engine.TeamKeysAsync(Ct)).Single().Aliases);
+
+        // Offline: refused and nothing is lost.
+        org.Online = false;
+        Assert.Equal("offline", (await Assert.ThrowsAsync<BusRefusal>(() => engine.ReleaseTeamKeyAsync(id, "core", Ct))).Code);
+        Assert.Equal(["ENG", "CORE"], (await engine.TeamKeysAsync(Ct)).Single().Aliases);
+
+        // The current key is not an old key; an unknown one is not held.
+        org.Online = true;
+        Assert.Equal("current_key", (await Assert.ThrowsAsync<BusRefusal>(() => engine.ReleaseTeamKeyAsync(id, "PLAT", Ct))).Code);
+        Assert.Equal("not_held", (await Assert.ThrowsAsync<BusRefusal>(() => engine.ReleaseTeamKeyAsync(id, "NOPE", Ct))).Code);
+        Assert.Empty(org.Released);
+
+        // The org refuses: the old key stays.
+        org.ReleaseRefusal = "bad_key";
+        await Assert.ThrowsAsync<BusRefusal>(() => engine.ReleaseTeamKeyAsync(id, "CORE", Ct));
+        Assert.Equal(["ENG", "CORE"], (await engine.TeamKeysAsync(Ct)).Single().Aliases);
+
+        // Linked: the org frees it, then it leaves the team; its clash leaves with it.
+        org.ReleaseRefusal = null;
+        await engine.RecordToldKeyClashAsync(uid.ToString("D"), new TeamKeyClash("alias_taken", "alias", "CORE", Guid.NewGuid().ToString("D"), "key", null), Ct);
+        var row = await engine.ReleaseTeamKeyAsync(id, "core", Ct);
+        Assert.Equal(["ENG"], row.Aliases);
+        Assert.Equal((uid, "CORE"), Assert.Single(org.Released));
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+    }
+
+    [Fact]
+    public async Task DeleteTeam_FreesTheKeysInTheOrg_AndOfflineAsksAgainOnTheNextLink()
+    {
+        var org = new FakeOrg();
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var linked = await engine.CreateTeamAsync("Billing", "Manager", "claude", null, Ct);
+        var linkedUid = Guid.Parse((await engine.TeamKeysAsync(Ct)).Single().Uid);
+        await engine.DeleteTeamAsync("Billing", Ct);
+        Assert.Equal(linkedUid, Assert.Single(org.Deleted));
+        Assert.Empty(await Task.Run(() => engine.TeamKeysAsync(Ct)));
+        Assert.Equal(0, await engine.FlushTeamKeyDeletesAsync(Ct)); // nothing left to tell
+
+        org.Online = false;
+        await engine.CreateTeamAsync("Ops", "Manager", "claude", null, Ct);
+        var offlineUid = Guid.Parse((await engine.TeamKeysAsync(Ct)).Single().Uid);
+        await engine.DeleteTeamAsync("Ops", Ct); // the delete goes through; the org is told later
+        Assert.Single(org.Deleted);
+        org.Online = true;
+        await engine.ConfirmTeamKeysAsync(Ct); // the next link
+        Assert.Equal([linkedUid, offlineUid], org.Deleted);
+        Assert.Equal(0, await engine.FlushTeamKeyDeletesAsync(Ct));
+        Assert.Equal(2, org.Deleted.Count);
+    }
+
+    [Fact]
+    public async Task TheLinkReservations_SendReleaseAndDelete_AndReadTheirAnswers()
+    {
+        var link = new LinkTeamKeyReservations { Timeout = TimeSpan.FromSeconds(5) };
+        var sent = new List<JsonObject>();
+        link.Connected(m =>
+        {
+            sent.Add(m);
+            var type = m["type"]!.GetValue<string>();
+            link.Handle(type == LinkTeamKeyReservations.ReleaseType
+                ? new JsonObject { ["type"] = LinkTeamKeyReservations.ReleasedType, ["id"] = m["id"]!.GetValue<string>(), ["ok"] = false, ["reason"] = "current_key" }
+                : new JsonObject { ["type"] = LinkTeamKeyReservations.DeletedType, ["id"] = m["id"]!.GetValue<string>(), ["ok"] = true });
+            return Task.CompletedTask;
+        });
+        var uid = Guid.NewGuid();
+        var released = await link.ReleaseKeyAsync(uid, "OLDK", Ct);
+        Assert.Equal((true, false, "current_key"), (released.Answered, released.Ok, released.Reason));
+        Assert.Equal(("team.keys.release", uid.ToString("D"), "OLDK"), (sent[0]["type"]!.GetValue<string>(), sent[0]["uid"]!.GetValue<string>(), sent[0]["key"]!.GetValue<string>()));
+        Assert.True(await link.DeleteTeamAsync(uid, Ct));
+        Assert.Equal("team.keys.delete", sent[1]["type"]!.GetValue<string>());
+
+        link.Disconnected();
+        Assert.False((await link.ReleaseKeyAsync(uid, "OLDK", Ct)).Answered);
+        Assert.False(await link.DeleteTeamAsync(uid, Ct));
     }
 
     [Fact]

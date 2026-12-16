@@ -119,6 +119,22 @@ public sealed class LinkTeamKeyReservations : ITeamKeyReservations
         return results;
     }
 
+    public async Task<TeamKeyReleaseResult> ReleaseKeyAsync(Guid teamUid, string key, CancellationToken ct)
+    {
+        var answer = await AskAsync(ReleaseType, new JsonObject { ["uid"] = teamUid.ToString("D"), ["key"] = key }, ct);
+        if (answer is null) return TeamKeyReleaseResult.NotAsked;
+        return answer["ok"]?.GetValue<bool>() == true
+            ? new TeamKeyReleaseResult(true, true, null)
+            : new TeamKeyReleaseResult(true, false, answer["reason"]?.GetValue<string>() ?? "bad_request");
+    }
+
+    public async Task<bool> DeleteTeamAsync(Guid teamUid, CancellationToken ct)
+    {
+        var answer = await AskAsync(DeleteType, new JsonObject { ["uid"] = teamUid.ToString("D") }, ct);
+        // not_linked: the org holds nothing of this computer's teams.
+        return answer is not null && (answer["ok"]?.GetValue<bool>() == true || answer["reason"]?.GetValue<string>() == "not_linked");
+    }
+
     private static JsonObject Team(TeamKeyClaim c) => new()
     {
         ["uid"] = c.Uid.ToString("D"),

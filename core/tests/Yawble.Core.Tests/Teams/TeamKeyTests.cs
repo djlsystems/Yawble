@@ -450,6 +450,26 @@ public class TeamKeyTests
     }
 
     [Fact]
+    public async Task KeyClashes_AreReadOverTheRoute_AndReleaseKeyIsAuditedAndKeepsTheKeyOffline()
+    {
+        await using var rig = await Rig.StartAsync(new FakeOrg { Confirm = false });
+        var id = await rig.Create("Engineering", "ENG");
+        await rig.Call("teams.setKey", new { teamId = id, key = "CORE" });
+        Assert.Empty((await rig.Call("teams.keyClashes"))!["clashes"]!.AsArray());
+
+        var uid = (await rig.Key(id))["uid"]!.GetValue<string>();
+        await rig.Engine.RecordToldKeyClashAsync(uid, new TeamKeyClash("key_taken", "key", "CORE", Guid.NewGuid().ToString("D"), "key", "Other PC"), Ct);
+        var clash = Assert.Single((await rig.Call("teams.keyClashes"))!["clashes"]!.AsArray())!.AsObject();
+        Assert.Equal(("CORE", "key", id), (clash["value"]!.GetValue<string>(), clash["kind"]!.GetValue<string>(), clash["teamId"]!.GetValue<long>()));
+
+        // Not answered by the org: refused, the old key stays.
+        Assert.Equal("offline", (await rig.Refused("teams.releaseKey", new { teamId = id, key = "ENG" })).Code);
+        Assert.Equal(["ENG"], (await rig.Key(id))["aliases"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Contains(rig.Audit.Recent(), r => r.Method == "teams.releaseKey");
+        Assert.NotNull(RemoteAccess.Refusal("teams.releaseKey", new JsonObject { ["teamId"] = id, ["key"] = "ENG" }, RemoteAccess.Read));
+    }
+
+    [Fact]
     public async Task TheNotice_ListsTheKeysTheUpdateGave_UntilDismissed_AndDoesNotComeBack()
     {
         await using var rig = await Rig.StartAsync();
