@@ -40,8 +40,12 @@ public sealed class AppOrgSummarySource(
             .Rows.ToDictionary(r => r.Summary.Id, r => (r.Status, r.WaitingFor));
         // A team whose sync needs the person (as app.overview counts it): a member conflict the team is handling is not one.
         var syncNotes = bus.Repos is { } repos ? await repos.SyncNotesAsync(ct).ConfigureAwait(false) : [];
+        var keys = (await bus.TeamKeysAsync(ct).ConfigureAwait(false)).ToDictionary(k => k.TeamId);
         foreach (var t in await bus.TeamsForScreenAsync(ct).ConfigureAwait(false))
         {
+            keys.TryGetValue(t.Id, out var teamKey);
+            var key = string.IsNullOrEmpty(teamKey?.Key) ? null : teamKey.Key;
+            var uid = string.IsNullOrEmpty(teamKey?.Uid) ? null : teamKey.Uid;
             asks.AddRange(syncNotes.Where(s => s.TeamId == t.Id).Select(s => new OrgAsk("sync", t.Name, s.Note.Split('\n', 2)[0])));
             var cards = await bus.AgentCardsForScreenAsync(t.Id, ct).ConfigureAwait(false);
             teams.Add(new OrgTeam(t.Name, t.Paused, t.Archived, cards.Where(c => !scriptMembers.Contains(c.Member.Id)).Select(c => new OrgAgent(c.Member.Name, Role(c.Member), c.State,
@@ -49,7 +53,7 @@ public sealed class AppOrgSummarySource(
                 c.LastRunFailed, c.State == "running" ? Doing(t.Name, c) : null,
                 c.State == "running" ? ParseTime(c.RunStartedAt) : null, c.LastRunStopped,
                 // The card's state already says why work waits; waitsFor goes with waits-for-run only.
-                c.State == Bus.WaitStates.WaitsForRun ? c.WaitsFor : null, c.PausedForLimit, c.LimitResumesAt)).ToList(), t.DeliverableExpiryDays, t.Waiting, t.Scripts));
+                c.State == Bus.WaitStates.WaitsForRun ? c.WaitsFor : null, c.PausedForLimit, c.LimitResumesAt)).ToList(), t.DeliverableExpiryDays, t.Waiting, t.Scripts, uid, key));
 
             var decisions = await bus.OpenDecisionsForScreenAsync(t.Name, ct).ConfigureAwait(false);
             asks.AddRange(decisions.Select(d => new OrgAsk("decision", t.Name, Field(d, "question") ?? Field(d, "text") ?? "a decision")));
@@ -65,7 +69,7 @@ public sealed class AppOrgSummarySource(
                     ?? (onBoard.Select(c => Board.BoardStore.ItemId(c.Item)).FirstOrDefault(i => i is not null) is { } id ? board?.Item(id) : null);
                 deliverables.Add(new OrgDeliverable(w.Id, t.Name, w.Title, item?.Label, item?.Title, state,
                     onBoard.Count(c => c.Lane == "done"), onBoard.Count, w.StartedAt, w.LastAt, w.Owner, w.EndedAt, w.ExpiredAt, w.ExpiresAt, w.Time,
-                    state == OrgSummary.WaitingOnWork ? page.WaitingFor ?? "pending" : null));
+                    state == OrgSummary.WaitingOnWork ? page.WaitingFor ?? "pending" : null, key));
             }
             if (integrations is not null)
                 asks.AddRange(integrations.Asks(t.Id, pendingOnly: true).Select(a => new OrgAsk("toolCall", t.Name, $"{a.Member}: {a.Integration} {string.Join(' ', a.Args)}".Trim())));

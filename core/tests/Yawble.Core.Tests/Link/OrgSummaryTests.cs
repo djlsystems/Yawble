@@ -55,6 +55,25 @@ public class OrgSummaryTests
         ]);
 
     [Fact]
+    public void ATeamCarriesItsUidAndKey_AndItsDeliverablesAreNamedByIdentifier()
+    {
+        var uid = "0198a1b2-0000-7000-8000-000000000001";
+        var facts = new OrgSummaryFacts(
+            new OrgComputer("PC", null, "1", "w", Now.AddHours(-1), 0, 1, 0),
+            [new OrgTeam("web", false, false, [], Uid: uid, Key: "ENG"), new OrgTeam("old", false, false, [])],
+            [new OrgDeliverable(12, "web", "Keyed", null, null, OrgSummary.Running, 0, 0, Now.AddHours(-1), Now, "Manager", TeamKey: "ENG"),
+             new OrgDeliverable(5, "old", "Unkeyed", null, null, OrgSummary.Running, 0, 0, Now.AddHours(-1), Now.AddMinutes(-1), "Manager")],
+            [], []);
+        var s = OrgSummary.Build(facts, Now);
+        var teams = s["teams"]!.AsArray().ToDictionary(t => t!["name"]!.GetValue<string>());
+        Assert.Equal(uid, teams["web"]!["uid"]!.GetValue<string>());
+        Assert.Equal("ENG", teams["web"]!["key"]!.GetValue<string>());
+        Assert.Null(teams["old"]!["uid"]);
+        Assert.Null(teams["old"]!["key"]);
+        Assert.Equal(["ENG-D12", "5"], s["deliverables"]!.AsArray().Select(w => w!["id"]!.GetValue<string>()));
+    }
+
+    [Fact]
     public void TheSnapshot_IsBuiltFromTheFacts()
     {
         var s = OrgSummary.Build(Facts(), Now);
@@ -88,7 +107,7 @@ public class OrgSummaryTests
 
         // Open deliverables however old; ended ones of the last 24 h only; newest activity first.
         var deliverables = s["deliverables"]!.AsArray();
-        Assert.Equal([10L, 13L, 11L], deliverables.Select(w => w!["id"]!.GetValue<long>()));
+        Assert.Equal(["10", "13", "11"], deliverables.Select(w => w!["id"]!.GetValue<string>()));
         var first = deliverables[0]!;
         Assert.Equal("web", first["team"]!.GetValue<string>());
         Assert.Equal("Build the login page", first["title"]!.GetValue<string>());
@@ -148,7 +167,7 @@ public class OrgSummaryTests
             ],
         };
         var listed = Assert.Single(OrgSummary.Build(facts, Now)["deliverables"]!.AsArray())!;
-        Assert.Equal(20L, listed["id"]!.GetValue<long>());
+        Assert.Equal("20", listed["id"]!.GetValue<string>());
         Assert.Equal("failed", listed["state"]!.GetValue<string>());
     }
 

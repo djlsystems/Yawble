@@ -38,7 +38,6 @@ public class JsonIdentifierContractTests
     /// </summary>
     private static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
     {
-        ["org.summary:id"] = "org summary deliverable id",
         ["route app.overview:id"] = "overview team/deliverable id",
         ["route app.overview:teamId"] = "overview team id",
         ["route deliverables.get:id"] = "deliverable id",
