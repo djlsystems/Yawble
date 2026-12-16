@@ -173,6 +173,7 @@ public sealed partial class BusEngine
             if (string.IsNullOrWhiteSpace(name) || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");
             if (_store.Teams().Any(t => TeamNames.Same(t.Name, name)))
                 throw new BusRefusal("exists", $"there is already a team named '{name.Trim()}'");
+            RefuseBranchPartTaken(name, null);
             if (given is { } g) RefuseKeyHeldByAnother(g.Key, null);
             // The team's folder is named after its key, never after its name: a digit is added when a team or a folder on
             // disk already has it.

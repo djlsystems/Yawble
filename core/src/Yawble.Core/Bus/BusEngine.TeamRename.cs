@@ -24,6 +24,7 @@ public sealed partial class BusEngine
             if (string.Equals(current.Name, name, StringComparison.Ordinal)) return (current, (string?)null);
             if (_store.Teams().Any(t => t.Id != teamId && TeamNames.Same(t.Name, name)))
                 throw new BusRefusal("exists", $"there is already a team named '{name}'. Choose another name.");
+            RefuseBranchPartTaken(name, current.Name);
             var running = RunningInTeam(teamId);
             if (running.Count > 0)
                 throw new BusRefusal("busy", $"'{current.Name}' cannot be renamed while {string.Join("; ", running)}. " +
@@ -63,6 +64,28 @@ public sealed partial class BusEngine
         foreach (var line in report) Log(line);
         return report;
     }
+
+    /// <summary>Refuses a name whose branch part another team (in any state) has, naming that team and a free name.
+    /// <paramref name="except"/>: the team being renamed. Call under the gate.</summary>
+    private void RefuseBranchPartTaken(string name, string? except)
+    {
+        var names = _store.Teams().Select(t => t.Name).ToList();
+        if (Teams.TeamRepos.BranchPartHolder(name, names, except) is { } holder)
+            throw new BusRefusal("exists", Teams.TeamRepos.BranchPartTakenMessage(name, holder, names, except));
+    }
+
+    /// <summary>The live check of a team name's branch part (teams.checkBranchName): whether it is free, else which team has
+    /// it and a free name. <paramref name="teamId"/>: the team being renamed, or 0 for a new one.</summary>
+    public Task<(bool Free, string? Holder, string? Suggestion, string? Message)> CheckBranchPartAsync(string? name, long teamId, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            var n = TeamNames.Normalize(name);
+            if (n.Length == 0) return (true, (string?)null, (string?)null, (string?)null);
+            var names = _store.Teams().Select(t => t.Name).ToList();
+            var except = teamId > 0 ? _store.Team(teamId)?.Name : null;
+            if (Teams.TeamRepos.BranchPartHolder(n, names, except) is not { } holder) return (true, null, null, null);
+            return (false, holder, Teams.TeamRepos.FreeNameFor(n, names, except), Teams.TeamRepos.BranchPartTakenMessage(n, holder, names, except));
+        }, ct);
 
     /// <summary>The team's folder name under teams/ (0100 teams.folder); null when there is no such team.</summary>
     public Task<string?> TeamFolderAsync(long teamId, CancellationToken ct = default) => WithGate(() => _store.TeamFolder(teamId), ct);

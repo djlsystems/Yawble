@@ -151,6 +151,38 @@ public sealed partial class TeamRepos
         else KeptBranchParts[team.Trim()] = part;
     }
 
+    /// <summary>
+    /// The other team whose branch part <paramref name="name"/> would take: a team (any state, archived and paused
+    /// included) whose <see cref="BranchPartOf"/> is <see cref="SlugOf"/> of the name. <paramref name="except"/> is the
+    /// team being renamed (its own name now); null when a team is being created. Null when the part is free.
+    /// </summary>
+    public static string? BranchPartHolder(string name, IEnumerable<string> teamNames, string? except = null)
+    {
+        var part = SlugOf(name);
+        foreach (var other in teamNames)
+        {
+            if (except is not null && string.Equals(other.Trim(), except.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(BranchPartOf(other), part, StringComparison.Ordinal)) return other;
+        }
+        return null;
+    }
+
+    /// <summary>The first of "name-2", "name-3"... that no other team's name or branch part takes.</summary>
+    public static string FreeNameFor(string name, IReadOnlyCollection<string> teamNames, string? except = null)
+    {
+        for (var n = 2; ; n++)
+        {
+            var candidate = $"{name.Trim()}-{n}";
+            if (BranchPartHolder(candidate, teamNames, except) is null
+                && !teamNames.Any(t => string.Equals(t.Trim(), candidate, StringComparison.OrdinalIgnoreCase))) return candidate;
+        }
+    }
+
+    /// <summary>The refusal text for a taken branch part: names the other team and a free name.</summary>
+    public static string BranchPartTakenMessage(string name, string holder, IReadOnlyCollection<string> teamNames, string? except = null) =>
+        $"'{name.Trim()}' would use the branch name '{SlugOf(name)}', which the team '{holder}' already uses. " +
+        $"Choose another name, for example '{FreeNameFor(name, teamNames, except)}'.";
+
     /// <summary>Reads every renamed team's kept branch part (teams.branch_name). Never throws.</summary>
     public static void LoadBranchParts(string connectionString)
     {

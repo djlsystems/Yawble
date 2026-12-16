@@ -161,7 +161,7 @@ public class RemoteAccessLevelTests
     [Fact]
     public void TeamKeys_AreReadByAnyViewer_AndChangedOrTheNoticeDismissedOnlyByAFullOne()
     {
-        foreach (var read in new[] { "teams.keys", "teams.suggestKey", "teams.keyNotice" })
+        foreach (var read in new[] { "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice" })
         {
             Assert.True(RemoteAccess.OnAllowList(read));
             Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds[read]);

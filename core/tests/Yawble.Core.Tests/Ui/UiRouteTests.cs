@@ -135,6 +135,7 @@ public class UiRouteTests
         teams.archive: change
         teams.bottleneck: read
         teams.cancelDrain: change
+        teams.checkBranchName: read
         teams.checkRepos: change
         teams.create: change
         teams.defaults: read
