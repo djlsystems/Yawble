@@ -613,7 +613,7 @@ export const CORE_METHODS = {
   'teams.keyClashes': m<None, { clashes: import('./coreTypes').TeamKeyClashInfo[] }>(),
   'teams.dismissKeyNotice': m<None, { ok: true }>(),
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
-  'teams.rename': m<{ teamId: number; name: string }, { teamId: number; name: string; key: string | null; folder: string | null }>(),
+  'teams.rename': m<({ team: string } | { teamId: number }) & { name: string },{ teamId: number; name: string; key: string | null; folder: string | null }>(),
   'teams.lessons': m<{ teamId: number }, TeamLessons>(),
   // Without on: whether new hiring is allowed.
   'teams.allowHiring': m<{ teamId: number; on?: boolean }, { on: boolean }>(),

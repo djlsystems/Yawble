@@ -7,6 +7,37 @@ export function notAllowedText(org: string | null | undefined): string {
   return `Not allowed by ${org?.trim() || 'your organization'}`;
 }
 
+/** The date of the update deadline in the person's own format; the raw text when it is not a date. */
+export function dueDateText(dueBy: string | null | undefined): string {
+  if (!dueBy) return '';
+  const d = new Date(dueBy);
+  return Number.isNaN(d.getTime()) ? dueBy : d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+export interface ComplianceLine { kind: 'update_due' | 'out_of_policy'; text: string }
+
+/** The banner the update requirement calls for: a newer Yawble by a date, or out of policy until updated; null when neither. */
+export function complianceLine(p: ComputerPolicyDoc | null | undefined): ComplianceLine | null {
+  if (!p?.managed) return null;
+  const org = p.org?.trim() || 'your organization';
+  const state = p.compliance?.state;
+  if (state === 'out_of_policy') return { kind: 'out_of_policy', text: `This computer is out of ${org}'s policy until it is updated.` };
+  if (state === 'update_due' || state === 'cannot_enforce') {
+    const date = dueDateText(p.compliance?.dueBy);
+    return { kind: 'update_due', text: `A newer Yawble is required by ${org}${date ? ` by ${date}` : ''}.` };
+  }
+  return null;
+}
+
+/** Why a member or team on a choice the policy leaves out is paused, or null when the choice is allowed. */
+export function pausedReason(p: ComputerPolicyDoc | null | undefined, agent: string, model?: string | null): string | null {
+  if (!p?.managed || !p.restrictsAgents) return null;
+  const models = Object.prototype.hasOwnProperty.call(p.allowed ?? {}, agent) ? p.allowed[agent] : null;
+  const m = model?.trim() || '';
+  if (models && (!m || models.includes('*') || models.includes(m))) return null;
+  return `${p.org?.trim() || 'Your organization'} does not allow ${m ? `${agent} / ${m}` : agent} here. Choose an allowed one.`;
+}
+
 /**
  * What the organization's computer policy decides here (policy.view), asked once by load(). The shell never works rules
  * out: an agent is "not allowed" when the policy limits agents and does not list it. An older core (no answer): nothing is managed.

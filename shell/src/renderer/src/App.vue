@@ -33,6 +33,7 @@ import GitBanner from './components/GitBanner.vue';
 import TeamKeyNotice from './components/TeamKeyNotice.vue';
 import TeamKeyClashDialog from './components/TeamKeyClashDialog.vue';
 import UpdateBanner from './components/UpdateBanner.vue';
+import PolicyBanner from './components/PolicyBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 import { closeHostRun, openRunId, setHostRuns } from './hostRuns';
@@ -492,6 +493,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <!-- The keys the update gave the teams already there: once, until dismissed; Change keys opens Settings > Teams. -->
       <TeamKeyNotice v-if="!api.remote" :api="api" @open="menu('teams')" />
       <GitBanner :api="api" />
+      <PolicyBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />
       <!-- A browser asking to enrol its key for signed Cloud Link calls: approved in the window only. -->
       <DeviceApprovalDialog v-if="!api.remote" :api="api" />

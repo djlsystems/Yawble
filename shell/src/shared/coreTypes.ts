@@ -1608,7 +1608,8 @@ export interface ComputerPolicyDoc {
   default: { agent: string; model: string } | null;
   signingMode: 'off' | 'warn' | 'required' | null;
   requireLatest: { graceDays: number } | null;
-  compliance: { defaultAllowed: boolean | null; agentsLimited: boolean };
+  /** state and dueBy (an instant) are the update requirement's standing here; older cores leave them out: no banner. */
+  compliance: { defaultAllowed: boolean | null; agentsLimited: boolean; state?: 'ok' | 'update_due' | 'out_of_policy' | 'cannot_enforce' | null; dueBy?: string | null };
 }
 
 export interface MemberPolicyView {

@@ -27,6 +27,8 @@ import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
 import { HostWaitLabel, hostWaitLine, hostWaitOf, openHostRun } from '../hostRuns';
 import { useNow } from '../timeline/time';
+import { pausedReason, usePolicy } from '../policyView';
+import ManagedBy from './ManagedBy.vue';
 
 // One member on the team page, in one frame: a title bar (face, name, chips, state, a ☰ menu with every action), the
 // tabs Report | Activity | Terminal with the run's details beside them, and the chosen tab's view. The tab is kept per
@@ -55,6 +57,11 @@ const cannotStartReason = computed(() => {
   if (face === 'running' || face === 'decision' || face === 'blocked') return '';
   return (props.card.lastRunReason ?? '').trim();
 });
+// The member's agent and model are ones the organization's policy leaves out: it is paused with the reason, until a person
+// chooses an allowed one. Nothing shows without a policy answer (an older core, or no api here).
+const orgPolicy = usePolicy(resolveApi(props.api) as YawbleApi);
+const policyPaused = computed(() => pausedReason(orgPolicy.policy.value, m.value.cli, m.value.model));
+if (resolveApi(props.api)) void orgPolicy.load();
 const guardrailsOpen = ref(false);
 function openGuardrails() { guardrailsOpen.value = true; }
 const stateLine = computed(() => {
@@ -234,6 +241,9 @@ defineExpose({ el: () => root.value });
         <button v-for="v in MemberViews" :key="v" role="tab" :class="{ on: view === v }" :aria-selected="view === v" :data-test="`member-view-${v}`"
           @click="show(v)">{{ TabLabel[v] }}</button>
       </span>
+      <div v-if="policyPaused" class="state" data-test="policy-paused">
+        <ManagedBy :org="orgPolicy.org.value" /> Paused: {{ policyPaused }}
+      </div>
       <div v-if="hasDetails" class="state" data-test="agent-state">
         <a v-if="waiting" href="#" class="kind waiting" data-test="agent-report-kind" title="Go to the decision" @click.prevent="openDecision">{{ report.label }}</a>
         <span v-else-if="report.label" class="kind" :class="report.kind" data-test="agent-report-kind">{{ report.label }}</span>
