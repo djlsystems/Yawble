@@ -82,6 +82,28 @@ public sealed partial class BusStore
     public void SetTeamKeyConfirmed(long teamId, bool confirmed) =>
         Exec("UPDATE teams SET key_confirmed = $c WHERE id = $id;", ("$c", confirmed ? 1 : 0), ("$id", teamId));
 
+    /// <summary>A clash the org found for a team: a value another team of the org holds. Kept until a later confirm finds it freed.</summary>
+    public sealed record StoredKeyClash(string TeamUid, Yawble.Core.Teams.TeamKeyClash Clash);
+
+    /// <summary>The clashes the org found, for every team.</summary>
+    public IReadOnlyList<StoredKeyClash> KeyClashes()
+    {
+        if (AppDefault(ClashesKey) is not { } json) return [];
+        try { return JsonSerializer.Deserialize<List<StoredKeyClash>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Replaces the clashes of one team (empty: none left).</summary>
+    public void SetKeyClashes(string teamUid, IReadOnlyList<Yawble.Core.Teams.TeamKeyClash> clashes)
+    {
+        var all = KeyClashes().Where(c => !string.Equals(c.TeamUid, teamUid, StringComparison.OrdinalIgnoreCase)).ToList();
+        all.AddRange(clashes.Select(c => new StoredKeyClash(teamUid, c)));
+        SetAppDefault(ClashesKey, all.Count == 0 ? null : JsonSerializer.Serialize(all));
+    }
+
+    /// <summary>Where the clashes are kept (app_defaults).</summary>
+    public const string ClashesKey = "teams.keyClashes";
+
     /// <summary>The teams the migration gave a key, still there, for the one-time notice; empty once dismissed.</summary>
     public IReadOnlyList<TeamKeyRow> TeamKeyNotice()
     {

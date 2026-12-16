@@ -36,7 +36,7 @@ public sealed partial class BusEngine
             return row;
         }, ct);
         if (string.Equals(current.Key, key, StringComparison.Ordinal)) return current;
-        var confirmed = await ReserveKeyAsync(Guid.Parse(current.Uid), key, ct);
+        var confirmed = await ReserveKeyAsync(Guid.Parse(current.Uid), key, ct, "key", current.Name, [.. current.Aliases, current.Key]);
         return await WithGate(() => _store.InTransaction(() =>
         {
             RefuseKeyHeldByAnother(key, teamId);
@@ -67,11 +67,11 @@ public sealed partial class BusEngine
     /// A new team's key before the team is made: the rule (bad_key), no team on this computer holding it (key_taken),
     /// then the org's reservation. The checked key and whether the org confirmed it.
     /// </summary>
-    private async Task<(string Key, bool Confirmed)> CheckNewTeamKeyAsync(string typed, Guid uid, CancellationToken ct)
+    private async Task<(string Key, bool Confirmed)> CheckNewTeamKeyAsync(string typed, Guid uid, CancellationToken ct, string? teamName = null)
     {
         var key = KeyRules.Normalize(typed, out var problem) ?? throw new BusRefusal("bad_key", problem!);
         await WithGate(() => { RefuseKeyHeldByAnother(key, null); return true; }, ct);
-        return (key, await ReserveKeyAsync(uid, key, ct));
+        return (key, await ReserveKeyAsync(uid, key, ct, "new", teamName));
     }
 
     /// <summary>Refuses a key another team holds, as its key or an old key (key_taken). Call under the gate.</summary>
@@ -83,9 +83,80 @@ public sealed partial class BusEngine
                 : $"{key} is the key of the team {holder.TeamName}. Choose another key.");
     }
 
-    private async Task<bool> ReserveKeyAsync(Guid uid, string key, CancellationToken ct)
+    /// <summary>Asks the org (when linked) to hold the team's key, old keys and branch part. False: not asked or offline, saved unconfirmed.</summary>
+    private async Task<bool> ReserveKeyAsync(Guid uid, string key, CancellationToken ct, string why = "key", string? teamName = null, IReadOnlyList<string>? aliases = null)
     {
-        try { return await KeyReservations.ReserveAsync(uid, key, ct); }
+        var claim = new TeamKeyClaim(uid, key, aliases ?? [], teamName is null ? "" : Teams.TeamRepos.BranchPartOf(teamName));
+        try { return await KeyReservations.ReserveAsync(claim, why, ct); }
+        catch (TeamKeyRefusedException e) when (e.Reason == "part_taken") { throw new BusRefusal("exists", e.Message); }
         catch (TeamKeyRefusedException e) { throw new BusRefusal("key_taken", e.Message); }
+    }
+
+    /// <summary>The event the clashes list changed (a confirm found or cleared one); the window that shows them is a later step.</summary>
+    public const string KeyClashesEvent = "teams.keyClashes";
+
+    /// <summary>Raised after a confirm changed the clashes.</summary>
+    public event Action? KeyClashesChanged;
+
+    /// <summary>The clashes the org found, each with its team's uid.</summary>
+    public Task<IReadOnlyList<BusStore.StoredKeyClash>> TeamKeyClashesAsync(CancellationToken ct = default) => WithGate(() => _store.KeyClashes(), ct);
+
+    /// <summary>The org told this computer another team asked for a value one of its teams holds: recorded, nothing changes.</summary>
+    public async Task RecordToldKeyClashAsync(string teamUid, TeamKeyClash clash, CancellationToken ct = default)
+    {
+        await WithGate(() =>
+        {
+            var others = _store.KeyClashes().Where(c => string.Equals(c.TeamUid, teamUid, StringComparison.OrdinalIgnoreCase)
+                && !(c.Clash.Value == clash.Value && c.Clash.Kind == clash.Kind)).Select(c => c.Clash);
+            _store.SetKeyClashes(teamUid, [.. others, clash]);
+            Log($"team keys: another team asked the org for {clash.Value} ({clash.Kind}) that team {teamUid} holds; nothing was changed");
+            return true;
+        }, ct);
+        KeyClashesChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// On link and on reconnect: confirms the keys, old keys and branch parts of every team the org has not confirmed, in one
+    /// batch. A team the org holds as asked is confirmed; a value another team holds is recorded as a clash and nothing of the
+    /// team changes (no silent change). Offline or unlinked: nothing happens, the teams stay unconfirmed. Returns how many
+    /// teams were confirmed.
+    /// </summary>
+    public async Task<int> ConfirmTeamKeysAsync(CancellationToken ct = default)
+    {
+        var claims = await WithGate(() => _store.TeamKeys()
+            .Where(t => !t.KeyConfirmed && t.Uid.Length > 0 && t.Key.Length > 0)
+            .Select(t => new TeamKeyClaim(Guid.Parse(t.Uid), t.Key, t.Aliases, Teams.TeamRepos.BranchPartOf(t.Name))).ToList(), ct);
+        if (claims.Count == 0) return 0;
+        IReadOnlyList<TeamKeyConfirmResult>? results;
+        try { results = await KeyReservations.ConfirmAsync(claims, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { Log($"team keys: the org's confirm failed: {e.Message}"); return 0; }
+        if (results is null) return 0;
+        var confirmed = 0;
+        var clashChanged = false;
+        await WithGate(() => _store.InTransaction(() =>
+        {
+            foreach (var r in results)
+            {
+                var claim = claims.FirstOrDefault(c => c.Uid == r.Uid);
+                if (claim is null) continue;
+                var row = _store.TeamKeys().FirstOrDefault(t => Guid.TryParse(t.Uid, out var u) && u == r.Uid);
+                if (row is null) continue;
+                var uid = r.Uid.ToString("D");
+                var before = _store.KeyClashes().Count(c => string.Equals(c.TeamUid, uid, StringComparison.OrdinalIgnoreCase));
+                _store.SetKeyClashes(uid, r.Clashes);
+                if (before > 0 || r.Clashes.Count > 0) clashChanged = true;
+                // The key may have been edited while the batch was away: that team asks again next time.
+                if (r.Confirmed && string.Equals(row.Key, claim.Key, StringComparison.Ordinal))
+                {
+                    _store.SetTeamKeyConfirmed(row.TeamId, true);
+                    confirmed++;
+                }
+                foreach (var c in r.Clashes)
+                    Log($"team {row.Name}: the org holds {c.Value} ({c.Kind}) for another team; nothing was changed");
+            }
+            return true;
+        }), ct);
+        if (clashChanged) KeyClashesChanged?.Invoke();
+        return confirmed;
     }
 }

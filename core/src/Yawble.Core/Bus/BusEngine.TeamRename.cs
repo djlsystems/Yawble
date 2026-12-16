@@ -18,6 +18,12 @@ public sealed partial class BusEngine
     {
         var name = TeamNames.Normalize(newName);
         if (name.Length == 0 || name.Contains('/')) throw new BusRefusal("bad_name", "a team name is non-empty and has no '/'");
+        // Linked, the org is asked first (the branch part stays the team's as it is: a rename keeps the team's branches); unlinked or offline the rename
+        // goes on and the team's key and part are confirmed later.
+        var reserved = false;
+        var before = await WithGate(() => _store.TeamKey(teamId), ct);
+        if (before is { Key.Length: > 0, Uid.Length: > 0 } && !string.Equals(before.Name, name, StringComparison.Ordinal))
+            reserved = await ReserveKeyAsync(Guid.Parse(before.Uid), before.Key, ct, "rename", before.Name, before.Aliases);
         var (row, old) = await WithGate(() =>
         {
             var current = _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
@@ -32,6 +38,7 @@ public sealed partial class BusEngine
             var was = _store.InTransaction(() => _store.RenameTeam(teamId, name));
             Teams.TeamRepos.KeepBranchPart(was, null);
             Teams.TeamRepos.KeepBranchPart(name, _store.TeamBranchName(teamId));
+            if (!reserved) _store.SetTeamKeyConfirmed(teamId, false);
             return (_store.Team(teamId)!, was);
         }, ct);
         if (old is not null) Log($"team {old}: renamed to {row.Name} (its key, folder and branches stay)");

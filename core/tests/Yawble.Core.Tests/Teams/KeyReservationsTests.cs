@@ -1,0 +1,234 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Link;
+using Yawble.Core.Teams;
+using Yawble.Core.Tests.Bus;
+using Xunit;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// The org's reservation of team keys and branch parts (KeyReservations): linked, a key edit and a rename ask the org first;
+/// unlinked or offline they save unconfirmed and a connect confirms every unconfirmed team in one batch; a clash is recorded and
+/// changes nothing; detaching keeps the keys. Fakes only: a fake org and a fake link socket.
+/// </summary>
+public class KeyReservationsTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class FakeOrg : ITeamKeyReservations
+    {
+        public bool Online { get; set; } = true;
+        public List<(string Why, TeamKeyClaim Claim)> Reserved { get; } = [];
+        public List<IReadOnlyList<TeamKeyClaim>> Batches { get; } = [];
+        public Dictionary<string, TeamKeyClash> ClashOn { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Task<bool> ReserveAsync(Guid teamUid, string key, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> ReserveAsync(TeamKeyClaim claim, string why, CancellationToken ct)
+        {
+            if (!Online) return Task.FromResult(false);
+            Reserved.Add((why, claim));
+            return Task.FromResult(true);
+        }
+
+        public Task<IReadOnlyList<TeamKeyConfirmResult>?> ConfirmAsync(IReadOnlyList<TeamKeyClaim> teams, CancellationToken ct)
+        {
+            if (!Online) return Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(null);
+            Batches.Add(teams);
+            IReadOnlyList<TeamKeyConfirmResult> results = [.. teams.Select(t => ClashOn.TryGetValue(t.Key, out var c)
+                ? new TeamKeyConfirmResult(t.Uid, false, [c])
+                : new TeamKeyConfirmResult(t.Uid, true, []))];
+            return Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(results);
+        }
+    }
+
+    private static async Task<(BusEngine Engine, TempDb Db)> StartAsync(FakeOrg org)
+    {
+        var db = new TempDb();
+        var engine = new BusEngine(new BusStore(db.ConnectionString), new ScriptedRunner(),
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false }) { KeyReservations = org };
+        await engine.StartAsync(Ct);
+        return (engine, db);
+    }
+
+    [Fact]
+    public async Task Offline_SavesUnconfirmed_AndTheConnectConfirmsEveryUnconfirmedTeamInOneBatch()
+    {
+        var org = new FakeOrg { Online = false };
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var eng = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        var web = await engine.CreateTeamAsync("Web Platform", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(web, "WEB", Ct);
+        await engine.RenameTeamAsync(eng, "Core Engineering", Ct);
+
+        Assert.All(await engine.TeamKeysAsync(Ct), t => Assert.False(t.KeyConfirmed));
+        Assert.Equal(0, await engine.ConfirmTeamKeysAsync(Ct)); // still offline: nothing changes
+        Assert.All(await engine.TeamKeysAsync(Ct), t => Assert.False(t.KeyConfirmed));
+
+        org.Online = true;
+        Assert.Equal(2, await engine.ConfirmTeamKeysAsync(Ct));
+        var batch = Assert.Single(org.Batches);
+        Assert.Equal(2, batch.Count);
+        Assert.Contains(batch, c => c.Key == "WEB" && c.BranchPart == "web-platform" && c.Aliases.Count == 1);
+        Assert.Contains(batch, c => c.BranchPart == "engineering"); // a rename keeps the team's branches
+        Assert.All(await engine.TeamKeysAsync(Ct), t => Assert.True(t.KeyConfirmed));
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.Equal(0, await engine.ConfirmTeamKeysAsync(Ct)); // nothing left to confirm
+        Assert.Single(org.Batches);
+    }
+
+    [Fact]
+    public async Task Linked_AKeyEditAndARename_AskTheOrgFirst_AndStayConfirmed()
+    {
+        var org = new FakeOrg();
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.ConfirmTeamKeysAsync(Ct);
+
+        var row = await engine.SetTeamKeyAsync(id, "core", Ct);
+        Assert.True(row.KeyConfirmed);
+        var (why, claim) = Assert.Single(org.Reserved, r => r.Why == "key");
+        Assert.Equal("CORE", claim.Key);
+        Assert.Contains("ENG", claim.Aliases); // the key until now travels as an old key
+
+        await engine.RenameTeamAsync(id, "Platform", Ct);
+        Assert.Contains(org.Reserved, r => r.Why == "rename" && r.Claim.BranchPart == "engineering");
+        Assert.True((await engine.TeamKeysAsync(Ct)).Single().KeyConfirmed);
+    }
+
+    [Fact]
+    public async Task AClashOnReconnect_IsRecorded_AndNothingChangesSilently()
+    {
+        var org = new FakeOrg { Online = false };
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        var before = (await engine.TeamKeysAsync(Ct)).Single();
+        var told = 0;
+        engine.KeyClashesChanged += () => told++;
+        org.Online = true;
+        org.ClashOn[before.Key] = new TeamKeyClash("key_taken", "key", before.Key, Guid.NewGuid().ToString("D"), "key", "Other PC");
+
+        Assert.Equal(0, await engine.ConfirmTeamKeysAsync(Ct));
+
+        var after = (await engine.TeamKeysAsync(Ct)).Single();
+        Assert.Equal(before.Key, after.Key); // no silent change
+        Assert.Equal(before.Aliases, after.Aliases);
+        Assert.False(after.KeyConfirmed);
+        var clash = Assert.Single(await engine.TeamKeyClashesAsync(Ct));
+        Assert.Equal(before.Uid, clash.TeamUid);
+        Assert.Equal(("key_taken", before.Key, "Other PC"), (clash.Clash.Reason, clash.Clash.Value, clash.Clash.HeldByComputer));
+        Assert.Equal(1, told);
+
+        // The clash is freed on the site: the next confirm confirms the team and the clash disappears.
+        org.ClashOn.Clear();
+        Assert.Equal(1, await engine.ConfirmTeamKeysAsync(Ct));
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.True((await engine.TeamKeysAsync(Ct)).Single().KeyConfirmed);
+        Assert.Equal(2, told);
+    }
+
+    [Fact]
+    public async Task Detach_KeepsEveryKey_AndLaterEditsSaveUnconfirmed()
+    {
+        var org = new FakeOrg();
+        var (engine, db) = await StartAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(id, "CORE", Ct);
+        var before = (await engine.TeamKeysAsync(Ct)).Single();
+
+        engine.KeyReservations = LocalTeamKeyReservations.Instance; // what a detached computer has
+
+        var kept = (await engine.TeamKeysAsync(Ct)).Single();
+        Assert.Equal((before.Key, before.Uid, before.KeyConfirmed), (kept.Key, kept.Uid, kept.KeyConfirmed));
+        Assert.Equal(before.Aliases, kept.Aliases);
+        var edited = await engine.SetTeamKeyAsync(id, "NEXT", Ct);
+        Assert.False(edited.KeyConfirmed);
+        Assert.Contains("CORE", edited.Aliases);
+        Assert.Equal(0, await engine.ConfirmTeamKeysAsync(Ct)); // nobody to ask
+    }
+
+    // ---------------------------------------------------------------- over the link's messages
+
+    [Fact]
+    public async Task TheLinkReservations_SendTheContractMessages_AndReadItsAnswers()
+    {
+        var link = new LinkTeamKeyReservations { Timeout = TimeSpan.FromSeconds(5) };
+        var sent = new List<JsonObject>();
+        link.Connected(m =>
+        {
+            sent.Add(m);
+            var id = m["id"]!.GetValue<string>();
+            var team = m["type"]!.GetValue<string>() == LinkTeamKeyReservations.ReserveType ? m["team"]!["key"]!.GetValue<string>() : null;
+            link.Handle(team == "TAKEN"
+                ? new JsonObject
+                {
+                    ["type"] = LinkTeamKeyReservations.ReservedType, ["id"] = id, ["ok"] = false, ["reason"] = "key_taken",
+                    ["refusals"] = new JsonArray(new JsonObject { ["reason"] = "key_taken", ["kind"] = "key", ["value"] = "TAKEN",
+                        ["heldBy"] = new JsonObject { ["teamUid"] = "u2", ["as"] = "key", ["computer"] = "Other PC" } }),
+                }
+                : m["type"]!.GetValue<string>() == LinkTeamKeyReservations.ConfirmType
+                    ? new JsonObject
+                    {
+                        ["type"] = LinkTeamKeyReservations.ConfirmedType, ["id"] = id, ["ok"] = true,
+                        ["teams"] = new JsonArray(new JsonObject { ["uid"] = m["teams"]![0]!["uid"]!.GetValue<string>(), ["confirmed"] = false,
+                            ["clashes"] = new JsonArray(new JsonObject { ["reason"] = "part_taken", ["kind"] = "part", ["value"] = "eng",
+                                ["heldBy"] = new JsonObject { ["teamUid"] = "u3", ["as"] = "part", ["computer"] = null } }) }),
+                    }
+                    : new JsonObject { ["type"] = LinkTeamKeyReservations.ReservedType, ["id"] = id, ["ok"] = true, ["refusals"] = new JsonArray() });
+            return Task.CompletedTask;
+        });
+        var uid = Guid.NewGuid();
+
+        Assert.True(await link.ReserveAsync(new TeamKeyClaim(uid, "ENG", ["OLD"], "yawble-eng"), "rename", Ct));
+        var reserve = sent[0];
+        Assert.Equal("team.keys.reserve", reserve["type"]!.GetValue<string>());
+        Assert.Equal("rename", reserve["why"]!.GetValue<string>());
+        Assert.Equal("yawble-eng", reserve["team"]!["branchPart"]!.GetValue<string>());
+        Assert.Equal("OLD", reserve["team"]!["aliases"]![0]!.GetValue<string>());
+
+        var refused = await Assert.ThrowsAsync<TeamKeyRefusedException>(() => link.ReserveAsync(new TeamKeyClaim(uid, "TAKEN", [], "x"), "key", Ct));
+        Assert.Equal("key_taken", refused.Reason);
+
+        var results = await link.ConfirmAsync([new TeamKeyClaim(uid, "ENG", [], "eng")], Ct);
+        var result = Assert.Single(results!);
+        Assert.False(result.Confirmed);
+        Assert.Equal(("part_taken", "part", "eng"), (result.Clashes[0].Reason, result.Clashes[0].Kind, result.Clashes[0].Value));
+
+        // Not connected (detached, or the site did not list the capability): nothing is asked.
+        link.Disconnected();
+        sent.Clear();
+        Assert.False(await link.ReserveAsync(new TeamKeyClaim(uid, "ENG", [], "eng"), "key", Ct));
+        Assert.Null(await link.ConfirmAsync([new TeamKeyClaim(uid, "ENG", [], "eng")], Ct));
+        Assert.Empty(sent);
+    }
+
+    [Fact]
+    public async Task NoAnswerInTime_IsOffline()
+    {
+        var link = new LinkTeamKeyReservations { Timeout = TimeSpan.FromMilliseconds(50) };
+        link.Connected(_ => Task.CompletedTask);
+        Assert.False(await link.ReserveAsync(new TeamKeyClaim(Guid.NewGuid(), "ENG", [], "eng"), "new", Ct));
+    }
+
+    [Fact]
+    public void TheLinkMessages_AreTheComputersOwn_NotCallsAndNotForwardedPushes()
+    {
+        // Site messages are handled by the link itself (no person, so no viewer access level): they are not RPC methods.
+        foreach (var type in new[] { "team.keys.reserved", "team.keys.confirmed", "team.keys.clash", "team.keys.released", "team.keys.deleted" })
+        {
+            Assert.True(LinkTeamKeyReservations.IsSiteMessage(type));
+            Assert.False(RemoteAccess.OnAllowList(type));
+        }
+        Assert.False(LinkTeamKeyReservations.IsSiteMessage("call"));
+        // The hello announces the capability only when the reservations are wired; the clash push is the window's alone.
+        Assert.DoesNotContain("teamKeys", CloudLink.Hello().ToJsonString());
+        Assert.Contains("teamKeys", CloudLink.Hello(teamKeys: true).ToJsonString());
+        Assert.Equal(RemoteAccess.Full, PushAccess.Of(BusEngine.KeyClashesEvent));
+        Assert.False(CloudLink.Forwards(BusEngine.KeyClashesEvent));
+    }
+}

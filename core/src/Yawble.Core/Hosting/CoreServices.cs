@@ -1098,6 +1098,12 @@ public sealed class CoreServices : IAsyncDisposable
     {
         Approvals.Changed = () => { Events.Publish(Yawble.Core.Companion.CompanionService.ChangedEvent, null); Changes.Overview(); };
         Link.ViewersChanged += OrgSummary.ViewersPresent;
+        // Team keys and branch parts are reserved with the org over the link; each connect confirms what is unconfirmed.
+        var teamKeys = new Yawble.Core.Link.LinkTeamKeyReservations();
+        Link.TeamKeys = teamKeys;
+        Bus.KeyReservations = teamKeys;
+        Link.TeamKeysConnected += async () => await Bus.ConfirmTeamKeysAsync();
+        teamKeys.ClashTold += (uid, clash) => _ = Bus.RecordToldKeyClashAsync(uid, clash);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }
