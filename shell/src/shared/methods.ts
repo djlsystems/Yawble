@@ -603,6 +603,8 @@ export const CORE_METHODS = {
   // notice of the keys the update gave (empty once dismissed).
   'teams.keys': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
   'teams.suggestKey': m<{ name: string }, { key: string; rule: string }>(),
+  // Whether a typed team name's branch part is free (teamId: the team being renamed): else the team that has it, a free name, the message.
+  'teams.checkBranchName': m<{ name: string; teamId?: number }, { free: boolean; team?: string | null; suggestion?: string | null; message?: string | null }>(),
   'teams.setKey': m<{ teamId: number; key: string }, import('./coreTypes').TeamKeyInfo>(),
   'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
   'teams.dismissKeyNotice': m<None, { ok: true }>(),

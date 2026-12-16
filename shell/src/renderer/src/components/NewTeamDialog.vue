@@ -11,6 +11,7 @@ import AgentModelPicker from './AgentModelPicker.vue';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
+import { useBranchCheck } from '../branchCheck';
 import { TEAM_KEY_RULE, teamKeyOf, teamKeyProblem } from '../teamKey';
 
 // Team creation: the repositories, the Manager and the members, each with its agent CLI. It starts from the saved
@@ -138,6 +139,9 @@ function offer(m: TeamDefaultMember & { i: number }) {
 }
 const error = ref<string | null>(null);
 const busy = ref(false);
+// The name's branch part is checked against the other teams as it is typed; a taken one blocks Create.
+const nameRef = computed({ get: () => form.name, set: (v: string) => { form.name = v; } });
+const branch = useBranchCheck(api, nameRef);
 
 async function pick() {
   const folder = await api.pickFolder();
@@ -178,7 +182,11 @@ async function create() {
 <template>
   <Modal title="New team" @close="emit('close')">
     <p v-if="error" class="error" data-test="team-error">{{ error }}</p>
-    <label>Team name <input v-model="form.name" data-test="team-name" placeholder="payments-refactor" /></label>
+    <label>Team name <input v-model="form.name" data-test="team-name" placeholder="payments-refactor"
+      :aria-invalid="branch.taken.value ? 'true' : 'false'" /></label>
+    <p v-if="branch.taken.value" class="error small key-note" role="alert" data-test="team-name-taken">{{ branch.taken.value.message }}
+      <template v-if="branch.taken.value.suggestion"> Try <button type="button" class="link" data-test="team-name-suggestion"
+        @click="form.name = branch.taken.value!.suggestion!">{{ branch.taken.value.suggestion }}</button>.</template></p>
     <label>Team key <input v-model="key" class="key" data-test="team-key" placeholder="ENG" maxlength="10" autocapitalize="characters" spellcheck="false"
       :aria-invalid="keyProblem ? 'true' : 'false'" @input="keyTyped" /></label>
     <p v-if="keyProblem" class="error small key-note" data-test="team-key-error">{{ keyProblem }}</p>
@@ -242,7 +250,7 @@ async function create() {
       Settings have it too, on the Hiring tab.</p>
     <HireListEditor :rows="hireList" :roles="roles" :agents="agentOptions" :models="models" test-id="new-hire" />
     <div class="row actions"><span class="grow"></span>
-      <button class="primary" data-test="create-team" :disabled="busy || !form.name.trim()" :aria-busy="busy" @click="create"><BusyLabel :busy="busy" text="Creating…">Create team</BusyLabel></button></div>
+      <button class="primary" data-test="create-team" :disabled="busy || !form.name.trim() || branch.blocked.value" :aria-busy="busy" @click="create"><BusyLabel :busy="busy" text="Creating…">Create team</BusyLabel></button></div>
   </Modal>
 </template>
 
@@ -264,4 +272,5 @@ h3 { font-size: 13px; margin: 8px 0 6px; }
 .key { width: 120px; text-transform: uppercase; font-family: var(--mono, monospace); }
 .key-note { margin: -6px 0 10px; }
 .error { color: var(--bad); }
+.link { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
 </style>

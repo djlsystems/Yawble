@@ -6,6 +6,7 @@ import { readOnly, vChange } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
 import { teamNameProblem } from '../teamName';
+import { useBranchCheck } from '../branchCheck';
 
 // Settings > Team > Rename: the team's new name, in its own dialog. The name's problem (empty, a '/') shows under the
 // field as the person types; the core's refusal (another team has the name, something of the team is running) shows
@@ -20,6 +21,7 @@ const busy = ref(false);
 const input = ref<HTMLInputElement | null>(null);
 onMounted(async () => { await nextTick(); input.value?.select(); });
 
+const branch = useBranchCheck(api, draft, () => props.team.id);
 const changed = computed(() => draft.value.trim() !== props.team.name);
 function typed() { error.value = teamNameProblem(draft.value); }
 
@@ -51,12 +53,15 @@ async function rename() {
         <input ref="input" v-model="draft" spellcheck="false" data-test="team-rename-name" :aria-invalid="error ? 'true' : 'false'"
           :readonly="readOnly" @input="typed" @keydown.enter.prevent="rename" /></label>
       <p v-if="error" class="error" role="alert" data-test="team-rename-error">{{ error }}</p>
+      <p v-if="branch.taken.value" class="error" role="alert" data-test="team-rename-taken">{{ branch.taken.value.message }}
+        <template v-if="branch.taken.value.suggestion"> Try <button type="button" class="link" data-test="team-rename-suggestion"
+          @click="draft = branch.taken.value!.suggestion!">{{ branch.taken.value.suggestion }}</button>.</template></p>
       <p class="muted small">The name changes everywhere it is shown. The team's key, its folder on this computer and its
         branches stay as they are. A team cannot be renamed while one of its members or host tasks is running.</p>
       <div class="buttons">
         <span class="grow" />
         <button data-test="team-rename-cancel" :disabled="busy" @click="close">Cancel</button>
-        <button v-change class="primary" data-test="team-rename-save" :disabled="busy || !changed || !!teamNameProblem(draft)" :aria-busy="busy" @click="rename">
+        <button v-change class="primary" data-test="team-rename-save" :disabled="busy || !changed || !!teamNameProblem(draft) || branch.blocked.value" :aria-busy="busy" @click="rename">
           <BusyLabel :busy="busy" text="Renaming…">Rename</BusyLabel></button>
       </div>
     </div>
@@ -72,4 +77,5 @@ async function rename() {
 .small { font-size: 12px; }
 .muted { color: var(--muted); margin: 0; }
 .error { color: var(--bad); margin: 0; }
+.link { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
 </style>
