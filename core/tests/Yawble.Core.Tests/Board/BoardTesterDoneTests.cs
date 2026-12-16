@@ -96,7 +96,7 @@ public class BoardTesterDoneTests
 
         var said = await rig.Move("Manager", card.Id, "done");
         Assert.StartsWith("refused needs_reason:", said);
-        Assert.Contains($"tell (card: {card.Id})", said);
+        Assert.Contains($"tell (card: PAY-{card.Id})", said);
         Assert.Contains("note", said);
         Assert.Contains("no tester on this team", said);
         Assert.Equal(Lanes.InProgress, rig.Store.Card(card.Id)!.Lane);
@@ -190,7 +190,7 @@ public class BoardTesterDoneTests
 
         var said = await rig.Move("DeveloperPriya", card.Id, "done");
         Assert.StartsWith("refused needs_reason:", said);
-        Assert.Contains($"card {card.Id} is TesterWren's", said);
+        Assert.Contains($"card PAY-{card.Id} is TesterWren's", said);
         Assert.Equal(Lanes.InProgress, rig.Store.Card(card.Id)!.Lane);
         Assert.DoesNotContain(rig.Store.Trail(card.Id), t => t.Kind == "moved");
 
@@ -216,8 +216,8 @@ public class BoardTesterDoneTests
 
         var said = await rig.Move("Manager", card.Id, "done");
         Assert.StartsWith("refused needs_reason:", said);
-        Assert.Contains($"card {card.Id} is TesterWren's", said);
-        Assert.Contains($"Give it to TesterWren with tell (card: {card.Id})", said);
+        Assert.Contains($"card PAY-{card.Id} is TesterWren's", said);
+        Assert.Contains($"Give it to TesterWren with tell (card: PAY-{card.Id})", said);
     }
 
     [Fact]

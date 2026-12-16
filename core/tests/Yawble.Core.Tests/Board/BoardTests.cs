@@ -186,7 +186,7 @@ public class BoardTests
         {
             var card = store.Cards("payments").Single();
             shown = await service!.BoardToolAsync(run, new JsonObject { ["action"] = "show", ["card"] = card.Id }, ct);
-            try { await service.BoardToolAsync(run, new JsonObject { ["action"] = "show", ["card"] = 9999 }, ct); }
+            try { await service.BoardToolAsync(run, new JsonObject { ["action"] = "show", ["card"] = 9999L }, ct); }
             catch (BusRefusal e) { other = e.Message; }
             return RunResult.Ok;
         });
@@ -201,7 +201,7 @@ public class BoardTests
         await bus.PersonTellAsync("payments", "Ada", "Do card " + planned.Id, ct: Ct);
         await Wait.UntilAsync(() => other is not null, "Ada read the card");
 
-        Assert.StartsWith($"card {planned.Id}: ", shown);
+        Assert.Matches($@"^card (?:[A-Z0-9]+-)?{planned.Id}: ", shown);
         Assert.Contains("FROM registry.example/web-ui:${REMOTE_UI_COMMIT}", shown); // the description, in full
         Assert.Contains("deploy.ps1 reads the lock file", shown);
         Assert.Contains("from the person's decision", shown); // and its trail

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Bus;
 
@@ -91,7 +92,7 @@ public static class TesterVerdicts
         return null;
     }
 
-    private static readonly Regex CardNumber = new(@"\bcard\s*#?\s*(\d+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex CardNumber = new(@"\bcard\s*#?\s*(?:([A-Za-z][A-Za-z0-9]{1,9})-)?(\d+)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>A list marker at the start of a line: "- ", "* ", "+ ", or a number with "." or ")" ("1. ", "2) ").</summary>
     private static readonly Regex ListMarker = new(@"^\s*(?:[-*+]|\d{1,3}[.)])\s+", RegexOptions.CultureInvariant);
@@ -101,18 +102,29 @@ public static class TesterVerdicts
     /// one list marker such as "- " or "1. ", then the same leading-Markdown strip as <see cref="Of"/>) and names "card N",
     /// with N the first card number on that line. Line is that line, trimmed and cut like <see cref="FirstLine"/>.
     /// </summary>
-    public static IReadOnlyList<NamedVerdict> Named(string? delivered)
+    public static IReadOnlyList<NamedVerdict> Named(string? delivered, IReadOnlyCollection<string>? teamKeys = null)
     {
         var found = new List<NamedVerdict>();
         foreach (var raw in (delivered ?? "").Split('\n'))
         {
             var line = raw.TrimEnd('\r');
             if (Opening(StripLead(ListMarker.Replace(line, "", 1))) is not { } verdict) continue;
-            var match = CardNumber.Match(line);
-            if (!match.Success || !long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card)) continue;
+            if (CardsNamed(line, teamKeys).Cast<long?>().FirstOrDefault() is not { } card) continue;
             found.Add(new NamedVerdict(card, verdict, FirstLine(line)));
         }
         return found;
+    }
+
+    /// <summary>
+    /// The numbers "card N" and "card ENG-N" name on <paramref name="line"/>, in order. With <paramref name="teamKeys"/>, an
+    /// identifier of another team's key names a card of that team and is left out; a bare number is always the context's.
+    /// </summary>
+    private static IEnumerable<long> CardsNamed(string line, IReadOnlyCollection<string>? teamKeys)
+    {
+        foreach (Match m in CardNumber.Matches(line))
+            if ((!m.Groups[1].Success || Ident.Owns(teamKeys, m.Groups[1].Value))
+                && long.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card))
+                yield return card;
     }
 
     /// <summary>The FAIL line quoted: the hand-back's first line, trimmed, at most <see cref="MaxFailLine"/> characters.</summary>
@@ -131,16 +143,16 @@ public static class TesterVerdicts
     /// "PASS 1325, 1326: ...", "FAIL #12", "PASS - 7". A count is not a card: "Failed: 0, Passed: 42" (a ":" before the
     /// number), "FAILED: 0 of 14" and "FAIL 4 ScriptDebugNodeTests" (a word after the number) name none.
     /// </summary>
-    private static readonly Regex LeadNumber = new(@"^(?:PASSED|FAILED|PASS|FAIL)[\s*_`\-]*#?\s*(\d+(?:\s*,\s*#?\d+)*)[\s*_`]*(?::|,|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex LeadNumber = new(@"^(?:PASSED|FAILED|PASS|FAIL)[\s*_`\-]*#?\s*((?:[A-Za-z][A-Za-z0-9]{1,9}-)?\d+(?:\s*,\s*#?(?:[A-Za-z][A-Za-z0-9]{1,9}-)?\d+)*)[\s*_`]*(?::|,|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static readonly Regex Digits = new(@"\d+", RegexOptions.CultureInvariant);
+    private static readonly Regex Digits = new(@"(?:([A-Za-z][A-Za-z0-9]{1,9})-)?(\d+)", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Each verdict line of <paramref name="delivered"/> that names a card number, in order: its verdict, the line (cut like
     /// <see cref="FirstLine"/>), the card numbers it names (the numbers right after the verdict word first, then each
     /// "card N" in order), whether it names "card N", and whether it is the hand-back's first verdict line.
     /// </summary>
-    private static IEnumerable<(string Verdict, string Line, List<long> Cards, bool NamesCard, bool First)> VerdictLines(string? delivered)
+    private static IEnumerable<(string Verdict, string Line, List<long> Cards, bool NamesCard, bool First)> VerdictLines(string? delivered, IReadOnlyCollection<string>? teamKeys)
     {
         var first = true;
         foreach (var raw in (delivered ?? "").Split('\n'))
@@ -151,15 +163,15 @@ public static class TesterVerdicts
             var numbers = new List<long>();
             if (LeadNumber.Match(body) is { Success: true } lead)
                 foreach (Match digits in Digits.Matches(lead.Groups[1].Value))
-                    if (long.TryParse(digits.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
+                    if ((!digits.Groups[1].Success || Ident.Owns(teamKeys, digits.Groups[1].Value))
+                        && long.TryParse(digits.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
                         numbers.Add(n);
             var namesCard = false;
-            foreach (Match match in CardNumber.Matches(line))
-                if (long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var card))
-                {
-                    namesCard = true;
-                    if (!numbers.Contains(card)) numbers.Add(card);
-                }
+            foreach (var card in CardsNamed(line, teamKeys))
+            {
+                namesCard = true;
+                if (!numbers.Contains(card)) numbers.Add(card);
+            }
             if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers, namesCard, first);
             first = false;
         }
@@ -176,10 +188,10 @@ public static class TesterVerdicts
     /// a FAIL on a card outweighs a PASS on it in the same hand-back (Line is its first FAIL line). The completion check and
     /// the board both read a hand-back through this.
     /// </summary>
-    public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> toldCards, IReadOnlySet<long> cards)
+    public static IReadOnlyList<NamedVerdict> OfHandback(string? delivered, long told, IReadOnlySet<long> toldCards, IReadOnlySet<long> cards, IReadOnlyCollection<string>? teamKeys = null)
     {
         var byCard = new List<NamedVerdict>();
-        foreach (var (verdict, line, numbers, namesCard, first) in VerdictLines(delivered))
+        foreach (var (verdict, line, numbers, namesCard, first) in VerdictLines(delivered, teamKeys))
         {
             // A later line led by a number that is no card the tester was told ("- Failed 0, Passed 42") is a count, not a verdict.
             if (!first && !namesCard && !numbers.Any(n => n == told || toldCards.Contains(n))) continue;
@@ -241,7 +253,7 @@ public static class TesterVerdicts
     /// </summary>
     /// <param name="testers">The team's testers, by member name (any case).</param>
     /// <param name="cards">The deliverable's card ids (<see cref="CardsOf"/>): a named verdict about one of them is recorded on that card.</param>
-    public static IReadOnlyList<RecordedVerdict> Recorded(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards)
+    public static IReadOnlyList<RecordedVerdict> Recorded(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards, IReadOnlyCollection<string>? teamKeys = null)
     {
         var found = new List<RecordedVerdict>();
         if (testers.Count == 0) return found;
@@ -263,7 +275,7 @@ public static class TesterVerdicts
                      && cardOf.TryGetValue(tester, out var told) && Field(m.Payload, "delivered") is JsonValue d
                      && d.TryGetValue<string>(out var delivered))
             {
-                foreach (var v in OfHandback(delivered, told, toldOf[tester], cards))
+                foreach (var v in OfHandback(delivered, told, toldOf[tester], cards, teamKeys))
                     found.Add(new RecordedVerdict(v.Card, v.Verdict, m.Source, v.Line, m.Seq, told));
             }
         }
@@ -273,10 +285,10 @@ public static class TesterVerdicts
     /// <summary>The cards whose latest tester verdict in <paramref name="thread"/> is FAIL, in card order.</summary>
     /// <param name="testers">The team's testers, by member name (any case).</param>
     /// <param name="cards">The deliverable's card ids (<see cref="CardsOf"/>): a named verdict about one of them is recorded on that card.</param>
-    public static IReadOnlyList<OutstandingFail> Outstanding(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards)
+    public static IReadOnlyList<OutstandingFail> Outstanding(IReadOnlyList<Message> thread, string team, IReadOnlySet<string> testers, IReadOnlySet<long> cards, IReadOnlyCollection<string>? teamKeys = null)
     {
         var latest = new Dictionary<long, RecordedVerdict>();
-        foreach (var v in Recorded(thread, team, testers, cards)) latest[v.Card] = v;
+        foreach (var v in Recorded(thread, team, testers, cards, teamKeys)) latest[v.Card] = v;
         var yeses = new List<(long Seq, CloseOverFail Yes)>();
         foreach (var m in thread.OrderBy(m => m.Seq))
             if (m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal) && m.Source == MessageTypes.PersonSource
@@ -304,25 +316,26 @@ public static class TesterVerdicts
     }
 
     /// <summary>The refusal of deliverable_complete while <paramref name="open"/> (FAILs without the person's yes) is outstanding.</summary>
-    public static BusRefusal Refusal(IReadOnlyList<OutstandingFail> open)
+    public static BusRefusal Refusal(IReadOnlyList<OutstandingFail> open, IReadOnlyCollection<string>? teamKeys = null)
     {
+        string C(long n) => Ident.Show(teamKeys, IdentKind.Card, n);
         var first = open[0];
         var tester = NameOf(first.Tester);
         var what = open.Count == 1
-            ? $"card {first.Card}'s latest test is a FAIL: {tester} handed back \"{first.FailLine}\"{From(first)}"
+            ? $"card {C(first.Card)}'s latest test is a FAIL: {tester} handed back \"{first.FailLine}\"{From(first, teamKeys)}"
             : "these cards' latest tests are FAILs: " + string.Join("; ", open.Select(f =>
-                $"card {f.Card} ({NameOf(f.Tester)}: \"{f.FailLine}\"{From(f)})"));
+                $"card {C(f.Card)} ({NameOf(f.Tester)}: \"{f.FailLine}\"{From(f, teamKeys)})"));
         return new BusRefusal("tester_fail",
             $"deliverable completion refused: {what}. A deliverable is not declared complete over a tester's FAIL. Do one of these:\n" +
-            $"- fix it and have the tester verify card {first.Card} again (a later PASS clears the FAIL);\n" +
-            $"- ask the person with needs_decision, card {first.Card} and kind accept-fail, saying why, e.g. \"{tester} failed card {first.Card} on X; " +
+            $"- fix it and have the tester verify card {C(first.Card)} again (a later PASS clears the FAIL);\n" +
+            $"- ask the person with needs_decision, card {C(first.Card)} and kind accept-fail, saying why, e.g. \"{tester} failed card {C(first.Card)} on X; " +
             "I think the criterion is too strict because Y: accept and close?\". When the person picks the yes, declare again;\n" +
-            $"- mark card {first.Card} won't-do: needs_decision with card {first.Card}, kind wont-do and the reason. That also needs the person's yes.");
+            $"- mark card {C(first.Card)} won't-do: needs_decision with card {C(first.Card)}, kind wont-do and the reason. That also needs the person's yes.");
     }
 
     private static string NameOf(string qualified) => qualified[(qualified.IndexOf('/') + 1)..];
 
     /// <summary>", from X's hand-back on card M" when the FAIL came from a hand-back on another card; empty otherwise.</summary>
-    private static string From(OutstandingFail f) =>
-        f.ToldCard is { } told && told != f.Card ? $", from {NameOf(f.Tester)}'s hand-back on card {told}" : "";
+    private static string From(OutstandingFail f, IReadOnlyCollection<string>? teamKeys) =>
+        f.ToldCard is { } told && told != f.Card ? $", from {NameOf(f.Tester)}'s hand-back on card {Ident.Show(teamKeys, IdentKind.Card, told)}" : "";
 }
