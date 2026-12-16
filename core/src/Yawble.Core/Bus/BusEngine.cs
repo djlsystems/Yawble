@@ -295,6 +295,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var id = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseWhileFolderGoes(name);
+            RefuseBranchPartTaken(name, null);
             var team = _store.CreateTeam(name);
             Teams.TeamRepos.KeepBranchPart(name, null);
             var m = AddMember(team, managerName, MemberRole.Manager, "claude");

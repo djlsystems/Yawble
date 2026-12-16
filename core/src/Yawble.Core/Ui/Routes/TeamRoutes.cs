@@ -31,6 +31,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // dialog), a key change (audited, a full viewer's), and the one-time notice of the keys the update gave.
         routes.Read("teams.keys", async (p, ct) => KeysJson(await bus.TeamKeysAsync(ct)));
         routes.Read("teams.suggestKey", async (p, ct) => new JsonObject { ["key"] = await bus.SuggestTeamKeyAsync(p.OptStr("name"), ct), ["rule"] = Teams.TeamKeys.RuleText });
+        // Live check of a name's branch part, as the name is typed: {name, teamId?} -> {free, team?, suggestion?, message?}.
+        routes.Read("teams.checkBranchName", async (p, ct) =>
+        {
+            var (free, holder, suggestion, message) = await bus.CheckBranchPartAsync(p.OptStr("name"), p.OptLong("teamId") ?? 0, ct);
+            return new JsonObject { ["free"] = free, ["team"] = holder, ["suggestion"] = suggestion, ["message"] = message };
+        });
         routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(p.Long("teamId"), p.OptStr("key"), ct)));
         routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
         routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
