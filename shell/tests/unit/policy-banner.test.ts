@@ -18,7 +18,7 @@ const doc = (over: Partial<ComputerPolicyDoc> = {}): ComputerPolicyDoc => ({
   compliance: { defaultAllowed: true, agentsLimited: true }, ...over,
 });
 const withState = (state: 'ok' | 'update_due' | 'out_of_policy' | 'cannot_enforce', dueBy: string | null = '2026-12-30T00:00:00Z') =>
-  doc({ compliance: { defaultAllowed: true, agentsLimited: true, state, dueBy } });
+  doc({ compliance: { defaultAllowed: true, agentsLimited: true, update: state, updateDueBy: dueBy } });
 
 function fakeApi(policy: unknown, extra: Record<string, (p: any) => unknown> = {}, remote = false) {
   const calls: { method: string; params: any }[] = [];
