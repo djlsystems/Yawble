@@ -52,14 +52,14 @@ public class TeamDataRegistryTests : IDisposable
     {
         int N(TeamDataGroup g) => TeamDataRegistry.InGroup(g).Count();
         Assert.Equal(1, N(TeamDataGroup.Team));
-        Assert.Equal(38, N(TeamDataGroup.TeamId));
+        Assert.Equal(40, N(TeamDataGroup.TeamId));
         Assert.Equal(8, N(TeamDataGroup.Member));
         Assert.Equal(10, N(TeamDataGroup.TeamName));
         Assert.Equal(18, N(TeamDataGroup.Parent));
         Assert.Equal(4, N(TeamDataGroup.Bus));
         Assert.Equal(15, N(TeamDataGroup.Shared));
         Assert.Equal(13, N(TeamDataGroup.Computer));
-        Assert.Equal(107, TeamDataRegistry.Tables.Count);
+        Assert.Equal(109,TeamDataRegistry.Tables.Count);
     }
 
     [Fact]
@@ -147,20 +147,26 @@ public class TeamDataRegistryTests : IDisposable
         Assert.All(TeamDataRegistry.Tables.Where(t => t.RowKey != TeamRowKey.OwnShown), t => Assert.Null(t.Shown));
     }
 
-    [Fact(Skip = "P2")]
-    public void AnOwnTableHasANumberColumnAndAnIndexOnIt()
+    [Fact]
+    public void AShownTableHasANumberColumnAndAUniqueIndexOnItsTeamAndNumber() => AssertNumbered(TeamRowKey.OwnShown, unique: true);
+
+    [Fact(Skip = "P2b: the 30 hidden kinds")]
+    public void AnOwnTableHasANumberColumnAndAnIndexOnIt() => AssertNumbered(TeamRowKey.Own, unique: false, TeamRowKey.OwnTeamRows);
+
+    private void AssertNumbered(TeamRowKey key, bool unique, params TeamRowKey[] more)
     {
         var cs = $"Data Source={Path.Combine(_dir, "n.db")};Pooling=False";
         SchemaMigrator.Migrate(cs);
         using var c = new SqliteConnection(cs);
         c.Open();
         var bad = new List<string>();
-        foreach (var t in TeamDataRegistry.Tables.Where(t => t.RowKey is TeamRowKey.Own or TeamRowKey.OwnTeamRows))
+        foreach (var t in TeamDataRegistry.Tables.Where(t => t.RowKey == key || more.Contains(t.RowKey)))
         {
             using var cmd = c.CreateCommand();
             cmd.CommandText = $"SELECT count(*) FROM pragma_table_info('{t.Name}') WHERE name = 'number'";
             var hasColumn = (long)cmd.ExecuteScalar()! > 0;
-            cmd.CommandText = $"SELECT count(*) FROM pragma_index_list('{t.Name}') l JOIN pragma_index_info(l.name) i WHERE i.name = 'number'";
+            cmd.CommandText = $"SELECT count(*) FROM pragma_index_list('{t.Name}') l JOIN pragma_index_info(l.name) i WHERE i.name = 'number'"
+                + (unique ? " AND l.\"unique\" = 1 AND EXISTS (SELECT 1 FROM pragma_index_info(l.name) j WHERE j.name = 'team_id' AND j.seqno = 0)" : "");
             var hasIndex = (long)cmd.ExecuteScalar()! > 0;
             if (!hasColumn || !hasIndex) bad.Add(t.Name);
         }
