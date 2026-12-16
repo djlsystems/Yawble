@@ -13,12 +13,12 @@ import { TEAM_KEY_RULE, teamKeyOf, teamKeyProblem } from '../teamKey';
 // An older core without keys: the section is not shown.
 const props = defineProps<{ api: YawbleApi }>();
 
-type Row = TeamKeyInfo & { draft: string; error: string | null; busy: boolean; saved: boolean };
+type Row = TeamKeyInfo & { draft: string; error: string | null; busy: boolean; saved: boolean; releaseError: string | null };
 const rows = reactive<Row[]>([]);
 const shown = ref(false);
 
 function rowOf(t: TeamKeyInfo): Row {
-  return { ...t, aliases: [...t.aliases], draft: t.key, error: null, busy: false, saved: false };
+  return { ...t, aliases: [...t.aliases], draft: t.key, error: null, busy: false, saved: false, releaseError: null };
 }
 
 onMounted(async () => {
@@ -53,6 +53,22 @@ async function save(row: Row) {
   }
 }
 
+// Release frees an old key in the organization for any team to take. Offline the core refuses and the old key stays; its
+// reason shows under the team.
+async function release(row: Row, key: string) {
+  if (row.busy || readOnly.value) return;
+  row.busy = true;
+  row.releaseError = null;
+  try {
+    const t = await props.api.call('teams.releaseKey', { team: row.uid, key });
+    row.aliases = [...t.aliases];
+  } catch (e) {
+    row.releaseError = errorText(e);
+  } finally {
+    row.busy = false;
+  }
+}
+
 function typed(row: Row) {
   row.saved = false;
   row.error = problemOf(row);
@@ -75,7 +91,10 @@ function typed(row: Row) {
         <span v-if="r.saved" class="muted small" :data-test="`team-key-saved-${i + 1}`">Saved</span>
       </span>
       <span v-if="r.error" class="error small" :data-test="`team-key-error-${i + 1}`">{{ r.error }}</span>
-      <span v-if="r.aliases.length" class="muted small" :data-test="`team-key-aliases-${i + 1}`">Old keys, kept for this team: {{ r.aliases.join(', ') }}</span>
+      <span v-if="r.aliases.length" class="muted small old-keys" :data-test="`team-key-aliases-${i + 1}`">Old keys, kept for this team: {{ r.aliases.join(', ') }}</span>
+      <span v-for="a in r.aliases" :key="a" class="muted small">{{ a }}
+        <button v-change :data-test="`team-key-release-${i + 1}-${a}`" :disabled="r.busy" @click="release(r, a)">Release</button></span>
+      <span v-if="r.releaseError" class="error small" :data-test="`team-key-release-error-${i + 1}`">{{ r.releaseError }}</span>
     </div>
   </section>
 </template>

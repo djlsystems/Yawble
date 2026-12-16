@@ -82,6 +82,63 @@ public sealed partial class BusStore
     public void SetTeamKeyConfirmed(long teamId, bool confirmed) =>
         Exec("UPDATE teams SET key_confirmed = $c WHERE id = $id;", ("$c", confirmed ? 1 : 0), ("$id", teamId));
 
+    /// <summary>A clash the org found for a team: a value another team of the org holds. Kept until a later confirm finds it freed.</summary>
+    public sealed record StoredKeyClash(string TeamUid, Yawble.Core.Teams.TeamKeyClash Clash);
+
+    /// <summary>The clashes the org found, for every team.</summary>
+    public IReadOnlyList<StoredKeyClash> KeyClashes()
+    {
+        if (AppDefault(ClashesKey) is not { } json) return [];
+        try { return JsonSerializer.Deserialize<List<StoredKeyClash>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Replaces the clashes of one team (empty: none left).</summary>
+    public void SetKeyClashes(string teamUid, IReadOnlyList<Yawble.Core.Teams.TeamKeyClash> clashes)
+    {
+        var all = KeyClashes().Where(c => !string.Equals(c.TeamUid, teamUid, StringComparison.OrdinalIgnoreCase)).ToList();
+        all.AddRange(clashes.Select(c => new StoredKeyClash(teamUid, c)));
+        SetAppDefault(ClashesKey, all.Count == 0 ? null : JsonSerializer.Serialize(all));
+    }
+
+    /// <summary>Drops one old key of a team, and the clashes recorded for it. True when the team had it.</summary>
+    public bool ReleaseTeamKeyAlias(long teamId, string key)
+    {
+        var uid = TeamKey(teamId)?.Uid;
+        var had = Scalar<long>("SELECT COUNT(*) FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key)) > 0;
+        Exec("DELETE FROM team_key_aliases WHERE team_id = $id AND key = $k COLLATE NOCASE;", ("$id", teamId), ("$k", key));
+        if (uid is not null)
+        {
+            var all = KeyClashes();
+            var kept = all.Where(c => !(string.Equals(c.TeamUid, uid, StringComparison.OrdinalIgnoreCase) && c.Clash.Kind == "alias"
+                && string.Equals(c.Clash.Value, key, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (kept.Count != all.Count) SetAppDefault(ClashesKey, kept.Count == 0 ? null : JsonSerializer.Serialize(kept));
+        }
+        return had;
+    }
+
+    /// <summary>Where the uids of deleted teams the org has not yet freed are kept (app_defaults).</summary>
+    public const string PendingDeletesKey = "teams.pendingKeyDeletes";
+
+    /// <summary>The deleted teams whose keys and branch part the org still holds.</summary>
+    public IReadOnlyList<string> PendingKeyDeletes()
+    {
+        if (AppDefault(PendingDeletesKey) is not { } json) return [];
+        try { return JsonSerializer.Deserialize<List<string>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>Adds (or, with <paramref name="pending"/> false, removes) a deleted team's uid from the list the org must still be told.</summary>
+    public void SetPendingKeyDelete(string uid, bool pending)
+    {
+        var all = PendingKeyDeletes().Where(u => !string.Equals(u, uid, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (pending) all.Add(uid);
+        SetAppDefault(PendingDeletesKey, all.Count == 0 ? null : JsonSerializer.Serialize(all));
+    }
+
+    /// <summary>Where the clashes are kept (app_defaults).</summary>
+    public const string ClashesKey = "teams.keyClashes";
+
     /// <summary>The teams the migration gave a key, still there, for the one-time notice; empty once dismissed.</summary>
     public IReadOnlyList<TeamKeyRow> TeamKeyNotice()
     {

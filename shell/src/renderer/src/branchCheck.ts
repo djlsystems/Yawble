@@ -10,7 +10,7 @@ export type BranchCheck = { free: boolean; team?: string | null; suggestion?: st
  * core without the route, or a failed call: nothing is shown and nothing is blocked (the core still refuses on save).
  * A later keystroke's answer wins over an earlier, slower one.
  */
-export function useBranchCheck(api: YawbleApi, name: Ref<string>, teamId?: () => number | undefined, delayMs = 250) {
+export function useBranchCheck(api: YawbleApi, name: Ref<string>, teamId?: () => number | string | undefined, delayMs = 250) {
   const taken = ref<{ message: string; suggestion: string | null } | null>(null);
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -20,7 +20,7 @@ export function useBranchCheck(api: YawbleApi, name: Ref<string>, teamId?: () =>
     if (!n) { taken.value = null; return; }
     try {
       const id = teamId?.();
-      const r = await api.call('teams.checkBranchName', { name: n, ...(id ? { teamId: id } : {}) }) as BranchCheck;
+      const r = await api.call('teams.checkBranchName', { name: n, ...(id ? (typeof id === 'string' ? { team: id } : { teamId: id }) : {}) }) as BranchCheck;
       if (mine !== seq) return;
       taken.value = r && r.free === false
         ? { message: r.message || `Another team${r.team ? ` (${r.team})` : ''} has this name.`, suggestion: r.suggestion ?? null }

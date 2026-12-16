@@ -81,6 +81,9 @@ public static class PushAccess
             Integrations.ShellWebsiteHost.RequestEvent,
             Companion.CompanionService.ChangedEvent,
             Agents.AgentTestSessions.ChangedEvent,
+            // Team keys another team of the org holds (found by a confirm): the person's own to settle in the window.
+            // It never goes up (CloudLink.Forwards); full should that ever change.
+            Bus.BusEngine.KeyClashesEvent,
         ]);
 
     /// <summary>The least access that receives this event: <see cref="RemoteAccess.Read"/> when listed so, else <see cref="RemoteAccess.Full"/>.</summary>

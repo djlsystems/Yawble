@@ -31,6 +31,7 @@ import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
 import TeamKeyNotice from './components/TeamKeyNotice.vue';
+import TeamKeyClashDialog from './components/TeamKeyClashDialog.vue';
 import UpdateBanner from './components/UpdateBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
@@ -494,6 +495,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <UpdateBanner ref="updateBanner" :api="api" />
       <!-- A browser asking to enrol its key for signed Cloud Link calls: approved in the window only. -->
       <DeviceApprovalDialog v-if="!api.remote" :api="api" />
+      <!-- The org holds a team's key or branch name part for another team: a new key or a new name, in the window only. -->
+      <TeamKeyClashDialog v-if="!api.remote" :api="api" />
       <!-- Yuri's call signed by a browser key not approved yet: approved (and run) or refused in the window only. -->
       <YuriRequestDialog v-if="!api.remote" :api="api" />
       <OrgActionPrompt v-if="!api.remote" :api="api" />

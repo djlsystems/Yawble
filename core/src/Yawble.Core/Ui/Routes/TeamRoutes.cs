@@ -34,10 +34,16 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // Live check of a name's branch part, as the name is typed: {name, teamId?} -> {free, team?, suggestion?, message?}.
         routes.Read("teams.checkBranchName", async (p, ct) =>
         {
-            var (free, holder, suggestion, message) = await bus.CheckBranchPartAsync(p.OptStr("name"), p.OptLong("teamId") ?? 0, ct);
+            var (free, holder, suggestion, message) = await bus.CheckBranchPartAsync(p.OptStr("name"), p.OptStr("team") is not null || p.OptLong("teamId") is not null ? await TeamIdAsync(p, ct) : 0, ct);
             return new JsonObject { ["free"] = free, ["team"] = holder, ["suggestion"] = suggestion, ["message"] = message };
         });
+        // The clash window: {clashes: [{name, key, uid, reason, kind, value, heldByAs, heldByComputer}]} the values the org
+        // holds for another team. Its choices are teams.setKey (a new key) and teams.rename (a new name); the window is
+        // told by the teams.keyClashes event.
+        routes.Read("teams.keyClashes", async (p, ct) => ClashesJson(await bus.TeamKeysAsync(ct), await bus.TeamKeyClashesAsync(ct)));
         routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(await TeamIdAsync(p, ct), p.OptStr("key"), ct)));
+        // Settings > Team > Old keys > Release: the org frees the old key first (offline: refused, the key stays).
+        routes.Change("teams.releaseKey", async (p, ct) => KeyJson(await bus.ReleaseTeamKeyAsync(await TeamIdAsync(p, ct), p.OptStr("key"), ct)));
         routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
         routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
         // Settings > Team > Rename: {teamId, name} -> {teamId, name, key, folder} (audited, a full viewer's). The key, the
@@ -166,6 +172,24 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             ["folder"] = await bus.TeamFolderAsync(row.Id, ct),
         };
     }
+
+    /// <summary>{clashes: [...]} (teams.keyClashes): each recorded clash with its team; one of a team no longer here is left out.</summary>
+    private static JsonObject ClashesJson(IReadOnlyList<TeamKeyRow> teams, IReadOnlyList<BusStore.StoredKeyClash> clashes) => new()
+    {
+        ["clashes"] = new JsonArray(clashes.Select(c => (teams.FirstOrDefault(t => string.Equals(t.Uid, c.TeamUid, StringComparison.OrdinalIgnoreCase)), c))
+            .Where(x => x.Item1 is not null)
+            .Select(x => (JsonNode?)new JsonObject
+            {
+                ["name"] = x.Item1!.Name,
+                ["key"] = x.Item1.Key,
+                ["uid"] = x.c.TeamUid,
+                ["reason"] = x.c.Clash.Reason,
+                ["kind"] = x.c.Clash.Kind,
+                ["value"] = x.c.Clash.Value,
+                ["heldByAs"] = x.c.Clash.HeldByAs,
+                ["heldByComputer"] = x.c.Clash.HeldByComputer,
+            }).ToArray()),
+    };
 
     /// <summary>{teams: [team key]} (teams.keys, teams.keyNotice).</summary>
     private static JsonObject KeysJson(IReadOnlyList<TeamKeyRow> rows) => new() { ["teams"] = new JsonArray(rows.Select(r => (JsonNode?)KeyJson(r)).ToArray()) };

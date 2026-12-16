@@ -2342,6 +2342,12 @@ export interface TeamCreateResult { teamId: number; key?: string | null; main: s
  */
 export interface TeamKeyInfo { name: string; uid: string; key: string; keyConfirmed: boolean; aliases: string[] }
 
+/** A value the org holds for another team (teams.keyClashes; the teams.keyClashes event says the list changed): kind is key, alias or part. */
+export interface TeamKeyClashInfo {
+  name: string; key: string; uid: string; reason: string; kind: string; value: string;
+  heldByAs: string; heldByComputer: string | null;
+}
+
 /** teams.githubRepos: the person's GitHub repositories from their own gh ([] when gh is missing or signed out), and the addresses the teams already use (redacted). */
 export interface TeamGitHubRepos { github: { nameWithOwner: string; url: string }[]; recent: string[] }
 
