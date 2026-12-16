@@ -146,7 +146,7 @@ public class BusLimitsTests
         var board = new BoardStore(rig.Db.ConnectionString);
         var planned = await Call(rig.Manager, "board", new { action = "plan", title = "Login form", body = Chars(BusLimits.CardBodyChars) });
         Assert.False(planned.Error, planned.Text);
-        var card = long.Parse(System.Text.RegularExpressions.Regex.Match(planned.Text, @"card (\d+)").Groups[1].Value);
+        var card = long.Parse(System.Text.RegularExpressions.Regex.Match(planned.Text, @"card (?:[A-Z0-9]+-)?(\d+)").Groups[1].Value);
         var (cards, trail, items) = (board.Cards("Alpha").Count, board.Trail(card).Count, board.Items().Count);
 
         var plan = await Call(rig.Manager, "board", new { action = "plan", title = "Sign-up form", body = Chars(BusLimits.CardBodyChars + 1) });

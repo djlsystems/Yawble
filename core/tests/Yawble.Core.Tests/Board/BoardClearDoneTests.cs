@@ -187,7 +187,7 @@ public class BoardClearDoneTests
         await bus.PersonTellAsync("payments", "Ada", "Look at the board", ct: Ct);
         await Wait.UntilAsync(() => moved is not null, "Ada used the board tool");
 
-        Assert.Contains($"card {cardId}: Shipped thing", shown);
+        Assert.Contains($"card PAY-{cardId}: Shipped thing", shown);
         Assert.Null(store.Card(cardId)!.ClearedAt);
         Assert.Equal(Lanes.InProgress, store.Card(cardId)!.Lane);
     }

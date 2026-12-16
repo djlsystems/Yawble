@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using Yawble.Core.Credentials;
 using Yawble.Core.Gateway;
+using Yawble.Core.Storage;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Transcripts;
 using Xunit;
@@ -201,5 +202,22 @@ public class GatewayPartsTests
             Assert.Equal("700", Credentials.CredentialServiceTests.Stat(Path.GetDirectoryName(info.Path)!));
         }
         Assert.Null(store.Read(43));
+    }
+
+    [Fact]
+    public async Task Transcripts_OfAKeyedTeamAreNamedByTheRunIdentifier_AndOldNamesStillResolve()
+    {
+        using var db = new TempDb();
+        var store = new TranscriptStore(Path.Combine(db.Dir, "data"), db.ConnectionString);
+        // Written before the team had a key: the number name, indexed by its stored path.
+        await using (var w = store.Open(7, "Alpha", "Ada")) await w.WriteAsync("old\n", Ct);
+        using (var c = Yawble.Core.Storage.Db.OpenLog(db.ConnectionString))
+            c.Exec("INSERT INTO teams (name, created_at, key) VALUES ('Alpha', 'then', 'ENG') ON CONFLICT(name) DO UPDATE SET key = 'ENG';");
+        await using (var w = store.Open(8, "Alpha", "Ada")) await w.WriteAsync("new\n", Ct);
+
+        Assert.EndsWith(Path.Combine("Alpha", "Ada", "run-7.log"), store.Find(7)!.Path);
+        Assert.EndsWith(Path.Combine("Alpha", "Ada", "ENG-R8.log"), store.Find(8)!.Path);
+        Assert.Equal("old\n", System.Text.Encoding.UTF8.GetString(store.Read(7)!));
+        Assert.Equal("new\n", System.Text.Encoding.UTF8.GetString(store.Read(8)!));
     }
 }

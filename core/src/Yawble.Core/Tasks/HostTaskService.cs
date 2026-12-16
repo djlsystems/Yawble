@@ -74,6 +74,7 @@ public sealed class HostTaskService
     private readonly TimeProvider _clock;
     private readonly Func<string, string?> _readEnv;
     private readonly Action<string>? _log;
+    private readonly Func<long, string?>? _teamKeyOf;
     private readonly Connections.ConnectionService? _connections;
     private readonly object _gate = new();
     /// <summary>Each key a run holds (its task, its checkout) and the runs holding it, with their task (guarded by <see cref="_gate"/>).</summary>
@@ -86,10 +87,13 @@ public sealed class HostTaskService
     /// <param name="docsRootOf">The team's documents folder, where full logs go (under task-runs/).</param>
     /// <param name="wake">Delivers a message to the requesting agent (a PersonTell on its deliverable).</param>
     /// <param name="readEnv">The person's environment (for the named pass-through variables); tests substitute it.</param>
+    /// <param name="teamKeyOf">The team's key (null or empty when it has none), which names a run's log file.</param>
     /// <param name="connections">Where the variables a task takes from a Connection are checked (at save) and read (at each start).</param>
     public HostTaskService(string connectionString, HostGit git, Func<long, string, TaskRepoInfo?> repoOf, Func<long, string> docsRootOf, Func<TaskWake, Task> wake,
-        TimeProvider? clock = null, Func<string, string?>? readEnv = null, Action<string>? log = null, Connections.ConnectionService? connections = null)
+        TimeProvider? clock = null, Func<string, string?>? readEnv = null, Action<string>? log = null, Connections.ConnectionService? connections = null,
+        Func<long, string?>? teamKeyOf = null)
     {
+        _teamKeyOf = teamKeyOf;
         _connections = connections;
         _clock = clock ?? TimeProvider.System;
         _store = new HostTaskStore(connectionString, _clock);
@@ -1779,7 +1783,7 @@ public sealed class HostTaskService
                 secrets.AddRange(TaskProcess.MaskedParts(value));
             }
             if (missing.Count > 0) _store.SetMissingEnv(runId, string.Join(",", missing));
-            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", $"{task.Def.Name}-{runId}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log");
+            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", LogFileName(task.Def.Name, task.TeamId, runId));
             var options = new TaskProcessOptions
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
@@ -1801,6 +1805,17 @@ public sealed class HostTaskService
             throw;
         }
         return behind;
+    }
+
+    /// <summary>A run's full log file name: the run's identifier (<c>deploy-ENG-T31-...log</c>) when the team has a key, else the number it always had.
+    /// A log already written keeps its name: the run's record stores the path.</summary>
+    internal string LogFileName(string taskName, long teamId, long runId)
+    {
+        string? key = null;
+        try { key = _teamKeyOf?.Invoke(teamId); }
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+        var shown = string.IsNullOrEmpty(key) ? runId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Teams.Ident.Format(key, Teams.IdentKind.HostTaskRun, runId);
+        return $"{taskName}-{shown}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log";
     }
 
     private async Task ExecuteAsync(Reservation reservation, TaskEvaluation eval, long runId, TaskProcessOptions options, List<string> missing, string? member, long deliverable,

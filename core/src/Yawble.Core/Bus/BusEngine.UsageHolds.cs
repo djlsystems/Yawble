@@ -90,7 +90,7 @@ public sealed partial class BusEngine
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            Log($"run {run.RunId} of {run.Member.Qualified}: its limit could not be settled: {e.GetType().Name}: {e.Message}");
+            Log($"run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)} of {run.Member.Qualified}: its limit could not be settled: {e.GetType().Name}: {e.Message}");
             return result;
         }
     }

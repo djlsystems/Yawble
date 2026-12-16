@@ -102,7 +102,7 @@ public static class RemoteAccess
             "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
-            "teams.keys", "teams.suggestKey", "teams.keyNotice",
+            "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",
             // Make main's preview: what it would change (the switch, teams.makeMain, is a change).
             "teams.makeMainPreview",
             // Settings > Teams and Settings > Concierge as saved (saving them and Generate are changes).
@@ -207,7 +207,7 @@ public static class RemoteAccess
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
             // A team's key, and the one-time notice of the keys the update gave.
-            "teams.setKey", "teams.dismissKeyNotice",
+            "teams.setKey", "teams.releaseKey", "teams.dismissKeyNotice",
             // A team's new name (its key, folder and branches stay).
             "teams.rename",
             // The release setup checklist: Check again asks for the check task as any program is asked for (the person's

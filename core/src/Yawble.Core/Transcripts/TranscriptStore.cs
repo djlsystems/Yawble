@@ -34,7 +34,7 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
         var dir = Path.Combine(Root, Safe(team), Safe(member));
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
         else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var path = Path.Combine(dir, $"run-{runId}.log");
+        var path = Path.Combine(dir, FileNameOf(runId, team));
         var options = new FileStreamOptions { Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.Read };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         var stream = new FileStream(path, options);
@@ -107,6 +107,21 @@ public sealed class TranscriptStore(string dataDir, string connectionString, Tim
     }
 
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+
+    /// <summary>The file a run's transcript goes to: the run's identifier (<c>ENG-R482.log</c>) when the team has a key, else the
+    /// number it always had (<c>run-482.log</c>). A transcript already written keeps its name: <see cref="Find"/> reads its stored path.</summary>
+    private string FileNameOf(long runId, string team)
+    {
+        string? key = null;
+        try
+        {
+            using var c = Storage.Db.OpenLog(connectionString);
+            using var cmd = c.Command("SELECT key FROM teams WHERE name = $n COLLATE NOCASE;", ("$n", team));
+            key = cmd.ExecuteScalar() as string;
+        }
+        catch (SqliteException) { }
+        return string.IsNullOrEmpty(key) ? $"run-{runId}.log" : Teams.Ident.Format(key, Teams.IdentKind.BusRun, runId) + ".log";
+    }
 
     private static string Safe(string name)
     {

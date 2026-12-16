@@ -934,10 +934,16 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // the site has not acknowledged go again.
             // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
             if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }));
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null));
             await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _helloAgain, SayHello);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
+            // Team keys and branch parts: the org confirms every one it has not, now that the site can answer.
+            if (TeamKeys is { } keys)
+            {
+                keys.Connected(Send);
+                _ = Task.Run(() => TeamKeysConnected?.Invoke(), ct);
+            }
             while (!ct.IsCancellationRequested && await ReceiveAsync(ws, ct).ConfigureAwait(false) is { } text)
             {
                 if (JsonNode.Parse(text) is not JsonObject message) continue;
@@ -946,6 +952,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                     // Org actions, in the order they came: a key before the bundles it signs.
                     case "action.key" or "action" or "action.cancel" or "action.result.ack":
                         await Actions.HandleAsync(message).ConfigureAwait(false);
+                        break;
+                    case var type when LinkTeamKeyReservations.IsSiteMessage(type):
+                        TeamKeys?.Handle(message);
                         break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
@@ -1008,6 +1017,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         finally
         {
             Volatile.Write(ref _helloAgain, null);
+            TeamKeys?.Disconnected();
             AgentAccess?.LinkDisconnected();
             Actions.Disconnected();
             // The link is gone: nobody is viewing any more, so every cloud watch (org.summary.watch, logs.tail) ends.
@@ -1043,18 +1053,30 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
     /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = agentAccess
-            ? new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, Credentials.LinkAgentAccess.Cap)
-            : new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap),
+        ["caps"] = Caps(agentAccess, teamKeys),
         ["actionKid"] = actionKid,
         ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
+
+    private static JsonArray Caps(bool agentAccess, bool teamKeys)
+    {
+        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
+        if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
+        if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
+        return caps;
+    }
+
+    /// <summary>Where this computer's team keys and branch parts are reserved over the link; null: the hello does not list the capability.</summary>
+    public LinkTeamKeyReservations? TeamKeys { get; set; }
+
+    /// <summary>The link connected and the site can answer team key requests (also after a reconnect): confirm what is unconfirmed.</summary>
+    public event Func<Task>? TeamKeysConnected;
 
     /// <summary>The capability: signed org actions (the org key, bundles, acks, results and cancels).</summary>
     public const string ActionsCap = "actions";
@@ -1316,7 +1338,8 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     internal static bool Forwards(string? eventName) =>
         eventName?.StartsWith("companion.", StringComparison.Ordinal) != true
         // The enrolled devices and the requests waiting are the window's alone, and so are the org actions.
-        && eventName != DeviceKeys.ChangedEvent && eventName != ActionDeliveryClient.ChangedEvent;
+        && eventName != DeviceKeys.ChangedEvent && eventName != ActionDeliveryClient.ChangedEvent
+        && eventName != Bus.BusEngine.KeyClashesEvent;
 
     /// <summary>
     /// Whether this push goes up: <see cref="Forwards(string?)"/>, and a code browser change only for a session a cloud

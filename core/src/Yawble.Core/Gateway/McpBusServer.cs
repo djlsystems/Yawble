@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Teams;
 using static Yawble.Core.Ipc.ToolDefinition;
 
 namespace Yawble.Core.Gateway;
@@ -110,12 +111,12 @@ public sealed class McpBusServer : IBusEndpoint
                 "tell" => await TellText(a, ct),
                 "board" => await (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BoardToolAsync(run, args, ct),
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
-                "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), OptionalLong(a, "card"), ct)),
-                "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), OptionalLong(a, "card"), ct)),
-                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalLong(a, "card"), ct)),
+                "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
+                "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
+                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalNumber(a, "card", IdentKind.Card), ct)),
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
-                        OptionalLong(a, "card"), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
+                        OptionalNumber(a, "card", IdentKind.Card), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
                 "deliverable_complete" => DeclaredText(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)),
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
@@ -135,11 +136,11 @@ public sealed class McpBusServer : IBusEndpoint
                 "team_lessons_topic_write" => await run.TeamLessonsTopicWriteAsync(a.Text("topic", trim: false), a.OptText("about", trim: false), a.OptText("text", trim: false) ?? "", ct),
                 "scripts_list" => Scripts().List(run.Member),
                 "script_run" => await Scripts().RunAsync(run, a.Text("name", trim: false), ScriptInput(args["input"]), ct),
-                "script_result" => Scripts().Result(run.Member, OptionalLong(a, "run") ?? throw new RpcError(-32602, "script_result needs run")),
+                "script_result" => Scripts().Result(run.Member, OptionalNumber(a, "run", IdentKind.ScriptRun) ?? throw new RpcError(-32602, "script_result needs run")),
                 "script_propose" => Scripts().Propose(run.Member, a.Text("name", trim: false), a.Text("does", trim: false), a.Text("replaces", trim: false), a.OptText("trigger", trim: false),
                     args["files"] as JsonObject),
-                "deliverable_show" => DeliverableText(await run.DeliverableShowAsync(OptionalLong(a, "deliverable") ?? run.Correlation, ct)),
-                "deliverable_digest" => await run.Engine.DeliverableDigestAsync(run, OptionalLong(a, "deliverable"), ct),
+                "deliverable_show" => DeliverableText(await run.DeliverableShowAsync(OptionalNumber(a, "deliverable", IdentKind.Deliverable) ?? run.Correlation, ct)),
+                "deliverable_digest" => await run.Engine.DeliverableDigestAsync(run, OptionalNumber(a, "deliverable", IdentKind.Deliverable), ct),
                 _ when run.Engine.Integrations?.IsTool(name) == true => await CallIntegrationAsync(name, args, img => png = img, ct),
                 _ => throw new RpcError(-32602, $"unknown tool: {name}"),
             };
@@ -162,7 +163,7 @@ public sealed class McpBusServer : IBusEndpoint
     private async Task<string> TellText(RpcArgs a, CancellationToken ct)
     {
         var to = a.Text("member", trim: false);
-        var card = OptionalLong(a, "card");
+        var card = OptionalNumber(a, "card", IdentKind.Card);
         var message = await run.TellAsync(to, a.Text("instruction", trim: false), card, ct);
         var text = Sent(message);
         if (card is not { } id || run.Member.Role != MemberRole.Manager || run.Engine.NetworkAsks is not { } asks || run.Engine.Board is not { } board) return text;
@@ -208,7 +209,11 @@ public sealed class McpBusServer : IBusEndpoint
 
     private static readonly JsonSerializerOptions RpcJson = new(JsonSerializerDefaults.Web);
 
-    private static string Sent(Message m) => $"ok: message {m.Seq} in deliverable {m.CorrelationId}";
+    private string Sent(Message m)
+    {
+        var keys = run.Engine.KeysOfTeam(run.Member.TeamId);
+        return $"ok: message {Ident.Show(keys, IdentKind.Message, m.Seq)} in deliverable {Ident.Show(keys, IdentKind.Deliverable, m.CorrelationId)}";
+    }
 
     /// <summary>What deliverable_complete's answer adds: what the app does after the run (Teams.TeamRepoRunner), so nobody promises more.</summary>
     internal const string DeclaredNext = ". After this run ends the app pushes the team branch and tries to open its pull request into the base; " +
@@ -330,8 +335,18 @@ public sealed class McpBusServer : IBusEndpoint
         return input?.DeepClone();
     }
 
-    private static long? OptionalLong(RpcArgs args, string name) =>
-        args[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<string>(out var s) && long.TryParse(s, out l))) ? l : null;
+    /// <summary>
+    /// A row number parameter: <c>"ENG-1713"</c>, <c>"1713"</c> or <c>1713</c> (a bare number is the caller's own team's). Null
+    /// when absent; refused (bad_param) when given but not a number of this kind or naming another team.
+    /// </summary>
+    private long? OptionalNumber(RpcArgs args, string name, IdentKind kind)
+    {
+        if (args[name] is not JsonValue v) return null;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<string>(out var s) && string.IsNullOrWhiteSpace(s)) return null;
+        if (v.TryGetValue<string>(out s) && Ident.NumberOf(s, kind, run.Engine.KeysOfTeam(run.Member.TeamId)) is { } n) return n;
+        throw new BusRefusal("bad_param", $"{name} is {Ident.Expected(kind)}");
+    }
 
     private static int? OptionalInt(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;

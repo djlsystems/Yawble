@@ -207,8 +207,8 @@ public class TesterVerdictsNamedTests
 
         Assert.False(declared);
         Assert.NotNull(refusal);
-        Assert.Contains("card 61's latest test is a FAIL: TesterGary handed back \"FAIL: card 62 the Save button does nothing\"", refusal);
+        Assert.Contains("card ALP-61's latest test is a FAIL: TesterGary handed back \"FAIL: card 62 the Save button does nothing\"", refusal);
         Assert.DoesNotContain("hand-back on card", refusal);
-        Assert.DoesNotContain("card 62's latest test", refusal);
+        Assert.DoesNotContain("card ALP-62's latest test", refusal);
     }
 }

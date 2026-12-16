@@ -52,8 +52,11 @@ internal sealed class TaskFixture : IDisposable
         Write("other.txt", "unpinned");
         Commit("first");
         Svc = new HostTaskService(Db.ConnectionString, Git, (_, name) => name == "main" ? new TaskRepoInfo(Repo, BaseBranch) : null, _ => Docs,
-            w => { lock (Wakes) Wakes.Add(w); return System.Threading.Tasks.Task.CompletedTask; }, connections: Conns);
+            w => { lock (Wakes) Wakes.Add(w); return System.Threading.Tasks.Task.CompletedTask; }, connections: Conns, teamKeyOf: _ => Key);
     }
+
+    /// <summary>The team's key, which names a run's log file; null (the team has none) until a test sets it.</summary>
+    public string? Key { get; set; }
 
     public string G(params string[] args) => Git.RunAsync(Repo, args).GetAwaiter().GetResult();
 
@@ -775,6 +778,24 @@ public class HostTaskTests
         Assert.Equal(started.RunId, run.Id);
         Assert.StartsWith(Path.Combine(f.Docs, "task-runs"), run.LogPath);
         Assert.Matches(@"build-\d+-\d{8}-\d{6}\.log$", run.LogPath);
+    }
+
+    [Fact]
+    public async Task ALogIsNamedByTheRunIdentifierOnceTheTeamHasAKeyAndOlderLogsKeepTheirNames()
+    {
+        using var f = new TaskFixture();
+        await f.SaveAsync(f.Def());
+        var before = await f.Finish(await f.Svc.RunNowAsync(f.TeamId, "build", Ct));
+        Assert.Matches(@"build-\d+-\d{8}-\d{6}\.log$", before.LogPath);
+
+        f.Key = "eng";
+        var after = await f.Finish(await f.Svc.RunNowAsync(f.TeamId, "build", Ct));
+        Assert.Matches($@"build-ENG-T{after.Id}-\d{{8}}-\d{{6}}\.log$", after.LogPath);
+
+        // The earlier log is still found under the name it was written with.
+        Assert.True(File.Exists(before.LogPath));
+        Assert.Equal(before.LogPath, f.Svc.LogPathOf(before.Id));
+        Assert.Equal(after.LogPath, f.Svc.LogPathOf(after.Id));
     }
 
     // ------------------------------------------------------------------ a checkout behind origin

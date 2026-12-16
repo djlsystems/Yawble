@@ -106,12 +106,21 @@ public sealed partial class BusEngine
             foreach (var m in _store.TeamMembers(row.Id)) _statusLines.TryRemove(m.Id, out _);
             var root = Repos?.TeamRoot(row.Name);
             Integrations?.ForgetTeam(row.Id, row.Name);
-            _store.InTransaction(() => _store.DeleteTeam(row.Id));
+            var keyUid = _store.TeamKey(row.Id)?.Uid;
+            _store.InTransaction(() =>
+            {
+                // The org frees the team's key and branch part once it answers; until then the uid is kept, so nothing is dropped silently.
+                if (!string.IsNullOrEmpty(keyUid)) _store.SetPendingKeyDelete(keyUid, true);
+                _store.DeleteTeam(row.Id);
+            });
             Teams.TeamRepos.KeepBranchPart(row.Name, null);
             Board?.ForgetTeam(row.Id);
             if (root is not null) _teamFoldersGoing.Add(row.Name);
             return (row.Name, root);
         }, ct);
+        // Linked: the org frees the key, old keys and branch part now. Offline or unlinked: asked again on the next link.
+        try { await FlushTeamKeyDeletesAsync(CancellationToken.None); }
+        catch (Exception e) { Log($"team {name}: the org was not told of the delete yet: {e.Message}"); }
         var left = new List<string>();
         if (folder is not null)
         {
