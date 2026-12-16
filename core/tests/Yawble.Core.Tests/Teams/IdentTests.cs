@@ -145,7 +145,7 @@ public class IdentTests
             {
                 if (Interlocked.Increment(ref runs) > 1) return RunResult.Ok;
                 var planned = (await Call(run, "board", new { action = "plan", title = "Login form", body = "the form" })).Text;
-                var id = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
+                var id = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (?:[A-Z0-9]+-)?(\d+)").Groups[1].Value);
                 key = run.Engine.KeysOfTeam(run.Member.TeamId)[0];
                 answers.Add(await Call(run, "board", new { action = "show", card = id }));
                 answers.Add(await Call(run, "board", new { action = "show", card = id.ToString() }));
@@ -177,4 +177,79 @@ public class IdentTests
         Assert.StartsWith("refused (bad_param)", answers[9].Text); // a card's form is no deliverable
         Assert.NotEmpty(key);
     }
-}
+
+    // ---- what the bus tools and refusals show
+
+    [Fact]
+    public void ARefusalNamesTheCardByItsIdentifier_AndByItsNumberForATeamWithNoKey()
+    {
+        var open = new[] { new OutstandingFail(61, "Alpha/TesterGary", "FAIL: card 61 broken", 9, null, 60) };
+        var keyed = TesterVerdicts.Refusal(open, ["ENG", "OLD"]).Message;
+        Assert.Contains("card ENG-61's latest test is a FAIL", keyed);
+        Assert.Contains("hand-back on card ENG-60", keyed);
+        Assert.Contains("verify card ENG-61 again", keyed);
+        Assert.Contains("card ENG-61 and kind accept-fail", keyed);
+        var bare = TesterVerdicts.Refusal(open).Message;
+        Assert.Contains("card 61's latest test is a FAIL", bare);
+        Assert.DoesNotContain("ENG-", bare);
+    }
+
+    [Fact]
+    public void ShownIdentifiers_ReadBackAsTheirNumbers_AndOldStoredTextStillResolves()
+    {
+        var keys = new[] { "ENG" };
+        Assert.Equal("ENG-1713", Ident.Show(keys, IdentKind.Card, 1713));
+        Assert.Equal("ENG-D18398", Ident.Show(keys, IdentKind.Deliverable, 18398));
+        Assert.Equal("ENG-M5", Ident.Show(keys, IdentKind.Message, 5));
+        Assert.Equal("1713", Ident.Show(null, IdentKind.Card, 1713));
+        Assert.Equal("1713", Ident.Show([], IdentKind.Card, 1713));
+        Assert.Equal(1713, Ident.NumberOf(Ident.Show(keys, IdentKind.Card, 1713), IdentKind.Card, keys));
+        Assert.Equal(18398, Ident.NumberOf(Ident.Show(keys, IdentKind.Deliverable, 18398), IdentKind.Deliverable, keys));
+        // Text stored before identifiers were shown ("card 61", "deliverable 12", "#61", a bare number) is read as before.
+        Assert.Equal(61, Ident.NumberOf("card 61", IdentKind.Card, keys));
+        Assert.Equal(12, Ident.NumberOf("deliverable 12", IdentKind.Deliverable, keys));
+        Assert.Equal(61, Ident.NumberOf("#61", IdentKind.Card, keys));
+        Assert.Equal(61, Assert.Single(TesterVerdicts.Named("PASS: card 61 verified", keys)).Card);
+        Assert.Equal(61, Assert.Single(TesterVerdicts.Named("PASS: card ENG-61 verified", keys)).Card);
+    }
+
+    [Fact]
+    public async Task TheBoardToolAndTheAnswersShowIdentifiers_AnOldTrailLineIsKeptAsStored()
+    {
+        using var db = new TempDb();
+        var boardStore = new BoardStore(db.ConnectionString);
+        var answers = new List<string>();
+        string key = "";
+        long id = 0;
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                key = run.Engine.KeysOfTeam(run.Member.TeamId)[0];
+                answers.Add((await Call(run, "board", new { action = "plan", title = "Login form", body = "the form" })).Text);
+                id = long.Parse(System.Text.RegularExpressions.Regex.Match(answers[0], @"card (?:[A-Z0-9]+-)?(\d+)").Groups[1].Value);
+                boardStore.AddTrail(id, "Tester", "comment", "PASS: card 61 and deliverable 12, written before identifiers");
+                answers.Add((await Call(run, "board", new { action = "show", card = id })).Text);
+                answers.Add((await Call(run, "board", new { action = "show" })).Text);
+                answers.Add((await Call(run, "board", new { action = "move", card = $"{key}-{id}", lane = "in-progress" })).Text);
+                answers.Add((await Call(run, "board", new { action = "comment", card = id, text = "ok" })).Text);
+                answers.Add((await Call(run, "progress", new { status = "checking" })).Text);
+                return RunResult.Ok;
+            });
+        await using var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+        engine.Board = new BoardService(boardStore, engine);
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.StartAsync(Ct);
+        var root = await engine.PersonTellAsync("Alpha", "Manager", "plan the login", ct: Ct);
+        await Wait.UntilAsync(() => answers.Count == 6, "the Manager's calls");
+
+        Assert.NotEmpty(key);
+        Assert.StartsWith($"ok: planned card {key}-{id} ", answers[0]);
+        Assert.Contains($"card: {key}-{id})", answers[0]);
+        Assert.StartsWith($"card {key}-{id}: Login form", answers[1]);
+        Assert.Contains("PASS: card 61 and deliverable 12, written before identifiers", answers[1]); // as stored
+        Assert.Contains($"card {key}-{id}: Login form", answers[2]);
+        Assert.Equal($"ok: card {key}-{id} is in in-progress.", answers[3]);
+        Assert.Equal($"ok: commented on card {key}-{id}.", answers[4]);
+        Assert.StartsWith($"ok: message {key}-M", answers[5]);
+        Assert.Contains($"in deliverable {key}-D{root.Seq}", answers[5]);
+    }}

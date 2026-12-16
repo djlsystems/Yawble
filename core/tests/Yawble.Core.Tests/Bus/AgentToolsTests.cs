@@ -77,7 +77,7 @@ public class AgentToolsTests
                 // checked below is the first run's alone.
                 if (Interlocked.Increment(ref managerRuns) > 1) return RunResult.Ok;
                 planned = (await Call(run, "board", new { action = "plan", title = "Login form", body = "the form" })).Text;
-                var id = plannedId = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (\d+)").Groups[1].Value);
+                var id = plannedId = long.Parse(System.Text.RegularExpressions.Regex.Match(planned, @"card (?:[A-Z0-9]+-)?(\d+)").Groups[1].Value);
                 edited = (await Call(run, "board", new { action = "edit", card = id, title = "Login form with remember-me" })).Text;
                 added = (await Call(run, "backlog", new { action = "add", title = "Rate-limit the login", body = "seen while building the form", type = "Feature" })).Text;
                 listed = (await Call(run, "backlog", new { })).Text;

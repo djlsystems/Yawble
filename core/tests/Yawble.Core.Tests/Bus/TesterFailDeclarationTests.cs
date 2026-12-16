@@ -86,11 +86,11 @@ public class TesterFailDeclarationTests
         Outcome refused;
         lock (rig.Outcomes) refused = rig.Outcomes.First(o => o.Code != "ok");
         Assert.Equal("tester_fail", refused.Code);
-        Assert.Contains("card 61", refused.Text);
+        Assert.Contains("card ALP-61", refused.Text);
         Assert.Contains($"TesterGary handed back \"{FailLine}\"", refused.Text); // the first line, quoted
         Assert.DoesNotContain("nothing stored", refused.Text);
-        Assert.Contains("have the tester verify card 61 again", refused.Text);
-        Assert.Contains("needs_decision, card 61 and kind accept-fail", refused.Text);
+        Assert.Contains("have the tester verify card ALP-61 again", refused.Text);
+        Assert.Contains("needs_decision, card ALP-61 and kind accept-fail", refused.Text);
         Assert.Contains("accept and close?", refused.Text);
         Assert.Contains("won't-do", refused.Text);
         Assert.Contains("also needs the person's yes", refused.Text);

@@ -147,7 +147,7 @@ public class ClosedOverFailEndToEndTests
     private static bool Answered(RunContext run) => run.Items.Any(i => i.Source == MessageTypes.PersonSource && i.CausationSeq is not null);
 
     private static string RefusalStart(long card, string failLine) =>
-        $"ERROR: refused (tester_fail): deliverable completion refused: card {card}'s latest test is a FAIL: TesterGary handed back \"{failLine}\"";
+        $"ERROR: refused (tester_fail): deliverable completion refused: card ALP-{card}'s latest test is a FAIL: TesterGary handed back \"{failLine}\"";
 
     /// <summary>The Manager's usual opening: Ada builds the build card; on her hand-back the tester verifies the verify card.</summary>
     private static async Task<bool> Opening(Rig rig, RunContext run, CancellationToken ct)
@@ -193,8 +193,8 @@ public class ClosedOverFailEndToEndTests
         // The leading ** is part of the first line quoted (FirstLine trims, does not strip Markdown).
         Assert.StartsWith(RefusalStart(rig.Verify, "**" + Fail1 + "**"), refused);
         Assert.DoesNotContain("nothing stored", refused);
-        Assert.Contains($"have the tester verify card {rig.Verify} again", refused);
-        Assert.Contains($"needs_decision, card {rig.Verify} and kind accept-fail", refused);
+        Assert.Contains($"have the tester verify card ALP-{rig.Verify} again", refused);
+        Assert.Contains($"needs_decision, card ALP-{rig.Verify} and kind accept-fail", refused);
         Assert.True(rig.Refusals("tester_fail") >= 1);
         Assert.StartsWith("ok", rig.Declares.Last());
         Assert.Null(JsonNode.Parse(rig.Completed().Payload)![ClosedOverFailText.Field]);
