@@ -605,7 +605,7 @@ export const CORE_METHODS = {
   'teams.suggestKey': m<{ name: string }, { key: string; rule: string }>(),
   // Whether a typed team name's branch part is free (teamId: the team being renamed): else the team that has it, a free name, the message.
   'teams.checkBranchName': m<{ name: string; teamId?: number }, { free: boolean; team?: string | null; suggestion?: string | null; message?: string | null }>(),
-  'teams.setKey': m<{ teamId: number; key: string }, import('./coreTypes').TeamKeyInfo>(),
+  'teams.setKey': m<({ team: string } | { teamId: number }) & { key: string }, import('./coreTypes').TeamKeyInfo>(),
   'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
   'teams.dismissKeyNotice': m<None, { ok: true }>(),
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.

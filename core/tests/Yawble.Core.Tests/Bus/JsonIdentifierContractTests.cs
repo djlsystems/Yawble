@@ -52,8 +52,6 @@ public class JsonIdentifierContractTests
         ["route monitor.snapshot:decisionId"] = "decision id",
         ["route monitor.snapshot:id"] = "snapshot row id",
         ["route monitor.snapshot:teamId"] = "team id",
-        ["route teams.keys:teamId"] = "team id",
-        ["route teams.list:id"] = "team id",
     };
 
     private static bool LooksLikeIdentifier(string name) =>
@@ -152,10 +150,7 @@ public class JsonIdentifierContractTests
             rig.Say(asking, MessageTypes.NeedsDecision, "Alpha/Ada", new { question = "dark or light?" });
             var item = rig.Board.AddItem("A spec", "## Why\nbecause", "Alpha");
             rig.Board.AddDispatch(item.Id, "Alpha", open, "you");
-            var teamId = (await rig.Rpc.DispatchAsync("teams.list", null, Ct))!.ToJsonString();
-            var team = JsonNode.Parse(teamId)!;
-            var firstTeam = (team is JsonObject to ? to["teams"]?.AsArray() : team.AsArray())?.FirstOrDefault()?.AsObject();
-            var tid = firstTeam?["id"]?.GetValue<long>() ?? 1;
+            var tid = 1L; // the first team's integer id, still the form deliverables.list takes
 
             var calls = new (string Method, object? Args)[]
             {

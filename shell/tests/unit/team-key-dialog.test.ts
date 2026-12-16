@@ -29,7 +29,7 @@ const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); applyRemoteAccess('full'); document.body.innerHTML = ''; });
 
 const team = { id: 4, name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
-const info = (key: string, aliases: string[] = []): TeamKeyInfo => ({ teamId: 4, name: 'Web Platform', uid: 'u4', key, keyConfirmed: true, aliases });
+const info = (key: string, aliases: string[] = []): TeamKeyInfo => ({ name: 'Web Platform', uid: 'u4', key, keyConfirmed: true, aliases });
 const base: Record<string, Answer> = { 'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [] };
 
 async function settings(answers: Record<string, Answer>) {
@@ -158,7 +158,7 @@ describe('Settings > Team > General key', () => {
   });
 
   it('a core that lists no row for this team shows no key and no button', async () => {
-    const { w } = await settings({ 'teams.keys': () => ({ teams: [{ ...info('ENG'), teamId: 9 }] }) });
+    const { w } = await settings({ 'teams.keys': () => ({ teams: [{ ...info('ENG'), name: 'Another team' }] }) });
     expect(w.find('[data-test=team-key-open]').exists()).toBe(false);
   });
 

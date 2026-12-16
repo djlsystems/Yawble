@@ -21,7 +21,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
-        routes.Read("teams.list", async (p, ct) => S(await bus.TeamsAsync(ct)));
+        routes.Read("teams.list", async (p, ct) => await TeamListAsync(ct));
         routes.Change("teams.create", async (p, ct) => await CreateTeamAsync(p, ct));
         // The New team dialog's Repositories list: each checked as teams.create checks it, and the suggestions. Changes:
         // they use the person's own git and gh sign-in, so a Cloud Link Visitor may not (RemoteAccess).
@@ -37,20 +37,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             var (free, holder, suggestion, message) = await bus.CheckBranchPartAsync(p.OptStr("name"), p.OptLong("teamId") ?? 0, ct);
             return new JsonObject { ["free"] = free, ["team"] = holder, ["suggestion"] = suggestion, ["message"] = message };
         });
-        routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(p.Long("teamId"), p.OptStr("key"), ct)));
+        routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(await TeamIdAsync(p, ct), p.OptStr("key"), ct)));
         routes.Read("teams.keyNotice", async (p, ct) => KeysJson(await bus.TeamKeyNoticeAsync(ct)));
         routes.Change("teams.dismissKeyNotice", async (p, ct) => { await bus.DismissTeamKeyNoticeAsync(ct); return new JsonObject { ["ok"] = true }; });
         // Settings > Team > Rename: {teamId, name} -> {teamId, name, key, folder} (audited, a full viewer's). The key, the
         // folder and the branches stay; refused while anything of the team runs (busy), or when another team has the name.
-        routes.Change("teams.rename", async (p, ct) => await RenameAsync(p.Long("teamId"), p.OptStr("name"), ct));
+        routes.Change("teams.rename", async (p, ct) => await RenameAsync(await TeamIdAsync(p, ct), p.OptStr("name"), ct));
         // Settings > Teams: the default agents for new teams, the member-name list and its country.
         routes.Read("teams.defaults", async (p, ct) => S(await bus.TeamDefaultsAsync(ct)));
         routes.Change("teams.setDefaults", async (p, ct) => S(await SetTeamDefaultsAsync(p, ct)));
         routes.Change("teams.generateNames", async (p, ct) => await GenerateNamesAsync(p, ct));
-        routes.Read("teams.agents", async (p, ct) => await AgentsAsync(p.Long("teamId"), ct));
+        routes.Read("teams.agents", async (p, ct) => await AgentsAsync(await TeamIdAsync(p, ct), ct));
         // The Team page's banner: { bottleneck } the team's bottleneck line (Teams.Bottleneck, as the status tool says it), or null.
         // Read from the cards teams.agents sends (beside the bus gate, as the page polls it).
-        routes.Read("teams.bottleneck", async (p, ct) => new JsonObject { ["bottleneck"] = Teams.Bottleneck.Line(await bus.AgentCardsForScreenAsync(p.Long("teamId"), ct)) });
+        routes.Read("teams.bottleneck", async (p, ct) => new JsonObject { ["bottleneck"] = Teams.Bottleneck.Line(await bus.AgentCardsForScreenAsync(await TeamIdAsync(p, ct), ct)) });
         // Settings > Teams > Roles: the role catalog; Team settings > Hiring: who the team's Manager may hire.
         routes.Read("roles.list", async (p, ct) => S(await bus.RolesAsync(ct)));
         routes.Change("roles.save", async (p, ct) => S(await bus.SaveRoleAsync(new RoleRow(p.OptStr("name") ?? "", p.OptStr("job") ?? "", p.OptStr("agent") ?? "", p.OptStr("model")),
@@ -58,19 +58,19 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("roles.remove", async (p, ct) => await Then(bus.RemoveRoleAsync(p.Str("name"), ct)));
         routes.Read("teams.hireList", async (p, ct) => S(await bus.HireListAsync(await HireListTeamAsync(p, ct), ct)));
         routes.Change("teams.setHireList", async (p, ct) => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p["rows"]) ?? [], ct)));
-        routes.Change("teams.pause", async (p, ct) => await Then(bus.PauseTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+        routes.Change("teams.pause", async (p, ct) => await Then(bus.PauseTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         // "Pause and let current work finish": { teamId } -> { team, state: none|draining|drained, prior, waiting[] }. drainStatus reads;
         // stopDrainWork stops what the drain waits for and answers { stopped }.
-        routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.cancelDrain", async (p, ct) => DrainJson(await bus.CancelDrainAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Read("teams.drainStatus", async (p, ct) => DrainJson(await bus.DrainStatusAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.stopDrainWork", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDrainWorkAsync(await TeamNameOf(p.Long("teamId"), ct), ct) });
-        routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.delete", async (p, ct) => await DeleteTeamAsync(p.Long("teamId"), p.Str("confirm"), ct));
-        routes.Change("teams.reset", async (p, ct) => S(await bus.ResetTeamAsync(await TeamNameOf(p.Long("teamId"), ct),
+        routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.cancelDrain", async (p, ct) => DrainJson(await bus.CancelDrainAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Read("teams.drainStatus", async (p, ct) => DrainJson(await bus.DrainStatusAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.stopDrainWork", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDrainWorkAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct) });
+        routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.delete", async (p, ct) => await DeleteTeamAsync(await TeamIdAsync(p, ct), p.Str("confirm"), ct));
+        routes.Change("teams.reset", async (p, ct) => S(await bus.ResetTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct),
             (p["members"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
             new TeamResetOptions(p.Flag("dropWaiting"), p.Flag("clearHome"), p.Flag("removeClone"), p.Flag("clearDocuments")), ct)));
         // { teamId } reads the team's deliverableExpiryDays (default 3), { teamId, days: 1-365 } sets it; both return { days }.
@@ -84,21 +84,21 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // and are a full viewer's (RemoteAccess).
         routes.ReadOrSet("teams.readWeb", "on", async (p, ct) => await ReadWebSettingAsync(p, ct));
         routes.Change("teams.addReadWebPassthrough", async (p, ct) =>
-            ReadWebJson(await bus.AddReadWebPassthroughAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("host"), ct)));
+            ReadWebJson(await bus.AddReadWebPassthroughAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("host"), ct)));
         routes.Change("teams.removeReadWebPassthrough", async (p, ct) =>
-            ReadWebJson(await bus.RemoveReadWebPassthroughAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("host"), ct)));
-        routes.Read("teams.readWebSites", async (p, ct) => ReadWebSitesJson(await bus.ReadWebSitesAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
+            ReadWebJson(await bus.RemoveReadWebPassthroughAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("host"), ct)));
+        routes.Read("teams.readWebSites", async (p, ct) => ReadWebSitesJson(await bus.ReadWebSitesAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         // Over the Cloud Link the names are shown and every value is TeamEnv.HiddenValue, on the read and on a save's
         // answer; a save that sends that text back for a variable keeps the variable's stored value.
-        routes.Read("teams.env", async (p, ct) => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), ct))));
-        routes.Change("teams.setEnv", async (p, ct) => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(p.Long("teamId"), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))));
+        routes.Read("teams.env", async (p, ct) => S(EnvFor(await bus.TeamEnvAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct))));
+        routes.Change("teams.setEnv", async (p, ct) => S(EnvFor(await bus.SetTeamEnvAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), EnvEntries(p), ct, hiddenValues: ViaCloud))));
         // Team settings > Secrets this team uses: { env: [name], connections: [{uid, name, kind, fields: [{key, label, secret}]}],
         // agentClis: [name] }. Names only, for every caller: no value and no credential-store read.
-        routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(p.Long("teamId"), ct), ct)));
-        routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Str("text"),
+        routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
-        routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("id"), ct)));
+        routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
     }
 
     private static JsonObject DrainJson(DrainStatus s) => new()
@@ -122,10 +122,30 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["agentClis"] = new JsonArray(m.AgentClis.Select(n => (JsonNode?)n).ToArray()),
     };
 
-    /// <summary>A team's key as the window shows it: {teamId, name, uid, key, keyConfirmed, aliases}.</summary>
+    /// <summary>
+    /// teams.list: each team as the bus counts it, named by its uid and key; the integer id stays inside the database.
+    /// A call names a team by that uid (team), or by the old whole number in teamId.
+    /// </summary>
+    private async Task<JsonNode?> TeamListAsync(CancellationToken ct)
+    {
+        var teams = await bus.TeamsAsync(ct);
+        var keys = (await bus.TeamKeysAsync(ct)).ToDictionary(k => k.TeamId);
+        var rows = new JsonArray();
+        foreach (var t in teams)
+        {
+            var row = (JsonObject)S(t)!;
+            row.Remove("id");
+            var found = keys.GetValueOrDefault(t.Id);
+            row["uid"] = found?.Uid;
+            row["key"] = found?.Key;
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    /// <summary>A team's key as the window shows it: {name, uid, key, keyConfirmed, aliases}; the uid names the team in a call.</summary>
     private static JsonObject KeyJson(TeamKeyRow k) => new()
     {
-        ["teamId"] = k.TeamId,
         ["name"] = k.Name,
         ["uid"] = k.Uid,
         ["key"] = k.Key,
@@ -432,7 +452,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             if (raw is not JsonValue v || !v.TryGetValue<bool>(out var b)) throw new RpcException("bad_request", "on must be true or false");
             on = b;
         }
-        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
+        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), on, ct) };
     }
 
     /// <summary>teams.allowHiring: reads, or sets with "on" (true or false; anything else is refused), Allow new hiring.</summary>
@@ -444,7 +464,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             if (raw is not JsonValue v || !v.TryGetValue<bool>(out var value)) throw new RpcException("bad_request", "on must be true or false");
             on = value;
         }
-        return new JsonObject { ["on"] = await bus.TeamAllowHiringAsync(await TeamNameOf(p.Long("teamId"), ct), on, ct) };
+        return new JsonObject { ["on"] = await bus.TeamAllowHiringAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), on, ct) };
     }
 
     /// <summary>
@@ -467,7 +487,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         {
             if (rawConfirm is not JsonValue c || !c.TryGetValue<bool>(out confirm)) throw new RpcException("bad_request", "confirm must be true or false");
         }
-        return ReadWebJson(await bus.TeamReadWebAsync(await TeamNameOf(p.Long("teamId"), ct), on, confirm, ct));
+        return ReadWebJson(await bus.TeamReadWebAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), on, confirm, ct));
     }
 
     /// <summary>A team's Read the web as Team settings > Network shows it, with the gateway's caps (GatewayHostOptions' defaults).</summary>
@@ -526,7 +546,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// <summary>teams.deliverableExpiry: a get-or-set like teams.push; "days" (a whole number 1-365) sets it.</summary>
     private async Task<JsonObject> DeliverableExpiryAsync(RpcArgs p, CancellationToken ct)
     {
-        var team = await TeamNameOf(p.Long("teamId"), ct);
+        var team = await TeamNameOf(await TeamIdAsync(p, ct), ct);
         var days = p["days"] switch
         {
             null => (int?)null,

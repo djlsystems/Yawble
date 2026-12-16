@@ -9,7 +9,8 @@ namespace Yawble.Core.Link;
 /// org.summary's facts from the running app: the bus (teams, agents, run slots, deliverables, decisions), the board (cards and
 /// the backlog item a deliverable came from), the asks waiting for the person (tool-call approvals, network and tool requests)
 /// and the logs (warnings and errors of the last hour). It reads; it never changes anything, and it is read again and
-/// again while a viewer watches, so its reads of the bus are the screens' reads: none runs under the bus gate. Never
+/// again while a viewer watches, so its reads of the bus are the screens' reads, not under the bus gate, except the
+/// team keys (TeamKeysAsync), which are read under it as the keys route reads them. Never
 /// read: the model usage log and the token counts on run records (no tokens, cost or usage in the summary).
 /// </summary>
 public sealed class AppOrgSummarySource(

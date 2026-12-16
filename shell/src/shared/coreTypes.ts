@@ -2340,7 +2340,7 @@ export interface TeamCreateResult { teamId: number; key?: string | null; main: s
  * case; keyConfirmed = the organization reserved it (false on a computer that is not linked); aliases = its old keys,
  * oldest first, still reserved for it.
  */
-export interface TeamKeyInfo { teamId: number; name: string; uid: string; key: string; keyConfirmed: boolean; aliases: string[] }
+export interface TeamKeyInfo { name: string; uid: string; key: string; keyConfirmed: boolean; aliases: string[] }
 
 /** teams.githubRepos: the person's GitHub repositories from their own gh ([] when gh is missing or signed out), and the addresses the teams already use (redacted). */
 export interface TeamGitHubRepos { github: { nameWithOwner: string; url: string }[]; recent: string[] }

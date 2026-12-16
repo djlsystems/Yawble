@@ -154,7 +154,7 @@ public sealed class UiRpcTests : IAsyncLifetime
         foreach (var bad in new object[] { 0, 366, -1, 2.5, "7" })
             Assert.Equal("bad_request", (await Refused("teams.deliverableExpiry", new { teamId, days = bad })).Code);
         Assert.Equal(365, (await Call("teams.deliverableExpiry", new { teamId }))!["days"]!.GetValue<int>());
-        Assert.Equal(365, (await Call("teams.list"))!.AsArray().Single(t => t!["id"]!.GetValue<long>() == teamId)!["deliverableExpiryDays"]!.GetValue<int>());
+        Assert.Equal(365, (await Call("teams.list"))!.AsArray().Single()!["deliverableExpiryDays"]!.GetValue<int>());
         Assert.Equal("unknown_method", (await Refused("teams.setDeliverableExpiry", new { teamId, deliverableExpiryDays = 5 })).Code);
     }
 

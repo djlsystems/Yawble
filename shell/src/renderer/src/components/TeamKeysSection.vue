@@ -44,7 +44,7 @@ async function save(row: Row) {
   if (row.error || !changed(row)) return;
   row.busy = true;
   try {
-    const t = await props.api.call('teams.setKey', { teamId: row.teamId, key: teamKeyOf(row.draft) });
+    const t = await props.api.call('teams.setKey', { team: row.uid, key: teamKeyOf(row.draft) });
     Object.assign(row, { key: t.key, keyConfirmed: t.keyConfirmed, aliases: [...t.aliases], draft: t.key, saved: true });
   } catch (e) {
     row.error = errorText(e);
@@ -65,17 +65,17 @@ function typed(row: Row) {
     <p class="muted small">Each team's short key. {{ TEAM_KEY_RULE }} A changed key keeps the old one reserved for the team; nothing is
       renumbered or renamed.</p>
     <p v-if="rows.length === 0" class="muted small" data-test="team-keys-none">No teams yet.</p>
-    <div v-for="r in rows" :key="r.teamId" class="key-row" :data-test="`team-key-row-${r.teamId}`">
+    <div v-for="(r, i) in rows" :key="r.uid" class="key-row" :data-test="`team-key-row-${i + 1}`">
       <span class="row">
         <span class="team" :title="r.name">{{ r.name }}</span>
-        <input v-model="r.draft" class="key" maxlength="10" spellcheck="false" :aria-label="`${r.name} key`" :data-test="`team-key-input-${r.teamId}`"
+        <input v-model="r.draft" class="key" maxlength="10" spellcheck="false" :aria-label="`${r.name} key`" :data-test="`team-key-input-${i + 1}`"
           :aria-invalid="r.error ? 'true' : 'false'" :readonly="readOnly" @input="typed(r)" @keydown.enter.prevent="save(r)" />
-        <button v-change :data-test="`team-key-save-${r.teamId}`" :disabled="r.busy || !changed(r)" :aria-busy="r.busy" @click="save(r)">
+        <button v-change :data-test="`team-key-save-${i + 1}`" :disabled="r.busy || !changed(r)" :aria-busy="r.busy" @click="save(r)">
           <BusyLabel :busy="r.busy" text="Saving…">Save</BusyLabel></button>
-        <span v-if="r.saved" class="muted small" :data-test="`team-key-saved-${r.teamId}`">Saved</span>
+        <span v-if="r.saved" class="muted small" :data-test="`team-key-saved-${i + 1}`">Saved</span>
       </span>
-      <span v-if="r.error" class="error small" :data-test="`team-key-error-${r.teamId}`">{{ r.error }}</span>
-      <span v-if="r.aliases.length" class="muted small" :data-test="`team-key-aliases-${r.teamId}`">Old keys, kept for this team: {{ r.aliases.join(', ') }}</span>
+      <span v-if="r.error" class="error small" :data-test="`team-key-error-${i + 1}`">{{ r.error }}</span>
+      <span v-if="r.aliases.length" class="muted small" :data-test="`team-key-aliases-${i + 1}`">Old keys, kept for this team: {{ r.aliases.join(', ') }}</span>
     </div>
   </section>
 </template>
