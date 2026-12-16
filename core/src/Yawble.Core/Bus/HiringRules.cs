@@ -34,9 +34,21 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
         catch (JsonException) { return default; }
     }
 
+    /// <summary>
+    /// The agent the organization's computer policy names as the default (null: none, or not one this computer accepts). It is the
+    /// start of a Manager nobody saved a choice for; a saved choice is never replaced by it.
+    /// </summary>
+    internal Func<string?>? PolicyDefaultAgent { get; set; }
+
+    private string UnsavedManagerCli()
+    {
+        try { return PolicyDefaultAgent?.Invoke() is { Length: > 0 } agent ? CheckCli(agent) : "claude"; }
+        catch (BusRefusal) { return "claude"; }
+    }
+
     internal TeamDefaults ReadTeamDefaults()
     {
-        var manager = Read<ManagerDefault>(ManagerKey) is { Name.Length: > 0, Cli.Length: > 0 } m ? m : new ManagerDefault("Manager", "claude");
+        var manager = Read<ManagerDefault>(ManagerKey) is { Name.Length: > 0, Cli.Length: > 0 } m ? m : new ManagerDefault("Manager", UnsavedManagerCli());
         var members = Read<List<MemberDefault>>(MembersKey)?.Where(r => r is { Name.Length: > 0, Cli.Length: > 0 }).ToList() ?? [];
         var names = NameList();
         var used = _store.GivenNames();

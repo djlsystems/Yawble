@@ -1599,6 +1599,16 @@ export type PolicyPatchDoc = {
   compute?: Partial<ComputeValues>;
   ui?: { clipboard?: string };
 };
+/** policy.view: the organization's computer policy as applied here (no team or member names). allowed: agent -> models (["*"]: every model). */
+export interface ComputerPolicyDoc {
+  managed: boolean; org: string | null; version: number | null; restrictsAgents: boolean;
+  allowed: Record<string, string[]>;
+  default: { agent: string; model: string } | null;
+  signingMode: 'off' | 'warn' | 'required' | null;
+  requireLatest: { graceDays: number } | null;
+  compliance: { defaultAllowed: boolean | null; agentsLimited: boolean };
+}
+
 export interface MemberPolicyView {
   memberId: number;
   global: GlobalPolicyDoc;

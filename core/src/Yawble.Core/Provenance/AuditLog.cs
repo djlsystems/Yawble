@@ -34,6 +34,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teamFolders",
         // The policy editors' host check (FloorRules.HostProblem for each entry typed).
         "checkHosts",
+        // The organization's computer policy as applied (policy.view).
+        "view",
         // Settings > Teams and Settings > Concierge as saved (teams.defaults, concierge.defaults); setDefaults and generateNames are audited.
         "defaults",
         // A team skill's kept versions (skills.versions) and Team settings' "Lessons" line (teams.lessons); skills.restore is audited.

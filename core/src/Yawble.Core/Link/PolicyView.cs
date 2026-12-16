@@ -109,5 +109,44 @@ public sealed class PolicyView(ComputerPolicyStore store)
     public string? DisallowedReason(string agentId, string? model) =>
         IsAgentAllowed(agentId) && (model is null || IsModelAllowed(agentId, model)) ? null : $"Not allowed by {Org ?? "your organization"}";
 
+    /// <summary>
+    /// What the window shows of the policy (policy.view): the managed state, the allowed agents with their models (["*"]: every
+    /// model), the default, the signing mode, the update requirement and whether this computer meets it. No team or member names.
+    /// </summary>
+    public JsonObject Describe()
+    {
+        var allowed = new JsonObject();
+        if (Allowed() is { } a)
+            foreach (var (agent, models) in a.OrderBy(k => k.Key, StringComparer.Ordinal))
+                allowed[agent] = new JsonArray((models is null ? new[] { AllModels } : models.Order(StringComparer.Ordinal).ToArray()).Select(m => (JsonNode?)m).ToArray());
+        var def = Default();
+        var grace = GraceDays();
+        return new JsonObject
+        {
+            ["managed"] = Managed,
+            ["org"] = Org,
+            ["version"] = Version,
+            ["restrictsAgents"] = ManagedBy(AllowedKey),
+            ["allowed"] = allowed,
+            ["default"] = def is null ? null : new JsonObject { ["agent"] = def.Agent, ["model"] = def.Model },
+            ["signingMode"] = SigningMode(),
+            ["requireLatest"] = grace is null ? null : new JsonObject { ["graceDays"] = grace },
+            // Whether what the policy names agrees with itself here: its default is one it allows.
+            ["compliance"] = new JsonObject
+            {
+                ["defaultAllowed"] = def is null ? null : IsModelAllowed(def.Agent, def.Model),
+                ["agentsLimited"] = ManagedBy(AllowedKey),
+            },
+        };
+    }
+
+    /// <summary>The answer of <see cref="Describe"/> when no policy is applied (or this core has none).</summary>
+    public static JsonObject DescribeUnmanaged() => new()
+    {
+        ["managed"] = false, ["org"] = null, ["version"] = null, ["restrictsAgents"] = false, ["allowed"] = new JsonObject(),
+        ["default"] = null, ["signingMode"] = null, ["requireLatest"] = null,
+        ["compliance"] = new JsonObject { ["defaultAllowed"] = null, ["agentsLimited"] = false },
+    };
+
     private static string? Text(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var t) ? t.Trim() : null;
 }
