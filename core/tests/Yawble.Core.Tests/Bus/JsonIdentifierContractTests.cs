@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Board;
@@ -9,6 +9,7 @@ using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Ui;
 using Yawble.Core.Ui.Routes;
+using Yawble.Core.Tests.Tasks;
 using Xunit;
 
 namespace Yawble.Core.Tests.Bus;
@@ -45,6 +46,17 @@ public class JsonIdentifierContractTests
         ["route board.card:id"] = "a card's trail line number",
         ["route integrations.checklist:id"] = "an integration rule's number",
         ["route integrations.list:id"] = "an integration rule's number",
+        // Reached once the walk passes the team and member numbers and the person's actor.
+        ["route bus.decisions:deliverable"] = "an ask's deliverable number",
+        ["route bus.decisions:seq"] = "an ask's message sequence",
+        ["route bus.deliverables:id"] = "a deliverable's number in the team's list",
+        ["route members.get:id"] = "a member's number",
+        ["route members.get:teamId"] = "the team number",
+        ["route policy.getMember:memberId"] = "a member's number",
+        ["route policy.teamHosts:teamId"] = "the team number",
+        ["route tasks.asks:id"] = "a host task ask's number",
+        ["route tasks.list:id"] = "a host task's number",
+        ["route tasks.list:pendingAskId"] = "a host task ask's number",
     };
 
     private static bool LooksLikeIdentifier(string name) =>
@@ -87,6 +99,7 @@ public class JsonIdentifierContractTests
         public BusEngine Engine { get; private set; } = null!;
         public RpcDispatcher Rpc { get; private set; } = null!;
         public Yawble.Core.Integrations.IntegrationService Integrations { get; private set; } = null!;
+        public TaskFixture Tasks { get; private set; } = null!;
 
         public static async Task<Rig> CreateAsync()
         {
@@ -104,6 +117,17 @@ public class JsonIdentifierContractTests
             var ui = new UiRpc(rig.Engine, new PolicyStore(rig.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
                 new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384);
             rig.Integrations = new Yawble.Core.Integrations.IntegrationService(rig.Db.ConnectionString, rig.Engine);
+            // Host tasks over a fixture of their own (a stand-in program, no real system program); an integrations row for gh with a path that exists.
+            rig.Tasks = new TaskFixture();
+            rig.Integrations.HostTasks = new Yawble.Core.Tasks.HostTaskRpc(rig.Tasks.Svc, _ => ["main"]);
+            using (var c = new Microsoft.Data.Sqlite.SqliteConnection(rig.Db.ConnectionString))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "INSERT INTO integrations (kind, name, path, created_at, updated_at) VALUES ('cli', 'gh', $p, '2026-01-01', '2026-01-01');";
+                cmd.Parameters.AddWithValue("$p", Environment.ProcessPath!);
+                cmd.ExecuteNonQuery();
+            }
             rig.Rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui, board: rig.Engine.Board, integrations: rig.Integrations);
             return rig;
         }
@@ -124,6 +148,7 @@ public class JsonIdentifierContractTests
 
         public async ValueTask DisposeAsync()
         {
+            Tasks.Dispose();
             await Integrations.DisposeAsync();
             await Engine.DisposeAsync();
             Db.Dispose();
@@ -135,10 +160,12 @@ public class JsonIdentifierContractTests
     {
         var found = new SortedSet<string>(StringComparer.Ordinal);
         var reached = new List<string>();
+        var refused = new List<string>();
 
         // Route answers: the read routes of the screens, over a team with a member, an open, a done and a question.
         await using (var rig = await Rig.CreateAsync())
         {
+            using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window); // the host-task routes are the person's
             var open = rig.Tell("Ada", "Fix the login bug");
             var done = rig.Tell("Ada", "Write the release notes");
             rig.Say(done, MessageTypes.DeliverableCompleted, "Alpha/Ada", new { delivered = "done" });
@@ -146,22 +173,24 @@ public class JsonIdentifierContractTests
             rig.Say(asking, MessageTypes.NeedsDecision, "Alpha/Ada", new { question = "dark or light?" });
             var item = rig.Board.AddItem("A spec", "## Why\nbecause", "Alpha");
             rig.Board.AddDispatch(item.Id, "Alpha", open, "you");
+            await rig.Tasks.SaveAsync(rig.Tasks.Def());
+            await rig.Tasks.Request();
             var tid = 1L; // the first team's integer id, still the form deliverables.list takes
 
             var calls = new (string Method, object? Args)[]
             {
                 ("teams.list", null), ("teams.agents", new { team = "Alpha" }), ("teams.defaults", null), ("teams.keys", null),
-                ("teams.hireList", new { team = "Alpha" }), ("teams.quiet", null), ("teams.repos", new { team = "Alpha" }),
-                ("teams.drainStatus", null), ("teams.approvals", null), ("teams.bottleneck", null), ("teams.lessons", new { team = "Alpha" }),
+                ("teams.hireList", new { team = "Alpha" }), ("teams.quiet", new { teamId = tid }), ("teams.repos", new { teamId = tid }),
+                ("teams.drainStatus", new { teamId = tid }), ("teams.approvals", new { teamId = tid }), ("teams.bottleneck", new { teamId = tid }), ("teams.lessons", new { team = "Alpha" }),
                 ("app.overview", null), ("app.needsYou", null), ("app.teamTiles", null), ("alerts.dismissed", null),
-                ("bus.deliverables", null), ("bus.decisions", null), ("bus.oldDecisions", null), ("bus.usageHolds", null),
+                ("bus.deliverables", new { teamId = tid }), ("bus.decisions", new { teamId = tid }), ("bus.oldDecisions", new { teamId = tid }), ("bus.usageHolds", null),
                 ("deliverables.list", new { }), ("deliverables.list", new { teamId = tid }), ("deliverables.list", new { state = "all", retros = true }),
                 ("deliverables.get", new { deliverable = open }), ("deliverables.get", new { deliverable = done }), ("deliverables.get", new { deliverable = asking }),
-                ("members.get", new { team = "Alpha", member = "Ada" }), ("monitor.snapshot", null), ("monitor.messages", new { team = "Alpha" }),
-                ("monitor.steps", new { team = "Alpha" }), ("roles.list", null), ("goals.list", null), ("triggers.list", null),
+                ("members.get", new { memberId = 1 }), ("monitor.snapshot", null), ("monitor.messages", new { team = "Alpha" }),
+                ("monitor.steps", new { team = "Alpha" }), ("roles.list", null), ("goals.list", null), ("triggers.list", new { teamId = tid }),
                 ("stats.workSeries", null), ("runs.processes", null), ("runs.cloudPace", null), ("skills.list", null),
-                ("policy.getGlobal", null), ("policy.getMember", new { team = "Alpha", member = "Ada" }), ("policy.teamFolders", new { team = "Alpha" }),
-                ("policy.teamHosts", new { team = "Alpha" }), ("credentials.status", null), ("docs.list", new { team = "Alpha" }),
+                ("policy.getGlobal", null), ("policy.getMember", new { memberId = 1 }), ("policy.teamFolders", new { teamId = tid }),
+                ("policy.teamHosts", new { teamId = tid }), ("credentials.status", null), ("docs.list", new { team = "Alpha" }),
                 // The board and the backlog, over a card, an item and a dispatch of it.
                 ("board.list", null), ("board.list", new { cleared = true }), ("board.card", new { id = 1 }), ("backlog.list", null), ("backlog.item", new { id = item.Id }),
                 // Integrations offered to the team, with a rule of its own; host tasks and their runs, asks and requests.
@@ -169,8 +198,8 @@ public class JsonIdentifierContractTests
                 ("integrations.saveRule", new { name = "gh", teamId = tid, pattern = "gh pr view", decision = "allow" }),
                 ("integrations.list", null), ("integrations.mcpList", null), ("integrations.apiList", null), ("integrations.emailList", null),
                 ("integrations.asks", null), ("integrations.calls", null), ("integrations.taskRuns", null), ("integrations.checklist", new { name = "gh", teamId = tid }),
-                ("tasks.list", new { teamId = tid }), ("tasks.runs", null), ("tasks.asks", null),
-                ("app.needsYou", null), ("triggers.list", null),
+                ("tasks.list", new { teamId = tid }), ("tasks.runs", null), ("tasks.asks", null), ("tasks.run", new { runId = 1 }),
+                ("app.needsYou", null), ("triggers.list", new { teamId = tid }),
             };
             foreach (var (method, args) in calls)
             {
@@ -183,14 +212,15 @@ public class JsonIdentifierContractTests
                 catch (Exception e) when (e is RpcException or ArgumentException or InvalidOperationException or KeyNotFoundException or IOException)
                 {
                     // A route this fixture cannot satisfy (it needs a git clone, a model, a folder): not walked.
+                    refused.Add(method + ": " + e.GetType().Name + " " + e.Message);
                 }
             }
         }
         Assert.True(reached.Distinct().Count() >= 15, "too few routes answered to trust the walk: " + string.Join(", ", reached.Distinct()));
         Assert.Contains("deliverables.list", reached);
         Assert.Contains("deliverables.get", reached);
-        foreach (var m in new[] { "board.list", "board.card", "backlog.list", "backlog.item", "integrations.list", "integrations.mcpList", "integrations.apiList", "app.needsYou", "monitor.snapshot", "monitor.messages" })
-            Assert.Contains(m, reached);
+        foreach (var m in new[] { "board.list", "board.card", "backlog.list", "backlog.item", "integrations.list", "integrations.mcpList", "integrations.apiList", "app.needsYou", "monitor.snapshot", "monitor.messages", "tasks.list", "tasks.runs", "tasks.asks", "triggers.list", "integrations.enable", "integrations.saveRule", "integrations.asks", "integrations.calls", "integrations.checklist" })
+            Assert.True(reached.Contains(m), m + " was not reached. Refused:\n" + string.Join("\n", refused));
 
         // Bus tool answers: the tools whose answer is JSON, called from a real run.
         var toolAnswers = new List<(string Tool, string Text)>();
