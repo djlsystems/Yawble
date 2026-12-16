@@ -158,7 +158,23 @@ public sealed class DeviceKeys
         public string PublicKey { get; set; } = "";
         public DateTimeOffset EnrolledAt { get; set; }
         public DateTimeOffset? LastUsedAt { get; set; }
+        /// <summary>How the key was enrolled: window | cloud | yuri. A file written before this field reads window.</summary>
+        public string Via { get; set; } = ViaWindow;
     }
+
+    public const string ViaWindow = "window", ViaCloud = "cloud", ViaYuri = "yuri";
+
+    /// <summary>The most rows one devices.report carries.</summary>
+    public const int MaxReportRows = 200;
+
+    /// <summary>The site asks to remove a person's own browser: <c>device.remove {kid}</c> (unsigned, for the call's user).</summary>
+    public const string RemoveMethod = "device.remove";
+
+    /// <summary>The answer to a device.remove sent as a link message.</summary>
+    public const string RemoveResultType = "device.remove.result";
+
+    /// <summary>The report of enrolled browsers the computer sends the site.</summary>
+    public const string ReportType = "devices.report";
 
     private sealed record Pending(string Kid, string Name, string PublicKey, string User, string CloudAccess, DateTimeOffset RequestedAt);
 
@@ -375,7 +391,7 @@ public sealed class DeviceKeys
 
     /// <summary>Whether an unsigned call is accepted in every mode: enrolment, and the site's own reads.</summary>
     public static bool AlwaysUnsigned(string method, string? session, string cloudAccess) =>
-        method is EnrollMethod or StatusMethod
+        method is EnrollMethod or StatusMethod or RemoveMethod
         || session == CloudLink.HubSession && cloudAccess == RemoteAccess.Read && SiteReads.Contains(method);
 
     /// <summary>Warn mode: one Diagnostics line per (user, method) per 10 minutes, saying how many were skipped. Never the params.</summary>
@@ -602,7 +618,7 @@ public sealed class DeviceKeys
                     var person = owner ?? _store.People.FirstOrDefault(p => p.User == r.User);
                     if (person is null) _store.People.Add(person = new Person { User = r.User, Access = RemoteAccess.Full });
                     if (owner is null)
-                        person.Devices.Add(new Device { Kid = r.Kid, Name = YuriDeviceName, PublicKey = r.PublicKey, EnrolledAt = now });
+                        person.Devices.Add(new Device { Kid = r.Kid, Name = YuriDeviceName, PublicKey = r.PublicKey, EnrolledAt = now, Via = ViaYuri });
                     if (_pending.TryGetValue(r.Kid, out var w) && w.User == r.User) _pending.Remove(r.Kid);
                     _denied.Remove(r.Kid);
                     Save();
@@ -749,6 +765,58 @@ public sealed class DeviceKeys
             Save();
         }
         return Publish();
+    }
+
+    /// <summary>
+    /// device.remove {kid} for <paramref name="user"/>: removes that one key when it is the user's own. Nothing else goes:
+    /// not the person's other browsers, not their access. Answers <c>{kid, status, code}</c>: removed | unknown (no such key,
+    /// so a replay is harmless) | refused (<c>not_yours</c>, <c>bad_kid</c>). Never signed: removing only reduces access.
+    /// </summary>
+    public JsonObject RemoveOwn(string user, string? kid)
+    {
+        JsonObject Answer(string status, string? code) => new() { ["kid"] = kid, ["status"] = status, ["code"] = code };
+        if (kid is null || !IsKid(kid)) return Answer("refused", "bad_kid");
+        lock (_lock)
+        {
+            var owner = _store.People.FirstOrDefault(p => p.Devices.Any(d => d.Kid == kid));
+            if (owner is null) return Answer("unknown", "unknown_kid");
+            if (!string.Equals(owner.User, user, StringComparison.Ordinal))
+            {
+                Audit?.Invoke(user, RemoveMethod, "refused: that browser is not this person's");
+                return Answer("refused", "not_yours");
+            }
+            owner.Devices.RemoveAll(d => d.Kid == kid);
+            if (owner.Devices.Count == 0) _store.People.Remove(owner);
+            _nonces.Remove(kid);
+            Save();
+        }
+        Audit?.Invoke(user, RemoveMethod, $"removed from Yawble Cloud by {OneLine(user)}: browser {Fingerprint(kid)}");
+        Publish();
+        return Answer("removed", null);
+    }
+
+    /// <summary>
+    /// The devices.report message: each enrolled browser (at most <see cref="MaxReportRows"/>, oldest enrolment first), its
+    /// last use rounded down to the minute.
+    /// </summary>
+    public JsonObject BuildReport()
+    {
+        var rows = new JsonArray();
+        lock (_lock)
+        {
+            foreach (var (p, d) in _store.People.SelectMany(p => p.Devices.Select(d => (p, d)))
+                         .OrderBy(x => x.d.EnrolledAt).ThenBy(x => x.d.Kid, StringComparer.Ordinal).Take(MaxReportRows))
+            {
+                rows.Add(new JsonObject
+                {
+                    ["kid"] = d.Kid, ["fingerprint"] = Fingerprint(d.Kid), ["user"] = p.User, ["deviceName"] = d.Name, ["access"] = p.Access,
+                    ["enrolledAt"] = d.EnrolledAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                    ["lastUsedAt"] = d.LastUsedAt is { } l ? new DateTimeOffset(l.UtcDateTime.Ticks / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute, TimeSpan.Zero).ToString("O", CultureInfo.InvariantCulture) : null,
+                    ["via"] = d.Via is ViaCloud or ViaYuri ? d.Via : ViaWindow,
+                });
+            }
+        }
+        return new JsonObject { ["type"] = ReportType, ["devices"] = rows };
     }
 
     /// <summary>link.setDeviceAccess {user, access}: the person's access on this computer, for every one of their devices.</summary>

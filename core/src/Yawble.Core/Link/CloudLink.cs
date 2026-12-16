@@ -165,9 +165,14 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         _log = log;
         Devices = new DeviceKeys(dataDir, log)
         {
-            Changed = devices => _events.Publish(DeviceKeys.ChangedEvent, devices),
+            Changed = devices =>
+            {
+                _events.Publish(DeviceKeys.ChangedEvent, devices);
+                _ = DeviceList?.ChangedAsync();
+            },
             Audit = AuditText,
         };
+        DeviceList = new DeviceListLink(Devices);
         Actions = new ActionDeliveryClient(new OrgActionsStore(dataDir, TimeProvider.System, log), () => InstanceId, log);
         Actions.Changed = () => _events.Publish(ActionDeliveryClient.ChangedEvent, Actions.ToJson());
         // Before the rename to Cloud Link these files were management-link.json and management-link-audit.log.
@@ -935,10 +940,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // the site has not acknowledged go again.
             // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
             if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }));
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }, deviceList: true));
             await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _helloAgain, SayHello);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
+            await DeviceList.ConnectedAsync(Send).ConfigureAwait(false);
             if (PolicyLink is { } policy2) _ = Task.Run(() => policy2.ConnectedAsync(Send, ct), ct);
             // Team keys and branch parts: the org confirms every one it has not, now that the site can answer.
             if (TeamKeys is { } keys)
@@ -960,6 +966,10 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                         break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
+                        break;
+                    // A removal of a person's own browser that waited for this computer (answered with device.remove.result).
+                    case var removal when DeviceListLink.IsSiteMessage(removal):
+                        await DeviceList.HandleAsync(message).ConfigureAwait(false);
                         break;
                     // The site's word on the latest release and this computer's standing (policy2).
                     case PolicyLinkMessages.LatestType or PolicyLinkMessages.StatusType:
@@ -1024,6 +1034,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         {
             Volatile.Write(ref _helloAgain, null);
             TeamKeys?.Disconnected();
+            DeviceList.Disconnected();
             PolicyLink?.Disconnected();
             AgentAccess?.LinkDisconnected();
             Actions.Disconnected();
@@ -1060,20 +1071,21 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
     /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false, bool deviceList = false) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = Caps(agentAccess, teamKeys, policy2),
+        ["caps"] = Caps(agentAccess, teamKeys, policy2, deviceList),
         ["actionKid"] = actionKid,
         ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
 
-    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2)
+    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList)
     {
         var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
+        if (deviceList) caps.Add(DeviceListLink.Cap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
         if (policy2) caps.Add(PolicyLinkMessages.Cap);
@@ -1082,6 +1094,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>The policy2 messages (desktop.latest, policy.status, policy.applied, agents.report); null: the hello does not list the capability.</summary>
     public PolicyLinkMessages? PolicyLink { get; set; }
+
+    /// <summary>The browser list: devices.report up, device.remove down (the capability deviceList).</summary>
+    public DeviceListLink DeviceList { get; }
 
     /// <summary>Where this computer's team keys and branch parts are reserved over the link; null: the hello does not list the capability.</summary>
     public LinkTeamKeyReservations? TeamKeys { get; set; }
@@ -1183,12 +1198,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         if (session is not null) _sessionAccess[session] = access;
         var refusal = RemoteAccess.Refusal(method, parameters, access);
         // Enrolment is a person's browser's: never the site's own session.
-        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod && session == HubSession) refusal = DeviceRefusedForSite;
+        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod or DeviceKeys.RemoveMethod && session == HubSession) refusal = DeviceRefusedForSite;
         if (refusal is not null)
         {
             reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = refusal };
         }
-        else if (method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod)
+        else if (method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod or DeviceKeys.RemoveMethod)
         {
             try
             {
@@ -1236,6 +1251,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     {
         "device.enroll" => Devices.Enroll(user, cloudAccess, parameters),
         "device.status" => Devices.Status(user, parameters),
+        DeviceKeys.RemoveMethod => Devices.RemoveOwn(user, (parameters?["kid"] as JsonValue)?.TryGetValue<string>(out var kid) == true ? kid : null),
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
@@ -1279,7 +1295,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     public async Task<JsonNode?> CallAsync(string method, JsonObject parameters, string user, string actionId, CancellationToken ct)
     {
         var refusal = RemoteAccess.Refusal(method, parameters, RemoteAccess.Full);
-        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod) refusal = DeviceRefusedForSite;
+        if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod or DeviceKeys.RemoveMethod) refusal = DeviceRefusedForSite;
         if (refusal is not null)
         {
             AuditText(user, method, $"org action {actionId}: refused: {refusal}");
