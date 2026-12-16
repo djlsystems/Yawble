@@ -116,7 +116,6 @@ public class NamedCardReportTests : IAsyncDisposable
     {
         var (_, b, d) = Setup();
         var foreign = Card("Other team", "other");
-        Told("Ada", foreign.Id);
         Say(MessageTypes.Progress, new JsonObject { ["status"] = "x", ["card"] = foreign.Id }, "Ada", d);
         Say(MessageTypes.Progress, new JsonObject { ["status"] = "y", ["card"] = 999999 }, "Ada", d);
         await _board.ProjectAsync(Ct);
