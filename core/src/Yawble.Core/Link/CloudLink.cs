@@ -1251,7 +1251,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     {
         "device.enroll" => Devices.Enroll(user, cloudAccess, parameters),
         "device.status" => Devices.Status(user, parameters),
-        DeviceKeys.RemoveMethod => Devices.RemoveOwn(user, (parameters?["kid"] as JsonValue)?.TryGetValue<string>(out var kid) == true ? kid : null),
+        "device.remove" => Devices.RemoveOwn(user, (parameters?["kid"] as JsonValue)?.TryGetValue<string>(out var kid) == true ? kid : null),
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
