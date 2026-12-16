@@ -252,6 +252,8 @@ describe('Add and Edit a hire-list row', () => {
       offeredOf: () => () => true,
       loadModels: async () => {},
       loadProfiles: async () => {},
+      agentReason: () => null,
+      agentText: (_cli: string, label: string) => label,
     };
     const w = mount(HireListEditor, {
       props: {

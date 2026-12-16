@@ -166,7 +166,8 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     const f = fake(base({ setting: { value: 'runAndTell', chosen: 'never', default: 'askFirst', locked: true, lockedBy: 'Acme (version 7)' } }));
     const w = mount(LinkOrgActionsSection, { props: { api: f.api } });
     await flushPromises();
-    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Managed by Acme (version 7)');
+    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Set by Acme (version 7)');
+    expect(w.find('[data-test=link-org-setting-locked] [data-test=managed-by]').exists()).toBe(true);
     expect(w.get('[data-test=link-org-setting-locked-why]').text()).toBe('Your organization\'s computer policy sets this to Run and tell me; only the organization can change it.');
     expect((radio(w, 'runAndTell').element as HTMLInputElement).checked).toBe(true);
     for (const v of ['runAndTell', 'askFirst', 'never']) expect(radio(w, v).attributes('disabled')).toBeDefined();
@@ -181,7 +182,7 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     const f = fake(base({ managedBy: { org: 'Acme', version: 3 } }));
     const w = mount(LinkOrgActionsSection, { props: { api: f.api } });
     await flushPromises();
-    expect(w.get('[data-test=link-org-managed]').text()).toBe('Managed by Acme (version 3)');
+    expect(w.get('[data-test=link-org-managed]').text()).toBe('Set by Acme');
     expect(w.get('[data-test=link-org-managed-why]').text()).toBe('Your organization\'s computer policy manages some settings on this computer. This one is still yours to choose.');
     expect(w.find('[data-test=link-org-setting-locked]').exists()).toBe(false);
     expect(w.find('[data-test=link-org-setting-locked-why]').exists()).toBe(false);
@@ -193,7 +194,7 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     // With the lock as well, the lock's line stays as it was and the managed line is not shown twice.
     f.push(base({ managedBy: { org: 'Acme', version: 4 }, setting: { value: 'runAndTell', chosen: null, default: 'askFirst', locked: true, lockedBy: 'Acme (version 4)' } }));
     await flushPromises();
-    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Managed by Acme (version 4)');
+    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Set by Acme (version 4)');
     expect(w.find('[data-test=link-org-managed]').exists()).toBe(false);
     // No policy (or {}): neither line.
     f.push(base({ managedBy: null }));
@@ -208,7 +209,7 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     await flushPromises();
     f.push(base({ setting: { value: 'runAndTell', chosen: null, default: 'askFirst', locked: true, lockedBy: 'Acme (version 8)' } }));
     await flushPromises();
-    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Managed by Acme (version 8)');
+    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Set by Acme (version 8)');
     expect(radio(w, 'never').attributes('disabled')).toBeDefined();
     f.push(base());
     await flushPromises();
@@ -225,7 +226,7 @@ describe('Settings › Cloud Link: Actions from my organization', () => {
     await radio(w, 'never').setValue(true);
     await flushPromises();
     expect(w.get('[data-test=link-org-key-error]').text()).toBe('This setting is managed by your organization: this setting is set by Acme (version 7)');
-    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Managed by Acme (version 7)');
+    expect(w.get('[data-test=link-org-setting-locked]').text()).toBe('Set by Acme (version 7)');
   });
 });
 

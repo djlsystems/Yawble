@@ -1,7 +1,7 @@
 import type { AgentModelList } from '../../shared/coreTypes';
 
 /** One option of a model picker: the model, where it comes from (core's `from`, "" = not said) and its hint ("" = none). */
-export interface ModelOption { model: string; from: string; hint: string }
+export interface ModelOption { model: string; from: string; hint: string; /** Why the organization's policy leaves it out ("Not allowed by Acme"); absent: pickable. */ notAllowed?: string }
 
 /** A picker's options from agents.models: its items with their fromLabel, or (an older core, no items) its models with no hint. */
 export function modelOptions(list: AgentModelList | null | undefined): ModelOption[] {
@@ -11,9 +11,13 @@ export function modelOptions(list: AgentModelList | null | undefined): ModelOpti
     const seen = new Set<string>();
     return items
       .filter((i) => { if (seen.has(i.model)) return false; seen.add(i.model); return true; })
-      .map((i) => ({ model: i.model, from: i.from ?? '', hint: (i.fromLabel ?? '').trim() }));
+      .map((i) => ({ model: i.model, from: i.from ?? '', hint: (i.fromLabel ?? '').trim(), ...reasonOf(i.notAllowed ?? list.notAllowed) }));
   }
-  return (list.models ?? []).map((m) => ({ model: m, from: '', hint: '' }));
+  return (list.models ?? []).map((m) => ({ model: m, from: '', hint: '', ...reasonOf(list.notAllowed) }));
+}
+
+function reasonOf(r: string | null | undefined): { notAllowed?: string } {
+  return typeof r === 'string' && r.trim() ? { notAllowed: r.trim() } : {};
 }
 
 /**
@@ -42,6 +46,6 @@ export function notOfferedText(model: string): string {
 
 /** The option's text: the model, then its small hint ("gpt-6.1-sol · from your Codex settings", "opus · built-in"). */
 export function modelOptionText(o: ModelOption): string {
-  if (!o.hint) return o.model;
-  return o.from === 'builtin' ? `${o.model} · ${o.hint}` : `${o.model} · from ${o.hint}`;
+  const base = !o.hint ? o.model : o.from === 'builtin' ? `${o.model} · ${o.hint}` : `${o.model} · from ${o.hint}`;
+  return o.notAllowed ? `${base} · ${o.notAllowed}` : base;
 }

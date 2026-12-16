@@ -81,7 +81,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
       <div class="row">
         <label>Suggested agent
           <select v-model="draft.agent" data-test="role-agent" @change="agentChanged">
-            <option v-for="c in agents" :key="c.id" :value="c.id">{{ c.label }}</option>
+            <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
             <option v-if="!agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ draft.agent }}</option>
           </select></label>
         <label>Suggested model

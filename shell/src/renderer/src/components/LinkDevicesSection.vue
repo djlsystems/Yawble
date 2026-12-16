@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, when } from '../api';
 import BusyLabel from './BusyLabel.vue';
+import ManagedBy from './ManagedBy.vue';
+import { usePolicy } from '../policyView';
 import InfoTip from './InfoTip.vue';
 import Modal from './Modal.vue';
 import { linkTips } from '../settingsTips';
@@ -77,7 +79,15 @@ function closeAgain() { if (!doing.value) again.value = null; }
 function noticeKey(kid: string) { return state.value?.adminKeys.find((k) => k.kid === kid) ?? null; }
 function noticeRevoked(kid: string) { return state.value?.revokedKeys.find((k) => k.kid === kid) ?? null; }
 
+// The organization's computer policy may decide the mode: the choice then shows that mode, locked, "Set by <Org>".
+const policy = usePolicy(props.api);
+const lockedMode = computed<SigningMode | null>(() => {
+  const m = policy.policy.value?.managed ? policy.policy.value.signingMode : null;
+  return m && SIGNING_MODES.includes(m) ? m : null;
+});
+void policy.load();
 function setSigning(mode: SigningMode) {
+  if (lockedMode.value) return;
   if (mode === state.value?.signing) return;
   return change(mode, 'mode', () => props.api.call('link.setSigning', { mode }));
 }
@@ -131,11 +141,12 @@ onBeforeUnmount(() => { off?.(); if (retryTimer) clearTimeout(retryTimer); });
     <template v-if="state">
       <div :key="`modes-${rev}`" class="modes" role="radiogroup" aria-label="Signed calls" data-test="link-signing">
         <label v-for="m in SIGNING_MODES" :key="m" class="check">
-          <input type="radio" name="link-signing" :value="m" :checked="state.signing === m" :disabled="!!doing"
+          <input type="radio" name="link-signing" :value="m" :checked="(lockedMode ?? state.signing) === m" :disabled="!!doing || !!lockedMode"
             :data-test="`link-signing-${m}`" @change="setSigning(m)" />
           <span><b>{{ SIGNING_LABEL[m] }}</b> <span class="muted small" :data-test="`link-signing-${m}-text`">{{ SIGNING_TEXT[m] }}</span></span>
         </label>
       </div>
+      <p v-if="lockedMode" class="locked" data-test="link-signing-locked"><ManagedBy :org="policy.org.value" :prefix="`${SIGNING_LABEL[lockedMode]}, set by`" /></p>
 
       <div v-if="state.pending.length" class="pending" data-test="link-pending">
         <p v-for="p in state.pending" :key="p.kid" class="row" data-test="link-pending-row">
