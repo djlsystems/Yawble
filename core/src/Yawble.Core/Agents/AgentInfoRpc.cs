@@ -51,6 +51,11 @@ public sealed class AgentInfoRpc(
     Profiles.AgentChangeLog? changes = null,
     YawbleAgentInstaller? yawbleAgent = null)
 {
+    /// <summary>The organization's computer policy (<see cref="Link.PolicyView"/>); null while none is applied.</summary>
+    public Func<Link.PolicyView?>? PolicyOf { get; set; }
+
+    private Link.PolicyView? Policy => PolicyOf?.Invoke() is { Managed: true } v ? v : null;
+
     public static bool Handles(string method) => method is "agents.commandLine" or "agents.models" or "agents.defaultModels"
         or "agents.setDefaultModel" or "agents.resolveModel" or "agents.versionStatus" or "agents.checkForUpdates" or "agents.install"
         or "agents.update" or "agents.runRecords";
@@ -96,9 +101,13 @@ public sealed class AgentInfoRpc(
             }
             case "agents.models":
             {
-                var listing = await catalog.ListAsync(Cli(p), p?["refresh"] is JsonValue r && r.TryGetValue<bool>(out var refresh) && refresh, ct);
+                var asked = Cli(p);
+                var listing = await catalog.ListAsync(asked, p?["refresh"] is JsonValue r && r.TryGetValue<bool>(out var refresh) && refresh, ct);
+                var policy = Policy;
                 return new JsonObject
                 {
+                    // "Not allowed by <Org>" while the computer policy leaves the agent or a model out; null when allowed or unmanaged.
+                    ["notAllowed"] = policy?.DisallowedReason(asked.Id(), null),
                     ["models"] = new JsonArray(listing.Models.Select(m => (JsonNode?)m).ToArray()),
                     ["source"] = listing.Source,
                     // The CLI gave its own listing: a stored name not in "models" is one it no longer offers.
@@ -107,6 +116,7 @@ public sealed class AgentInfoRpc(
                     ["items"] = new JsonArray(listing.Items.Select(i => (JsonNode?)new JsonObject
                     {
                         ["model"] = i.Model, ["from"] = i.From, ["fromLabel"] = i.FromLabel,
+                        ["notAllowed"] = policy?.DisallowedReason(asked.Id(), i.Model),
                     }).ToArray()),
                 };
             }
@@ -114,6 +124,10 @@ public sealed class AgentInfoRpc(
             {
                 var o = new JsonObject();
                 foreach (var (cli, model) in defaults.All()) o[cli.Id()] = model;
+                // The policy's default model stands in for an agent with none saved: it is shown, never stored, so a saved choice stays.
+                if (Policy?.Default() is { } d && o[d.Agent] is JsonValue shown && shown.TryGetValue<string>(out var saved)
+                    && string.IsNullOrEmpty(saved) && Policy.IsModelAllowed(d.Agent, d.Model))
+                    o[d.Agent] = d.Model;
                 return o;
             }
             case "agents.setDefaultModel":

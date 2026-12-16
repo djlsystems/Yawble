@@ -18,7 +18,7 @@ import type {
   DocFile, DocList, DoctorLast, DoctorRun, KernelMemory,EmailIntegration, EmailSendPolicy, EmailSendPolicySet, FolderAsk, GitDeletePlan, GitDeleteResult, GitInstallResult,
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
-  McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult, OldDecision,
+  ComputerPolicyDoc, McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult, OldDecision,
   OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
@@ -507,6 +507,7 @@ export const CORE_METHODS = {
   'policy.saveOverride': m<{ memberId: number; override?: PolicyPatchDoc | null }, MemberPolicyView>(),
   'policy.teamFolders': m<{ teamId: number }, TeamFolders>(),
   'policy.teamHosts': m<{ teamId: number }, TeamHosts>(),
+  'policy.view': m<None, ComputerPolicyDoc>(),
 
   'roles.list': m<None, RoleRow[]>(),
   'roles.remove': m<{ name: string }, { ok: true }>(),

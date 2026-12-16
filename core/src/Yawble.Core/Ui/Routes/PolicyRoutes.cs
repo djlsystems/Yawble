@@ -10,7 +10,7 @@ namespace Yawble.Core.Ui.Routes;
 /// The policy editors: the global policy, a member's override and loosen block with the policy that results, and a
 /// team's network allow list and folder list.
 /// </summary>
-internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, MemberLayouts layouts, long? machineMemoryMb) : BusRoutes(engine)
+internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, MemberLayouts layouts, long? machineMemoryMb, Func<Link.PolicyView?>? computerPolicy = null) : BusRoutes(engine)
 {
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
@@ -33,6 +33,8 @@ internal sealed class PolicyRoutes(BusEngine engine, PolicyStore policies, Membe
         routes.Change("policy.removeTeamFolder", async (p, ct) => await RemoveTeamFolderAsync(p.Long("teamId"), p.Str("path"), ct));
         // The policy editors' check of each host typed: the floor's own rule, so the window never validates a second way.
         routes.Read("policy.checkHosts", (p, ct) => CheckHosts(p));
+        // The organization's computer policy as this computer applied it (read-only here; it comes from the Cloud Link).
+        routes.Read("policy.view", (p, ct) => computerPolicy?.Invoke()?.Describe() ?? Link.PolicyView.DescribeUnmanaged());
     }
 
     private async Task<JsonNode?> SaveGlobalAsync(RpcArgs p, CancellationToken ct)

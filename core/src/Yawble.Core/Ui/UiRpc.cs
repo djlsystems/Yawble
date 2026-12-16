@@ -53,7 +53,7 @@ public sealed class UiRpc
         new DeliverableRoutes(bus).Register(_routes);
         new StatsRoutes(bus).Register(_routes);
         new GoalRoutes(bus).Register(_routes);
-        new PolicyRoutes(bus, policies, layouts, machineMemoryMb).Register(_routes);
+        new PolicyRoutes(bus, policies, layouts, machineMemoryMb, () => ComputerPolicy).Register(_routes);
         new CredentialRoutes(credentials).Register(_routes);
         new TerminalRoutes(bus, policies, layouts, credentials, hostTerminals, interactive, terminals, stopSandbox).Register(_routes);
         new SkillRoutes(skills).Register(_routes);
@@ -61,6 +61,9 @@ public sealed class UiRpc
         new ReleaseRoutes(bus).Register(_routes);
         new RunRoutes(bus, () => RunProcesses, () => CloudPacer).Register(_routes);
     }
+
+    /// <summary>The organization's computer policy as an overlay (policy.view); null: none in this core.</summary>
+    public Link.PolicyView? ComputerPolicy { get; set; }
 
     /// <summary>The Yawble Cloud call pacer (runs.cloudPace); null: not in this core.</summary>
     public Gateway.CloudPacer? CloudPacer { get; set; }
