@@ -223,3 +223,10 @@ internal static class UsageHolds
 
     private static string? Text(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }
+
+/// <summary>
+/// A member a usage or rate limit holds whose wait ends by itself at <paramref name="Until"/> (UTC): the team shows it as a
+/// pause, never as "Waiting on you". <paramref name="ResetKnown"/>: the provider stated the reset (false: the app's own wait).
+/// </summary>
+public sealed record LimitWait(long TeamId, string Team, string Member, DateTimeOffset Until, bool ResetKnown, string? Agent, string Kind, long Deliverable);
+

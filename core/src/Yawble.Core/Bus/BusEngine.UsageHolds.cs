@@ -121,6 +121,29 @@ public sealed partial class BusEngine
             .Where(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase))
             .Select(m => UsageLimitPolicy.AgentKey(AgentIdOf(m.Cli), CredentialOf(m.Credential))).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), ct);
 
+    /// <summary>
+    /// The members a usage or rate limit holds now whose wait ends by itself (a timed hold, with a stated reset or an
+    /// automatic resume still left): nothing is the person's move for them. Switch agent and Resume now are optional. An untimed
+    /// hold, or one whose automatic resumes are used up, is not here: the person is asked, and that question counts.
+    /// </summary>
+    public Task<IReadOnlyList<LimitWait>> LimitWaitsAsync(CancellationToken ct) =>
+        WithGate(() =>
+        {
+            var keys = AgentKeys();
+            var now = _store.Clock.GetUtcNow();
+            var holds = UsageHolds.Read(_store, now, keys).Where(h => h.Active && h.Until is not null && !h.ActionRequired
+                && (h.ResetKnown || h.Step + 1 < MaxAutomaticResumes)).ToList();
+            var list = new List<LimitWait>();
+            if (holds.Count == 0) return (IReadOnlyList<LimitWait>)list;
+            foreach (var m in _store.MemberRows())
+            {
+                var q = $"{m.Team}/{m.Name}";
+                var mine = holds.Where(h => h.Holds(q, keys(q))).OrderByDescending(h => h.Until).FirstOrDefault();
+                if (mine is not null) list.Add(new LimitWait(m.TeamId, m.Team, m.Name, mine.Until!.Value, mine.ResetKnown, mine.Agent, mine.Kind, mine.Deliverable));
+            }
+            return list;
+        }, ct);
+
     /// <summary>The holds now: the active ones, or with <paramref name="all"/> every recent one (ended ones say how).</summary>
     public Task<IReadOnlyList<UsageHold>> UsageHoldsAsync(bool all, CancellationToken ct) =>
         WithGate(() => (IReadOnlyList<UsageHold>)UsageHolds.Read(_store, _store.Clock.GetUtcNow(), AgentKeys()).Where(h => all || h.Active).ToList(), ct);
@@ -157,3 +180,4 @@ public sealed partial class BusEngine
         _ = ResumeUsageHoldsAsync(null, agent, "available", CancellationToken.None).ContinueWith(
             t => Log($"ending {agent}'s holds failed: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
 }
+
