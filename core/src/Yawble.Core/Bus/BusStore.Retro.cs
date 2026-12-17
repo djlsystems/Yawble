@@ -22,11 +22,49 @@ public sealed partial class BusStore
         return list;
     }
 
-    /// <summary>Whether a retro item was ever queued for this deliverable (an instruction whose payload's retroOf names it).</summary>
+    /// <summary>The payload marker of a checkpoint retro item (a look back at part of a deliverable still open): its value is the first seq it covers.</summary>
+    public const string RetroSinceField = "retroSince";
+
+    /// <summary>The checkpoint item's last seq covered.</summary>
+    public const string RetroUntilField = "retroUntil";
+
+    /// <summary>Whether a final retro item was ever queued for this deliverable (an instruction whose payload's retroOf names it; a checkpoint item does not count).</summary>
     public bool RetroQueued(long correlation) =>
         Scalar<long>(
-            "SELECT count(*) FROM messages WHERE type LIKE 'agent.instruction.%' AND json_valid(payload) AND json_extract(payload, '$.retroOf') = $c;",
+            "SELECT count(*) FROM messages WHERE type LIKE 'agent.instruction.%' AND json_valid(payload) AND json_extract(payload, '$.retroOf') = $c " +
+            "AND json_extract(payload, '$.retroUntil') IS NULL;",
             ("$c", correlation)) > 0;
+
+    /// <summary>A checkpoint retro item of an open deliverable: when it was queued and the last seq of the deliverable it covers.</summary>
+    public sealed record RetroCheckpoint(long Seq, DateTimeOffset At, long Since, long Until);
+
+    /// <summary>The newest checkpoint retro item queued for this deliverable; null when none.</summary>
+    public RetroCheckpoint? LastRetroCheckpoint(long correlation)
+    {
+        using var cmd = Command(
+            "SELECT seq, occurred_at, json_extract(payload, '$.retroSince'), json_extract(payload, '$.retroUntil') FROM messages " +
+            "WHERE type LIKE 'agent.instruction.%' AND json_valid(payload) AND json_extract(payload, '$.retroOf') = $c " +
+            "AND json_extract(payload, '$.retroUntil') IS NOT NULL ORDER BY seq DESC LIMIT 1;", ("$c", correlation));
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        return new RetroCheckpoint(r.GetInt64(0),
+            DateTimeOffset.Parse(r.GetString(1), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind),
+            r.IsDBNull(2) ? 0 : r.GetInt64(2), r.GetInt64(3));
+    }
+
+    /// <summary>The window a retro item covers when it is a checkpoint item (its payload's retroSince and retroUntil); null otherwise.</summary>
+    public static (long Since, long Until)? CheckpointWindowOf(Message m)
+    {
+        if (RetroOf(m) is null || !m.Payload.Contains("\"retroUntil\"", StringComparison.Ordinal)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(m.Payload);
+            var root = doc.RootElement;
+            return root.TryGetProperty(RetroUntilField, out var u) && u.TryGetInt64(out var until)
+                ? (root.TryGetProperty(RetroSinceField, out var s) && s.TryGetInt64(out var since) ? since : 0, until) : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
 
     /// <summary>
     /// Whether this deliverable's retrospective was ever taken care of: a retro item queued for it (<see cref="RetroQueued"/>), or a
