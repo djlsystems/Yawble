@@ -72,6 +72,9 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
 
     public string DataDir => dataDir;
 
+    /// <summary>Called with the id and title of each Concierge chat a retention prune deleted (set by the host to record them).</summary>
+    public Action<string, string>? ChatsPruned { get; set; }
+
     /// <summary>Called with each statement <see cref="Query"/> is about to run on the database, for a test to read its plan.</summary>
     internal Action<SqliteCommand>? BeforeRead { get; set; }
 
@@ -544,6 +547,14 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         using var tx = c.BeginTransaction();
         c.Exec(tx, "PRAGMA defer_foreign_keys = ON;");
         if (p.Prepare is not null) c.Exec(tx, p.Prepare, ("@cutoff", cutoff), ("@quietSince", quietSince));
+        // The chats this prune deletes, read before they go: each is recorded once the prune is committed.
+        var prunedChats = new List<(string Id, string Title)>();
+        if (s.Id == "concierge" && ChatsPruned is not null)
+        {
+            using var chats = c.Command(tx, "SELECT c.id, c.title FROM concierge_conversations c WHERE c.id IN (SELECT id FROM temp.pruned_conversations);");
+            using var cr = chats.ExecuteReader();
+            while (cr.Read()) prunedChats.Add((cr.GetString(0), cr.IsDBNull(1) ? "" : cr.GetString(1)));
+        }
         var lifted = Lift(c, tx, p.Lift);
         long deleted = 0;
         var folders = new List<string>();
@@ -574,6 +585,7 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
         }
         foreach (var sql in lifted) c.Exec(tx, sql);
         tx.Commit();
+        foreach (var (id, title) in prunedChats) ChatsPruned?.Invoke(id, title);
         // The rows are gone: their folders go after them, so a prune that fails keeps both.
         foreach (var folder in folders) DeleteFolder(folder);
         if (p.Tables.Any(t => t.Table == "backlog_items")) SweepBacklogFiles(c);

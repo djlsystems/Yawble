@@ -1,4 +1,4 @@
-# Move team
+﻿# Move team
 
 **Move team** moves a whole team from one of your computers to another, through Yawble Cloud. You start it in the
 cloud web. The cloud tells the first computer to pack the team, carries the package to the second computer, and
@@ -16,9 +16,13 @@ All of these must be true. The cloud checks them again before every step it send
 - **Who:** an Org Admin, or a Workgroup Owner of **both** computers' workgroups. Workgroup Members and Visitors do not
   see the button, and they cannot start or cancel a move.
 - **Both computers:** in the same organization, attached with the Cloud Link and online.
-- **Team moves on each computer:** each computer has its own **Team moves** allowance in its Cloud Link settings. It
-  is **off** until that computer's owner turns it on. A computer with it off is never asked to move a team, in or
-  out. Turning it off while a move runs makes that computer refuse the next step.
+- **Allow team moves (the organization):** this setting is **on** by default. An Org Admin turns it off in the cloud
+  web, under **Settings > Organization**. When it is off, **Move team** is refused with the sentence "An Org Admin has
+  turned Team moves off for this organization."
+- **Team moves on each computer:** each computer has its own **Team moves** checkbox in its Cloud Link window ("Move
+  a team to or from this computer through the cloud"). It is **off** until that computer's owner turns it on. A
+  computer with it off is never asked to move a team, in or out. Turning it off while a move runs makes that computer
+  refuse the next step.
 - **The team:** it has a team key, it is not archived, and it has no other move in progress.
 - **The other computer:** it does not already have this team. A team copied there earlier with Import team counts as
   the same team, so the move is refused.
@@ -29,7 +33,9 @@ All of these must be true. The cloud checks them again before every step it send
 2. In the dialog, choose the computer under **Move to**. The list holds only your other computers that are online,
    have Team moves on and are not waiting for approval. When there is just one, it is already chosen. When there is
    none, the dialog says why.
-3. Click **Move**. The cloud first asks the chosen computer whether it already has the team, then starts the move.
+3. Click **Move**. Before the move starts, the old computer answers a preview of the team (its size, its running
+   work and its repositories), and the cloud asks the chosen computer whether it already has the team. Then the move
+   starts.
 4. The dialog shows each step, with a progress bar and a count where the step has one:
    - **Requested**, **Checking both computers**
    - **Pausing the team**: the team stops starting new work, and the move waits until its running work has finished.
@@ -49,7 +55,12 @@ When the move is done:
   are ready.
 - Secret values do not move. The team's environment variables arrive by name only, so you enter their values again
   on the new computer.
-- On the old computer the team is **archived**. Its files stay there until you delete the team.
+- On the old computer the team is **archived**, and its Teams page marks it **Moved to <computer>** with the time of
+  the move. Its files stay there until you delete the team.
+- Each team writes the move in its own audit: **moved out to <computer>** on the old computer, **moved in from
+  <computer>** on the new one. A move that is refused is written with the refusal sentence. The cloud's Activity lists
+  each move's start, commit, end, cancel, failure and roll-back, and each computer logs every step in its Cloud Link
+  log.
 
 ## Cancel
 
@@ -90,17 +101,3 @@ What it means for you:
 - A package can be up to 20 GiB as stored in the cloud.
 - One move at a time per team.
 - The package is encrypted. Its key goes only to the new computer and is never written to a log.
-
-## Not built yet
-
-- **The Team moves switch** is not yet in the desktop app's Cloud Link window, so a computer cannot turn it on from
-  the window yet.
-- **The organization setting "Allow team moves"**, for an Org Admin to turn moves off for the whole organization, is
-  not built yet.
-- **The review before you move:** the old computer does not yet answer the preview of the team (its size, its running
-  work, its repositories). The dialog checks only that the new computer does not already have the team.
-- **The desktop's own record:** the cloud's Activity lists each move's start, commit, end, cancel, failure and
-  roll-back. Each computer also logs every move step in its Cloud Link log. The team's own audit line ("moved out to"
-  or "moved in from" another computer) is not written yet.
-- **The "Moved to" mark:** the old computer records that the team moved, but its Teams page shows the team as
-  archived only. It does not yet say where the team moved to, or when.

@@ -164,6 +164,15 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// <summary>The source side of a team move (set by the host); null: the hello does not list teamMoves.</summary>
     public TeamMoveLink? TeamMoves { get; set; }
 
+    /// <summary>Deleted Concierge chats waiting for the cloud (set by the host); sent again on every connect.</summary>
+    public Concierge.ChatDeletionRecorder? ChatDeletions { get; set; }
+
+    /// <summary>Whether this computer is attached to an organization, connected or not.</summary>
+    public bool IsAttached
+    {
+        get { lock (_lock) return _settings is not null; }
+    }
+
     private Func<JsonObject, Task>? _sendNow;
 
     /// <summary>Sends a message on the open socket now; false when not connected.</summary>
@@ -979,6 +988,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             Volatile.Write(ref _helloAgain, SayHello);
             Volatile.Write(ref _sendNow, Send);
             if (TeamMoves is { } moves) _ = Task.Run(() => moves.ConnectedAsync(Send, ct), ct);
+            if (ChatDeletions is { } deletions) _ = Task.Run(() => deletions.FlushAsync(ct), ct);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
             await DeviceList.ConnectedAsync(Send).ConfigureAwait(false);
             if (PolicyLink is { } policy2) _ = Task.Run(() => policy2.ConnectedAsync(Send, ct), ct);

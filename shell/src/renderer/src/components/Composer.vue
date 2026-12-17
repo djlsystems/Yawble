@@ -128,7 +128,7 @@ onMounted(() => { grow(); if (props.autofocus && !phone.value) focus(); });
       <div class="bar">
         <button class="pick toggle" :class="{ on: pickersOpen }" :title="pickersTitle" :aria-label="pickersTitle" :aria-expanded="pickersOpen"
           data-test="composer-pickers-toggle" @click="pickersOpen = !pickersOpen"><Icon name="teams" :size="17" /></button>
-        <textarea ref="box" v-model="text" rows="1" :placeholder="placeholder ?? 'Ask the Concierge…'" data-test="composer-text" @keydown="key" @paste="attach.onPaste" />
+        <textarea ref="box" v-model="text" rows="1" :placeholder="placeholder ?? 'Ask the Desktop Concierge'" data-test="composer-text" @keydown="key" @paste="attach.onPaste" />
         <button class="pick attach" title="Attach an image (or paste one)" data-test="composer-attach" @click="picker?.click()"><Icon name="image" :size="15" /></button>
         <input ref="picker" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-test="composer-attach-input"
           @change="attach.add(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''" />
@@ -138,7 +138,7 @@ onMounted(() => { grow(); if (props.autofocus && !phone.value) focus(); });
       </div>
     </template>
     <template v-else>
-    <textarea ref="box" v-model="text" rows="1" :placeholder="placeholder ?? 'Ask the Concierge…'" data-test="composer-text" @keydown="key" @paste="attach.onPaste" />
+    <textarea ref="box" v-model="text" rows="1" :placeholder="placeholder ?? 'Ask the Desktop Concierge'" data-test="composer-text" @keydown="key" @paste="attach.onPaste" />
     <p v-if="attach.problem.value" class="problem" data-test="composer-image-problem">{{ attach.problem.value }}</p>
     <div class="bar">
       <label class="pick" title="The team in focus for this chat">
