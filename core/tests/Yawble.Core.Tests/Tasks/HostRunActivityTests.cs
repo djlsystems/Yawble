@@ -168,8 +168,9 @@ public class HostRunActivityTests
         var text = await rig.Reads().CallAsync("system_status", new JsonObject(), Ct);
         Assert.Contains("Host runs on this computer: 1 host run going, 1 queued", text);
         Assert.Contains("running: no agent (busy: host run)", text);
-        Assert.Contains($"run {running} test-ref (commit=0123456) running 6m", text);
-        Assert.Contains($"run {queued} build queued (waits for run {running})", text);
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key; // the wire's form: KEY-T<number>
+        Assert.Contains($"run {key}-T{running} test-ref (commit=0123456) running 6m", text);
+        Assert.Contains($"run {key}-T{queued} build queued (waits for run {key}-T{running})", text);
         Assert.Contains($"Manager: waiting on host run {running} (test-ref, 6m)", text);
     }
 
@@ -206,7 +207,7 @@ public class HostRunActivityTests
         var bare = BusEngine.HostRunLines(runs, now);
         Assert.Equal("run 197 test-ref running 6m, started 2026-12-06 01:54 UTC, asked by Beta/Manager, Beta/Betty, Beta/Ada", bare[0]);
         Assert.Equal("run 198 test-ref joined run 197 (same task and values), since 2026-12-06 01:54 UTC", bare[1]);
-        Assert.Equal("run 199 test-ref covered by run 197 (1111111 is an ancestor of 2222222), since 2026-12-06 01:54 UTC", bare[2]);
+        Assert.Equal("run 199 test-ref covered by run 197 (11111111 is an ancestor of 22222222), since 2026-12-06 01:54 UTC", bare[2]);
         Assert.DoesNotContain("waits for", string.Join("\n", bare));
 
         // With the team's key the ids read as the wire and the Programs list name them.
@@ -224,7 +225,8 @@ public class HostRunActivityTests
         var joined = rig.Queue("test-ref", waitsFor: running, requestedBy: "Beta/Betty");
         Assert.True(rig.Tasks.Store.SetCovered(joined, running, CoverRelations.Same, null, null));
         var text = await rig.Reads().CallAsync("system_status", new JsonObject(), Ct);
-        Assert.Contains($"run {joined} test-ref joined run {running} (same task and values)", text);
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key;
+        Assert.Contains($"run {key}-T{joined} test-ref joined run {key}-T{running} (same task and values)", text);
         Assert.DoesNotContain("waits for run", text);
         Assert.Contains("asked by Beta/Manager, Beta/Betty", text);
     }

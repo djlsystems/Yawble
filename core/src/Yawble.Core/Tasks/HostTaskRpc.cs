@@ -40,7 +40,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
-                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]), RunAnyway(p))),
+                // teamId rides along so the answer's run id is named with the team's key (KEY-T197), as every other run read names it.
+                "tasks.runNow" => WithTeam(Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]), RunAnyway(p))), Long(p, "teamId")),
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
                 "tasks.stop" => await StopAsync(Long(p, "runId")),
                 "tasks.run" => tasks.View(Long(p, "runId")),
@@ -90,6 +91,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// The answer the window gets. For kind "queued" from an approval or Run now, <c>text</c> is "Allowed: waits for run N (task) to
     /// finish" and <c>runId</c> is the queued run.
     /// </summary>
+    private static JsonObject WithTeam(JsonObject answer, long teamId)
+    {
+        answer["teamId"] = teamId;
+        return answer;
+    }
+
     public static JsonObject Result(TaskRequestResult r) => new()
     {
         ["kind"] = r.Kind.ToString().ToLowerInvariant(), ["text"] = r.Text, ["askId"] = r.AskId, ["runId"] = r.RunId, ["precondition"] = r.Precondition,
