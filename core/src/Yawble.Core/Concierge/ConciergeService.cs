@@ -867,8 +867,19 @@ public sealed class ConciergeService
         _compactDue.TryRemove(id, out _);
         Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
-        return _store.Delete(id);
+        var title = _store.Get(id)?.Title;
+        var gone = _store.Delete(id);
+        if (gone && Deletions is { } record)
+        {
+            var actor = Provenance.Actor.Current ?? Provenance.Actor.Window;
+            // The record is written to its file before the first wait, so a restart right after still sends it.
+            _ = record.RecordAsync(id, title, actor.User ?? actor.Via, actor.Via);
+        }
+        return gone;
     }
+
+    /// <summary>Records each deleted chat (cloud activity log when attached, a local audit line otherwise); set by the host.</summary>
+    public ChatDeletionRecorder? Deletions { get; set; }
 
     private static string Id(RpcArgs p) => p.Filled("id");
 
