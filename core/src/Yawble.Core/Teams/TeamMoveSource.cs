@@ -1,0 +1,301 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Yawble.Core.Bus;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>
+/// The source computer of a cloud team move: pause and drain the team, export it (the same package as Export team), seal it
+/// in 4 MiB parts and upload what the cloud misses. Every step is safe to repeat, and each is keyed by the move id. Anything
+/// that fails or is cancelled before the commit puts the team back as it was (the drain's prior state) and tells the cloud
+/// with a move.progress "failed", so it drops the move. The package never outlives the move on this computer.
+/// </summary>
+public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud cloud, string stateDir)
+{
+    public const string Draining = "moving:draining";
+    public const string Frozen = "moving:frozen";
+    public const string Exporting = "exporting";
+    public const string Uploading = "uploading";
+    public const string Uploaded = "uploaded";
+    public const string Restored = "restored";
+    public const string Failed = "failed";
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{8,64}$")]
+    private static partial Regex MoveIdShape();
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, Running> _running = [];
+
+    private sealed class Running(CancellationTokenSource cts)
+    {
+        public CancellationTokenSource Cts { get; } = cts;
+        public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State);
+
+    /// <summary>How often progress goes to the cloud: at most once a second; tests set it to zero.</summary>
+    public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many times a failing part is sent before the move fails.</summary>
+    public int PartAttempts { get; set; } = 3;
+
+    private string FileOf(string moveId) => Path.Combine(stateDir, moveId + ".json");
+    private string PackageOf(string moveId) => Path.Combine(stateDir, moveId + ".package");
+
+    private static void CheckId(string moveId)
+    {
+        if (!MoveIdShape().IsMatch(moveId)) throw new MoveRefusal("bad_request", "the move id is not valid");
+    }
+
+    private Record? Load(string moveId)
+    {
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
+            return new Record(moveId, o["teamId"]!.GetValue<long>(), o["team"]!.GetValue<string>(), o["uid"]!.GetValue<string>(),
+                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>());
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
+    }
+
+    private void Save(Record r)
+    {
+        Directory.CreateDirectory(stateDir);
+        var tmp = FileOf(r.MoveId) + ".tmp";
+        File.WriteAllText(tmp, new JsonObject
+        {
+            ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
+        }.ToJsonString());
+        File.Move(tmp, FileOf(r.MoveId), true);
+    }
+
+    private Record SetState(Record r, string state)
+    {
+        var next = r with { State = state };
+        Save(next);
+        return next;
+    }
+
+    private static bool Open(string state) => state is Draining or Frozen or Exporting or Uploading or Uploaded;
+
+    /// <summary>The state this computer recorded for the move, or "none".</summary>
+    public string StateOf(string moveId)
+    {
+        CheckId(moveId);
+        return Load(moveId)?.State ?? "none";
+    }
+
+    /// <summary>
+    /// teams.moveBegin: starts the drain and answers "draining" or "frozen" (the cloud asks again until frozen). A repeat
+    /// answers the recorded state. One open move per team.
+    /// </summary>
+    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default)
+    {
+        CheckId(moveId);
+        var existing = Load(moveId);
+        if (existing is not null && !Open(existing.State))
+            throw new MoveRefusal("not_legal", $"this move is {existing.State} on this computer");
+        if (existing is null)
+        {
+            if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
+            var found = await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false)
+                ?? throw new MoveRefusal("not_found", "this computer holds no team with that uid");
+            if (OpenMoveOf(found.Id) is { } other)
+                throw new MoveRefusal("move_open", $"the team is already in move {other.MoveId}");
+            Directory.CreateDirectory(stateDir);
+            try { await engine.DrainTeamAsync(found.Name, ct).ConfigureAwait(false); }
+            catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
+            existing = new Record(moveId, found.Id, found.Name, uid.ToString("D"), targetName, Draining);
+            Save(existing);
+        }
+        var status = await engine.DrainStatusAsync(existing.TeamName, ct).ConfigureAwait(false);
+        if (existing.State == Draining && status.State == BusEngine.Drained) existing = SetState(existing, Frozen);
+        return (existing.State is Draining or Frozen ? existing.State.Replace("moving:", "") : "frozen", status.Waiting.Count);
+    }
+
+    private Record? OpenMoveOf(long teamId)
+    {
+        if (!Directory.Exists(stateDir)) return null;
+        foreach (var f in Directory.EnumerateFiles(stateDir, "*.json"))
+            if (Load(Path.GetFileNameWithoutExtension(f)) is { } r && r.TeamId == teamId && Open(r.State)) return r;
+        return null;
+    }
+
+    /// <summary>
+    /// teams.moveExport: accepts at once and exports and uploads in the background; its end is the sealed package (state
+    /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
+    /// after it ended uploaded, is accepted again and starts nothing.
+    /// </summary>
+    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default)
+    {
+        CheckId(moveId);
+        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+        lock (_lock)
+        {
+            if (_running.ContainsKey(moveId) || rec.State is Uploaded) return Task.FromResult(true);
+            if (rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
+            var run = new Running(new CancellationTokenSource());
+            _running[moveId] = run;
+            rec = SetState(rec, Exporting);
+            var r = rec;
+            run.Task = Task.Run(() => RunAsync(r, run), CancellationToken.None);
+        }
+        return Task.FromResult(true);
+    }
+
+    /// <summary>Waits for a running export and upload to end (tests, and shutdown).</summary>
+    public Task WaitAsync(string moveId)
+    {
+        Task t;
+        lock (_lock) t = _running.TryGetValue(moveId, out var r) ? r.Task : Task.CompletedTask;
+        return t;
+    }
+
+    private async Task RunAsync(Record rec, Running run)
+    {
+        var ct = run.Cts.Token;
+        var gauge = new Throttle(ProgressInterval);
+        try
+        {
+            var package = PackageOf(rec.MoveId);
+            cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
+            await engine.ExportTeamAsync(rec.TeamId, package, ct).ConfigureAwait(false);
+            // The export reports through the engine's own progress; this move reports only its start and end of the export.
+            cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
+            ct.ThrowIfCancellationRequested();
+
+            var plain = new FileInfo(package).Length;
+            var parts = TeamMoveParts.PartCount(plain);
+            var stored = TeamMoveParts.StoredBytes(plain);
+            var hash = await HashAsync(package, ct).ConfigureAwait(false);
+            var key = TeamMoveParts.NewKey();
+            SetState(rec, Uploading);
+
+            var missing = await cloud.BeginTransferAsync(rec.MoveId, stored, parts, ct).ConfigureAwait(false);
+            long sent = Enumerable.Range(1, parts).Except(missing).Sum(n => (long)TeamMoveParts.StoredSize(plain, n));
+            cloud.Progress(rec.MoveId, "uploading", sent, stored, $"part 0 of {parts}");
+            for (var round = 0; ; round++)
+            {
+                foreach (var n in missing)
+                {
+                    var data = await SealPartAsync(package, plain, key, rec.MoveId, n, parts, ct).ConfigureAwait(false);
+                    await PutWithRetryAsync(rec.MoveId, n, data, ct).ConfigureAwait(false);
+                    sent += data.Length;
+                    if (gauge.Due()) cloud.Progress(rec.MoveId, "uploading", sent, stored, $"part {n} of {parts}");
+                }
+                missing = await cloud.SealAsync(rec.MoveId, ct).ConfigureAwait(false);
+                if (missing.Count == 0) break;
+                if (round >= 2) throw new MoveRefusal("incomplete", "the cloud still misses parts after sending them again");
+            }
+            cloud.Progress(rec.MoveId, "uploading", stored, stored, $"part {parts} of {parts}");
+            SetState(rec, Uploaded);
+            cloud.Uploaded(new MoveUploaded(rec.MoveId, Convert.ToBase64String(key), stored, parts, hash));
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancel put the team back and recorded it; nothing is told: the cloud asked for it.
+        }
+        catch (Exception e)
+        {
+            var why = e is MoveRefusal or BusRefusal ? e.Message : "the move stopped on this computer: " + e.Message;
+            await RestoreAsync(rec).ConfigureAwait(false);
+            SetState(rec, Failed);
+            cloud.Progress(rec.MoveId, "failed", 0, 0, why);
+        }
+        finally
+        {
+            DeletePackage(rec.MoveId);
+            lock (_lock) _running.Remove(rec.MoveId);
+        }
+    }
+
+    private async Task PutWithRetryAsync(string moveId, int n, byte[] data, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await cloud.PutPartAsync(moveId, n, data, ct).ConfigureAwait(false); return; }
+            catch (Exception e) when (e is not OperationCanceledException and not MoveRefusal && attempt < PartAttempts) { }
+        }
+    }
+
+    private static async Task<byte[]> SealPartAsync(string package, long plain, byte[] key, string moveId, int n, int parts, CancellationToken ct)
+    {
+        var len = TeamMoveParts.StoredSize(plain, n) - TeamMoveParts.Overhead;
+        var buf = new byte[len];
+        await using var f = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+        f.Seek((long)(n - 1) * TeamMoveParts.PartSize, SeekOrigin.Begin);
+        await f.ReadExactlyAsync(buf, ct).ConfigureAwait(false);
+        return TeamMoveParts.Seal(key, moveId, n, parts, buf);
+    }
+
+    private static async Task<string> HashAsync(string file, CancellationToken ct)
+    {
+        await using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+        return Convert.ToHexString(await SHA256.HashDataAsync(f, ct).ConfigureAwait(false)).ToLowerInvariant();
+    }
+
+    private async Task RestoreAsync(Record rec)
+    {
+        try { await engine.RestoreDrainAsync(rec.TeamName).ConfigureAwait(false); }
+        catch (BusRefusal) { /* the team is gone or already back */ }
+    }
+
+    private void DeletePackage(string moveId)
+    {
+        try { File.Delete(PackageOf(moveId)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// teams.moveCancel: stops a running export or upload, deletes the package and puts the team back as it was before the
+    /// move. Safe to repeat; a move this computer never saw answers restored.
+    /// </summary>
+    public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
+    {
+        CheckId(moveId);
+        Running? run;
+        lock (_lock) _running.TryGetValue(moveId, out run);
+        if (run is not null)
+        {
+            await run.Cts.CancelAsync().ConfigureAwait(false);
+            try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        if (Load(moveId) is { } rec && Open(rec.State))
+        {
+            await RestoreAsync(rec).ConfigureAwait(false);
+            SetState(rec, Restored);
+        }
+        DeletePackage(moveId);
+        return Restored;
+    }
+
+    /// <summary>Called on a link connect: a move left open by a stopped process goes back to its team's prior state.</summary>
+    public async Task RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(stateDir)) return;
+        foreach (var f in Directory.EnumerateFiles(stateDir, "*.json").ToList())
+        {
+            var id = Path.GetFileNameWithoutExtension(f);
+            if (!MoveIdShape().IsMatch(id) || Load(id) is not { } rec || !Open(rec.State)) continue;
+            bool running;
+            lock (_lock) running = _running.ContainsKey(id);
+            if (!running && rec.State is Exporting or Uploading && !await cloudKnowsIt(id).ConfigureAwait(false))
+                await CancelAsync(id, "gone", ct).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class Throttle(TimeSpan every)
+    {
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private TimeSpan _last = TimeSpan.MinValue;
+
+        public bool Due()
+        {
+            if (_last != TimeSpan.MinValue && _clock.Elapsed - _last < every) return false;
+            _last = _clock.Elapsed;
+            return true;
+        }
+    }
+}
