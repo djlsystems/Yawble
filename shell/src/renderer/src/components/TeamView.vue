@@ -18,6 +18,7 @@ import MemberPane from './MemberPane.vue';
 import MembersAgentDialog from './MembersAgentDialog.vue';
 import MembersTable from './MembersTable.vue';
 import MembersToolbar from './MembersToolbar.vue';
+import MembersDeleteDialog from './MembersDeleteDialog.vue';
 import ScriptMemberPane from './ScriptMemberPane.vue';
 import { membersViewMode, setMembersViewMode, syncMembersViewMode, type MembersViewMode } from '../membersViewMode';
 import { membersSort, syncMembersSort } from '../membersSort';
@@ -315,7 +316,7 @@ const memberViews: { mode: MembersViewMode; label: string; tip: string }[] = [
 const memberSelection = ref<number[]>([]);
 /** The members Change agent / model was opened for. Kept after the selection clears, so the dialog stays up. */
 const agentBatch = ref<Card[] | null>(null);
-watch(membersViewMode, (mode) => { if (mode !== 'details') { memberSelection.value = []; agentBatch.value = null; } });
+watch(membersViewMode, (mode) => { if (mode !== 'details') { memberSelection.value = []; agentBatch.value = null; deleteBatch.value = null; } });
 watch(cards, () => {
   const shown = new Set(cards.value.map((c) => c.member.id));
   const ids = memberSelection.value.filter((id) => shown.has(id));
@@ -324,6 +325,16 @@ watch(cards, () => {
 function openAgentChange() {
   const ids = new Set(memberSelection.value);
   agentBatch.value = cards.value.filter((c) => ids.has(c.member.id));
+}
+/** The members Delete… was opened for. Kept after the removals, so the dialog still shows each row's result. */
+const deleteBatch = ref<Card[] | null>(null);
+function openDelete() {
+  const ids = new Set(memberSelection.value);
+  deleteBatch.value = cards.value.filter((c) => ids.has(c.member.id));
+}
+function onDeleted(failed: number[]) {
+  memberSelection.value = failed;
+  void act(() => Promise.resolve());
 }
 function currentAgentCard(id: number) {
   return cards.value.find((c) => c.member.id === id);
@@ -416,6 +427,7 @@ watch(() => props.team.id, () => {
   cancelAdd();
   memberSelection.value = [];
   agentBatch.value = null;
+  deleteBatch.value = null;
   told.value = null; tellTarget.value = 0; openOnes.value = []; void loadOpenOnes();
   loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
@@ -595,7 +607,7 @@ defineExpose({ refresh, openDocuments });
       </span>
     </div>
     <template v-if="membersViewMode === 'details'">
-      <MembersToolbar v-if="memberSelection.length" @change-agent="openAgentChange" />
+      <MembersToolbar v-if="memberSelection.length" @change-agent="openAgentChange" @delete="openDelete" />
       <MembersTable :cards="cards" :selected="memberSelection" :api="api" :pending="memberPending" :activity-of="activity.of"
         @update:selected="memberSelection = $event" @code="openCode($event.member.team, $event.member.name)" @settings="emit('settings', $event.member.id)"
         @logs="logsFor = `${$event.member.team}/${$event.member.name}`" @stop="stop($event)" @remove="remove($event)" />
@@ -613,6 +625,7 @@ defineExpose({ refresh, openDocuments });
     </div>
     <LogsDialog v-if="logsFor" :api="api" source="activity" :member="logsFor" @close="logsFor = null" />
     <MembersAgentDialog v-if="agentBatch" :cards="agentBatch" :current-card="currentAgentCard" :api="api" @close="agentBatch = null" @applied="onAgentApplied" />
+    <MembersDeleteDialog v-if="deleteBatch" :cards="deleteBatch" :api="api" :team-id="team.id" :team-name="team.name" :current-card="currentAgentCard" @close="deleteBatch = null" @done="onDeleted" />
     <Modal v-if="adding" :title="`New member · ${team.name}`" @close="cancelAdd">
       <form class="add" data-test="add-agent-form" @submit.prevent="canAdd && addAgent()">
         <label>Job and first name

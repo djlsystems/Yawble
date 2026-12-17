@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { usePhone } from '../phone';
+import { readOnly } from '../remoteAccess';
 
 // The members table's toolbar: shown when rows are selected. Its first action changes the agent and model of every
 // selected member (the dialog does the work). Going back to Tiles drops the selection, so the toolbar goes with it.
-defineEmits<{ 'change-agent': [] }>();
+// Delete… follows the single delete: a read-only remote view (Workgroup Visitor) does not show it.
+defineEmits<{ 'change-agent': []; delete: [] }>();
 const phone = usePhone();
 </script>
 
@@ -11,6 +13,7 @@ const phone = usePhone();
   <div class="members-toolbar" :class="{ phone }" data-test="members-toolbar">
     <div class="tb-row" role="toolbar" aria-label="Member actions">
       <button type="button" class="tb-btn worded" data-test="members-change-agent" @click="$emit('change-agent')">Change agent / model</button>
+      <button v-if="!readOnly" type="button" class="tb-btn worded" data-test="members-delete" @click="$emit('delete')">Delete…</button>
     </div>
   </div>
 </template>
