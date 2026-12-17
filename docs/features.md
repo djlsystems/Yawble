@@ -97,6 +97,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   - **Archive** keeps a quiet team whole and paused. **Unarchive** brings it back paused.
   - **Export** on a team's tile or row writes the team to a `.yawble-team` file, and **Import team** on the Teams page
     adds a team from one, paused ([Export team and Import team](export-import-team.md)).
+  - **Move team** in the cloud web (Settings > Teams) moves a team to another of your computers through Yawble Cloud,
+    on Trial, Pro and Enterprise, when both computers have Team moves on; the old team is archived only after the new
+    one is active, and a cancel or failure puts everything back ([Move team](move-team.md)).
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
     picked is never touched.
   - **Reset** clears, per member, waiting instructions, the home folder (the CLI's own history), the clone, and the
