@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { ImportPreviewAnswer } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { pollPackageProgress, stepText } from '../packageProgress';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 
@@ -21,6 +22,8 @@ const nameEdited = ref(false);
 const failure = ref('');
 const checking = ref(false);
 const importing = ref(false);
+const step = ref('');
+const percent = ref(0);
 const done = ref<{ teamId: number; name: string; needs: string[] } | null>(null);
 
 const canPick = typeof api.pickFile === 'function' && !api.remote;
@@ -72,10 +75,13 @@ async function runImport() {
   if (!canImport.value) return;
   importing.value = true;
   failure.value = '';
+  step.value = '';
+  percent.value = 0;
+  const stop = pollPackageProgress(api, 'import', (p) => { step.value = p.step ?? ''; percent.value = p.percent; });
   try {
     const r = await api.call('teams.importApply', { path: path.value.trim(), ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}) });
     done.value = { teamId: r.teamId, name: r.name, needs: r.needs };
-  } catch (e) { failure.value = errorText(e); } finally { importing.value = false; }
+  } catch (e) { failure.value = errorText(e); } finally { stop(); importing.value = false; }
 }
 
 const counts = computed(() => {
@@ -118,6 +124,10 @@ const counts = computed(() => {
           </ul>
           <p v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried: {{ preview.notCarried.join(', ') }}.</p>
         </template>
+        <div v-if="importing" class="progress" data-test="import-progress">
+          <span class="small" data-test="import-step">{{ stepText(step) || 'Starting…' }}</span>
+          <progress class="bar" max="100" :value="percent" data-test="import-bar" aria-label="Import progress" />
+        </div>
         <div class="row">
           <span class="grow" />
           <button @click="emit('close')">Cancel</button>
@@ -134,5 +144,7 @@ const counts = computed(() => {
 .grow { flex: 1; min-width: 0; }
 .summary { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .name-step { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.progress { display: flex; flex-direction: column; gap: 4px; }
+.bar { width: 100%; height: 8px; }
 .blocking, .notes, .needs { margin: 0; padding-left: 18px; }
 </style>

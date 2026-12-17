@@ -21,12 +21,14 @@ const already: ImportPreviewAnswer = {
   ...base, canImport: false, issues: [{ code: 'already_here', message: 'This team is already on this computer.', blocking: true }],
 };
 
-function mountDialog(preview: (p: any) => ImportPreviewAnswer) {
+function mountDialog(preview: (p: any) => ImportPreviewAnswer, progress?: () => any, hold?: () => Promise<void>) {
   const calls: { method: string; params: any }[] = [];
   const api = {
     call: async (method: string, params?: any) => {
-      calls.push({ method, params });
+      if (method !== 'teams.packageProgress') calls.push({ method, params });
       if (method === 'teams.importPreview') return preview(params);
+      if (method === 'teams.packageProgress') return progress?.() ?? { op: null, step: null, percent: 0, running: false };
+      if (method === 'teams.importApply') await hold?.();
       if (method === 'teams.importApply') return { teamId: 9, name: params.name ?? 'Alpha', key: 'ALP', needs: ['Enter the value of TOKEN again'] };
       throw new Error(`unexpected ${method}`);
     },
@@ -58,6 +60,25 @@ describe('Import team', () => {
     await flushPromises();
     expect(of('teams.importApply')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
     expect(w.get('[data-test=import-needs]').text()).toContain('TOKEN');
+  });
+
+  it('shows the step and a bar from the core progress while it imports', async () => {
+    let release: () => void = () => {};
+    let now: any = { op: 'import', step: 'checking', percent: 10, running: true };
+    const { w } = mountDialog(() => base, () => now, () => new Promise<void>((r) => { release = r; }));
+    await w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=import-apply]').trigger('click');
+    await new Promise((r) => setTimeout(r, 100));
+    await flushPromises();
+    expect(w.get('[data-test=import-step]').text()).toBe('Checking the file…');
+    now = { op: 'import', step: 'files', percent: 55, running: true };
+    await new Promise((r) => setTimeout(r, 500));
+    await flushPromises();
+    expect((w.get('[data-test=import-bar]').element as HTMLProgressElement).value).toBe(55);
+    release();
+    await flushPromises();
+    expect(w.find('[data-test=import-progress]').exists()).toBe(false);
   });
 
   it('a name that clashes blocks Import, prefills a free name and checks each typed name again', async () => {
