@@ -175,6 +175,16 @@ internal sealed class DeliverableStallWatch
     private volatile IReadOnlyList<BlockedOnPerson> _blockedNow = [];
 
     /// <summary>Looks at every open deliverable for one blocked on the person (see <see cref="NeedsYouRules.BlockedEntry"/>) and tells of the new ones.</summary>
+    /// <summary>The ids ("host:97", "tool:3", "folder:2", "ask:12") of a team's requests waiting for the person now; null: none are known.</summary>
+    public Func<long, IReadOnlySet<string>>? PendingRequests { get; set; }
+
+    /// <summary>Whether a request id is still pending for the team: an id nobody knows is gone.</summary>
+    public Func<string, bool> RequestPendingFor(long teamId)
+    {
+        var pending = PendingRequests?.Invoke(teamId);
+        return id => pending is not null && pending.Contains(id);
+    }
+
     private void ScanBlocked(DateTimeOffset at)
     {
         var before = _blockedNow.ToDictionary(b => b.Deliverable, b => b.Seq);
@@ -182,8 +192,9 @@ internal sealed class DeliverableStallWatch
         foreach (var team in _store.Teams())
         {
             var managerName = _store.TeamMembers(team.Id).FirstOrDefault(m => m.Role == MemberRole.Manager)?.Name;
+            var pending = RequestPendingFor(team.Id);
             foreach (var id in _store.OpenDeliverablesOf(team.Name))
-                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at) is { } entry) now.Add(entry);
+                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at, pending) is { } entry) now.Add(entry);
         }
         _blockedNow = [.. now.OrderBy(b => b.At)];
         foreach (var b in now.Where(b => !before.TryGetValue(b.Deliverable, out var seq) || seq != b.Seq))

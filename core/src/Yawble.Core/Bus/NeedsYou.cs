@@ -16,8 +16,10 @@ namespace Yawble.Core.Bus;
 /// <param name="Ask">The blocked report's reason, whole: what the person is asked for.</param>
 /// <param name="Links">The files (full paths) and web links named in the ask, in order, for the person to open or review.</param>
 /// <param name="At">When it was reported blocked.</param>
+/// <param name="RequestIds">The requests the block names that are still pending (none: the block names none).</param>
+/// <param name="Hint">What the person can do about it, in one sentence.</param>
 public sealed record BlockedOnPerson(long TeamId, string Team, long Deliverable, string DeliverableTitle, string Member, string Ask,
-    IReadOnlyList<string> Links, DateTimeOffset At, long Seq);
+    IReadOnlyList<string> Links, DateTimeOffset At, long Seq, IReadOnlyList<string>? RequestIds = null, string Hint = "");
 
 /// <summary>What the Needs you entries for stalled and blocked deliverables are made of.</summary>
 internal static partial class NeedsYouRules
@@ -61,13 +63,21 @@ internal static partial class NeedsYouRules
     /// (its own entry), or the person has said something after the report.
     /// </summary>
     public static BlockedOnPerson? BlockedEntry(long teamId, string team, long deliverable, IReadOnlyList<Message> thread,
-        string? managerName = null, DateTimeOffset? now = null)
+        string? managerName = null, DateTimeOffset? now = null, Func<string, bool>? requestPending = null)
     {
         if (thread.Count == 0 || DeliverableIdleness.OpenQuestion(thread) is not null) return null;
         if (thread.LastOrDefault(m => m.Type == MessageTypes.Blocked) is not { } blocked) return null;
         if (thread.Any(m => m.Seq > blocked.Seq && m.Source == MessageTypes.PersonSource)) return null;
+        // The blocked agent moved on: a later progress, hand-back or completion from the same source ends the wait. A run
+        // ending (agent.completed, agent.failed) does not.
+        if (thread.Any(m => m.Seq > blocked.Seq && string.Equals(m.Source, blocked.Source, StringComparison.OrdinalIgnoreCase)
+            && (m.Type == MessageTypes.Progress || m.Type == MessageTypes.Handback || m.Type == MessageTypes.DeliverableCompleted))) return null;
         var ask = Text(blocked, "reason") ?? "blocked";
         var member = blocked.Source.Contains('/') ? blocked.Source[(blocked.Source.IndexOf('/') + 1)..] : blocked.Source;
+        // A block that names requests stands only while one of them is still pending; an id the app does not know is gone.
+        var named = RequestIdsOf(blocked);
+        var stillPending = named.Where(id => requestPending?.Invoke(id) == true).ToList();
+        if (named.Count > 0 && stillPending.Count == 0) return null;
         // A member's block is a question for its Manager: it reaches the person only once the Manager has let it stand for the
         // grace period. The Manager's own block (and a caller that names no Manager) rings at once.
         if (managerName is not null && !string.Equals(member, managerName, StringComparison.OrdinalIgnoreCase))
@@ -80,7 +90,27 @@ internal static partial class NeedsYouRules
             if (managerActed || now is not { } at || at < blocked.OccurredAt + ManagerAnswerGrace) return null;
             ask = $"{member} asked their Manager and it has not answered: {ask}";
         }
-        return new BlockedOnPerson(teamId, team, deliverable, TitleOf(thread[0]), member, ask, LinksIn(ask), blocked.OccurredAt, blocked.Seq);
+        var hint = stillPending.Count > 0
+            ? $"Approve or decline {string.Join(", ", stillPending)} in Needs you; this entry clears when they are answered."
+            : "Reply to tell the Manager, or open what it names.";
+        return new BlockedOnPerson(teamId, team, deliverable, TitleOf(thread[0]), member, ask, LinksIn(ask), blocked.OccurredAt, blocked.Seq,
+            stillPending, hint);
+    }
+
+    /// <summary>The request ids a blocked report names (payload <c>requests</c>, e.g. "host:97", "tool:3", "folder:2", "ask:12"), trimmed, without repeats.</summary>
+    public static IReadOnlyList<string> RequestIdsOf(Message blocked)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(blocked.Payload);
+            if (!doc.RootElement.TryGetProperty("requests", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array) return [];
+            return [.. arr.EnumerateArray().Where(e => e.ValueKind == System.Text.Json.JsonValueKind.String)
+                .Select(e => e.GetString()!.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
     }
 
     /// <summary>The stall's reason in one sentence for the person: why nothing moves and what was done about it.</summary>

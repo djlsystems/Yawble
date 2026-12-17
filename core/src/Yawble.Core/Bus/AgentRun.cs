@@ -170,6 +170,10 @@ public sealed class RunContext
     public Task<Message> BlockedAsync(string reason, int? item, long? card, CancellationToken ct = default) =>
         _engine.BlockedAsync(this, reason, item, card ?? Card, ct);
 
+    /// <summary>blocked naming the requests the person approves (ids like "host:97", "tool:3", "folder:2", "ask:12"): the block clears when none is pending.</summary>
+    public Task<Message> BlockedAsync(string reason, int? item, long? card, IReadOnlyList<string>? requests, CancellationToken ct = default) =>
+        _engine.BlockedAsync(this, reason, item, card ?? Card, ct, requests);
+
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);
 
