@@ -15,8 +15,10 @@ namespace Yawble.Core.Bus;
 /// retro item is the fallback: one instruction for the Manager in its own deliverable, rooted by the app, so the completed one
 /// stays completed; queued at once when a member declares (scheduled work), and at the run's end when the Manager's declaring
 /// run fails, is stopped, ends without reading the digest, or is cut off by a stop (at the next start). A deliverable's
-/// retrospective is taken care of at most once, ever; a closed or expired one gets none (only deliverable_complete starts it); a
-/// retro's own deliverable gets none. A retro item is the lowest priority there is: it waits while any other run is queued,
+/// retrospective is taken care of at most once, ever; a closed or expired eventful one gets one too (uneventful ones none); a
+/// retro's own deliverable gets none. An eventful deliverable open for a long time gets checkpoint retro items (at most one per
+/// checkpoint window, never when nothing eventful happened since the last): each digest covers only its own stretch, and the
+/// final retro only what came after the last checkpoint. A retro item is the lowest priority there is: it waits while any other run is queued,
 /// and a Manager with other work does that first.
 /// </summary>
 public sealed partial class BusEngine
@@ -38,51 +40,53 @@ public sealed partial class BusEngine
         if (run.Member.Role != MemberRole.Manager)
             throw new BusRefusal("not_allowed", "deliverable_digest is the Manager's tool; ask the Manager if you need to know how a deliverable went");
         var correlation = deliverable ?? run.Items.Select(BusStore.RetroOf).FirstOrDefault(r => r is not null) ?? run.Correlation;
-        var input = await DigestInputAsync(run.Member.TeamId, correlation, ct)
+        var item = run.Items.FirstOrDefault(m => BusStore.RetroOf(m) == correlation);
+        var checkpoint = item is not null && BusStore.CheckpointWindowOf(item) is not null ? item : null;
+        var final = checkpoint is null && (item is not null || run.RetroDue == correlation);
+        var input = await DigestInputAsync(run.Member.TeamId, correlation, ct, checkpoint, final)
             ?? throw new BusRefusal("no_such_deliverable", $"deliverable {correlation} is not your team's");
         var text = DeliverableDigest.Build(input).Text;
         if (run.RetroDue == correlation) await WithGate(() => { run.RetroDigestRead = true; }, ct); // the retrospective due in this run is under way
         return text;
     }
 
-    /// <summary>Everything the digest reads, or null when the deliverable is not the team's. The bus under the gate; asks and transcripts outside it.</summary>
-    private async Task<DigestInput?> DigestInputAsync(long teamId, long correlation, CancellationToken ct)
+    /// <summary>
+    /// The part of a deliverable a digest covers, by the seqs of its thread: after <paramref name="Since"/> up to and including
+    /// <paramref name="Until"/> (long.MaxValue: to the end).
+    /// </summary>
+    private sealed record DigestWindow(long Since, long Until, string Label);
+
+    /// <summary>
+    /// Under the gate: the window of a checkpoint item, of a final retro (what came after the last checkpoint), or null for the
+    /// whole deliverable.
+    /// </summary>
+    private DigestWindow? WindowOf(long correlation, Message? checkpointItem, bool final)
     {
-        var bus = await WithGate(() =>
-        {
-            if (TeamOf(correlation) != teamId) return null;
-            var thread = _store.Deliverable(correlation);
-            var rows = _store.MemberRows(teamId);
-            var byId = rows.ToDictionary(m => m.Id);
-            var endings = thread.Where(m => m.Type is MessageTypes.Completed or MessageTypes.Failed)
-                .Select(m => (Run: Long(m, "runId"), Exit: ExitCodeOf(m))).Where(x => x.Run is not null)
-                .GroupBy(x => x.Run!.Value).ToDictionary(g => g.Key, g => g.Last().Exit);
-            var runs = _store.RunsOf(correlation).Select(r =>
-            {
-                var member = byId.GetValueOrDefault(r.MemberId);
-                var name = member?.Name ?? "(a removed member)";
-                return new DigestRun(r.Id, name, member?.Cli ?? "unknown", DeliverableDigest.CardOfRun(thread, name, r.CausationSeq),
-                    Time(r.StartedAt), r.EndedAt is null ? null : Time(r.EndedAt), r.State, r.FailureClass, endings.GetValueOrDefault(r.Id), r.Reason, null);
-            }).ToList();
-            var ends = thread.LastOrDefault(m => MessageTypes.DeliverableEnds.Contains(m.Type));
-            var state = !_store.DeliverableEnded(correlation) || ends is null ? "open"
-                : ends.Type switch { MessageTypes.DeliverableCompleted => "completed", MessageTypes.DeliverableClosed => "closed", _ => "expired" };
-            var team = rows.FirstOrDefault()?.Team ?? "";
-            var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
-            var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var now = _store.Clock.GetUtcNow();
-            var time = TimeSplitOf(correlation, thread, now);
-            return new DigestInput(correlation, team, state, thread, runs, [], _lease.LeaseUsesOf(correlation), testers, now, manager,
-                time?.MostWaitedOn, DeliverableCards(correlation, thread)) { HostRunWait = time?.HostRunWait };
-        }, ct);
+        if (checkpointItem is not null && BusStore.CheckpointWindowOf(checkpointItem) is { } w)
+            return new DigestWindow(w.Since, w.Until, w.Since > 0
+                ? $"checkpoint retro, between the previous checkpoint and this one ({Iso(checkpointItem.OccurredAt)}); the rest of the deliverable is not in it"
+                : $"checkpoint retro, from the start of the deliverable to this checkpoint ({Iso(checkpointItem.OccurredAt)}); the rest of the deliverable is not in it");
+        if (final && _store.LastRetroCheckpoint(correlation) is { } last)
+            return new DigestWindow(last.Until, long.MaxValue, $"since the last checkpoint ({Iso(last.At)}) to the end; what came before was looked back on at the checkpoints");
+        return null;
+    }
+
+    private static string Iso(DateTimeOffset at) => at.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>Everything the digest reads, or null when the deliverable is not the team's. The bus under the gate; asks and transcripts outside it.</summary>
+    private async Task<DigestInput?> DigestInputAsync(long teamId, long correlation, CancellationToken ct, Message? checkpointItem = null, bool final = false)
+    {
+        var bus = await WithGate(() => DigestInputUnderGate(teamId, correlation, checkpointItem, final, null), ct);
         if (bus is null) return null;
+        var windowed = checkpointItem is not null;
 
         var asks = new List<DigestAsk>();
         try
         {
-            foreach (var a in NetworkAsks?.Asks(pendingOnly: false, teamId: teamId) ?? [])
+            // A checkpoint leaves the asks to the final retro, so each is looked back on once.
+            foreach (var a in (windowed ? null : NetworkAsks?.Asks(pendingOnly: false, teamId: teamId)) ?? [])
                 if (a.Deliverable == correlation) asks.Add(new DigestAsk("host", a.MemberName, a.Host, a.Reason, a.State, a.Count));
-            foreach (var a in ToolAsks?.Asks(openOnly: false, teamId: teamId) ?? [])
+            foreach (var a in (windowed ? null : ToolAsks?.Asks(openOnly: false, teamId: teamId)) ?? [])
                 if (a.Deliverable == correlation) asks.Add(new DigestAsk("tool", a.MemberName, a.Tool, a.Reason, a.State, a.Count));
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -96,6 +100,46 @@ public sealed partial class BusEngine
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return r; }
         }).ToList();
         return bus with { Asks = asks, Runs = runs };
+    }
+
+    /// <summary>
+    /// The bus part of the digest input, under the gate (null when the deliverable is not the team's). <paramref name="window"/>
+    /// overrides the window <see cref="WindowOf"/> picks (the checkpoint sweep names its own).
+    /// </summary>
+    private DigestInput? DigestInputUnderGate(long teamId, long correlation, Message? checkpointItem, bool final, DigestWindow? window)
+    {
+        {
+            if (TeamOf(correlation) != teamId) return null;
+            var fullThread = _store.Deliverable(correlation);
+            window ??= WindowOf(correlation, checkpointItem, final);
+            var thread = window is null ? fullThread : [.. fullThread.Where(m => m.Seq > window.Since && m.Seq <= window.Until)];
+            DateTimeOffset? sinceAt = window is null ? null : fullThread.FirstOrDefault(m => m.Seq == window.Since)?.OccurredAt;
+            DateTimeOffset? untilAt = window is null || window.Until == long.MaxValue ? null : fullThread.FirstOrDefault(m => m.Seq == window.Until)?.OccurredAt;
+            var rows = _store.MemberRows(teamId);
+            var byId = rows.ToDictionary(m => m.Id);
+            var endings = fullThread.Where(m => m.Type is MessageTypes.Completed or MessageTypes.Failed)
+                .Select(m => (Run: Long(m, "runId"), Exit: ExitCodeOf(m))).Where(x => x.Run is not null)
+                .GroupBy(x => x.Run!.Value).ToDictionary(g => g.Key, g => g.Last().Exit);
+            var runs = _store.RunsOf(correlation).Where(r => window is null || (r.CausationSeq > window.Since && r.CausationSeq <= window.Until)).Select(r =>
+            {
+                var member = byId.GetValueOrDefault(r.MemberId);
+                var name = member?.Name ?? "(a removed member)";
+                return new DigestRun(r.Id, name, member?.Cli ?? "unknown", DeliverableDigest.CardOfRun(fullThread, name, r.CausationSeq),
+                    Time(r.StartedAt), r.EndedAt is null ? null : Time(r.EndedAt), r.State, r.FailureClass, endings.GetValueOrDefault(r.Id), r.Reason, null);
+            }).ToList();
+            var ends = fullThread.LastOrDefault(m => MessageTypes.DeliverableEnds.Contains(m.Type));
+            var state = !_store.DeliverableEnded(correlation) || ends is null ? "open"
+                : ends.Type switch { MessageTypes.DeliverableCompleted => "completed", MessageTypes.DeliverableClosed => "closed", _ => "expired" };
+            var team = rows.FirstOrDefault()?.Team ?? "";
+            var manager = rows.FirstOrDefault(m => m.Role == "manager")?.Name ?? "Manager";
+            var testers = rows.Where(Yawble.Core.Board.TesterRule.IsTester).Select(m => m.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var now = _store.Clock.GetUtcNow();
+            var time = window is null ? TimeSplitOf(correlation, thread, now) : null;
+            var leases = _lease.LeaseUsesOf(correlation).Where(l => window is null || ((sinceAt is null || l.AskedAt > sinceAt) && (untilAt is null || l.AskedAt <= untilAt))).ToList();
+            return new DigestInput(correlation, team, state, thread, runs, [], leases, testers, now, manager,
+                time?.MostWaitedOn, DeliverableCards(correlation, fullThread))
+            { HostRunWait = time?.HostRunWait, Window = window?.Label ?? "whole deliverable" };
+        }
     }
 
     /// <summary>
@@ -174,29 +218,123 @@ public sealed partial class BusEngine
         if (!_options.Retros) return false;
         var root = await WithGate(() => _store.Find(correlation), ct);
         if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null)) return false;
-        var input = await DigestInputAsync(declarer.TeamId, correlation, ct);
+        var input = await DigestInputAsync(declarer.TeamId, correlation, ct, null, final: true); // only what came after the last checkpoint
         if (input is null) return false;
         if (DeliverableDigest.Build(input).Counts.Eventful) return true;
         Log($"deliverable {correlation}: no retrospective, it was small and uneventful");
         return false;
     }
 
-    /// <summary>Under the gate: the deliverable still stands completed (not reopened, closed or expired since) and its retrospective was never taken care of.</summary>
+    /// <summary>Under the gate: the deliverable stands ended (not reopened since) and its final retrospective was never taken care of.</summary>
     private bool RetroStillWanted(long correlation)
     {
         if (!_store.DeliverableEnded(correlation)) return false; // reopened since: its next completion decides
         var end = _store.Deliverable(correlation).LastOrDefault(m => MessageTypes.DeliverableEnds.Contains(m.Type));
-        return end?.Type == MessageTypes.DeliverableCompleted && !_store.RetroHandled(correlation);
+        return end is not null && !_store.RetroHandled(correlation);
     }
+
+    /// <summary>The retro item's text: a completed deliverable's keeps its wording; a closed or expired one says so.</summary>
+    public static string RetroEndedText(long deliverable, string endType) => endType switch
+    {
+        MessageTypes.DeliverableClosed => $"Deliverable {deliverable} was closed: do its retrospective (skills_get retrospective).",
+        MessageTypes.DeliverableExpired => $"Deliverable {deliverable} expired: do its retrospective (skills_get retrospective).",
+        _ => RetroText(deliverable),
+    };
 
     /// <summary>Under the gate: publishes the retro item when <see cref="RetroStillWanted"/>. The check and the publish are one step, so never two.</summary>
     private void PublishRetroItem(long teamId, long correlation)
     {
         if (!RetroStillWanted(correlation)) return;
         if (_store.TeamMembers(teamId).SingleOrDefault(m => m.Role == MemberRole.Manager) is not { } manager) return;
+        var endType = _store.Deliverable(correlation).Last(m => MessageTypes.DeliverableEnds.Contains(m.Type)).Type;
         Publish(new NewMessage(MessageTypes.Instruction(manager),
-            BatchText.InstructionPayload(RetroText(correlation), new JsonObject { [RetroMarker] = correlation }), MessageTypes.HostSource));
+            BatchText.InstructionPayload(RetroEndedText(correlation, endType), new JsonObject { [RetroMarker] = correlation }), MessageTypes.HostSource));
         Log($"deliverable {correlation}: retrospective queued for {manager.Qualified}");
+    }
+
+    // ------------------------------------------------------------------ closed and expired deliverables, and checkpoints of open ones
+
+    /// <summary>How long a deliverable stays open before its first checkpoint retro, and between two (when it was eventful).</summary>
+    public static readonly TimeSpan DefaultCheckpointEvery = TimeSpan.FromHours(4);
+
+    private DateTimeOffset _nextCheckpointSweep = DateTimeOffset.MinValue;
+    private static readonly TimeSpan CheckpointSweepInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>Under the gate: whether the deliverable is a retro's or a lessons review's own (those get none) or retros are off.</summary>
+    private bool RetroExcluded(long correlation) =>
+        !_options.Retros || (_store.Find(correlation) is { } root && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null));
+
+    /// <summary>
+    /// Under the gate, right after a deliverable was closed or expired: its retro item when it was eventful (what came after the last
+    /// checkpoint; the asks are not read here). Never fails the caller: a problem is logged.
+    /// </summary>
+    private void RetroAfterEndUnderGate(long teamId, long correlation)
+    {
+        try
+        {
+            if (RetroExcluded(correlation)) return;
+            var input = DigestInputUnderGate(teamId, correlation, null, true, null);
+            if (input is null || !DeliverableDigest.Build(input).Counts.Eventful) return;
+            PublishRetroItem(teamId, correlation);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log($"deliverable {correlation}: could not decide its retrospective: {e.Message}");
+        }
+    }
+
+    /// <summary>Called by the pump pass (under the gate), at most every few minutes.</summary>
+    private void SweepRetroCheckpointsIfDue()
+    {
+        var wall = DateTimeOffset.UtcNow;
+        if (wall < _nextCheckpointSweep) return;
+        _nextCheckpointSweep = wall + CheckpointSweepInterval;
+        try { SweepRetroCheckpoints(_store.Clock.GetUtcNow()); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log($"retro checkpoint sweep failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    /// <summary>Tests call it with their own clock: the number of checkpoint retro items queued as of <paramref name="now"/>.</summary>
+    public Task<int> SweepRetroCheckpointsAsync(DateTimeOffset now, CancellationToken ct = default) => WithGate(() => SweepRetroCheckpoints(now), ct);
+
+    /// <summary>
+    /// Under the gate: an open deliverable that has been open for the checkpoint time since its first message or its last checkpoint,
+    /// and had something eventful happen since the last checkpoint, gets a checkpoint retro item for the Manager: the usual low-priority
+    /// item, its digest covering only that stretch. Nothing eventful since: nothing queued and no checkpoint recorded, so the stretch
+    /// goes on until something happens.
+    /// </summary>
+    private int SweepRetroCheckpoints(DateTimeOffset now)
+    {
+        if (!_options.Retros) return 0;
+        var queued = 0;
+        foreach (var team in _store.Teams())
+        {
+            if (_store.TeamMembers(team.Id).SingleOrDefault(m => m.Role == MemberRole.Manager) is not { } manager) continue;
+            foreach (var w in _store.DeliverablesOf(team.Name, -1))
+            {
+                if (now - w.First < _options.RetroCheckpointEvery) continue;
+                if (_store.DeliverableEnded(w.Id) || RetroExcluded(w.Id)) continue;
+                var last = _store.LastRetroCheckpoint(w.Id);
+                if (now - (last?.At ?? w.First) < _options.RetroCheckpointEvery) continue;
+                var thread = _store.Deliverable(w.Id);
+                if (thread.Count == 0 || thread[^1].Seq <= (last?.Until ?? 0)) continue;
+                var since = last?.Until ?? 0;
+                var until = thread[^1].Seq;
+                var window = new DigestWindow(since, until, "checkpoint");
+                var input = DigestInputUnderGate(team.Id, w.Id, null, false, window);
+                if (input is null || !DeliverableDigest.Build(input).Counts.Eventful) continue;
+                Publish(new NewMessage(MessageTypes.Instruction(manager),
+                    BatchText.InstructionPayload(
+                        $"Deliverable {w.Id} is still open and has had trouble: do a checkpoint retrospective of what happened since the last one (skills_get retrospective).",
+                        new JsonObject { [RetroMarker] = w.Id, [BusStore.RetroSinceField] = since, [BusStore.RetroUntilField] = until }),
+                    MessageTypes.HostSource));
+                Log($"deliverable {w.Id}: checkpoint retrospective queued for {manager.Qualified}");
+                queued++;
+            }
+        }
+        return queued;
     }
 
     /// <summary>

@@ -35,6 +35,9 @@ public sealed record DigestInput(
 {
     /// <summary>From the same time split: the host run it waited on longest; null when it never waited on one.</summary>
     public HostRunWaited? HostRunWait { get; init; }
+
+    /// <summary>Which part of the deliverable the digest covers (whole deliverable, since a checkpoint, between two checkpoints); null says nothing.</summary>
+    public string? Window { get; init; }
 }
 
 /// <summary>The digest's own counts: what <see cref="Eventful"/> decides on, and what its first lines say.</summary>
@@ -140,6 +143,7 @@ public static partial class DeliverableDigest
             $"Counts: runs not completed {counts.RunsNotCompleted}; failed commands {counts.FailedCommands}; told again {counts.Retold}; " +
             $"sent back {counts.SendBacks}; blocked {counts.Blocked}; questions to the person {counts.Questions}; host asks {counts.NetworkAsks}; tool asks {counts.ToolAsks}.",
         };
+        if (input.Window is { } window) lines.Insert(1, $"Window: {window}.");
         // Who the deliverable's Waiting on a teammate time was spent waiting on most; absent when it never waited.
         if (input.MostWaitedOn is { } mostWaitedOn) lines.Add(mostWaitedOn.Text);
         // The time it waited on a program run on this computer (not blocked, not idle), and on which run; absent when none.
