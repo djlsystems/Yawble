@@ -1364,7 +1364,7 @@ since, nothing runs and the new list waits. The outcome is posted in the chat an
 Typing yes in the chat still works. When a program fails and its output does not show why, the
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
-holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team; a team's own programs are also on its **Settings > Programs** tab (the same list, for that team only). Both have
 **Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
 a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; while
 Save runs, the dialog stays open, and if Save fails, it shows the error. **Browse…** next to **Program** picks the
