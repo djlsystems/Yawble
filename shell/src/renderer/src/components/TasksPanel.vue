@@ -25,7 +25,7 @@ import TaskAskCard from './TaskAskCard.vue';
  * with the same three answers as their card in Needs you. An entry's Advanced opens its options in a dialog, and "Add a
  * program yourself" opens the same dialog empty.
  */
-const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
+const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; /** One team's own Settings tab: no Team picker. */ single?: boolean }>();
 const api = resolveApi(props.api);
 
 const teamId = ref<number | null>(props.teams[0]?.id ?? null);
@@ -173,8 +173,9 @@ const approvalText = (t: HostTaskInfo) =>
       : t.origin === 'request' ? 'Allowed once: you are asked each time' : 'You are asked each time';
 const whereText = (t: HostTaskInfo) => t.def.folder ? t.def.folder
   : `the repository ${t.def.repo}${t.def.workdir && t.def.workdir !== '.' ? `, folder ${t.def.workdir}` : ''}`;
+/** An entry shows its stored description when it has one (an edited description replaces the request's reason); else who asked and why. */
 const askedText = (t: HostTaskInfo) => t.origin === 'request'
-  ? `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
+  ? t.def.description ? t.def.description : `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
   : t.def.description ? `You set this up: ${t.def.description}` : 'You set this up.';
 const lastText = (t: HostTaskInfo) => {
   const r = t.lastRun;
@@ -229,7 +230,7 @@ onMounted(load);
       A team can have up to {{ MAX_WAITING_ASKS }} requests waiting for you at once. Past that, its agents are told to wait until you answer, or you can add the program yourself.
     </p>
     <div class="row">
-      <label>Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
+      <label v-if="!single">Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
       <button class="link" data-test="task-add" aria-haspopup="dialog" :disabled="teamId === null || busy" @click="openForm('')">Add a program yourself</button>
     </div>
     <p v-if="error" class="error" data-test="tasks-error">{{ error }}</p>
