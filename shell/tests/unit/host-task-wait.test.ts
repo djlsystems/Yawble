@@ -291,7 +291,7 @@ describe('the quit question', () => {
   it('one running host run (no agent running): its own line, and Wait until they finish / Stop them and quit / Cancel', () => {
     const q = quitQuestion(0, 0, [task('test-ref', { runId: 59, team: 'Yawble Ops' })], { now: NOW })!;
     expect(q.message).toBe('1 host run is running on this computer.');
-    expect(q.detail).toBe('Run 59, Yawble Ops, test-ref, running 6m: quitting stops it\n\n'
+    expect(q.detail).toBe('Run #59, Yawble Ops, test-ref, running 6m: quitting stops it\n\n'
       + 'Wait until they finish: Yawble quits by itself when the last one ends.\n'
       + 'Stop them and quit: Yawble stops it (recorded as stopped), then quits.\n'
       + 'Cancel: Yawble and the runs keep going.');
@@ -309,8 +309,8 @@ describe('the quit question', () => {
     ];
     const q = quitQuestion(3, 1, runs, { now: NOW })!;
     expect(q.message).toBe('2 agents, 1 script running. 1 host run is running and 1 is queued on this computer.');
-    expect(q.detail).toBe('Run 58, Yawble Ops, test-ref (commit 1a2b3c4d5e6f7a8…), running 1h 11m: quitting stops it\n'
-      + 'Run 59, Yawble Ops, test-ref, queued behind run 58: quitting cancels it\n\n'
+    expect(q.detail).toBe('Run #58, Yawble Ops, test-ref (commit 1a2b3c4d5e6f7a8…), running 1h 11m: quitting stops it\n'
+      + 'Run #59, Yawble Ops, test-ref, queued behind #58: quitting cancels it\n\n'
       + 'Wait until they finish: Yawble quits by itself when the last one ends (agents still working then are stopped).\n'
       + 'Stop them and quit: Yawble stops them (recorded as stopped), then quits.\n'
       + 'Cancel: Yawble and the runs keep going.');
@@ -340,7 +340,7 @@ describe('the quit question', () => {
   it('restart to update: the same question in restart words; agents alone do not ask (the banner asked)', () => {
     const q = quitQuestion(2, 0, [task('test-ref', { runId: 59, team: 'Yawble Ops' })], { kind: 'restart', now: NOW })!;
     expect(q.message).toBe('1 host run is running on this computer.');
-    expect(q.detail).toBe('Run 59, Yawble Ops, test-ref, running 6m: restarting stops it\n\n'
+    expect(q.detail).toBe('Run #59, Yawble Ops, test-ref, running 6m: restarting stops it\n\n'
       + 'Wait until they finish: Yawble restarts to update by itself when the last one ends.\n'
       + 'Stop them and restart: Yawble stops it (recorded as stopped), then restarts to update.\n'
       + 'Cancel: Yawble and the runs keep going.');
@@ -373,7 +373,7 @@ describe('Stop them and quit', () => {
       { runId: 59, task: 'test-ref', stopped: true, text: 'run 59 stopped' },
       { runId: 58, task: 'test-ref', stopped: true, text: 'run 58 stopped' },
     ]);
-    expect(stopLogLine(got[2])).toBe('run 58 (test-ref) stopped: run 58 stopped');
+    expect(stopLogLine(got[2])).toBe('run #58 (test-ref) stopped: run 58 stopped');
   });
 
   it('a refused, failed, unreadable or late stop is reported and the others still go; the log says it quits anyway', async () => {
@@ -398,8 +398,8 @@ describe('Stop them and quit', () => {
       [0, false, 'its run number is not known'],
     ]);
     expect(c.pending()).toBe(0);
-    expect(stopLogLine(got[0])).toBe('run 1 (a) did not stop: it had already ended; quitting anyway, as the person chose Stop them and quit');
-    expect(stopLogLine(got[1], 'restart')).toBe('run 2 (b) did not stop: the core is not running; restarting anyway, as the person chose Stop them and restart');
+    expect(stopLogLine(got[0])).toBe('run #1 (a) did not stop: it had already ended; quitting anyway, as the person chose Stop them and quit');
+    expect(stopLogLine(got[1], 'restart')).toBe('run #2 (b) did not stop: the core is not running; restarting anyway, as the person chose Stop them and restart');
   });
 
   it('waits longer than the core does for a stop (10 s) before calling it late', async () => {
@@ -454,7 +454,7 @@ describe('what each answer does (the quit flow with fakes)', () => {
   it('Stop them and quit stops each listed run, then quits', async () => {
     const f = await quitFlow(1, [{ ...overview(), hostTasks: [task('test-ref', { runId: 58 }), task('test-ref', { runId: 59, state: 'queued' })] }]);
     expect(f.stops).toEqual([59, 58]);
-    expect(f.log).toEqual(['run 59 (test-ref) stopped: stopped', 'run 58 (test-ref) stopped: stopped']);
+    expect(f.log).toEqual(['run #59 (test-ref) stopped: stopped', 'run #58 (test-ref) stopped: stopped']);
     expect(f.quits).toBe(1);
   });
 
@@ -543,7 +543,7 @@ describe('host tasks in app.overview', () => {
     expect(queued).toMatchObject({ state: 'queued', values: { commit: '1a2b3c4', n: '3' }, requestedBy: 'Manager', waitsFor: 58 });
     expect(odd).toMatchObject({ state: 'running', values: null, requestedBy: null, waitsFor: null }); // waitsFor only for a queued run
     const w = (v: unknown) => hostTasksOf({ hostTasks: [{ task: 't', state: 'queued', waitsFor: v }] })![0].waitsFor;
-    expect([w({ runId: 58 }), w('58'), w(0), w(-1), w(1.5), w('x'), w(null)]).toEqual([58, 58, null, null, null, null, null]);
+    expect([w({ runId: 58 }), w('58'), w(0), w(-1), w(1.5), w('x'), w(null)]).toEqual([58, '58', null, null, null, 'x', null]);
     expect(hostTasksOf({ hostTasks: [{ task: 't', values: {} }] })![0].values).toBeNull();
   });
 
@@ -557,8 +557,8 @@ describe('host tasks in app.overview', () => {
     expect(elapsedWords(at, t0 + 120 * 60_000)).toBe('2h');
     expect(elapsedWords('', t0)).toBe('');
     expect(elapsedWords('not a date', t0)).toBe('');
-    expect(hostRunLine(task('t', { runId: 0, team: null, startedAt: '' }), NOW)).toBe('A run, t, running: quitting stops it');
-    expect(hostRunLine(task('t', { state: 'queued' }), NOW, 'restart')).toBe('Run 41, Deploy, t, queued: restarting cancels it');
+    expect(hostRunLine(task('t', { runId: null, team: null, startedAt: '' }), NOW)).toBe('A run, t, running: quitting stops it');
+    expect(hostRunLine(task('t', { state: 'queued' }), NOW, 'restart')).toBe('Run #41, Deploy, t, queued: restarting cancels it');
     expect(hostRunsCount([task('a', { state: 'queued' }), task('b', { state: 'queued' })])).toBe('2 host runs are queued');
     expect(hostRunsCount([task('a'), task('b')])).toBe('2 host runs are running');
     expect(hostTasksRunning([task('a', { state: 'queued' })])).toBe('a (Deploy) is queued on this computer');
@@ -596,18 +596,18 @@ describe('a host run covered by another run', () => {
     const plain = { task: 't', runId: 60, state: 'queued', waitsFor: 59 };
     const before = hostTasksOf({ hostTasks: [plain] })!;
     expect(before[0]).not.toHaveProperty('coveredBy');
-    for (const coveredBy of [null, 'run 59', { runId: 0, relation: 'same' }, { runId: 59, relation: 'other' }, { runId: '59', relation: 'same' }]) {
+    for (const coveredBy of [null, 'run 59', { runId: 0, relation: 'same' }, { runId: 59, relation: 'other' }, { runId: [], relation: 'same' }]) {
       expect(hostTasksOf({ hostTasks: [{ ...plain, coveredBy }] })).toEqual(before);
     }
   });
 
   it('says which run covers it in the quit question, counted apart from the queue', () => {
     const fold = task('t', { runId: 60, state: 'queued', coveredBy: ancestor });
-    expect(hostRunLine(fold, NOW)).toBe('Run 60, Deploy, t, covered by run 59, so it ends with that run: quitting cancels it');
+    expect(hostRunLine(fold, NOW)).toBe('Run #60, Deploy, t, covered by #59, so it ends with that run: quitting cancels it');
     expect(hostRunsCount([task('a', { runId: 59 }), fold])).toBe('1 host run is running and 1 is covered by another run');
     expect(hostRunsCount([task('a', { runId: 59 }), task('b', { state: 'queued' }), fold])).toBe('1 host run is running, 1 is queued and 1 is covered by another run');
     expect(hostRunsCount([fold])).toBe('1 host run is covered by another run');
-    expect(hostTasksRunning([task('a'), fold])).toBe('a (Deploy) and t (Deploy, covered by run 59) are running or queued on this computer');
+    expect(hostTasksRunning([task('a'), fold])).toBe('a (Deploy) and t (Deploy, covered by #59) are running or queued on this computer');
     const q = quitQuestion(0, 0, [task('a', { runId: 59 }), fold], { now: NOW })!;
     expect(q.message).toBe('1 host run is running and 1 is covered by another run on this computer.');
   });

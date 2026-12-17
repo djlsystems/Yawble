@@ -77,20 +77,20 @@ describe('host run counts and words', () => {
 
   it('a chip names the run, its task and its time; a queued one what it waits behind; with the team on a page of every team', () => {
     const now = Date.parse('2026-12-05T10:06:30Z');
-    expect(hostRunChip(run({ startedAt: '2026-12-05T10:00:00Z' }), now)).toBe('Run 59 · test-ref · 6m');
-    expect(hostRunChip(run({ runId: 60, task: 'build', state: 'queued', waitsFor: 59 }), now)).toBe('Run 60 · build · queued behind run 59');
-    expect(hostRunChip(run({ runId: 60, state: 'queued' }), now)).toBe('Run 60 · test-ref · queued');
-    expect(hostRunChip(run({ startedAt: '' }), now)).toBe('Run 59 · test-ref · running');
-    expect(hostRunChip(run({ startedAt: '2026-12-05T10:00:00Z' }), now, true)).toBe('Run 59 · Yawble Ops · test-ref · 6m');
-    expect(hostRunTitle(run({ values: { commit: '1a2b3c4' } }))).toBe('Run 59 (test-ref, commit 1a2b3c4), of Yawble Ops, asked by Manager, in deliverable 12. Click to see its log live.');
-    expect(hostRunTitle(run({ requestedBy: null, member: null, deliverable: null, team: null }))).toBe('Run 59 (test-ref), asked by you. Click to see its log live.');
+    expect(hostRunChip(run({ startedAt: '2026-12-05T10:00:00Z' }), now)).toBe('Run #59 · test-ref · 6m');
+    expect(hostRunChip(run({ runId: 60, task: 'build', state: 'queued', waitsFor: 59 }), now)).toBe('Run #60 · build · queued behind #59');
+    expect(hostRunChip(run({ runId: 60, state: 'queued' }), now)).toBe('Run #60 · test-ref · queued');
+    expect(hostRunChip(run({ startedAt: '' }), now)).toBe('Run #59 · test-ref · running');
+    expect(hostRunChip(run({ startedAt: '2026-12-05T10:00:00Z' }), now, true)).toBe('Run #59 · Yawble Ops · test-ref · 6m');
+    expect(hostRunTitle(run({ values: { commit: '1a2b3c4' } }))).toBe('Run #59 (test-ref, commit 1a2b3c4), of Yawble Ops, asked by Manager, in deliverable 12. Click to see its log live.');
+    expect(hostRunTitle(run({ requestedBy: null, member: null, deliverable: null, team: null }))).toBe('Run #59 (test-ref), asked by you. Click to see its log live.');
   });
 
-  it('the member line: "waiting on host run 59 (test-ref, 6m)"; queued: "(build, queued)"; not while the member runs', () => {
+  it('the member line: "waiting on host run #59 (test-ref, 6m)"; queued: "(build, queued)"; not while the member runs', () => {
     const now = Date.parse('2026-12-05T10:06:30Z');
     const w = { runId: 59, task: 'test-ref', startedAt: '2026-12-05T10:00:00Z', state: 'running' as const };
-    expect(hostWaitLine(w, now)).toBe('waiting on host run 59 (test-ref, 6m)');
-    expect(hostWaitLine({ ...w, runId: 60, task: 'build', state: 'queued' }, now)).toBe('waiting on host run 60 (build, queued)');
+    expect(hostWaitLine(w, now)).toBe('waiting on host run #59 (test-ref, 6m)');
+    expect(hostWaitLine({ ...w, runId: 60, task: 'build', state: 'queued' }, now)).toBe('waiting on host run #60 (build, queued)');
     expect(hostWaitOf({ state: 'idle', waitingOnHostRun: w })).toBe(w);
     expect(hostWaitOf({ state: 'running', waitingOnHostRun: w })).toBeNull();
     expect(hostWaitOf({ state: 'idle', waitingOnHostRun: null })).toBeNull();
@@ -115,8 +115,8 @@ describe('chips that open the live view', () => {
   it('a click opens that run; the task name is plain text, never markup', async () => {
     const evil = '<img src=x onerror="window.__pwned=1"><b>x</b>';
     const w = keep(mount(HostRunChips, { props: { runs: [run(), run({ runId: 60, task: evil, state: 'queued', waitsFor: 59 })] } }));
-    expect(w.get('[data-test="host-run-59"]').text()).toBe('Run 59 · test-ref · 6m');
-    expect(w.get('[data-test="host-run-60"]').text()).toBe(`Run 60 · ${evil} · queued behind run 59`);
+    expect(w.get('[data-test="host-run-59"]').text()).toBe('Run #59 · test-ref · 6m');
+    expect(w.get('[data-test="host-run-60"]').text()).toBe(`Run #60 · ${evil} · queued behind #59`);
     expect(w.find('img').exists()).toBe(false);
     expect(w.find('b').exists()).toBe(false);
     await w.get('[data-test="host-run-60"]').trigger('click');
@@ -178,7 +178,7 @@ describe('the team page', () => {
     expect(w.get('[data-test="kpi-host-queued"]').text()).toBe('· 1 queued');
     expect(w.get('[data-test="team-title"]').text()).toContain('0 running · 0 queued · 1 host run · 1 queued');
     const chips = w.get('[data-test="team-host-runs"]');
-    expect(chips.findAll('button').map((b) => b.text())).toEqual(['Run 59 · test-ref · 6m', 'Run 60 · build · queued behind run 59']);
+    expect(chips.findAll('button').map((b) => b.text())).toEqual(['Run #59 · test-ref · 6m', 'Run #60 · build · queued behind #59']);
     await chips.get('[data-test="host-run-59"]').trigger('click');
     expect(openRunId.value).toBe(59);
   });
@@ -210,18 +210,18 @@ describe('a member waiting on its host run', () => {
   const api = { call: async () => ({}), onEvent: () => () => {} } as unknown as YawbleApi;
   const pane = (c: AgentCard) => keep(mount(MemberPane, { props: { card: c, api }, global: { stubs: { TerminalApp: true, FolderAsks: true } } }));
 
-  it('says "waiting on host run 59 (test-ref, 6m)" instead of idle; a click opens the run', async () => {
+  it('says "waiting on host run #59 (test-ref, 6m)" instead of idle; a click opens the run', async () => {
     const w = pane(card({ waitingOnHostRun: wait }));
     expect(w.get('[data-test="agent-face-state"]').text()).toBe('Waiting on a host run');
     const line = w.get('[data-test="agent-host-run-wait"]');
-    expect(line.text()).toBe('waiting on host run 59 (test-ref, 6m)');
+    expect(line.text()).toBe('waiting on host run #59 (test-ref, 6m)');
     await line.trigger('click');
     expect(openRunId.value).toBe(59);
   });
 
-  it('queued: "waiting on host run 60 (build, queued)"', () => {
+  it('queued: "waiting on host run #60 (build, queued)"', () => {
     const w = pane(card({ waitingOnHostRun: { runId: 60, task: 'build', startedAt: ago(MIN), state: 'queued' } }));
-    expect(w.get('[data-test="agent-host-run-wait"]').text()).toBe('waiting on host run 60 (build, queued)');
+    expect(w.get('[data-test="agent-host-run-wait"]').text()).toBe('waiting on host run #60 (build, queued)');
   });
 
   it('a member that runs, or has no run going, shows as before', () => {
@@ -236,14 +236,14 @@ describe('a member waiting on its host run', () => {
   it('a member with a question keeps "Waiting on you"; the run is still named', () => {
     const w = pane(card({ attention: 'decision', decisionId: 4, waitingOnHostRun: wait }));
     expect(w.get('[data-test="agent-face-state"]').text()).not.toBe('Waiting on a host run');
-    expect(w.get('[data-test="agent-host-run-wait"]').text()).toBe('waiting on host run 59 (test-ref, 6m)');
+    expect(w.get('[data-test="agent-host-run-wait"]').text()).toBe('waiting on host run #59 (test-ref, 6m)');
   });
 
   it('the Monitor\'s wall says the same line under an idle member, and the agent\'s own line otherwise', async () => {
     const cards = [card({ waitingOnHostRun: wait, statusLine: 'old line' }), card({ member: { ...card().member, id: 8, name: 'DeveloperAda', role: 'member' }, statusLine: 'Writing tests' })];
     const { api: core } = fakeApi({ 'monitor.snapshot': () => [{ id: 3, members: cards }] });
     const [t] = await membersReader(core)([team()]);
-    expect(t.members.map((m) => m.statusLine)).toEqual(['waiting on host run 59 (test-ref, 6m)', 'Writing tests']);
+    expect(t.members.map((m) => m.statusLine)).toEqual(['waiting on host run #59 (test-ref, 6m)', 'Writing tests']);
   });
 });
 
@@ -258,9 +258,9 @@ describe('the Board', () => {
     const w = keep(mount(BoardView, { props: { api, pollMs: 60_000 } }));
     await flushPromises();
     const box = () => w.find('[data-test="lane-in-progress"] [data-test="board-host-runs"]');
-    expect(box().findAll('button').map((b) => b.text())).toEqual(['Run 59 · Yawble Ops · test-ref · 6m', 'Run 70 · Other · build · 6m']);
+    expect(box().findAll('button').map((b) => b.text())).toEqual(['Run #59 · Yawble Ops · test-ref · 6m', 'Run #70 · Other · build · 6m']);
     await w.get('[data-test="board-team"]').setValue('Other');
-    expect(box().findAll('button').map((b) => b.text())).toEqual(['Run 70 · build · 6m']);
+    expect(box().findAll('button').map((b) => b.text())).toEqual(['Run #70 · build · 6m']);
     await w.get('[data-test="board-team"]').setValue('');
     await w.get('[data-test="board-member"]').setValue('Manager');
     expect(box().findAll('button').map((b) => b.attributes('data-test'))).toEqual(['host-run-59']);
@@ -301,7 +301,7 @@ describe('the Timeline: waiting on a host run', () => {
       time: {
         createdAt: t0, startedAt: t0, endedAt: t2, endedHow: 'completed', open: false, overallMs: 2 * H, rebuilt: false,
         breakdown: [{ category: 'agent-working', ms: H }, { category: 'waiting-on-host-run', ms: H }],
-        hostRunWait: { runId: 59, task: 'test-ref', ms: H, text: 'waiting on host run 59 (test-ref)' },
+        hostRunWait: { runId: 59, task: 'test-ref', ms: H, text: 'waiting on host run #59 (test-ref)' },
       },
       rows: [{ card: 1, member: 'Manager', title: 'Run the tests', bands: [{ category: 'agent-working', start: t0, end: t1 }, { category: 'waiting-on-host-run', start: t1, end: t2 }] } as any],
       summary: [{ category: 'agent-working', start: t0, end: t1 }, { category: 'waiting-on-host-run', start: t1, end: t2 }] as any,
@@ -312,10 +312,10 @@ describe('the Timeline: waiting on a host run', () => {
     openTimeline({ kind: 'deliverable', id: 12, title: 'Tests' });
     await flushPromises();
     const row = document.body.querySelector('[data-test="timeline-breakdown-row"][data-category="waiting-on-host-run"]')!;
-    expect(row.textContent).toContain('Waiting on a host run · run 59 (test-ref)');
+    expect(row.textContent).toContain('Waiting on a host run · run #59 (test-ref)');
     expect(document.body.querySelector('[data-test="timeline-legend"]')!.textContent).toContain('Waiting on a host run');
     const longest = document.body.querySelector('[data-test="timeline-host-run-wait"]')!;
-    expect(longest.textContent).toContain('Host run waited on longest: run 59 (test-ref) (1h 00m 00s)');
+    expect(longest.textContent).toContain('Host run waited on longest: run #59 (test-ref) (1h 00m 00s)');
     (document.body.querySelector('[data-test="timeline-host-run-open"]') as HTMLElement).click();
     expect(openRunId.value).toBe(59);
     void w;
