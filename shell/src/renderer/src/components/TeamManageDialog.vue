@@ -27,6 +27,7 @@ import TeamReadWeb from './TeamReadWeb.vue';
 import TeamSecretsUsed from './TeamSecretsUsed.vue';
 import TeamFolders from './TeamFolders.vue';
 import TeamScripts from './TeamScripts.vue';
+import TasksPanel from './TasksPanel.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
@@ -42,7 +43,7 @@ const props = defineProps<{ team: TeamSummary; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; changed: []; deleted: [] }>();
 const api = resolveApi(props.api);
 
-type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'scripts' | 'reset' | 'delete';
+type Tab = 'general' | 'hiring' | 'state' | 'repos' | 'env' | 'network' | 'folders' | 'integrations' | 'scripts' | 'programs' | 'reset' | 'delete';
 const tab = ref<Tab>('general');
 const tabs: { id: Tab; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -54,6 +55,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'folders', label: 'Folders' },
   { id: 'integrations', label: 'Integrations' },
   { id: 'scripts', label: 'Scripts' },
+  { id: 'programs', label: 'Programs' },
   { id: 'reset', label: 'Reset' },
   { id: 'delete', label: 'Delete' },
 ];
@@ -478,6 +480,10 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
 
     <section v-else-if="tab === 'scripts'" class="pane" data-test="team-scripts-tab">
       <div class="block"><TeamScripts :team-id="team.id" :team-name="team.name" :api="api" @changed="emit('changed')" /></div>
+    </section>
+
+    <section v-else-if="tab === 'programs'" class="pane" data-test="team-programs-tab">
+      <TasksPanel :api="api" :teams="[team]" single />
     </section>
 
     <section v-else-if="tab === 'integrations'" class="pane" data-test="team-integrations">
