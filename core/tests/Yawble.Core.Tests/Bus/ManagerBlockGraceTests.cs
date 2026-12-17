@@ -69,9 +69,11 @@ public class ManagerBlockGraceTests
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wakes = 0;
         var runner = new ScriptedRunner();
         runner.On("Alpha/Manager", async (run, ct) =>
         {
+            if (Interlocked.Increment(ref wakes) > 1) return RunResult.Ok; // woken again by Dev's end: nothing more to say
             await run.TellAsync("Dev", "build it", ct);
             await run.BlockedAsync("pick the vendor", ct: ct);
             return RunResult.Ok;
@@ -107,9 +109,11 @@ public class ManagerBlockGraceTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wakes = 0;
         var runner = new ScriptedRunner();
         runner.On("Alpha/Manager", async (run, ct) =>
         {
+            if (Interlocked.Increment(ref wakes) > 1) return RunResult.Ok; // woken again by Dev's end: nothing more to say
             await run.TellAsync("Dev", "build it", ct);
             await run.BlockedAsync("pick the vendor", ct: ct);
             started.TrySetResult();
@@ -165,4 +169,5 @@ public class ManagerBlockGraceTests
         }
     }
 }
+
 
