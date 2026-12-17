@@ -119,6 +119,28 @@ describe('Delete for selected members', () => {
     expect(picked).toEqual(['TesterBea']);
   });
 
+  it('when every remove fails, shows each refusal, and keeps all the deletable members selected', async () => {
+    const { w, removed, calls } = await page(all(), { 1: 'no zoe', 4: 'no bea' });
+    await openDelete(w);
+    await w.get('[data-test=members-delete-confirm]').trigger('click');
+    await flushPromises();
+    expect(removed).toEqual([]);
+    expect(calls.filter((c) => c === 'members.remove')).toHaveLength(2);
+    expect(text(w, '[data-test="members-delete-row-DeveloperZoe"]')).toContain('no zoe');
+    expect(text(w, '[data-test="members-delete-row-TesterBea"]')).toContain('no bea');
+    await w.get('[data-test=members-delete-cancel]').trigger('click');
+    await flushPromises();
+    const picked = w.findAll('[data-test=members-row]').filter((r) => (r.find('input[type=checkbox]').element as HTMLInputElement | null)?.checked).map((r) => r.attributes('data-member')).sort();
+    expect(picked).toEqual(['DeveloperZoe', 'TesterBea']);
+  });
+
+  it('with nothing selected there is no toolbar and no Delete', async () => {
+    const { w } = await page(all());
+    await w.get('[data-test=member-view-details]').trigger('click');
+    expect(w.find('[data-test=members-toolbar]').exists()).toBe(false);
+    expect(w.find('[data-test=members-delete]').exists()).toBe(false);
+  });
+
   it('does not show Delete… in a read-only view', async () => {
     applyRemoteAccess('read');
     const { w } = await page(all());
