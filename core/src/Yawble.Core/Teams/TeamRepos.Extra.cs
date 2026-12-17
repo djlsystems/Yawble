@@ -101,7 +101,7 @@ public sealed partial class TeamRepos
         using var r = cmd.ExecuteReader();
         var list = new List<ExtraRepo>();
         while (r.Read())
-            list.Add(new ExtraRepo(teamId, r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetString(3), r.StringOrNull(4)));
+            list.Add(new ExtraRepo(teamId, r.GetString(0), WholeRepoPath(c, teamId, r.GetString(1)), r.GetInt64(2) == 1, r.GetString(3), r.StringOrNull(4)));
         return list;
     }
 
@@ -139,9 +139,10 @@ public sealed partial class TeamRepos
             if (RepoOf(teamId) is { } primary && string.Equals(Path.GetFullPath(primary.Path), full, PathComparison))
                 throw new ArgumentException($"{full} is already team {team}'s main repository");
             baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
-            Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
-                ("$t", teamId), ("$n", repoName), ("$p", full), ("$w", writable ? 1 : 0), ("$b", baseBranch),
-                ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
+            using (var c = Open())
+                c.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
+                    ("$t", teamId), ("$n", repoName), ("$p", StoredRepoPath(c, teamId, full)), ("$w", writable ? 1 : 0), ("$b", baseBranch),
+                    ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
         }
         catch (Exception) when (cloned)
         {

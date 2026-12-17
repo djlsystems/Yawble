@@ -179,6 +179,8 @@ public sealed partial class TeamRepos
             }
 
             var oldSource = plan.OldName is not null && AppCloned(main.Path) && await OriginUrlAsync(main.Path, ct) is { } url ? PersonGitPush.Redact(url) : null;
+            string oldStored;
+            using (var sc = Open()) oldStored = StoredRepoPath(sc, teamId, main.Path);
             using (var c = Open())
             using (var tx = c.BeginTransaction())
             {
@@ -187,7 +189,7 @@ public sealed partial class TeamRepos
                 c.Exec(tx, "DELETE FROM team_extra_repos WHERE team_id = $t AND name = $n;", ("$t", teamId), ("$n", extra.Name));
                 if (plan.OldName is { } oldName)
                     c.Exec(tx, "INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, 1, $b, $s, $c);",
-                        ("$t", teamId), ("$n", oldName), ("$p", main.Path), ("$b", main.BaseBranch), ("$s", (object?)oldSource ?? DBNull.Value), ("$c", Now()));
+                        ("$t", teamId), ("$n", oldName), ("$p", oldStored), ("$b", main.BaseBranch), ("$s", (object?)oldSource ?? DBNull.Value), ("$c", Now()));
                 // Every clone record of the two repositories: the clones are made again at each member's next run.
                 c.Exec(tx, "DELETE FROM member_clones WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$t", teamId));
                 c.Exec(tx, "DELETE FROM member_extra_clones WHERE repo_name = $n COLLATE NOCASE AND member_id IN (SELECT id FROM members WHERE team_id = $t);",

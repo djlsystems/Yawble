@@ -108,8 +108,11 @@ public sealed partial class TeamRepos
             + "JOIN teams t ON t.id = m.team_id JOIN team_extra_repos e ON e.team_id = t.id AND e.name = x.repo_name COLLATE NOCASE;";
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            if (string.Equals(NormalPath(r.GetString(5)), want, PathComparison))
-                list.Add(new RepoUser(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), WholeClonePath(Path.Combine(AppDataRoot, "teams", Segment(r.GetString(6))), r.GetString(4))));
+        {
+            var teamRoot = Path.Combine(AppDataRoot, "teams", Segment(r.GetString(6)));
+            if (string.Equals(NormalPath(WholeClonePath(teamRoot, r.GetString(5))), want, PathComparison))
+                list.Add(new RepoUser(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), WholeClonePath(teamRoot, r.GetString(4))));
+        }
         return list;
     }
 

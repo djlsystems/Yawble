@@ -79,6 +79,7 @@ public sealed partial class TeamRepos
         Git = new HostGit(Path.Combine(AppDataRoot, "data", "git", "empty.gitconfig")) { Log = log };
         LoadBranchParts(connectionString);
         RelativizeClonePaths();
+        RelativizeRepoPaths();
     }
 
     /// <summary>The folder of the team a member belongs to, or null for a member no team has.</summary>
@@ -96,6 +97,45 @@ public sealed partial class TeamRepos
 
     private string WholeClonePath(SqliteConnection c, long memberId, string stored) =>
         TeamRootOfMember(c, memberId) is { } root ? WholeClonePath(root, stored) : stored;
+
+    private string? TeamRootOfTeam(SqliteConnection c, long teamId) =>
+        c.ScalarString("SELECT COALESCE(NULLIF(folder, ''), name) FROM teams WHERE id = $t;", ("$t", teamId))
+            is { } folder ? Path.Combine(AppDataRoot, "teams", Segment(folder)) : null;
+
+    /// <summary>A team repository's path as stored: relative to the team's folder with '/', or as given when it is not inside it.</summary>
+    private string StoredRepoPath(SqliteConnection c, long teamId, string absolute) =>
+        TeamRootOfTeam(c, teamId) is { } root ? RelativePaths.Relativize(root, absolute, PathComparison) ?? absolute : absolute;
+
+    private string WholeRepoPath(SqliteConnection c, long teamId, string stored) =>
+        TeamRootOfTeam(c, teamId) is { } root ? WholeClonePath(root, stored) : stored;
+
+    /// <summary>
+    /// Rewrites the repository paths older versions stored whole (team_repos.path of the app-made repository,
+    /// team_extra_repos.path) to paths relative to the team's folder. A path outside it stays as it is.
+    /// </summary>
+    private void RelativizeRepoPaths()
+    {
+        try
+        {
+            using var c = Open();
+            using var tx = c.BeginTransaction();
+            foreach (var (team, path) in c.Query(tx, "SELECT team_id, path FROM team_repos WHERE managed = 1;", r => (r.GetInt64(0), r.GetString(1))))
+            {
+                if (!TeamBindings.IsAbsolute(path)) continue;
+                var stored = StoredRepoPath(c, team, path);
+                if (stored != path) c.Exec(tx, "UPDATE team_repos SET path = $p WHERE team_id = $t;", ("$p", stored), ("$t", team));
+            }
+            foreach (var (team, name, path) in c.Query(tx, "SELECT team_id, name, path FROM team_extra_repos;",
+                         r => (r.GetInt64(0), r.GetString(1), r.GetString(2))))
+            {
+                if (!TeamBindings.IsAbsolute(path)) continue;
+                var stored = StoredRepoPath(c, team, path);
+                if (stored != path) c.Exec(tx, "UPDATE team_extra_repos SET path = $p WHERE team_id = $t AND name = $n;", ("$p", stored), ("$t", team), ("$n", name));
+            }
+            tx.Commit();
+        }
+        catch (SqliteException) { /* a database without the tables yet: nothing to rewrite */ }
+    }
 
     /// <summary>
     /// Rewrites the clone paths older versions stored whole (member_clones.path, member_extra_clones.path) to paths relative
@@ -306,7 +346,7 @@ public sealed partial class TeamRepos
         using var c = Open();
         using var cmd = c.Command("SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new TeamRepo(teamId, r.GetString(0), r.GetInt64(1) == 1, r.GetString(2)) : null;
+        return r.Read() ? new TeamRepo(teamId, WholeRepoPath(c, teamId, r.GetString(0)), r.GetInt64(1) == 1, r.GetString(2)) : null;
     }
 
     /// <summary>
@@ -1588,9 +1628,12 @@ public sealed partial class TeamRepos
             : null;
     }
 
-    private void Insert(long teamId, string path, bool managed, string baseBranch) =>
-        Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($t, $p, $m, $b, $c);",
-            ("$t", teamId), ("$p", path), ("$m", managed ? 1 : 0), ("$b", baseBranch), ("$c", Now()));
+    private void Insert(long teamId, string path, bool managed, string baseBranch)
+    {
+        using var c = Open();
+        c.Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($t, $p, $m, $b, $c);",
+            ("$t", teamId), ("$p", managed ? StoredRepoPath(c, teamId, path) : path), ("$m", managed ? 1 : 0), ("$b", baseBranch), ("$c", Now()));
+    }
 
     private void InsertClone(long memberId, string path, string branch)
     {
