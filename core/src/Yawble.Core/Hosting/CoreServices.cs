@@ -692,7 +692,8 @@ public sealed class CoreServices : IAsyncDisposable
             ? taskRepos.FlushSharedAsync(teamId, flushName)
             : Task.CompletedTask;
         BindHostTasksToIntegrations(new HostTaskRpc(hostTasks,
-            teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList()));
+            teamId => new[] { "main" }.Concat(taskRepos.ExtrasOf(teamId).Select(e => e.Name)).ToList(),
+            teamId => Bus.KeysOfTeam(teamId)));
         // A request a script run left waiting when the app closed is withdrawn before any script asks: its run is gone.
         var scriptHostTasks = new HostTaskScriptRuns(hostTasks, ScriptStore);
         var leftOver = scriptHostTasks.WithdrawLeftOver();
