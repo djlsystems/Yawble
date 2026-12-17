@@ -3,7 +3,7 @@
 // other place and every dialog is fetched when it is first opened (lazy.ts).
 import {
   BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
-  MonitorView, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
+  MonitorView, ImportTeamDialog, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
   YuriRequestDialog, OrgActionPrompt,
 } from './lazy';
 import { skillLink } from './skillLink';
@@ -99,7 +99,7 @@ const agentsLoaded = ref(false);
 /** The update line (Help > Check for updates asks it to check now). */
 const updateBanner = ref<InstanceType<typeof UpdateBanner> | null>(null);
 const error = ref<string | null>(null);
-const dialog = ref<null | 'newTeam' | 'link'>(null);
+const dialog = ref<null | 'newTeam' | 'link' | 'importTeam'>(null);
 const link = ref<LinkStatus | null>(null);
 const settingsFor = ref<number | null>(null);
 const settingsTab = ref<'general' | 'policy' | 'guardrails'>('general');
@@ -518,7 +518,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            :team-alerts="teamAlerts" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" />
+            :team-alerts="teamAlerts" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" @import-team="dialog = 'importTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>
@@ -542,6 +542,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     </main>
 
     <NewTeamDialog v-if="dialog === 'newTeam'" :api="api" @close="dialog = null" @created="created" />
+    <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" @imported="created" />
     <TeamManageDialog v-if="manageTeam" :api="api" :team="manageTeam" @close="manageTeam = null" @changed="refresh"
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />

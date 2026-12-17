@@ -61,6 +61,7 @@ export const OrgActionPrompt = defineAsyncComponent(() => import('./components/O
 
 // ---- dialogs opened by a click
 export const NewTeamDialog = dialog(() => import('./components/NewTeamDialog.vue'));
+export const ImportTeamDialog = dialog(() => import('./components/ImportTeamDialog.vue'));
 export const TeamManageDialog = dialog(() => import('./components/TeamManageDialog.vue'));
 export const MemberSettingsDialog = dialog(() => import('./components/MemberSettingsDialog.vue'));
 export const TimelineDialog = dialog(() => import('./timeline/TimelineDialog.vue'));

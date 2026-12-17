@@ -34,6 +34,7 @@ const paths: Record<string, string> = {
   pause: 'M8 5v14 M16 5v14',
   play: 'M7 4.5v15l12-7.5Z',
   archive: 'M3 4h18v4H3Z M5 8v12h14V8 M10 12h4',
+  export: 'M12 15V3 M7 8l5-5 5 5 M4 15v6h16v-6',
   unarchive: 'M3 4h18v4H3Z M5 8v12h14V8 M12 17v-6 M9 14l3-3 3 3',
   undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   checkAll: 'M2 12l5 5L18 6 M12 16l1.5 1.5L22 9',

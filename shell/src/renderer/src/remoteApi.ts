@@ -151,6 +151,7 @@ export function createRemoteApi(socketUrl: string = defaultSocketUrl(), nextUrl?
     pickFolder: async () => null,
     // No OS file picker either: the person types the program's path.
     pickFile: async () => null,
+    pickSaveFile: async () => null,
   };
 }
 

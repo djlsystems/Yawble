@@ -2662,3 +2662,18 @@ export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolea
 
 /** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
 export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
+
+/** What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a new name settles it. */
+export interface ImportPreviewAnswer {
+  canImport: boolean;
+  team: { uid: string; key: string; name: string } | null;
+  finalName: string | null;
+  suggestedName: string | null;
+  issues: { code: string; message: string; blocking: boolean }[];
+  counts: Record<string, number>;
+  repos: { name: string; role: string; remoteUrl: string | null }[];
+  secrets: string[];
+  notCarried: string[];
+  exportedAt: string | null;
+  bytes: number;
+}

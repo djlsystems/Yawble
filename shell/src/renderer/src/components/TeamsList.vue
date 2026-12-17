@@ -33,7 +33,7 @@ import { orderTeams } from '../teamsOrder';
 // selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number>; waitingMembers?: Record<number, string[]> }>();
-const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': [] }>();
+const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
 
 const cards = useBusy();
 const cardBusy = computed(() => cards.any());
@@ -51,6 +51,24 @@ function teamAction(method: CoreMethod, teamId: number, params: Record<string, u
     } catch (e) { failure.value = errorText(e); }
     await props.refresh();
   }, `${method}:${teamId}`);
+}
+// Export team: ask where to save (an OS save dialog, suggested KEY-name-date.yawble-team), then the core pauses and drains the team,
+// writes the file and leaves the team paused. Shown: the outcome line, with where the file is.
+const exported = ref<string | null>(null);
+function exportTeam(t: { id: number; name: string }) {
+  return cards.run('card', async () => {
+    failure.value = null;
+    exported.value = null;
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      const suggested = `-${day}.yawble-team`;
+      const target = await props.api.pickSaveFile?.(suggested, 'yawble-team');
+      if (!target) return;
+      const r = await props.api.call('teams.exportTeam', { teamId: t.id, path: target });
+      exported.value = `Exported to ${r.path}. ${t.name} stays paused: resume it when you are ready.`;
+    } catch (e) { failure.value = errorText(e); }
+    await props.refresh();
+  }, `teams.exportTeam:${t.id}`);
 }
 const deleteTeam = (t: { id: number; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
@@ -134,6 +152,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <div class="teams-head">
       <h2>Teams</h2>
       <span class="head-actions">
+      <button v-if="api.pickFile && !api.remote" type="button" class="head-btn" data-test="teams-import-team" title="Import team: read a .yawble-team file" aria-label="Import team"
+        @click="emit('import-team')"><Icon name="export" :size="16" /><span>Import team</span></button>
       <button type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
         @click="emit('new-team')"><Icon name="plus" :size="16" /><span>New team</span></button>
       <div class="view-switch" role="group" aria-label="Show the teams as" data-test="teams-view-switch">
@@ -147,15 +167,16 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     </div>
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
+    <p v-if="exported" class="small" data-test="teams-exported">{{ exported }}</p>
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" />
       <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
-        @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)"
+        @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)" @export="exportTeam"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       <template v-if="archived.length">
         <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
         <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
-          @update:selected="select(true, $event)" @open="emit('open', $event)" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
+          @update:selected="select(true, $event)" @open="emit('open', $event)" @export="exportTeam" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       </template>
     </template>
     <template v-else>
@@ -175,6 +196,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
               @click.stop="openBacklogPage({ teamId: t.id })"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
             <button class="tile-btn" data-test="card-deliverables" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`"
               @click.stop="openDeliverablesPage({ teamId: t.id })"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
+            <button v-if="api.pickSaveFile && !api.remote" class="tile-btn" data-test="card-export" :title="`Export ${t.name} to a file`" :aria-label="`Export ${t.name}`" :disabled="cardBusy" @click.stop="exportTeam(t)"><BusyLabel :busy="cardDoing('teams.exportTeam', t.id)" :text="iconsOnly ? undefined : 'Exporting…'"><Icon name="export" :size="16" /><span class="lbl">Export</span></BusyLabel></button>
             <button class="tile-btn" data-test="card-settings" title="Settings: the team's repositories and path, pause and archive, environment, reset, delete" aria-label="Settings"
               @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /><span class="lbl">Settings</span></button>
             <button v-if="!t.paused" class="tile-btn" data-test="card-pause" :title="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :aria-label="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :disabled="cardBusy" @click.stop="teamAction('teams.pause', t.id)"><BusyLabel :busy="cardDoing('teams.pause', t.id)" :text="iconsOnly ? undefined : 'Pausing…'"><Icon name="pause" :size="16" /><span class="lbl">Pause</span></BusyLabel></button>

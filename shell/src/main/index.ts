@@ -464,12 +464,26 @@ app.whenReady().then(async () => {
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
   // A program for an agent to run (Tasks > Add a program yourself): one existing file, only its path goes back.
-  ipcMain.handle(Channels.pickFile, async (e) => {
+  ipcMain.handle(Channels.pickFile, async (e, extensions: unknown) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+    // Only file types the caller names (Import team: yawble-team); every other file when it names none.
+    const types = Array.isArray(extensions) ? extensions.filter((x): x is string => typeof x === 'string' && /^[a-z0-9-]{1,20}$/i.test(x)) : [];
+    const filters = types.length ? [{ name: types.join(', '), extensions: types }] : [];
     const result = owner
-      ? await dialog.showOpenDialog(owner, { properties: ['openFile'] })
-      : await dialog.showOpenDialog({ properties: ['openFile'] });
+      ? await dialog.showOpenDialog(owner, { properties: ['openFile'], filters })
+      : await dialog.showOpenDialog({ properties: ['openFile'], filters });
     return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+  // Export team: where to save the file. The name suggested is KEY-name-date.yawble-team.
+  ipcMain.handle(Channels.pickSaveFile, async (e, suggestedName: unknown, extension: unknown) => {
+    const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+    const ext = typeof extension === 'string' && /^[a-z0-9-]{1,20}$/i.test(extension) ? extension : 'yawble-team';
+    const options = {
+      defaultPath: typeof suggestedName === 'string' ? suggestedName.slice(0, 200) : undefined,
+      filters: [{ name: ext, extensions: [ext] }],
+    };
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    return result.canceled ? null : (result.filePath ?? null);
   });
   // Member settings > Policy warns before granting a folder that is not there. Only looks (stat), never creates.
   ipcMain.handle(Channels.folderExists, (_e, p: unknown) => {
