@@ -146,9 +146,12 @@ public class UiRouteTests
         teams.drain: change
         teams.drainStatus: read
         teams.env: read
+        teams.exportTeam: change
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
+        teams.importApply: change
+        teams.importPreview: change
         teams.keyClashes: read
         teams.keyNotice: read
         teams.keys: read

@@ -250,7 +250,9 @@ public static class TeamPackage
         while (r.Read())
         {
             var o = new JsonObject();
-            for (var i = 0; i < t.Columns.Count; i++) o[t.Columns[i]] = ToNode(r.GetValue(i));
+            for (var i = 0; i < t.Columns.Count; i++)
+                // The team's variables are listed by name in the manifest; their sealed values never leave this computer.
+                o[t.Columns[i]] = t.Name == "teams" && t.Columns[i] == "env" ? JsonValue.Create("{}") : ToNode(r.GetValue(i));
             var line = Encoding.UTF8.GetBytes(o.ToJsonString() + "\n");
             output.Write(line);
             rows++;

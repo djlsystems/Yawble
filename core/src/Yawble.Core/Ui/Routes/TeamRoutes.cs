@@ -72,6 +72,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.cancelDrain", async (p, ct) => DrainJson(await bus.CancelDrainAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Read("teams.drainStatus", async (p, ct) => DrainJson(await bus.DrainStatusAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.stopDrainWork", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDrainWorkAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct) });
+        // Export team and Import team (files on disk, no cloud account). exportTeam: { teamId, path } pauses and drains the team, writes
+        // the file and leaves the team paused -> { path, bytes, key, name }. importPreview: { path, name? } reads the file and changes
+        // nothing -> { canImport, team, finalName, suggestedName, issues: [{code, message, blocking}], counts, repos, secrets }; a blocking
+        // issue (the same name, the same team already here) is settled by a new name, which the next preview checks. importApply:
+        // { path, name? } -> { teamId, name, key, needs }; the team lands paused. All three touch files the caller names: full viewers only.
+        routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct)));
+        routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
+        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
         routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
@@ -107,6 +115,28 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
     }
 
+    private static JsonObject ExportJson(Teams.ExportResult r) => new() { ["path"] = r.Path, ["bytes"] = r.Bytes, ["key"] = r.TeamKey, ["name"] = r.TeamName };
+
+    private static JsonObject PreviewJson(Teams.ImportPreview v) => new()
+    {
+        ["canImport"] = v.CanImport,
+        ["team"] = v.Team is null ? null : new JsonObject { ["uid"] = v.Team.Uid, ["key"] = v.Team.Key, ["name"] = v.Team.Name },
+        ["finalName"] = v.FinalName,
+        ["suggestedName"] = v.SuggestedName,
+        ["issues"] = new JsonArray([.. v.Issues.Select(i => (JsonNode?)new JsonObject { ["code"] = i.Code, ["message"] = i.Message, ["blocking"] = i.Blocking })]),
+        ["counts"] = new JsonObject(v.Counts.Select(c => KeyValuePair.Create(c.Key, (JsonNode?)c.Value))),
+        ["repos"] = new JsonArray([.. v.Repos.Select(r => (JsonNode?)new JsonObject { ["name"] = r.Name, ["role"] = r.Role, ["remoteUrl"] = r.RemoteUrl })]),
+        ["secrets"] = new JsonArray([.. v.Secrets.Select(s => (JsonNode?)s)]),
+        ["notCarried"] = new JsonArray([.. v.NotCarried.Select(s => (JsonNode?)s)]),
+        ["exportedAt"] = v.ExportedAt,
+        ["bytes"] = v.Bytes,
+    };
+
+    private static JsonObject ImportJson(Teams.ImportResult r) => new()
+    {
+        ["teamId"] = r.TeamId, ["name"] = r.Name, ["key"] = r.Key,
+        ["needs"] = new JsonArray([.. r.Needs.Select(n => (JsonNode?)n)]),
+    };
     private static JsonObject DrainJson(DrainStatus s) => new()
     {
         ["team"] = s.Team,

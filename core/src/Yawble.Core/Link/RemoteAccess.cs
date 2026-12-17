@@ -203,6 +203,8 @@ public static class RemoteAccess
             // The New team dialog's repository checks and suggestions use the person's own git and gh sign-in: a full viewer's.
             "teams.checkRepos",
             "teams.githubRepos",
+            // Export team and Import team read and write a file the caller names: a full viewer's.
+            "teams.exportTeam", "teams.importPreview", "teams.importApply",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
