@@ -91,12 +91,12 @@ public sealed class HostTaskService
     /// <param name="connections">Where the variables a task takes from a Connection are checked (at save) and read (at each start).</param>
     public HostTaskService(string connectionString, HostGit git, Func<long, string, TaskRepoInfo?> repoOf, Func<long, string> docsRootOf, Func<TaskWake, Task> wake,
         TimeProvider? clock = null, Func<string, string?>? readEnv = null, Action<string>? log = null, Connections.ConnectionService? connections = null,
-        Func<long, string?>? teamKeyOf = null)
+        Func<long, string?>? teamKeyOf = null, string? appDataRoot = null)
     {
         _teamKeyOf = teamKeyOf;
         _connections = connections;
         _clock = clock ?? TimeProvider.System;
-        _store = new HostTaskStore(connectionString, _clock);
+        _store = new HostTaskStore(connectionString, _clock, appDataRoot);
         _git = git;
         _repoOf = repoOf;
         _docsRootOf = docsRootOf;

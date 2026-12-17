@@ -11,8 +11,21 @@ public sealed record TaskAskRow(long Id, long TeamId, string TaskName, long Task
     string State, string? Note, string At, string? CommitSha, string? DefinitionHash, string? FilesHash, string? DetailJson);
 
 /// <summary>The database side of host tasks: definitions, the one standing approval per task, asks, calls and run records.</summary>
-public sealed class HostTaskStore(string connectionString, TimeProvider clock)
+public sealed class HostTaskStore(string connectionString, TimeProvider clock, string? appDataRoot = null)
 {
+    /// <summary>A run's team folder, where its repo_path and log_path are kept relative to (null: kept as given).</summary>
+    private string? TeamRootOf(long teamId)
+    {
+        if (appDataRoot is null) return null;
+        using var c = Open();
+        return Teams.StoredPaths.TeamRoot(c, appDataRoot, teamId);
+    }
+
+    private string? Stored(long teamId, string? path) => path is null || appDataRoot is null ? path : Teams.StoredPaths.Store(TeamRootOf(teamId), path);
+
+    private TaskRunRow Whole(TaskRunRow r) =>
+        r.LogPath is { } log && appDataRoot is not null ? r with { LogPath = Teams.StoredPaths.Whole(TeamRootOf(r.TeamId), log) } : r;
+
     public string Now() => clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
 
     // ------------------------------------------------------------------ definitions
@@ -244,23 +257,25 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         CoverNote = r.StringOrNull(33),
     };
 
-    public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).FirstOrDefault();
+    public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).Select(Whole).FirstOrDefault();
 
     public IReadOnlyList<TaskRunRow> Runs(long taskId, int limit = 20) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i ORDER BY id DESC LIMIT $n;", ReadRun, ("$i", taskId), ("$n", limit));
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i ORDER BY id DESC LIMIT $n;", ReadRun, ("$i", taskId), ("$n", limit)).Select(Whole).ToList();
 
     public IReadOnlyList<TaskRunRow> RecentRuns(long? teamId, int limit) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs {(teamId is null ? "" : "WHERE team_id = $t")} ORDER BY id DESC LIMIT $n;", ReadRun, ("$t", teamId), ("$n", limit));
+        Query($"SELECT {RunColumns} FROM host_task_runs {(teamId is null ? "" : "WHERE team_id = $t")} ORDER BY id DESC LIMIT $n;", ReadRun, ("$t", teamId), ("$n", limit)).Select(Whole).ToList();
 
     /// <summary>The run an approved ask started (null: none is recorded).</summary>
     public TaskRunRow? RunOfAsk(long askId) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs WHERE ask_id = $a ORDER BY id DESC LIMIT 1;", ReadRun, ("$a", askId)).FirstOrDefault();
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE ask_id = $a ORDER BY id DESC LIMIT 1;", ReadRun, ("$a", askId)).Select(Whole).FirstOrDefault();
 
     public TaskRunRow? RunningRun(long taskId) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i AND state = 'running' LIMIT 1;", ReadRun, ("$i", taskId)).FirstOrDefault();
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE task_id = $i AND state = 'running' LIMIT 1;", ReadRun, ("$i", taskId)).Select(Whole).FirstOrDefault();
 
     public TaskRunRow? RunningRunInRepo(string repoPath) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs WHERE repo_path = $p AND state = 'running' LIMIT 1;", ReadRun, ("$p", repoPath)).FirstOrDefault();
+        Query("SELECT id, team_id, repo_path FROM host_task_runs WHERE state = 'running' ORDER BY id;", r => (Id: r.GetInt64(0), Team: r.GetInt64(1), Repo: r.GetString(2)))
+            .Where(r => string.Equals(appDataRoot is null ? r.Repo : Teams.StoredPaths.Whole(TeamRootOf(r.Team), r.Repo), repoPath, StringComparison.Ordinal))
+            .Select(r => Run(r.Id)).FirstOrDefault();
 
     /// <summary>
     /// Every host task run running now, of every team, oldest first: its task, team, start and the script whose run
@@ -296,7 +311,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         });
 
     /// <summary>The runs left 'running' (read at start, before <see cref="MarkInterrupted"/>).</summary>
-    public IReadOnlyList<TaskRunRow> RunningRunRows() => Query($"SELECT {RunColumns} FROM host_task_runs WHERE state = 'running' ORDER BY id;", ReadRun);
+    public IReadOnlyList<TaskRunRow> RunningRunRows() => Query($"SELECT {RunColumns} FROM host_task_runs WHERE state = 'running' ORDER BY id;", ReadRun).Select(Whole).ToList();
 
     /// <summary>
     /// Called when a host task run starts or ends (or runs left from a closed app are marked cut off): app.overview's
@@ -324,7 +339,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
             INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, ask_id, requested_by, started_at, commit_sha, definition_hash, files_hash, program_resolved, missing_env,
                 state, via, user_name, waits_for_run_id, deliverable, causation_seq, param_values)
             VALUES ($t, $team, $n, $p, $a, $rb, $now, $c, $dh, $fh, $prog, $me, $state, $via, $u, $wf, $dv, $cs, $pv) RETURNING id;
-            """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", repoPath), ("$a", askId), ("$rb", requestedBy), ("$now", Now()), ("$c", commit),
+            """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", Stored(task.TeamId, repoPath)), ("$a", askId), ("$rb", requestedBy), ("$now", Now()), ("$c", commit),
             ("$dh", defHash), ("$fh", filesHash), ("$prog", program), ("$me", missingEnv), ("$state", state), ("$via", who?.Via), ("$u", who?.User),
             ("$wf", waitsFor), ("$dv", deliverable), ("$cs", causation), ("$pv", paramValues));
         RunsChanged?.Invoke();
@@ -404,6 +419,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
     public void FinishRun(long id, string state, int? exitCode, bool timedOut, string? killedBy, long? bytes, bool truncated, string? logPath, string? logSha,
         string? headAfter, bool? dirtyAfter, string? notRunReason = null)
     {
+        if (logPath is not null && appDataRoot is not null && Query("SELECT team_id FROM host_task_runs WHERE id = $i;", r => r.GetInt64(0), ("$i", id)) is [var teamId])
+            logPath = Stored(teamId, logPath);
         Exec("""
             UPDATE host_task_runs SET state = $s, ended_at = $now, exit_code = $x, timed_out = $to, killed_by = $kb, output_bytes = $b, truncated = $tr, log_path = $lp,
                 log_sha256 = $ls, head_after = $h, dirty_after = $d, waits_for_run_id = NULL, not_run_reason = coalesce($nr, not_run_reason) WHERE id = $id;

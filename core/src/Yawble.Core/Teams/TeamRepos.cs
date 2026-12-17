@@ -80,6 +80,18 @@ public sealed partial class TeamRepos
         LoadBranchParts(connectionString);
         RelativizeClonePaths();
         RelativizeRepoPaths();
+        RelativizeSettingsAndRunPaths();
+    }
+
+    /// <summary>Rewrites team_settings.repo_path and the host task runs' repo_path and log_path to their relative form (<see cref="StoredPaths"/>).</summary>
+    private void RelativizeSettingsAndRunPaths()
+    {
+        try
+        {
+            using var c = Open();
+            StoredPaths.RelativizeAll(c, AppDataRoot);
+        }
+        catch (SqliteException) { /* a database that cannot be opened yet: the readers take either form */ }
     }
 
     /// <summary>The folder of the team a member belongs to, or null for a member no team has.</summary>
@@ -552,7 +564,7 @@ public sealed partial class TeamRepos
     private string? PickedRepoPath(long teamId)
     {
         using var c = Open();
-        return c.Scalar("SELECT repo_path FROM team_settings WHERE team_id = $t;", ("$t", teamId)) is string p && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null;
+        return c.Scalar("SELECT repo_path FROM team_settings WHERE team_id = $t;", ("$t", teamId)) is string p && !string.IsNullOrWhiteSpace(p) ? StoredPaths.Whole(AppDataRoot, p.Trim()) : null;
     }
 
     private async Task<string?> CurrentBranchAsync(string repo, CancellationToken ct)

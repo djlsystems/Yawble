@@ -667,7 +667,7 @@ public sealed class CoreServices : IAsyncDisposable
                 var slash = wake.Member.IndexOf('/');
                 await Bus.PersonTellAsync(wake.Member[..slash], wake.Member[(slash + 1)..], wake.Text, wake.CausationSeq);
             },
-            log: line => _log($"tasks: {line}"), connections: Connections, teamKeyOf: teamId => Bus.KeysOfTeam(teamId).FirstOrDefault())
+            log: line => _log($"tasks: {line}"), connections: Connections, teamKeyOf: teamId => Bus.KeysOfTeam(teamId).FirstOrDefault(), appDataRoot: taskRepos.AppDataRoot)
         {
             // Where a program may be asked to run: the team's repositories, its documents folder and the folders on its list.
             ShimDir = Path.Combine(_dataDir, "program-shims"),
