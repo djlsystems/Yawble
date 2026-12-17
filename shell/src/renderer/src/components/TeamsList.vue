@@ -287,7 +287,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding: 0 8px; }
 .split-menu { position: absolute; top: 100%; right: 0; z-index: 20; margin-top: 4px; min-width: 200px; display: flex; flex-direction: column; padding: 4px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow-menu); }
 .split-menu button { text-align: left; border: 0; background: transparent; color: inherit; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; }
 .split-menu button:hover:not(:disabled) { background: var(--hover); }
 .split-menu button:disabled { opacity: .5; }
