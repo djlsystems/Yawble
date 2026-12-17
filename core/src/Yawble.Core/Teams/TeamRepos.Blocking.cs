@@ -102,14 +102,17 @@ public sealed partial class TeamRepos
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText =
-            "SELECT t.id, t.name, m.name, mc.branch, mc.path, r.path FROM member_clones mc JOIN members m ON m.id = mc.member_id "
+            "SELECT t.id, t.name, m.name, mc.branch, mc.path, r.path, COALESCE(NULLIF(t.folder, ''), t.name) FROM member_clones mc JOIN members m ON m.id = mc.member_id "
             + "JOIN teams t ON t.id = m.team_id JOIN team_repos r ON r.team_id = t.id "
-            + "UNION ALL SELECT t.id, t.name, m.name, x.branch, x.path, e.path FROM member_extra_clones x JOIN members m ON m.id = x.member_id "
+            + "UNION ALL SELECT t.id, t.name, m.name, x.branch, x.path, e.path, COALESCE(NULLIF(t.folder, ''), t.name) FROM member_extra_clones x JOIN members m ON m.id = x.member_id "
             + "JOIN teams t ON t.id = m.team_id JOIN team_extra_repos e ON e.team_id = t.id AND e.name = x.repo_name COLLATE NOCASE;";
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            if (string.Equals(NormalPath(r.GetString(5)), want, PathComparison))
-                list.Add(new RepoUser(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)));
+        {
+            var teamRoot = Path.Combine(AppDataRoot, "teams", Segment(r.GetString(6)));
+            if (string.Equals(NormalPath(WholeClonePath(teamRoot, r.GetString(5))), want, PathComparison))
+                list.Add(new RepoUser(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), WholeClonePath(teamRoot, r.GetString(4))));
+        }
         return list;
     }
 

@@ -78,6 +78,91 @@ public sealed partial class TeamRepos
         _log = log;
         Git = new HostGit(Path.Combine(AppDataRoot, "data", "git", "empty.gitconfig")) { Log = log };
         LoadBranchParts(connectionString);
+        RelativizeClonePaths();
+        RelativizeRepoPaths();
+    }
+
+    /// <summary>The folder of the team a member belongs to, or null for a member no team has.</summary>
+    private string? TeamRootOfMember(SqliteConnection c, long memberId) =>
+        c.ScalarString("SELECT COALESCE(NULLIF(t.folder, ''), t.name) FROM members m JOIN teams t ON t.id = m.team_id WHERE m.id = $m;", ("$m", memberId))
+            is { } folder ? Path.Combine(AppDataRoot, "teams", Segment(folder)) : null;
+
+    /// <summary>A clone's path as stored: relative to its team's folder with '/', or as given when it is not inside it.</summary>
+    private string StoredClonePath(SqliteConnection c, long memberId, string absolute) =>
+        TeamRootOfMember(c, memberId) is { } root ? RelativePaths.Relativize(root, absolute, PathComparison) ?? absolute : absolute;
+
+    /// <summary>A stored clone path made whole: a relative one is joined to its team's folder; an absolute one (older data) is as it is.</summary>
+    private static string WholeClonePath(string teamRoot, string stored) =>
+        TeamBindings.IsAbsolute(stored) || !RelativePaths.IsWellFormed(stored) ? stored : RelativePaths.Resolve(teamRoot, stored);
+
+    private string WholeClonePath(SqliteConnection c, long memberId, string stored) =>
+        TeamRootOfMember(c, memberId) is { } root ? WholeClonePath(root, stored) : stored;
+
+    private string? TeamRootOfTeam(SqliteConnection c, long teamId) =>
+        c.ScalarString("SELECT COALESCE(NULLIF(folder, ''), name) FROM teams WHERE id = $t;", ("$t", teamId))
+            is { } folder ? Path.Combine(AppDataRoot, "teams", Segment(folder)) : null;
+
+    /// <summary>A team repository's path as stored: relative to the team's folder with '/', or as given when it is not inside it.</summary>
+    private string StoredRepoPath(SqliteConnection c, long teamId, string absolute) =>
+        TeamRootOfTeam(c, teamId) is { } root ? RelativePaths.Relativize(root, absolute, PathComparison) ?? absolute : absolute;
+
+    private string WholeRepoPath(SqliteConnection c, long teamId, string stored) =>
+        TeamRootOfTeam(c, teamId) is { } root ? WholeClonePath(root, stored) : stored;
+
+    /// <summary>
+    /// Rewrites the repository paths older versions stored whole (team_repos.path of the app-made repository,
+    /// team_extra_repos.path) to paths relative to the team's folder. A path outside it stays as it is.
+    /// </summary>
+    private void RelativizeRepoPaths()
+    {
+        try
+        {
+            using var c = Open();
+            using var tx = c.BeginTransaction();
+            foreach (var (team, path) in c.Query(tx, "SELECT team_id, path FROM team_repos WHERE managed = 1;", r => (r.GetInt64(0), r.GetString(1))))
+            {
+                if (!TeamBindings.IsAbsolute(path)) continue;
+                var stored = StoredRepoPath(c, team, path);
+                if (stored != path) c.Exec(tx, "UPDATE team_repos SET path = $p WHERE team_id = $t;", ("$p", stored), ("$t", team));
+            }
+            foreach (var (team, name, path) in c.Query(tx, "SELECT team_id, name, path FROM team_extra_repos;",
+                         r => (r.GetInt64(0), r.GetString(1), r.GetString(2))))
+            {
+                if (!TeamBindings.IsAbsolute(path)) continue;
+                var stored = StoredRepoPath(c, team, path);
+                if (stored != path) c.Exec(tx, "UPDATE team_extra_repos SET path = $p WHERE team_id = $t AND name = $n;", ("$p", stored), ("$t", team), ("$n", name));
+            }
+            tx.Commit();
+        }
+        catch (SqliteException) { /* a database without the tables yet: nothing to rewrite */ }
+    }
+
+    /// <summary>
+    /// Rewrites the clone paths older versions stored whole (member_clones.path, member_extra_clones.path) to paths relative
+    /// to the team's folder. A path outside it stays as it is; the readers take either form, so a failure here changes nothing.
+    /// </summary>
+    private void RelativizeClonePaths()
+    {
+        try
+        {
+            using var c = Open();
+            using var tx = c.BeginTransaction();
+            foreach (var (table, key) in new[] { ("member_clones", "member_id"), ("member_extra_clones", "member_id") })
+            {
+                var rows = c.Query(tx, $"SELECT {key}, path{(table == "member_extra_clones" ? ", repo_name" : ", ''")} FROM {table};",
+                    r => (r.GetInt64(0), r.GetString(1), r.GetString(2)));
+                foreach (var (id, path, repo) in rows)
+                {
+                    if (!TeamBindings.IsAbsolute(path)) continue;
+                    var stored = StoredClonePath(c, id, path);
+                    if (stored == path) continue;
+                    if (table == "member_clones") c.Exec(tx, "UPDATE member_clones SET path = $p WHERE member_id = $m;", ("$p", stored), ("$m", id));
+                    else c.Exec(tx, "UPDATE member_extra_clones SET path = $p WHERE member_id = $m AND repo_name = $n;", ("$p", stored), ("$m", id), ("$n", repo));
+                }
+            }
+            tx.Commit();
+        }
+        catch (SqliteException) { /* a database without the tables yet: nothing to rewrite */ }
     }
 
     public string AppDataRoot { get; }
@@ -261,7 +346,7 @@ public sealed partial class TeamRepos
         using var c = Open();
         using var cmd = c.Command("SELECT path, managed, base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new TeamRepo(teamId, r.GetString(0), r.GetInt64(1) == 1, r.GetString(2)) : null;
+        return r.Read() ? new TeamRepo(teamId, WholeRepoPath(c, teamId, r.GetString(0)), r.GetInt64(1) == 1, r.GetString(2)) : null;
     }
 
     /// <summary>
@@ -1539,17 +1624,23 @@ public sealed partial class TeamRepos
         using var cmd = c.Command("SELECT path, branch, fetched_sha, last_error, last_check FROM member_clones WHERE member_id = $m;", ("$m", memberId));
         using var r = cmd.ExecuteReader();
         return r.Read()
-            ? new CloneRow(r.GetString(0), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4))
+            ? new CloneRow(WholeClonePath(c, memberId, r.GetString(0)), r.GetString(1), r.StringOrNull(2), r.StringOrNull(3), r.StringOrNull(4))
             : null;
     }
 
-    private void Insert(long teamId, string path, bool managed, string baseBranch) =>
-        Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($t, $p, $m, $b, $c);",
-            ("$t", teamId), ("$p", path), ("$m", managed ? 1 : 0), ("$b", baseBranch), ("$c", Now()));
+    private void Insert(long teamId, string path, bool managed, string baseBranch)
+    {
+        using var c = Open();
+        c.Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($t, $p, $m, $b, $c);",
+            ("$t", teamId), ("$p", managed ? StoredRepoPath(c, teamId, path) : path), ("$m", managed ? 1 : 0), ("$b", baseBranch), ("$c", Now()));
+    }
 
-    private void InsertClone(long memberId, string path, string branch) =>
-        Exec("INSERT OR REPLACE INTO member_clones (member_id, path, branch, created_at) VALUES ($m, $p, $b, $c);",
-            ("$m", memberId), ("$p", path), ("$b", branch), ("$c", Now()));
+    private void InsertClone(long memberId, string path, string branch)
+    {
+        using var c = Open();
+        c.Exec("INSERT OR REPLACE INTO member_clones (member_id, path, branch, created_at) VALUES ($m, $p, $b, $c);",
+            ("$m", memberId), ("$p", StoredClonePath(c, memberId, path)), ("$b", branch), ("$c", Now()));
+    }
 
     private void UpdateClone(long memberId, string set, params (string, object?)[] args) =>
         Exec($"UPDATE member_clones SET {set} WHERE member_id = $member;", [.. args, ("$member", memberId)]);

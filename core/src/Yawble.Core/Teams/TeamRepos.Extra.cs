@@ -101,7 +101,7 @@ public sealed partial class TeamRepos
         using var r = cmd.ExecuteReader();
         var list = new List<ExtraRepo>();
         while (r.Read())
-            list.Add(new ExtraRepo(teamId, r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetString(3), r.StringOrNull(4)));
+            list.Add(new ExtraRepo(teamId, r.GetString(0), WholeRepoPath(c, teamId, r.GetString(1)), r.GetInt64(2) == 1, r.GetString(3), r.StringOrNull(4)));
         return list;
     }
 
@@ -139,9 +139,10 @@ public sealed partial class TeamRepos
             if (RepoOf(teamId) is { } primary && string.Equals(Path.GetFullPath(primary.Path), full, PathComparison))
                 throw new ArgumentException($"{full} is already team {team}'s main repository");
             baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
-            Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
-                ("$t", teamId), ("$n", repoName), ("$p", full), ("$w", writable ? 1 : 0), ("$b", baseBranch),
-                ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
+            using (var c = Open())
+                c.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
+                    ("$t", teamId), ("$n", repoName), ("$p", StoredRepoPath(c, teamId, full)), ("$w", writable ? 1 : 0), ("$b", baseBranch),
+                    ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
         }
         catch (Exception) when (cloned)
         {
@@ -205,7 +206,7 @@ public sealed partial class TeamRepos
                 if (row is null && member.Role != MemberRole.Manager && AdoptLegacyClone(member, clone) is { } adopted)
                 {
                     Exec("INSERT OR REPLACE INTO member_extra_clones (member_id, repo_name, path, branch, created_at) VALUES ($m, $n, $p, $b, $c);",
-                        ("$m", member.Id), ("$n", extra.Name), ("$p", clone), ("$b", adopted), ("$c", Now()));
+                        ("$m", member.Id), ("$n", extra.Name), ("$p", ExtraStored(member.Id, clone)), ("$b", adopted), ("$c", Now()));
                     _log?.Invoke($"{member.Qualified}: {extra.Name}: reusing the clone on disk, on {adopted}");
                     row = ExtraRow(member.Id, extra.Name);
                 }
@@ -235,7 +236,7 @@ public sealed partial class TeamRepos
                 }
                 if (row is null)
                     Exec("INSERT OR REPLACE INTO member_extra_clones (member_id, repo_name, path, branch, created_at) VALUES ($m, $n, $p, $b, $c);",
-                        ("$m", member.Id), ("$n", extra.Name), ("$p", clone), ("$b", cloneBranch), ("$c", Now()));
+                        ("$m", member.Id), ("$n", extra.Name), ("$p", ExtraStored(member.Id, clone)), ("$b", cloneBranch), ("$c", Now()));
                 var bundle = Path.Combine(shared, SharedBundleFile);
                 list.Add(new ExtraCheckout(extra.Name, clone, true, cloneBranch, extra.BaseBranch, File.Exists(bundle) ? shared : null)
                     { BaseCommit = await BaseCommitAsync(extra.Path, extra.BaseBranch, ct), PersonCheckout = extra.Path });
@@ -346,7 +347,13 @@ public sealed partial class TeamRepos
         using var cmd = c.Command("SELECT repo_name, path, branch, fetched_sha, last_error FROM member_extra_clones WHERE member_id = $m AND repo_name = $n;",
             ("$m", memberId), ("$n", name));
         using var r = cmd.ExecuteReader();
-        return r.Read() ? new ExtraCloneRow(r.GetString(0), r.GetString(1), r.GetString(2), r.StringOrNull(3), r.StringOrNull(4)) : null;
+        return r.Read() ? new ExtraCloneRow(r.GetString(0), WholeClonePath(c, memberId, r.GetString(1)), r.GetString(2), r.StringOrNull(3), r.StringOrNull(4)) : null;
+    }
+
+    private string ExtraStored(long memberId, string absolute)
+    {
+        using var c = Open();
+        return StoredClonePath(c, memberId, absolute);
     }
 
     /// <summary>The member's clones of the team's writable extra repositories that exist.</summary>
