@@ -29,7 +29,7 @@ public sealed partial class BusStore
         using var r = cmd.ExecuteReader();
         var list = new List<TeamRow>();
         while (r.Read())
-            list.Add(new TeamRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3),
+            list.Add(new TeamRow(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : Yawble.Core.Teams.StoredPaths.Whole(AppDataRoot, r.GetString(2)), r.GetString(3),
                 r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetInt32(6), r.IsDBNull(7) ? null : r.GetString(7)));
         return list;
     }
@@ -163,7 +163,7 @@ public sealed partial class BusStore
         Exec("""
             INSERT INTO team_settings (team_id, repo_path, updated_at) VALUES ($t, $r, $at)
             ON CONFLICT (team_id) DO UPDATE SET repo_path = excluded.repo_path, updated_at = excluded.updated_at;
-            """, ("$t", teamId), ("$r", repoPath), ("$at", Now()));
+            """, ("$t", teamId), ("$r", repoPath is null ? null : Yawble.Core.Teams.StoredPaths.Store(AppDataRoot, repoPath)), ("$at", Now()));
 
     public void UpdateMember(long memberId, string cli, string instructions, string model, string credential)
     {

@@ -667,7 +667,7 @@ public sealed class CoreServices : IAsyncDisposable
                 var slash = wake.Member.IndexOf('/');
                 await Bus.PersonTellAsync(wake.Member[..slash], wake.Member[(slash + 1)..], wake.Text, wake.CausationSeq);
             },
-            log: line => _log($"tasks: {line}"), connections: Connections, teamKeyOf: teamId => Bus.KeysOfTeam(teamId).FirstOrDefault())
+            log: line => _log($"tasks: {line}"), connections: Connections, teamKeyOf: teamId => Bus.KeysOfTeam(teamId).FirstOrDefault(), appDataRoot: taskRepos.AppDataRoot)
         {
             // Where a program may be asked to run: the team's repositories, its documents folder and the folders on its list.
             ShimDir = Path.Combine(_dataDir, "program-shims"),
@@ -918,6 +918,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.ScriptMembers = ScriptRunner;
         // A script run of a team in progress keeps its deliverables from counting as stalled.
         var scriptStore = ScriptStore;
+        var cardStore = new Yawble.Core.Board.BoardStore(_database);
+        Bus.HasOpenCard = d => cardStore.CardsOfDeliverable(d).Any(c => c.Lane != Yawble.Core.Board.Lanes.Done);
         Bus.ScriptRunGoing = teamId => scriptStore.RunningRuns().Any(r => r.TeamId == teamId);
         // A team's drain waits for its going script runs, and the person may stop them.
         Bus.ScriptRunsOf = teamId => [.. scriptStore.RunningRuns().Where(r => r.TeamId == teamId)

@@ -185,6 +185,16 @@ internal sealed class DeliverableStallWatch
         return id => pending is not null && pending.Contains(id);
     }
 
+    /// <summary>Whether a deliverable has an open card on the board (set by the core; null: none is known).</summary>
+    public Func<long, bool>? HasOpenCard { get; set; }
+
+    /// <summary>Whether a member of the team runs or is queued, or the deliverable has an open card: its own Manager's block waits.</summary>
+    public Func<bool> ActiveOf(long teamId, long deliverable) => () =>
+    {
+        var facts = _teamFacts(teamId);
+        return facts.MemberRunning || facts.RunQueued || HasOpenCard?.Invoke(deliverable) == true;
+    };
+
     private void ScanBlocked(DateTimeOffset at)
     {
         var before = _blockedNow.ToDictionary(b => b.Deliverable, b => b.Seq);
@@ -194,7 +204,7 @@ internal sealed class DeliverableStallWatch
             var managerName = _store.TeamMembers(team.Id).FirstOrDefault(m => m.Role == MemberRole.Manager)?.Name;
             var pending = RequestPendingFor(team.Id);
             foreach (var id in _store.OpenDeliverablesOf(team.Name))
-                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at, pending) is { } entry) now.Add(entry);
+                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at, pending, ActiveOf(team.Id, id)) is { } entry) now.Add(entry);
         }
         _blockedNow = [.. now.OrderBy(b => b.At)];
         foreach (var b in now.Where(b => !before.TryGetValue(b.Deliverable, out var seq) || seq != b.Seq))

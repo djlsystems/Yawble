@@ -22,6 +22,16 @@ public sealed partial class BusStore : IDisposable
     private BusStore? _reader;
     private bool _readerAsked;
 
+    /// <summary>The app's data folder, when known: a team's repository folder inside it is kept relative to it
+    /// (<see cref="Teams.StoredPaths"/>). A reader takes its primary's.</summary>
+    public string? AppDataRoot
+    {
+        get => _primary is null ? _appDataRoot : _primary.AppDataRoot;
+        init => _appDataRoot = value is null ? null : Path.GetFullPath(value);
+    }
+
+    private readonly string? _appDataRoot;
+
     public BusStore(string connectionString, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;

@@ -72,7 +72,7 @@ public static class BusHost
         if (wrapRunner is not null) chosen = wrapRunner(chosen);
         // ONE global run limit for every team, member run, Manager run and terminal session. Unless the
         // caller gives one, it is app.maxConcurrentAgents of the saved global policy, read at every admission.
-        var engine = new BusEngine(new BusStore(connectionString), chosen, new BusOptions
+        var engine = new BusEngine(new BusStore(connectionString) { AppDataRoot = appDataRoot }, chosen, new BusOptions
         {
             Log = log,
             MaxConcurrentAgents = maxConcurrentAgents ?? Scheduling.PolicyRunLimit.From(connectionString, log),
