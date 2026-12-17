@@ -101,6 +101,28 @@ describe('a program agents may run: what to check after, and the note of an entr
     expect(cleared).toMatchObject({ name: 'deploy', program: 'pwsh', args: ['-File', 'scripts/deploy.ps1'], repo: 'yawble-cloud', description: 'Deploys the cloud' });
   });
 
+  it('Advanced offers an editable Description: loaded, saved trimmed, and cleared by emptying it', async () => {
+    const def = { ...baseDef, description: 'Deploys the cloud' };
+    const { api, calls } = setup([info(def)]);
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-deploy] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    expect(valueOf(w, '[data-test=task-description]')).toBe('Deploys the cloud');
+
+    await w.find('[data-test=task-description]').setValue('  Ships the site to staging  ');
+    await w.find('[data-test=task-save]').trigger('click');
+    await flushPromises();
+    expect(lastSave(calls)).toMatchObject({ name: 'deploy', description: 'Ships the site to staging' });
+
+    await w.find('[data-test=task-deploy] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    await w.find('[data-test=task-description]').setValue('   ');
+    await w.find('[data-test=task-save]').trigger('click');
+    await flushPromises();
+    expect('description' in lastSave(calls)).toBe(false);
+  });
+
   it('the entry shows the note and what to check after, and neither when they are empty', async () => {
     const withBoth = info({ ...baseDef, description: 'Deploys the cloud', checkAfter: 'https://cloud.example/health answers 200' });
     const without = { ...info({ ...baseDef, name: 'plain' }), id: 2 };

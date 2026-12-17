@@ -26,7 +26,7 @@ const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): v
 interface BindingRow { name: string; connectionId: number | null; field: string; connectionName: string }
 /** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
 interface Form {
-  name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string;
+  name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string; description: string;
   /** How many of its runs may start together: 1 to 16 (the number box may hold anything while typed). */
   runsAtOnce: number | string;
 }
@@ -46,6 +46,7 @@ const tips = {
   osCommands: 'A program or arguments of its own on Windows, Linux or macOS, e.g. a .cmd script on Windows and a .sh script elsewhere. A system left empty runs the main command.',
   atOnce: 'How many of its runs may start together, e.g. 2 to test two commits side by side. 1 runs them one at a time, the others waiting their turn.',
   secret: 'A secret it needs, read from one of your Connections when it starts and given to it in a variable, e.g. DEPLOY_TOKEN from the Azure connection. The value is never shown and never reaches an agent.',
+  description: 'What this program is for, in a sentence, e.g. Deploys the site to staging. It is shown in the list. Left empty, the list shows the reason of the request that made it.',
   checkAfter: 'What to look at once it has run, to know it worked, e.g. a URL that must answer 200: https://example.org/health.',
   watch: 'Files of the repository whose change makes Always allow ask you again, one per line, e.g. scripts/** for every file under scripts.',
 } as const;
@@ -92,9 +93,9 @@ const keptRunsAtOnce = runsAtOnceOf(kept?.runsAtOnce ?? props.entry?.runsAtOnce)
 const form = ref<Form>(kept
   ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
     timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
-    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '',
+    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '', description: kept.description ?? '',
     runsAtOnce: keptRunsAtOnce ?? 1 }
-  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', runsAtOnce: 1 });
+  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', description: '', runsAtOnce: 1 });
 /** The program's own command on some systems (windows, linux, macos), edited in the "Different command on…" dialog. */
 const osCommands = ref<Record<string, OsCommand>>(Object.fromEntries(Object.entries(kept?.osCommands ?? {}).map(([k, c]) => [k, { program: c.program, args: [...c.args] }])));
 const osDialog = ref(false);
@@ -130,6 +131,7 @@ const blankRow = (b: BindingRow) => !b.name.trim() && b.connectionId === null &&
 function defOf(f: Form): HostTaskDef {
   const args = lines(f.args);
   const checkAfter = oneLine(f.checkAfter);
+  const description = f.description.trim();
   const outside = f.repo === NO_REPO;
   const folder = f.folder.trim();
   const runsAtOnce = runsAtOnceOf(f.runsAtOnce) ?? 1;
@@ -139,7 +141,7 @@ function defOf(f: Form): HostTaskDef {
     commandLineOnly: kept?.commandLineOnly ?? false,
     envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
     ...(kept?.params?.length ? { params: kept.params } : {}),
-    ...(kept?.description ? { description: kept.description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
+    ...(description ? { description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
     // Sent when it is not the default, or to change an entry's back to 1.
     ...(runsAtOnce !== 1 || keptRunsAtOnce !== undefined ? { runsAtOnce } : {}),
     // Sent when there are some, or to clear an entry's.
@@ -305,6 +307,10 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
         </div>
         <button class="small-btn" data-test="binding-add" @click="addBinding">+ Add a secret</button>
       </template>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-description`">Description (optional)</label><InfoTip :text="tips.description" label="Description" test="tip-description" /></span>
+      <textarea :id="`${uid}-description`" v-model="form.description" rows="2" data-test="task-description" placeholder="What it is for"></textarea>
     </div>
     <div class="field block">
       <span class="head"><label :for="`${uid}-check`">Check afterwards (optional)</label><InfoTip :text="tips.checkAfter" label="Check afterwards" test="tip-check-after" /></span>

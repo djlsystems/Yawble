@@ -113,8 +113,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
                 ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)));
-            // Changing only how many runs start together changes nothing that runs: the standing approval stays.
-            if (!(existing.Allowed && existing.Def.SameApartFromRunsAtOnce(d with { Description = HostTaskRules.Text(d.Description), CheckAfter = HostTaskRules.Text(d.CheckAfter) })))
+            // Changing only how many runs start together, or only the description (text shown to people), changes nothing that runs: the standing approval stays.
+            if (!(existing.Allowed && (existing.Def with { Description = null }).SameApartFromRunsAtOnce(d with { Description = null, CheckAfter = HostTaskRules.Text(d.CheckAfter) })))
                 RevokeApproval(existing.Id);
         }
         return Task(teamId, d.Name)!;
