@@ -1,0 +1,345 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Yawble.Core.Bus;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>What the target tells the cloud after it staged and checked the team (move.ready).</summary>
+public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList<string> Failed);
+
+/// <summary>The cloud as the target of a move sees it: the parts to download and the progress and result it pushes. Tests give it a fake.</summary>
+public interface ITeamMoveTargetCloud
+{
+    /// <summary>A stored part (nonce, ciphertext, tag); numbered from 1.</summary>
+    Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct);
+
+    /// <summary>move.progress: at most once a second is the caller's job.</summary>
+    void Progress(string moveId, string state, long done, long total, string? note);
+
+    /// <summary>move.ready: the result of staging and verifying.</summary>
+    void Ready(MoveReady ready);
+}
+
+/// <summary>
+/// The target computer of a cloud team move: download the sealed parts, open and check them, preview and import the package
+/// with the same import as Import team (a taken name gets its suggested name; the same uid is refused), check what landed and
+/// tell the cloud. The team lands paused and stays staged until teams.moveActivate. A failure or a cancel removes the staged
+/// team and the downloaded package, so nothing is left half-imported. Every step is safe to repeat, keyed by the move id.
+/// </summary>
+public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetCloud cloud, string stateDir)
+{
+    public const string Downloading = "downloading";
+    public const string Importing = "importing";
+    public const string Staged = "staged";
+    public const string Active = "active";
+    public const string Restored = "restored";
+    public const string Failed = "failed";
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{8,64}$")]
+    private static partial Regex MoveIdShape();
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, Running> _running = [];
+
+    private sealed class Running(CancellationTokenSource cts)
+    {
+        public CancellationTokenSource Cts { get; } = cts;
+        public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    private sealed record Record(string MoveId, string State, string? Team, string? Uid);
+
+    /// <summary>How often progress goes to the cloud; tests set it to zero.</summary>
+    public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How many times a part is fetched (a failing one) before the move fails.</summary>
+    public int PartAttempts { get; set; } = 3;
+
+    private string FileOf(string moveId) => Path.Combine(stateDir, "in-" + moveId + ".json");
+    private string PackageOf(string moveId) => Path.Combine(stateDir, "in-" + moveId + ".package");
+
+    private static void CheckId(string moveId)
+    {
+        if (!MoveIdShape().IsMatch(moveId)) throw new MoveRefusal("bad_request", "the move id is not valid");
+    }
+
+    private Record? Load(string moveId)
+    {
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
+            return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>());
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
+    }
+
+    private void Save(Record r)
+    {
+        Directory.CreateDirectory(stateDir);
+        var tmp = FileOf(r.MoveId) + ".tmp";
+        File.WriteAllText(tmp, new JsonObject { ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid }.ToJsonString());
+        File.Move(tmp, FileOf(r.MoveId), true);
+    }
+
+    private Record SetState(Record r, string state)
+    {
+        var next = r with { State = state };
+        Save(next);
+        return next;
+    }
+
+    private static bool Open(string state) => state is Downloading or Importing or Staged;
+
+    /// <summary>The ids of the moves this computer holds open as a target (what move.ask lists).</summary>
+    public IReadOnlyList<string> OpenMoveIds()
+    {
+        if (!Directory.Exists(stateDir)) return [];
+        return Directory.EnumerateFiles(stateDir, "in-*.json").Select(f => Path.GetFileNameWithoutExtension(f)["in-".Length..])
+            .Where(id => MoveIdShape().IsMatch(id) && Load(id) is { } rec && Open(rec.State)).ToList();
+    }
+
+    /// <summary>The state this computer recorded for the move, or "none".</summary>
+    public string StateOf(string moveId)
+    {
+        CheckId(moveId);
+        return Load(moveId)?.State ?? "none";
+    }
+
+    /// <summary>teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed here).</summary>
+    public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
+        var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
+        var uidPresent = keys.Any(k => Guid.TryParse(k.Uid, out var g) && g == uid);
+        var keyFree = string.IsNullOrEmpty(teamKey) || !keys.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase));
+        long free = 0;
+        try
+        {
+            Directory.CreateDirectory(stateDir);
+            free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(stateDir))!).AvailableFreeSpace;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+    }
+
+    /// <summary>
+    /// teams.moveImport: accepts at once and downloads, imports and verifies in the background; its end is move.ready (ok, or
+    /// not ok with the failed checks). A repeat while it runs, or once it is staged, is accepted again and starts nothing.
+    /// </summary>
+    public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash)
+    {
+        CheckId(moveId);
+        byte[] key;
+        try { key = Convert.FromBase64String(contentKey); }
+        catch (FormatException) { throw new MoveRefusal("bad_request", "the content key is not valid"); }
+        if (key.Length != TeamMoveParts.KeyBytes || parts < 1 || bytes < 1)
+            throw new MoveRefusal("bad_request", "the transfer description is not valid");
+        lock (_lock)
+        {
+            var rec = Load(moveId);
+            if (_running.ContainsKey(moveId) || rec?.State is Staged or Active) return Task.FromResult(true);
+            if (rec is not null && !Open(rec.State)) throw new MoveRefusal("not_legal", $"this move is {rec.State} on this computer");
+            rec = new Record(moveId, Downloading, null, null);
+            Save(rec);
+            var run = new Running(new CancellationTokenSource());
+            _running[moveId] = run;
+            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run), CancellationToken.None);
+        }
+        return Task.FromResult(true);
+    }
+
+    /// <summary>Waits for a running download and import to end (tests, and shutdown).</summary>
+    public Task WaitAsync(string moveId)
+    {
+        Task t;
+        lock (_lock) t = _running.TryGetValue(moveId, out var r) ? r.Task : Task.CompletedTask;
+        return t;
+    }
+
+    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run)
+    {
+        var ct = run.Cts.Token;
+        var gauge = new Throttle(ProgressInterval);
+        var package = PackageOf(rec.MoveId);
+        try
+        {
+            Directory.CreateDirectory(stateDir);
+            cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
+            long got = 0;
+            using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                await using (var file = new FileStream(package, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+                    for (var n = 1; n <= parts; n++)
+                    {
+                        var plain = await FetchPartAsync(rec.MoveId, n, parts, key, ct).ConfigureAwait(false);
+                        await file.WriteAsync(plain, ct).ConfigureAwait(false);
+                        sha.AppendData(plain);
+                        got += plain.Length + TeamMoveParts.Overhead;
+                        if (gauge.Due()) cloud.Progress(rec.MoveId, "downloading", got, storedBytes, $"part {n} of {parts}");
+                    }
+                var hash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                if (!string.Equals(hash, manifestHash, StringComparison.OrdinalIgnoreCase))
+                    throw new MoveRefusal("hash_mismatch", "the downloaded package is not the one the source made");
+            }
+            cloud.Progress(rec.MoveId, "downloading", storedBytes, storedBytes, $"part {parts} of {parts}");
+            ct.ThrowIfCancellationRequested();
+
+            rec = SetState(rec, Importing);
+            cloud.Progress(rec.MoveId, "importing", 0, 100, null);
+            var preview = await engine.ImportPreviewAsync(package, null, ct).ConfigureAwait(false);
+            if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
+            var name = preview.FinalName;
+            if (!preview.CanImport)
+            {
+                if (preview.SuggestedName is { Length: > 0 } suggested && preview.Issues.Where(i => i.Blocking).All(i => i.Code is "name_taken" or "branch_part_taken"))
+                {
+                    name = suggested;
+                    preview = await engine.ImportPreviewAsync(package, name, ct).ConfigureAwait(false);
+                }
+                if (!preview.CanImport)
+                {
+                    var why = preview.Issues.First(i => i.Blocking);
+                    throw new MoveRefusal(why.Code, why.Message);
+                }
+            }
+            var teamUid = preview.Team!.Uid;
+            // Recorded before the import runs: a stop in the middle still finds the team to remove.
+            rec = rec with { Team = name, Uid = teamUid };
+            Save(rec);
+            var result = await engine.ImportTeamAsync(package, name, ct).ConfigureAwait(false);
+            rec = rec with { Team = result.Name };
+            Save(rec);
+            cloud.Progress(rec.MoveId, "importing", 100, 100, null);
+            ct.ThrowIfCancellationRequested();
+
+            cloud.Progress(rec.MoveId, "verifying", 0, 2, null);
+            var failed = new List<string>();
+            var held = Guid.TryParse(teamUid, out var uid) ? await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false) : null;
+            if (held is null) failed.Add("team");
+            var quiet = held is { } h && (await engine.TeamQuietAsync(h.Name, ct).ConfigureAwait(false)).Quiet;
+            if (!quiet) failed.Add("paused");
+            cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
+            if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
+            SetState(rec, Staged);
+            cloud.Ready(new MoveReady(rec.MoveId, true, 2, []));
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancel removed what was staged and recorded it; nothing is told: the cloud asked for it.
+        }
+        catch (Exception e)
+        {
+            var code = e is MoveRefusal m ? m.Code : e is BusRefusal b ? b.Code : "failed";
+            await RemoveStagedAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false);
+            SetState(rec, Failed);
+            cloud.Ready(new MoveReady(rec.MoveId, false, 0, [code]));
+        }
+        finally
+        {
+            DeletePackage(rec.MoveId);
+            lock (_lock) _running.Remove(rec.MoveId);
+        }
+    }
+
+    private async Task<byte[]> FetchPartAsync(string moveId, int n, int parts, byte[] key, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var stored = await cloud.GetPartAsync(moveId, n, ct).ConfigureAwait(false);
+                return TeamMoveParts.Open(key, moveId, n, parts, stored);
+            }
+            catch (Exception e) when (e is not OperationCanceledException and not MoveRefusal && attempt < PartAttempts) { }
+            catch (CryptographicException) { throw new MoveRefusal("bad_part", $"part {n} is damaged"); }
+        }
+    }
+
+    /// <summary>Removes the team this move staged, when it is still here (by its uid; a team the move did not make is never touched).</summary>
+    private async Task RemoveStagedAsync(Record rec)
+    {
+        if (rec.Uid is null || !Guid.TryParse(rec.Uid, out var uid)) return;
+        try
+        {
+            if (await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) is { } held)
+                await engine.DeleteTeamAsync(held.Name).ConfigureAwait(false);
+        }
+        catch (BusRefusal) { /* already gone, or not quiet: the person sees the paused team */ }
+    }
+
+    private void DeletePackage(string moveId)
+    {
+        try { File.Delete(PackageOf(moveId)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>teams.moveActivate: the staged team becomes the person's (it stays paused; its import checklist is shown). Safe to repeat.</summary>
+    public string Activate(string moveId)
+    {
+        CheckId(moveId);
+        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+        if (rec.State == Active) return Active;
+        if (rec.State != Staged) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not staged");
+        SetState(rec, Active);
+        return Active;
+    }
+
+    /// <summary>
+    /// teams.moveCancel: stops a running download or import, removes the staged team and the package. Safe to repeat; a move
+    /// this computer never saw answers restored. A move already active is the person's team now and is refused.
+    /// </summary>
+    public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
+    {
+        CheckId(moveId);
+        if (Load(moveId)?.State == Active) throw new MoveRefusal("not_legal", "the team is already active here");
+        Running? run;
+        lock (_lock) _running.TryGetValue(moveId, out run);
+        if (run is not null)
+        {
+            await run.Cts.CancelAsync().ConfigureAwait(false);
+            try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        if (Load(moveId) is { } rec && Open(rec.State))
+        {
+            await RemoveStagedAsync(rec).ConfigureAwait(false);
+            SetState(rec, Restored);
+        }
+        DeletePackage(moveId);
+        return Restored;
+    }
+
+    /// <summary>
+    /// Called on a link connect: a download or import a stopped process left (its content key is gone) is removed and its ids
+    /// returned, so the cloud is told; a staged move the cloud no longer knows is removed too.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
+    {
+        var dropped = new List<string>();
+        foreach (var id in OpenMoveIds())
+        {
+            bool running;
+            lock (_lock) running = _running.ContainsKey(id);
+            if (running || Load(id) is not { } rec) continue;
+            if (rec.State is Downloading or Importing || !await cloudKnowsIt(id).ConfigureAwait(false))
+            {
+                await CancelAsync(id, "gone", ct).ConfigureAwait(false);
+                dropped.Add(id);
+            }
+        }
+        return dropped;
+    }
+
+    private sealed class Throttle(TimeSpan every)
+    {
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private TimeSpan _last = TimeSpan.MinValue;
+
+        public bool Due()
+        {
+            if (_last != TimeSpan.MinValue && _clock.Elapsed - _last < every) return false;
+            _last = _clock.Elapsed;
+            return true;
+        }
+    }
+}

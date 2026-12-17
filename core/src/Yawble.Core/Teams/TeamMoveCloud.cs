@@ -33,7 +33,7 @@ public interface ITeamMoveCloud
 }
 
 /// <summary>The cloud's transfer endpoints over HTTPS with this computer's bearer (/api/link/moves/...).</summary>
-public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Bearer)?> endpoint, Action<JsonObject> send) : ITeamMoveCloud
+public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Bearer)?> endpoint, Action<JsonObject> send) : ITeamMoveCloud, ITeamMoveTargetCloud
 {
     private (Uri Site, string Bearer) Endpoint() => endpoint() ?? throw new MoveRefusal("offline", "this computer is not connected to the cloud");
 
@@ -87,6 +87,20 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
 
     public void Progress(string moveId, string state, long done, long total, string? note) =>
         send(new JsonObject { ["type"] = "move.progress", ["moveId"] = moveId, ["state"] = state, ["done"] = done, ["total"] = total, ["note"] = note });
+
+    public async Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct)
+    {
+        using var r = await SendAsync(HttpMethod.Get, $"{moveId}/parts/{n}", null, ct).ConfigureAwait(false);
+        if (!r.IsSuccessStatusCode) throw Refusal(r, await BodyAsync(r, ct).ConfigureAwait(false));
+        return await r.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+    }
+
+    public void Ready(MoveReady r) =>
+        send(new JsonObject
+        {
+            ["type"] = "move.ready", ["moveId"] = r.MoveId, ["ok"] = r.Ok, ["checks"] = r.Checks,
+            ["failed"] = new JsonArray(r.Failed.Select(f => (JsonNode?)f).ToArray()),
+        });
 
     public void Uploaded(MoveUploaded u) =>
         send(new JsonObject

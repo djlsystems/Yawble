@@ -20,6 +20,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     public const string Uploading = "uploading";
     public const string Uploaded = "uploaded";
     public const string Restored = "restored";
+    public const string Moved = "moved";
     public const string Failed = "failed";
 
     [GeneratedRegex("^[A-Za-z0-9_-]{8,64}$")]
@@ -277,6 +278,23 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         }
         DeletePackage(moveId);
         return Restored;
+    }
+
+    /// <summary>
+    /// teams.moveFinish: the target confirmed (it activated the team), so the source archives its team and records the move as
+    /// moved (the tombstone: moved to the target). Only a move that ended uploaded may finish; a repeat answers moved.
+    /// </summary>
+    public async Task<string> FinishAsync(string moveId, CancellationToken ct = default)
+    {
+        CheckId(moveId);
+        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+        if (rec.State == Moved) return Moved;
+        if (rec.State != Uploaded) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not uploaded");
+        try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
+        catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
+        SetState(rec, Moved);
+        DeletePackage(moveId);
+        return Moved;
     }
 
     /// <summary>Called on a link connect: a move left open by a stopped process goes back to its team's prior state.</summary>

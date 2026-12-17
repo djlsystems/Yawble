@@ -9,7 +9,7 @@ namespace Yawble.Core.Link;
 /// computer's recorded state does not allow answers ok:false, reason "not_legal". Nothing here answers unless the owner
 /// turned Team moves on (<see cref="Allowed"/>). Never logs a content key.
 /// </summary>
-public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null)
+public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null)
 {
     public const string Cap = "teamMoves";
     public const string BeginType = "teams.moveBegin";
@@ -20,9 +20,16 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     public const string AskType = "move.ask";
     public const string AskResultType = "move.ask.result";
 
-    public static bool IsSourceMessage(string? type) => type is BeginType or ExportType or CancelType or StateType;
+    public const string PreviewType = "teams.movePreview";
+    public const string ImportType = "teams.moveImport";
+    public const string ActivateType = "teams.moveActivate";
+    public const string FinishType = "teams.moveFinish";
 
-    /// <summary>Every message the cloud sends this link: the source's four and the answer to move.ask.</summary>
+    /// <summary>Every request the cloud sends a computer for a move, as source or target.</summary>
+    public static bool IsSourceMessage(string? type) =>
+        type is BeginType or ExportType or CancelType or StateType or PreviewType or ImportType or ActivateType or FinishType;
+
+    /// <summary>Every message the cloud sends this link: the move requests and the answer to move.ask.</summary>
     public static bool IsSiteMessage(string? type) => IsSourceMessage(type) || type == AskResultType;
 
     /// <summary>How long a connect waits for the cloud's move.ask.result before it leaves open moves alone.</summary>
@@ -37,7 +44,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     public async Task ConnectedAsync(Func<JsonObject, Task> send, CancellationToken ct)
     {
         if (!allowed()) return;
-        var open = source.OpenMoveIds();
+        var open = source.OpenMoveIds().Concat(target?.OpenMoveIds() ?? []).ToList();
         var asked = new TaskCompletionSource<HashSet<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         Interlocked.Exchange(ref _asked, asked);
         await send(new JsonObject { ["type"] = AskType, ["moveIds"] = new JsonArray(open.Select(i => (JsonNode?)i).ToArray()) }).ConfigureAwait(false);
@@ -47,7 +54,16 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         var first = await Task.WhenAny(asked.Task, Task.Delay(AskWait, wait.Token)).ConfigureAwait(false);
         wait.Cancel();
         if (first == asked.Task) known = await asked.Task.ConfigureAwait(false);
-        await source.RecoverAsync(id => Task.FromResult(known is null || known.Contains(id)), ct).ConfigureAwait(false);
+        Task<bool> Known(string id) => Task.FromResult(known is null || known.Contains(id));
+        await source.RecoverAsync(Known, ct).ConfigureAwait(false);
+        if (target is null) return;
+        // A download or import this computer lost with its process cannot go on (the key is gone): the cloud is told it failed.
+        foreach (var id in await target.RecoverAsync(Known, ct).ConfigureAwait(false))
+            await send(new JsonObject
+            {
+                ["type"] = "move.ready", ["moveId"] = id, ["ok"] = false, ["checks"] = 0,
+                ["failed"] = new JsonArray((JsonNode?)"restarted"),
+            }).ConfigureAwait(false);
     }
 
     /// <summary>move.ask.result: the move ids the cloud still knows.</summary>
@@ -56,6 +72,10 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         var ids = (message["moveIds"] as JsonArray ?? []).Select(n => n?.GetValue<string>()).OfType<string>().ToHashSet();
         Volatile.Read(ref _asked)?.TrySetResult(ids);
     }
+
+    // A move this computer holds as a target; anything else is the source's (which answers restored or none for an unknown one).
+    private bool IsTargetMove(string moveId) =>
+        target is not null && moveId.Length > 0 && source.StateOf(moveId) == "none" && target.StateOf(moveId) != "none";
 
     public async Task<JsonObject> HandleAsync(JsonObject message, CancellationToken ct)
     {
@@ -77,10 +97,30 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     answer["accepted"] = await source.ExportAsync(moveId, ct);
                     break;
                 case CancelType:
-                    answer["state"] = await source.CancelAsync(moveId, message["reason"]?.GetValue<string>() ?? "", ct);
+                    var reason = message["reason"]?.GetValue<string>() ?? "";
+                    answer["state"] = IsTargetMove(moveId)
+                        ? await target!.CancelAsync(moveId, reason, ct)
+                        : await source.CancelAsync(moveId, reason, ct);
                     break;
                 case StateType:
-                    answer["state"] = source.StateOf(moveId);
+                    answer["state"] = IsTargetMove(moveId) ? target!.StateOf(moveId) : source.StateOf(moveId);
+                    break;
+                case FinishType:
+                    answer["state"] = await source.FinishAsync(moveId, ct);
+                    break;
+                case PreviewType:
+                    if (message["role"]?.GetValue<string>() != "target" || target is null)
+                        throw new MoveRefusal("not_legal", "this computer answers a preview only as a target");
+                    foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct))
+                        answer[k] = v?.DeepClone();
+                    break;
+                case ImportType:
+                    answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
+                        moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
+                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "");
+                    break;
+                case ActivateType:
+                    answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
                     break;
                 default:
                     throw new MoveRefusal("not_legal", "unknown message");

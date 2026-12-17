@@ -1168,10 +1168,10 @@ public sealed class CoreServices : IAsyncDisposable
         Link.TeamKeysConnected += async () => await Bus.ConfirmTeamKeysAsync();
         teamKeys.ClashTold += (uid, clash) => _ = Bus.RecordToldKeyClashAsync(uid, clash);
         // Team moves, source side: the cloud's teams.move* messages; the transfer goes over HTTPS with the link's bearer.
-        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus,
-            new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m)),
-            Path.Combine(_dataDir, "team-moves"));
-        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line));
+        var moveCloud = new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m));
+        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
+        var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"));
+        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }
