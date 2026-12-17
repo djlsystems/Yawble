@@ -52,7 +52,7 @@ function policyApi(doc: GlobalPolicyDoc) {
   });
 }
 
-async function showTab(w: VueWrapper, name: 'limits' | 'network' | 'files' | 'desktop' | 'sandbox') {
+async function showTab(w: VueWrapper, name: 'limits' | 'network' | 'files' | 'desktop' | 'check') {
   await w.get(`[data-test=guardrails-tab-${name}]`).trigger('click');
 }
 
@@ -64,10 +64,12 @@ async function addThroughDialog(root: { get: (selector: string) => Pick<DOMWrapp
   await input.trigger('keydown', { key: 'Enter' });
 }
 
-async function mountPolicy(doc: GlobalPolicyDoc) {
+// Opens Guardrails and, unless asked to stay on the first sub-tab (Check), moves to Limits.
+async function mountPolicy(doc: GlobalPolicyDoc, stayOnCheck = false) {
   const f = policyApi(doc);
   const w = keep(mount(GlobalPolicyDialog, { props: { api: f.api, inline: true } }));
   await flushPromises();
+  if (!stayOnCheck) await showTab(w, 'limits');
   return { w, calls: f.calls };
 }
 
@@ -245,21 +247,27 @@ describe('ListEditor', () => {
 });
 
 describe('Settings > Guardrails', () => {
-  it('shows one sub-tab at a time, Limits first, and keeps the check and the Save bar on every tab', async () => {
-    const { w } = await mountPolicy(policy());
-    const names = ['limits', 'network', 'files', 'desktop', 'sandbox'] as const;
+  it('shows one sub-tab at a time, Check first and open, the check card on Check only and the Save bar on every tab', async () => {
+    const { w } = await mountPolicy(policy(), true);
+    const names = ['check', 'limits', 'network', 'files', 'desktop'] as const;
+    expect(w.findAll('[data-test^=guardrails-tab-]').map((e) => e.attributes('data-test'))).toEqual(names.map((n) => `guardrails-tab-${n}`));
+    expect(w.find('[data-test=guardrails-tab-sandbox]').exists()).toBe(false);
     for (const name of names) {
       const button = w.get(`[data-test=guardrails-tab-${name}]`);
       expect(button.attributes('role')).toBe('tab');
-      expect(button.attributes('aria-selected')).toBe(name === 'limits' ? 'true' : 'false');
+      expect(button.attributes('aria-selected')).toBe(name === 'check' ? 'true' : 'false');
     }
     const sections = () => w.findAll('[data-test^=global-section-]').map((e) => e.attributes('data-test'));
+    expect(sections()).toEqual([]);
+    expect(w.find('[data-test=global-guardrail]').exists()).toBe(true);
+    expect(w.find('[data-test=global-savebar]').exists()).toBe(true);
+    await showTab(w, 'limits');
     expect(sections()).toEqual(['global-section-limits']);
     expect(w.text()).not.toContain('Not enforced yet');
     for (const k of ['memoryMb', 'cpuPercent', 'maxProcesses', 'diskMb']) expect(w.find(`[data-test=global-${k}]`).exists()).toBe(false);
     expect(w.get('[data-test=global-section-limits]').text()).toContain('most sandboxes at once across all teams: member runs, Manager runs and interactive sessions');
     const stays = () => {
-      expect(w.find('[data-test=global-guardrail]').exists()).toBe(true);
+      expect(w.find('[data-test=global-guardrail]').exists()).toBe(false);
       expect(w.find('[data-test=global-savebar]').exists()).toBe(true);
     };
     stays();
@@ -277,10 +285,11 @@ describe('Settings > Guardrails', () => {
     expect(sections()).toEqual(['global-section-desktop']);
     expect(w.find('[data-test=global-clipboard]').exists()).toBe(true);
     stays();
-    await showTab(w, 'sandbox');
-    expect(sections()).toEqual(['global-section-sandbox']);
-    expect(w.find('[data-test=global-backend]').exists()).toBe(true);
-    stays();
+    expect(w.find('[data-test=global-backend]').exists()).toBe(false);
+    await showTab(w, 'check');
+    expect(sections()).toEqual([]);
+    expect(w.find('[data-test=global-guardrail]').exists()).toBe(true);
+    expect(w.find('[data-test=global-savebar]').exists()).toBe(true);
   });
 
   it('Save is disabled until something changes, then shows Unsaved changes; after the save, Saved', async () => {
@@ -332,6 +341,7 @@ describe('Settings > Guardrails', () => {
     expect(shown()).toBe(false);
     expect(w.get('[data-test=global-saved]').text()).toBe('Saved');
     // The bar is the form's last part in its own place: no sticky or fixed position, so it covers nothing.
+    await showTab(w, 'check');
     const kids = w.findAll('[data-test=global-form] > *').map((e) => e.attributes('data-test'));
     expect(kids.indexOf('global-savebar')).toBe(kids.indexOf('global-guardrail') + 1);
     const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/GlobalPolicyDialog.vue'), 'utf8');
@@ -444,6 +454,7 @@ describe('Settings > Guardrails', () => {
     });
     const w = keep(mount(GlobalPolicyDialog, { props: { api: f.api, inline: true } }));
     await flushPromises();
+    await showTab(w, 'limits');
     await w.get('[data-test=global-maxConcurrentAgents]').setValue('5');
     await w.get('[data-test=save-global]').trigger('click');
     await flushPromises();
@@ -462,7 +473,7 @@ describe('Settings > Guardrails', () => {
   });
 
   it('the Guardrail check card runs guardrail.start', async () => {
-    const { w, calls } = await mountPolicy(policy());
+    const { w, calls } = await mountPolicy(policy(), true);
     const card = w.get('[data-test=global-guardrail]');
     expect(card.element.tagName).toBe('SECTION');
     expect(card.text()).toContain('Guardrail check');
@@ -495,7 +506,7 @@ describe('no CSS containment on what hosts a Modal', () => {
   it('Guardrails: only the cards of rows are containers, and the Guardrail check card is not one', async () => {
     const rules = styleOf('GlobalPolicyDialog.vue').split('}').filter((r) => containment.test(r)).map((r) => r.split('{')[0].trim());
     expect(rules).toEqual(['.card.rows']);
-    const { w } = await mountPolicy(policy());
+    const { w } = await mountPolicy(policy(), true);
     expect(w.get('[data-test=global-guardrail]').classes()).not.toContain('rows');
     expect(w.get('[data-test=global-form]').classes()).not.toContain('rows');
     expect(w.findAll('.rows [data-test=guardrail-panel]')).toHaveLength(0);
