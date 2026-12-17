@@ -181,8 +181,8 @@ describe('the Tasks list of a program with a parameter', () => {
     expect(entry.get('[data-test=task-params]').text()).toBe('Takes: commit (a commit of the repository)');
     const lines = entry.findAll('[data-test=task-param-runs] li').map((l) => l.text());
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^Run 42 · commit 1a2b3c4… · failed \(exit 1\)/);
-    expect(lines[1]).toMatch(/^Run 41 · commit ffffeee… · ended well \(exit 0\)/);
+    expect(lines[0]).toMatch(/^Run #42 · commit 1a2b3c4… · failed \(exit 1\)/);
+    expect(lines[1]).toMatch(/^Run #41 · commit ffffeee… · ended well \(exit 0\)/);
     // Recent runs names the value beside the program.
     expect(w.get('[data-test=task-run-42]').get('[data-test=run-values]').text()).toBe('(commit 1a2b3c4…)');
   });

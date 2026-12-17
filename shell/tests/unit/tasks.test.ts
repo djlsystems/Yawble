@@ -250,7 +250,7 @@ describe('Settings > Integrations: programs agents may run', () => {
 });
 
 describe('a run allowed that waits for another run to finish', () => {
-  const waitText = 'Allowed: waits for run 36 (test-ref-credits) to finish';
+  const waitText = 'Allowed: waits for run #36 (test-ref-credits) to finish';
   const queuedRun = (id: number, over: Partial<TaskRun> = {}): TaskRun => ({
     ...run, id, task: 'pwsh-deploy', state: 'queued', startedAt: '2026-11-09T21:00:00Z', endedAt: null, exitCode: null, dirtyAfter: null, logPath: null,
     waitsForRunId: 36, waitsForTaskName: 'test-ref-credits', notRunReason: null, ...over,
@@ -311,7 +311,7 @@ describe('a run allowed that waits for another run to finish', () => {
     await flushPromises();
     const entry = w.find('[data-test=task-pwsh-deploy]');
     expect(entry.findAll('[data-test=task-queued-text]').map((e) => e.text())).toEqual([
-      waitText, 'Allowed: waits for run 41 (pwsh-deploy) to finish',
+      waitText, 'Allowed: waits for run #41 (pwsh-deploy) to finish',
     ]);
     expect(entry.findAll('[data-test=task-cancel]').map((b) => b.text())).toEqual(['Cancel', 'Cancel']);
     expect(entry.find('[data-test=task-stop]').exists()).toBe(false);
@@ -342,8 +342,8 @@ describe('a run allowed that waits for another run to finish', () => {
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
     const state = (id: number) => w.find(`[data-test=task-run-${id}] [data-test=run-state]`).text();
-    expect(state(41)).toBe('waiting for run 36 (test-ref-credits)');
-    expect(state(45)).toBe('waiting for run 36');
+    expect(state(41)).toBe('waiting for run #36 (test-ref-credits)');
+    expect(state(45)).toBe('waiting for run #36');
     expect(state(43)).toBe('did not run: run 36 failed, so it was not started');
     expect(state(44)).toBe('did not run');
     expect(state(36)).toBe('running');

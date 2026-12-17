@@ -11,7 +11,7 @@ import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } fr
 import { requesterName } from '../requester';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
-import { coveredWords, MAX_WAITING_ASKS } from '../../../shared/hostTasks';
+import { coveredWords, MAX_WAITING_ASKS, runLabel, type HostRunId } from '../../../shared/hostTasks';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
@@ -34,7 +34,7 @@ const tasks = ref<HostTaskInfo[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
 const repos = ref<string[]>(['main']);
 const runs = ref<TaskRun[]>([]);
-const openRun = ref<number | null>(null);
+const openRun = ref<HostRunId | null>(null);
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const busy = ref(false);
@@ -148,9 +148,9 @@ async function runNow(t: HostTaskInfo) {
     notice.value = r.kind === 'queued' ? r.text : 'Started. Its result appears under Recent runs.';
   }, undefined, `run:${t.def.name}`);
 }
-const cancel = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Stopping it, and everything it started. Whoever asked is told.', `stop:${runId}`);
+const cancel = (runId: HostRunId) => act(() => api.call('tasks.cancel', { runId }), 'Stopping it, and everything it started. Whoever asked is told.', `stop:${runId}`);
 /** Cancel of a run that waits for another: it never starts. */
-const cancelQueued = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Cancelled: it will not run.', `cancel:${runId}`);
+const cancelQueued = (runId: HostRunId) => act(() => api.call('tasks.cancel', { runId }), 'Cancelled: it will not run.', `cancel:${runId}`);
 
 const answer = (a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '') => act(async () => {
   if (what === 'decline') {
@@ -211,7 +211,7 @@ const valuesOfRun = (r: TaskRun) => {
 const runLine = (r: TaskRun) => {
   const values = valuesOfRun(r);
   const when = r.state === 'running' ? '' : agoWords(r.endedAt ?? r.startedAt);
-  return [`Run ${r.id}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
+  return [`Run ${runLabel(r.id)}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
 };
 
 watch(teamId, () => { resetForm(); covering.value = null; void load(); });
@@ -301,7 +301,7 @@ onMounted(load);
     <table v-else class="tbl" data-test="task-runs">
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
-        <td>#{{ r.id }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
+        <td>{{ runLabel(r.id) }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
         <td :class="runTone(r)" data-test="run-state">{{ runStateText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
         <td class="muted">{{ askedByWords(r.requestedBy) }}</td>

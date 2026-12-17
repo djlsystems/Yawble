@@ -13,7 +13,7 @@ const now = useNow();
 
 <template>
   <span v-if="runs.length" class="host-runs" data-test="host-runs">
-    <button v-for="r in runs" :key="r.runId" type="button" class="host-run" :class="r.coveredBy ? 'covered' : r.state" :data-test="`host-run-${r.runId}`"
+    <button v-for="r in runs" :key="`${r.runId}-${r.task}`" type="button" class="host-run" :class="r.coveredBy ? 'covered' : r.state" :data-test="`host-run-${r.runId}`"
       :data-state="r.coveredBy ? 'covered' : r.state"
       aria-haspopup="dialog" :title="hostRunTitle(r)" @click="openHostRun(r.runId)"><i v-if="r.state === 'running'" class="pulse" aria-hidden="true" />{{ hostRunChip(r, now, withTeam) }}</button>
   </span>

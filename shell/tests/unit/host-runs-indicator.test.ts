@@ -125,15 +125,15 @@ describe('the host-runs mark in the title bar', () => {
     const text = (r: HTMLElement, t: string) => r.querySelector(`[data-test="host-runs-${t}"]`)!.textContent;
     const [a, b, c, d] = rows();
     expect(text(a, 'team')).toBe('Yawble Ops');
-    expect(text(a, 'task')).toBe('Run 59 · test-ref · commit 1a2b3c4');
+    expect(text(a, 'task')).toBe('Run #59 · test-ref · commit 1a2b3c4');
     expect(text(a, 'when')).toBe('running · 6m');
     expect(text(a, 'who')).toBe('asked by Manager');
     expect(text(b, 'team')).toBe('Yawble Engineering Team');
     expect(text(b, 'when')).toBe('running · 1h 5m');
     expect(text(b, 'who')).toBe('asked by Concierge');
-    expect(text(c, 'when')).toBe('queued · waits for run 59');
+    expect(text(c, 'when')).toBe('queued · waits for #59');
     expect(text(c, 'who')).toBe('asked by Yawble Ops/Developer');
-    expect(text(d, 'task')).toBe('Run 62 · publish · config Release');
+    expect(text(d, 'task')).toBe('Run #62 · publish · config Release');
     expect(text(d, 'when')).toBe('queued · queued');
     expect(text(d, 'who')).toBe('asked by you');
     expect(a.getAttribute('title')).toContain('Click to see its log live.');
@@ -328,18 +328,18 @@ describe('a covered request in the host-runs list', () => {
     expect(rows().map((r) => r.dataset.run)).toEqual(['59', '60', '64', '65']);
     expect(rows().map((r) => r.dataset.state)).toEqual(['running', 'queued', 'covered', 'covered']);
     const when = (i: number) => rows()[i].querySelector('[data-test="host-runs-when"]')!.textContent;
-    expect(when(2)).toBe('covered by run 59');
-    expect(when(3)).toBe('covered by run 59');
+    expect(when(2)).toBe('covered by #59');
+    expect(when(3)).toBe('covered by #59');
     expect(when(2)).not.toMatch(/queued|waits/);
     const covers = [...document.body.querySelectorAll<HTMLElement>('[data-test="host-runs-cover"]')];
     expect(covers.map((c) => c.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
-      'Covered by run 59: 1111111 is an ancestor of 2222222',
-      'Covered by run 59: same task and values',
+      'Covered by #59: 1111111 is an ancestor of 2222222',
+      'Covered by #59: same task and values',
     ]);
-    expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 going, 1 queued, 2 covered');
+    expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 going, 1 queued'); // joined requests are not runs
   });
 
-  it('"Covered by run 59" opens run 59 and closes the list; the row opens the request itself', async () => {
+  it('"Covered by #59" opens run 59 and closes the list; the row opens the request itself', async () => {
     hostRunsNow.value = [Ops59, Fold64];
     await openList();
     q('[data-test="host-runs-cover"]')!.click();
@@ -375,7 +375,7 @@ describe('a covered request in the host-runs list', () => {
     hostRunsNow.value = [Ops59, { ...Ops60, coveredBy: null }];
     await openList();
     expect(rows()[1].dataset.state).toBe('queued');
-    expect(rows()[1].querySelector('[data-test="host-runs-when"]')!.textContent).toBe('queued · waits for run 59');
+    expect(rows()[1].querySelector('[data-test="host-runs-when"]')!.textContent).toBe('queued · waits for #59');
     expect(q('[data-test="host-runs-cover"]')).toBeNull();
     expect(q('[data-test="host-runs-button"]')!.getAttribute('title')).toBe('Host runs: 1 going, 1 queued');
   });

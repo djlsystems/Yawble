@@ -6,7 +6,7 @@ import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';
 import { openHostRun } from '../hostRuns';
-import { coverRelationWords } from '../../../shared/hostTasks';
+import { coverRelationWords, runLabel, type HostRunId } from '../../../shared/hostTasks';
 import { runValuesText } from '../programAsks';
 import { askedByWords, runTone } from '../taskRuns';
 import { formatDuration, useNow } from '../timeline/time';
@@ -20,7 +20,7 @@ import BusyLabel from './BusyLabel.vue';
  * a read-only remote view has none) asks first, then calls tasks.stop. The log and the failures are the program's own
  * text: shown as plain text, never as markup.
  */
-const props = withDefaults(defineProps<{ runId: number; api?: YawbleApi; pollMs?: number }>(), { pollMs: 2000 });
+const props = withDefaults(defineProps<{ runId: HostRunId; api?: YawbleApi; pollMs?: number }>(), { pollMs: 2000 });
 const emit = defineEmits<{ close: [] }>();
 const api = resolveApi(props.api);
 
@@ -95,17 +95,17 @@ const elapsed = computed(() => {
   return formatDuration(v.elapsedMs + extra);
 });
 const values = computed(() => runValuesText(view.value?.values ?? null, []));
-const title = computed(() => (view.value ? `Run ${view.value.runId} · ${view.value.task}` : `Run ${props.runId}`));
+const title = computed(() => (view.value ? `Run ${runLabel(view.value.runId)} · ${view.value.task}` : `Run ${runLabel(props.runId)}`));
 const logText = computed(() => (view.value?.lines ?? []).join('\n'));
 
 /** Queued, or covered by another run: it has not started, so Stop is Cancel. */
 const notStarted = (v: HostRunView) => v.state === 'queued' || !!v.coveredBy;
 /** "Stop run 59 (test-ref)? Its run is recorded as stopped."; a queued or covered run is taken out instead. */
 const stopQuestion = (v: HostRunView) => (v.coveredBy
-  ? `Cancel run ${v.runId} (${v.task})? It no longer follows run ${v.coveredBy.runId} and will not run.`
+  ? `Cancel run ${runLabel(v.runId)} (${v.task})? It no longer follows ${runLabel(v.coveredBy.runId)} and will not run.`
   : v.state === 'queued'
-    ? `Cancel run ${v.runId} (${v.task})? It is taken out of the queue and will not run.`
-    : `Stop run ${v.runId} (${v.task})? Its run is recorded as stopped.`);
+    ? `Cancel run ${runLabel(v.runId)} (${v.task})? It is taken out of the queue and will not run.`
+    : `Stop run ${runLabel(v.runId)} (${v.task})? Its run is recorded as stopped.`);
 
 async function stop(): Promise<void> {
   const v = view.value;
@@ -139,7 +139,7 @@ async function runAnyway(): Promise<void> {
   try {
     const r = await api.call('tasks.runNow', { teamId: v.teamId, name: v.task, ...(v.values ? { values: v.values } : {}), runAnyway: true });
     if (r.kind === 'refused') anywayError.value = r.text;
-    else notice.value = r.text || (r.runId ? `Run ${r.runId} asked for.` : 'Asked for.');
+    else notice.value = r.text || (r.runId ? `Run ${runLabel(r.runId)} asked for.` : 'Asked for.');
   } catch (e) {
     anywayError.value = errorText(e);
   } finally {
@@ -160,7 +160,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
         <div class="head">
           <template v-if="cover">
             <span class="state" data-test="host-run-state">Covered by
-              <button class="link" type="button" data-test="host-run-cover" :data-run="cover.runId" :title="`Open run ${cover.runId}`" @click="openHostRun(cover.runId)">run {{ cover.runId }}</button></span>
+              <button class="link" type="button" data-test="host-run-cover" :data-run="cover.runId" :title="`Open ${runLabel(cover.runId)}`" @click="openHostRun(cover.runId)">{{ runLabel(cover.runId) }}</button></span>
             <span class="muted" data-test="host-run-cover-relation">{{ coverRelationWords(cover) }}</span>
           </template>
           <template v-else>
@@ -175,9 +175,9 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
             <BusyLabel :busy="stopping" :text="notStarted(view) ? 'Cancelling…' : 'Stopping…'">{{ notStarted(view) ? 'Cancel' : 'Stop' }}</BusyLabel></button>
         </div>
         <p class="small muted" data-test="host-run-about">
-          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for run {{ view.waitsFor }}</template>
+          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for {{ runLabel(view.waitsFor) }}</template>
         </p>
-        <p v-if="cover" class="small muted" data-test="host-run-cover-note">It gets the result of run {{ cover.runId }}.<template v-if="cover.relation === 'ancestor'"> Should that run fail, it runs on its own for its own commit.</template></p>
+        <p v-if="cover" class="small muted" data-test="host-run-cover-note">It gets the result of {{ runLabel(cover.runId) }}.<template v-if="cover.relation === 'ancestor'"> Should that run fail, it runs on its own for its own commit.</template></p>
       </template>
       <p v-if="notice" class="ok small" role="status" data-test="host-run-notice">{{ notice }}</p>
       <p v-if="stopError" class="error small" data-test="host-run-stop-error">{{ stopError }}</p>
@@ -190,7 +190,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
         </section>
         <h3>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</h3>
         <pre v-if="view.lines.length" ref="logEl" class="log mono" data-test="host-run-log">{{ logText }}</pre>
-        <p v-else class="muted small" data-test="host-run-log-empty">{{ cover ? `It runs nothing itself while run ${cover.runId} covers it.` : view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        <p v-else class="muted small" data-test="host-run-log-empty">{{ cover ? `It runs nothing itself while ${runLabel(cover.runId)} covers it.` : view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
         <p v-if="view.logPath" class="small muted">Log: <span class="mono" data-test="host-run-log-path">{{ view.logPath }}</span></p>
       </template>
     </div>

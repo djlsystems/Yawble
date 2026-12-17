@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import type { AgentCard, TeamSummary } from '../../shared/coreTypes';
-import { coveredWords, elapsedWords, type HostTask } from '../../shared/hostTasks';
+import { coveredWords, elapsedWords, hostRunIdOf, isCovered, runLabel, sameRun, type HostRunId, type HostTask } from '../../shared/hostTasks';
 import { requesterName } from './requester';
 
 // The host runs going now (programs a team runs on this computer, running or queued), as every screen shows them: the
@@ -26,11 +26,34 @@ export function teamHostRuns(runs: readonly HostTask[], teamId: number | null | 
 }
 
 /** The run whose live view is open (one at a time, over any page), or null. */
-export const openRunId = ref<number | null>(null);
+export const openRunId = ref<HostRunId | null>(null);
 /** Opens a run's live view; a run without a number (an older core) has none to open. */
-export function openHostRun(runId: number | null | undefined): void {
-  if (typeof runId === 'number' && Number.isInteger(runId) && runId > 0) openRunId.value = runId;
+export function openHostRun(runId: HostRunId | null | undefined): void {
+  const id = hostRunIdOf(runId);
+  if (id !== null) openRunId.value = id;
 }
+
+/** Who asked for a run, as a person reads it. */
+export function askerOf(t: Pick<HostTask, 'member' | 'requestedBy'>): string {
+  return t.member ?? (t.requestedBy ? requesterName(t.requestedBy) : 'you');
+}
+
+/**
+ * Everyone who asked for a run: its own requester, then the requester of each request folded into it (the covered
+ * entries of the same list), each name once, in the list's order.
+ */
+export function askersOf(run: HostTask, all: readonly HostTask[]): string[] {
+  const names = [askerOf(run)];
+  if (run.runId === null) return names;
+  for (const o of all) if (o !== run && o.coveredBy && sameRun(o.coveredBy.runId, run.runId)) {
+    const n = askerOf(o);
+    if (!names.includes(n)) names.push(n);
+  }
+  return names;
+}
+
+/** How many runs there are: a request folded into another run is not one. */
+export const runsOnly = (all: readonly HostTask[]): HostTask[] => all.filter((t) => !isCovered(t));
 export function closeHostRun(): void { openRunId.value = null; }
 
 /** How many host runs a team has running and queued (an older core sends neither: 0). */
@@ -62,10 +85,10 @@ export function hostCountChips(t: Partial<Pick<TeamSummary, 'hostRunning' | 'hos
  * "Run 61 · build · covered by run 59". `withTeam` (a page of every team): "Run 59 · Yawble Ops · test-ref · 6m".
  */
 export function hostRunChip(t: HostTask, now: number, withTeam = false): string {
-  const head = t.runId > 0 ? `Run ${t.runId}` : 'A run';
+  const head = t.runId !== null ? `Run ${runLabel(t.runId)}` : 'A run';
   let where: string;
-  if (t.coveredBy) where = `covered by run ${t.coveredBy.runId}`;
-  else if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
+  if (t.coveredBy) where = `covered by ${runLabel(t.coveredBy.runId)}`;
+  else if (t.state === 'queued') where = t.waitsFor ? `queued behind ${runLabel(t.waitsFor)}` : 'queued';
   else where = elapsedWords(t.startedAt, now) || 'running';
   return [head, withTeam ? t.team : null, t.task, where].filter((x): x is string => !!x).join(' · ');
 }
@@ -75,7 +98,7 @@ export function hostRunTitle(t: HostTask): string {
   const values = t.values ? Object.entries(t.values).map(([k, v]) => `${k} ${v}`).join(', ') : '';
   const who = t.member ?? (t.requestedBy ? requesterName(t.requestedBy) : 'you');
   const parts = [
-    `Run ${t.runId} (${t.task}${values ? `, ${values}` : ''})`,
+    `Run ${t.runId !== null ? runLabel(t.runId) : 'a run'} (${t.task}${values ? `, ${values}` : ''})`,
     t.team ? `of ${t.team}` : null,
     `asked by ${who}`,
     t.deliverable ? `in deliverable ${t.deliverable}` : null,
@@ -92,12 +115,12 @@ export const HostWaitLabel = 'Waiting on a host run';
 /** The run a member waits on, while it does not run itself; null otherwise (or an older core). */
 export function hostWaitOf(card: Pick<AgentCard, 'state' | 'waitingOnHostRun'>): HostRunWait | null {
   const w = card.waitingOnHostRun;
-  if (!w || card.state === 'running' || typeof w.runId !== 'number' || w.runId <= 0 || typeof w.task !== 'string') return null;
+  if (!w || card.state === 'running' || hostRunIdOf(w.runId) === null || typeof w.task !== 'string') return null;
   return w;
 }
 
 /** "waiting on host run 59 (test-ref, 6m)"; queued: "waiting on host run 60 (build, queued)". */
 export function hostWaitLine(w: HostRunWait, now: number): string {
   const how = w.state === 'queued' ? 'queued' : elapsedWords(w.startedAt, now);
-  return `waiting on host run ${w.runId} (${w.task}${how ? `, ${how}` : ''})`;
+  return `waiting on host run ${runLabel(w.runId)} (${w.task}${how ? `, ${how}` : ''})`;
 }
