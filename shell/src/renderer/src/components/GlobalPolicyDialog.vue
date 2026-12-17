@@ -20,7 +20,7 @@ import InfoTip from './InfoTip.vue';
 import { guardrailsTips } from '../settingsTips';
 
 // The global policy editor, including the one global run limit (app.maxConcurrentAgents).
-// One column of section cards (Limits, Network, Files and folders, Desktop, Sandbox, Guardrail check) and a footer
+// One column of section cards (Limits, Network, Files and folders, Desktop) behind a first Check sub-tab that holds the Guardrail check card, and a footer
 // that stays in view with Save. Every field is saved with policy.saveGlobal. The disk quota is not edited here: a value
 // already stored is sent back exactly as loaded. Memory for agent runs shows only for a core that answers its default.
 const props = defineProps<{ api?: YawbleApi; pollMs?: number; inline?: boolean }>();
@@ -31,7 +31,7 @@ const loadError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const saved = ref(false);
 const saving = ref(false);
-const activeTab = ref<'limits' | 'network' | 'files' | 'desktop' | 'sandbox'>('limits');
+const activeTab = ref<'limits' | 'network' | 'files' | 'desktop' | 'check'>('check');
 const doc = ref<GlobalPolicyDoc | null>(null);
 const f = reactive({
   maxConcurrentAgents: '', heavyWorkAtOnce: '1', runMemory: '', runMemoryUnit: 'GB' as MemoryUnit,
@@ -182,11 +182,11 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
     <LoadingNote v-if="!doc && !loadError" text="Loading the global policy…" />
     <div v-if="doc" class="gp" data-test="global-form">
       <nav class="subtabs" role="tablist" aria-label="Guardrails sections">
-        <button role="tab" data-test="guardrails-tab-limits" :aria-selected="activeTab === 'limits'" :class="{ on: activeTab === 'limits' }" @click="activeTab = 'limits'">Limits</button>
+        <button role="tab" data-test="guardrails-tab-check" :aria-selected="activeTab === 'check'" :class="{ on: activeTab === 'check' }" @click="activeTab = 'check'">Check</button>
+<button role="tab" data-test="guardrails-tab-limits" :aria-selected="activeTab === 'limits'" :class="{ on: activeTab === 'limits' }" @click="activeTab = 'limits'">Limits</button>
         <button role="tab" data-test="guardrails-tab-network" :aria-selected="activeTab === 'network'" :class="{ on: activeTab === 'network' }" @click="activeTab = 'network'">Network</button>
         <button role="tab" data-test="guardrails-tab-files" :aria-selected="activeTab === 'files'" :class="{ on: activeTab === 'files' }" @click="activeTab = 'files'">Files and folders</button>
         <button role="tab" data-test="guardrails-tab-desktop" :aria-selected="activeTab === 'desktop'" :class="{ on: activeTab === 'desktop' }" @click="activeTab = 'desktop'">Desktop</button>
-        <button role="tab" data-test="guardrails-tab-sandbox" :aria-selected="activeTab === 'sandbox'" :class="{ on: activeTab === 'sandbox' }" @click="activeTab = 'sandbox'">Sandbox</button>
       </nav>
       <section v-if="activeTab === 'limits'" class="card rows" data-test="global-section-limits">
         <h3>Limits</h3>
@@ -299,17 +299,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
           </div>
         </div>
       </section>
-
-      <section v-if="activeTab === 'sandbox'" class="card rows" data-test="global-section-sandbox">
-        <h3>Sandbox</h3>
-        <p class="lead">How runs are isolated on this computer.</p>
-        <div class="prow">
-          <div class="plabel"><span class="ptitle">Backend <InfoTip :text="guardrailsTips.backend" label="Backend" test="tip-guardrails-backend" /></span></div>
-          <div class="pctl"><span data-test="global-backend">{{ doc.app.backend }}: this OS's default sandbox backend (ProcessContainer, bubblewrap or Seatbelt).</span></div>
-        </div>
-      </section>
-
-      <section class="card" data-test="global-guardrail">
+      <section v-if="activeTab === 'check'" class="card" data-test="global-guardrail">
         <h3>Guardrail check <InfoTip :text="guardrailsTips.guardrailCheck" label="Guardrail check" test="tip-guardrails-check" /></h3>
         <p class="lead">Runs the global policy alone as a synthetic agent.</p>
         <GuardrailPanel :api="api" :poll-ms="pollMs" run-label="Run check" />
