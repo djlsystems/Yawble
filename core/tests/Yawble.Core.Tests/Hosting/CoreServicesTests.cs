@@ -314,7 +314,7 @@ public class CoreServicesTests
 
         Assert.Equal(
             [
-                "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "IntegrationService", "CloudLink",
+                "OrgSummaryService", "CodeBrowserService", "ConciergeApprovals", "CompanionService", "RestartGoneRequests", "IntegrationService", "CloudLink",
                 // The run process keeper goes after the launcher and the bus: at quit it ends what their runs left.
                 // The kernel memory watchdog's timer stops before the run process keeper.
                 "GrokKeeper", "BusEngine", "RunTerminalBridge", "LaunchWiring", "KernelMemoryWatchdog", "RunProcessKeeper", "ChangeEvents",
