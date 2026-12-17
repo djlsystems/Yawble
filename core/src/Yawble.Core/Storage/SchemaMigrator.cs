@@ -94,6 +94,8 @@ public static class SchemaMigrator
         ["0098_team_keys"] = Teams.TeamKeys.Backfill,
         // Every existing Connection gets its uid.
         ["0104_connection_uid"] = Connections.ConnectionUids.Backfill,
+        // Every absolute machine path a team points at is copied into team_bindings.
+        ["0108_team_bindings"] = Teams.TeamBindings.Backfill,
     };
 
     /// <summary>

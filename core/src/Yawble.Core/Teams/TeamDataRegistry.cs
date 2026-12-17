@@ -171,6 +171,7 @@ public static class TeamDataRegistry
         R("team_key_aliases", B, "team_id", TeamRowKey.OwnKey),
         R("team_counters", B, "team_id", TeamRowKey.OwnKey),
         R("number_aliases", B, "team_id", TeamRowKey.OwnKey),
+        R("team_bindings", B, "team_id", TeamRowKey.OwnKey, columns: [("host_path", Mc)]),
         R("deliverable_pull_requests", B, "team_id", TeamRowKey.ParentPlusN, columns: [("deliverable", D)]),
         R("skills", B, "team_id", TeamRowKey.OwnTeamRows),
         R("skill_versions", B, "team_id", TeamRowKey.ParentPlusN, columns: [("deliverable_id", D)]),
