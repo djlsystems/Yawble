@@ -73,6 +73,14 @@ async function setYawbleAgent(on: boolean) {
   if (await run('link.setAllows', { yawbleAgent: on })) await loadAgentState();
 }
 
+// The Team moves item: this computer may send a team to another computer or receive one through the cloud. Off unless
+// the person turned it on.
+const teamMovesOn = computed(() => status.value?.allows?.teamMoves === true);
+
+async function setTeamMoves(on: boolean) {
+  await run('link.setAllows', { teamMoves: on });
+}
+
 function set(s: LinkStatus) {
   status.value = s;
   if (!url.value) url.value = s.url ?? s.defaultUrl ?? '';
@@ -239,6 +247,11 @@ const stateText = computed(() => {
             @change="setYawbleAgent(($event.target as HTMLInputElement).checked)" />
           <span>yawble-agent <span class="muted small" data-test="link-allow-yawbleAgent-text">Agents on this computer use yawble-agent, billed to {{ billedTo }}</span>
             <span v-if="orgOff" class="warn small" data-test="link-allow-yawbleAgent-org-off">Turned off by your organization</span></span>
+        </label>
+        <label class="check agent" data-test="link-team-moves">
+          <input type="checkbox" data-test="link-allow-teamMoves" :checked="teamMovesOn" :disabled="busy"
+            @change="setTeamMoves(($event.target as HTMLInputElement).checked)" />
+          <span>Team moves <span class="muted small" data-test="link-allow-teamMoves-text">Move a team to or from this computer through the cloud</span></span>
         </label>
         <!-- The admin key Yawble Cloud sent at attach. -->
         <div v-if="offer" class="offer" data-test="link-attach-offer" role="status">
