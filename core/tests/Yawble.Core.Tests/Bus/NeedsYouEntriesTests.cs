@@ -125,6 +125,47 @@ public class NeedsYouEntriesTests
         Assert.Equal("pick the vendor", entry.Ask);
     }
 
+    private static (Message Root, Message Blocked) ManagerBlock() =>
+        (M(1, "agent.instruction.Alpha/Manager", MessageTypes.PersonSource, BatchText.InstructionPayload("build")),
+         M(2, MessageTypes.Blocked, "Alpha/Manager", """{"reason":"pick the vendor"}"""));
+
+    [Fact]
+    public void AManagersOwnBlock_WaitsTheGrace_WhileTheDeliverableHasAMemberRunningQueuedOrACard()
+    {
+        var (root, blocked) = ManagerBlock();
+        foreach (var minutes in new[] { 0, 14, 15, 600 })
+            Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", blocked.OccurredAt.AddMinutes(minutes), null, () => true));
+    }
+
+    [Fact]
+    public void AManagersOwnBlock_WithNothingInMotion_RingsOnlyOnceItHasStoodTheGrace()
+    {
+        var (root, blocked) = ManagerBlock();
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", blocked.OccurredAt.AddMinutes(14), null, () => false));
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", blocked.OccurredAt.AddMinutes(15), null, () => false)!;
+        Assert.Equal("pick the vendor", entry.Ask);
+    }
+
+    [Fact]
+    public void AManagersOwnBlock_RingsAfterTheGrace_OnlyWhenTheActivityHasEnded()
+    {
+        var (root, blocked) = ManagerBlock();
+        var active = true;
+        var at = blocked.OccurredAt.AddMinutes(20);
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", at, null, () => active));
+        active = false;
+        Assert.NotNull(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [root, blocked], "Manager", at, null, () => active));
+    }
+
+    [Fact]
+    public void AManagersBlockNamingRequests_RingsAtOnce_EvenWhileTheDeliverableIsInMotion()
+    {
+        var blocked = Block(2, "Alpha/Manager", "approve the hosts", """["host:97"]""");
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked], "Manager", blocked.OccurredAt, id => id == "host:97", () => true);
+        Assert.NotNull(entry);
+        Assert.Equal(["host:97"], entry!.RequestIds);
+    }
+
     private static Message Block(long seq, string source, string reason, string? requests = null) =>
         M(seq, MessageTypes.Blocked, source, requests is null ? $$"""{"reason":"{{reason}}"}""" : $$"""{"reason":"{{reason}}","requests":{{requests}}}""");
 
@@ -285,6 +326,7 @@ public class NeedsYouEntriesTests
             var root = await engine.PersonTellAsync("Alpha", "Manager", "Finish the release", ct: Ct);
             await Quiet(engine);
 
+            clock.Advance(NeedsYouRules.ManagerAnswerGrace);
             await engine.CheckStallsAsync(clock.Now, Ct);
             await engine.CheckStallsAsync(clock.Now, Ct); // told once, not at every check
             var b = Assert.Single(raised);
@@ -368,6 +410,9 @@ public class NeedsYouEntriesTests
         {
             var root = await engine.PersonTellAsync("Alpha", "Manager", "coordinate the six items", ct: Ct);
             await Quiet(engine);
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            Assert.Empty(engine.BlockedOnPersonNow()); // the Manager's own block waits the grace
+            clock.Advance(NeedsYouRules.ManagerAnswerGrace);
             await engine.CheckStallsAsync(clock.Now, Ct);
             Assert.Single(engine.BlockedOnPersonNow());
 

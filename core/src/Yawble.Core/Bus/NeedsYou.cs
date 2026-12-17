@@ -33,7 +33,7 @@ internal static partial class NeedsYouRules
     /// <summary>The entry kinds, as the entries' <c>kind</c> says.</summary>
     public const string StalledKind = "stalled", BlockedKind = "blocked";
 
-    /// <summary>How long a member's block may wait for its Manager before it reaches the person.</summary>
+    /// <summary>How long a member's block may wait for its Manager, and a Manager's own block while its deliverable is in motion, before it reaches the person.</summary>
     public static readonly TimeSpan ManagerAnswerGrace = TimeSpan.FromMinutes(15);
 
     /// <summary>The payload marker of the person's reply to a blocked entry (an instruction to the Manager).</summary>
@@ -63,7 +63,7 @@ internal static partial class NeedsYouRules
     /// (its own entry), or the person has said something after the report.
     /// </summary>
     public static BlockedOnPerson? BlockedEntry(long teamId, string team, long deliverable, IReadOnlyList<Message> thread,
-        string? managerName = null, DateTimeOffset? now = null, Func<string, bool>? requestPending = null)
+        string? managerName = null, DateTimeOffset? now = null, Func<string, bool>? requestPending = null, Func<bool>? deliverableActive = null)
     {
         if (thread.Count == 0 || DeliverableIdleness.OpenQuestion(thread) is not null) return null;
         if (thread.LastOrDefault(m => m.Type == MessageTypes.Blocked) is not { } blocked) return null;
@@ -89,6 +89,12 @@ internal static partial class NeedsYouRules
                 && m.Source.EndsWith("/" + managerName, StringComparison.OrdinalIgnoreCase));
             if (managerActed || now is not { } at || at < blocked.OccurredAt + ManagerAnswerGrace) return null;
             ask = $"{member} asked their Manager and it has not answered: {ask}";
+        }
+        else if (managerName is not null && named.Count == 0 && deliverableActive is not null)
+        {
+            // The Manager's own block, naming no request: while a member runs, is queued or holds an open card the Manager
+            // is likely to pick it up itself, so it rings only once it has stood for the grace period with none of that.
+            if (now is not { } at || at < blocked.OccurredAt + ManagerAnswerGrace || deliverableActive()) return null;
         }
         var hint = stillPending.Count > 0
             ? $"Approve or decline {string.Join(", ", stillPending)} in Needs you; this entry clears when they are answered."

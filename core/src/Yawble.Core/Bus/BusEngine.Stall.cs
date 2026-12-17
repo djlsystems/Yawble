@@ -15,6 +15,13 @@ public sealed partial class BusEngine
     /// <summary>Whether a script run of the team is in progress (set by the core; null: none ever is).</summary>
     public Func<long, bool>? ScriptRunGoing { get; set; }
 
+    /// <summary>Whether a deliverable has an open card on the board (set by the core; null: none is known).</summary>
+    public Func<long, bool>? HasOpenCard
+    {
+        get => _stall.HasOpenCard;
+        set => _stall.HasOpenCard = value;
+    }
+
     /// <summary>
     /// Called (under the gate: it must not call back into the bus) once per raise to the person, after it is recorded:
     /// the core tells the screens that Needs you changed.
@@ -115,7 +122,7 @@ public sealed partial class BusEngine
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
             managerName = _store.TeamMembers(teamId).Single(m => m.Role == MemberRole.Manager).Name;
-            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow(), _stall.RequestPendingFor(teamId))
+            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow(), _stall.RequestPendingFor(teamId), _stall.ActiveOf(teamId, correlation))
                 ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
         }
         finally
