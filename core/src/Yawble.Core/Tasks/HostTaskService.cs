@@ -1302,9 +1302,13 @@ public sealed class HostTaskService
 
     /// <summary>"joined run 12 (same task and values)" / "covered by run 12 (1a2b3c4 is an ancestor of 5d6e7f8)".</summary>
     public static string CoverText(long runId, string? relation, string? commit, string? coveringCommit) =>
+        CoverText(runId.ToString(System.Globalization.CultureInfo.InvariantCulture), relation, commit, coveringCommit);
+
+    /// <summary>The same with the covering run as it is shown ("ENG-T197", or the bare number for a team without a key).</summary>
+    public static string CoverText(string shownRun, string? relation, string? commit, string? coveringCommit) =>
         relation == CoverRelations.Ancestor
-            ? $"covered by run {runId} ({TaskPinning.Short(commit ?? "")} is an ancestor of {TaskPinning.Short(coveringCommit ?? "")})"
-            : $"joined run {runId} (same task and values)";
+            ? $"covered by run {shownRun} ({TaskPinning.Short(commit ?? "")} is an ancestor of {TaskPinning.Short(coveringCommit ?? "")})"
+            : $"joined run {shownRun} (same task and values)";
 
     private static string CoverText(QueuedRun q) => CoverText(q.CoveredBy ?? 0, q.Relation, q.CoveredCommit, q.CoveringCommit);
 
@@ -1809,13 +1813,16 @@ public sealed class HostTaskService
 
     /// <summary>A run's full log file name: the run's identifier (<c>deploy-ENG-T31-...log</c>) when the team has a key, else the number it always had.
     /// A log already written keeps its name: the run's record stores the path.</summary>
-    internal string LogFileName(string taskName, long teamId, long runId)
+    internal string LogFileName(string taskName, long teamId, long runId) =>
+        $"{taskName}-{ShownRun(teamId, runId)}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log";
+
+    /// <summary>A run as the wire and the Programs list name it ("ENG-T197"); the bare number for a team without a key.</summary>
+    public string ShownRun(long teamId, long runId)
     {
         string? key = null;
         try { key = _teamKeyOf?.Invoke(teamId); }
         catch (Exception e) when (e is not OutOfMemoryException) { }
-        var shown = string.IsNullOrEmpty(key) ? runId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Teams.Ident.Format(key, Teams.IdentKind.HostTaskRun, runId);
-        return $"{taskName}-{shown}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log";
+        return string.IsNullOrEmpty(key) ? runId.ToString(System.Globalization.CultureInfo.InvariantCulture) : Teams.Ident.Format(key, Teams.IdentKind.HostTaskRun, runId);
     }
 
     private async Task ExecuteAsync(Reservation reservation, TaskEvaluation eval, long runId, TaskProcessOptions options, List<string> missing, string? member, long deliverable,

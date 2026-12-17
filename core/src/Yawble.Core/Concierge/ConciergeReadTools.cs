@@ -420,7 +420,7 @@ public sealed class ConciergeReadTools(
             var mine = hostRuns.Where(r => r.TeamId == t.Id).ToList();
             sb.AppendLine($"- {t.Name}{(t.Paused ? " [paused]" : "")}{(t.Archived ? " [archived]" : "")}: {t.MembersText}; " +
                           $"running: {(running.Count == 0 ? mine.Count > 0 ? "no agent (busy: host run)" : "none" : string.Join(", ", running))}; queued: {(queued.Count == 0 ? "none" : string.Join(", ", queued))}");
-            if (mine.Count > 0) sb.AppendLine($"  host runs: {string.Join("; ", BusEngine.HostRunLines(mine, now))}");
+            if (mine.Count > 0) sb.AppendLine($"  host runs: {string.Join("; ", await bus.HostRunLinesAsync(mine, ct))}");
             foreach (var c in cards.Where(c => c.State == "idle" && c.WaitingOnHostRun is not null))
                 sb.AppendLine($"  {c.Member.Name}: {c.WaitingOnHostRun!.Line(now)}");
             if (bus.Repos is { } repos && await repos.BehindLineAsync(t.Id, t.Name, ct) is { } behind) sb.AppendLine($"  {behind}.");
