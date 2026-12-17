@@ -1,11 +1,12 @@
 import type { TaskRun, TaskRunState } from '../../shared/coreTypes';
+import { runLabel } from '../../shared/hostTasks';
 import { requesterName } from './requester';
 
 // How a host run reads in Settings > Programs' Recent runs and in a run's live view: one set of words for both.
 
 /** The run a queued run waits for: "run 36 (test-ref-credits)", "run 36" without its name, "another run" when the core does not say. */
 export const waitedRun = (r: Pick<TaskRun, 'waitsForRunId' | 'waitsForTaskName'>): string => (r.waitsForRunId == null ? 'another run'
-  : `run ${r.waitsForRunId}${r.waitsForTaskName ? ` (${r.waitsForTaskName})` : ''}`);
+  : `run ${runLabel(r.waitsForRunId)}${r.waitsForTaskName ? ` (${r.waitsForTaskName})` : ''}`);
 
 /** A run's state in words: "running", "waiting for run 36 (build)", "ended well (exit 0)", "stopped by you", ... */
 export const runText = (r: TaskRun): string =>

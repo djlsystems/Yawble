@@ -19,7 +19,7 @@ const view = (over: Partial<HostRunView> = {}): HostRunView => ({
   logPath: 'C:\\docs\\task-runs\\test-ref-59.log', lines: ['building…', 'running tests'], failures: [], ...over,
 });
 
-function fakeCore(answers: HostRunView[], stop: TaskStopAnswer = { stopped: true, text: 'stopped: run 59 (test-ref) was stopped; its whole process tree was killed.' }) {
+function fakeCore(answers: HostRunView[], stop: TaskStopAnswer = { stopped: true, text: 'stopped: run #59 (test-ref) was stopped; its whole process tree was killed.' }) {
   const calls: { method: string; params: any }[] = [];
   let i = 0;
   const api: YawbleApi = {
@@ -120,11 +120,11 @@ describe('the live view of a host run', () => {
   });
 
   it('a queued run says what it waits for, has no log yet, and is still read until it starts', async () => {
-    const c = fakeCore([view({ runId: 60, task: 'build', state: 'queued', text: 'queued: Allowed: waits for run 59 (test-ref) to finish', waitsFor: 59, lines: [], elapsedMs: 30_000 })]);
+    const c = fakeCore([view({ runId: 60, task: 'build', state: 'queued', text: 'queued: Allowed: waits for #59 (test-ref) to finish', waitsFor: 59, lines: [], elapsedMs: 30_000 })]);
     open(c.api, 60);
     await flushPromises();
     expect(q('[data-test="host-run-elapsed"]')!.textContent).toBe('waiting 30s');
-    expect(q('[data-test="host-run-about"]')!.textContent).toContain('waits for run 59');
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('waits for #59');
     expect(q('[data-test="host-run-log-empty"]')!.textContent).toBe('It has not started yet.');
     vi.advanceTimersByTime(2_000);
     await flushPromises();
@@ -166,9 +166,9 @@ describe('Stop in the live view', () => {
     await flushPromises();
     (q('[data-test="host-run-stop"]') as HTMLButtonElement).click();
     await flushPromises();
-    expect(asked).toHaveBeenCalledWith('Stop run 59 (test-ref)? Its run is recorded as stopped.');
+    expect(asked).toHaveBeenCalledWith('Stop run #59 (test-ref)? Its run is recorded as stopped.');
     expect(c.calls.filter((x) => x.method === 'tasks.stop')).toEqual([{ method: 'tasks.stop', params: { runId: 59 } }]);
-    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('stopped: run 59 (test-ref) was stopped; its whole process tree was killed.');
+    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('stopped: run #59 (test-ref) was stopped; its whole process tree was killed.');
     expect(q('[data-test="host-run-state"]')!.textContent).toBe('stopped by the person');
     expect(q('[data-test="host-run-stop"]')).toBeNull();
     const after = c.reads();
@@ -193,25 +193,25 @@ describe('Stop in the live view', () => {
   it('a queued run: Cancel asks about taking it out of the queue, and says the core\'s answer', async () => {
     const asked = stubConfirm(() => true);
     const c = fakeCore([view({ runId: 60, task: 'build', state: 'queued', text: 'queued', waitsFor: 59, lines: [] })],
-      { stopped: true, text: 'cancelled: run 60 (build) was taken out of the queue and will not run.' });
+      { stopped: true, text: 'cancelled: run #60 (build) was taken out of the queue and will not run.' });
     open(c.api, 60);
     await flushPromises();
     expect(q('[data-test="host-run-stop"]')!.textContent).toContain('Cancel');
     (q('[data-test="host-run-stop"]') as HTMLButtonElement).click();
     await flushPromises();
-    expect(asked).toHaveBeenCalledWith('Cancel run 60 (build)? It is taken out of the queue and will not run.');
+    expect(asked).toHaveBeenCalledWith('Cancel run #60 (build)? It is taken out of the queue and will not run.');
     expect(c.calls.find((x) => x.method === 'tasks.stop')!.params).toEqual({ runId: 60 });
-    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('cancelled: run 60 (build) was taken out of the queue and will not run.');
+    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('cancelled: run #60 (build) was taken out of the queue and will not run.');
   });
 
   it('a run that already ended: the answer says nothing was stopped', async () => {
     stubConfirm(() => true);
-    const c = fakeCore([view()], { stopped: false, text: 'run 59 (test-ref) is not running or queued (it is exit 0); nothing was stopped.' });
+    const c = fakeCore([view()], { stopped: false, text: 'run #59 (test-ref) is not running or queued (it is exit 0); nothing was stopped.' });
     open(c.api);
     await flushPromises();
     (q('[data-test="host-run-stop"]') as HTMLButtonElement).click();
     await flushPromises();
-    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('run 59 (test-ref) is not running or queued (it is exit 0); nothing was stopped.');
+    expect(q('[data-test="host-run-notice"]')!.textContent).toBe('run #59 (test-ref) is not running or queued (it is exit 0); nothing was stopped.');
   });
 
   it('a refused Stop shows the core\'s error in the view', async () => {
@@ -240,7 +240,7 @@ describe('Stop in the live view', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await flushPromises();
     expect(w!.emitted('close')).toBeUndefined();
-    release({ stopped: true, text: 'stopped: run 59 (test-ref) was stopped; its whole process tree was killed.' });
+    release({ stopped: true, text: 'stopped: run #59 (test-ref) was stopped; its whole process tree was killed.' });
     await flushPromises();
     (q('[data-test="modal-close"]') as HTMLButtonElement).click();
     expect(w!.emitted('close')).toHaveLength(1);
@@ -288,16 +288,16 @@ describe('a host run covered by another run', () => {
   }
   afterEach(() => closeHostRun());
 
-  it('an ancestor commit: "Covered by run 59" and "<short> is an ancestor of <short>", not waiting', async () => {
+  it('an ancestor commit: "Covered by #59" and "<short> is an ancestor of <short>", not waiting', async () => {
     const c = coreWith(covered('ancestor'));
     open(c.api, 60);
     await flushPromises();
-    expect(q('[data-test="host-run-state"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Covered by run 59');
+    expect(q('[data-test="host-run-state"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Covered by #59');
     expect(q('[data-test="host-run-cover-relation"]')!.textContent).toBe('1111111 is an ancestor of 2222222');
     expect(q('[data-test="host-run-elapsed"]')).toBeNull();
     expect(q('[data-test="host-run-about"]')!.textContent).not.toContain('waits for run');
-    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of run 59. Should that run fail, it runs on its own for its own commit.');
-    expect(q('[data-test="host-run-log-empty"]')!.textContent).toBe('It runs nothing itself while run 59 covers it.');
+    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of #59. Should that run fail, it runs on its own for its own commit.');
+    expect(q('[data-test="host-run-log-empty"]')!.textContent).toBe('It runs nothing itself while #59 covers it.');
     expect(document.body.textContent).not.toMatch(/waiting|queued/);
   });
 
@@ -306,7 +306,7 @@ describe('a host run covered by another run', () => {
     open(c.api, 60);
     await flushPromises();
     expect(q('[data-test="host-run-cover-relation"]')!.textContent).toBe('same task and values');
-    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of run 59.');
+    expect(q('[data-test="host-run-cover-note"]')!.textContent).toBe('It gets the result of #59.');
   });
 
   it('"run 59" opens run 59', async () => {
@@ -369,7 +369,7 @@ describe('a host run covered by another run', () => {
     await flushPromises();
     expect(q('[data-test="host-run-state"]')!.textContent).toBe('queued');
     expect(q('[data-test="host-run-elapsed"]')!.textContent).toContain('waiting');
-    expect(q('[data-test="host-run-about"]')!.textContent).toContain('waits for run 59');
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('waits for #59');
     expect(q('[data-test="host-run-cover"]')).toBeNull();
     expect(q('[data-test="host-run-anyway"]')).toBeNull();
   });

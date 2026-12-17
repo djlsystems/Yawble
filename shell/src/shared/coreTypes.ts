@@ -1,7 +1,7 @@
 // The shapes of the core's answers and params (Ui/Routes), the core method and push names the screens use, and small
 // helpers over those shapes.
 import type { YawbleApi } from './ipc';
-import type { CoveredBy } from './hostTasks';
+import type { CoveredBy, HostRunId } from './hostTasks';
 
 export interface SandboxInfo {
   sdkVersion: string;
@@ -493,7 +493,7 @@ export interface ItemTime {
    * A deliverable: the host run its Waiting on a host run time waited on longest; text is "waiting on host run 59
    * (test-ref)". Absent when it never waited on one (or an older core).
    */
-  hostRunWait?: { runId: number; task: string; ms: number; text: string } | null;
+  hostRunWait?: { runId: HostRunId; task: string; ms: number; text: string } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -888,11 +888,11 @@ export type TaskRunState = 'running' | 'done' | 'stopped' | 'interrupted' | 'ref
  * read again on every call, so they grow with the log.
  */
 export interface HostRunView {
-  runId: number; task: string; teamId: number; team: string | null;
+  runId: HostRunId; task: string; teamId: number; team: string | null;
   state: TaskRunState; text: string;
   startedAt: string; endedAt: string | null; elapsedMs: number;
   exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
-  values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: number | null;
+  values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: HostRunId | null;
   logPath: string | null; lines: string[]; failures: string[];
   /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
   coveredBy?: CoveredBy | null;
@@ -911,11 +911,11 @@ export const TASKS_STOP = 'tasks.stop';
  * An older core omits the three wait fields.
  */
 export interface TaskRun {
-  id: number; task: string; teamId: number; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
+  id: HostRunId; task: string; teamId: number; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
-  waitsForRunId?: number | null; waitsForTaskName?: string | null; notRunReason?: string | null;
+  waitsForRunId?: HostRunId | null; waitsForTaskName?: string | null; notRunReason?: string | null;
   /** The value of each parameter it ran with ({name: value as passed}); absent or null for a program without parameters. */
   values?: Record<string, string> | null;
   /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
@@ -934,7 +934,7 @@ export interface HostTaskInfo {
   /** Each Connection binding in words: "NAME ← Connection 'X' (field)"; absent from an older core. */
   envFromConnectionsShown?: string[];
   /** Its allowed runs that wait for another run to finish, first to start first; absent from an older core. */
-  queuedRunIds?: number[];
+  queuedRunIds?: HostRunId[];
   /** How many of its runs may start together, when the core sends it beside the definition (else def.runsAtOnce; neither: 1). */
   runsAtOnce?: number;
   /** Its parameters, when the core sends them beside the definition (else def.params). */
@@ -983,9 +983,9 @@ export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: Team
  * it was asked in. waitsFor: a queued run's run ahead of it.
  */
 export interface HostTaskRunning {
-  task: string; team: string | null; teamId: number | null; runId: number; startedAt: string; script: string | null;
+  task: string; team: string | null; teamId: number | null; runId: HostRunId | null; startedAt: string; script: string | null;
   state?: 'running' | 'queued'; values?: Record<string, string> | null; requestedBy?: string | null; member?: string | null;
-  deliverable?: number | null; waitsFor?: number | null;
+  deliverable?: number | null; waitsFor?: HostRunId | null;
 }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
@@ -1476,7 +1476,7 @@ export interface AgentCard {
    * The tile says "waiting on host run 59 (test-ref, 6m)" instead of idle, the elapsed time counted from startedAt (ISO UTC).
    * Null or absent otherwise (or an older core).
    */
-  waitingOnHostRun?: { runId: number; task: string; startedAt: string; state: 'running' | 'queued' } | null;
+  waitingOnHostRun?: { runId: HostRunId; task: string; startedAt: string; state: 'running' | 'queued' } | null;
   queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
   lastRunState: string | null; lastRunReason: string | null;
   /**
@@ -2040,7 +2040,7 @@ export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; 
  * or queued (allowed: run runId waits for another run to finish; text says which).
  */
 export interface HostTaskRequestResult {
-  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued'; text: string; askId: number | null; runId: number | null; precondition: number | null;
+  kind: 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued'; text: string; askId: number | null; runId: HostRunId | null; precondition: number | null;
 }
 /** integrations.approve: a host task's request result, or ok (started: the call runs in the background; remembered: the row saved, or null). */
 export type AskApproveResult = { ok: true; started?: true; remembered: string | null; kind?: undefined } | HostTaskRequestResult;
@@ -2288,7 +2288,7 @@ export interface TaskAsk {
 export type TaskRequestKind = 'refused' | 'asked' | 'alreadywaiting' | 'started' | 'queued';
 
 /** The answer to a request to run a program: the core's line, and the ask or run it made; precondition: which check refused it. */
-export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId: number | null; runId: number | null; precondition: number | null }
+export interface TaskRequestAnswer { kind: TaskRequestKind; text: string; askId: number | null; runId: HostRunId | null; precondition: number | null }
 
 /** tasks.runNow: it starts (runId), waits for another run to finish (queued: runId, text says which) or is refused (text says why); it never asks. */
 export type TaskRunNowAnswer = TaskRequestAnswer & { kind: 'refused' | 'started' | 'queued' };

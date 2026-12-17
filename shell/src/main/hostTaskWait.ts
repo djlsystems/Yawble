@@ -1,4 +1,4 @@
-import { HOST_TASKS_UNREAD, hostRunLine, hostRunsCount, hostTaskNames, hostTasksOf, type HostTask } from '../shared/hostTasks';
+import { HOST_TASKS_UNREAD, hostRunLine, hostRunsCount, hostTaskNames, hostRunIdOf, hostTasksOf, runLabel, runNumber, type HostRunId, type HostTask } from '../shared/hostTasks';
 import { runningWords } from '../shared/uiText';
 
 /**
@@ -270,7 +270,7 @@ export function quitAnswer(q: QuitQuestion, response: number): QuitAnswer {
 
 /** The core's answer to tasks.stop for one run, or why there was none. */
 export interface StopResult {
-  runId: number;
+  runId: HostRunId | null;
   task: string;
   stopped: boolean;
   text: string;
@@ -290,11 +290,11 @@ export async function stopHostRuns(
   limitMs = STOP_ANSWER_MS,
   clock: WaitClock = realClock,
 ): Promise<StopResult[]> {
-  const queued = runs.filter((t) => t.state === 'queued').sort((a, b) => b.runId - a.runId);
+  const queued = runs.filter((t) => t.state === 'queued').sort((a, b) => runNumber(b.runId ?? 0) - runNumber(a.runId ?? 0));
   const order = [...queued, ...runs.filter((t) => t.state !== 'queued')];
   const out: StopResult[] = [];
   for (const t of order) {
-    if (!(t.runId > 0)) { out.push({ runId: t.runId, task: t.task, stopped: false, text: 'its run number is not known' }); continue; }
+    if (hostRunIdOf(t.runId) === null) { out.push({ runId: t.runId, task: t.task, stopped: false, text: 'its run number is not known' }); continue; }
     let timer: unknown = null;
     const late = new Promise<{ late: true }>((r) => { timer = clock.set(() => r({ late: true }), limitMs); });
     try {
@@ -320,6 +320,6 @@ export async function stopHostRuns(
  * because the person chose Stop them and quit (or restart).
  */
 export function stopLogLine(r: StopResult, kind: WaitKind = 'quit'): string {
-  if (r.stopped) return `run ${r.runId} (${r.task}) stopped: ${r.text}`;
-  return `run ${r.runId} (${r.task}) did not stop: ${r.text}; ${kind === 'restart' ? 'restarting' : 'quitting'} anyway, as the person chose Stop them and ${kind}`;
+  if (r.stopped) return `run ${r.runId === null ? '?' : runLabel(r.runId)} (${r.task}) stopped: ${r.text}`;
+  return `run ${r.runId === null ? '?' : runLabel(r.runId)} (${r.task}) did not stop: ${r.text}; ${kind === 'restart' ? 'restarting' : 'quitting'} anyway, as the person chose Stop them and ${kind}`;
 }

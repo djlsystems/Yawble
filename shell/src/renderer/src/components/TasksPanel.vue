@@ -11,7 +11,7 @@ import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } fr
 import { requesterName } from '../requester';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
-import { coveredWords, MAX_WAITING_ASKS } from '../../../shared/hostTasks';
+import { coveredWords, MAX_WAITING_ASKS, runLabel, type HostRunId } from '../../../shared/hostTasks';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
@@ -25,7 +25,7 @@ import TaskAskCard from './TaskAskCard.vue';
  * with the same three answers as their card in Needs you. An entry's Advanced opens its options in a dialog, and "Add a
  * program yourself" opens the same dialog empty.
  */
-const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
+const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; /** One team's own Settings tab: no Team picker. */ single?: boolean }>();
 const api = resolveApi(props.api);
 
 const teamId = ref<number | null>(props.teams[0]?.id ?? null);
@@ -34,7 +34,7 @@ const tasks = ref<HostTaskInfo[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
 const repos = ref<string[]>(['main']);
 const runs = ref<TaskRun[]>([]);
-const openRun = ref<number | null>(null);
+const openRun = ref<HostRunId | null>(null);
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const busy = ref(false);
@@ -148,9 +148,9 @@ async function runNow(t: HostTaskInfo) {
     notice.value = r.kind === 'queued' ? r.text : 'Started. Its result appears under Recent runs.';
   }, undefined, `run:${t.def.name}`);
 }
-const cancel = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Stopping it, and everything it started. Whoever asked is told.', `stop:${runId}`);
+const cancel = (runId: HostRunId) => act(() => api.call('tasks.cancel', { runId }), 'Stopping it, and everything it started. Whoever asked is told.', `stop:${runId}`);
 /** Cancel of a run that waits for another: it never starts. */
-const cancelQueued = (runId: number) => act(() => api.call('tasks.cancel', { runId }), 'Cancelled: it will not run.', `cancel:${runId}`);
+const cancelQueued = (runId: HostRunId) => act(() => api.call('tasks.cancel', { runId }), 'Cancelled: it will not run.', `cancel:${runId}`);
 
 const answer = (a: IntegrationAsk, what: 'once' | 'always' | 'decline', note = '') => act(async () => {
   if (what === 'decline') {
@@ -173,8 +173,9 @@ const approvalText = (t: HostTaskInfo) =>
       : t.origin === 'request' ? 'Allowed once: you are asked each time' : 'You are asked each time';
 const whereText = (t: HostTaskInfo) => t.def.folder ? t.def.folder
   : `the repository ${t.def.repo}${t.def.workdir && t.def.workdir !== '.' ? `, folder ${t.def.workdir}` : ''}`;
+/** An entry shows its stored description when it has one (an edited description replaces the request's reason); else who asked and why. */
 const askedText = (t: HostTaskInfo) => t.origin === 'request'
-  ? `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
+  ? t.def.description ? t.def.description : `Asked by ${entryAskerWords(t.askedBy)}${t.reason ? `: ${t.reason}` : '.'}`
   : t.def.description ? `You set this up: ${t.def.description}` : 'You set this up.';
 const lastText = (t: HostTaskInfo) => {
   const r = t.lastRun;
@@ -211,7 +212,7 @@ const valuesOfRun = (r: TaskRun) => {
 const runLine = (r: TaskRun) => {
   const values = valuesOfRun(r);
   const when = r.state === 'running' ? '' : agoWords(r.endedAt ?? r.startedAt);
-  return [`Run ${r.id}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
+  return [`Run ${runLabel(r.id)}`, values || null, runText(r), when || null].filter((x): x is string => !!x).join(' · ');
 };
 
 watch(teamId, () => { resetForm(); covering.value = null; void load(); });
@@ -229,7 +230,7 @@ onMounted(load);
       A team can have up to {{ MAX_WAITING_ASKS }} requests waiting for you at once. Past that, its agents are told to wait until you answer, or you can add the program yourself.
     </p>
     <div class="row">
-      <label>Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
+      <label v-if="!single">Team <select v-model="teamId" data-test="tasks-team"><option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
       <button class="link" data-test="task-add" aria-haspopup="dialog" :disabled="teamId === null || busy" @click="openForm('')">Add a program yourself</button>
     </div>
     <p v-if="error" class="error" data-test="tasks-error">{{ error }}</p>
@@ -301,7 +302,7 @@ onMounted(load);
     <table v-else class="tbl" data-test="task-runs">
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
-        <td>#{{ r.id }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
+        <td>{{ runLabel(r.id) }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
         <td :class="runTone(r)" data-test="run-state">{{ runStateText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
         <td class="muted">{{ askedByWords(r.requestedBy) }}</td>

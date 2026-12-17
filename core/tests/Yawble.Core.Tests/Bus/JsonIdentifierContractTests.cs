@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yawble.Core.Board;
@@ -117,7 +117,7 @@ public class JsonIdentifierContractTests
             rig.Integrations = new Yawble.Core.Integrations.IntegrationService(rig.Db.ConnectionString, rig.Engine);
             // Host tasks over a fixture of their own (a stand-in program, no real system program); an integrations row for gh with a path that exists.
             rig.Tasks = new TaskFixture();
-            rig.Integrations.HostTasks = new Yawble.Core.Tasks.HostTaskRpc(rig.Tasks.Svc, _ => ["main"]);
+            rig.Integrations.HostTasks = new Yawble.Core.Tasks.HostTaskRpc(rig.Tasks.Svc, _ => ["main"], teamId => rig.Engine.KeysOfTeam(teamId));
             using (var c = new Microsoft.Data.Sqlite.SqliteConnection(rig.Db.ConnectionString))
             {
                 c.Open();
@@ -151,6 +151,89 @@ public class JsonIdentifierContractTests
             await Engine.DisposeAsync();
             Db.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The host-run reads the host runs indicator and the kanban chip use, over a running run and a request joined to it:
+    /// tasks.run, tasks.runNow (the run now call) and app.overview's hostTasks[] carry exactly these field names, and each
+    /// run id is the string identifier (KEY-T number). hostTasks[].waitsFor is the one run number still sent as a JSON integer.
+    /// </summary>
+    [Fact]
+    public async Task TheHostRunReads_NameTheirRunsAsStrings_UnderTheirCurrentFieldNames()
+    {
+        await using var rig = await Rig.CreateAsync();
+        using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+        rig.Engine.Integrations = rig.Integrations;
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key;
+        var task = await rig.Tasks.SaveAsync(rig.Tasks.Def("test-ref"));
+        var store = rig.Tasks.Svc.Store;
+        var running = store.InsertRun(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc123", "dh", "fh", "stand-in", null, null, 0, 0, null);
+        var joined = store.InsertQueued(task, rig.Tasks.Repo, null, "Alpha/Manager", "abc123", "dh", "fh", "stand-in", null, running, 0, 0);
+        Assert.True(store.SetCovered(joined, running, Yawble.Core.Tasks.CoverRelations.Same, null, null));
+
+        // app.overview: hostTasks[] of the running run and the joined one.
+        var overview = (await rig.Rpc.DispatchAsync("app.overview", null, Ct))!.AsObject();
+        var rows = overview["hostTasks"]!.AsArray().Select(n => n!.AsObject()).ToList();
+        Assert.Equal(2, rows.Count);
+        foreach (var row in rows)
+            foreach (var field in new[] { "task", "team", "teamId", "runId", "startedAt", "script", "state", "values", "requestedBy", "member", "deliverable", "waitsFor", "coveredBy", "coverNote" })
+                Assert.True(row.ContainsKey(field), "hostTasks[] has no " + field);
+        var first = rows.Single(r => r["state"]!.GetValue<string>() == "running");
+        var second = rows.Single(r => r["state"]!.GetValue<string>() == "queued");
+        Assert.Equal($"{key}-T{running}", first["runId"]!.GetValue<string>());
+        Assert.Equal($"{key}-T{joined}", second["runId"]!.GetValue<string>());
+        Assert.Null(first["coveredBy"]);
+        var by = second["coveredBy"]!.AsObject();
+        Assert.Equal(["runId", "relation", "commit", "coveringCommit"], by.Select(kv => kv.Key).ToArray());
+        Assert.Equal($"{key}-T{running}", by["runId"]!.GetValue<string>());
+        Assert.Equal("same", by["relation"]!.GetValue<string>());
+        Assert.True(second.ContainsKey("waitsFor"));
+
+        // tasks.run: the live view of a run, named by its string identifier.
+        var view = (await rig.Rpc.DispatchAsync("tasks.run", new JsonObject { ["runId"] = joined }, Ct))!.AsObject();
+        Assert.Equal($"{key}-T{joined}", view["runId"]!.GetValue<string>());
+        Assert.Equal($"{key}-T{running}", view["coveredBy"]!["runId"]!.GetValue<string>());
+        Assert.Equal("queued", view["state"]!.GetValue<string>());
+
+        // tasks.runNow: the answer's fields; a run id, when it names one, is the string form too.
+        var now = (await rig.Rpc.DispatchAsync("tasks.runNow", new JsonObject { ["teamId"] = 1, ["name"] = "test-ref" }, Ct))!.AsObject();
+        foreach (var field in new[] { "kind", "text", "askId", "runId", "teamId" }) Assert.True(now.ContainsKey(field), "tasks.runNow has no " + field);
+        Assert.IsType<string>(now["teamId"]!.GetValue<object>().ToString() is { } ? now["teamId"]!.GetValue<string>() : null); // the uid, not the integer
+        if (now["runId"] is JsonValue id) Assert.True(id.TryGetValue<string>(out var shown) && shown.StartsWith(key + "-T", StringComparison.Ordinal), "runId " + id);
+    }
+
+    /// <summary>The window sends a run's id as the string it was shown ("KEY-T197"); tasks.run, tasks.stop and tasks.cancel take it, and still a bare number.</summary>
+    [Fact]
+    public async Task TasksRunStopCancel_TakeTheRunIdAsTheStringTheWireSends()
+    {
+        await using var rig = await Rig.CreateAsync();
+        using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+        rig.Engine.Integrations = rig.Integrations;
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key;
+        var task = await rig.Tasks.SaveAsync(rig.Tasks.Def("test-ref"));
+        var store = rig.Tasks.Svc.Store;
+        var running = store.InsertRun(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc123", "dh", "fh", "stand-in", null, null, 0, 0, null);
+        var queued = store.InsertQueued(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc123", "dh", "fh", "stand-in", null, running, 0, 0);
+
+        foreach (var shown in new JsonNode[] { $"{key}-T{queued}", $"{key.ToLowerInvariant()}-t{queued}", queued.ToString(), queued })
+        {
+            var view = (await rig.Rpc.DispatchAsync("tasks.run", new JsonObject { ["runId"] = shown.DeepClone() }, Ct))!.AsObject();
+            Assert.Equal($"{key}-T{queued}", view["runId"]!.GetValue<string>());
+        }
+        foreach (var bad in new[] { "garbage", "ZZZ-T" + queued, key + "-D" + queued, key + "-" + queued, "" })
+            foreach (var route in new[] { "tasks.run", "tasks.stop", "tasks.cancel" })
+            {
+                var e = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => rig.Rpc.DispatchAsync(route, new JsonObject { ["runId"] = bad }, Ct));
+                Assert.Equal("bad_params", e.Code);
+            }
+
+        var stop = (await rig.Rpc.DispatchAsync("tasks.stop", new JsonObject { ["runId"] = $"{key}-T{queued}" }, Ct))!.AsObject();
+        Assert.True(stop.ContainsKey("stopped"));
+        var queued2 = store.InsertQueued(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc124", "dh", "fh", "stand-in", null, running, 0, 0);
+        var cancel = (await rig.Rpc.DispatchAsync("tasks.cancel", new JsonObject { ["runId"] = $"{key}-T{queued2}" }, Ct))!.AsObject();
+        Assert.True(cancel.ContainsKey("cancelled"));
+        var cancelBare = (await rig.Rpc.DispatchAsync("tasks.cancel", new JsonObject { ["runId"] = queued2 }, Ct))!.AsObject();
+        Assert.True(cancelBare.ContainsKey("cancelled"));
     }
 
     [Fact]

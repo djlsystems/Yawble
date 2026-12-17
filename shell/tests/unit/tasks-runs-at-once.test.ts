@@ -178,8 +178,8 @@ describe('Recent runs: a request covered by another run', () => {
     const { api } = setup([], runs);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    expect(w.find('[data-test=task-run-60] [data-test=run-state]').text()).toBe('Covered by run 59 (1111111 is an ancestor of 2222222)');
-    expect(w.find('[data-test=task-run-61] [data-test=run-state]').text()).toBe('Covered by run 59 (same task and values)');
+    expect(w.find('[data-test=task-run-60] [data-test=run-state]').text()).toBe('Covered by #59 (1111111 is an ancestor of 2222222)');
+    expect(w.find('[data-test=task-run-61] [data-test=run-state]').text()).toBe('Covered by #59 (same task and values)');
     expect(w.find('[data-test=task-run-62] [data-test=run-state]').text()).toBe(plainText);
   });
 
@@ -188,6 +188,6 @@ describe('Recent runs: a request covered by another run', () => {
     const { api } = setup([info(baseDef, { queuedRunIds: [60] })], [r]);
     const w = mount(TasksPanel, { props: { api, teams } });
     await flushPromises();
-    expect(w.find('[data-test=task-queued-60] [data-test=task-queued-text]').text()).toBe('Allowed: covered by run 59 (same task and values), so it gets that run\'s result');
+    expect(w.find('[data-test=task-queued-60] [data-test=task-queued-text]').text()).toBe('Allowed: covered by #59 (same task and values), so it gets that run\'s result');
   });
 });

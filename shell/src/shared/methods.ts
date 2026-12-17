@@ -25,6 +25,7 @@ import type {
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunId } from './hostTasks';
 import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
@@ -580,17 +581,17 @@ export const CORE_METHODS = {
 
   'tasks.alwaysAllow': m<{ teamId: number; name: string; on?: boolean; key?: string }, AlwaysAllowAnswer>(),
   'tasks.asks': m<{ teamId?: number }, TaskAsk[]>(),
-  'tasks.cancel': m<{ runId: number }, { cancelled: boolean }>(),
+  'tasks.cancel': m<{ runId: HostRunId }, { cancelled: boolean }>(),
   'tasks.delete': m<{ teamId: number; name: string }, { ok: true }>(),
   'tasks.list': m<{ teamId: number }, { tasks: HostTaskInfo[]; repos: string[] }>(),
   'tasks.preview': m<{ teamId: number; def: TaskDefInput }, TaskPreview>(),
   'tasks.revoke': m<{ teamId: number; name: string }, { ok: true }>(),
   // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
   'tasks.runNow': m<{ teamId: number; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
-  'tasks.run': m<{ runId: number }, HostRunView>(),
+  'tasks.run': m<{ runId: HostRunId }, HostRunView>(),
   'tasks.runs': m<{ teamId?: number; limit?: number }, TaskRun[]>(),
   'tasks.save': m<{ teamId: number; def: TaskDefInput }, { ok: true; id: number }>(),
-  'tasks.stop': m<{ runId: number }, TaskStopAnswer>(),
+  'tasks.stop': m<{ runId: HostRunId }, TaskStopAnswer>(),
 
   'teams.addApproval': m<{ teamId: number; text: string }, TeamApproval>(),
   'teams.addRepo': m<{ teamId: number; name?: string; path?: string; url?: string; writable?: boolean }, TeamRepoAdded>(),

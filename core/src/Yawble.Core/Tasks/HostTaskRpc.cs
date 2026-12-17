@@ -14,7 +14,7 @@ namespace Yawble.Core.Tasks;
 /// told to ask its Manager), and, for a team whose list holds at least one program, <c>task_list</c> and
 /// <c>task_run(name, reason)</c>, which run one by its name.
 /// </summary>
-public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<string>> repoNames)
+public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<string>> repoNames, Func<long, IReadOnlyCollection<string>>? teamKeysOf = null)
 {
     public static bool Handles(string method) => method.StartsWith("tasks.", StringComparison.Ordinal);
 
@@ -40,10 +40,11 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.delete" => Then(() => tasks.Delete(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.revoke" => Then(() => tasks.RevokeApproval(Long(p, "teamId"), Str(p, "name"))),
                 "tasks.alwaysAllow" => await AlwaysAllowAsync(Long(p, "teamId"), Str(p, "name"), p!, ct),
-                "tasks.runNow" => Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]), RunAnyway(p))),
-                "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(Long(p, "runId")) },
-                "tasks.stop" => await StopAsync(Long(p, "runId")),
-                "tasks.run" => tasks.View(Long(p, "runId")),
+                // teamId rides along so the answer's run id is named with the team's key (KEY-T197), as every other run read names it.
+                "tasks.runNow" => WithTeam(Result(await tasks.RunNowAsync(Long(p, "teamId"), Str(p, "name"), ct, TaskParams.ParseValues(p?["values"]), RunAnyway(p))), Long(p, "teamId")),
+                "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(RunId(p)) },
+                "tasks.stop" => await StopAsync(RunId(p)),
+                "tasks.run" => tasks.View(RunId(p)),
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),
@@ -90,6 +91,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// The answer the window gets. For kind "queued" from an approval or Run now, <c>text</c> is "Allowed: waits for run N (task) to
     /// finish" and <c>runId</c> is the queued run.
     /// </summary>
+    private static JsonObject WithTeam(JsonObject answer, long teamId)
+    {
+        answer["teamId"] = teamId;
+        return answer;
+    }
+
     public static JsonObject Result(TaskRequestResult r) => new()
     {
         ["kind"] = r.Kind.ToString().ToLowerInvariant(), ["text"] = r.Text, ["askId"] = r.AskId, ["runId"] = r.RunId, ["precondition"] = r.Precondition,
@@ -374,6 +381,25 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         p?[name] is JsonValue v && (v.TryGetValue<long>(out var l) || (v.TryGetValue<int>(out var i) && (l = i) == i) || (v.TryGetValue<string>(out var s) && long.TryParse(s, out l))) ? l : null;
 
     private static long Long(JsonObject? p, string name) => Opt(p, name) ?? throw new ArgumentException($"{name} is required");
+
+    /// <summary>
+    /// A host run's id as the wire names it ("KEY-T197"), or a bare number (a JSON number or digits). An identifier of another
+    /// team's key, of another kind, or no identifier at all is refused.
+    /// </summary>
+    private long RunId(JsonObject? p)
+    {
+        if (p?["runId"] is not JsonValue v) throw new ArgumentException("runId is required");
+        if (v.TryGetValue<long>(out var n)) return n;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (!v.TryGetValue<string>(out var s) || string.IsNullOrWhiteSpace(s)) throw new ArgumentException("runId is required");
+        var reading = Teams.Ident.Read(s);
+        if (reading is null || (reading.Kind is { } k && k != Teams.IdentKind.HostTaskRun))
+            throw new ArgumentException($"runId must be {Teams.Ident.Expected(Teams.IdentKind.HostTaskRun)}, not \"{s}\"");
+        if (reading.Key is { } key && teamKeysOf is not null
+            && tasks.Store.Run(reading.Number) is { } run && !Teams.Ident.Owns(teamKeysOf(run.TeamId), key))
+            throw new ArgumentException($"runId \"{s}\" names another team's run");
+        return reading.Number;
+    }
 
     private static string Str(JsonObject? p, string name) =>
         p?[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : throw new ArgumentException($"{name} is required");

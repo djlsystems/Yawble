@@ -1021,6 +1021,30 @@ public sealed class HistoryRetentionTests : IDisposable
     }
 
     [Fact]
+    public void ConciergeChats_APruneReportsEachDeletedChatOnce_WithItsTitle_AndNotTheOnesThatStay()
+    {
+        var (logs, _) = WithAppRoot();
+        const string quiet = "0123456789ab0000000000000000000a", untitled = "1123456789ab0000000000000000000b",
+            newest = "3123456789ab0000000000000000000d";
+        Chat(quiet, 400);
+        Chat(untitled, 410);
+        Exec("UPDATE concierge_conversations SET title = '' WHERE id = @id;", ("@id", untitled));
+        Chat(newest, 5);
+        var reported = new List<(string Id, string Title)>();
+        logs.ChatsPruned = (id, title) => reported.Add((id, title));
+
+        logs.SetRetention("concierge", 365);
+        logs.Sweep();
+        logs.Sweep();
+
+        Assert.Equal(2, reported.Count);
+        Assert.Contains((quiet, "a chat"), reported);
+        Assert.Contains((untitled, ""), reported);
+        Assert.Equal(0, ChatRows(quiet));
+        Assert.Equal(3, ChatRows(newest));
+    }
+
+    [Fact]
     public void ConciergeChats_AFolderThatIsALinkOrSharedWithAChatThatStays_IsNotDeleted()
     {
         var (logs, root) = WithAppRoot();

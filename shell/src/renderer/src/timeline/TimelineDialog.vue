@@ -7,6 +7,7 @@ import { displayName } from '../faces/faces';
 import Modal from '../components/Modal.vue';
 import LoadingNote from '../components/LoadingNote.vue';
 import { openHostRun } from '../hostRuns';
+import { runLabel } from '../../../shared/hostTasks';
 import {
   axisEnd, between, buildAxis, categoryLabel, categoryVar, clock, clockSec, closeTimeline, cutMs, endedHowLabel, formatDuration,
   formatShort, isoMs, liveOverallMs, markerLabel, placeBreakLabels, shares, TimeCategories, timelineTarget, useNow, type TimelineTarget,
@@ -202,7 +203,7 @@ const unpick = (key: string) => { if (picked.value?.key === key) picked.value = 
             <tbody>
               <tr v-for="r in breakdown" :key="r.category" :data-category="r.category" data-test="timeline-breakdown-row">
                 <td><span class="sw" :class="r.category" :style="{ '--c': categoryVar(r.category) }" aria-hidden="true" />{{ categoryLabel(r.category) }}<span
-                  v-if="r.category === 'waiting-on-host-run' && time.hostRunWait" class="muted" data-test="timeline-host-run-name"> · run {{ time.hostRunWait.runId }} ({{ time.hostRunWait.task }})</span></td>
+                  v-if="r.category === 'waiting-on-host-run' && time.hostRunWait" class="muted" data-test="timeline-host-run-name"> · run {{ runLabel(time.hostRunWait.runId) }} ({{ time.hostRunWait.task }})</span></td>
                 <td class="num">{{ formatDuration(r.ms) }}</td>
                 <td class="num">{{ r.share }}%</td>
               </tr>
@@ -212,7 +213,7 @@ const unpick = (key: string) => { if (picked.value?.key === key) picked.value = 
           <p v-else class="muted small">No time recorded yet.</p>
           <p v-if="time.mostWaitedOn" class="small" data-test="timeline-most-waited-on">Most waited on: {{ time.mostWaitedOn.member }} ({{ formatDuration(time.mostWaitedOn.ms) }})</p>
           <p v-if="time.hostRunWait" class="small" data-test="timeline-host-run-wait">Host run waited on longest: <a href="#" data-test="timeline-host-run-open" title="Open the run's live view"
-            @click.prevent="openHostRun(time.hostRunWait.runId)">run {{ time.hostRunWait.runId }} ({{ time.hostRunWait.task }})</a> ({{ formatDuration(time.hostRunWait.ms) }})</p>
+            @click.prevent="openHostRun(time.hostRunWait.runId)">run {{ runLabel(time.hostRunWait.runId) }} ({{ time.hostRunWait.task }})</a> ({{ formatDuration(time.hostRunWait.ms) }})</p>
           <p v-if="time.open" class="muted small">As of {{ clockSec(new Date(loadedAt || Date.now()).toISOString()) }}; asked again every 30 seconds while it is open.</p>
         </section>
 
