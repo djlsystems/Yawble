@@ -1093,6 +1093,17 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private static string Required(string? s, string what) =>
         string.IsNullOrWhiteSpace(s) ? throw new RpcException("bad_params", $"{what} is needed") : s.Trim();
 
-    private static IReadOnlyList<long> Ids(RpcArgs p, string name) =>
-        p[name] is JsonArray ? p.Longs(name, $"'{name}' holds card ids") : throw p.Bad($"missing '{name}' (the card ids to clear)");
+    /// <summary>The cards a call lists in <paramref name="name"/>: each its identifier (ENG-3, as board.list names it) or a whole number.</summary>
+    private static IReadOnlyList<long> Ids(RpcArgs p, string name)
+    {
+        if (p[name] is not JsonArray a) throw p.Bad($"missing '{name}' (the card ids to clear)");
+        var ids = new List<long>(a.Count);
+        foreach (var n in a)
+        {
+            if (n is JsonValue v && v.TryGetValue<string>(out var text) && Ident.Read(text) is { Kind: null or IdentKind.Card } read) ids.Add(read.Number);
+            else if (n is JsonValue w && RpcArgs.WholeNumber(w, out var l)) ids.Add(l);
+            else throw p.Bad($"'{name}' holds card ids");
+        }
+        return ids;
+    }
 }
