@@ -156,6 +156,10 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock)
         Query($"SELECT {AskColumns} FROM integration_asks WHERE task_id IS NOT NULL AND state = 'pending' {(teamId is null ? "" : "AND team_id = $t")} ORDER BY id;",
             ReadAsk, ("$t", teamId));
 
+    /// <summary>Every task request still held, answered or not (the restart check asks which ones were removed).</summary>
+    public IReadOnlyList<TaskAskRow> AllAsks() =>
+        Query($"SELECT {AskColumns} FROM integration_asks WHERE task_id IS NOT NULL ORDER BY id;", ReadAsk);
+
     /// <summary>
     /// Called when a task's request for the person's approval starts to wait or stops waiting, whoever closed it (the
     /// person, a stale closing, a withdrawal): the count in app.overview changed. It answers at once.

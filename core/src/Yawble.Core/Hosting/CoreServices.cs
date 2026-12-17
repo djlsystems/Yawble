@@ -697,6 +697,33 @@ public sealed class CoreServices : IAsyncDisposable
         var leftOver = scriptHostTasks.WithdrawLeftOver();
         if (leftOver > 0) _log($"tasks: {leftOver} request(s) of script runs that are gone were withdrawn");
         BindHostTasksToScripts(scriptHostTasks);
+        WatchGoneRequests(hostTasks);
+    }
+
+    /// <summary>
+    /// A request that waited for the person when the app last ran and is gone now: its asker's deliverable is told, so it asks again.
+    /// The list of waiting requests is kept in a file, written at start, at close and every few minutes.
+    /// </summary>
+    private void WatchGoneRequests(HostTaskService hostTasks)
+    {
+        var network = NetworkAsks;
+        var tools = ToolAsks;
+        IReadOnlyList<Yawble.Core.Integrations.PendingRequest> Net(bool all) => [.. network.Asks(pendingOnly: !all).Where(a => a.Deliverable is > 0)
+            .Select(a => new Yawble.Core.Integrations.PendingRequest("network request", a.Id, a.Team, a.MemberName, a.Deliverable!.Value, a.Host))];
+        IReadOnlyList<Yawble.Core.Integrations.PendingRequest> Tool(bool all) => [.. tools.Asks(openOnly: !all).Where(a => a.Deliverable is > 0)
+            .Select(a => new Yawble.Core.Integrations.PendingRequest("tool request", a.Id, a.Team, a.Member[(a.Member.IndexOf('/') + 1)..], a.Deliverable!.Value, a.Tool))];
+        IReadOnlyList<Yawble.Core.Integrations.PendingRequest> HostT(bool all) => [.. (all ? hostTasks.Store.AllAsks() : hostTasks.Store.PendingAsks()).Where(a => a.Deliverable > 0)
+            .Select(a => new Yawble.Core.Integrations.PendingRequest("task request", a.Id, hostTasks.Store.TeamName(a.TeamId) ?? "", a.Member[(a.Member.IndexOf('/') + 1)..], a.Deliverable, a.TaskName))];
+        var gone = new Yawble.Core.Integrations.RestartGoneRequests(Path.Combine(_dataDir, "pending-requests.json"),
+            () => [.. Net(false), .. Tool(false), .. HostT(false)], () => [.. Net(true), .. Tool(true), .. HostT(true)],
+            (team, member, text, deliverable, ct) => Bus.PersonTellAsync(team, member, text, deliverable, ct));
+        _ = Task.Run(async () =>
+        {
+            try { if (await gone.CheckAsync() is > 0 and var told) _log($"requests: {told} request(s) gone since the app last ran; their askers were told"); }
+            catch (Exception e) { _log($"requests: restart check failed: {e.Message}"); }
+        });
+        var timer = new System.Threading.Timer(_ => gone.Save(), null, TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(3));
+        _owned.Add(("RestartGoneRequests", () => { timer.Dispose(); gone.Save(); return ValueTask.CompletedTask; }));
     }
 
     /// <summary>The Board: every team's cards in four lanes (kept in step with the bus) and the person's backlog.</summary>
