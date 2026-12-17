@@ -113,7 +113,7 @@ public sealed class McpBusServer : IBusEndpoint
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
                 "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
                 "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
-                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalNumber(a, "card", IdentKind.Card), ct)),
+                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalNumber(a, "card", IdentKind.Card), RequestIdsArg(args), ct)),
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalNumber(a, "card", IdentKind.Card), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
@@ -176,6 +176,17 @@ public sealed class McpBusServer : IBusEndpoint
         {
             return $"{text}{Environment.NewLine}Card {id}'s hosts were not asked: {e.Message}";
         }
+    }
+
+    /// <summary>blocked's optional requests: a list of request ids (strings such as "host:97"); null when none are given.</summary>
+    private static List<string>? RequestIdsArg(JsonObject args)
+    {
+        if (args["requests"] is null) return null;
+        if (args["requests"] is not JsonArray arr)
+            throw new ArgumentException("requests is a list of request ids, e.g. [\"host:97\", \"tool:3\"]");
+        var ids = arr.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim()
+            : throw new ArgumentException("requests is a list of request ids, e.g. [\"host:97\", \"tool:3\"]")).ToList();
+        return ids.Count == 0 ? null : ids;
     }
 
     /// <summary>
@@ -409,7 +420,9 @@ public sealed class McpBusServer : IBusEndpoint
             ("delivered", "string", ReportText("What you finished: the summary names the branch and commit; then what changed, the tests " +
                 "(what ran and passed, what could not run and why) and anything left open"), true), CardParam),
         Tool("blocked", "Stop without finishing, and say why. With item, blocks only that numbered item of your batch.",
-            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false), CardParam),
+            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false),
+            ToolParam.Strings("requests", "Optional: the requests the person must approve for you to go on, as ids with their kind (host:97 for network request 97, tool:3, folder:2, ask:12 for an integration, host task or program ask). " +
+                "The entry in Needs you clears on its own when none of them is pending.", false), CardParam),
         NeedsDecisionTool(),
         Tool("deliverable_complete", "Declare the deliverable done (its owner, or the Manager). Refused while other work in it is running or pending, " +
             "and while a card's latest tester hand-back is a FAIL unless the person said yes to closing over it (needs_decision with card and kind). " +

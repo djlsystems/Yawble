@@ -125,6 +125,70 @@ public class NeedsYouEntriesTests
         Assert.Equal("pick the vendor", entry.Ask);
     }
 
+    private static Message Block(long seq, string source, string reason, string? requests = null) =>
+        M(seq, MessageTypes.Blocked, source, requests is null ? $$"""{"reason":"{{reason}}"}""" : $$"""{"reason":"{{reason}}","requests":{{requests}}}""");
+
+    private static Message Root() => M(1, "agent.instruction.Alpha/Manager", MessageTypes.PersonSource, BatchText.InstructionPayload("build the release"));
+
+    [Fact]
+    public void ABlock_EndsWhenTheBlockedAgentMovesOn_ButNotWhenItsRunEnds()
+    {
+        var blocked = Block(2, "Alpha/Manager", "waiting for you");
+        var ended = M(3, MessageTypes.Completed, "Alpha/Manager", "{}");
+        Assert.NotNull(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked, ended], "Manager", T0));
+        foreach (var type in new[] { MessageTypes.Progress, MessageTypes.Handback, MessageTypes.DeliverableCompleted })
+        {
+            var later = M(4, type, "Alpha/Manager", """{"status":"x","delivered":"x"}""");
+            Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked, ended, later], "Manager", T0));
+        }
+        // Another member's progress is no word from the blocked one.
+        var other = M(4, MessageTypes.Progress, "Alpha/Dev", """{"status":"x"}""");
+        Assert.NotNull(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked, other], "Manager", T0));
+    }
+
+    [Fact]
+    public void ANewerBlockFromTheSameSource_ReplacesTheOlderOne()
+    {
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), Block(2, "Alpha/Manager", "old ask"), Block(3, "Alpha/Manager", "new ask")], "Manager", T0)!;
+        Assert.Equal("new ask", entry.Ask);
+    }
+
+    [Fact]
+    public void ABlockNamingRequests_StandsWhileOneIsPending_AndLinksToThem_AndClearsWhenNoneIs()
+    {
+        var blocked = Block(2, "Alpha/Manager", "approve the hosts", """["host:97","host:98"]""");
+        var entry = NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked], "Manager", T0, id => id == "host:98")!;
+        Assert.Equal(["host:98"], entry.RequestIds);
+        Assert.Contains("host:98", entry.Hint);
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked], "Manager", T0, _ => false));
+        // An id the app does not know (no lookup at all) counts as gone.
+        Assert.Null(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), blocked], "Manager", T0));
+        // A block naming none is unchanged.
+        Assert.Empty(NeedsYouRules.BlockedEntry(7, "Alpha", 1, [Root(), Block(2, "Alpha/Manager", "review")], "Manager", T0)!.RequestIds ?? []);
+    }
+
+    [Fact]
+    public async Task ABlockNamingRequests_ThroughTheEngine_ClearsWhenTheRequestsAreGone()
+    {
+        var runner = new ScriptedRunner();
+        runner.On("Alpha/Manager", async (run, ct) =>
+        {
+            await run.BlockedAsync("approve the hosts", null, null, ["host:97", "tool:5"], ct);
+            return RunResult.Ok;
+        });
+        var (db, clock, engine) = await Start(runner);
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "go", ct: Ct);
+            await Quiet(engine);
+            Assert.Contains("host:97", ThreadOf(db, root.Seq).Single(m => m.Type == MessageTypes.Blocked).Payload);
+            // Nothing in the fake app knows these ids: the entry never stands.
+            await engine.CheckStallsAsync(clock.Now, Ct);
+            Assert.Empty(engine.BlockedOnPersonNow());
+        }
+    }
+
     [Fact]
     public async Task AMembersBlock_ThroughTheEngine_IsNotInTheBellUntilTheFallback()
     {

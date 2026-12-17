@@ -156,7 +156,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded);
-        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit);
+        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds };
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
         _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld)
@@ -525,7 +525,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// blocked: gives up the whole run, or with <paramref name="item"/> just that numbered item of the batch. The
     /// item's instruction is carried in the report and in the run's ending notice, so the Manager sees which card.
     /// </summary>
-    internal Task<Message> BlockedAsync(RunContext run, string reason, int? item, long? card, CancellationToken ct) =>
+    internal Task<Message> BlockedAsync(RunContext run, string reason, int? item, long? card, CancellationToken ct, IReadOnlyList<string>? requests = null) =>
         WithGate(() =>
         {
             EnsureActive(run);
@@ -540,7 +540,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             string? instruction = item is { } i ? BatchText.TextOf(run.Items[i - 1]) : null;
             run.Blocked.Add(new BlockedItem(item, instruction, reason));
             _statusLines[run.Member.Id] = "blocked: " + reason;
-            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card }), run.Member.Qualified, run.Causation));
+            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card, requests = requests is { Count: > 0 } ? requests : null }), run.Member.Qualified, run.Causation));
         }, ct);
 
     internal Task<Message> ReportAsync(RunContext run, string type, object payload, CancellationToken ct, string statusLine, long? card = null) =>

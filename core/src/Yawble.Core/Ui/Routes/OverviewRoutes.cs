@@ -361,6 +361,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
         ["links"] = new JsonArray([.. b.Links.Select(l => (JsonNode)JsonValue.Create(l)!)]),
         ["path"] = NeedsYouRules.FirstFile(b.Links),
         ["at"] = Iso(b.At),
+        ["requests"] = new JsonArray([.. (b.RequestIds ?? []).Select(r => (JsonNode)JsonValue.Create(r)!)]),
+        ["hint"] = b.Hint,
         ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.BlockedActions),
     };
 

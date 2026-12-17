@@ -30,6 +30,16 @@ public sealed partial class BusEngine
     /// undelivered work, its asks and host task approvals waiting for the person, its host task runs and script runs, a
     /// pause, and whether any run slot is free. Under the gate.
     /// </summary>
+    private IReadOnlySet<string> PendingRequestIds(long teamId)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in NetworkAsks?.Asks(pendingOnly: true, teamId) ?? []) { ids.Add($"host:{a.Id}"); ids.Add($"network:{a.Id}"); }
+        foreach (var a in ToolAsks?.Asks(openOnly: true, teamId) ?? []) ids.Add($"tool:{a.Id}");
+        foreach (var a in FolderAsks?.Asks(openOnly: true, teamId) ?? []) ids.Add($"folder:{a.Id}");
+        foreach (var a in Integrations?.Asks(teamId, pendingOnly: true) ?? []) ids.Add($"ask:{a.Id}");
+        return ids;
+    }
+
     private StallFacts TeamStallFacts(long teamId)
     {
         var members = _store.TeamMembers(teamId);
@@ -105,7 +115,7 @@ public sealed partial class BusEngine
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
             managerName = _store.TeamMembers(teamId).Single(m => m.Role == MemberRole.Manager).Name;
-            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow())
+            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow(), _stall.RequestPendingFor(teamId))
                 ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
         }
         finally
