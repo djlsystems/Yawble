@@ -160,6 +160,7 @@ public class UiRouteTests
         teams.localhost: read, change with on
         teams.makeMain: change
         teams.makeMainPreview: read
+        teams.packageProgress: read
         teams.pause: change
         teams.push: read, change with on
         teams.quiet: read

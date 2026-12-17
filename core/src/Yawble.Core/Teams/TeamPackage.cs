@@ -39,6 +39,9 @@ public interface ITeamRepoBundler
 /// <param name="Repos">The repositories to bundle.</param>
 public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos);
 
+/// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
+public sealed record PackageProgress(string Op, string Step, int Percent);
+
 /// <summary>What an export wrote.</summary>
 public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos);
 
@@ -74,7 +77,7 @@ public static class TeamPackage
     /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
     /// drained by the caller.
     /// </summary>
-    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string>? progress = null)
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default)
     {
         var partial = destFile + ".partial";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destFile))!);
@@ -92,26 +95,36 @@ public static class TeamPackage
             using (var stream = new FileStream(partial, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
             {
-                progress?.Invoke("rows");
+                progress?.Invoke("rows", 0);
+                var done = 0;
                 foreach (var t in tables)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {t.Where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, team, w));
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                 }
 
-                progress?.Invoke("files");
-                foreach (var (relative, absolute) in FilesOf(source, team.Name, excluded))
+                progress?.Invoke("files", 30);
+                var files = FilesOf(source, team.Name, excluded).ToList();
+                var fileNo = 0;
+                foreach (var (relative, absolute) in files)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("files", 30 + 40 * fileNo++ / Math.Max(1, files.Count));
                     var (sha, size) = CopyEntry(zip, "files/" + relative, absolute);
                     fileList.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
                 }
 
-                progress?.Invoke("repositories");
+                progress?.Invoke("repositories", 70);
                 Directory.CreateDirectory(bundleDir);
+                var repoNo = 0;
                 foreach (var repo in source.Repos)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("repositories", 70 + 20 * repoNo++ / Math.Max(1, source.Repos.Count));
                     var temp = Path.Combine(bundleDir, repo.Name + ".bundle");
                     var info = bundler.Bundle(repo.Path, temp);
                     var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp);
@@ -124,6 +137,7 @@ public static class TeamPackage
                     });
                 }
 
+                progress?.Invoke("manifest", 92);
                 var secrets = new JsonArray();
                 foreach (var name in EnvNames(c, teamId)) secrets.Add(new JsonObject { ["name"] = name, ["kind"] = "teamEnv", ["carried"] = false });
 
@@ -161,6 +175,7 @@ public static class TeamPackage
                 es.Write(Encoding.UTF8.GetBytes(manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
             }
 
+            ct.ThrowIfCancellationRequested();
             File.Move(partial, destFile, overwrite: true);
             return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count);
         }

@@ -68,6 +68,15 @@ public sealed class ImportContext
 
     /// <summary>The clock.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Told each step with its percent (0 to 100). A callback that throws fails the import at that step, and the import cleans up.</summary>
+    public Action<string, int>? Progress { get; init; }
+
+    /// <summary>Cancels the import between steps; what it made is removed.</summary>
+    public CancellationToken Cancel { get; init; }
+
+    /// <summary>Where the staging folder is made; null: the system's temp folder.</summary>
+    public string? TempDir { get; init; }
 }
 
 /// <summary>A package that cannot be imported, with the code of the first blocking issue.</summary>
@@ -193,14 +202,24 @@ public static class TeamPackageImport
     /// </summary>
     public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx)
     {
+        void Step(string step, int percent)
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            ctx.Progress?.Invoke(step, percent);
+        }
+
+        Step("checking", 2);
         var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
         var finalName = preview.FinalName!;
 
-        var stagingDir = Path.Combine(Path.GetTempPath(), "yawble-import-" + Guid.NewGuid().ToString("N"));
+        var stagingDir = Path.Combine(ctx.TempDir ?? Path.GetTempPath(), "yawble-import-" + Guid.NewGuid().ToString("N"));
         string? teamRoot = null;
+        // What this import made outside the database, so a failure puts the computer back as it was.
+        var created = new Created();
         try
         {
+            Step("staging", 8);
             Directory.CreateDirectory(stagingDir);
             using var package = PackageFile.Open(file);
             var manifest = package.Manifest;
@@ -209,7 +228,9 @@ public static class TeamPackageImport
 
             var stagingCs = $"Data Source={Path.Combine(stagingDir, "staging.db")};Pooling=False";
             SchemaMigrator.Migrate(stagingCs);
-            LoadRows(package, stagingCs);
+            Step("rows", 15);
+            LoadRows(package, stagingCs, ctx.Cancel);
+            Step("preparing", 35);
 
             // Key and folder: free ones, picked now.
             var key = preview.Team.Key.Length > 0 && !ctx.KeyTaken(preview.Team.Key)
@@ -224,12 +245,19 @@ public static class TeamPackageImport
             var transcriptsRoot = Path.Combine(ctx.DataDir, "transcripts", TeamRepos.Segment(finalName));
             var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot);
 
-            Extract(package, teamRoot, transcriptsRoot);
-            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null));
+            Step("files", 45);
+            created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
+            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)));
+            Step("repositories", 65);
+            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
+                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)));
+            Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
 
-            var newId = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx);
+            Step("merging", 88);
+            var newId = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created);
+            ctx.Progress?.Invoke("done", 100);
             var needs = new List<string>();
             foreach (var s in preview.Secrets) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
@@ -239,11 +267,72 @@ public static class TeamPackageImport
         catch
         {
             if (teamRoot is not null) TryDeleteDirectory(teamRoot);
+            created.Undo();
             throw;
         }
         finally
         {
             TryDeleteDirectory(stagingDir);
+        }
+    }
+
+    /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>
+    private sealed class Created
+    {
+        private string? _transcriptsParent, _transcriptsRoot, _teamsParent;
+        private bool _parentExisted, _rootExisted, _teamsExisted;
+        private readonly List<string> _files = [];
+        private readonly List<string> _other = [];
+
+        /// <summary>Remembers what was there before the import wrote anything.</summary>
+        public void Note(string teamRoot, string transcriptsParent, string transcriptsRoot, string teamsParent)
+        {
+            _transcriptsParent = transcriptsParent; _transcriptsRoot = transcriptsRoot; _teamsParent = teamsParent;
+            _parentExisted = Directory.Exists(transcriptsParent);
+            _rootExisted = Directory.Exists(transcriptsRoot);
+            _teamsExisted = Directory.Exists(teamsParent);
+        }
+
+        public void File(string path) => _files.Add(path);
+
+        /// <summary>A file (the pre-import backup) that goes when the import fails.</summary>
+        public void Other(string path) => _other.Add(path);
+
+        private readonly List<string> _emptyFolders = [];
+
+        /// <summary>A folder the import made that goes when it fails and holds nothing.</summary>
+        public void EmptyFolder(string path) => _emptyFolders.Add(path);
+
+        public void Undo()
+        {
+            foreach (var f in _files.Concat(_other))
+            {
+                try { System.IO.File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            foreach (var d in _emptyFolders) RemoveIfEmpty(d);
+            if (_transcriptsRoot is null) return;
+            // A transcripts folder of the same name that was already there keeps what it held; one the import made goes whole.
+            if (!_rootExisted) TryDeleteDirectory(_transcriptsRoot);
+            else RemoveEmptyFolders(_transcriptsRoot);
+            if (!_parentExisted) RemoveIfEmpty(_transcriptsParent!);
+            if (!_teamsExisted) RemoveIfEmpty(_teamsParent!);
+        }
+
+        private static void RemoveIfEmpty(string dir)
+        {
+            try { if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        private static void RemoveEmptyFolders(string root)
+        {
+            try
+            {
+                foreach (var d in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length)) RemoveIfEmpty(d);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -256,7 +345,7 @@ public static class TeamPackageImport
         catch (UnauthorizedAccessException) { }
     }
 
-    private static void LoadRows(PackageFile package, string stagingCs)
+    private static void LoadRows(PackageFile package, string stagingCs, CancellationToken ct)
     {
         using var c = Db.OpenBare(stagingCs);
         c.Exec("PRAGMA foreign_keys=OFF;");
@@ -270,6 +359,7 @@ public static class TeamPackageImport
         using var tx = c.BeginTransaction();
         foreach (var table in package.Manifest["tables"] as JsonArray ?? [])
         {
+            ct.ThrowIfCancellationRequested();
             var name = table?["name"]?.GetValue<string>() ?? "";
             var entry = package.Zip.GetEntry("db/" + name + ".jsonl") ?? throw new PackageRefusal("bad_file", $"the file lacks the rows of {name}");
             var have = new HashSet<string>(StringComparer.Ordinal);
@@ -365,11 +455,14 @@ public static class TeamPackageImport
         }
     }
 
-    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot)
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress)
     {
         Directory.CreateDirectory(teamRoot);
-        foreach (var f in package.Manifest["files"] as JsonArray ?? [])
+        var all = package.Manifest["files"] as JsonArray ?? [];
+        var n = 0;
+        foreach (var f in all)
         {
+            progress(n++, all.Count);
             var rel = f?["path"]?.GetValue<string>() ?? "";
             var (root, inner) = rel.StartsWith("team/", StringComparison.Ordinal) ? (teamRoot, rel[5..])
                 : rel.StartsWith("transcripts/", StringComparison.Ordinal) ? (transcriptsRoot, rel[12..])
@@ -378,6 +471,7 @@ public static class TeamPackageImport
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             var entry = package.Zip.GetEntry("files/" + rel) ?? throw new PackageRefusal("bad_file", $"the file lacks {rel}");
             using var input = entry.Open();
+            if (root == transcriptsRoot) created.File(dest);
             using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             input.CopyTo(output);
         }
@@ -395,10 +489,13 @@ public static class TeamPackageImport
         return full;
     }
 
-    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename)
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress)
     {
-        foreach (var r in package.Manifest["repos"] as JsonArray ?? [])
+        var all = package.Manifest["repos"] as JsonArray ?? [];
+        var n = 0;
+        foreach (var r in all)
         {
+            progress(n++, all.Count);
             var name = r?["name"]?.GetValue<string>() ?? "";
             var role = r?["role"]?.GetValue<string>() ?? "";
             var entry = package.Zip.GetEntry("git/" + name + ".bundle") ?? throw new PackageRefusal("bad_file", $"the file lacks the bundle of {name}");
@@ -416,15 +513,21 @@ public static class TeamPackageImport
     }
 
     /// <summary>Moves the staged team into the real database in one transaction; returns the team's new id.</summary>
-    private static long Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx)
+    private static long Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
         {
+            var stem = "before-import-" + ctx.Clock.GetUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            // Two imports in one second each get a file (VACUUM INTO refuses one that exists); only this import's is removed when it fails.
+            var backup = Path.Combine(dir, stem + ".db");
+            for (var n = 2; File.Exists(backup); n++) backup = Path.Combine(dir, $"{stem}-{n}.db");
+            created.Other(backup);
+            if (!Directory.Exists(dir)) created.EmptyFolder(dir);
             Directory.CreateDirectory(dir);
-            var backup = Path.Combine(dir, "before-import-" + ctx.Clock.GetUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".db");
             main.Exec("VACUUM INTO $p;", ("$p", backup));
         }
+        ctx.Cancel.ThrowIfCancellationRequested();
         main.Exec("ATTACH DATABASE $f AS stg;", ("$f", stagingFile));
         try
         {
