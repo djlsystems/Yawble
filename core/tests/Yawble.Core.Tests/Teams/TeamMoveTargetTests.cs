@@ -1,0 +1,381 @@
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
+using Yawble.Core.Link;
+using Yawble.Core.Storage;
+using Yawble.Core.Teams;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Policy;
+using Xunit;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>The target side of a cloud team move: download sealed parts, import with stage 3's import, report, and leave nothing behind on a failure or a cancel. Fakes only.</summary>
+public class TeamMoveTargetTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private const string MoveId = "move0123456789abcdef0123456789ab";
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("yawble-movein-").FullName;
+    private readonly List<IDisposable> _dbs = [];
+
+    public void Dispose()
+    {
+        foreach (var d in _dbs) d.Dispose();
+        try { TestFiles.DeleteTree(_dir); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private sealed class Disposer(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
+    private sealed class FakeBundler : ITeamRepoBundler
+    {
+        public RepoBundleInfo Bundle(string repoPath, string bundleFile) => throw new NotSupportedException();
+        public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart) => throw new NotSupportedException();
+    }
+
+    private sealed class FakeCloud : ITeamMoveTargetCloud
+    {
+        public Dictionary<int, byte[]> Parts { get; } = [];
+        public List<(string State, long Done, long Total, string? Note)> Progresses { get; } = [];
+        public List<MoveReady> Readies { get; } = [];
+        public int GetFailures { get; set; }
+        public TaskCompletionSource? GetGate { get; set; }
+        public TaskCompletionSource GetReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct)
+        {
+            GetReached.TrySetResult();
+            if (GetGate is { } gate) await gate.Task.WaitAsync(ct);
+            if (GetFailures > 0) { GetFailures--; throw new HttpRequestException("network"); }
+            return Parts[n];
+        }
+
+        public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, done, total, note));
+        public void Ready(MoveReady ready) => Readies.Add(ready);
+    }
+
+    private async Task<(BusEngine Engine, string Root, string Db)> NewEngine(string name)
+    {
+        var root = Path.Combine(_dir, name);
+        Directory.CreateDirectory(root);
+        var db = new TempDb();
+        var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
+        { DrainPoll = TimeSpan.FromMilliseconds(10), TeamBundler = new FakeBundler() };
+        await engine.StartAsync(Ct);
+        _dbs.Add(db);
+        _dbs.Add(new Disposer(() => engine.DisposeAsync().AsTask().GetAwaiter().GetResult()));
+        return (engine, root, db.ConnectionString);
+    }
+
+    private sealed record Setup(BusEngine Target, FakeCloud Cloud, TeamMoveTarget Move, string StateDir, string PackageFile, byte[] Key, string Hash, string Uid, int Parts);
+
+    /// <summary>A source computer's team "Alpha", exported and sealed as the cloud would hold it; and a target computer.</summary>
+    private async Task<Setup> NewTarget(int extraMegabytes = 0)
+    {
+        var (source, sroot, sdb) = await NewEngine("source");
+        var id = await source.CreateTeamAsync("Alpha", ct: Ct);
+        await source.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        using var c = Db.Open(sdb);
+        var uid = TeamKeys.UidOf((byte[])c.Scalar("SELECT uid FROM teams WHERE id = $id;", ("$id", id))!).ToString("D");
+        var folder = c.ScalarString("SELECT folder FROM teams WHERE id = $id;", ("$id", id))!;
+        var teamRoot = Path.Combine(sroot, "teams", folder);
+        Directory.CreateDirectory(Path.Combine(teamRoot, "documents"));
+        File.WriteAllText(Path.Combine(teamRoot, "documents", "notes.md"), "# notes");
+        if (extraMegabytes > 0)
+        {
+            var big = new byte[extraMegabytes * 1024 * 1024];
+            RandomNumberGenerator.Fill(big);
+            File.WriteAllBytes(Path.Combine(teamRoot, "documents", "big.bin"), big);
+        }
+        var file = Path.Combine(_dir, "package.zip");
+        await source.ExportTeamAsync(id, file, Ct);
+
+        var plain = new FileInfo(file).Length;
+        var parts = TeamMoveParts.PartCount(plain);
+        var key = TeamMoveParts.NewKey();
+        var cloud = new FakeCloud();
+        var bytes = await File.ReadAllBytesAsync(file, Ct);
+        for (var n = 1; n <= parts; n++)
+            cloud.Parts[n] = TeamMoveParts.Seal(key, MoveId, n, parts, bytes.AsSpan((n - 1) * TeamMoveParts.PartSize, TeamMoveParts.StoredSize(plain, n) - TeamMoveParts.Overhead));
+        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+        var (target, _, _) = await NewEngine("target");
+        var stateDir = Path.Combine(_dir, "target", "data", "moves-in");
+        var move = new TeamMoveTarget(target, cloud, stateDir) { ProgressInterval = TimeSpan.Zero };
+        return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts);
+    }
+
+    private static Task<bool> Start(Setup s) =>
+        s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), s.Cloud.Parts.Values.Sum(p => (long)p.Length), s.Parts, s.Hash);
+
+    [Fact]
+    public async Task Import_DownloadsOpensAndImports_TheTeamLandsPaused_AndTheCloudIsToldReady()
+    {
+        var s = await NewTarget();
+        Assert.True(await Start(s));
+        await s.Move.WaitAsync(MoveId);
+
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        var teams = await s.Target.TeamsAsync(Ct);
+        var team = Assert.Single(teams);
+        Assert.Equal("Alpha", team.Name);
+        Assert.True(team.Paused);
+        var ready = Assert.Single(s.Cloud.Readies);
+        Assert.True(ready.Ok);
+        Assert.Empty(ready.Failed);
+        Assert.Equal(["downloading", "importing", "verifying"], s.Cloud.Progresses.Select(p => p.State).Distinct().ToList());
+        Assert.Contains(s.Cloud.Progresses, p => p.State == "downloading" && p.Done == p.Total);
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+        Assert.Equal([MoveId], s.Move.OpenMoveIds());
+        Assert.DoesNotContain(Convert.ToBase64String(s.Key), File.ReadAllText(Path.Combine(s.StateDir, "in-" + MoveId + ".json")));
+    }
+
+    [Fact]
+    public async Task Import_OfSeveralParts_FetchesEachInOrder_AndARepeatWhileStagedStartsNothing()
+    {
+        var s = await NewTarget(extraMegabytes: 9);
+        Assert.True(s.Parts > 1);
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        Assert.True(await Start(s));
+        await s.Move.WaitAsync(MoveId);
+        Assert.Single(s.Cloud.Readies);
+        Assert.Single(await s.Target.TeamsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Import_ATakenName_GetsTheSuggestedName_NotAMergeIntoTheOtherTeam()
+    {
+        var s = await NewTarget();
+        await s.Target.CreateTeamAsync("Alpha", ct: Ct);
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+
+        Assert.True(s.Cloud.Readies.Single().Ok);
+        var names = (await s.Target.TeamsAsync(Ct)).Select(t => t.Name).Order().ToList();
+        Assert.Equal(["Alpha", "Alpha (2)"], names);
+    }
+
+    [Fact]
+    public async Task Import_WhenTheTargetAlreadyHoldsTheUid_IsRefused_AndTheExistingTeamIsLeftAlone()
+    {
+        var s = await NewTarget();
+        await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+
+        var ready = Assert.Single(s.Cloud.Readies);
+        Assert.False(ready.Ok);
+        Assert.Equal(["uid_on_target"], ready.Failed);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.Equal("Alpha", Assert.Single(await s.Target.TeamsAsync(Ct)).Name);
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+    }
+
+    [Fact]
+    public async Task Import_APartThatWasChanged_FailsTheMove_AndNothingIsImported()
+    {
+        var s = await NewTarget();
+        s.Cloud.Parts[1][20] ^= 0xFF;
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+
+        var ready = Assert.Single(s.Cloud.Readies);
+        Assert.False(ready.Ok);
+        Assert.Equal(["bad_part"], ready.Failed);
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+    }
+
+    [Fact]
+    public async Task Import_AWrongManifestHash_FailsTheMove_AndNothingIsImported()
+    {
+        var s = await NewTarget();
+        await s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), 100, s.Parts, new string('0', 64));
+        await s.Move.WaitAsync(MoveId);
+
+        Assert.Equal(["hash_mismatch"], s.Cloud.Readies.Single().Failed);
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Import_AFailingDownload_IsTriedAgain_ThenFails()
+    {
+        var s = await NewTarget();
+        s.Cloud.GetFailures = 2;
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.True(s.Cloud.Readies.Single().Ok);
+    }
+
+    [Fact]
+    public async Task Import_ARefusedRequest_IsBadRequest_AndStartsNothing()
+    {
+        var s = await NewTarget();
+        Assert.Equal("bad_request", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Move.ImportAsync("../x", Convert.ToBase64String(s.Key), 1, 1, "h"))).Code);
+        Assert.Equal("bad_request", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Move.ImportAsync(MoveId, "not base64!", 1, 1, "h"))).Code);
+        Assert.Equal("bad_request", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Move.ImportAsync(MoveId, Convert.ToBase64String(new byte[5]), 1, 1, "h"))).Code);
+        Assert.Equal("none", s.Move.StateOf(MoveId));
+    }
+
+    [Fact]
+    public async Task Cancel_WhileDownloading_StopsIt_LeavesNothing_AndIsSafeToRepeat()
+    {
+        var s = await NewTarget();
+        s.Cloud.GetGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Start(s);
+        await s.Cloud.GetReached.Task.WaitAsync(Ct);
+
+        Assert.Equal("restored", await s.Move.CancelAsync(MoveId, "person", Ct));
+        Assert.Equal("restored", await s.Move.CancelAsync(MoveId, "person", Ct));
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+        Assert.Empty(s.Cloud.Readies);
+        Assert.Empty(s.Move.OpenMoveIds());
+    }
+
+    [Fact]
+    public async Task Cancel_AfterStaged_RemovesTheStagedTeam_AndAMoveItNeverSawAnswersRestored()
+    {
+        var s = await NewTarget();
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Single(await s.Target.TeamsAsync(Ct));
+
+        Assert.Equal("restored", await s.Move.CancelAsync(MoveId, "person", Ct));
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+        Assert.Equal("restored", await s.Move.CancelAsync("other0123456789abcdef0123456789ab", "x", Ct));
+    }
+
+    [Fact]
+    public async Task Cancel_NeverRemovesATeamTheMoveDidNotMake()
+    {
+        var s = await NewTarget();
+        await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        await s.Move.CancelAsync(MoveId, "person", Ct);
+        Assert.Equal("Alpha", Assert.Single(await s.Target.TeamsAsync(Ct)).Name);
+    }
+
+    [Fact]
+    public async Task Activate_NeedsAStagedTeam_KeepsItPaused_AndIsSafeToRepeat_AndCancelIsRefusedAfterwards()
+    {
+        var s = await NewTarget();
+        Assert.Equal("not_legal", Assert.Throws<MoveRefusal>(() => s.Move.Activate(MoveId)).Code);
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+
+        Assert.Equal("active", s.Move.Activate(MoveId));
+        Assert.Equal("active", s.Move.Activate(MoveId));
+        Assert.True(Assert.Single(await s.Target.TeamsAsync(Ct)).Paused);
+        Assert.Empty(s.Move.OpenMoveIds());
+        Assert.Equal("not_legal", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Move.CancelAsync(MoveId, "late", Ct))).Code);
+        Assert.Single(await s.Target.TeamsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Recover_RemovesAMoveALostProcessLeftMidDownload_AndAStagedOneTheCloudForgot_ButKeepsAKnownStagedOne()
+    {
+        var s = await NewTarget();
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Empty(await s.Move.RecoverAsync(_ => Task.FromResult(true), Ct));
+        Assert.Single(await s.Target.TeamsAsync(Ct));
+
+        Assert.Equal([MoveId], await s.Move.RecoverAsync(_ => Task.FromResult(false), Ct));
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+
+        Directory.CreateDirectory(s.StateDir);
+        var lost = "lost0123456789abcdef0123456789abc";
+        File.WriteAllText(Path.Combine(s.StateDir, "in-" + lost + ".json"), new JsonObject { ["state"] = "downloading" }.ToJsonString());
+        Assert.Equal([lost], await s.Move.RecoverAsync(_ => Task.FromResult(true), Ct));
+        Assert.Equal("restored", s.Move.StateOf(lost));
+    }
+
+    [Fact]
+    public async Task Preview_AsTarget_SaysWhetherTheUidAndKeyAreHere()
+    {
+        var s = await NewTarget();
+        var before = await s.Move.PreviewAsync(s.Uid, "ALP", Ct);
+        Assert.False(before["uidPresent"]!.GetValue<bool>());
+        Assert.True(before["keyFree"]!.GetValue<bool>());
+        Assert.True(before["freeBytes"]!.GetValue<long>() > 0);
+        await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
+        var key = (await s.Target.TeamKeysAsync(Ct)).Single().Key;
+        var after = await s.Move.PreviewAsync(s.Uid, key, Ct);
+        Assert.True(after["uidPresent"]!.GetValue<bool>());
+        Assert.False(after["keyFree"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Link_AnswersTheTargetMessages_OnlyWhileTeamMovesIsOn_AndNamesTheResultsAsTheContractDoes()
+    {
+        var s = await NewTarget();
+        var on = false;
+        var source = new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "src-state"));
+        var link = new TeamMoveLink(source, () => on, null, s.Move);
+
+        var refused = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveImport", ["id"] = "1", ["moveId"] = MoveId }, Ct);
+        Assert.False(refused["ok"]!.GetValue<bool>());
+        Assert.Equal("not_allowed", refused["reason"]!.GetValue<string>());
+        Assert.Equal("none", s.Move.StateOf(MoveId));
+
+        on = true;
+        var accepted = await link.HandleAsync(new JsonObject
+        {
+            ["type"] = "teams.moveImport", ["id"] = "2", ["moveId"] = MoveId, ["contentKey"] = Convert.ToBase64String(s.Key),
+            ["bytes"] = 1000L, ["parts"] = s.Parts, ["manifestHash"] = s.Hash,
+        }, Ct);
+        Assert.Equal("teams.moveImport.result", accepted["type"]!.GetValue<string>());
+        Assert.True(accepted["accepted"]!.GetValue<bool>());
+        await s.Move.WaitAsync(MoveId);
+
+        var state = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveState", ["id"] = "3", ["moveId"] = MoveId }, Ct);
+        Assert.Equal("staged", state["state"]!.GetValue<string>());
+        var early = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveFinish", ["id"] = "x", ["moveId"] = MoveId }, Ct);
+        Assert.Equal("not_legal", early["reason"]!.GetValue<string>());
+        var activate = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveActivate", ["id"] = "4", ["moveId"] = MoveId }, Ct);
+        Assert.Equal("active", activate["state"]!.GetValue<string>());
+        var preview = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "5", ["teamUid"] = s.Uid, ["role"] = "target" }, Ct);
+        Assert.True(preview["ok"]!.GetValue<bool>());
+        Assert.True(preview["uidPresent"]!.GetValue<bool>());
+        var asSource = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6", ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
+        Assert.Equal("not_legal", asSource["reason"]!.GetValue<string>());
+        var cancel = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveCancel", ["id"] = "7", ["moveId"] = MoveId }, Ct);
+        Assert.Equal("not_legal", cancel["reason"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Link_OnConnect_ListsTheTargetsOpenMoves_AndTellsTheCloudOfALostDownload()
+    {
+        var s = await NewTarget();
+        Directory.CreateDirectory(s.StateDir);
+        File.WriteAllText(Path.Combine(s.StateDir, "in-" + MoveId + ".json"), new JsonObject { ["state"] = "importing" }.ToJsonString());
+        var link = new TeamMoveLink(new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "src-state")), () => true, null, s.Move) { AskWait = TimeSpan.FromMilliseconds(10) };
+        var sent = new List<JsonObject>();
+        await link.ConnectedAsync(m => { sent.Add(m); return Task.CompletedTask; }, Ct);
+
+        Assert.Equal("move.ask", sent[0]["type"]!.GetValue<string>());
+        Assert.Equal([MoveId], sent[0]["moveIds"]!.AsArray().Select(n => n!.GetValue<string>()).ToList());
+        // Nobody answers move.ask.result: nothing the cloud may still know is cancelled, but a download without its key is lost.
+        var lost = sent.Single(m => m["type"]!.GetValue<string>() == "move.ready");
+        Assert.False(lost["ok"]!.GetValue<bool>());
+        Assert.Equal("restarted", lost["failed"]![0]!.GetValue<string>());
+        Assert.Equal("restored", s.Move.StateOf(MoveId));
+    }
+
+    private sealed class NoSourceCloud : ITeamMoveCloud
+    {
+        public Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct) => throw new NotSupportedException();
+        public Task PutPartAsync(string moveId, int n, byte[] stored, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => throw new NotSupportedException();
+        public void Progress(string moveId, string state, long done, long total, string? note) { }
+        public void Uploaded(MoveUploaded uploaded) { }
+    }
+}

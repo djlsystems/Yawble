@@ -182,6 +182,26 @@ public class TeamMoveSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Finish_ArchivesTheTeamOnlyAfterTheUpload_AndIsSafeToRepeat()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        Assert.Equal("not_legal", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Source.FinishAsync(MoveId, Ct))).Code);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.False((await s.Engine.TeamsAsync(Ct)).Single().Archived);
+
+        Assert.Equal("moved", await s.Source.FinishAsync(MoveId, Ct));
+        Assert.Equal("moved", await s.Source.FinishAsync(MoveId, Ct));
+        Assert.True((await s.Engine.TeamsAsync(Ct)).Single().Archived);
+        Assert.Equal("moved", s.Source.StateOf(MoveId));
+        Assert.Empty(s.Source.OpenMoveIds());
+        // A moved team is not put back by a late cancel's recovery.
+        Assert.Equal("restored", await s.Source.CancelAsync(MoveId, "late", Ct));
+        Assert.True((await s.Engine.TeamsAsync(Ct)).Single().Archived);
+    }
+
+    [Fact]
     public async Task ExportAndUpload_SendsSealedParts_TheTargetCanOpen_AndTheTeamStaysFrozen()
     {
         var s = await NewSource();
