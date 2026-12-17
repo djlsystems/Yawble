@@ -433,13 +433,13 @@ public class CloudLinkTests
             "allows", "appVersion", "attachedAt", "attachedBy", "awaiting", "cloudVersion", "code", "codeExpiresAt", "defaultUrl", "ended",
             "error", "instanceId", "instanceName", "machineName", "org", "pairUrl", "signing", "state", "url", "viewers", "workgroup",
         }, keys);
-        Assert.Equal(new JsonObject { ["yawbleAgent"] = true }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
+        Assert.Equal(new JsonObject { ["yawbleAgent"] = true, ["teamMoves"] = false }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
         Assert.Equal("https://cloud.yawble.ai/", link.Status()["defaultUrl"]!.GetValue<string>());
         Assert.Equal("off", State(link));
     }
 
     [Fact]
-    public async Task AnOlderSettingsFile_StillAttaches_ItsViewerGroupsAndCodeSettingAreDropped_AndSetAllowsTakesOnlyYawbleAgent()
+    public async Task AnOlderSettingsFile_StillAttaches_ItsViewerGroupsAndCodeSettingAreDropped_AndSetAllowsDropsUnknownAllowances()
     {
         using var dir = new TempDb();
         File.WriteAllText(Path.Combine(dir.Dir, "cloud-link.json"),
@@ -450,7 +450,7 @@ public class CloudLinkTests
         Assert.Equal("i1", link.Status()["instanceId"]!.GetValue<string>());
         link.SetAllows(new JsonObject { ["yawbleAgent"] = false, ["hostPrograms"] = true, ["installs"] = true });
 
-        Assert.Equal(new JsonObject { ["yawbleAgent"] = false }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
+        Assert.Equal(new JsonObject { ["yawbleAgent"] = false, ["teamMoves"] = false }.ToJsonString(), link.Status()["allows"]!.ToJsonString());
         var file = ReadFile(dir);
         Assert.False(file["allowYawbleAgent"]!.GetValue<bool>());
         foreach (var gone in new[] { "allowHostTerminals", "showCode", "allowInstalls", "allowWorkStats", "allowCredentials" })
