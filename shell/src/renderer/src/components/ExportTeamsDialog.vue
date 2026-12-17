@@ -4,6 +4,7 @@ import type { TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { exportFilePath, exportSummary, type ExportRow } from '../exportTeams';
+import { pollPackageProgress } from '../packageProgress';
 import Modal from './Modal.vue';
 
 // Export teams: tick the teams, choose one folder, and each team is exported to its own .yawble-team file, one team at a
@@ -53,13 +54,21 @@ async function run(todo: ExportRow[], taken: Set<string>) {
   for (const r of todo) r.state = 'waiting';
   for (const r of todo) {
     if (cancelled || !alive) { r.state = 'skipped'; continue; }
-    r.state = 'exporting';
+    r.state = 'pausing';
+    r.percent = 0;
     r.error = undefined;
+    const stop = pollPackageProgress(api, 'export', (p) => {
+      if (r.state !== 'pausing' && r.state !== 'exporting') return;
+      r.state = p.step === 'pausing' ? 'pausing' : 'exporting';
+      r.percent = p.percent;
+    });
     try {
       const out = await api.call('teams.exportTeam', { teamId: r.id, path: exportFilePath(folder.value.trim(), r.name, day(), taken) });
+      stop();
       r.state = 'done';
+      r.percent = 100;
       r.path = out.path;
-    } catch (e) { r.state = 'failed'; r.error = errorText(e); }
+    } catch (e) { stop(); r.state = 'failed'; r.error = errorText(e); } finally { stop(); }
   }
   if (!alive) return;
   running.value = false;
@@ -79,7 +88,7 @@ function retry() {
   const taken = new Set(rows.value.filter((r) => r.path).map((r) => r.path!.split(/[\\/]/).pop()!.toLowerCase()));
   void run(again, taken);
 }
-const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', exporting: 'Exporting…', done: 'Done', failed: 'Failed', skipped: 'Not started' };
+const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Done · Paused', failed: 'Failed', skipped: 'Not started' };
 </script>
 
 <template>
@@ -109,6 +118,7 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', exportin
         <ul class="states">
           <li v-for="r in rows" :key="r.id" :data-state="r.state" data-test="export-row">
             <strong>{{ r.name }}</strong> <span class="muted">{{ label[r.state] }}</span>
+            <progress v-if="r.state === 'exporting' || r.state === 'pausing'" class="bar" max="100" :value="r.percent ?? 0" :data-state="r.state" data-test="export-bar" :aria-label="`${r.name}: ${label[r.state]}`" />
             <span v-if="r.state === 'done'" class="small muted" data-test="export-path"> {{ r.path }}</span>
             <span v-if="r.state === 'failed'" class="error small" data-test="export-error"> {{ r.error }}</span>
           </li>
@@ -130,4 +140,5 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', exportin
 .grow { flex: 1; min-width: 0; }
 .teams, .states { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .states li { word-break: break-word; }
+.bar { width: 120px; height: 8px; vertical-align: middle; margin-left: 6px; }
 </style>

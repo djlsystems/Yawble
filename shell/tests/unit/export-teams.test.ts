@@ -12,11 +12,12 @@ import type { YawbleApi } from '../../src/shared/ipc';
 const team = (id: number, name: string) => ({ id, name } as TeamSummary);
 const TEAMS = [team(1, 'Alpha'), team(2, 'Beta'), team(3, 'Gamma')];
 
-function mountDialog(opts: { fail?: Set<number>; selected?: number[]; hold?: () => Promise<void> } = {}) {
+function mountDialog(opts: { fail?: Set<number>; selected?: number[]; hold?: () => Promise<void>; progress?: () => any } = {}) {
   const calls: { method: string; params: any }[] = [];
   const failing = opts.fail ?? new Set<number>();
   const api = {
     call: async (method: string, params?: any) => {
+      if (method === 'teams.packageProgress') return opts.progress?.() ?? { op: null, step: null, percent: 0, running: false };
       calls.push({ method, params });
       if (method !== 'teams.exportTeam') throw new Error(`unexpected ${method}`);
       await opts.hold?.();
@@ -101,13 +102,46 @@ describe('Export teams dialog', () => {
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(rowsOf(w)).toEqual(['exporting', 'waiting']);
+    expect(rowsOf(w)).toEqual(['pausing', 'waiting']);
     await w.get('[data-test=export-cancel]').trigger('click');
     release();
     await flushPromises();
     expect(calls.map((c) => c.params.teamId)).toEqual([1]);
     expect(rowsOf(w)).toEqual(['done', 'skipped']);
     expect(w.get('[data-test=export-summary]').text()).toBe('1 exported, 1 not started');
+  });
+
+  it('shows Pausing…, then an Exporting… bar from the core progress, then Done · Paused', async () => {
+    let release: () => void = () => {};
+    let step: any = { op: 'export', step: 'pausing', percent: 0, running: true };
+    const { w } = mountDialog({ selected: [1], hold: () => new Promise<void>((r) => { release = r; }), progress: () => step });
+    await w.get('[data-test=export-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=export-row]').text()).toContain('Pausing…');
+    step = { op: 'export', step: 'files', percent: 40, running: true };
+    await new Promise((r) => setTimeout(r, 500));
+    await flushPromises();
+    expect(w.get('[data-test=export-row]').text()).toContain('Exporting…');
+    expect((w.get('[data-test=export-bar]').element as HTMLProgressElement).value).toBe(40);
+    release();
+    await flushPromises();
+    expect(w.get('[data-test=export-row]').text()).toContain('Done · Paused');
+    expect(w.find('[data-test=export-bar]').exists()).toBe(false);
+  });
+
+  it('ignores a progress answer of an import', async () => {
+    let release: () => void = () => {};
+    const { w } = mountDialog({ selected: [1], hold: () => new Promise<void>((r) => { release = r; }), progress: () => ({ op: 'import', step: 'rows', percent: 70, running: true }) });
+    await w.get('[data-test=export-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await new Promise((r) => setTimeout(r, 500));
+    await flushPromises();
+    expect(rowsOf(w)).toEqual(['pausing']);
+    release();
+    await flushPromises();
   });
 });
 

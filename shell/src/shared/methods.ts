@@ -639,6 +639,7 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: number }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportTeam': m<{ teamId: number; path: string }, { path: string; bytes: number; key: string; name: string }>(),
+  'teams.packageProgress': m<Record<string, never>, { op: 'export' | 'import' | null; step: string | null; percent: number; running: boolean }>(),
   'teams.importPreview': m<{ path: string; name?: string }, ImportPreviewAnswer>(),
   'teams.importApply': m<{ path: string; name?: string }, { teamId: number; name: string; key: string; needs: string[] }>(),
   'teams.drain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
