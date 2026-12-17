@@ -1,0 +1,520 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Bus;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>One thing the import preview found. A blocking one disables Import until it is settled.</summary>
+/// <param name="Code">name_taken, branch_part_taken, bad_name, already_here, newer_schema, bad_file, key_taken, secrets, bindings, repos.</param>
+/// <param name="Message">One plain sentence for the person.</param>
+/// <param name="Blocking">Whether the import cannot go on until it is settled.</param>
+public sealed record PackageIssue(string Code, string Message, bool Blocking);
+
+/// <summary>The team a package holds.</summary>
+public sealed record PackageTeam(string Uid, string Key, string Name);
+
+/// <summary>A repository in a package.</summary>
+public sealed record PackageRepoInfo(string Name, string Role, string? RemoteUrl);
+
+/// <summary>
+/// What a package holds and what stands in the way of importing it, read without changing anything.
+/// <see cref="Issues"/> is the list of blocking issues and notes; the name-clash step of the Import window works from it
+/// and from <see cref="SuggestedName"/>.
+/// </summary>
+public sealed record ImportPreview(
+    bool CanImport,
+    PackageTeam? Team,
+    string? FinalName,
+    string? SuggestedName,
+    IReadOnlyList<PackageIssue> Issues,
+    IReadOnlyDictionary<string, long> Counts,
+    IReadOnlyList<PackageRepoInfo> Repos,
+    IReadOnlyList<string> Secrets,
+    IReadOnlyList<string> NotCarried,
+    string? ExportedAt,
+    long Bytes);
+
+/// <summary>What an import made.</summary>
+public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
+
+/// <summary>What the import needs from the computer it runs on.</summary>
+public sealed class ImportContext
+{
+    /// <summary>The folder that holds <c>teams/</c>.</summary>
+    public required string AppRoot { get; init; }
+
+    /// <summary>The data folder, whose <c>transcripts/</c> folder gets the team's transcripts.</summary>
+    public required string DataDir { get; init; }
+
+    /// <summary>The refusal text when another team on this computer has the branch part of a name, else null.</summary>
+    public required Func<string, string?> BranchPartRefusal { get; init; }
+
+    /// <summary>Whether a team key is held by a team here.</summary>
+    public required Func<string, bool> KeyTaken { get; init; }
+
+    /// <summary>Whether a team folder name is held by a team here or on disk.</summary>
+    public required Func<string, bool> FolderTaken { get; init; }
+
+    /// <summary>The part of git.</summary>
+    public required ITeamRepoBundler Bundler { get; init; }
+
+    /// <summary>Where the database is copied to before the merge; null: no copy.</summary>
+    public string? BackupDir { get; init; }
+
+    /// <summary>The clock.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+}
+
+/// <summary>A package that cannot be imported, with the code of the first blocking issue.</summary>
+public sealed class PackageRefusal(string code, string message) : Exception(message)
+{
+    /// <summary>The code of the issue.</summary>
+    public string Code { get; } = code;
+}
+
+/// <summary>
+/// Import team: <see cref="Preview"/> reads a package and changes nothing; <see cref="Apply"/> loads it into a staging
+/// database (migrated with the app's own scripts), applies the new name there when the person chose one, then merges the
+/// team into the real database in one transaction, so the team never exists under a name that clashes, not even for a
+/// moment. A team is found by its uid, never by its name: nothing is merged into a team because the names match.
+/// </summary>
+public static class TeamPackageImport
+{
+    /// <summary>The note the preview gives for a name suggestion: "name (2)".</summary>
+    public static string NumberedName(string name, int n) => $"{name} ({n.ToString(CultureInfo.InvariantCulture)})";
+
+    /// <summary>
+    /// Reads the package at <paramref name="file"/> and says what it holds and what blocks it. <paramref name="chosenName"/>
+    /// is the name the person typed in the name step (null: the team's own name).
+    /// </summary>
+    public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal)
+    {
+        PackageFile package;
+        try { package = PackageFile.Open(file); }
+        catch (PackageRefusal e)
+        {
+            return Empty([new PackageIssue(e.Code, e.Message, true)]);
+        }
+        using (package)
+        {
+            try { package.Verify(); }
+            catch (PackageRefusal e) { return Empty([new PackageIssue(e.Code, e.Message, true)]); }
+
+            var m = package.Manifest;
+            var team = new PackageTeam(Str(m, "team", "uid") ?? "", Str(m, "team", "key") ?? "", Str(m, "team", "name") ?? "");
+            var issues = new List<PackageIssue>();
+
+            var unknown = (m["schema"]?["migrations"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "")
+                .Where(n => !SchemaMigrator.Available.Contains(n)).ToList();
+            if (unknown.Count > 0)
+                issues.Add(new PackageIssue("newer_schema", "This file was made by a newer Yawble. Update Yawble on this computer first.", true));
+
+            using var c = Db.OpenReadOnly(connectionString);
+            var names = new List<string>();
+            using (var cmd = c.Command("SELECT name FROM teams;"))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read()) names.Add(r.GetString(0));
+            var uidHere = Guid.TryParse(team.Uid, out var uid)
+                && c.ScalarLong("SELECT count(*) FROM teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0;
+            if (uidHere)
+                issues.Add(new PackageIssue("already_here", "This team is already on this computer.", true));
+
+            var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
+            var nameIssue = NameIssue(finalName, names, branchPartRefusal);
+            string? suggestion = null;
+            if (nameIssue is not null)
+            {
+                issues.Add(nameIssue);
+                suggestion = Suggest(string.IsNullOrWhiteSpace(chosenName) ? team.Name : TeamNames.Normalize(chosenName), names, branchPartRefusal);
+            }
+
+            if (team.Key.Length > 0 && c.ScalarLong("SELECT count(*) FROM teams WHERE key = $k;", ("$k", team.Key)) > 0)
+                issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
+
+            var secrets = (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0).ToList();
+            if (secrets.Count > 0)
+                issues.Add(new PackageIssue("secrets", $"{secrets.Count} variable value(s) must be entered again: {string.Join(", ", secrets)}.", false));
+            if ((m["bindings"] as JsonArray)?.Count > 0)
+                issues.Add(new PackageIssue("bindings", "Folders on the source computer must be chosen again here.", false));
+
+            var counts = new Dictionary<string, long>(StringComparer.Ordinal)
+            {
+                ["cards"] = Rows(m, "board_cards"), ["deliverables"] = Rows(m, "deliverable_heads"), ["runs"] = Rows(m, "runs"),
+                ["messages"] = Rows(m, "messages"), ["members"] = Rows(m, "members"),
+                ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
+            };
+            var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
+            var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
+            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
+                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length);
+        }
+    }
+
+    private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
+        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0);
+
+    private static long Rows(JsonObject m, string table) =>
+        (m["tables"] as JsonArray ?? []).FirstOrDefault(t => t?["name"]?.GetValue<string>() == table)?["rows"]?.GetValue<long>() ?? 0;
+
+    private static string? Str(JsonObject m, string a, string b) => m[a]?[b]?.GetValue<string>();
+
+    /// <summary>The blocking issue a name has on this computer, or null when it is free.</summary>
+    internal static PackageIssue? NameIssue(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
+    {
+        if (name.Length == 0 || name.Contains('/'))
+            return new PackageIssue("bad_name", "A team name is not empty and has no '/'.", true);
+        if (existing.Any(n => TeamNames.Same(n, name)))
+            return new PackageIssue("name_taken", $"There is already a team named '{name}' on this computer (a name is the same in any letter case). Choose a new name for the imported team.", true);
+        if (branchPartRefusal(name) is { } why)
+            return new PackageIssue("branch_part_taken", why, true);
+        return null;
+    }
+
+    /// <summary>"name (2)", "name (3)" ...: the first that has no clash.</summary>
+    internal static string Suggest(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
+    {
+        var stem = name.Length == 0 ? "Imported team" : name;
+        for (var n = 2; ; n++)
+        {
+            var candidate = NumberedName(stem, n);
+            if (NameIssue(candidate, existing, branchPartRefusal) is null) return candidate;
+        }
+    }
+
+    /// <summary>
+    /// Imports the package. <paramref name="newName"/> is the name chosen in the name step (null: the package's own name).
+    /// Refuses with a <see cref="PackageRefusal"/> while any blocking issue stands, before anything is written. A failure
+    /// after that leaves no team, no row and no folder behind.
+    /// </summary>
+    public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx)
+    {
+        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
+        if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
+        var finalName = preview.FinalName!;
+
+        var stagingDir = Path.Combine(Path.GetTempPath(), "yawble-import-" + Guid.NewGuid().ToString("N"));
+        string? teamRoot = null;
+        try
+        {
+            Directory.CreateDirectory(stagingDir);
+            using var package = PackageFile.Open(file);
+            var manifest = package.Manifest;
+            var sourceName = preview.Team!.Name;
+            var sourceId = manifest["team"]?["id"]?.GetValue<long>() ?? throw new PackageRefusal("bad_file", "the file does not name the team's row");
+
+            var stagingCs = $"Data Source={Path.Combine(stagingDir, "staging.db")};Pooling=False";
+            SchemaMigrator.Migrate(stagingCs);
+            LoadRows(package, stagingCs);
+
+            // Key and folder: free ones, picked now.
+            var key = preview.Team.Key.Length > 0 && !ctx.KeyTaken(preview.Team.Key)
+                ? preview.Team.Key
+                : TeamKeys.Suggest(finalName, ctx.KeyTaken);
+            var folder = TeamFolderNames.Pick(key, ctx.FolderTaken);
+            teamRoot = Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams", TeamRepos.Segment(folder));
+            if (Directory.Exists(teamRoot) && Directory.EnumerateFileSystemEntries(teamRoot).Any())
+                throw new PackageRefusal("folder_taken", $"the folder {folder} is already in use");
+
+            var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
+            var transcriptsRoot = Path.Combine(ctx.DataDir, "transcripts", TeamRepos.Segment(finalName));
+            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot);
+
+            Extract(package, teamRoot, transcriptsRoot);
+            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null));
+            FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
+            TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
+
+            var newId = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx);
+            var needs = new List<string>();
+            foreach (var s in preview.Secrets) needs.Add($"Enter the value of {s} again");
+            if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
+            needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
+            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs);
+        }
+        catch
+        {
+            if (teamRoot is not null) TryDeleteDirectory(teamRoot);
+            throw;
+        }
+        finally
+        {
+            TryDeleteDirectory(stagingDir);
+        }
+    }
+
+    private static string? SourceBranchPart(JsonObject m) => m["team"]?["branchName"]?.GetValue<string>() ?? TeamRepos.SlugOf(m["team"]?["name"]?.GetValue<string>() ?? "");
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static void LoadRows(PackageFile package, string stagingCs)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        c.Exec("PRAGMA foreign_keys=OFF;");
+        // The staging database holds what the package holds, as it is: the triggers that number new rows must not touch it.
+        var triggers = new List<string>();
+        using (var cmd = c.Command("SELECT name FROM sqlite_master WHERE type = 'trigger';"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) triggers.Add(r.GetString(0));
+        foreach (var t in triggers) c.Exec($"DROP TRIGGER \"{t}\";");
+
+        using var tx = c.BeginTransaction();
+        foreach (var table in package.Manifest["tables"] as JsonArray ?? [])
+        {
+            var name = table?["name"]?.GetValue<string>() ?? "";
+            var entry = package.Zip.GetEntry("db/" + name + ".jsonl") ?? throw new PackageRefusal("bad_file", $"the file lacks the rows of {name}");
+            var have = new HashSet<string>(StringComparer.Ordinal);
+            using (var cmd = c.Command(tx, "SELECT name FROM pragma_table_info($t);", ("$t", name)))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read()) have.Add(r.GetString(0));
+            if (have.Count == 0) continue;
+            using var reader = new StreamReader(entry.Open());
+            SqliteCommand? insert = null;
+            List<string>? columns = null;
+            try
+            {
+                while (reader.ReadLine() is { Length: > 0 } line)
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (insert is null)
+                    {
+                        columns = doc.RootElement.EnumerateObject().Select(p => p.Name).Where(have.Contains).ToList();
+                        insert = c.CreateCommand();
+                        insert.Transaction = tx;
+                        insert.CommandText = $"INSERT INTO \"{name}\" ({string.Join(", ", columns.Select(n => "\"" + n + "\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))});";
+                        for (var i = 0; i < columns.Count; i++) insert.Parameters.Add(new SqliteParameter("$p" + i, null));
+                    }
+                    for (var i = 0; i < columns!.Count; i++)
+                        insert.Parameters[i].Value = doc.RootElement.TryGetProperty(columns[i], out var v) ? ToValue(v) : DBNull.Value;
+                    insert.ExecuteNonQuery();
+                }
+            }
+            finally { insert?.Dispose(); }
+        }
+        tx.Commit();
+    }
+
+    private static object ToValue(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.Null => DBNull.Value,
+        JsonValueKind.Number => v.TryGetInt64(out var l) ? l : v.GetDouble(),
+        JsonValueKind.String => v.GetString()!,
+        JsonValueKind.True => 1L,
+        JsonValueKind.False => 0L,
+        JsonValueKind.Object when v.TryGetProperty("$b64", out var b) => Convert.FromBase64String(b.GetString()!),
+        _ => v.GetRawText(),
+    };
+
+    /// <summary>
+    /// The staging database as the target wants it: renamed when the person chose a name (every row that names the team
+    /// or one of its members follows, as a rename does, and the team's branches take the new name's part), given a free
+    /// key and folder, paused, with no variable values. Returns the team's branch part after the rename.
+    /// </summary>
+    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot)
+    {
+        if (renamed)
+        {
+            using var store = new BusStore(stagingCs);
+            store.InTransaction(() => store.RenameTeam(teamId, finalName));
+        }
+        using var c = Db.OpenBare(stagingCs);
+        c.Exec("PRAGMA foreign_keys=OFF;");
+        c.Exec("""
+            UPDATE teams SET key = $k, folder = $f, key_confirmed = 0, paused_at = coalesce(paused_at, $now), archived_at = NULL,
+                drain_state = NULL, drain_prior = NULL, drain_started_at = NULL, env = '{}',
+                branch_name = CASE WHEN $renamed = 1 THEN NULL ELSE branch_name END
+            WHERE id = $id;
+            """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$renamed", renamed ? 1L : 0L), ("$id", teamId));
+        // Transcripts: the files go under the team's folder of this computer; the rows name them there.
+        var rows = new List<(long Id, string Path)>();
+        using (var cmd = c.Command("SELECT run_id, path FROM transcripts WHERE path IS NOT NULL;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) rows.Add((r.GetInt64(0), r.GetString(1)));
+        foreach (var (id, path) in rows)
+        {
+            var parts = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2) continue;
+            c.Exec("UPDATE transcripts SET path = $p WHERE run_id = $id;", ("$p", Path.Combine(transcriptsRoot, parts[^2], parts[^1])), ("$id", id));
+        }
+        return c.ScalarString("SELECT branch_name FROM teams WHERE id = $id;", ("$id", teamId)) ?? TeamRepos.SlugOf(finalName);
+    }
+
+    private static void FixRepoPaths(string stagingCs, long teamId, PackageFile package, string teamRoot, string appRoot)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        c.Exec("PRAGMA foreign_keys=OFF;");
+        var repos = package.Manifest["repos"] as JsonArray ?? [];
+        if (repos.Any(r => r?["role"]?.GetValue<string>() == "team"))
+        {
+            c.Exec("UPDATE team_repos SET path = 'repo', managed = 1 WHERE team_id = $id;", ("$id", teamId));
+            c.Exec("UPDATE team_settings SET repo_path = $p WHERE team_id = $id;", ("$p", StoredPaths.Store(Path.Combine(appRoot, "data"), Path.Combine(teamRoot, "repo"))), ("$id", teamId));
+        }
+        foreach (var r in repos.Where(r => r?["role"]?.GetValue<string>() == "extra"))
+        {
+            var name = r!["name"]!.GetValue<string>();
+            c.Exec("UPDATE team_extra_repos SET path = $p WHERE team_id = $id AND name = $n;", ("$p", "repos/" + name), ("$id", teamId), ("$n", name));
+        }
+    }
+
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot)
+    {
+        Directory.CreateDirectory(teamRoot);
+        foreach (var f in package.Manifest["files"] as JsonArray ?? [])
+        {
+            var rel = f?["path"]?.GetValue<string>() ?? "";
+            var (root, inner) = rel.StartsWith("team/", StringComparison.Ordinal) ? (teamRoot, rel[5..])
+                : rel.StartsWith("transcripts/", StringComparison.Ordinal) ? (transcriptsRoot, rel[12..])
+                : throw new PackageRefusal("bad_file", $"the file holds a path this version does not know: {rel}");
+            var dest = SafeJoin(root, inner);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var entry = package.Zip.GetEntry("files/" + rel) ?? throw new PackageRefusal("bad_file", $"the file lacks {rel}");
+            using var input = entry.Open();
+            using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+        }
+    }
+
+    /// <summary>A path below <paramref name="root"/>; a name that climbs out of it (zip slip) or is rooted is refused.</summary>
+    internal static string SafeJoin(string root, string relative)
+    {
+        if (relative.Length == 0 || Path.IsPathRooted(relative) || relative.Split('/', '\\').Any(p => p == ".."))
+            throw new PackageRefusal("bad_file", $"the file holds an unsafe path: {relative}");
+        var full = Path.GetFullPath(Path.Combine(root, relative));
+        var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new PackageRefusal("bad_file", $"the file holds an unsafe path: {relative}");
+        return full;
+    }
+
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename)
+    {
+        foreach (var r in package.Manifest["repos"] as JsonArray ?? [])
+        {
+            var name = r?["name"]?.GetValue<string>() ?? "";
+            var role = r?["role"]?.GetValue<string>() ?? "";
+            var entry = package.Zip.GetEntry("git/" + name + ".bundle") ?? throw new PackageRefusal("bad_file", $"the file lacks the bundle of {name}");
+            var temp = Path.Combine(Path.GetTempPath(), "yawble-bundle-" + Guid.NewGuid().ToString("N") + ".bundle");
+            try
+            {
+                using (var input = entry.Open())
+                using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    input.CopyTo(output);
+                var dest = role == "team" ? Path.Combine(teamRoot, "repo") : SafeJoin(Path.Combine(teamRoot, "repos"), name);
+                bundler.Restore(temp, dest, rename.From, rename.To);
+            }
+            finally { try { File.Delete(temp); } catch (IOException) { } }
+        }
+    }
+
+    /// <summary>Moves the staged team into the real database in one transaction; returns the team's new id.</summary>
+    private static long Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx)
+    {
+        using var main = Db.Open(connectionString);
+        if (ctx.BackupDir is { } dir)
+        {
+            Directory.CreateDirectory(dir);
+            var backup = Path.Combine(dir, "before-import-" + ctx.Clock.GetUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".db");
+            main.Exec("VACUUM INTO $p;", ("$p", backup));
+        }
+        main.Exec("ATTACH DATABASE $f AS stg;", ("$f", stagingFile));
+        try
+        {
+            using var tx = main.BeginTransaction();
+            // The tables to load come from the staging database's own schema, as the export planned them.
+            var (tables, _) = TeamPackageSchema.Plan(main);
+            var offsets = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var space in tables.SelectMany(t => t.Spaces.Values).Distinct(StringComparer.Ordinal))
+            {
+                var (table, column) = TeamPackageSchema.Owner(space);
+                offsets[space] = main.ScalarLong(tx, $"SELECT coalesce(max(\"{column}\"), 0) FROM main.\"{table}\";");
+            }
+            var previousMax = offsets.GetValueOrDefault(TeamPackageSchema.Messages);
+            main.Exec(tx, "PRAGMA defer_foreign_keys=ON;");
+            foreach (var t in tables)
+            {
+                if (main.ScalarLong(tx, $"SELECT count(*) FROM stg.\"{t.Name}\";") == 0) continue;
+                var cols = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
+                var values = string.Join(", ", t.Columns.Select(n => t.Spaces.TryGetValue(n, out var space) ? TeamPackageSchema.Moved("s", n, offsets[space]) : $"s.\"{n}\""));
+                main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
+            }
+            // The board reads the bus from its cursor on: the imported messages are already told, so the cursor passes them.
+            if (previousMax >= 0 && tables.Any(t => t.Name == TeamPackageSchema.Messages))
+                main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
+            using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
+            using (var r = check.ExecuteReader())
+                if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            tx.Commit();
+            return sourceTeamId + offsets["teams"];
+        }
+        finally
+        {
+            try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
+        }
+    }
+
+    /// <summary>The package file, opened.</summary>
+    private sealed class PackageFile : IDisposable
+    {
+        public ZipArchive Zip { get; }
+        public JsonObject Manifest { get; }
+
+        private PackageFile(ZipArchive zip, JsonObject manifest) { Zip = zip; Manifest = manifest; }
+
+        public static PackageFile Open(string path)
+        {
+            if (!File.Exists(path)) throw new PackageRefusal("bad_file", "The file is not there.");
+            ZipArchive zip;
+            try { zip = new ZipArchive(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read), ZipArchiveMode.Read); }
+            catch (InvalidDataException) { throw new PackageRefusal("bad_file", "This is not a Yawble team file."); }
+            try
+            {
+                var entry = zip.GetEntry(TeamPackage.ManifestEntry) ?? throw new PackageRefusal("bad_file", "This is not a Yawble team file: it has no manifest.");
+                using var s = entry.Open();
+                var manifest = JsonNode.Parse(s) as JsonObject ?? throw new PackageRefusal("bad_file", "The file's manifest cannot be read.");
+                if (manifest["format"]?.GetValue<string>() != TeamPackage.Format) throw new PackageRefusal("bad_file", "This is not a Yawble team file.");
+                if ((manifest["formatVersion"]?.GetValue<int>() ?? 0) > TeamPackage.FormatVersion)
+                    throw new PackageRefusal("newer_schema", "This file was made by a newer Yawble. Update Yawble on this computer first.");
+                return new PackageFile(zip, manifest);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
+            {
+                zip.Dispose();
+                throw new PackageRefusal("bad_file", "The file's manifest cannot be read.");
+            }
+            catch { zip.Dispose(); throw; }
+        }
+
+        /// <summary>Checks every entry the manifest lists against its hash.</summary>
+        public void Verify()
+        {
+            foreach (var (array, prefix, ext) in new[] { ("tables", "db/", ".jsonl"), ("files", "files/", "") })
+                foreach (var item in Manifest[array] as JsonArray ?? [])
+                {
+                    var name = item?[array == "tables" ? "name" : "path"]?.GetValue<string>() ?? "";
+                    Check(prefix + name + ext, item?["sha256"]?.GetValue<string>());
+                }
+            foreach (var item in Manifest["repos"] as JsonArray ?? [])
+                Check(item?["bundle"]?.GetValue<string>() ?? "", item?["sha256"]?.GetValue<string>());
+        }
+
+        private void Check(string entryName, string? sha)
+        {
+            var entry = Zip.GetEntry(entryName) ?? throw new PackageRefusal("bad_file", $"The file is damaged: it lacks {entryName}.");
+            using var s = entry.Open();
+            var actual = Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
+            if (!string.Equals(actual, sha, StringComparison.OrdinalIgnoreCase))
+                throw new PackageRefusal("bad_file", $"The file is damaged: {entryName} does not match its hash.");
+        }
+
+        public void Dispose() => Zip.Dispose();
+    }
+}

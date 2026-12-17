@@ -1,0 +1,163 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>One table of a team package: what it holds, how a team's rows are picked, and which columns hold ids that move.</summary>
+/// <param name="Name">The table.</param>
+/// <param name="Columns">Every column, in the database's order.</param>
+/// <param name="Where">The condition that picks the team's rows; its parameters are <c>$t</c> (the team's id), <c>$name</c> and <c>$prefix</c>.</param>
+/// <param name="Spaces">Column to id space, for each integer column that holds an id of this computer.</param>
+internal sealed record PackageTable(string Name, IReadOnlyList<string> Columns, string Where, IReadOnlyDictionary<string, string> Spaces);
+
+/// <summary>
+/// Which tables a team package carries and how a team's rows are found in them and moved into another database. The
+/// registry (<see cref="TeamDataRegistry"/>) says how each table belongs to a team; the database's own foreign keys say
+/// which tables need which others. A table that needs a row shared by the whole computer (a connection, an integration,
+/// a script) is not carried, nor is one that needs such a table, so a package never holds a link to a row the target
+/// does not have.
+/// </summary>
+internal static class TeamPackageSchema
+{
+    /// <summary>Tables not carried, and why: the computer's own state, runs in flight, clones that are rebuilt, per-computer bindings.</summary>
+    private static readonly Dictionary<string, string> Excluded = new(StringComparer.Ordinal)
+    {
+        ["backlog_items"] = "the person's own backlog stays on this computer",
+        ["backlog_dispatches"] = "the person's own backlog stays on this computer",
+        ["team_bindings"] = "folders on this computer are bound again on the target",
+        ["team_key_aliases"] = "old keys belong to the organization's reservations",
+        ["member_clones"] = "member clones are rebuilt on the target",
+        ["member_extra_clones"] = "member clones are rebuilt on the target",
+        ["run_queue"] = "nothing is queued after the team is paused",
+        ["pending_deliveries"] = "nothing is waiting after the team is paused",
+        ["sessions"] = "agent sessions are not resumed on another computer",
+        ["wakes"] = "wakes are made again by the target",
+        ["script_tells"] = "scripts are shared by the whole computer",
+    };
+
+    private static readonly HashSet<TeamDataGroup> CarriedGroups =
+        [TeamDataGroup.Team, TeamDataGroup.TeamId, TeamDataGroup.Member, TeamDataGroup.TeamName, TeamDataGroup.Parent, TeamDataGroup.Bus];
+
+    /// <summary>The bus's global message order: a message's <c>seq</c> is also a deliverable's number.</summary>
+    public const string Messages = "messages";
+
+    /// <summary>The columns that hold a message's seq (a deliverable is its first message).</summary>
+    private static readonly HashSet<string> MessageColumns = new(StringComparer.Ordinal)
+    {
+        "deliverable", "deliverable_id", "correlation_id", "causation_seq", "since_seq", "position",
+    };
+
+    /// <summary>Columns that hold a bus run's id.</summary>
+    private static readonly HashSet<string> RunColumns = new(StringComparer.Ordinal) { "bus_run_id", "run_number" };
+
+    /// <summary>The tables of a team package in the order they are loaded, and the tables left out with the reason.</summary>
+    public static (List<PackageTable> Carried, List<(string Table, string Why)> Skipped) Plan(SqliteConnection c)
+    {
+        var existing = new Dictionary<string, List<(string Name, string Type, bool Pk)>>(StringComparer.Ordinal);
+        using (var cmd = c.Command("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) existing[r.GetString(0)] = [];
+        foreach (var table in existing.Keys.ToList())
+        {
+            using var cmd = c.Command("SELECT name, type, pk FROM pragma_table_info($t);", ("$t", table));
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) existing[table].Add((r.GetString(0), r.GetString(1), r.GetInt64(2) > 0));
+        }
+
+        var skipped = new List<(string, string)>();
+        var carried = new List<TeamTable>();
+        foreach (var t in TeamDataRegistry.Tables)
+        {
+            if (!existing.ContainsKey(t.Name)) continue;
+            if (Excluded.TryGetValue(t.Name, out var why)) { skipped.Add((t.Name, why)); continue; }
+            if (!CarriedGroups.Contains(t.Group)) { if (t.Group == TeamDataGroup.Shared) skipped.Add((t.Name, "shared by the whole computer")); continue; }
+            carried.Add(t);
+        }
+
+        // Foreign keys: a table that points at one that is not carried is not carried either.
+        var fks = new Dictionary<string, List<(string From, string Parent)>>(StringComparer.Ordinal);
+        foreach (var table in existing.Keys)
+        {
+            var list = new List<(string, string)>();
+            using var cmd = c.Command("SELECT \"from\", \"table\" FROM pragma_foreign_key_list($t);", ("$t", table));
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add((r.GetString(0), r.GetString(1)));
+            fks[table] = list;
+        }
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            var names = carried.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var t in carried.ToList())
+            {
+                var missing = fks[t.Name].FirstOrDefault(f => !names.Contains(f.Parent));
+                if (missing.Parent is null) continue;
+                carried.Remove(t);
+                skipped.Add((t.Name, $"it uses {missing.Parent}, which is shared by the whole computer or not carried"));
+                changed = true;
+                break;
+            }
+        }
+
+        var result = new List<PackageTable>();
+        var carriedNames = carried.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var t in carried)
+        {
+            var cols = existing[t.Name];
+            var spaces = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (name, type, pk) in cols)
+            {
+                if (!type.Contains("INT", StringComparison.OrdinalIgnoreCase)) continue;
+                var space = SpaceOf(t, name, pk && cols.Count(x => x.Pk) == 1, fks[t.Name]);
+                if (space is not null && carriedNames.Contains(space)) spaces[name] = space;
+            }
+            result.Add(new PackageTable(t.Name, cols.Select(x => x.Name).ToList(), WhereOf(t, n => existing[n].Select(x => x.Name).ToHashSet(StringComparer.Ordinal)), spaces));
+        }
+        return (result, skipped);
+    }
+
+    /// <summary>The id space of an integer column, or null when its value is not an id of this computer.</summary>
+    private static string? SpaceOf(TeamTable t, string column, bool soleKey, List<(string From, string Parent)> fks)
+    {
+        if (column == "team_id" || (t.Name == "teams" && column == "id")) return "teams";
+        if (t.Name == Messages && column == "seq") return Messages;
+        if (t.Name == "deliverable_heads" && column == "id") return Messages;
+        if (column == "id" && soleKey) return t.Name;
+        if (column == "member_id") return "members";
+        if (MessageColumns.Contains(column)) return Messages;
+        if (RunColumns.Contains(column)) return "runs";
+        if (fks.FirstOrDefault(f => f.From == column).Parent is { } fk) return fk == "deliverable_heads" ? Messages : fk;
+        if (t.Group == TeamDataGroup.Parent && t.Link == column && t.Parent.Length > 0) return t.Parent == "deliverable_heads" ? Messages : t.Parent;
+        return null;
+    }
+
+    private static string WhereOf(TeamTable t, Func<string, HashSet<string>> columnsOf)
+    {
+        var columns = columnsOf(t.Name);
+        switch (t.Group)
+        {
+            case TeamDataGroup.Team: return "\"id\" = $t";
+            case TeamDataGroup.TeamId: return "\"team_id\" = $t";
+            case TeamDataGroup.Member: return "\"member_id\" IN (SELECT id FROM members WHERE team_id = $t)";
+            case TeamDataGroup.TeamName: return columns.Contains("team_id") ? "\"team_id\" = $t" : "\"team\" = $name COLLATE NOCASE";
+            case TeamDataGroup.Bus:
+                return t.Name == "messages" ? "\"team_id\" = $t" : "\"subscriber\" LIKE $prefix ESCAPE '\\'";
+            default:
+                if (columns.Contains("team_id")) return "\"team_id\" = $t";
+                var parent = TeamDataRegistry.Find(t.Parent) ?? throw new InvalidOperationException($"{t.Name} has no parent in the registry");
+                return $"\"{t.Link}\" IN (SELECT \"id\" FROM \"{parent.Name}\" WHERE {WhereOf(parent, columnsOf)})";
+        }
+    }
+
+    /// <summary>The table that owns an id space, and the column that holds its ids.</summary>
+    public static (string Table, string Column) Owner(string space) => space == Messages ? (Messages, "seq") : (space, "id");
+
+    /// <summary>The expression that moves one id column by its space's offset; a NULL or non-positive value (no id) stays as it is.</summary>
+    public static string Moved(string alias, string column, long offset) =>
+        $"CASE WHEN {alias}.\"{column}\" IS NULL OR {alias}.\"{column}\" <= 0 THEN {alias}.\"{column}\" ELSE {alias}.\"{column}\" + {offset.ToString(CultureInfo.InvariantCulture)} END";
+
+    /// <summary>A LIKE pattern for the addresses ("Team/Member") of a team's members.</summary>
+    public static string AddressPrefix(string teamName) =>
+        teamName.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "/%";
+}

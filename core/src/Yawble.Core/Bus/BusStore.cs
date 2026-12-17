@@ -69,6 +69,9 @@ public sealed partial class BusStore : IDisposable
         return _reader;
     }
 
+    /// <summary>The connection string of this store's database.</summary>
+    internal string ConnectionString => _connection.ConnectionString;
+
     public string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
 
     public TimeProvider Clock => _clock;
