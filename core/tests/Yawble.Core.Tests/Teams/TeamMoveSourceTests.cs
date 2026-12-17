@@ -405,6 +405,55 @@ public class TeamMoveSourceTests : IDisposable
         Assert.DoesNotContain(audit, a => a.Contains(s.Uid));
     }
 
+    [Fact]
+    public void Hello_ListsTeamMovesOnlyWhenOffered_AndTheAllowanceIsOffUntilTheOwnerTurnsItOn()
+    {
+        static List<string> Caps(JsonObject h) => h["caps"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+        Assert.DoesNotContain("teamMoves", Caps(CloudLink.Hello()));
+        Assert.Contains("teamMoves", Caps(CloudLink.Hello(teamMoves: true)));
+
+        var settings = new LinkSettings("https://site.test/", "i", "s", null, null, null);
+        Assert.False(settings.AllowTeamMoves);
+        Assert.False(settings.AllowsJson()["teamMoves"]!.GetValue<bool>());
+        Assert.True(settings.AllowYawbleAgent);
+        var on = settings.Apply(new JsonObject { ["teamMoves"] = true });
+        Assert.True(on.AllowTeamMoves);
+        Assert.True(on.AllowsJson()["teamMoves"]!.GetValue<bool>());
+        Assert.True(on.Apply(new JsonObject { ["yawbleAgent"] = false }).AllowTeamMoves);
+        Assert.True(on.Apply(new JsonObject { ["teamMoves"] = "yes" }).AllowTeamMoves);
+        Assert.False(on.Apply(new JsonObject { ["teamMoves"] = false }).AllowTeamMoves);
+    }
+
+    [Fact]
+    public async Task Link_OnConnect_AsksTheCloud_AndLeavesAMoveItStillKnowsAlone()
+    {
+        var s = await NewSource();
+        var link = new TeamMoveLink(s.Source, () => true) { AskWait = TimeSpan.FromMilliseconds(200) };
+        var sent = new List<JsonObject>();
+        await link.ConnectedAsync(m => { sent.Add(m); return Task.CompletedTask; }, Ct);
+        Assert.Equal("move.ask", sent.Single()["type"]!.GetValue<string>());
+        Assert.Empty(sent.Single()["moveIds"]!.AsArray());
+
+        await Frozen(s);
+        sent.Clear();
+        await link.ConnectedAsync(m =>
+        {
+            sent.Add(m);
+            link.HandleAskResult(new JsonObject { ["type"] = "move.ask.result", ["moveIds"] = new JsonArray(MoveId) });
+            return Task.CompletedTask;
+        }, Ct);
+        Assert.Equal(MoveId, sent.Single()["moveIds"]![0]!.GetValue<string>());
+        Assert.Equal("moving:frozen", s.Source.StateOf(MoveId));
+
+        var off = new TeamMoveLink(s.Source, () => false);
+        sent.Clear();
+        await off.ConnectedAsync(m => { sent.Add(m); return Task.CompletedTask; }, Ct);
+        Assert.Empty(sent);
+        Assert.True(TeamMoveLink.IsSiteMessage("teams.moveExport"));
+        Assert.True(TeamMoveLink.IsSiteMessage("move.ask.result"));
+        Assert.False(TeamMoveLink.IsSiteMessage("call"));
+    }
+
     private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path, string? Auth)> Seen { get; } = [];

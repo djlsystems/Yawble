@@ -81,6 +81,14 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
 
     private static bool Open(string state) => state is Draining or Frozen or Exporting or Uploading or Uploaded;
 
+    /// <summary>The ids of the moves this computer still holds open (what move.ask lists to the cloud).</summary>
+    public IReadOnlyList<string> OpenMoveIds()
+    {
+        if (!Directory.Exists(stateDir)) return [];
+        return Directory.EnumerateFiles(stateDir, "*.json").Select(Path.GetFileNameWithoutExtension)
+            .Where(id => id is not null && MoveIdShape().IsMatch(id) && Load(id) is { } rec && Open(rec.State)).Select(id => id!).ToList();
+    }
+
     /// <summary>The state this computer recorded for the move, or "none".</summary>
     public string StateOf(string moveId)
     {

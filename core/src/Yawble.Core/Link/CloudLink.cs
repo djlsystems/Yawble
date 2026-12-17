@@ -21,18 +21,24 @@ public sealed record LinkSettings(
     bool AllowYawbleAgent = true,
     // Who asked for the attach on the site (its approval's requester), and when this computer was attached (UTC, ISO 8601).
     string? AttachedBy = null,
-    string? AttachedAt = null)
+    string? AttachedAt = null,
+    // "Team moves": the cloud may move a team off this computer. Off until the owner turns it on.
+    bool AllowTeamMoves = false)
 {
     /// <summary>The allowance's key in link.status "allows" and link.setAllows.</summary>
     public const string YawbleAgentKey = "yawbleAgent";
 
-    /// <summary>link.status "allows": the yawble-agent allowance.</summary>
-    public JsonObject AllowsJson() => new() { [YawbleAgentKey] = AllowYawbleAgent };
+    /// <summary>The Team moves allowance's key (group "Team moves").</summary>
+    public const string TeamMovesKey = "teamMoves";
 
-    /// <summary>These settings with the yawble-agent allowance set when <paramref name="changes"/> names it (a boolean); other keys are ignored.</summary>
+    /// <summary>link.status "allows": the yawble-agent and Team moves allowances.</summary>
+    public JsonObject AllowsJson() => new() { [YawbleAgentKey] = AllowYawbleAgent, [TeamMovesKey] = AllowTeamMoves };
+
+    /// <summary>These settings with the allowances set that <paramref name="changes"/> names (booleans); other keys are ignored.</summary>
     public LinkSettings Apply(JsonObject? changes) => this with
     {
         AllowYawbleAgent = changes?[YawbleAgentKey] is JsonValue v && v.TryGetValue<bool>(out var on) ? on : AllowYawbleAgent,
+        AllowTeamMoves = changes?[TeamMovesKey] is JsonValue m && m.TryGetValue<bool>(out var moves) ? moves : AllowTeamMoves,
     };
 }
 
@@ -147,6 +153,35 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     public bool AllowsYawbleAgent
     {
         get { lock (_lock) return _settings?.AllowYawbleAgent ?? true; }
+    }
+
+    /// <summary>The "Team moves" allowance: off unless the owner turned it on.</summary>
+    public bool AllowsTeamMoves
+    {
+        get { lock (_lock) return _settings?.AllowTeamMoves ?? false; }
+    }
+
+    /// <summary>The source side of a team move (set by the host); null: the hello does not list teamMoves.</summary>
+    public TeamMoveLink? TeamMoves { get; set; }
+
+    private Func<JsonObject, Task>? _sendNow;
+
+    /// <summary>Sends a message on the open socket now; false when not connected.</summary>
+    public bool TrySendNow(JsonObject message)
+    {
+        if (Volatile.Read(ref _sendNow) is not { } send) return false;
+        _ = send(message);
+        return true;
+    }
+
+    /// <summary>The site and bearer for the transfer endpoints; null when not attached.</summary>
+    public (Uri Site, string Bearer)? MoveEndpoint()
+    {
+        lock (_lock)
+        {
+            if (_settings is not { } s || !Uri.TryCreate(s.Url, UriKind.Absolute, out var site)) return null;
+            return (site, $"{s.InstanceId}.{s.Secret}");
+        }
     }
 
     /// <summary>The link as yawble-agent's access is given for: the site and this computer's id there.</summary>
@@ -370,7 +405,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                 ["attachedBy"] = _settings?.AttachedBy,
                 ["attachedAt"] = _settings?.AttachedAt,
                 // The yawble-agent allowance (on as a new link starts).
-                ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true },
+                ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true, [LinkSettings.TeamMovesKey] = false },
                 // Signed calls: off | warn | required.
                 ["signing"] = signing,
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
@@ -579,20 +614,19 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// whether this computer takes the access.</remarks>
     public void SetAllows(JsonObject? changes)
     {
-        bool agentWas, agentNow;
+        bool agentWas, agentNow, movesWas, movesNow;
         lock (_lock)
         {
             if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
             agentWas = _settings.AllowYawbleAgent;
+            movesWas = _settings.AllowTeamMoves;
             _settings = _settings.Apply(changes);
             agentNow = _settings.AllowYawbleAgent;
+            movesNow = _settings.AllowTeamMoves;
             SaveFile();
         }
-        if (agentWas != agentNow)
-        {
-            AgentAccess?.SetAllowed(agentNow);
-            if (Volatile.Read(ref _helloAgain) is { } again) _ = Task.Run(again);
-        }
+        if (agentWas != agentNow) AgentAccess?.SetAllowed(agentNow);
+        if ((agentWas != agentNow || movesWas != movesNow) && Volatile.Read(ref _helloAgain) is { } again) _ = Task.Run(again);
         PublishState();
     }
 
@@ -940,9 +974,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // the site has not acknowledged go again.
             // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
             if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }, deviceList: true));
+            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }, deviceList: true, teamMoves: TeamMoves is not null && AllowsTeamMoves));
             await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _helloAgain, SayHello);
+            Volatile.Write(ref _sendNow, Send);
+            if (TeamMoves is { } moves) _ = Task.Run(() => moves.ConnectedAsync(Send, ct), ct);
             await Actions.ConnectedAsync(Send).ConfigureAwait(false);
             await DeviceList.ConnectedAsync(Send).ConfigureAwait(false);
             if (PolicyLink is { } policy2) _ = Task.Run(() => policy2.ConnectedAsync(Send, ct), ct);
@@ -966,6 +1002,14 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                         break;
                     case "call":
                         _ = Task.Run(() => AnswerAsync(message, Send, ct), ct);
+                        break;
+                    // A team move: the cloud's word to the source side (answered with <type>.result).
+                    case TeamMoveLink.AskResultType:
+                        TeamMoves?.HandleAskResult(message);
+                        break;
+                    case var move when TeamMoves is not null && TeamMoveLink.IsSourceMessage(move):
+                        var moveLink = TeamMoves;
+                        _ = Task.Run(async () => await Send(await moveLink.HandleAsync(message, ct).ConfigureAwait(false)).ConfigureAwait(false), ct);
                         break;
                     // A removal of a person's own browser that waited for this computer (answered with device.remove.result).
                     case var removal when DeviceListLink.IsSiteMessage(removal):
@@ -1033,6 +1077,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         finally
         {
             Volatile.Write(ref _helloAgain, null);
+            Volatile.Write(ref _sendNow, null);
             TeamKeys?.Disconnected();
             DeviceList.Disconnected();
             PolicyLink?.Disconnected();
@@ -1071,24 +1116,25 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
     /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false, bool deviceList = false) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false, bool deviceList = false, bool teamMoves = false) => new()
     {
         ["type"] = "hello",
         ["name"] = Environment.MachineName,
         ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
         ["version"] = CoreInfo.Version,
-        ["caps"] = Caps(agentAccess, teamKeys, policy2, deviceList),
+        ["caps"] = Caps(agentAccess, teamKeys, policy2, deviceList, teamMoves),
         ["actionKid"] = actionKid,
         ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
     };
 
-    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList)
+    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves = false)
     {
         var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
         if (deviceList) caps.Add(DeviceListLink.Cap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
         if (policy2) caps.Add(PolicyLinkMessages.Cap);
+        if (teamMoves) caps.Add(TeamMoveLink.Cap);
         return caps;
     }
 
