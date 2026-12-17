@@ -169,8 +169,8 @@ describe('Settings > Integrations: programs agents may run', () => {
     const dialog = w.find('[role=dialog]');
     expect(dialog.find('h2').text()).toBe('Advanced options of pwsh-deploy');
     const form = dialog.find('[data-test=task-form]');
-    for (const field of ['task-name', 'task-timeout', 'task-bindings', 'task-check-after', 'task-watch']) expect(form.find(`[data-test=${field}]`).exists()).toBe(true);
-    for (const gone of ['task-pinmode', 'task-env', 'task-cmdonly', 'task-description']) expect(form.find(`[data-test=${gone}]`).exists()).toBe(false);
+    for (const field of ['task-name', 'task-timeout', 'task-bindings', 'task-check-after', 'task-watch', 'task-description']) expect(form.find(`[data-test=${field}]`).exists()).toBe(true);
+    for (const gone of ['task-pinmode', 'task-env', 'task-cmdonly']) expect(form.find(`[data-test=${gone}]`).exists()).toBe(false);
     expect((form.find('[data-test=task-name]').element as HTMLInputElement).value).toBe('pwsh-deploy');
     expect(form.find('[data-test=task-name]').attributes('disabled')).toBeDefined();
     expect(form.find('[data-test=task-remembers]').text()).toBe('Always allow remembers this command and the contents of scripts/deploy.ps1.');
@@ -210,6 +210,25 @@ describe('Settings > Integrations: programs agents may run', () => {
     expect(calls.find((c) => c.method === 'tasks.save')!.params.def).toMatchObject({
       name: 'e2e', envNames: ['NUGET_KEY'], pinMode: 'commit', description: 'The end-to-end tests', commandLineOnly: true, timeoutSeconds: 900,
     });
+  });
+
+  it("Advanced's Description loads the stored description and saves it trimmed through tasks.save", async () => {
+    const old = { ...task, def: { ...task.def, description: 'The end-to-end tests' } };
+    const { api, calls } = fakeApi({
+      'tasks.list': () => ({ tasks: [old], repos: ['main'] }), 'tasks.runs': () => [], 'integrations.connections': () => [],
+      'tasks.preview': () => ({ problem: null, programResolved: 'C:\\npm.cmd', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: false }),
+      'tasks.save': () => ({ ok: true, id: 1 }),
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await w.find('[data-test=task-e2e] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    const field = w.find('[role=dialog] [data-test=task-description]');
+    expect((field.element as HTMLTextAreaElement).value).toBe('The end-to-end tests');
+    await field.setValue('  Checks the release build  ');
+    await w.find('[data-test=task-save]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'tasks.save')!.params.def).toMatchObject({ name: 'e2e', description: 'Checks the release build' });
   });
 
   it('Add a program yourself opens the same form empty; a name is made from the command when none is typed; Run now and Stop are the person\'s calls', async () => {
