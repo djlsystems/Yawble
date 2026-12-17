@@ -65,6 +65,7 @@ public class TeamMoveTargetTests : IDisposable
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
         { DrainPoll = TimeSpan.FromMilliseconds(10), TeamBundler = new FakeBundler() };
+        engine.Audit = new Yawble.Core.Provenance.AuditLog(db.ConnectionString);
         await engine.StartAsync(Ct);
         _dbs.Add(db);
         _dbs.Add(new Disposer(() => engine.DisposeAsync().AsTask().GetAwaiter().GetResult()));
@@ -384,5 +385,32 @@ public class TeamMoveTargetTests : IDisposable
         public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => throw new NotSupportedException();
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Uploaded(MoveUploaded uploaded) { }
+    }
+
+    [Fact]
+    public async Task Activate_WritesOneMovedInLine()
+    {
+        var s = await NewTarget();
+        await s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), 1, s.Parts, s.Hash, "Source PC");
+        await s.Move.WaitAsync(MoveId);
+        s.Move.Activate(MoveId);
+        s.Move.Activate(MoveId);
+        var moved = s.Target.Audit!.Recent().Where(r => r.Method == "teams.movedIn").ToList();
+        Assert.Single(moved);
+        Assert.Equal("moved in from Source PC", moved[0].Outcome);
+    }
+
+    [Fact]
+    public async Task AFailedImport_WritesAMoveFailedLineWithTheRefusalSentence_AndNoMovedInLine()
+    {
+        var f = await NewTarget();
+        await f.Target.ImportTeamAsync(f.PackageFile, null, Ct);
+        await f.Move.ImportAsync(MoveId, Convert.ToBase64String(f.Key), 1, f.Parts, f.Hash, "Source PC");
+        await f.Move.WaitAsync(MoveId);
+        var failed = Assert.Single(f.Target.Audit!.Recent(), r => r.Method == "teams.moveFailed");
+        Assert.StartsWith("move in from Source PC failed: ", failed.Outcome);
+        Assert.True(failed.Outcome!.Length > "move in from Source PC failed: ".Length);
+        Assert.DoesNotContain("uid_on_target", failed.Outcome);
+        Assert.DoesNotContain(f.Target.Audit!.Recent(), r => r.Method == "teams.movedIn");
     }
 }
