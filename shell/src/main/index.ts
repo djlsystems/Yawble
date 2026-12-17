@@ -17,7 +17,8 @@ import type { Overview } from '../shared/coreTypes';
 import { beforeQuit, freshWork, HostTaskWait, quitAnswer, quitQuestion, stopHostRuns, stopLogLine, type QuitQuestion, type WaitKind } from './hostTaskWait';
 import { windowMayCall } from '../shared/methods';
 import { ORG_TOAST_TITLE, OrgActionToasts } from '../shared/orgActionToasts';
-import { AppTray, applyStartAtLogin, needsYouToast, ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
+import { NeedsYouNotice, ToastSlot, type ToastFactory } from './toastHold';
+import { AppTray, applyStartAtLogin,ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
 import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
 import { inUseDialog, removedDialog, type LifetimeDialog } from './lifetime-dialogs';
@@ -54,7 +55,13 @@ let runningScripts = 0;
 let hostTasks: HostTask[] | null = [];
 /** A restart to update or a quit that waits for the host tasks to end: here, so closing the window does not drop it. */
 const hostTaskWait = new HostTaskWait(() => (client ? client.call<Overview>('app.overview') : Promise.reject(new Error('the core is not running'))));
-let needsYou: number | null = null; // the last count seen (null: not yet), for the "needs you" notification
+const makeToast: ToastFactory = (opts) => new Notification(opts);
+const orgToastSlot = new ToastSlot(makeToast, () => showMain());
+const needsYouNotice = new NeedsYouNotice(new ToastSlot(makeToast, () => showMain()), () => Notification.isSupported());
+function withdrawToasts(): void {
+  needsYouNotice.windowFocused();
+  orgToastSlot.close();
+}
 const orgToasts = new OrgActionToasts(); // what the organization's actions did, told when the window is not in front
 let onCoreStarting: (() => void) | null = null; // the core holds the data folder (its YAWBLE-STARTING line)
 let lifetimeDialogShown = false; // "already running" or "was removed": shown once, then the app quits
@@ -189,11 +196,7 @@ function startAndAttach(): Promise<CoreClient> {
       if (removed) void showAndQuit(removed);
       if (event.event === 'link.orgActionsChanged') {
         const told = orgToasts.next(event.data);
-        if (told && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) {
-          const n = new Notification({ title: ORG_TOAST_TITLE, body: told });
-          n.on('click', showMain);
-          n.show();
-        }
+        if (told && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) orgToastSlot.show(ORG_TOAST_TITLE, told);
       }
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
@@ -608,12 +611,7 @@ app.whenReady().then(async () => {
       const needs = o.needsYou ?? 0;
       tray?.update({ running: o.slots.running, queued: o.slots.queued, needsYou: needs, scripts: o.slots.scripts ?? 0 });
       // A new question for the person: a system notification when the window is not in front (clicking opens it).
-      if (needsYou !== null && needs > needsYou && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) {
-        const n = new Notification({ title: 'Yawble needs you', body: needsYouToast(needs, o.newest) });
-        n.on('click', showMain);
-        n.show();
-      }
-      needsYou = needs;
+      needsYouNotice.update(needs, o.newest, mainWindow?.isFocused() ?? false);
     }, () => tray?.update(null));
   }, 5000);
   first.catch((e) => report(`${e.message}`));
@@ -650,6 +648,7 @@ function showMain(): void {
   const saveSoon = (): void => { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(savePlace, 500); };
   for (const e of ['resize', 'move', 'maximize', 'unmaximize'] as const) win.on(e as 'resize', saveSoon);
   win.on('close', () => { if (saveTimer) clearTimeout(saveTimer); savePlace(); });
+  for (const e of ['focus', 'show'] as const) win.on(e as 'focus', withdrawToasts);
   mainWindow.on('close', (e) => {
     if (quitting || settings.runInBackground) return;
     // A restart or quit waits for the host tasks: the window closes, the app stays until they end.
