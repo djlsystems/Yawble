@@ -58,6 +58,7 @@ async function mountPolicy(doc: GlobalPolicyDoc) {
   });
   const w = mount(GlobalPolicyDialog, { props: { api: f.api, inline: true } });
   await flushPromises();
+  await w.get('[data-test=guardrails-tab-limits]').trigger('click');
   return { w, calls: f.calls };
 }
 const saves = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'policy.saveGlobal');

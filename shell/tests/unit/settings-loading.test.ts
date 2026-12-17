@@ -163,6 +163,7 @@ describe('settings tabs: a loading state until the first answer', () => {
       compute: { wallTimeoutSec: 3600, idleTimeoutSec: 600 }, ui: { clipboard: 'none' },
     });
     expect(notes(w)).not.toContain('Loading the global policy…');
+    await w.get('[data-test=guardrails-tab-limits]').trigger('click');
     expect(w.find('[data-test=global-maxConcurrentAgents]').exists()).toBe(true);
   });
 
