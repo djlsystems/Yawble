@@ -381,6 +381,8 @@ export const AGENT_TEST_CHANGED = 'agents.testChanged';
 
 export interface TeamSummary {
   id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
+  /** The computer an archived team moved to (a finished team move); absent otherwise. */
+  movedTo?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */

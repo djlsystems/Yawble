@@ -475,7 +475,8 @@ defineExpose({ refresh, openDocuments });
           <Icon name="settings" :size="14" /> Settings</button>
       </div>
     </header>
-    <p v-if="team.archived" class="paused" data-test="team-archived">This team is archived: it does no work and takes no instructions. Unarchive it from Settings.</p>
+    <p v-if="team.archived" class="paused" data-test="team-archived">This team is archived: it does no work and takes no instructions. Unarchive it from Settings.
+      <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}.</span></p>
     <p v-else-if="team.paused" class="paused" data-test="team-paused">
       This team is paused: what it is told waits and runs when you resume it.
       <button class="primary" v-change data-test="team-resume-banner" :disabled="busy.is('resume')" :aria-busy="busy.is('resume')" @click="resume"><BusyLabel :busy="busy.is('resume')" text="Resuming…">Resume</BusyLabel></button>

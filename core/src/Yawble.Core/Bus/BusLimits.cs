@@ -248,6 +248,9 @@ public sealed partial class BusEngine
 
     /// <summary>Where a runaway member is made visible to the person (set by the app); null: nothing is recorded.</summary>
     public Provenance.AuditLog? Audit { get; set; }
+
+    /// <summary>The teams this computer moved to another one: team uid to that computer's name (set by the host; null: none).</summary>
+    public Func<IReadOnlyDictionary<string, string>>? MovedAway { get; set; }
 }
 
 /// <summary>

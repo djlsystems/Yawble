@@ -1,3 +1,6 @@
+using Yawble.Core.Storage;
+using Yawble.Core.Teams;
+
 namespace Yawble.Core.Bus;
 
 /// <summary>The engine's part of a cloud team move: finding a team by the uid the cloud names it with.</summary>
@@ -10,4 +13,52 @@ public sealed partial class BusEngine
             var key = _store.TeamKeys().FirstOrDefault(t => Guid.TryParse(t.Uid, out var g) && g == uid);
             return key is null ? null : (key.TeamId, key.Name);
         }, ct);
+
+    /// <summary>What moving the team with this uid would carry: a rough size, the runs going now, the repositories and the tables. Nothing is changed.</summary>
+    public Task<MovePreview?> MovePreviewAsync(Guid uid, CancellationToken ct = default) =>
+        WithGate<MovePreview?>(() =>
+        {
+            var key = _store.TeamKeys().FirstOrDefault(t => Guid.TryParse(t.Uid, out var g) && g == uid);
+            if (key is null) return null;
+            var runs = _store.TeamMembers(key.TeamId).Count(m => _active.Values.Any(a => a.Context.Member.Id == m.Id));
+            long bytes = 0;
+            int repos = 0, tables = 0;
+            if (_store.AppDataRoot is { } root)
+            {
+                using var c = Db.OpenReadOnly(_store.ConnectionString);
+                tables = TeamPackageSchema.Plan(c).Item1.Count;
+                var teamRoot = StoredPaths.TeamRoot(c, root, key.TeamId);
+                bytes += SizeOf(teamRoot);
+                bytes += SizeOf(Path.Combine(root, "data", "transcripts", TeamRepos.Segment(key.Name)));
+                if (teamRoot is not null)
+                {
+                    if (c.ScalarString("SELECT path FROM team_repos WHERE team_id = $t;", ("$t", key.TeamId)) is { Length: > 0 } main
+                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); }
+                    using var cmd = c.Command("SELECT path FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        var path = StoredPaths.Whole(teamRoot, r.GetString(0));
+                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); }
+                    }
+                }
+            }
+            return new MovePreview(bytes, runs, repos, tables);
+        }, ct);
+
+    private static long SizeOf(string? dir)
+    {
+        if (dir is null || !Directory.Exists(dir)) return 0;
+        long total = 0;
+        try
+        {
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+                try { total += f.Length; } catch (IOException) { }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return total;
+    }
 }
+
+/// <summary>teams.movePreview as the source: bytesEstimate, runsNow, repos, tables.</summary>
+public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables);

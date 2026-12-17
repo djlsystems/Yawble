@@ -109,15 +109,21 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     answer["state"] = await source.FinishAsync(moveId, ct);
                     break;
                 case PreviewType:
+                    if (message["role"]?.GetValue<string>() == "source")
+                    {
+                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct))
+                            answer[k] = v?.DeepClone();
+                        break;
+                    }
                     if (message["role"]?.GetValue<string>() != "target" || target is null)
-                        throw new MoveRefusal("not_legal", "this computer answers a preview only as a target");
+                        throw new MoveRefusal("not_legal", "the role of a preview is source or target");
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
-                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "");
+                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>());
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
@@ -132,7 +138,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         {
             answer["ok"] = false;
             answer["reason"] = e.Code;
-            audit?.Invoke($"{type} move {moveId}: refused ({e.Code})");
+            audit?.Invoke($"{type} move {moveId}: refused ({e.Code}): {e.Message}");
         }
         return answer;
     }
