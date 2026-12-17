@@ -518,9 +518,11 @@ public static class TeamPackageImport
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
         {
-            var backup = Path.Combine(dir, "before-import-" + ctx.Clock.GetUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".db");
-            // A backup of the same second is kept: only one this import wrote is removed when it fails.
-            if (!File.Exists(backup)) created.Other(backup);
+            var stem = "before-import-" + ctx.Clock.GetUtcNow().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            // Two imports in one second each get a file (VACUUM INTO refuses one that exists); only this import's is removed when it fails.
+            var backup = Path.Combine(dir, stem + ".db");
+            for (var n = 2; File.Exists(backup); n++) backup = Path.Combine(dir, $"{stem}-{n}.db");
+            created.Other(backup);
             if (!Directory.Exists(dir)) created.EmptyFolder(dir);
             Directory.CreateDirectory(dir);
             main.Exec("VACUUM INTO $p;", ("$p", backup));

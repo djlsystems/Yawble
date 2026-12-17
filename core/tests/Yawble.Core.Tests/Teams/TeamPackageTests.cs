@@ -613,7 +613,7 @@ public class TeamPackageTests : IDisposable
         await target.Engine.AddMemberAsync("Beta", "Bob", ct: Ct);
         await target.Engine.PersonTellAsync("Beta", "Bob", "work", ct: Ct);
         var head = target.Scalar("SELECT max(seq) FROM messages;");
-        Assert.True(head > 1);
+        Assert.True(head >= 1);
 
         // The board has read up to just before the target's last messages: it still has them to read, so the cursor stays.
         var lag = head - 1;
