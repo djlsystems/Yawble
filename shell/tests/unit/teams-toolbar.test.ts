@@ -30,7 +30,7 @@ function mountBar(selected: TeamSummary[], opts: { fail?: Record<number, string>
   return { w, calls, refresh };
 }
 const btn = (w: Pick<VueWrapper, 'get'>, action: string) => w.get(`[data-test=teams-tb-${action}]`);
-const ACTING = ['pause', 'resume', 'archive', 'unarchive', 'delete'];
+const ACTING = ['export', 'pause', 'resume', 'archive', 'unarchive', 'delete'];
 
 describe('toolbarState: which buttons apply to the selection', () => {
   it('nothing selected: every acting button is disabled with "Select a team first"', () => {
@@ -105,6 +105,15 @@ describe('TeamsToolbar', () => {
     expect(btn(w, 'unarchive').attributes('title')).toBe(REASONS.unarchive);
     expect(btn(w, 'archive').attributes('disabled')).toBeUndefined();
     expect(btn(w, 'archive').attributes('title')).toBe('Archive 2 teams');
+  });
+
+  it('Export applies to any selection, calls no core method itself and tells the page which teams', async () => {
+    const { w, calls } = mountBar([mk(1, 'A', { archived: true }), mk(2, 'B', { paused: true })]);
+    expect(btn(w, 'export').attributes('disabled')).toBeUndefined();
+    expect(btn(w, 'export').attributes('title')).toBe('Export 2 teams');
+    await btn(w, 'export').trigger('click');
+    expect(w.emitted('export')).toEqual([[[1, 2]]]);
+    expect(calls).toEqual([]);
   });
 
   it('one team: the tooltip names it', () => {

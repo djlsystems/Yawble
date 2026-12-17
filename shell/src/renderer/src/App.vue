@@ -450,7 +450,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     <Sidebar v-if="!embed" id="app-drawer" :rail="collapsed && !phone" :drawer="phone" :open="drawerOpen" :menu="drawerMenu" @command="command" :view="view" :conversations="conversations" :teams="teams" :conversation-id="conversationId"
       :team-id="selected" :slots="overview?.slots ?? null" :remote="!!api.remote" :loading="{ teams: !overview && !error, chats: !chatsLoaded }" :removing="removingChat"
       @new-chat="newChat" @open-conversation="openConversation" @open-team="openTeam" @go="go"
-      @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
+      @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @import-team="drawerOpen = false; dialog = 'importTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
       @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">

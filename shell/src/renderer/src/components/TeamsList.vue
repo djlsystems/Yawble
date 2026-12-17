@@ -25,6 +25,8 @@ import TeamsToolbar from './TeamsToolbar.vue';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
 import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
+import { safePart } from '../exportTeams';
+import ExportTeamsDialog from './ExportTeamsDialog.vue';
 
 // The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
@@ -61,7 +63,7 @@ function exportTeam(t: { id: number; name: string }) {
     exported.value = null;
     try {
       const day = new Date().toISOString().slice(0, 10);
-      const suggested = `-${day}.yawble-team`;
+      const suggested = `${safePart(t.name)}-${day}.yawble-team`;
       const target = await props.api.pickSaveFile?.(suggested, 'yawble-team');
       if (!target) return;
       const r = await props.api.call('teams.exportTeam', { teamId: t.id, path: target });
@@ -70,6 +72,11 @@ function exportTeam(t: { id: number; name: string }) {
     await props.refresh();
   }, `teams.exportTeam:${t.id}`);
 }
+// Export several teams (the head's split button and the Details toolbar): the dialog ticks, picks one folder, exports one team at a time.
+const exportMenu = ref(false);
+const exportIds = ref<number[] | null>(null);
+function openExport(ids: number[]) { exportMenu.value = false; exportIds.value = ids; }
+const exportable = computed(() => [...props.teams, ...props.archived]);
 const deleteTeam = (t: { id: number; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
@@ -154,6 +161,17 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
       <span class="head-actions">
       <button v-if="api.pickFile && !api.remote" type="button" class="head-btn" data-test="teams-import-team" title="Import team: read a .yawble-team file" aria-label="Import team"
         @click="emit('import-team')"><Icon name="export" :size="16" /><span>Import team</span></button>
+      <span v-if="api.pickFolder && !api.remote" class="split" data-test="teams-export-split">
+        <button type="button" class="head-btn split-main" data-test="teams-export" :title="selectedTeams.length ? `Export ${selectedTeams.length === 1 ? selectedTeams[0].name : selectedTeams.length + ' teams'} to files` : 'Export teams to files'"
+          aria-label="Export teams" @click="openExport(selectedTeams.map((t) => t.id))"><Icon name="export" :size="16" /><span>Export</span></button>
+        <button type="button" class="head-btn split-arrow" data-test="teams-export-menu" title="More ways to export" aria-label="More ways to export" aria-haspopup="menu"
+          :aria-expanded="exportMenu" @click="exportMenu = !exportMenu">▾</button>
+        <span v-if="exportMenu" class="split-menu" role="menu" data-test="teams-export-menu-list">
+          <button type="button" role="menuitem" data-test="teams-export-selected" :disabled="!selectedTeams.length" @click="openExport(selectedTeams.map((t) => t.id))">Export selected teams…</button>
+          <button type="button" role="menuitem" data-test="teams-export-pick" @click="openExport([])">Choose teams to export…</button>
+          <button type="button" role="menuitem" data-test="teams-export-all" @click="openExport(teams.map((t) => t.id))">Export all teams…</button>
+        </span>
+      </span>
       <button type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
         @click="emit('new-team')"><Icon name="plus" :size="16" /><span>New team</span></button>
       <div class="view-switch" role="group" aria-label="Show the teams as" data-test="teams-view-switch">
@@ -168,8 +186,9 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
     <p v-if="exported" class="small" data-test="teams-exported">{{ exported }}</p>
+    <ExportTeamsDialog v-if="exportIds" :teams="exportable" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <template v-if="teamsViewMode === 'details'">
-      <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" />
+      <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
       <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
         @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)" @export="exportTeam"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
@@ -264,6 +283,14 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .head-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; font-size: 12.5px; line-height: 1;
   white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .head-btn:hover { background: var(--hover); }
+.split { position: relative; display: inline-flex; }
+.split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; padding: 0 8px; }
+.split-menu { position: absolute; top: 100%; right: 0; z-index: 20; margin-top: 4px; min-width: 200px; display: flex; flex-direction: column; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
+.split-menu button { text-align: left; border: 0; background: transparent; color: inherit; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; }
+.split-menu button:hover:not(:disabled) { background: var(--hover); }
+.split-menu button:disabled { opacity: .5; }
 .phone .head-btn { height: 44px; min-width: 44px; }
 .teams-toolbar-row { margin: 10px 0 0; }
 /* One size for every tile: columns are the shared width (or the whole row when narrower), rows the shared height. */

@@ -6,8 +6,8 @@ import type { TeamSummary } from '../../shared/coreTypes';
 // its own Settings button (TeamsTable.vue).
 
 /** The toolbar's buttons that act on the selection. */
-export type ToolbarAction = 'pause' | 'resume' | 'archive' | 'unarchive' | 'delete';
-/** The core method each acting button calls once per selected team. */
+export type ToolbarAction = 'pause' | 'resume' | 'archive' | 'unarchive' | 'delete' | 'export';
+/** The core method each acting button calls once per selected team (Export is not here: it asks for a folder once and opens its own dialog). */
 export const TOOLBAR_METHODS = {
   pause: 'teams.pause', resume: 'teams.resume', archive: 'teams.archive', unarchive: 'teams.unarchive', delete: 'teams.delete',
 } as const;
@@ -24,6 +24,7 @@ export const REASONS: Record<ToolbarAction, string> = {
   archive: 'Archive needs teams that are not archived',
   unarchive: 'Unarchive needs archived teams',
   delete: NOTHING_SELECTED,
+  export: NOTHING_SELECTED,
 };
 
 const ok: ButtonState = { enabled: true, reason: null };
@@ -34,7 +35,7 @@ const when = (applies: boolean, action: ToolbarAction): ButtonState => (applies 
 export function toolbarState(selected: readonly TeamSummary[]): ToolbarState {
   if (!selected.length) {
     const none = no(NOTHING_SELECTED);
-    return { pause: none, resume: none, archive: none, unarchive: none, delete: none };
+    return { pause: none, resume: none, archive: none, unarchive: none, delete: none, export: none };
   }
   const all = (test: (t: TeamSummary) => boolean) => selected.every(test);
   return {
@@ -43,6 +44,7 @@ export function toolbarState(selected: readonly TeamSummary[]): ToolbarState {
     archive: when(all((t) => !t.archived), 'archive'),
     unarchive: when(all((t) => !!t.archived), 'unarchive'),
     delete: ok,
+    export: ok,
   };
 }
 

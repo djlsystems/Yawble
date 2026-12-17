@@ -15,7 +15,7 @@ import Icon from './Icon.vue';
 // refreshed once at the end, then `done` lets the page clear its selection. In the archived view the buttons that never
 // apply to an archived team (Pause, Resume, Archive) are not shown. A team's Settings is its row's own button.
 const props = defineProps<{ selected: TeamSummary[]; api: YawbleApi; refresh: () => Promise<void> | void; archivedView?: boolean }>();
-const emit = defineEmits<{ done: [] }>();
+const emit = defineEmits<{ done: []; export: [ids: number[]] }>();
 
 const busy = useBusy();
 const anyBusy = computed(() => busy.any());
@@ -29,6 +29,7 @@ const phone = usePhone();
 
 interface Button { action: ToolbarAction; label: string; busyLabel: string; icon: string; danger?: boolean }
 const BUTTONS: Button[] = [
+  { action: 'export', label: 'Export', busyLabel: 'Export', icon: 'export' },
   { action: 'pause', label: 'Pause', busyLabel: 'Pausing…', icon: 'pause' },
   { action: 'resume', label: 'Resume', busyLabel: 'Resuming…', icon: 'play' },
   { action: 'archive', label: 'Archive', busyLabel: 'Archiving…', icon: 'archive' },
@@ -50,6 +51,7 @@ watch(() => props.selected.map((t) => t.id).join(), () => { confirming.value = n
 function click(b: Button) {
   if (anyBusy.value || !state.value[b.action].enabled) return;
   if (b.action === 'delete') { confirming.value = [...props.selected]; return; }
+  if (b.action === 'export') { emit('export', props.selected.map((t) => t.id)); return; }
   void act(b.action, [...props.selected]);
 }
 
