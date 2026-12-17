@@ -32,6 +32,7 @@ public sealed class CoreServices : IAsyncDisposable
 
     private readonly CoreHost _host;
     private readonly string _dataDir;
+    private readonly HttpClient _chatDeletionHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
     private readonly string _database;
     private readonly Func<string, string?> _env;
     private readonly Action<string> _log;
@@ -788,6 +789,16 @@ public sealed class CoreServices : IAsyncDisposable
         AutoRestart = new Yawble.Core.Updates.AutoRestart(Updates, _database, log: _log);
         // Every log, for the Logs dialog, its pruning and the daily retention sweep.
         Logs = new Yawble.Core.Logs.LogService(_dataDir, _database, log: _log);
+        // Every deleted Concierge chat is recorded: to the cloud when attached (kept in a file until it answers), else one audit line.
+        var chatDeletions = new Yawble.Core.Concierge.ChatDeletionRecorder(Path.Combine(_dataDir, "chat-deletions-queue.json"),
+            () => Link.IsAttached,
+            (d, ct) => Yawble.Core.Concierge.ChatDeletionRecorder.PostAsync(_chatDeletionHttp, Link.MoveEndpoint, d, ct),
+            d => new Yawble.Core.Provenance.AuditLog(_database).Record(new Yawble.Core.Provenance.Actor(d.Via, d.Who),
+                "concierge.chatDeleted", new System.Text.Json.Nodes.JsonObject { ["conversationId"] = d.ChatId },
+                $"deleted chat \"{d.TitleShown}\" on {d.Computer}"));
+        Concierge.Deletions = chatDeletions;
+        Link.ChatDeletions = chatDeletions;
+        Logs.ChatsPruned = (id, title) => _ = chatDeletions.RecordAsync(id, title, "retention", Yawble.Core.Provenance.Actor.Host);
         // logs.tail: new entries pushed to who tails them (the Diagnostics log as written, the activity log while a tail is open).
         _logTail = new Yawble.Core.Logs.LogTail(Events, since => Logs.TailSince(since));
         BindLogTailToDiagnostics();
