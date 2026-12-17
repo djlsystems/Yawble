@@ -346,7 +346,14 @@ public class TeamMoveTargetTests : IDisposable
         Assert.True(preview["ok"]!.GetValue<bool>());
         Assert.True(preview["uidPresent"]!.GetValue<bool>());
         var asSource = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6", ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
-        Assert.Equal("not_legal", asSource["reason"]!.GetValue<string>());
+        Assert.True(asSource["ok"]!.GetValue<bool>());
+        Assert.True(asSource["found"]!.GetValue<bool>());
+        Assert.True(asSource["bytesEstimate"]!.GetValue<long>() >= 0);
+        Assert.Equal(0, asSource["runsNow"]!.GetValue<int>());
+        Assert.True(asSource["repos"]!.GetValue<int>() >= 0);
+        Assert.True(asSource["tables"]!.GetValue<int>() > 0);
+        var neither = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6b", ["teamUid"] = s.Uid, ["role"] = "other" }, Ct);
+        Assert.Equal("not_legal", neither["reason"]!.GetValue<string>());
         var cancel = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveCancel", ["id"] = "7", ["moveId"] = MoveId }, Ct);
         Assert.Equal("not_legal", cancel["reason"]!.GetValue<string>());
     }

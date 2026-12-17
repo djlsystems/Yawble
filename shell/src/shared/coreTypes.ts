@@ -381,6 +381,8 @@ export const AGENT_TEST_CHANGED = 'agents.testChanged';
 
 export interface TeamSummary {
   id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
+  /** The computer an archived team moved to (a finished team move); absent otherwise. */
+  movedTo?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
@@ -966,7 +968,7 @@ export type AlertRef = { kind: string; id: string | number; fingerprint: string 
  * link.status allows / link.setAllows: yawbleAgent, whether agents on this computer may use yawble-agent with the access
  * the Cloud Link gives (billed to the organization; on unless the person turned it off).
  */
-export type LinkAllows = { yawbleAgent?: boolean };
+export type LinkAllows = { yawbleAgent?: boolean; teamMoves?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.

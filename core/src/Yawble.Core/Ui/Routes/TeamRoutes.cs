@@ -176,6 +176,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         var teams = await bus.TeamsAsync(ct);
         var keys = (await bus.TeamKeysAsync(ct)).ToDictionary(k => k.TeamId);
         var rows = new JsonArray();
+        var moved = bus.MovedAway?.Invoke();
         foreach (var t in teams)
         {
             var row = (JsonObject)S(t)!;
@@ -183,6 +184,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             var found = keys.GetValueOrDefault(t.Id);
             row["uid"] = found?.Uid;
             row["key"] = found?.Key;
+            // Only an archived team carries the mark: a team that came back (imported again) is not "moved to".
+            if (t.Archived && found?.Uid is { } uid && moved is not null && moved.TryGetValue(uid, out var to)) row["movedTo"] = to;
             rows.Add(row);
         }
         return rows;

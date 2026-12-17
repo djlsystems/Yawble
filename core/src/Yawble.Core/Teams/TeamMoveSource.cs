@@ -90,11 +90,30 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             .Where(id => id is not null && MoveIdShape().IsMatch(id) && Load(id) is { } rec && Open(rec.State)).Select(id => id!).ToList();
     }
 
+    /// <summary>The teams this computer moved away: team uid to the computer it moved to (the "Moved to" mark of an archived team).</summary>
+    public IReadOnlyDictionary<string, string> MovedAway()
+    {
+        var moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(stateDir)) return moved;
+        foreach (var f in Directory.EnumerateFiles(stateDir, "*.json"))
+            if (Path.GetFileNameWithoutExtension(f) is { } id && MoveIdShape().IsMatch(id) && Load(id) is { State: Moved } rec)
+                moved[rec.Uid] = rec.Target;
+        return moved;
+    }
+
     /// <summary>The state this computer recorded for the move, or "none".</summary>
     public string StateOf(string moveId)
     {
         CheckId(moveId);
         return Load(moveId)?.State ?? "none";
+    }
+
+    /// <summary>teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables. Changes nothing.</summary>
+    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
+        if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
+        return new JsonObject { ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables };
     }
 
     /// <summary>
@@ -212,6 +231,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var why = e is MoveRefusal or BusRefusal ? e.Message : "the move stopped on this computer: " + e.Message;
             await RestoreAsync(rec).ConfigureAwait(false);
             SetState(rec, Failed);
+            MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " failed: " + why);
             cloud.Progress(rec.MoveId, "failed", 0, 0, why);
         }
         finally
@@ -293,6 +313,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
         SetState(rec, Moved);
+        MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
         DeletePackage(moveId);
         return Moved;
     }

@@ -49,7 +49,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
-    private sealed record Record(string MoveId, string State, string? Team, string? Uid);
+    private sealed record Record(string MoveId, string State, string? Team, string? Uid, string? From = null);
 
     /// <summary>How often progress goes to the cloud; tests set it to zero.</summary>
     public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -70,7 +70,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         try
         {
             if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
-            return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>());
+            return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>(), o["from"]?.GetValue<string>());
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
     }
@@ -79,7 +79,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     {
         Directory.CreateDirectory(stateDir);
         var tmp = FileOf(r.MoveId) + ".tmp";
-        File.WriteAllText(tmp, new JsonObject { ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid }.ToJsonString());
+        File.WriteAllText(tmp, new JsonObject { ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid, ["from"] = r.From }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
 
@@ -128,7 +128,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// teams.moveImport: accepts at once and downloads, imports and verifies in the background; its end is move.ready (ok, or
     /// not ok with the failed checks). A repeat while it runs, or once it is staged, is accepted again and starts nothing.
     /// </summary>
-    public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash)
+    public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null)
     {
         CheckId(moveId);
         byte[] key;
@@ -141,7 +141,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var rec = Load(moveId);
             if (_running.ContainsKey(moveId) || rec?.State is Staged or Active) return Task.FromResult(true);
             if (rec is not null && !Open(rec.State)) throw new MoveRefusal("not_legal", $"this move is {rec.State} on this computer");
-            rec = new Record(moveId, Downloading, null, null);
+            rec = new Record(moveId, Downloading, null, null, string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim());
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
@@ -234,6 +234,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var code = e is MoveRefusal m ? m.Code : e is BusRefusal b ? b.Code : "failed";
             await RemoveStagedAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false);
             SetState(rec, Failed);
+            MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? "another computer") + " failed: " + (e is MoveRefusal or BusRefusal ? e.Message : code));
             cloud.Ready(new MoveReady(rec.MoveId, false, 0, [code]));
         }
         finally
@@ -282,6 +283,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         if (rec.State == Active) return Active;
         if (rec.State != Staged) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not staged");
         SetState(rec, Active);
+        MoveAudit.Record(engine, rec.Team ?? "", "teams.movedIn", "moved in from " + (rec.From ?? "another computer"));
         return Active;
     }
 

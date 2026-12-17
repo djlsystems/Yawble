@@ -105,6 +105,7 @@ public class TeamMoveSourceTests : IDisposable
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
         { DrainPoll = TimeSpan.FromMilliseconds(10), TeamBundler = git };
+        engine.Audit = new Yawble.Core.Provenance.AuditLog(db.ConnectionString);
         await engine.StartAsync(Ct);
         _dbs.Add(db);
         _dbs.Add(new Disposer(() => engine.DisposeAsync().AsTask().GetAwaiter().GetResult()));
@@ -172,6 +173,37 @@ public class TeamMoveSourceTests : IDisposable
         await Frozen(s);
         var other = await Assert.ThrowsAsync<MoveRefusal>(() => s.Source.BeginAsync("other0123456789abcdef0123456789ab", s.Uid, "x", Ct));
         Assert.Equal("move_open", other.Code);
+    }
+
+    [Fact]
+    public async Task Preview_AnswersTheRealNumbers_AndFoundFalseForAnUnknownUid()
+    {
+        var s = await NewSource();
+        var p = await s.Source.PreviewAsync(s.Uid, Ct);
+        Assert.True(p["found"]!.GetValue<bool>());
+        Assert.True(p["bytesEstimate"]!.GetValue<long>() >= "# notes".Length);
+        Assert.Equal(0, p["runsNow"]!.GetValue<int>());
+        Assert.True(p["tables"]!.GetValue<int>() > 0);
+        Assert.NotNull(p["repos"]);
+        Assert.False((await s.Source.PreviewAsync(Guid.NewGuid().ToString("D"), Ct))["found"]!.GetValue<bool>());
+        Assert.Equal("bad_request", (await Assert.ThrowsAsync<MoveRefusal>(() => s.Source.PreviewAsync("x", Ct))).Code);
+        Assert.False(await PausedAsync(s));
+    }
+
+    [Fact]
+    public async Task Finish_WritesOneAuditLine_AndMarksTheTeamMovedAway()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Empty(s.Source.MovedAway());
+        await s.Source.FinishAsync(MoveId, Ct);
+        await s.Source.FinishAsync(MoveId, Ct);
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid]);
+        var lines = s.Engine.Audit!.Recent().Where(r => r.Method == "teams.movedOut").ToList();
+        Assert.Single(lines);
+        Assert.Equal("moved out to Other PC", lines[0].Outcome);
     }
 
     [Fact]

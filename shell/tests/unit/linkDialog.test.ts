@@ -301,6 +301,19 @@ describe('the Cloud Link dialog: the yawble-agent item', () => {
     expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ yawbleAgent: false }, { yawbleAgent: true }]);
   });
 
+  it('Team moves is off by default and toggles with link.setAllows { teamMoves } only', async () => {
+    const f = fake(attached);
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    const moves = () => w.get('[data-test=link-allow-teamMoves]').element as HTMLInputElement;
+    expect(moves().checked).toBe(false);
+    await w.get('[data-test=link-allow-teamMoves]').setValue(true);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ teamMoves: true }]);
+    expect(moves().checked).toBe(true);
+    expect(box(w).checked).toBe(true);
+  });
+
   it('turned off by the organization: greyed and disabled with the reason', async () => {
     const f = fake(attached);
     f.agent.state = 'orgOff';
