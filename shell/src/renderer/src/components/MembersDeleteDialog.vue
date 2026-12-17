@@ -99,7 +99,7 @@ async function run() {
 .del-list li { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .role { color: var(--ink-soft); font-size: 12px; }
 .skip { color: var(--ink-soft); font-size: 12px; }
-.warn { color: var(--warn, #b26a00); font-size: 12px; }
+.warn { color: var(--warn); font-size: 12px; }
 .res.ok { color: var(--ok, inherit); font-size: 12px; }
 .error { color: var(--bad); font-size: 12px; }
 .add-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
