@@ -43,6 +43,9 @@ public sealed class BusOptions
     /// <summary>Queue a retro item for the team's Manager when a deliverable_complete is accepted (on by default).</summary>
     public bool Retros { get; init; } = true;
 
+    /// <summary>How long an open deliverable runs before an eventful stretch of it gets a checkpoint retro item (and between two).</summary>
+    public TimeSpan RetroCheckpointEvery { get; init; } = BusEngine.DefaultCheckpointEvery;
+
     /// <summary>The most deliveries of one deliverable in one run.</summary>
     public int BatchLimit { get; init; } = 16;
 
@@ -155,7 +158,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _runner = runner;
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
-        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded);
+        _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded) { Expired = RetroAfterEndUnderGate };
         _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds };
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
@@ -808,6 +811,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     {
         _triggers.SweepTriggersIfDue();
         _expiry.SweepExpiryIfDue(); // warn about, and expire, open deliverables nobody works
+        SweepRetroCheckpointsIfDue(); // a long open, eventful deliverable gets a checkpoint retro
         Pump();
         if (OfferIdleReminders()) Pump();
         Schedule();

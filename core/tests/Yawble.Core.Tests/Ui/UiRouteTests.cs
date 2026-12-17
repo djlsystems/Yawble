@@ -146,9 +146,12 @@ public class UiRouteTests
         teams.drain: change
         teams.drainStatus: read
         teams.env: read
+        teams.exportTeam: change
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
+        teams.importApply: change
+        teams.importPreview: change
         teams.keyClashes: read
         teams.keyNotice: read
         teams.keys: read
@@ -157,6 +160,7 @@ public class UiRouteTests
         teams.localhost: read, change with on
         teams.makeMain: change
         teams.makeMainPreview: read
+        teams.packageProgress: read
         teams.pause: change
         teams.push: read, change with on
         teams.quiet: read

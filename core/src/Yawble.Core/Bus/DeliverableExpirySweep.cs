@@ -57,6 +57,9 @@ internal sealed class DeliverableExpirySweep
     /// </summary>
     public Action<DeliverableExpiryWarning>? ExpiryWarned { get; set; }
 
+    /// <summary>Called (under the gate) with the team and the deliverable right after the app expired it: the engine looks back on it.</summary>
+    public Action<long, long>? Expired { get; set; }
+
     private DateTimeOffset _nextExpirySweep = DateTimeOffset.MinValue;
 
     /// <summary>Called by the pump pass (under the gate), at most every <see cref="ExpirySweepInterval"/>.</summary>
@@ -96,6 +99,8 @@ internal sealed class DeliverableExpirySweep
                 else if (now >= idle.ExpiresAt)
                 {
                     Expire(team.Name, w.Id, thread, idle, now);
+                    try { Expired?.Invoke(team.Id, w.Id); }
+                    catch (Exception ex) { _log($"deliverable {w.Id}: its retrospective after the expiry failed: {ex.Message}"); }
                     expired++;
                 }
             }

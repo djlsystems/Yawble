@@ -85,6 +85,7 @@ public sealed partial class BusEngine
             // Cancelled only once the end is recorded: a failed close stops nothing.
             Stop(running, ClosedReason);
             Log($"deliverable {correlation} of {team}: closed by the person; {running.Count} run(s) stopped");
+            RetroAfterEndUnderGate(teamId, correlation);
             return m;
         }, ct);
 

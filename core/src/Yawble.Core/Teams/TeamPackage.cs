@@ -1,0 +1,356 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>A repository of a team that goes in the package as a git bundle.</summary>
+/// <param name="Name">Its name in the package ("repo" for the team's own).</param>
+/// <param name="Role">"team" (the team's repository) or "extra".</param>
+/// <param name="Path">Where it is on this computer.</param>
+public sealed record PackageRepo(string Name, string Role, string Path);
+
+/// <summary>What bundling a repository found.</summary>
+/// <param name="Heads">Each branch and the commit it is at.</param>
+/// <param name="RemoteUrl">The address of its remote, or null.</param>
+public sealed record RepoBundleInfo(IReadOnlyDictionary<string, string> Heads, string? RemoteUrl);
+
+/// <summary>The part of a team package that runs git. Tests give it a fake.</summary>
+public interface ITeamRepoBundler
+{
+    /// <summary>Writes every branch of the repository at <paramref name="repoPath"/> to <paramref name="bundleFile"/>.</summary>
+    RepoBundleInfo Bundle(string repoPath, string bundleFile);
+
+    /// <summary>
+    /// Makes the repository at <paramref name="destPath"/> from the bundle. When the team's branch part changed
+    /// (<paramref name="fromPart"/> to <paramref name="toPart"/>), its team and member branches are renamed to the new part.
+    /// </summary>
+    void Restore(string bundleFile, string destPath, string? fromPart, string? toPart);
+}
+
+/// <summary>What the package carries from this computer: the folders to read and the repositories to bundle.</summary>
+/// <param name="TeamRoot">The team's folder (its documents and its members' homes).</param>
+/// <param name="TranscriptsRoot">The team's folder of run transcripts, or null.</param>
+/// <param name="Repos">The repositories to bundle.</param>
+public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos);
+
+/// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
+public sealed record PackageProgress(string Op, string Step, int Percent);
+
+/// <summary>What an export wrote.</summary>
+public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos);
+
+/// <summary>
+/// Export team: one file (a zip) holding a team's rows, its documents and homes, its transcripts and one git bundle per
+/// repository, with a manifest written last that names the team by its uid and holds the hash of every other entry.
+/// Nothing in it is a secret value: the team's variables are listed by name only, and a file that looks like a sign-in
+/// is left out.
+/// </summary>
+public static class TeamPackage
+{
+    /// <summary>The extension of a package.</summary>
+    public const string Extension = ".yawble-team";
+
+    /// <summary>The manifest's "format".</summary>
+    public const string Format = "yawble-team-export";
+
+    /// <summary>The version of the zip's layout (the schema is the migration list).</summary>
+    public const int FormatVersion = 1;
+
+    internal const string ManifestEntry = "manifest.json";
+
+    /// <summary>The name a package is suggested to be saved as: <c>KEY-name-date.yawble-team</c>.</summary>
+    public static string SuggestedFileName(string key, string teamName, DateTimeOffset now)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var name = new string(teamName.Select(ch => bad.Contains(ch) ? '-' : ch).ToArray()).Trim();
+        return $"{key}-{name}-{now:yyyy-MM-dd}{Extension}";
+    }
+
+    /// <summary>
+    /// Writes the team <paramref name="teamId"/> to <paramref name="destFile"/>: to a temporary name first, renamed when
+    /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
+    /// drained by the caller.
+    /// </summary>
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default)
+    {
+        var partial = destFile + ".partial";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destFile))!);
+        var bundleDir = Path.Combine(Path.GetTempPath(), "yawble-export-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var c = Db.OpenReadOnly(connectionString);
+            var team = ReadTeam(c, teamId);
+            var (tables, skipped) = TeamPackageSchema.Plan(c);
+            var tableList = new JsonArray();
+            var fileList = new JsonArray();
+            var excluded = new JsonArray();
+            var repoList = new JsonArray();
+
+            using (var stream = new FileStream(partial, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
+            {
+                progress?.Invoke("rows", 0);
+                var done = 0;
+                foreach (var t in tables)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
+                    using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {t.Where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
+                        if (count.ExecuteScalar() is null) continue;
+                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, team, w));
+                    tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
+                }
+
+                progress?.Invoke("files", 30);
+                var files = FilesOf(source, team.Name, excluded).ToList();
+                var fileNo = 0;
+                foreach (var (relative, absolute) in files)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("files", 30 + 40 * fileNo++ / Math.Max(1, files.Count));
+                    var (sha, size) = CopyEntry(zip, "files/" + relative, absolute);
+                    fileList.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
+                }
+
+                progress?.Invoke("repositories", 70);
+                Directory.CreateDirectory(bundleDir);
+                var repoNo = 0;
+                foreach (var repo in source.Repos)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Invoke("repositories", 70 + 20 * repoNo++ / Math.Max(1, source.Repos.Count));
+                    var temp = Path.Combine(bundleDir, repo.Name + ".bundle");
+                    var info = bundler.Bundle(repo.Path, temp);
+                    var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp);
+                    var heads = new JsonObject();
+                    foreach (var (branch, commit) in info.Heads) heads[branch] = commit;
+                    repoList.Add(new JsonObject
+                    {
+                        ["name"] = repo.Name, ["role"] = repo.Role, ["bundle"] = "git/" + repo.Name + ".bundle", ["sha256"] = sha,
+                        ["heads"] = heads, ["remoteUrl"] = info.RemoteUrl,
+                    });
+                }
+
+                progress?.Invoke("manifest", 92);
+                var secrets = new JsonArray();
+                foreach (var name in EnvNames(c, teamId)) secrets.Add(new JsonObject { ["name"] = name, ["kind"] = "teamEnv", ["carried"] = false });
+
+                var bindings = new JsonArray();
+                if (TableExists(c, "team_bindings"))
+                    foreach (var row in ReadObjects(c, "SELECT * FROM team_bindings WHERE team_id = $t;", ("$t", teamId))) bindings.Add(row);
+
+                var skippedList = new JsonArray();
+                foreach (var (table, why) in skipped.OrderBy(s => s.Table, StringComparer.Ordinal)) skippedList.Add(new JsonObject { ["table"] = table, ["why"] = why });
+
+                var now = (clock ?? TimeProvider.System).GetUtcNow();
+                var manifest = new JsonObject
+                {
+                    ["format"] = Format,
+                    ["formatVersion"] = FormatVersion,
+                    ["exportedAt"] = now.ToString("O", CultureInfo.InvariantCulture),
+                    ["app"] = new JsonObject { ["version"] = typeof(TeamPackage).Assembly.GetName().Version?.ToString() },
+                    ["source"] = new JsonObject { ["os"] = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux" },
+                    ["team"] = new JsonObject
+                    {
+                        ["uid"] = team.Uid.ToString("D"), ["key"] = team.Key, ["name"] = team.Name, ["id"] = teamId,
+                        ["branchName"] = team.BranchName, ["folder"] = team.Folder,
+                    },
+                    ["schema"] = new JsonObject { ["migrations"] = new JsonArray(AppliedMigrations(c).Select(m => (JsonNode?)m).ToArray()) },
+                    ["tables"] = tableList,
+                    ["files"] = fileList,
+                    ["repos"] = repoList,
+                    ["secrets"] = secrets,
+                    ["bindings"] = bindings,
+                    ["excluded"] = excluded,
+                    ["notCarried"] = skippedList,
+                };
+                var entry = zip.CreateEntry(ManifestEntry, CompressionLevel.Optimal);
+                using var es = entry.Open();
+                es.Write(Encoding.UTF8.GetBytes(manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+            }
+
+            ct.ThrowIfCancellationRequested();
+            File.Move(partial, destFile, overwrite: true);
+            return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count);
+        }
+        catch
+        {
+            TryDelete(partial);
+            throw;
+        }
+        finally
+        {
+            try { if (Directory.Exists(bundleDir)) Directory.Delete(bundleDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    internal sealed record SourceTeam(long Id, string Name, string Key, Guid Uid, string? Folder, string? BranchName);
+
+    private static SourceTeam ReadTeam(SqliteConnection c, long teamId)
+    {
+        using var cmd = c.Command("SELECT name, key, uid, folder, branch_name FROM teams WHERE id = $t;", ("$t", teamId));
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) throw new InvalidOperationException($"there is no team {teamId}");
+        var uid = r.IsDBNull(2) ? throw new InvalidOperationException("the team has no uid yet") : TeamKeys.UidOf((byte[])r.GetValue(2));
+        return new SourceTeam(teamId, r.GetString(0), r.IsDBNull(1) ? "" : r.GetString(1), uid, r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4));
+    }
+
+    private static IReadOnlyList<string> AppliedMigrations(SqliteConnection c)
+    {
+        var list = new List<string>();
+        using var cmd = c.Command("SELECT name FROM schema_migrations ORDER BY name;");
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) list.Add(r.GetString(0));
+        return list;
+    }
+
+    private static bool TableExists(SqliteConnection c, string name) =>
+        c.ScalarLong("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = $n;", ("$n", name)) > 0;
+
+    /// <summary>The names of the team's variables; the values are never read.</summary>
+    private static IEnumerable<string> EnvNames(SqliteConnection c, long teamId)
+    {
+        try
+        {
+            return JsonNode.Parse(c.ScalarString("SELECT env FROM teams WHERE id = $t;", ("$t", teamId)) ?? "{}") is JsonObject o
+                ? o.Select(p => p.Key).OrderBy(n => n, StringComparer.Ordinal).ToList() : [];
+        }
+        catch (JsonException) { return []; }
+    }
+
+    private static IEnumerable<JsonObject> ReadObjects(SqliteConnection c, string sql, params (string, object?)[] args)
+    {
+        using var cmd = c.Command(sql, args);
+        using var r = cmd.ExecuteReader();
+        var list = new List<JsonObject>();
+        while (r.Read())
+        {
+            var o = new JsonObject();
+            for (var i = 0; i < r.FieldCount; i++) o[r.GetName(i)] = ToNode(r.GetValue(i));
+            list.Add(o);
+        }
+        return list;
+    }
+
+    /// <summary>One value as JSON: a blob is {"$b64": "..."}.</summary>
+    internal static JsonNode? ToNode(object value) => value switch
+    {
+        DBNull => null,
+        long l => JsonValue.Create(l),
+        int i => JsonValue.Create((long)i),
+        double d => JsonValue.Create(d),
+        string s => JsonValue.Create(s),
+        byte[] b => new JsonObject { ["$b64"] = Convert.ToBase64String(b) },
+        _ => JsonValue.Create(Convert.ToString(value, CultureInfo.InvariantCulture)),
+    };
+
+    private static long WriteRows(SqliteConnection c, PackageTable t, SourceTeam team, Stream output)
+    {
+        var columns = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
+        using var cmd = c.Command($"SELECT {columns} FROM \"{t.Name}\" WHERE {t.Where};",
+            ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name)));
+        using var r = cmd.ExecuteReader();
+        long rows = 0;
+        while (r.Read())
+        {
+            var o = new JsonObject();
+            for (var i = 0; i < t.Columns.Count; i++)
+                // The team's variables are listed by name in the manifest; their sealed values never leave this computer.
+                o[t.Columns[i]] = t.Name == "teams" && t.Columns[i] == "env" ? JsonValue.Create("{}") : ToNode(r.GetValue(i));
+            var line = Encoding.UTF8.GetBytes(o.ToJsonString() + "\n");
+            output.Write(line);
+            rows++;
+        }
+        return rows;
+    }
+
+    private static (string Sha, long Count) WriteEntry(ZipArchive zip, string name, Func<Stream, long> write)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var es = entry.Open();
+        using var hasher = new HashingStream(es);
+        var count = write(hasher);
+        return (hasher.Finish(), count);
+    }
+
+    private static (string Sha, long Size) CopyEntry(ZipArchive zip, string name, string file)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var es = entry.Open();
+        using var hasher = new HashingStream(es);
+        using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        input.CopyTo(hasher);
+        return (hasher.Finish(), hasher.Length);
+    }
+
+    /// <summary>A file that looks like a sign-in, a key or a token: never put in a package.</summary>
+    internal static bool LooksLikeCredential(string relative)
+    {
+        var parts = relative.Split('/');
+        var name = parts[^1];
+        if (parts.Any(p => p is ".ssh" or ".gnupg" or ".aws" or ".azure" or ".kube" or ".docker")) return true;
+        if (parts.Contains("gh") && parts.Contains(".config")) return true;
+        return name.Contains("credential", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("token", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("secret", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("auth.json", StringComparison.OrdinalIgnoreCase)
+            || name.Equals(".netrc", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".pem", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The files a package carries: the team's documents, its members' homes, its transcripts.</summary>
+    private static IEnumerable<(string Relative, string Absolute)> FilesOf(ExportSource source, string teamName, JsonArray excluded)
+    {
+        var list = new List<(string, string)>();
+        void Walk(string root, string prefix, Func<string, bool> inside)
+        {
+            if (!Directory.Exists(root)) return;
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var rel = prefix + Path.GetRelativePath(root, file).Replace('\\', '/');
+                if (!inside(rel)) continue;
+                if (LooksLikeCredential(rel)) { excluded.Add(new JsonObject { ["path"] = rel, ["why"] = "sign-in or secret" }); continue; }
+                list.Add((rel, file));
+            }
+        }
+        Walk(source.TeamRoot, "team/", rel => rel.StartsWith("team/documents/", StringComparison.Ordinal)
+            || (rel.StartsWith("team/members/", StringComparison.Ordinal) && rel.Split('/') is { Length: > 4 } p && p[3] == "home"));
+        if (source.TranscriptsRoot is { } transcripts) Walk(transcripts, "transcripts/", _ => true);
+        _ = teamName;
+        return list;
+    }
+
+    /// <summary>A write-only stream that hashes and counts what passes through it.</summary>
+    private sealed class HashingStream(Stream inner) : Stream
+    {
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private long _length;
+
+        public string Finish() => Convert.ToHexString(_hash.GetHashAndReset()).ToLowerInvariant();
+        public override void Write(byte[] buffer, int offset, int count) { _hash.AppendData(buffer, offset, count); inner.Write(buffer, offset, count); _length += count; }
+        public override void Write(ReadOnlySpan<byte> buffer) { _hash.AppendData(buffer); inner.Write(buffer); _length += buffer.Length; }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _length;
+        public override long Position { get => _length; set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) _hash.Dispose(); base.Dispose(disposing); }
+    }
+}

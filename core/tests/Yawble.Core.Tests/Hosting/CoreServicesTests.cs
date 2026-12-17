@@ -104,6 +104,22 @@ public class CoreServicesTests
     }
 
     [Fact]
+    public async Task TheBusKnowsADeliverablesOpenCards_FromTheComposedBoard()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+        await core.Bus.CreateTeamAsync("Photos", ct: Ct);
+        var has = Assert.IsType<Func<long, bool>>(core.Bus.HasOpenCard);
+        Assert.False(has(41));
+        var open = core.Board.Store.AddCard("Photos", null, null, "Build it", "spec", "queued", Yawble.Core.Board.Lanes.Todo, 41);
+        Assert.True(has(41));
+        Assert.False(has(42));
+        core.Board.Store.AddCard("Photos", null, null, "Done one", "spec", "done", Yawble.Core.Board.Lanes.Done, 42);
+        Assert.False(has(42));
+        Assert.NotNull(open);
+    }
+
+    [Fact]
     public async Task TheCoreComposesOverAnEmptyDataFolder_WithEveryRequiredMemberSet()
     {
         await using var composed = await Composed.StartAsync();

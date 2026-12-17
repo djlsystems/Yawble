@@ -164,9 +164,9 @@ public class RetroTests
     }
 
     [Fact]
-    public async Task AClosedDeliverable_GetsNoRetro_HoweverEventful()
+    public async Task AClosedDeliverable_GetsARetro_WhenEventful()
     {
-        // Two pieces of work and a failed run, then the person closes it: closed (and expired) deliverables were not completed.
+        // Two pieces of work and a failed run, then the person closes it.
         var runner = new ScriptedRunner()
             .On("Alpha/Manager", async (run, ct) =>
             {
@@ -190,6 +190,34 @@ public class RetroTests
             using var store = db.OpenStore();
             Assert.True(store.DeliverableEnded(root.Seq));
             Assert.False(store.DeliverableDeclared(root.Seq));
+            var retro = Assert.Single(Retros(store));
+            Assert.Equal(root.Seq, BusStore.RetroOf(retro));
+            Assert.Equal($"Deliverable {root.Seq} was closed: do its retrospective (skills_get retrospective).", Payload.Field(retro, "text"));
+            Assert.Null(BusStore.CheckpointWindowOf(retro));
+        }
+    }
+
+    [Fact]
+    public async Task AClosedDeliverable_GetsNoRetro_WhenUneventful()
+    {
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource)) await run.TellAsync("Ada", "fix the typo", ct);
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("done", ct); return RunResult.Ok; });
+        var (db, engine) = await Team(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "tiny", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            await engine.CloseDeliverableAsync("Alpha", root.Seq, "not needed", Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after close");
+            using var store = db.OpenStore();
+            Assert.True(store.DeliverableEnded(root.Seq));
             Assert.Empty(Retros(store));
         }
     }
@@ -361,9 +389,9 @@ public class RetroTests
         }
     }
 
-    /// <summary>An expired deliverable gets no retro: two pieces of work and a failed run (eventful), then it expires.</summary>
+    /// <summary>An expired eventful deliverable gets a retro: two pieces of work and a failed run, then it expires.</summary>
     [Fact]
-    public async Task AnExpiredDeliverable_GetsNoRetro_HoweverEventful()
+    public async Task AnExpiredDeliverable_GetsARetro_WhenEventful()
     {
         using var db = new TempDb();
         var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero));
@@ -396,6 +424,180 @@ public class RetroTests
             using var store = db.OpenStore();
             Assert.Contains(store.Deliverable(root.Seq), m => m.Type == MessageTypes.DeliverableExpired);
             Assert.False(store.DeliverableDeclared(root.Seq));
+            var retro = Assert.Single(Retros(store));
+            Assert.Equal(root.Seq, BusStore.RetroOf(retro));
+            Assert.Equal($"Deliverable {root.Seq} expired: do its retrospective (skills_get retrospective).", Payload.Field(retro, "text"));
+        }
+    }
+
+    [Fact]
+    public async Task AnExpiredDeliverable_GetsNoRetro_WhenUneventful()
+    {
+        using var db = new TempDb();
+        var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero));
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource)) await run.TellAsync("Ada", "fix the typo", ct);
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("done", ct); return RunResult.Ok; });
+        var engine = new BusEngine(new BusStore(db.ConnectionString, clock), runner,
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+        await using (engine)
+        {
+            await engine.CreateTeamAsync("Alpha", ct: Ct);
+            await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+            await engine.StartAsync(Ct);
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "tiny", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            clock.Advance(TimeSpan.FromDays(30));
+            Assert.Equal(1, await engine.SweepExpiryAsync(clock.Now, Ct));
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after expiry");
+            using var store = db.OpenStore();
+            Assert.Contains(store.Deliverable(root.Seq), m => m.Type == MessageTypes.DeliverableExpired);
+            Assert.Empty(Retros(store));
+        }
+    }
+
+    // ------------------------------------------------------------------ checkpoints of a long open deliverable
+
+    /// <summary>
+    /// The person's "first" has the Manager tell Ada (whose run always fails); "second" and "third" tell her again; "finish" declares
+    /// the deliverable and reads its digest in that run. A retro item's run reads its digest too.
+    /// </summary>
+    private static ScriptedRunner CheckpointScript(List<string> checkpointDigests, List<string> finalDigests)
+    {
+        return new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => BusStore.RetroOf(m) is not null))
+                {
+                    checkpointDigests.Add((await Call(run, "deliverable_digest", [])).Text);
+                    return RunResult.Ok;
+                }
+                var text = run.Items.Select(m => Payload.Field(m, "text")).FirstOrDefault(t => t is not null);
+                if (text == "finish")
+                {
+                    await run.DeliverableCompleteAsync("done", ct);
+                    finalDigests.Add((await Call(run, "deliverable_digest", [])).Text);
+                }
+                else if (run.Items.Any(m => m.Source == MessageTypes.PersonSource)) await run.TellAsync("Ada", text ?? "go", ct);
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", (_, _) => Task.FromResult(RunResult.Fail("crashed")));
+    }
+
+    private static async Task<(TempDb Db, BusEngine Engine, DeliverableExpiryTests.ManualClock Clock)> ClockedTeam(ScriptedRunner runner)
+    {
+        var db = new TempDb();
+        var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero));
+        var engine = new BusEngine(new BusStore(db.ConnectionString, clock), runner,
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        await engine.StartAsync(Ct);
+        return (db, engine, clock);
+    }
+
+    [Fact]
+    public async Task AnEventfulOpenDeliverable_GetsOneCheckpointPerWindow_AndTheFinalRetroCoversOnlyTheRest()
+    {
+        var checkpoints = new List<string>();
+        var finals = new List<string>();
+        var (db, engine, clock) = await ClockedTeam(CheckpointScript(checkpoints, finals));
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "first", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            using var store = db.OpenStore();
+
+            clock.Advance(TimeSpan.FromHours(1));
+            Assert.Equal(0, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct)); // not open long enough
+            clock.Advance(TimeSpan.FromHours(4));
+            Assert.Equal(1, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct));
+            Assert.Equal(0, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct)); // once per window
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after the first checkpoint");
+            var first = Assert.Single(Retros(store));
+            Assert.Equal(root.Seq, BusStore.RetroOf(first));
+            Assert.NotNull(BusStore.CheckpointWindowOf(first));
+            Assert.False(store.RetroQueued(root.Seq)); // a checkpoint is not the final retro
+            var one = Assert.Single(checkpoints);
+            Assert.Contains("Window: checkpoint retro, from the start of the deliverable", one);
+            Assert.Contains("runs not completed 1;", one);
+
+            // Nothing new happened: a whole window later, still none.
+            clock.Advance(TimeSpan.FromHours(5));
+            Assert.Equal(0, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct));
+
+            // Something eventful happens, and the window is over: the second checkpoint covers only the part since the first.
+            await engine.PersonTellAsync("Alpha", "Manager", "second", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after second");
+            Assert.Equal(1, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct));
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after the second checkpoint");
+            Assert.Equal(2, checkpoints.Count);
+            Assert.Contains("Window: checkpoint retro, between the previous checkpoint and this one", checkpoints[1]);
+            Assert.Contains("runs not completed 1;", checkpoints[1]); // only the new failure, not the first one again
+            var second = Retros(store).Last();
+            Assert.Equal(BusStore.CheckpointWindowOf(first)!.Value.Until, BusStore.CheckpointWindowOf(second)!.Value.Since);
+
+            // The rest: one more failure, then it is declared. Its retro covers only what came after the second checkpoint.
+            await engine.PersonTellAsync("Alpha", "Manager", "third", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after third");
+            await engine.PersonTellAsync("Alpha", "Manager", "finish", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after finish");
+            var final = Assert.Single(finals);
+            Assert.Contains("Window: since the last checkpoint", final);
+            Assert.Contains("runs not completed 1;", final);
+            Assert.DoesNotContain("whole deliverable", final);
+        }
+    }
+
+    [Fact]
+    public async Task ARestThatIsUneventful_GetsNoFinalRetro_AfterACheckpoint()
+    {
+        var checkpoints = new List<string>();
+        var finals = new List<string>();
+        var (db, engine, clock) = await ClockedTeam(CheckpointScript(checkpoints, finals));
+        using (db)
+        await using (engine)
+        {
+            var root = await engine.PersonTellAsync("Alpha", "Manager", "first", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            clock.Advance(TimeSpan.FromHours(5));
+            Assert.Equal(1, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct));
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after the checkpoint");
+            await engine.PersonTellAsync("Alpha", "Manager", "finish", root.Seq, Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet after finish");
+            using var store = db.OpenStore();
+            Assert.True(store.DeliverableDeclared(root.Seq));
+            Assert.Single(Retros(store)); // the checkpoint only: what is left was uneventful
+            Assert.False(store.RetroQueued(root.Seq));
+            Assert.Single(finals); // the Manager's own look is not a retro: the whole deliverable, as ever
+            Assert.Contains("Window: whole deliverable", finals[0]);
+        }
+    }
+
+    [Fact]
+    public async Task AnUneventfulOpenDeliverable_GetsNoCheckpoint_HoweverLongOpen()
+    {
+        var runner = new ScriptedRunner()
+            .On("Alpha/Manager", async (run, ct) =>
+            {
+                if (run.Items.Any(m => m.Source == MessageTypes.PersonSource)) await run.TellAsync("Ada", "fix the typo", ct);
+                return RunResult.Ok;
+            })
+            .On("Alpha/Ada", async (run, ct) => { await run.HandbackAsync("done", ct); return RunResult.Ok; });
+        var (db, engine, clock) = await ClockedTeam(runner);
+        using (db)
+        await using (engine)
+        {
+            await engine.PersonTellAsync("Alpha", "Manager", "tiny", ct: Ct);
+            await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+            clock.Advance(TimeSpan.FromHours(10));
+            Assert.Equal(0, await engine.SweepRetroCheckpointsAsync(clock.Now, Ct));
+            using var store = db.OpenStore();
             Assert.Empty(Retros(store));
         }
     }

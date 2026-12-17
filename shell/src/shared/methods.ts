@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunView, TaskStopAnswer } from './coreTypes';
+import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
 import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
@@ -638,6 +638,10 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: number }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
+  'teams.exportTeam': m<{ teamId: number; path: string }, { path: string; bytes: number; key: string; name: string }>(),
+  'teams.packageProgress': m<Record<string, never>, { op: 'export' | 'import' | null; step: string | null; percent: number; running: boolean }>(),
+  'teams.importPreview': m<{ path: string; name?: string }, ImportPreviewAnswer>(),
+  'teams.importApply': m<{ path: string; name?: string }, { teamId: number; name: string; key: string; needs: string[] }>(),
   'teams.drain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.cancelDrain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.drainStatus': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),

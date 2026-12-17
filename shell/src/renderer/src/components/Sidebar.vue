@@ -61,7 +61,7 @@ const dotTitle = (t: TeamSummary) => [limitOf(t) ? headerText(limitOf(t)!) : tea
 const emit = defineEmits<{
   newChat: []; openConversation: [id: string]; openTeam: [id: number]; go: [view: View]; logs: [];
   teamDocuments: []; teamDeliverables: [];
-  rename: [id: string, title: string]; remove: [id: string]; newTeam: []; collapse: []; expand: []; command: [id: string];
+  rename: [id: string, title: string]; remove: [id: string]; newTeam: []; importTeam: []; collapse: []; expand: []; command: [id: string];
 }>();
 
 const railPlaces: { view: View; label: string; icon: string }[] = [
@@ -152,6 +152,7 @@ function finishRename(id: string) {
         </span>
       </button>
       <button class="item small muted" v-change data-test="new-team" @click="emit('newTeam')"><Icon name="plus" :size="15" />New team</button>
+      <button v-if="!remote" class="item small muted" v-change data-test="import-team" @click="emit('importTeam')"><Icon name="export" :size="15" />Import team</button>
 
       <h3>Chats</h3>
       <LoadingNote v-if="loading?.chats" class="side-note" text="Loading chats…" />
