@@ -80,6 +80,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct)));
         routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
         routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
+        // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
+        // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
+        routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
         routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
@@ -114,6 +117,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
     }
+
+    private static JsonObject PackageProgressJson(Teams.PackageProgress? v) => new()
+    {
+        ["op"] = v?.Op, ["step"] = v?.Step, ["percent"] = v?.Percent ?? 0,
+        ["running"] = v is not null && v.Step is not ("done" or "failed" or "cancelled"),
+    };
 
     private static JsonObject ExportJson(Teams.ExportResult r) => new() { ["path"] = r.Path, ["bytes"] = r.Bytes, ["key"] = r.TeamKey, ["name"] = r.TeamName };
 

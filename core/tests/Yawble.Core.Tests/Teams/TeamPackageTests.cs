@@ -422,6 +422,248 @@ public class TeamPackageTests : IDisposable
         foreach (var t in carried) foreach (var space in t.Spaces.Values) Assert.Contains(carried, x => x.Name == TeamPackageSchema.Owner(space).Table);
     }
 
+    /// <summary>A source team with two transcript files, exported, and a target with a transcripts folder of its own for another team.</summary>
+    private async Task<(string File, Computer Target, string Temp)> ImportSetup()
+    {
+        var (source, id) = await SourceWithAlpha();
+        var run = Path.Combine(source.Root, "data", "transcripts", "Alpha", "run1");
+        Directory.CreateDirectory(run);
+        File.WriteAllText(Path.Combine(run, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(run, "b.txt"), "b");
+        var file = Export(source, id);
+        var target = await NewComputer("target");
+        var temp = Path.Combine(_dir, "temp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        return (file, target, temp);
+    }
+
+    private static ImportContext ContextOf(Computer target, string temp, Action<string, int>? progress, CancellationToken? cancel = null) => new()
+    {
+        AppRoot = target.Root,
+        DataDir = Path.Combine(target.Root, "data"),
+        BranchPartRefusal = _ => null,
+        KeyTaken = _ => false,
+        FolderTaken = _ => false,
+        Bundler = target.Git,
+        BackupDir = Path.Combine(target.Root, "data", "backups"),
+        TempDir = temp,
+        Progress = progress,
+        Cancel = cancel ?? Ct,
+    };
+
+    private static void AssertNothingLeft(Computer target, string temp, long rows)
+    {
+        Assert.Equal(rows, target.Scalar("SELECT (SELECT count(*) FROM teams) + (SELECT count(*) FROM members) + (SELECT count(*) FROM messages) + (SELECT count(*) FROM board_cards);"));
+        Assert.False(Directory.Exists(target.Teams), "no teams folder");
+        Assert.False(Directory.Exists(Path.Combine(target.Root, "data", "transcripts")), "no transcripts folder");
+        Assert.False(Directory.Exists(Path.Combine(target.Root, "data", "backups")), "no backup folder");
+        Assert.Empty(Directory.GetFileSystemEntries(temp));
+    }
+
+    private const string Rows = "SELECT (SELECT count(*) FROM teams) + (SELECT count(*) FROM members) + (SELECT count(*) FROM messages) + (SELECT count(*) FROM board_cards);";
+
+    // Each point the import can fail at: the step's name and which of its reports fails (files report once before and once per file).
+    [Theory]
+    [InlineData("checking", 1)]
+    [InlineData("staging", 1)]
+    [InlineData("rows", 1)]
+    [InlineData("preparing", 1)]
+    [InlineData("files", 1)]
+    [InlineData("files", 3)]
+    [InlineData("files", 5)]
+    [InlineData("repositories", 1)]
+    [InlineData("repositories", 2)]
+    [InlineData("finishing", 1)]
+    [InlineData("merging", 1)]
+    public async Task AFailureAtAnyStep_LeavesNoRow_NoFolder_NoTranscripts_NoBackup_AndNoStagingFolder(string failAt, int occurrence)
+    {
+        var (file, target, temp) = await ImportSetup();
+        var rowsBefore = target.Scalar(Rows);
+        var seen = 0;
+        var ctx = ContextOf(target, temp, (step, _) =>
+        {
+            if (step == failAt && ++seen == occurrence) throw new IOException("injected failure at " + failAt);
+        });
+
+        Assert.Throws<IOException>(() => TeamPackageImport.Apply(file, target.Db.ConnectionString, null, ctx));
+
+        Assert.Equal(occurrence, seen);
+        AssertNothingLeft(target, temp, rowsBefore);
+    }
+
+    [Theory]
+    [InlineData("files", 5)]
+    [InlineData("repositories", 2)]
+    [InlineData("merging", 1)]
+    public async Task ACancelAtAStep_RemovesWhatTheImportMade(string cancelAt, int occurrence)
+    {
+        var (file, target, temp) = await ImportSetup();
+        var rowsBefore = target.Scalar(Rows);
+        using var cts = new CancellationTokenSource();
+        var seen = 0;
+        var ctx = ContextOf(target, temp, (step, _) =>
+        {
+            if (step == cancelAt && ++seen == occurrence) cts.Cancel();
+        }, cts.Token);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => TeamPackageImport.Apply(file, target.Db.ConnectionString, null, ctx));
+
+        AssertNothingLeft(target, temp, rowsBefore);
+    }
+
+    [Fact]
+    public async Task AFailedImport_KeepsWhatWasAlreadyInATranscriptsFolderOfTheSameName()
+    {
+        var (file, target, temp) = await ImportSetup();
+        var mine = Path.Combine(target.Root, "data", "transcripts", "Alpha", "older");
+        Directory.CreateDirectory(mine);
+        File.WriteAllText(Path.Combine(mine, "keep.txt"), "keep");
+        var seen = 0;
+        var ctx = ContextOf(target, temp, (step, _) =>
+        {
+            if (step == "files" && ++seen == 5) throw new IOException("disk full");
+        });
+
+        Assert.Throws<IOException>(() => TeamPackageImport.Apply(file, target.Db.ConnectionString, null, ctx));
+
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(mine, "keep.txt")));
+        Assert.Equal(["older"], Directory.GetDirectories(Path.Combine(target.Root, "data", "transcripts", "Alpha")).Select(Path.GetFileName).ToArray());
+        Assert.False(Directory.Exists(target.Teams));
+    }
+
+    [Fact]
+    public async Task AFailedRestoreOfARepository_ThroughTheEngine_LeavesNothing_AndTheProgressSaysFailed()
+    {
+        var (file, target, temp) = await ImportSetup();
+        var rowsBefore = target.Scalar(Rows);
+        var seen = new List<PackageProgress>();
+        target.Engine.PackageProgressChanged += seen.Add;
+        target.Git.FailRestore = true;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => target.Engine.ImportTeamAsync(file, null, Ct));
+
+        Assert.Equal(rowsBefore, target.Scalar(Rows));
+        Assert.False(Directory.Exists(target.Teams));
+        Assert.False(Directory.Exists(Path.Combine(target.Root, "data", "transcripts")));
+        Assert.Equal("failed", target.Engine.PackageProgressNow!.Step);
+        Assert.All(seen, p => Assert.Equal("import", p.Op));
+        Assert.Contains(seen, p => p.Step == "repositories");
+        Assert.DoesNotContain(seen, p => p.Step == "done");
+        _ = temp;
+    }
+
+    [Fact]
+    public async Task Import_ReportsItsStepsWithRisingPercent_AndEndsAtDone()
+    {
+        var (file, target, temp) = await ImportSetup();
+        var seen = new List<PackageProgress>();
+        target.Engine.PackageProgressChanged += seen.Add;
+        Assert.Null(target.Engine.PackageProgressNow);
+
+        await target.Engine.ImportTeamAsync(file, null, Ct);
+
+        Assert.Equal(["checking", "staging", "rows", "preparing", "files", "repositories", "finishing", "merging", "done"], seen.Select(p => p.Step).Distinct().ToArray());
+        Assert.Equal(seen.Select(p => p.Percent).OrderBy(n => n).ToArray(), seen.Select(p => p.Percent).ToArray());
+        Assert.Equal(new PackageProgress("import", "done", 100), target.Engine.PackageProgressNow);
+        _ = temp;
+    }
+
+    [Fact]
+    public async Task Export_ReportsItsStepsWithRisingPercent_AndEndsAtDone_AndAFailureEndsAsFailed()
+    {
+        var (source, id) = await SourceWithAlpha();
+        var seen = new List<PackageProgress>();
+        source.Engine.PackageProgressChanged += seen.Add;
+
+        Export(source, id);
+
+        Assert.Equal(["pausing", "rows", "files", "repositories", "manifest", "done"], seen.Select(p => p.Step).Distinct().ToArray());
+        Assert.All(seen, p => Assert.Equal("export", p.Op));
+        Assert.Equal(seen.Select(p => p.Percent).OrderBy(n => n).ToArray(), seen.Select(p => p.Percent).ToArray());
+        Assert.Equal(100, source.Engine.PackageProgressNow!.Percent);
+
+        source.Engine.TeamBundler = new ThrowingBundler();
+        await Assert.ThrowsAsync<BusRefusal>(() => source.Engine.ExportTeamAsync(id, Path.Combine(_dir, "bad.yawble-team"), Ct));
+        Assert.Equal("failed", source.Engine.PackageProgressNow!.Step);
+        Assert.False(File.Exists(Path.Combine(_dir, "bad.yawble-team.partial")));
+    }
+
+    [Fact]
+    public async Task AnExportCancelledMidWay_LeavesNoFile_AndSaysCancelled()
+    {
+        var (source, id) = await SourceWithAlpha();
+        using var cts = new CancellationTokenSource();
+        source.Engine.PackageProgressChanged += p => { if (p.Step == "files") cts.Cancel(); };
+        var dest = Path.Combine(_dir, "cancelled.yawble-team");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.Engine.ExportTeamAsync(id, dest, cts.Token));
+
+        Assert.False(File.Exists(dest));
+        Assert.False(File.Exists(dest + ".partial"));
+        Assert.Equal("cancelled", source.Engine.PackageProgressNow!.Step);
+    }
+
+    [Fact]
+    public async Task ABoardThatLagsBehindTheTargetsOwnMessages_IsNotMoved_ABoardAtTheHead_PassesTheImport()
+    {
+        var (source, id) = await SourceWithAlpha();
+        var file = Export(source, id);
+        var target = await NewComputer("target");
+        await target.Engine.CreateTeamAsync("Beta", ct: Ct);
+        await target.Engine.AddMemberAsync("Beta", "Bob", ct: Ct);
+        await target.Engine.PersonTellAsync("Beta", "Bob", "work", ct: Ct);
+        var head = target.Scalar("SELECT max(seq) FROM messages;");
+        Assert.True(head >= 1);
+
+        // The board has read up to just before the target's last messages: it still has them to read, so the cursor stays.
+        var lag = head - 1;
+        target.Exec("INSERT OR REPLACE INTO board_cursor (id, seq) VALUES (1, $s);", ("$s", lag));
+        var first = await target.Engine.ImportTeamAsync(file, null, Ct);
+        Assert.Equal(lag, target.Scalar("SELECT seq FROM board_cursor;"));
+        Assert.True(target.Scalar("SELECT max(seq) FROM messages WHERE team_id = $t;", ("$t", first.TeamId)) > lag);
+
+        // A board at the head of the target's messages moves past the imported ones, to the last message there is.
+        var (source2, id2) = await SourceWithAlpha2();
+        var file2 = Export(source2, id2, "gamma.yawble-team");
+        var headNow = target.Scalar("SELECT max(seq) FROM messages;");
+        target.Exec("UPDATE board_cursor SET seq = $s;", ("$s", headNow));
+        var second = await target.Engine.ImportTeamAsync(file2, null, Ct);
+        Assert.Equal(target.Scalar("SELECT max(seq) FROM messages;"), target.Scalar("SELECT seq FROM board_cursor;"));
+        Assert.True(target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", second.TeamId)) >= 1);
+
+        // With no cursor row at all the import makes none.
+        target.Exec("DELETE FROM board_cursor;");
+        var (source3, id3) = await SourceWithAlpha2("Delta");
+        await target.Engine.ImportTeamAsync(Export(source3, id3, "delta.yawble-team"), null, Ct);
+        Assert.Equal(0, target.Scalar("SELECT count(*) FROM board_cursor;"));
+    }
+
+    private async Task<(Computer Source, long TeamId)> SourceWithAlpha2(string name = "Gamma")
+    {
+        var pc = await NewComputer("source-" + name);
+        var id = await pc.Engine.CreateTeamAsync(name, ct: Ct);
+        await pc.Engine.AddMemberAsync(name, "Eve", ct: Ct);
+        await pc.Engine.PersonTellAsync(name, "Eve", "start", ct: Ct);
+        return (pc, id);
+    }
+
+    [Fact]
+    public async Task TheStricterBranchPartCheck_StaysOnImport_ForAnyTeamOnThisComputer_ArchivedOnesToo()
+    {
+        var (source, id) = await SourceWithAlpha();
+        var file = Export(source, id);
+        var target = await NewComputer("target");
+        await target.Engine.CreateTeamAsync("Alpha-", ct: Ct);
+        await target.Engine.ArchiveTeamAsync("Alpha-", Ct);
+
+        var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
+
+        Assert.Contains(preview.Issues, i => i.Code == "branch_part_taken" && i.Blocking);
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportTeamAsync(file, null, Ct));
+        Assert.Equal("branch_part_taken", refused.Code);
+        Assert.Equal(1, target.Scalar("SELECT count(*) FROM teams;"));
+    }
+
     [Fact]
     public async Task TheCloudIsNotNeeded_ExportAndImportRunWithNoLinkAndNoAccount()
     {

@@ -13,6 +13,27 @@ public sealed partial class BusEngine
     /// <summary>The part of an export and an import that runs git. Tests give it a fake.</summary>
     public ITeamRepoBundler TeamBundler { get; set; } = new GitRepoBundler();
 
+    private PackageProgress? _packageProgress;
+
+    /// <summary>Raised at each step of an export or an import (never under the gate's wait): the shell shows it as a bar.</summary>
+    public event Action<PackageProgress>? PackageProgressChanged;
+
+    /// <summary>
+    /// Where the latest export or import is, or null when none ran since start. A step of done, failed or cancelled ends it.
+    /// Read without the gate, so it answers while the work runs.
+    /// </summary>
+    public PackageProgress? PackageProgressNow => Volatile.Read(ref _packageProgress);
+
+    private void ReportPackage(string op, string step, int percent)
+    {
+        var p = new PackageProgress(op, step, Math.Clamp(percent, 0, 100));
+        Volatile.Write(ref _packageProgress, p);
+        try { PackageProgressChanged?.Invoke(p); }
+        catch (Exception) { /* a listener must not fail the work */ }
+    }
+
+    private static string EndStep(Exception e) => e is OperationCanceledException ? "cancelled" : "failed";
+
     /// <summary>
     /// Writes the team to <paramref name="destFile"/>. The team is paused and drained first (an archived team has nothing to
     /// drain); a drain that does not finish refuses the export. The team stays paused afterwards.
@@ -20,24 +41,36 @@ public sealed partial class BusEngine
     public async Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
-        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
-        if (!team.Archived)
-        {
-            await DrainTeamAsync(team.Name, ct);
-            if (!await WaitDrainedAsync(team.Name, ct))
-                throw new BusRefusal("not_drained", $"'{team.Name}' did not finish pausing, so it was not exported. Nothing was changed.");
-        }
-        var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
-        var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+        ReportPackage("export", "pausing", 0);
         try
         {
-            var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock), ct);
-            Log($"team {team.Name}: exported to {destFile}");
-            return result;
+            var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+            if (!team.Archived)
+            {
+                await DrainTeamAsync(team.Name, ct);
+                if (!await WaitDrainedAsync(team.Name, ct))
+                    throw new BusRefusal("not_drained", $"'{team.Name}' did not finish pausing, so it was not exported. Nothing was changed.");
+            }
+            var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
+            var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+            try
+            {
+                // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
+                var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct), ct);
+                Log($"team {team.Name}: exported to {destFile}");
+                ReportPackage("export", "done", 100);
+                return result;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
+            {
+                throw new BusRefusal("export_failed", $"'{team.Name}' was not exported: {e.Message}. It stays paused.");
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
+        catch (Exception e)
         {
-            throw new BusRefusal("export_failed", $"'{team.Name}' was not exported: {e.Message}. It stays paused.");
+            ReportPackage("export", EndStep(e), PackageProgressNow?.Percent ?? 0);
+            throw;
         }
     }
 
@@ -80,7 +113,10 @@ public sealed partial class BusEngine
                 Bundler = TeamBundler,
                 BackupDir = Path.Combine(root, "data", "backups"),
                 Clock = _store.Clock,
+                Progress = (step, percent) => ReportPackage("import", step, percent),
+                Cancel = ct,
             };
+            ReportPackage("import", "checking", 0);
             try
             {
                 var result = TeamPackageImport.Apply(file, _store.ConnectionString, newName, ctx);
@@ -88,7 +124,16 @@ public sealed partial class BusEngine
                 Log($"team {result.Name}: imported from {file}, paused");
                 return result;
             }
-            catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+            catch (PackageRefusal e)
+            {
+                ReportPackage("import", "failed", PackageProgressNow?.Percent ?? 0);
+                throw new BusRefusal(e.Code, e.Message);
+            }
+            catch (Exception e)
+            {
+                ReportPackage("import", EndStep(e), PackageProgressNow?.Percent ?? 0);
+                throw;
+            }
         }, ct);
 
     /// <summary>The refusal text when another team's branch part is this name's, else null. Under the gate.</summary>
