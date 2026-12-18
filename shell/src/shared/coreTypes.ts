@@ -437,10 +437,10 @@ export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */
 export interface NeedsYouList { entries: NeedsYouEntry[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
-export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
+export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: Ident[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
 export interface DeliverableSummary {
-  id: number; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
+  id: Ident; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
   busy: string[]; ending: string | null; startedAt: string; lastAt: string; messages: number;
   /** An ended deliverable's recorded end; for an expired one its last real activity, not the expiry time (older cores: absent). */
   endedAt?: string | null;
@@ -456,7 +456,7 @@ export interface DeliverableSummary {
    * A Manager's retrospective: the completed deliverable it looks back on; null (older cores: absent) for any other. The
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
-  retroOf?: number | null;
+  retroOf?: Ident | null;
   /** The warning on an open deliverable about to expire that waits on the person's answer; null otherwise (older cores: absent). */
   expiryWarning?: string | null;
   /**
@@ -636,7 +636,7 @@ export interface DeliverablesListAnswer {
   now: string;
 }
 /** waiting: as BoardCard's (a finished card outside Done waits on the Manager); an older core sends none. */
-export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
+export interface DeliverableCardRow { id: Ident; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
 export type DeliverableMessageKind = 'instruction' | 'progress' | 'handback' | 'blocked' | 'decision' | 'completed' | 'failed' | 'stopped' | 'done' | 'closed' | 'expired';
 export interface DeliverableMessage { seq: number; at: string; kind: DeliverableMessageKind | string; from: string | null; member: string | null; text: string | null }
 export interface DeliverableDetail { deliverable: DeliverableRow; cards: DeliverableCardRow[]; messages: DeliverableMessage[]; spec: string | null; backlog: boolean }
@@ -2170,7 +2170,7 @@ export interface MonitorMemberCard {
 }
 
 /** monitor.snapshot: every team in app.overview's order, with its members' cards. */
-export interface MonitorSnapshotTeam { id: number; name: string; members: MonitorMemberCard[] }
+export interface MonitorSnapshotTeam { id: TeamUid; name: string; members: MonitorMemberCard[] }
 
 /** A feed row's kind; "stopped" is a failed run whose class is stopped. */
 export type MonitorFeedKind = 'instruction' | 'completed' | 'failed' | 'stopped' | 'handback' | 'progress' | 'blocked' | 'decision' | 'done';
@@ -2261,7 +2261,7 @@ export interface PolicyGlobalInput {
 // ---- skills ----
 
 /** skills.save: adds or replaces a custom skill by name in its scope (teamId null or absent: every team). roles: manager, member or any. */
-export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: TeamUid | null };
+export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId: TeamUid | null };
 
 // ---- tasks ----
 
