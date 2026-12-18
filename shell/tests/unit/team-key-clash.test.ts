@@ -94,7 +94,7 @@ describe('the clash window', () => {
   });
 
   it('a new name: starts from the team name, the live branch check blocks a taken one, and teams.rename gets the trimmed name', async () => {
-    const { of } = await open([PART_CLASH], {
+    const { of } = await open([{ ...PART_CLASH, kind: 'key' }], {
       'teams.checkBranchName': (p) => (p.name === 'Taken'
         ? { free: false, team: 'Other', suggestion: 'Taken 2', message: 'Another team has this branch name.' } : { free: true }),
       'teams.rename': () => ({ teamId: 3, name: 'Invoices', key: 'BIL', folder: 'Billing' }),
@@ -187,5 +187,49 @@ describe('the clash window', () => {
     await flushPromises();
     expect(text('[data-test=key-clash-error]')).toContain('the org is not reachable');
     expect((el('[data-test=key-clash-cancel]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a branch name part clash offers no New name and no New key, only Later, and says where to free it', async () => {
+    await open([{ ...PART_CLASH, heldByComputer: 'OFFICE-PC' }]);
+    expect(el('[data-test=key-clash-new-name]')).toBeNull();
+    expect(el('[data-test=key-clash-new-key]')).toBeNull();
+    expect(el('[data-test=key-clash-later]')).not.toBeNull();
+    const way = text('[data-test=key-clash-way-out]');
+    expect(way).toContain('git branch name and is kept when a team is renamed');
+    expect(way).toContain('held by a team on OFFICE-PC');
+    expect(way).toContain('delete or rename that team before it has branches');
+  });
+
+  it('a part held on an unnamed computer says another computer', async () => {
+    await open([PART_CLASH]);
+    expect(text('[data-test=key-clash-way-out]')).toContain('held by a team on another computer');
+  });
+
+  it('an old key held as an alias says how to release it, and New key stays offered', async () => {
+    await open([{ ...KEY_CLASH, kind: 'alias', value: 'OLD', heldByAs: 'alias', heldByComputer: null }]);
+    expect(text('[data-test=key-clash-way-out]')).toContain('on another computer: Settings > Team (the team that holds it) > Old keys > Release OLD');
+    expect(el('[data-test=key-clash-new-key]')).not.toBeNull();
+  });
+
+  it('an alias held on a named computer says that computer', async () => {
+    await open([{ ...KEY_CLASH, kind: 'alias', value: 'OLD', heldByAs: 'alias', heldByComputer: 'BUILD-PC' }]);
+    expect(text('[data-test=key-clash-way-out]')).toContain('on BUILD-PC: Settings');
+  });
+
+  it('a key held as a key has no way-out text', async () => {
+    await open([KEY_CLASH]);
+    expect(el('[data-test=key-clash-way-out]')).toBeNull();
+  });
+
+  it('on open the window asks the recheck route and shows its answer, not the cached list', async () => {
+    const { of } = await open([KEY_CLASH], { 'teams.keyClashes.recheck': () => ({ clashes: [PART_CLASH] }) });
+    expect(of('teams.keyClashes.recheck')).toHaveLength(1);
+    expect(of('teams.keyClashes')).toHaveLength(0);
+    expect(el('[data-test=key-clash]')!.getAttribute('data-team')).toBe('u-3');
+  });
+
+  it('a core without the recheck route falls back to the plain list', async () => {
+    await open([KEY_CLASH], { 'teams.keyClashes.recheck': () => { throw new Error('unknown method'); } });
+    expect(el('[data-test=key-clash]')!.getAttribute('data-team')).toBe('u-2');
   });
 });
