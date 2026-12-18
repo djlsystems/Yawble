@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { BoardCardDetail, NetworkAsk, TeamAlert, ToolAsk } from '../../shared/coreTypes';
+import type { BoardCardDetail, NetworkAsk, TeamAlert, ToolAsk, TeamUid } from '../../shared/coreTypes';
 import { displayName } from './faces/faces';
 
 /**
@@ -7,12 +7,12 @@ import { displayName } from './faces/faces';
  * that team with the question already in the box, for the person to send or change. The Concierge only advises: the
  * person still answers the ask (Allow, Install, Move...) themselves. App.vue opens the chat when a request comes in.
  */
-export interface DiscussRequest { teamId: number | null; text: string; seq: number }
+export interface DiscussRequest { teamId: TeamUid | null; text: string; seq: number }
 
 export const discussRequest = ref<DiscussRequest | null>(null);
 let seq = 0;
 
-export function discussWithConcierge(teamId: number | null, text: string): void {
+export function discussWithConcierge(teamId: TeamUid | null, text: string): void {
   discussRequest.value = { teamId, text, seq: ++seq };
 }
 

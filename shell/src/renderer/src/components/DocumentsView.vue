@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import type { TeamSummary } from '../../../shared/coreTypes';
+import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import DocumentsBrowser from './DocumentsBrowser.vue';
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -14,7 +14,7 @@ import { useNarrow } from '../narrowScreen';
 // loading: the teams have not arrived from the core yet (the app's first overview).
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api?: YawbleApi; loading?: boolean }>();
 
-const openId = ref<number | null>(null);
+const openId = ref<TeamUid | null>(null);
 const team = computed(() => [...props.teams, ...props.archived].find((t) => t.id === openId.value) ?? null);
 /** A phone: the root's intro is left out, so the team folders start right under the title. */
 const phone = useNarrow();

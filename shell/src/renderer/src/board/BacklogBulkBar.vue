@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, BacklogItemDetail, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
@@ -99,7 +99,7 @@ const dispatchBlocked = computed(() => {
 async function dispatch() {
   if (dispatchBlocked.value) return;
   if (inFlight.value.length && !confirmAgain.value) { confirmAgain.value = true; return; }
-  let teamId: number | null = target.value === 'new' ? null : target.value;
+  let teamId: TeamUid | null = target.value === 'new' ? null : target.value;
   let noTeam: string | null = null;
   const fresh = { ...newTeam.value };
   await run('dispatch', async (i, n) => {

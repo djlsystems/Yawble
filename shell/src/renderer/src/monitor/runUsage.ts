@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { createPoll, type Poll } from '../usePoll';
 
@@ -11,7 +12,7 @@ import { createPoll, type Poll } from '../usePoll';
  * core sends it (a number); a run the core sends without one (null) is found by its team and member ("team/member").
  */
 export interface RunUsage {
-  teamId: number; team: string; member: string; runId: number | string; processes: number; memoryMb: number;
+  teamId: TeamUid; team: string; member: string; runId: number | string; processes: number; memoryMb: number;
 }
 
 /** How often the Monitor reads the runs' processes while it shows. */

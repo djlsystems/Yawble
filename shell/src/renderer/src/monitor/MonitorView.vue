@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid, Ident } from '../../../shared/coreTypes';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { cardText, headerText, headline, loadUsageHolds, usageHolds } from '../usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
@@ -41,7 +42,7 @@ import { byMemory, createRunUsagePoll, heavyRuns, RunUsageShown, usageKey, usage
  */
 const props = defineProps<{ api?: YawbleApi; pollMs?: number }>();
 const emit = defineEmits<{
-  openTeam: [teamId: number]; openTerminal: [teamId: number, memberId: number];
+  openTeam: [teamId: TeamUid]; openTerminal: [teamId: TeamUid, memberId: number];
   /** The You node was clicked: the app opens what needs the person (the Board's Needs You). */
   openNeedsYou: [];
 }>();
@@ -243,7 +244,7 @@ let busy = false;
 const DeliverablePollMs = 5000;
 const deliverablesAt = new Map<number, number>();
 /** The deliverables the wall shows, per team, for the list read aloud (and the tests): the canvas draws the same. */
-const deliverableRows = shallowRef<{ teamId: number; team: string; list: DeliverableSummary[] }[]>([]);
+const deliverableRows = shallowRef<{ teamId: TeamUid; team: string; list: DeliverableSummary[] }[]>([]);
 
 const waitHead = computed(() => headline(usageHolds.value));
 const readMembers = membersReader(api);
@@ -287,7 +288,7 @@ async function deliverableFeed(first: boolean, news: Set<string>): Promise<void>
 }
 
 /** The panel's header opens the Deliverables page at the team's deliverables; a row (a deliverable node) at that deliverable. */
-function openDeliverable(teamId: number, deliverable?: number) {
+function openDeliverable(teamId: TeamUid, deliverable?: Ident) {
   openDeliverablesPage(deliverable !== undefined ? { teamId, deliverable } : { teamId });
 }
 

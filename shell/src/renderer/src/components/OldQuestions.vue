@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { BusAnswerParams, OldDecision } from '../../../shared/coreTypes';
+import type { BusAnswerParams, OldDecision, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
@@ -13,7 +13,7 @@ import BusyLabel from './BusyLabel.vue';
 // Questions left unanswered in deliverables that have ended: one collapsed list under the team's open questions,
 // not counted in Needs You or the bell. Each can be closed as obsolete, or answered, which first asks whether to
 // reopen the deliverable and wake its Manager.
-const props = defineProps<{ decisions: OldDecision[]; teamId: number; api: YawbleApi }>();
+const props = defineProps<{ decisions: OldDecision[]; teamId: TeamUid; api: YawbleApi }>();
 const emit = defineEmits<{ changed: []; closed: [seq: number] }>();
 
 const answers = ref<Record<number, string>>({});

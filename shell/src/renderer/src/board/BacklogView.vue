@@ -2,7 +2,7 @@
 import { readOnly, vChange } from '../remoteAccess';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
-import type { BacklogAttachment, BacklogItem, BacklogItemDetail as ItemDetail, BacklogType, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogAttachment, BacklogItem, BacklogItemDetail as ItemDetail, BacklogType, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
@@ -30,7 +30,7 @@ import { type BacklogRequest } from '../deliverables/page';
  */
 // teamsLoading: the app's first overview has not arrived yet. focus: open with this item selected.
 const props = defineProps<{ teams: TeamSummary[]; teamsLoading?: boolean; api?: YawbleApi; pollMs?: number; focus?: BacklogRequest | null }>();
-const emit = defineEmits<{ openTeam: [id: number]; board: [teamId: number | null] }>();
+const emit = defineEmits<{ openTeam: [id: TeamUid]; board: [teamId: TeamUid | null] }>();
 const api = resolveApi(props.api);
 
 const tab = ref<'live' | 'archived'>('live');

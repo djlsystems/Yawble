@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid, Ident } from '../../../shared/coreTypes';
 import { ref } from 'vue';
 import { setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { deliverableTime, type DeliverableSummary } from '../../../shared/coreTypes';
@@ -13,8 +14,8 @@ import { openDeliverablesPage, deliverableItems, type ItemsOf } from '../deliver
 // A team's deliverables on its card in the Teams list: the 50 newest (TileDeliverablesShown) and every open one however old
 // (bus.deliverables lists those), last updated first, scrolling inside the tile, each with its state (the Monitor's colours
 // and icons; expired has its own), "#id title", its overall time (it opens the timeline) and the time of its last entry (an ended one: its recorded end, endedAt). A row opens the team's deliverables with that one selected.
-const props = defineProps<{ teamId: number; api: YawbleApi; pollMs?: number }>();
-const emit = defineEmits<{ open: [deliverable: number] }>();
+const props = defineProps<{ teamId: TeamUid; api: YawbleApi; pollMs?: number }>();
+const emit = defineEmits<{ open: [deliverable: Ident] }>();
 
 const list = ref<DeliverableSummary[] | null>(null);
 const failed = ref(false);

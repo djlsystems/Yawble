@@ -1,4 +1,4 @@
-import type { DeliverableSummary } from '../../shared/coreTypes';
+import type { DeliverableSummary, Ident } from '../../shared/coreTypes';
 import { errorCode, errorText } from './api';
 
 /**
@@ -31,7 +31,7 @@ export function expiryWarningText(w: Pick<DeliverableSummary, 'id' | 'question'>
 }
 
 /** An Extend's error: the core refuses an ended deliverable with already_ended (it ended meanwhile). */
-export function extendErrorText(e: unknown, deliverable: number): string {
+export function extendErrorText(e: unknown, deliverable: Ident): string {
   return errorCode(e) === 'already_ended'
     ? `#${deliverable} has already ended, so there is nothing to extend. Telling its team something in it reopens it.`
     : errorText(e);

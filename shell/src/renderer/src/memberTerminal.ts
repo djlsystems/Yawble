@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../shared/coreTypes';
 import { nextTick } from 'vue';
 import { focusMemberTerminal } from './memberPaneView';
 
@@ -8,19 +9,19 @@ import { focusMemberTerminal } from './memberPaneView';
  * showMemberTerminal caller) comes here: App opens the team page, then the member's pane is
  * switched to Terminal and scrolled into view by focusMemberTerminal(team, member).
  */
-export interface MemberRef { teamId: number; memberId: number }
+export interface MemberRef { teamId: TeamUid; memberId: number }
 
 /** memberPaneView.ts's focusMemberTerminal: the team's NAME and the member's name (what the team page keys panes by). */
 type Focus = (team: string, member: string) => void;
 /** How App opens a team's page (registered by App while it is mounted). */
-type OpenTeam = (teamId: number) => void | Promise<void>;
+type OpenTeam = (teamId: TeamUid) => void | Promise<void>;
 /** A member as the team page names it. */
-export interface MemberNames { teamId: number; team: string; member: string }
+export interface MemberNames { teamId: TeamUid; team: string; member: string }
 /**
  * Finds a member by id: in the given team when it is known (the Monitor), else in each team (remoteApi's
  * openTerminal, showMemberTerminal). App asks the core. Null: no such member (there).
  */
-type FindMember = (memberId: number, teamId?: number) => Promise<MemberNames | null>;
+type FindMember = (memberId: number, teamId?: TeamUid) => Promise<MemberNames | null>;
 
 let focus: Focus = focusMemberTerminal;
 let openTeam: OpenTeam | null = null;
@@ -36,7 +37,7 @@ export function registerTeamPage(open: OpenTeam, find: FindMember): () => void {
 export function setMemberTerminalFocus(f: Focus | null) { focus = f ?? focusMemberTerminal; }
 
 /** Opens the team page with that member's pane on Terminal, scrolled into view. Not a member of that team: nothing. */
-export function openMemberTerminal(teamId: number, memberId: number): Promise<boolean> {
+export function openMemberTerminal(teamId: TeamUid, memberId: number): Promise<boolean> {
   return open(memberId, teamId);
 }
 
@@ -45,7 +46,7 @@ export function openMemberTerminalById(memberId: number): Promise<boolean> {
   return open(memberId);
 }
 
-async function open(memberId: number, teamId?: number): Promise<boolean> {
+async function open(memberId: number, teamId?: TeamUid): Promise<boolean> {
   const m = await findMember?.(memberId, teamId).catch(() => null) ?? null;
   if (!m) return false;
   // Set first: a pane mounting with the page reads it; again after the page is there, so the scroll finds its pane.

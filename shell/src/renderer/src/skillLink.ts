@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../shared/coreTypes';
 import { ref } from 'vue';
 
 /**
@@ -5,8 +6,8 @@ import { ref } from 'vue';
  * Concierge's links to the Concierge's concierge_retros, which has no team). The
  * app opens Settings at Skills when it is set (App.vue); the Skills page selects that skill and clears it.
  */
-export const skillLink = ref<{ teamId: number | null; name: string } | null>(null);
+export const skillLink = ref<{ teamId: TeamUid | null; name: string } | null>(null);
 
-export function openSkill(teamId: number | null, name: string) {
+export function openSkill(teamId: TeamUid | null, name: string) {
   skillLink.value = { teamId, name };
 }

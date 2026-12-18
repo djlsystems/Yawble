@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid, Ident } from '../../../shared/coreTypes';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import {
@@ -23,7 +24,7 @@ import { defaultBucket, rememberedBucket } from '../charts/workChart';
 import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
   Chips, DefaultFilters, formatHash, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows,
-  summaryLine, teamUidOf, todayByHour, type Chip, type Filters, type Ident, type GoalFilter, type SortKey, type DeliverablesRequest,
+  summaryLine, teamUidOf, todayByHour, type Chip, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
 } from './page';
 
 /**
@@ -33,7 +34,7 @@ import {
  * Each row has a checkbox; with any ticked, a bar over the table offers what can be done to all of them at once.
  */
 const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
-const emit = defineEmits<{ openTeam: [teamId: number]; board: [teamId: number | null]; backlog: [] }>();
+const emit = defineEmits<{ openTeam: [teamId: TeamUid]; board: [teamId: TeamUid | null]; backlog: [] }>();
 const api = resolveApi(props.api);
 const phone = useNarrow();
 
@@ -235,13 +236,13 @@ async function readSingle(id: Ident) {
   if (reading === id) return;
   reading = id;
   try {
-    const d = await api.call(DELIVERABLES_GET, { deliverable: id as number }); // the identifier ("ENG-D12"); the shared param type still says number
+    const d = await api.call(DELIVERABLES_GET, { deliverable: id }); // the identifier ("ENG-D12")
     if (selected.value !== id) return;
     if (d?.deliverable?.id !== id) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
     single.value = d.deliverable;
   } catch (e) {
     if (selected.value !== id) return;
-    const shownId = typeof id === 'number' ? `#${id}` : id;
+    const shownId = id;
     notFound.value = (e as { code?: string })?.code === 'no_such_deliverable' ? `Deliverable ${shownId} was not found.` : `Deliverable ${shownId} could not be loaded: ${errorText(e)}`;
     selected.value = null;
   } finally { if (reading === id) reading = null; }

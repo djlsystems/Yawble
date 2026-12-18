@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import type { TeamSummary } from '../../../shared/coreTypes';
+import type { TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
@@ -34,17 +34,17 @@ import ExportTeamsDialog from './ExportTeamsDialog.vue';
 // backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
 // selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
-const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<number, number>; waitingMembers?: Record<number, string[]> }>();
-const emit = defineEmits<{ open: [teamId: number, panel?: 'deliverables', deliverable?: number]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
+const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
+const emit = defineEmits<{ open: [teamId: TeamUid, panel?: 'deliverables', deliverable?: Ident]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
 
 const cards = useBusy();
 const cardBusy = computed(() => cards.any());
-const cardDoing = (method: string, teamId: number) => cards.is('card', `${method}:${teamId}`);
-const confirmDelete = ref<number | null>(null);
+const cardDoing = (method: string, teamId: TeamUid) => cards.is('card', `${method}:${teamId}`);
+const confirmDelete = ref<TeamUid | null>(null);
 const showArchived = ref(false);
 const failure = ref<string | null>(null);
 
-function teamAction(method: CoreMethod, teamId: number, params: Record<string, unknown> = {}) {
+function teamAction(method: CoreMethod, teamId: TeamUid, params: Record<string, unknown> = {}) {
   return cards.run('card', async () => {
     failure.value = null;
     try {
@@ -57,7 +57,7 @@ function teamAction(method: CoreMethod, teamId: number, params: Record<string, u
 // Export team: ask where to save (an OS save dialog, suggested KEY-name-date.yawble-team), then the core pauses and drains the team,
 // writes the file and leaves the team paused. Shown: the outcome line, with where the file is.
 const exported = ref<string | null>(null);
-function exportTeam(t: { id: number; name: string }) {
+function exportTeam(t: { id: TeamUid; name: string }) {
   return cards.run('card', async () => {
     failure.value = null;
     exported.value = null;
@@ -74,10 +74,10 @@ function exportTeam(t: { id: number; name: string }) {
 }
 // Export several teams (the head's split button and the Details toolbar): the dialog ticks, picks one folder, exports one team at a time.
 const exportMenu = ref(false);
-const exportIds = ref<number[] | null>(null);
-function openExport(ids: number[]) { exportMenu.value = false; exportIds.value = ids; }
+const exportIds = ref<TeamUid[] | null>(null);
+function openExport(ids: TeamUid[]) { exportMenu.value = false; exportIds.value = ids; }
 const exportable = computed(() => [...props.teams, ...props.archived]);
-const deleteTeam = (t: { id: number; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
+const deleteTeam = (t: { id: TeamUid; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
 // ResizeObserver on the list itself). The buttons show icon and label while every button row really fits; as soon as
@@ -113,7 +113,7 @@ onBeforeUnmount(() => { observer?.disconnect(); availableWidth.value = Infinity;
 // shown, and an action in progress ("Pausing…").
 watch([renderedWidth, () => props.teams.map((t) => `${t.id}:${t.paused}`).join(), showArchived, cardBusy, () => props.archived.length], () => void fit());
 const gridStyle = computed(() => ({ '--tile-w': `${renderedWidth.value}px`, '--tile-h': `${tileSize.value.h}px` }));
-const lab = (method: string, id: number, idle: string, busy: string) => (cardDoing(method, id) ? busy : idle);
+const lab = (method: string, id: TeamUid, idle: string, busy: string) => (cardDoing(method, id) ? busy : idle);
 // A phone: one tile per row, the full width, as tall as its content (the @media rules); no size grips (a drag handle in a 14 px
 // gap is no tap target, and one column has nothing to size). Labels and icons as long as the row fits, as on a desktop.
 const phone = usePhone();
@@ -135,9 +135,9 @@ const tiles = computed(() => orderTeams(props.teams, teamsSort.value));
 const archivedTiles = computed(() => orderTeams(props.archived, teamsSort.value));
 // The Details view's selection: the ids ticked in one table, the active teams' or the archived teams'. Ticking in one
 // table clears the other; a team that leaves its list (archived, deleted) leaves the selection.
-const selection = ref<{ archived: boolean; ids: number[] }>({ archived: false, ids: [] });
+const selection = ref<{ archived: boolean; ids: TeamUid[] }>({ archived: false, ids: [] });
 const selectedIn = (archived: boolean) => (selection.value.archived === archived ? selection.value.ids : []);
-function select(archived: boolean, ids: number[]) { selection.value = { archived, ids }; }
+function select(archived: boolean, ids: TeamUid[]) { selection.value = { archived, ids }; }
 watch([() => props.teams, () => props.archived], () => {
   const shown = new Set((selection.value.archived ? props.archived : props.teams).map((t) => t.id));
   const ids = selection.value.ids.filter((id) => shown.has(id));

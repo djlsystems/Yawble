@@ -1,7 +1,5 @@
 import { computed, ref, type Ref } from 'vue';
-import type {
-  GitDeletePlan, GitDeleteResult, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus,
-} from '../../shared/coreTypes';
+import type { GitDeletePlan, GitDeleteResult, TeamGitBranch, TeamGitOldBranch, TeamGitResult, TeamGitStatus, TeamUid } from '../../shared/coreTypes';
 import { GIT_DELETE_PREVIEW } from '../../shared/coreTypes';
 import type { CommitRow, DeletePreview, MergePreview } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
@@ -16,7 +14,7 @@ export type DialogResult = TeamGitResult & { commitsHeading?: string | null; com
  * confirmation and preview (a delete closes them), the result line, and a reload. */
 export interface GitDeleteContext {
   api: YawbleApi;
-  which(): { teamId: number; repo?: string };
+  which(): { teamId: TeamUid; repo?: string };
   status: Ref<TeamGitStatus | null>;
   busy: Ref<string | null>;
   confirming: Ref<boolean>;

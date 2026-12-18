@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import {
@@ -31,7 +32,7 @@ import { statusLook, statusTip, timeBar } from './page';
  * with deliverables.get when opened and on every poll.
  */
 const props = defineProps<{ row: DeliverableRow; api: YawbleApi; pollMs?: number; readOnly?: boolean; phone?: boolean; goals?: readonly Goal[] | null }>();
-const emit = defineEmits<{ close: []; card: [id: number]; openTeam: [teamId: number]; board: [teamId: number]; changed: [] }>();
+const emit = defineEmits<{ close: []; card: [id: number]; openTeam: [teamId: TeamUid]; board: [teamId: TeamUid]; changed: [] }>();
 
 const detail = ref<DeliverableDetail | null>(null);
 const error = ref<string | null>(null);

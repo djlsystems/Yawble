@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import { DELIVERABLE_EXTEND, type BoardCard, type DeliverableSummary } from '../../../shared/coreTypes';
@@ -17,7 +18,7 @@ import { vChange } from '../remoteAccess';
 const props = defineProps<{ api: YawbleApi; cards: readonly BoardCard[]; pollMs?: number; team?: string }>();
 const emit = defineEmits<{ count: [n: number] }>();
 
-interface Warning { teamId: number; team: string; w: DeliverableSummary }
+interface Warning { teamId: TeamUid; team: string; w: DeliverableSummary }
 const warnings = ref<Warning[]>([]);
 const error = ref<string | null>(null);
 const busy = ref<string | null>(null);
