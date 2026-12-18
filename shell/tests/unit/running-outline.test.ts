@@ -47,6 +47,8 @@ describe('a running card has a dotted outline whose dots move clockwise', () => 
   });
 
   it('on the Teams list, only a running team card has it, and its border gives way to it', async () => {
+    // The Teams page is fetched when first opened (lazy.ts): read here, it is there at once when the nav item is clicked.
+    await import('../../src/renderer/src/components/TeamsList.vue');
     const w = mount(App, { props: { api: api(), pollMs: 60_000 } });
     await flushPromises();
     await w.get('[data-test=nav-teams]').trigger('click');
