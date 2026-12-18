@@ -114,7 +114,10 @@ public sealed class BoardProjector(BoardStore store)
         var exact = store.CardOf(team, sender, m.CorrelationId);
         // A member with no card in the deliverable is most likely on its newest open card. The Manager is not: it runs
         // every deliverable, mostly without a card of its own, so its reports go only to its card in this deliverable.
-        var card = exact ?? (IsManager(team, sender) ? null : store.OpenCardOf(team, sender));
+        // A run's own lines (progress, run ended, failed) go only to the member's card in the run's deliverable: a run for a
+        // deliverable where the member has no card writes no line on its older open card.
+        var runLine = m.Type is MessageTypes.Progress or MessageTypes.Completed or MessageTypes.Failed;
+        var card = exact ?? (IsManager(team, sender) || runLine ? null : store.OpenCardOf(team, sender));
         var p = Payload(m);
         // A tester's hand-back goes on the card it was told (and its time marker with it), not on its newest card.
         var read = m.Type == MessageTypes.Handback ? TesterRead(m, team, sender) : null;

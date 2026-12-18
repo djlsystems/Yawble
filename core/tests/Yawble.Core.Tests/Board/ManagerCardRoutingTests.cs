@@ -88,7 +88,7 @@ public class ManagerCardRoutingTests
     }
 
     [Fact]
-    public void AMemberWithNoCardInTheDeliverable_StillReportsOnItsOpenCard()
+    public void AMemberWithNoCardInTheDeliverable_WritesNoLineOnItsOpenCard()
     {
         var (db, store, p) = Board();
         using var _ = db;
@@ -96,8 +96,8 @@ public class ManagerCardRoutingTests
         var card = store.CardOf("payments", "DeveloperPriya", 20)!;
         p.Apply(M(MessageTypes.Progress, new { status = "on it" }, "payments/DeveloperPriya", 21));
         var after = store.Card(card.Id)!;
-        Assert.Equal("running", after.Status);
-        Assert.Contains(store.Trail(card.Id), t => t.Kind == "progress" && t.Text == "on it");
+        Assert.Equal(card.Status, after.Status);
+        Assert.DoesNotContain(store.Trail(card.Id), t => t.Kind == "progress" && t.Text == "on it");
     }
 
     [Theory]
