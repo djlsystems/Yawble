@@ -149,9 +149,6 @@ export const guardrailsTips = {
   clipboard:
     'Whether a program in a sandbox may use your clipboard. Only none is accepted for now: saving any other choice is refused, so a sandboxed ' +
     'program never reads or writes your clipboard. For example, an agent cannot see a password you just copied.',
-  backend:
-    "The part of the operating system that walls each run off from the rest of this computer: ProcessContainer on Windows, bubblewrap on Linux, " +
-    'Seatbelt on macOS. For example, on Windows every run is a ProcessContainer.',
   guardrailCheck:
     'Starts a test program in a sandbox under these rules alone and has it try to get out: write outside the allowed folders, read the app\'s data or ' +
     '~/.ssh, reach the network directly. Every try should be blocked. For example, run it after loosening a rule to see nothing else opened up.',

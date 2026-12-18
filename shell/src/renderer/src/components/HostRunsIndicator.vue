@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { coverRelationWords, elapsedWords, isCovered, type HostTask } from '../../../shared/hostTasks';
-import { hostRunsNow, hostRunTitle, openHostRun } from '../hostRuns';
-import { requesterName } from '../requester';
+import { coverRelationWords, elapsedWords, isCovered, runLabel, type HostTask } from '../../../shared/hostTasks';
+import { askersOf, hostRunsNow, hostRunTitle, openHostRun } from '../hostRuns';
 import { usePhone } from '../phone';
 import { useNow } from '../timeline/time';
 
@@ -25,7 +24,8 @@ const says = computed(() => {
   const parts: string[] = [];
   if (running.value.length) parts.push(`${running.value.length} going`);
   if (queued.value.length) parts.push(`${queued.value.length} queued`);
-  if (covered.value.length) parts.push(`${covered.value.length} covered`);
+  // A joined request is not a run: it is counted only when no run is left to count it under.
+  if (!parts.length && covered.value.length) parts.push(`${covered.value.length} covered`);
   return `Host runs: ${parts.join(', ')}`;
 });
 /** The badge: how many run; with none running, how many wait, else how many are covered (shown quieter). */
@@ -96,12 +96,13 @@ function valuesSay(r: HostTask): string {
 }
 /** Running: how long ("6m"); queued: "waits for run 59" (or just "queued"); covered: "covered by run 59". */
 function whenSays(r: HostTask): string {
-  if (r.coveredBy) return `covered by run ${r.coveredBy.runId}`;
-  if (r.state === 'queued') return r.waitsFor ? `waits for run ${r.waitsFor}` : 'queued';
+  if (r.coveredBy) return `covered by ${runLabel(r.coveredBy.runId)}`;
+  if (r.state === 'queued') return r.waitsFor ? `waits for ${runLabel(r.waitsFor)}` : 'queued';
   return elapsedWords(r.startedAt, now.value) || 'running';
 }
+/** Everyone who asked for the run: its own requester and those of the requests folded into it ("Manager, TesterBetty"). */
 function whoSays(r: HostTask): string {
-  return r.member ?? (r.requestedBy ? requesterName(r.requestedBy) : 'you');
+  return askersOf(r, hostRunsNow.value).join(', ');
 }
 
 const outside = (e: Event) => { if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false; };
@@ -142,18 +143,18 @@ watch(() => rows.value.length, (n) => { if (n === 0) open.value = false; });
     <div v-if="open" ref="list" class="hri-list" :class="{ sheet: phone }" role="menu" :aria-label="says" data-test="host-runs-list"
       :style="phone ? undefined : place" @keydown="onListKey">
       <p class="hri-head" role="presentation">{{ says }}</p>
-      <template v-for="r in rows" :key="r.runId">
+      <template v-for="(r, i) in rows" :key="`${r.runId ?? r.task}-${r.coveredBy ? 'c' : 'r'}-${i}`">
         <button class="hri-row" :class="r.coveredBy ? 'covered' : r.state" type="button" role="menuitem" data-test="host-runs-row"
           :data-run="r.runId" :data-state="r.coveredBy ? 'covered' : r.state" :title="hostRunTitle(r)" @click="choose(r)">
           <span class="hri-team" data-test="host-runs-team">{{ r.team ?? 'You' }}</span>
           <span class="hri-when" data-test="host-runs-when"><template v-if="r.coveredBy">{{ whenSays(r) }}</template><template v-else><span class="hri-state">{{ r.state }}</span> · {{ whenSays(r) }}</template></span>
-          <span class="hri-task" data-test="host-runs-task">Run {{ r.runId }} · {{ r.task }}<template v-if="valuesSay(r)"> · {{ valuesSay(r) }}</template></span>
+          <span class="hri-task" data-test="host-runs-task">Run {{ r.runId !== null ? runLabel(r.runId) : '' }} · {{ r.task }}<template v-if="valuesSay(r)"> · {{ valuesSay(r) }}</template></span>
           <span class="hri-who" data-test="host-runs-who">asked by {{ whoSays(r) }}</span>
         </button>
         <!-- A covered request gets run N's result: this opens run N. -->
         <button v-if="r.coveredBy" class="hri-cover" type="button" role="menuitem" data-test="host-runs-cover" :data-run="r.coveredBy.runId"
-          :title="`Open run ${r.coveredBy.runId}: run ${r.runId} gets its result`" @click="chooseCovering(r)">
-          Covered by run {{ r.coveredBy.runId }}: <span data-test="host-runs-cover-relation">{{ coverRelationWords(r.coveredBy) }}</span>
+          :title="`Open ${runLabel(r.coveredBy.runId)}: ${r.runId !== null ? runLabel(r.runId) : 'it'} gets its result`" @click="chooseCovering(r)">
+          Covered by {{ runLabel(r.coveredBy.runId) }}: <span data-test="host-runs-cover-relation">{{ coverRelationWords(r.coveredBy) }}</span>
         </button>
       </template>
     </div>

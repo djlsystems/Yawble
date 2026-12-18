@@ -102,6 +102,7 @@ describe('Settings > Guardrails: Heavy work at once', () => {
     } as unknown as YawbleApi;
     const w = mount(GlobalPolicyDialog, { props: { api, inline: true } });
     for (let i = 0; i < 4; i++) await flushPromises();
+    await w.get('[data-test=guardrails-tab-limits]').trigger('click');
     const input = w.get('[data-test=global-section-limits]').get('[data-test=global-heavyWorkAtOnce]');
     expect((input.element as HTMLInputElement).value).toBe('1');
     await input.setValue('2');

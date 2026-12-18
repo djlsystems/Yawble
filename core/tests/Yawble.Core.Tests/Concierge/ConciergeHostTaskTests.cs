@@ -582,9 +582,9 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         Assert.StartsWith("asked:", await Call(ConciergeHostTasks.RunTool, RunArgs()));
     }
 
-    /// <summary>Saving a task removes its Always approval even when only the description changed (docs/host-tasks-release.md).</summary>
+    /// <summary>Saving only a new description keeps the task's Always approval: nothing that runs changed (docs/host-tasks-release.md).</summary>
     [Fact]
-    public async Task SavingADescriptionOnlyEdit_RemovesAlways()
+    public async Task SavingADescriptionOnlyEdit_KeepsAlways()
     {
         await SaveDeploy();
         await Call(ConciergeHostTasks.RunTool, RunArgs());
@@ -592,8 +592,9 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
         Assert.Contains("always allowed", await Call(ConciergeHostTasks.ListTool, ListArgs()));
 
         await SaveDeploy(description: "Deploys the cloud (reworded)");
-        Assert.Contains("approval: asks the person each time", await Call(ConciergeHostTasks.ListTool, ListArgs()));
-        Assert.StartsWith("asked:", await Call(ConciergeHostTasks.RunTool, RunArgs()));
+        var list = await Call(ConciergeHostTasks.ListTool, ListArgs());
+        Assert.Contains("always allowed", list);
+        Assert.DoesNotContain("approval: asks the person each time", list);
     }
 
     // ------------------------------------------------------------------ status by team and task while it runs

@@ -566,8 +566,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   **Check again** too; a Workgroup Visitor's view shows them turned off.
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
-- **Settings > Guardrails** is the global policy: Sandbox, Limits (idle and wall-clock timeouts), Files and folders,
-  Network (allowed hosts, package restore for .NET, npm and Python) and Desktop. Its **Save global policy** bar
+- **Settings > Guardrails** is the global policy in five sub-tabs: Check (the Guardrail check card, shown first and
+  on opening), Limits (idle and wall-clock timeouts), Network (allowed hosts, package restore for .NET, npm and
+  Python), Files and folders and Desktop. Its **Save global policy** bar
   shows at the end of the page, after the last card, only while there are unsaved changes (or a save's error), so it
   never covers a field.
 - A member's **Override** can only tighten the global policy. Widening one agent goes through **Loosen…**: you
@@ -1363,7 +1364,7 @@ since, nothing runs and the new list waits. The outcome is posted in the chat an
 Typing yes in the chat still works. When a program fails and its output does not show why, the
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
 waits for you to ask. On Windows the Azure CLI that a program's script starts writes its output as UTF-8, and the log
-holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team, with
+holds no terminal colour codes. **Settings > Integrations > Programs agents may run** lists what you allowed per team; a team's own programs are also on its **Settings > Programs** tab (the same list, for that team only). Both have
 **Revoke** and **Advanced** on each entry and **Add a program yourself**. **Advanced** opens the entry's options in
 a dialog; **Add a program yourself** opens the same dialog empty. Cancel or Escape closes it without saving; while
 Save runs, the dialog stays open, and if Save fails, it shows the error. **Browse…** next to **Program** picks the

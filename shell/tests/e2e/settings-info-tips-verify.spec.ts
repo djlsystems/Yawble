@@ -98,7 +98,7 @@ async function measurePop(page: Page, popSel: string) {
 
 const TABS: [string, string, number][] = [
   ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 2],
-  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 12], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
+  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
   ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 4], ['Health', 'open-health', 1], ['System', 'open-system', 1],
 ];
 
@@ -114,7 +114,13 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
       } else if (atLeast) {
         await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(atLeast);
       }
+      // Guardrails opens on Check (one (i)); Limits carries the rest of the first sub-tab's (i)s.
       const ids = await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!));
+      if (name === 'Guardrails') {
+        await page.locator('[data-test=guardrails-tab-limits]').click();
+        await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(11);
+        ids.push(...await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!)));
+      }
       for (const id of ids) {
         const btn = page.locator(`[data-test=${id}]`);
         await expect(btn).toHaveAttribute('aria-label', /^About \S/);
@@ -153,6 +159,9 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
 test('1280px: the (i) sits on the label title line in Guardrails and the Skills form; a checkbox-label (i) never ticks', async ({ browser }) => {
   const { page, writes } = await open(browser, 1280, 800, 'light');
   await gotoTab(page, 'open-global-policy');
+  await page.locator('[data-test=guardrails-tab-check]').waitFor();
+  if (shots) await page.locator('[data-test=global-guardrail]').screenshot({ path: path.join(shots, 'guardrails-guardrail-check.png') });
+  await page.locator('[data-test=guardrails-tab-limits]').click();
   await expect.poll(() => page.locator('.plabel .infotip-btn').count()).toBe(11);
   const rows = await page.locator('.plabel').evaluateAll((ls) => ls.filter((l) => l.querySelector('.infotip-btn')).map((l) => {
     const t = l.querySelector('.ptitle')!.getBoundingClientRect();
@@ -160,7 +169,6 @@ test('1280px: the (i) sits on the label title line in Guardrails and the Skills 
     const hint = l.querySelector('.hint')?.getBoundingClientRect() ?? null;
     return { text: l.textContent!.trim().slice(0, 30), titleH: t.height, dy: Math.abs((b.top + b.height / 2) - (t.top + t.height / 2)), bRight: b.right, labelRight: l.getBoundingClientRect().right, aboveHint: hint ? b.bottom <= hint.top + 1 : true };
   }));
-  if (shots) await page.locator('[data-test=global-guardrail]').screenshot({ path: path.join(shots, 'guardrails-guardrail-check.png') });
   if (shots) await page.screenshot({ path: path.join(shots, 'guardrails-labels.png') });
   for (const r of rows) {
     expect(r.titleH, `${r.text}: title on one line`).toBeLessThanOrEqual(24);

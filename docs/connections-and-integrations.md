@@ -327,8 +327,10 @@ needs the real machine. An agent cannot run such a program. It asks you, and you
   folder that is not there, a repository that is not on its base branch or not clean, a secret that cannot be read,
   the same command again within 10 minutes of **Don't allow**, and more than 5 requests from one team in an hour.
 
-**Settings > Integrations > Programs agents may run** lists, per team, what you allowed: the command in one line,
-who asked and why, when it last ran and how it ended, and whether it is always allowed or asks each time.
+**Settings > Integrations > Programs agents may run** lists, per team, what you allowed. A team's own programs are
+also on that team's **Settings > Programs** tab: the same list for that team alone, with no Team picker, the same
+buttons and the same rules on a phone's read-only view. Each entry shows the command in one line, its description
+(or, when it has none, who asked and why), when it last ran and how it ended, and whether it is always allowed or asks each time.
 Each entry's **Always allow** switch sits beside **Revoke**. Turning it on first shows exactly what it covers: the
 command, where it runs, the script and its commit, the extra files, and each secret's place (its variable, Connection
 and field). **Turn on Always allow** confirms that, without a run, and is recorded like an **Always allow** answer on a

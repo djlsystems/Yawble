@@ -67,8 +67,13 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             var d = t.Def;
             var queued = store.QueuedRunIds(t.Id);
             var runningIds = store.RunningRunIds(t.Id);
-            var state = runningIds.Count > 0 ? $"running (run {string.Join(", run ", runningIds)})"
-                : queued.Count > 0 ? $"queued (run {string.Join(", run ", queued)}), waiting for the run ahead to finish"
+            var covered = store.ActiveRuns().Where(r => r.CoveredByRunId is not null && queued.Contains(r.RunId)).ToDictionary(r => r.RunId);
+            string Shown(long id) => Service.ShownRun(t.TeamId, id);
+            var waiting = queued.Where(id => !covered.ContainsKey(id)).ToList();
+            var joined = covered.Values.Select(r => $"run {Shown(r.RunId)} {HostTaskService.CoverText(Shown(r.CoveredByRunId!.Value), r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}").ToList();
+            var queuedText = string.Join("; ", new[] { waiting.Count > 0 ? $"queued (run {string.Join(", run ", waiting.Select(Shown))}), waiting for the run ahead to finish" : null }.Concat(joined).OfType<string>());
+            var state = runningIds.Count > 0 ? $"running (run {string.Join(", run ", runningIds.Select(Shown))})"
+                : queued.Count > 0 ? queuedText
                 : store.PendingAsk(t.Id) is { } ask ? $"waiting for the person (request {ask.Id})" : "idle";
             var approval = await Service.ApprovalStateAsync(t, ct) switch
             {

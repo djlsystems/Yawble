@@ -168,8 +168,9 @@ public class HostRunActivityTests
         var text = await rig.Reads().CallAsync("system_status", new JsonObject(), Ct);
         Assert.Contains("Host runs on this computer: 1 host run going, 1 queued", text);
         Assert.Contains("running: no agent (busy: host run)", text);
-        Assert.Contains($"run {running} test-ref (commit=0123456) running 6m", text);
-        Assert.Contains($"run {queued} build queued (waits for run {running})", text);
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key; // the wire's form: KEY-T<number>
+        Assert.Contains($"run {key}-T{running} test-ref (commit=0123456) running 6m", text);
+        Assert.Contains($"run {key}-T{queued} build queued (waits for run {key}-T{running})", text);
         Assert.Contains($"Manager: waiting on host run {running} (test-ref, 6m)", text);
     }
 
@@ -189,6 +190,45 @@ public class HostRunActivityTests
         Assert.Equal("waiting on host run 59 (test-ref, 1h 05m)", HostTaskRunText.WaitingLine(59, "test-ref", TimeSpan.FromMinutes(65)));
         Assert.Equal("waiting on host run 59 (test-ref, 40s)", HostTaskRunText.WaitingLine(59, "test-ref", TimeSpan.FromSeconds(40)));
         Assert.Equal("waiting on host run 59 (test-ref, 0s)", HostTaskRunText.WaitingLine(59, "test-ref", TimeSpan.FromSeconds(-5)));
+    }
+
+    [Fact]
+    public async Task ACoveredRequest_SaysJoinedOrCoveredByRun_AndTheRunningLineListsEveryRequester()
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 2, 0, 0, TimeSpan.Zero);
+        HostRunNow Run(long id, string state, string? by, long? coveredBy = null, string? relation = null) =>
+            new(id, 1, "test-ref", state, "2026-12-06T01:54:00.0000000Z", by, 5, null, null)
+            {
+                CoveredByRunId = coveredBy, CoveredRelation = relation, CoveredCommit = coveredBy is null ? null : "1111111111111111111111111111111111111111",
+                CoveringCommit = coveredBy is null ? null : "2222222222222222222222222222222222222222",
+            };
+        var runs = new[] { Run(197, "running", "Beta/Manager"), Run(198, "queued", "Beta/Betty", 197, CoverRelations.Same), Run(199, "queued", "Beta/Ada", 197, CoverRelations.Ancestor) };
+
+        var bare = BusEngine.HostRunLines(runs, now);
+        Assert.Equal("run 197 test-ref running 6m, started 2026-12-06 01:54 UTC, asked by Beta/Manager, Beta/Betty, Beta/Ada", bare[0]);
+        Assert.Equal("run 198 test-ref joined run 197 (same task and values), since 2026-12-06 01:54 UTC", bare[1]);
+        Assert.Equal("run 199 test-ref covered by run 197 (11111111 is an ancestor of 22222222), since 2026-12-06 01:54 UTC", bare[2]);
+        Assert.DoesNotContain("waits for", string.Join("\n", bare));
+
+        // With the team's key the ids read as the wire and the Programs list name them.
+        var keyed = BusEngine.HostRunLines(runs, now, new Dictionary<long, string> { [1] = "BET" });
+        Assert.StartsWith("run BET-T197 test-ref running", keyed[0]);
+        Assert.Equal("run BET-T198 test-ref joined run BET-T197 (same task and values), since 2026-12-06 01:54 UTC", keyed[1]);
+        Assert.Contains("covered by run BET-T197 (", keyed[2]);
+    }
+
+    [Fact]
+    public async Task SystemStatus_SaysJoinedRun_ForACoveredRequest()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var running = rig.Start("test-ref", requestedBy: "Beta/Manager");
+        var joined = rig.Queue("test-ref", waitsFor: running, requestedBy: "Beta/Betty");
+        Assert.True(rig.Tasks.Store.SetCovered(joined, running, CoverRelations.Same, null, null));
+        var text = await rig.Reads().CallAsync("system_status", new JsonObject(), Ct);
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key;
+        Assert.Contains($"run {key}-T{joined} test-ref joined run {key}-T{running} (same task and values)", text);
+        Assert.DoesNotContain("waits for run", text);
+        Assert.Contains("asked by Beta/Manager, Beta/Betty", text);
     }
 
     // ------------------------------------------------------------------ 7. is it safe to restart?
