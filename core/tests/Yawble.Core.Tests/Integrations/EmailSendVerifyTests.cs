@@ -556,8 +556,8 @@ public sealed class EmailSendVerifyTests : IAsyncLifetime
             ("""{"teamId":999999,"mode":"send"}""", "bad_params", "no team 999999"),
             ("""{"teamId":-1,"mode":"send"}""", "bad_params", "no team -1"),
             ("""{"teamId":null,"mode":"send"}""", "bad_params", "which team (teamId)?"),
-            ("""{"teamId":"x","mode":"send"}""", "bad_params", "which team (teamId)?"),
-            ("""{"teamId":1.5,"mode":"send"}""", "bad_params", "which team (teamId)?"),
+            ("""{"teamId":"x","mode":"send"}""", "invalid_params", "teamId names no team: send the team's uid, or null for every team"),
+            ("""{"teamId":1.5,"mode":"send"}""", "invalid_params", "teamId names no team: send the team's uid, or null for every team"),
             ("""{"name":"Nope","mode":"send"}""", "bad_params", "no Email integration named 'Nope'"),
         })
         {

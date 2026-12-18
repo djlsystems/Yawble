@@ -82,7 +82,7 @@ public sealed class CommitsResolveRpcTests : IAsyncLifetime
             Assert.Equal([baseSha[..7], "cafe123", "zz"], results.Select(x => x!["id"]!.GetValue<string>()));
             var match = results[0]!["matches"]!.AsArray().Single()!.AsObject();
             Assert.Equal("web", match["team"]!.GetValue<string>());
-            Assert.Equal(teamId, match["teamId"]!.GetValue<long>());
+            Assert.Equal((await _bus.TeamKeysAsync(Ct)).Single(k => k.TeamId == teamId).Uid, match["teamId"]!.GetValue<string>());
             Assert.Null(match["repo"]);
             Assert.Equal(baseSha, match["fullId"]!.GetValue<string>());
             Assert.False(match["pushed"]!.GetValue<bool>());
