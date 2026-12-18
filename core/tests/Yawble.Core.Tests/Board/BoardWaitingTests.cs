@@ -123,6 +123,50 @@ public class BoardWaitingTests
     }
 
     [Theory]
+    [InlineData("completed")]
+    [InlineData("closed")]
+    [InlineData("expired")]
+    public async Task CardOfAnEndedDeliverable_NotInDone_SaysItWasLeftOut(string how)
+    {
+        await using var rig = await Rig.StartAsync();
+        var handed = rig.Store.AddCard("payments", "Ann", null, "handed", "", "handback", Lanes.InProgress, 7);
+        var blocked = rig.Store.AddCard("payments", "Bob", null, "blocked", "", "blocked", Lanes.NeedsYou, 7);
+        var done = rig.Store.AddCard("payments", "Cid", null, "done", "", "done", Lanes.Done, 7);
+        rig.Store.EndCardsOf(7, how, "2026-12-17T10:00:00.000Z");
+
+        var label = $"Left out when deliverable 7 {how}";
+        foreach (var id in new[] { handed.Id, blocked.Id })
+        {
+            AssertLeftOut(await rig.Listed(id), label, how);
+            AssertLeftOut(await rig.Detail(id), label, how);
+        }
+        Assert.Null(await rig.Listed(done.Id));
+
+        // A paused team does not change it: the card is not waiting on a review.
+        await rig.Bus.PauseTeamAsync("payments", Ct);
+        AssertLeftOut(await rig.Listed(handed.Id), label, how);
+    }
+
+    [Fact]
+    public async Task CardOfAnOpenDeliverable_StillWaitsOnTheReview()
+    {
+        await using var rig = await Rig.StartAsync();
+        var card = rig.Store.AddCard("payments", "Ann", null, "handed", "", "handback", Lanes.InProgress, 8);
+        rig.Store.EndCardsOf(9, "completed", "2026-12-17T10:00:00.000Z"); // another deliverable ended
+        AssertWaiting(await rig.Listed(card.Id), "review", "Handed back, waiting for the Manager's review", Hint);
+    }
+
+    private static void AssertLeftOut(JsonNode? w, string label, string how)
+    {
+        var o = Assert.IsType<JsonObject>(w);
+        Assert.Equal("left-out", o["kind"]!.GetValue<string>());
+        Assert.Equal(label, o["label"]!.GetValue<string>());
+        Assert.Equal(how, o["how"]!.GetValue<string>());
+        Assert.Equal(7, o["deliverable"]!.GetValue<long>());
+        Assert.False(string.IsNullOrWhiteSpace(o["hint"]!.GetValue<string>()));
+    }
+
+    [Theory]
     [InlineData("handback", "todo", false, "review")]
     [InlineData("completed", "blocked", true, "review-paused")]
     [InlineData("handback", "done", true, null)]
