@@ -621,6 +621,7 @@ export const CORE_METHODS = {
   'teams.releaseKey': m<({ team: string } | { teamId: number }) & { key: string }, import('./coreTypes').TeamKeyInfo>(),
   'teams.keyNotice': m<None, { teams: import('./coreTypes').TeamKeyInfo[] }>(),
   'teams.keyClashes': m<None, { clashes: import('./coreTypes').TeamKeyClashInfo[] }>(),
+  'teams.keyClashes.recheck': m<None, { clashes: import('./coreTypes').TeamKeyClashInfo[] }>(),
   'teams.dismissKeyNotice': m<None, { ok: true }>(),
   // A team's new name (bad_name, exists, busy while anything of the team runs); its key, folder and branches stay.
   'teams.rename': m<({ team: string } | { teamId: number }) & { name: string },{ teamId: number; name: string; key: string | null; folder: string | null }>(),
