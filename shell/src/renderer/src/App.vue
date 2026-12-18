@@ -544,7 +544,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     </main>
 
     <NewTeamDialog v-if="dialog === 'newTeam'" :api="api" @close="dialog = null" @created="created" />
-    <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" @imported="created" />
+    <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" />
     <TeamManageDialog v-if="manageTeam" :api="api" :team="manageTeam" @close="manageTeam = null" @changed="refresh"
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />

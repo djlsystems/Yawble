@@ -20,11 +20,12 @@ When you click Export:
 
 1. A save dialog asks where to put the file. It suggests a name with today's date, and the file type is
    `.yawble-team`. If you close the dialog without saving, nothing happens and the team is not paused.
-2. The team is paused, and the export waits until its runs have finished or stopped. New work does not start. An
-   archived team is already quiet, so it is exported straight away.
-3. While this goes on, the button reads **Exporting…** and the other buttons on the tiles wait.
-4. When the file is written, the Teams page says **Exported to <path>.** and tells you the team stays paused. The team
-   **stays paused** because you may be about to import it on another computer. Resume it when you are ready.
+2. The export starts in the background and the Teams page says it has started. The team is paused, and the export waits
+   until its runs have finished or stopped. New work does not start. An archived team is already quiet, so it is
+   exported straight away.
+3. The title bar's indicator shows the task (see [The background run](#the-background-run)).
+4. When the file is written, the entry says **Exported to <path>**. The team **stays paused** because you may be about
+   to import it on another computer. Resume it when you are ready.
 
 **Several teams:** each team is exported on its own, and each one gets its own file. The **Export teams** dialog ticks
 several teams, takes one folder and starts one background export per team (`teams.exportStart`), then closes. A team
@@ -56,7 +57,10 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   task id and team, so a stuck export can be followed in the diagnostic log.
 - **One at a time per team.** Starting a second export or import for a team that already has one running is refused as
   *busy*.
-- The Teams tile's **Export** button (save dialog) is unchanged and still waits for its file.
+- The Teams tile's **Export** button asks for the file in a save dialog, starts the same background export
+  (`teams.exportStart`) and returns at once; the indicator shows the task. If the team already has a task running, the
+  page shows the *busy* reason.
+
 ### What the file holds
 
 - The team, its members and their settings, the Board, the backlog items, the deliverables, the messages and the run
@@ -102,7 +106,9 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    - anything that blocks the import, in red;
    - notes on what you will need to do afterwards: environment variable values to enter again, folders to choose again,
      and a key that is already taken here, in which case the team gets a new key.
-3. **Import.** **Import** is enabled only when nothing blocks the import. It starts the import in the background\n   (	eams.importStart) and the dialog closes; the title bar's indicator shows how far it is (see\n   [The background run](#the-background-run)). If a task for the team is already running, the dialog stays open and says so.
+3. **Import.** **Import** is enabled only when nothing blocks the import. It starts the import in the background
+   (`teams.importStart`) and the dialog closes; the title bar's indicator shows how far it is (see
+   [The background run](#the-background-run)). If a task for the team is already running, the dialog stays open and says so.
 
 When it is done, the indicator's entry says **Imported <name>.** The team is paused: resume it when you are ready. What
 still needs you:
