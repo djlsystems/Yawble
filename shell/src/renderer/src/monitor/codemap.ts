@@ -54,7 +54,7 @@ export function readCodeEvent(raw: unknown): CodeEvent | null {
   const wf = e.deliverableId;
   return {
     kind, team: text(e.team), member: text(e.member) || null, branch: text(e.branch), sha: text(e.sha), message: text(e.message),
-    files, at: text(e.at), deliverableId: typeof wf === 'number' && Number.isFinite(wf) ? wf : null,
+    files, at: text(e.at), deliverableId: typeof wf === 'string' && wf ? wf : null,
   };
 }
 
@@ -102,11 +102,11 @@ export interface MapFile {
   /** Who touched it, by member name in lower case. */
   members: Map<string, MemberTouch>;
   /** The deliverables it was touched in (it leaves when they have all ended). */
-  deliverables: Set<number>;
+  deliverables: Set<Ident>;
   touches: number;
 }
 
-interface TeamTree { name: string; files: Map<string, MapFile>; deleted: Map<string, number>; ended: Set<number> }
+interface TeamTree { name: string; files: Map<string, MapFile>; deleted: Map<string, number>; ended: Set<Ident> }
 
 /** The folder of a path ("" for the repository's root). */
 export function folderOf(path: string): string {

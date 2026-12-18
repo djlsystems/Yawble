@@ -235,7 +235,7 @@ let busy = false;
 
 /** A team's deliverables are fetched again after this long even when the bus brings it nothing. */
 const DeliverablePollMs = 5000;
-const deliverablesAt = new Map<number, number>();
+const deliverablesAt = new Map<TeamUid, number>();
 /** The deliverables the wall shows, per team, for the list read aloud (and the tests): the canvas draws the same. */
 const deliverableRows = shallowRef<{ teamId: TeamUid; team: string; list: DeliverableSummary[] }[]>([]);
 

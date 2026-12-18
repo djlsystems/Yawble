@@ -74,7 +74,7 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
         </td>
         <td class="ttl">
           <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
-          <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable #${w.retroOf}`">Retro of #{{ w.retroOf }}</span>
+          <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable ${w.retroOf}`">Retro of {{ w.retroOf }}</span>
           <span class="wtitle" data-test="deliverables-title"><template v-for="(p, i) in highlight(w.title, q)" :key="i"><mark v-if="p.hit" data-test="deliverables-hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
         </td>
         <td class="itm"><ItemLink :item="w.item" :backlog="backlog" :q="q" /></td>

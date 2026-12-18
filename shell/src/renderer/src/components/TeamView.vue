@@ -6,7 +6,7 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -191,15 +191,15 @@ async function act(work: () => Promise<unknown>) {
 const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 /** The team's open deliverables a tell can be added to; tellTarget 0 starts a new deliverable. */
-const openOnes = ref<{ id: number; title: string }[]>([]);
-const tellTarget = ref(0);
+const openOnes = ref<{ id: Ident; title: string }[]>([]);
+const tellTarget = ref<Ident | ''>('');
 async function loadOpenOnes() {
   const id = props.team.id;
   try {
     const rows = await api.call('bus.deliverables', { teamId: id });
     if (id !== props.team.id) return;
     openOnes.value = (Array.isArray(rows) ? rows : []).filter((d) => d.state === 'open').map((d) => ({ id: d.id, title: d.title }));
-    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = 0;
+    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = '';
   } catch { /* an older core, or a read that failed: tells start a new deliverable */ }
 }
 void loadOpenOnes();
@@ -428,7 +428,7 @@ watch(() => props.team.id, () => {
   memberSelection.value = [];
   agentBatch.value = null;
   deleteBatch.value = null;
-  told.value = null; tellTarget.value = 0; openOnes.value = []; void loadOpenOnes();
+  told.value = null; tellTarget.value = ''; openOnes.value = []; void loadOpenOnes();
   loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
@@ -518,9 +518,9 @@ defineExpose({ refresh, openDocuments });
     </div>
     <div v-if="openOnes.length" class="row small" data-test="tell-target-row">
       <label class="muted" for="tell-target">Add to</label>
-      <select id="tell-target" v-model.number="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
-        <option :value="0">A new deliverable</option>
-        <option v-for="d in openOnes" :key="d.id" :value="d.id">#{{ d.id }} {{ d.title }}</option>
+      <select id="tell-target" v-model="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
+        <option value="">A new deliverable</option>
+        <option v-for="d in openOnes" :key="d.id" :value="d.id">{{ d.id }} {{ d.title }}</option>
       </select>
     </div>
     <div v-if="tellImages.images.value.length" class="thumbs" data-test="tell-images">

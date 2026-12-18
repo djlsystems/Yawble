@@ -1,4 +1,4 @@
-import type { DeliverableSummary, ReadWebGroup, Ident } from '../../../shared/coreTypes';
+import type { DeliverableSummary, ReadWebGroup, Ident, TeamUid } from '../../../shared/coreTypes';
 import { readWebGroupText } from '../readWeb';
 import { isRateLimitedText, type MemberState } from '../faces/faces';
 import { changesFile, fileName, stepCaption, stepDoing, type StepKind, type StepRow } from './steps';
@@ -50,7 +50,7 @@ export interface MemberSnapshot {
   name: string; role: 'manager' | 'member'; state: MemberState; queued: number; statusLine: string | null; cli: string; id: number;
 }
 
-export interface TeamSnapshot { id: number; name: string; members: MemberSnapshot[] }
+export interface TeamSnapshot { id: TeamUid; name: string; members: MemberSnapshot[] }
 
 /** An effect for the scene to draw; `at` is when it started (performance.now()). */
 export type Effect =
@@ -91,7 +91,7 @@ const GatherFilesMs = 90_000;
 export const memberKey = (team: string, member: string) => `m:${team.toLowerCase()}/${member.toLowerCase()}`;
 export const teamKey = (team: string) => `t:${team.toLowerCase()}`;
 /** A deliverable node's key: one per open deliverable. */
-export const deliverableKey = (team: string, id: number) => `wf:${team.toLowerCase()}/${id}`;
+export const deliverableKey = (team: string, id: Ident) => `wf:${team.toLowerCase()}/${id}`;
 
 /** A command a member is running (a 'run' step), until its next step; exit when the feed knew it. */
 export interface RunMark { at: number; target: string | null; ended: number | null; exit: number | null }
@@ -167,7 +167,7 @@ export class MonitorModel {
   /** Log time now, for the map's idle time: the wall clock live, the replay's clock in a replay. */
   logNow: () => number = () => Date.now();
   /** The deliverable each member was last told in, by member key (its touches belong to it). */
-  private memberDeliverable = new Map<string, number>();
+  private memberDeliverable = new Map<string, Ident>();
   private prunedAt = -Infinity;
   /** What each member is doing now, by member key. */
   readonly doing = new Map<string, Doing>();

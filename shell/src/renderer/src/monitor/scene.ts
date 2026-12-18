@@ -1,5 +1,5 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation } from 'd3-force';
-import type { UsageHold } from '../../../shared/coreTypes';
+import type { Ident, UsageHold } from '../../../shared/coreTypes';
 import { cardText, holdForMember } from '../usageHolds';
 import { LayoutDefaults, type LayoutSettings } from './layout';
 import { Palette } from './palette';
@@ -143,7 +143,7 @@ export class MonitorScene {
   onHover: (h: SceneHover | null) => void = () => {};
   onPick: (key: string | null) => void = () => {};
   /** A deliverable node was clicked (not dragged): its team and its deliverable's id. */
-  onOpenDeliverable: (team: string, id?: number) => void = () => {};
+  onOpenDeliverable: (team: string, id?: Ident) => void = () => {};
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -312,7 +312,7 @@ export class MonitorScene {
       if (n.kind === 'wf') {
         const hub = this.nodes.get(teamKey(n.team));
         const dx = hub ? n.x! - hub.x! : 1, dy = hub ? n.y! - hub.y! : 0, d = Math.hypot(dx, dy) || 1;
-        this.wfGhosts.set(k, { x: n.x!, y: n.y!, hue: n.hue, id: n.wf?.id ?? 0, outX: dx / d, outY: dy / d, gone: now, hub: hub ? hub.key : null, dx, dy });
+        this.wfGhosts.set(k, { x: n.x!, y: n.y!, hue: n.hue, id: n.wf?.id ?? '', outX: dx / d, outY: dy / d, gone: now, hub: hub ? hub.key : null, dx, dy });
       }
       this.nodes.delete(k);
     }
@@ -492,7 +492,7 @@ export class MonitorScene {
   }))(() => this);
 
   /** The deliverable nodes on the wall now (for the tests): key, its deliverable's id, the members it is tied to, and its label as drawn now. */
-  deliverableNodes(): { key: string; id: number; to: string[]; status: string; label: string; box: LabelBox | null; x: number; y: number }[] {
+  deliverableNodes(): { key: string; id: Ident; to: string[]; status: string; label: string; box: LabelBox | null; x: number; y: number }[] {
     const { labels } = this.wfLabelPlan();
     return [...this.nodes.values()].filter((n) => n.kind === 'wf').map((n) => {
       const l = labels.get(n.key) ?? null;

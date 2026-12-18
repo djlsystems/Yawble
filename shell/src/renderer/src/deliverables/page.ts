@@ -152,7 +152,7 @@ export function sortRows(rows: readonly DeliverableRow[], sort: Sort): Deliverab
       case 'last': return t(a.lastAt) - t(b.lastAt);
     }
   };
-  const sorted = [...rows].sort((a, b) => cmp(a, b) || b.id - a.id);
+  const sorted = [...rows].sort((a, b) => cmp(a, b) || b.id.localeCompare(a.id, undefined, { numeric: true }));
   return sort.key !== 'default' && sort.desc ? sorted.reverse() : sorted;
 }
 /** A header click: the same column flips its direction; a new one starts ascending (times and lengths: longest/newest first). */

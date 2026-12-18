@@ -43,7 +43,7 @@ export function readRunProcesses(raw: unknown): RunUsage[] | null {
     const memoryMb = count(r.memoryMb);
     if (typeof r.team !== 'string' || typeof r.member !== 'string' || processes === null || memoryMb === null) continue;
     out.push({
-      teamId: typeof r.teamId === 'number' && Number.isFinite(r.teamId) ? r.teamId : 0, team: r.team, member: r.member,
+      teamId: typeof r.teamId === 'string' ? r.teamId : '', team: r.team, member: r.member,
       runId: typeof r.runId === 'number' && Number.isFinite(r.runId) ? r.runId : `${r.team}/${r.member}`,
       processes: Math.round(processes), memoryMb,
     });
