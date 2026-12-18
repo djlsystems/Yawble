@@ -40,8 +40,9 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
   doing now, the bytes written, the percent and the time it has taken. The ring becomes a tick when only finished tasks
   are left.
-- **The steps.** *Pausing the team: waiting for N runs*, *Database*, *Documents*, *Member homes*, *Transcripts*,
-  *Repository <name> bundle*, *Zipping*, *Checking* (an import also has *Reading the file*). While the size is only an
+- **The steps.** An export shows *Pausing the team: waiting for N runs*, *Database*, *Documents*, *Member homes*,
+  *Transcripts*, *Repository <name> bundle* and *Zipping* (it never shows *Checking*). An import shows *Reading the
+  file*, *Checking*, *Documents*, *Repository <name> bundle* and *Database*. While the size is only an
   estimate, the percent reads **about 40%**.
 - **Cancel.** Each running task has a **Cancel** button. It deletes the unfinished `.partial` file and the team stays
   paused. The entry then says the export was cancelled.
@@ -53,10 +54,12 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   export was stopped and nothing was kept. Try again.* The verb changes with the step (`git verify`, `git clone`, ...), and
   an import says "the import was stopped". The `.partial` file is deleted.
 - **A remote view** shows the indicator read-only: no Cancel, Resume team, Open folder or Dismiss.
-- **The log.** The core logs each task's start, each step, the watchdog, and its end (done, failed or cancelled) with the
-  task id and team, so a stuck export can be followed in the diagnostic log.
-- **One at a time per team.** Starting a second export or import for a team that already has one running is refused as
-  *busy*.
+- **The log.** The core logs the start of a task, each repository it works on, and its end: done (with the size and the
+  time it took), failed or cancelled (with the time). A log line names the team, not the task id, and the other steps
+  (documents, database and so on) are not logged.
+- **One at a time.** An export is busy per team: a second export of a team that is already being exported is refused as
+  *busy*. An import is one at a time on the whole computer, not per team: a second import is refused as *busy* with
+  *an import is already running; wait for it to end or cancel it*.
 - The Teams tile's **Export** button asks for the file in a save dialog, starts the same background export
   (`teams.exportStart`) and returns at once; the indicator shows the task. If the team already has a task running, the
   page shows the *busy* reason.
@@ -108,7 +111,7 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
      and a key that is already taken here, in which case the team gets a new key.
 3. **Import.** **Import** is enabled only when nothing blocks the import. It starts the import in the background
    (`teams.importStart`) and the dialog closes; the title bar's indicator shows how far it is (see
-   [The background run](#the-background-run)). If a task for the team is already running, the dialog stays open and says so.
+   [The background run](#the-background-run)). If another import is already running (one import at a time, not one per team), the dialog stays open and says *an import is already running*. An export is busy per team: a second export of the same team is refused as busy.
 
 When it is done, the indicator's entry says **Imported <name>.** The team is paused: resume it when you are ready. What
 still needs you:

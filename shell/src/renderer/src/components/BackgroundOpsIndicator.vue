@@ -98,7 +98,7 @@ onBeforeUnmount(() => {
           <div class="small muted" data-test="bg-op-progress">{{ progressText(op) }} · <span data-test="bg-op-elapsed">{{ elapsedText(op.startedAt, null, now) }}</span></div>
           <template v-if="!remote">
             <button type="button" class="bg-act" data-test="bg-op-cancel" :disabled="op.state === 'cancelling' || busy.has(op.opId)" @click="act(op, 'teams.backgroundOp.cancel')">Cancel</button>
-            <p class="small muted" data-test="bg-op-cancel-note">Cancel deletes the unfinished .partial file; the team stays paused.</p>
+            <p class="small muted" data-test="bg-op-cancel-note">{{ op.op === 'export' ? 'Cancel deletes the unfinished .partial file; the team stays paused.' : 'Cancel stops the import; no team is added.' }}</p>
           </template>
         </template>
         <template v-else>

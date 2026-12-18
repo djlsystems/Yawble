@@ -101,6 +101,16 @@ describe('a running op', () => {
     expect(bytesText(5 * 1024 ** 3)).toBe('5 GB');
   });
 
+  it('an import\'s cancel note says no team is added and never mentions the .partial file or a paused team', async () => {
+    const { w } = mountIt([op({ op: 'import', step: 'checking' })]);
+    await flushPromises();
+    await openIt(w);
+    const note = w.find('[data-test=bg-op-cancel-note]').text();
+    expect(note).toBe('Cancel stops the import; no team is added.');
+    expect(note).not.toContain('.partial');
+    expect(note).not.toContain('paused');
+  });
+
   it('Cancel calls the cancel route, and its text says the .partial is deleted and the team stays paused', async () => {
     const { w, calls } = mountIt([op()]);
     await flushPromises();
