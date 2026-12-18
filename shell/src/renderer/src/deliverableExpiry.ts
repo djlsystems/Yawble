@@ -25,9 +25,16 @@ export function until(iso: string, now = Date.now()): string {
   return `in ${Math.floor(s / 3600)} h`;
 }
 
-/** The Needs-you item's words: "#12 will expire tomorrow; it waits on your answer to question 3". */
+/** The question a deliverable waits on as given (an identifier like "ENG-M45", or an old core's number), or '' when none. */
+export function questionRef(q: unknown): string {
+  if (typeof q === 'number') return Number.isFinite(q) ? String(q) : '';
+  return typeof q === 'string' ? q.trim() : '';
+}
+
+/** The Needs-you item's words: "#12 will expire tomorrow; it waits on your answer to question ENG-M45". */
 export function expiryWarningText(w: Pick<DeliverableSummary, 'id' | 'question'>): string {
-  return `#${w.id} will expire tomorrow; it waits on your answer to ${w.question != null ? `question ${w.question}` : 'a question'}`;
+  const q = questionRef(w.question);
+  return `#${w.id} will expire tomorrow; it waits on your answer${q ? ` to question ${q}` : ''}`;
 }
 
 /** An Extend's error: the core refuses an ended deliverable with already_ended (it ended meanwhile). */

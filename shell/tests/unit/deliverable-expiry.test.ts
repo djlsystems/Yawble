@@ -198,6 +198,15 @@ describe('Extend', () => {
     d.unmount();
   });
 
+  it('the question wording: an identifier as given, an old number, and an empty value drops the word', () => {
+    expect(expiryWarningText({ id: 4, question: 'ENG-M45' })).toBe('#4 will expire tomorrow; it waits on your answer to question ENG-M45');
+    expect(expiryWarningText({ id: 4, question: 45 })).toBe('#4 will expire tomorrow; it waits on your answer to question 45');
+    for (const empty of ['', '  ', null, undefined]) {
+      expect(expiryWarningText({ id: 4, question: empty })).toBe('#4 will expire tomorrow; it waits on your answer');
+    }
+    expect(expiryWarningText({ id: 4, question: 'ENG-M45' })).not.toMatch(/#ENG|NaN/);
+  });
+
   it('the helpers: expiresSoon within a day only for open ones, until, and the text without a question number', () => {
     expect(expiresSoon(expiring)).toBe(true);
     expect(expiresSoon({ state: 'open', expiresAt: hours(30) })).toBe(false);
@@ -207,7 +216,7 @@ describe('Extend', () => {
     expect(until('2026-11-17T12:29:30Z', now)).toBe('in 29 min');
     expect(until('2026-11-18T07:59:00Z', now)).toBe('in 19 h');
     expect(until('2026-11-17T11:00:00Z', now)).toBe('within a minute');
-    expect(expiryWarningText({ id: 4, question: null })).toBe('#4 will expire tomorrow; it waits on your answer to a question');
+    expect(expiryWarningText({ id: 4, question: null })).toBe('#4 will expire tomorrow; it waits on your answer');
   });
 });
 

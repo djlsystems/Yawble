@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import { DELIVERABLE_EXTEND, type BoardCard, type DeliverableSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { expiresSoon, expiryWarningText, extendErrorText, until } from '../deliverableExpiry';
+import { expiresSoon, expiryWarningText, extendErrorText, questionRef, until } from '../deliverableExpiry';
 import BusyLabel from './BusyLabel.vue';
 import { vChange } from '../remoteAccess';
 
@@ -42,7 +42,7 @@ async function load() {
       let list: DeliverableSummary[];
       try { list = await props.api.call('bus.deliverables', { teamId, limit: 50 }); } catch { continue; }
       for (const w of Array.isArray(list) ? list : [])
-        if (expiresSoon(w) && (w.question != null || askingDeliverables.value.has(`${teamId}:${w.id}`))) found.push({ teamId, team, w });
+        if (expiresSoon(w) && (questionRef(w.question) !== '' || askingDeliverables.value.has(`${teamId}:${w.id}`))) found.push({ teamId, team, w });
     }
     warnings.value = found;
   } finally { loading = false; }
