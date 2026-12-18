@@ -99,7 +99,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",
@@ -205,6 +205,8 @@ public static class RemoteAccess
             "teams.githubRepos",
             // Export team and Import team read and write a file the caller names: a full viewer's.
             "teams.exportTeam", "teams.importPreview", "teams.importApply",
+            // The background export and import: starting, cancelling and dismissing one work on the computer's own files (refused to every viewer, see WindowOnlyRefusal).
+            "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",
@@ -350,10 +352,21 @@ public static class RemoteAccess
             return CompanionLocalOnly;
         if (method.StartsWith("link.", StringComparison.Ordinal))
             return LinkLocalOnly;
+        if (PackageWindowOnly.Contains(method))
+            return PackageWindowOnlyRefusal;
         if (!OnAllowList(method))
             return $"'{method}' is not available through the Cloud Link";
         return null;
     }
+
+    /// <summary>The background export and import calls that work on this computer's own files: refused over the Cloud Link at any access.</summary>
+    public static readonly IReadOnlySet<string> PackageWindowOnly = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+    };
+
+    /// <summary>What a cloud viewer reads for a background export or import call: the files are on the computer itself.</summary>
+    public const string PackageWindowOnlyRefusal = "Exporting and importing a team works with files on the computer itself: do it in the Yawble window there";
 
     /// <summary>What a cloud viewer reads for a companion call other than the Concierge's approvals: those stay on the computer.</summary>
     public const string CompanionLocalOnly = "yawble-companion is paired, approved and revoked on the computer itself";

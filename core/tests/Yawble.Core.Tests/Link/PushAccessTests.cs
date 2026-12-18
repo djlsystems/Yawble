@@ -81,8 +81,8 @@ public class PushAccessTests
     public void TheRefreshAndStateEventsAReadOnlyViewMayRead_AreRead(string name) => Assert.Equal(RemoteAccess.Read, PushAccess.Of(name));
 
     [Fact]
-    public void TheReadEvents_AreExactlyTheTwentyTwoListed() =>
-        Assert.Equal(22, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
+    public void TheReadEvents_AreExactlyTheTwentyThreeListed() =>
+        Assert.Equal(23, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
 
     [Fact]
     public void APushGoesUpMarkedAsAnEvent_WithItsLeastAccess()

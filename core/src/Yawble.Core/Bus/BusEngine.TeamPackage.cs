@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
@@ -7,11 +8,20 @@ namespace Yawble.Core.Bus;
 /// <summary>
 /// Export team and Import team (the team package, <see cref="TeamPackage"/>). They are files on disk and need no cloud
 /// account. An export pauses and drains the team first and leaves it paused; an import lands the team paused.
+/// <see cref="StartExportAsync"/> and <see cref="StartImport"/> run them in the background with <see cref="BackgroundOps"/>.
 /// </summary>
 public sealed partial class BusEngine
 {
+    /// <summary>The event name published on every change of a background export or import (payload null).</summary>
+    public const string BackgroundOpsEvent = "teams.backgroundOps";
+
     /// <summary>The part of an export and an import that runs git. Tests give it a fake.</summary>
     public ITeamRepoBundler TeamBundler { get; set; } = new GitRepoBundler();
+
+    /// <summary>The background exports and imports: the running ones and the finished ones not yet dismissed.</summary>
+    public PackageOps BackgroundOps => _backgroundOps ?? Interlocked.CompareExchange(ref _backgroundOps, new PackageOps(_store.Clock), null) ?? _backgroundOps!;
+
+    private PackageOps? _backgroundOps;
 
     private PackageProgress? _packageProgress;
 
@@ -38,7 +48,10 @@ public sealed partial class BusEngine
     /// Writes the team to <paramref name="destFile"/>. The team is paused and drained first (an archived team has nothing to
     /// drain); a drain that does not finish refuses the export. The team stays paused afterwards.
     /// </summary>
-    public async Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default)
+    public Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default) =>
+        ExportCoreAsync(teamId, destFile, ct, null);
+
+    private async Task<ExportResult> ExportCoreAsync(long teamId, string destFile, CancellationToken ct, PackageOps.Entry? op)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
         ReportPackage("export", "pausing", 0);
@@ -48,19 +61,46 @@ public sealed partial class BusEngine
             if (!team.Archived)
             {
                 await DrainTeamAsync(team.Name, ct);
-                if (!await WaitDrainedAsync(team.Name, ct))
+                var drained = WaitDrainedAsync(team.Name, ct);
+                while (op is not null && !drained.IsCompleted)
+                {
+                    // "waiting for N runs": the runs the drain still waits for.
+                    var status = await DrainStatusAsync(team.Name, ct);
+                    BackgroundOps.Update(op, e => e.StepDetail = $"waiting for {status.Waiting.Count} runs");
+                    await Task.WhenAny(drained, Task.Delay(PackageWaitPoll, ct));
+                }
+                if (!await drained)
                     throw new BusRefusal("not_drained", $"'{team.Name}' did not finish pausing, so it was not exported. Nothing was changed.");
             }
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
             var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+            PackageHooks? hooks = null;
+            if (op is not null)
+            {
+                var total = await Task.Run(() => TeamPackage.EstimateBytes(source, team.Name), ct);
+                BackgroundOps.Update(op, e => { e.Total = total; e.Step = "database"; e.StepDetail = null; });
+                hooks = new PackageHooks
+                {
+                    Step = (step, detail) =>
+                    {
+                        if (step == "repository") Log($"export {team.Name}: repository {detail}");
+                        BackgroundOps.Update(op, e => { e.Step = step; e.StepDetail = detail; });
+                    },
+                    Bytes = delta => BackgroundOps.AddBytes(op, delta),
+                };
+            }
             try
             {
                 // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
                 var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
-                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct), ct);
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks), ct);
                 Log($"team {team.Name}: exported to {destFile}");
                 ReportPackage("export", "done", 100);
                 return result;
+            }
+            catch (GitStalledException e)
+            {
+                throw new BusRefusal("git_stalled", e.Message);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
             {
@@ -82,6 +122,72 @@ public sealed partial class BusEngine
         var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
         return await Task.Run(() => TeamPackage.Estimate(source, ct), ct);
     }
+
+    /// <summary>How often the wait for a pausing team looks at the runs it still waits for. Tests shorten it.</summary>
+    internal TimeSpan PackageWaitPoll { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Starts an export in the background and returns its op id at once. Refused as "busy" while the team is already being
+    /// exported. The work ends in done, failed or cancelled; the team stays paused whatever the end.
+    /// </summary>
+    public async Task<string> StartExportAsync(long teamId, string destFile, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
+        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        var op = BackgroundOps.Start("export", teamId, team.Name, destFile);
+        ObserveGitWarnings();
+        Log($"export {team.Name}: started, to {destFile}");
+        _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile));
+        return op.Id;
+    }
+
+    private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile)
+    {
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var result = await ExportCoreAsync(teamId, destFile, op.Token, op);
+            BackgroundOps.End(op, "done", null, result.Bytes, teamPaused: true);
+            Log($"export {teamName}: done, {result.Bytes} bytes, {Seconds(watch)}");
+        }
+        catch (OperationCanceledException)
+        {
+            var paused = await TeamStaysPausedAsync(teamId);
+            BackgroundOps.End(op, "cancelled", null, null, paused);
+            Log($"export {teamName}: cancelled after {Seconds(watch)}; the partial file was removed");
+        }
+        catch (Exception e)
+        {
+            var paused = await TeamStaysPausedAsync(teamId);
+            BackgroundOps.End(op, "failed", e.Message, null, paused);
+            Log($"export {teamName}: failed after {Seconds(watch)}: {e.Message}");
+        }
+    }
+
+    private async Task<bool> TeamStaysPausedAsync(long teamId)
+    {
+        try
+        {
+            return await WithGate(() =>
+            {
+                var row = _store.Team(teamId);
+                return row is not null && (row.PausedAt is not null || row.Archived);
+            }, CancellationToken.None);
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static string Seconds(Stopwatch w) => $"{w.Elapsed.TotalSeconds:0.#} s";
+
+    /// <summary>A warning line from a git step that was stopped goes to the core log.</summary>
+    private void ObserveGitWarnings()
+    {
+        if (TeamBundler is GitRepoBundler { Warn: null } g) g.Warn = line => Log("warning: " + line);
+    }
+
+    /// <summary>The finished exports and imports that wait in the bell: done and failed ones, until they are dismissed.</summary>
+    public IReadOnlyList<PackageOpInfo> PackageBellEntries() =>
+        [.. BackgroundOps.List().Where(o => o.State is "done" or "failed")];
 
     private ExportSource ExportSourceOf(long teamId, string name, string appRoot)
     {
@@ -109,6 +215,9 @@ public sealed partial class BusEngine
     /// has a blocking issue (the same name, the same uid, a branch part another team has, a newer file).
     /// </summary>
     public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default) =>
+        ImportCoreAsync(file, newName, ct, null);
+
+    private Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -122,7 +231,18 @@ public sealed partial class BusEngine
                 Bundler = TeamBundler,
                 BackupDir = Path.Combine(root, "data", "backups"),
                 Clock = _store.Clock,
-                Progress = (step, percent) => ReportPackage("import", step, percent),
+                Progress = (step, percent) =>
+                {
+                    ReportPackage("import", step, percent);
+                    if (op is not null && ImportStepOf(step) is { } contractStep && contractStep != "repository")
+                        BackgroundOps.Update(op, e => { e.Step = contractStep; e.StepDetail = null; });
+                },
+                RepoStarted = op is null ? null : name =>
+                {
+                    Log($"import {op.TeamName}: repository {name}");
+                    BackgroundOps.Update(op, e => { e.Step = "repository"; e.StepDetail = name; });
+                },
+                Bytes = op is null ? null : delta => BackgroundOps.AddBytes(op, delta),
                 Cancel = ct,
             };
             ReportPackage("import", "checking", 0);
@@ -138,12 +258,74 @@ public sealed partial class BusEngine
                 ReportPackage("import", "failed", PackageProgressNow?.Percent ?? 0);
                 throw new BusRefusal(e.Code, e.Message);
             }
+            catch (GitStalledException e)
+            {
+                ReportPackage("import", "failed", PackageProgressNow?.Percent ?? 0);
+                throw new BusRefusal("git_stalled", e.Message);
+            }
             catch (Exception e)
             {
                 ReportPackage("import", EndStep(e), PackageProgressNow?.Percent ?? 0);
                 throw;
             }
         }, ct);
+
+    /// <summary>The contract's step word for one of the import's own step names (null: keep the current one).</summary>
+    private static string? ImportStepOf(string step) => step switch
+    {
+        "checking" => "checking",
+        "staging" or "rows" or "preparing" => "reading",
+        "files" => "documents",
+        "repositories" => "repository",
+        "finishing" or "merging" => "database",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Starts an import in the background and returns its op id at once. Refused as "busy" while another import runs.
+    /// The team lands paused.
+    /// </summary>
+    public string StartImport(string file, string? newName)
+    {
+        if (string.IsNullOrWhiteSpace(file)) throw new BusRefusal("bad_path", "say which file to import");
+        var label = string.IsNullOrWhiteSpace(newName) ? Path.GetFileNameWithoutExtension(file) : newName.Trim();
+        var op = BackgroundOps.Start("import", null, label, file);
+        ObserveGitWarnings();
+        Log($"import {label}: started, from {file}");
+        _ = Task.Run(() => RunImportAsync(op, file, newName, label));
+        return op.Id;
+    }
+
+    private async Task RunImportAsync(PackageOps.Entry op, string file, string? newName, string label)
+    {
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            long size = 0;
+            try
+            {
+                size = new FileInfo(file).Length;
+                using var zip = System.IO.Compression.ZipFile.OpenRead(file);
+                var total = zip.Entries.Sum(e => e.Length);
+                BackgroundOps.Update(op, e => { e.Total = total; e.Step = "checking"; });
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { /* the import itself says what is wrong with the file */ }
+            var result = await ImportCoreAsync(file, newName, op.Token, op);
+            BackgroundOps.Update(op, e => { e.TeamId = result.TeamId; e.TeamName = result.Name; });
+            BackgroundOps.End(op, "done", null, size, teamPaused: true);
+            Log($"import {result.Name}: done, {size} bytes read, {Seconds(watch)}");
+        }
+        catch (OperationCanceledException)
+        {
+            BackgroundOps.End(op, "cancelled", null, null, false);
+            Log($"import {label}: cancelled after {Seconds(watch)}; nothing was kept");
+        }
+        catch (Exception e)
+        {
+            BackgroundOps.End(op, "failed", e.Message, null, false);
+            Log($"import {label}: failed after {Seconds(watch)}: {e.Message}");
+        }
+    }
 
     /// <summary>The refusal text when another team's branch part is this name's, else null. Under the gate.</summary>
     private string? BranchPartRefusalOf(string name)
