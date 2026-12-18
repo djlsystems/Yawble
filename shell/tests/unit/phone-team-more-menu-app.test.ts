@@ -43,7 +43,7 @@ beforeEach(() => {
 let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; document.body.innerHTML = ''; });
 
-const teams = [{ id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] as TeamSummary[];
+const teams = [{ id: 'tmpay1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] as TeamSummary[];
 const core: Record<string, () => unknown> = {
   'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams }),
   'link.status': () => ({ state: 'off', viewers: [] }),
@@ -89,7 +89,7 @@ async function closeDialog(w: VueWrapper) {
 async function onDeliverablesPage(w: VueWrapper, what: string) {
   await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists(), what).toBe(true));
   expect(w.find('[data-test=team-title]').exists(), what).toBe(false);
-  expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value, what).toBe('1');
+  expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value, what).toBe('tmpay1');
   expect(dialogTitles(), what).toEqual([]);
 }
 
