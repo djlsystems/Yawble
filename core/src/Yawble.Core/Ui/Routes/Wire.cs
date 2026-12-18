@@ -41,13 +41,17 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
         || method.StartsWith("board.", StringComparison.Ordinal) || method.StartsWith("backlog.", StringComparison.Ordinal)
         || method.StartsWith("bus.", StringComparison.Ordinal) || method.StartsWith("deliverables.", StringComparison.Ordinal)
         || method.StartsWith("concierge.", StringComparison.Ordinal) || method.StartsWith("skills.", StringComparison.Ordinal)
-        || method is "deliverableExtend" or "teams.rename" or "teams.importApply" or "teams.backgroundOps";
+        || method.StartsWith("network.", StringComparison.Ordinal) || method.StartsWith("tools.", StringComparison.Ordinal) || method.StartsWith("folder.", StringComparison.Ordinal)
+        || method is "deliverableExtend" or "teams.rename" or "teams.importApply" or "teams.backgroundOps" or "teams.releaseChecklists" or "teams.releaseCheckAgain" or "teams.releaseUpdateCheckout"
+            or "members.get" or "policy.teamHosts" or "runs.processes" or "git.commitsResolve";
 
     /// <summary>Names the answer of <paramref name="method"/> as <see cref="Rename"/> does, with the kinds of run and row that method answers.</summary>
     public static void Of(string method, Wire wire, JsonNode answer)
     {
         IdentKind? runs = method.StartsWith("tasks.", StringComparison.Ordinal) || method == "integrations.taskRuns" ? IdentKind.HostTaskRun
             : method.StartsWith("scripts.", StringComparison.Ordinal) || method.StartsWith("triggers.", StringComparison.Ordinal) ? IdentKind.ScriptRun
+            : method == "runs.processes" ? IdentKind.BusRun
+            : method.StartsWith("teams.release", StringComparison.Ordinal) ? IdentKind.HostTaskRun
             : null;
         IdentKind? own = method is "tasks.runs" or "tasks.run" or "integrations.taskRuns" ? IdentKind.HostTaskRun
             : method is "scripts.runs" or "scripts.runGet" ? IdentKind.ScriptRun
@@ -91,7 +95,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
                         if (key == "teamId") o[key] = Uid(n);
                         else if (DeliverableNames.Contains(key)) o[key] = Shown(IdentKind.Deliverable, n);
                         else if (key is "card" or "cardId") o[key] = Shown(IdentKind.Card, n);
-                        else if (key is "seq" or "decisionId" or "failedSeq" or "question") o[key] = Shown(IdentKind.Message, n);
+                        else if (key is "seq" or "decisionId" or "failedSeq" or "question" or "causationSeq") o[key] = Shown(IdentKind.Message, n);
                         else if (RunNames.Contains(key) && runs is { } rk) o[key] = Shown(rk, n);
                         else if (key == "id" && idOf is { } ik) o[key] = Shown(ik, n);
                         continue;

@@ -421,7 +421,7 @@ public sealed class DoctorService(
                 status = DoctorStatus.Worst(status, DoctorStatus.Warn);
                 var n = t.UnattendedDeliverables;
                 parts.Add($"{t.Name}: {n} open {(n == 1 ? "deliverable" : "deliverables")} nobody is working");
-                fixes.Add(new DoctorFix(OpenDeliverablesFixPrefix + t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                fixes.Add(new DoctorFix(OpenDeliverablesFixPrefix + (t.Uid.Length > 0 ? t.Uid : t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     $"Open {t.Name}'s deliverables", "open", false));
             }
             if (t.BehindBase > 0 && (t.BehindBase > _o.BehindWarnCommits || t.BehindAge > _o.BehindWarnAge))

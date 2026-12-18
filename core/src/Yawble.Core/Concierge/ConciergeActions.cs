@@ -373,7 +373,8 @@ public sealed class ConciergeActions(
                 var kind = args.Text("kind", trim: true);
                 if (!BusStore.DismissableKinds.Contains(kind))
                     throw new ArgumentException($"refused: a notification of kind '{kind}' cannot be dismissed (only {string.Join(", ", BusStore.DismissableKinds)}); it is answered in the app's window. Nothing was changed.");
-                var id = Long(args, "id")?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? args.Text("id", trim: true);
+                // The id as needs_you says it (a uid, an identifier) or as the bell holds it: the bell's own whole-number form is read.
+                var id = NeedsYouIds.Raw(kind, Long(args, "id")?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? args.Text("id", trim: true), await bus.TeamKeysForScreenAsync(ct));
                 // The bell's own fingerprint, so the dismissal hides the row exactly as its x does (until the row changes).
                 var overview = await ui("app.overview", null, ct) as JsonObject;
                 var row = (overview?["alerts"] as JsonArray ?? []).OfType<JsonObject>()
@@ -812,8 +813,7 @@ public sealed class ConciergeActions(
 
     private static string Label(JsonNode? item) => item?["label"]?.GetValue<string>() ?? "the item";
 
-    private static long? Long(RpcArgs args, string name) =>
-        args[name] is JsonValue v ? (v.TryGetValue<long>(out var i) ? i : v.TryGetValue<int>(out var n) ? n : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null) : null;
+    private static long? Long(RpcArgs args, string name) => ConciergeIds.Long(args, name);
 
     /// <summary>A list given as a JSON array or as comma/space separated text.</summary>
     private static IReadOnlyList<string> List(RpcArgs args, string name) => args[name] switch

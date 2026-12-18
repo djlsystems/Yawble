@@ -74,6 +74,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
     {
         var stuck = Stuck();
         var result = new List<DoctorTeam>();
+        var uids = (await bus.TeamKeysForScreenAsync(ct).ConfigureAwait(false)).ToDictionary(k => k.TeamId, k => k.Uid);
         foreach (var t in await bus.TeamsAsync(ct).ConfigureAwait(false))
         {
             var last = (await bus.RecentTeamMessagesAsync(t.Name, 1, ct).ConfigureAwait(false)).FirstOrDefault()?.OccurredAt;
@@ -87,7 +88,7 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
             }
             result.Add(new DoctorTeam(t.Name, t.Paused, t.Archived, last ?? created,
                 deliverables.Count(w => w.Undeclared), stuck.TryGetValue(t.Id, out var s) ? s : [],
-                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? "", t.Id));
+                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? "", t.Id, uids.GetValueOrDefault(t.Id) ?? ""));
         }
         return result;
     }
