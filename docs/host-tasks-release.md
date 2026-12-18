@@ -41,8 +41,8 @@ page is about the shape a release or deploy job should have, so that the request
   and the new request shows what changed. Replacing an expired token inside a Connection does not ask.
 - **The list.** What you allowed is in **Settings > Integrations > Programs agents may run**, per team, and on each team's **Settings > Programs** tab. **Advanced**
   on an entry holds its name, time limit, secret, **What to check after it ran** (a health URL, a release page: it
-  goes back to whoever asked with the result, so they know what to look at) and the extra files. Saving an entry asks
-  you again the next time. Each entry has three controls side by side: **Always allow**, **Ask me each time** and
+  goes back to whoever asked with the result, so they know what to look at) and the extra files. Saving a change to what
+  runs asks you again the next time; a new description alone does not. Each entry has three controls side by side: **Always allow**, **Ask me each time** and
   **Revoke**. **Always allow** first shows what it covers (the program, its arguments, the folder, the script and the
   files it pins, the secrets' places) and turns on only when you confirm; any later change to those asks again.
   **Ask me each time** keeps the entry and asks before every run; **Revoke** takes it off the list.

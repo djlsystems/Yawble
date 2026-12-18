@@ -310,14 +310,26 @@ public static class HostTaskRunText
     public static string WaitingLine(long runId, string task, TimeSpan elapsed) => $"waiting on host run {runId} ({task}, {Elapsed(elapsed)})";
 
     /// <summary>One line per run for a status text: "run 59 test-ref (commit=1a2b3c4) running 6m" / "run 60 build queued (waits for run 59)".</summary>
-    public static string ActivityLine(RunningTaskRun r, DateTimeOffset now)
+    /// <param name="show">A run's number as it is shown ("ENG-T197", as the wire and the Programs list name it); null shows the bare number.</param>
+    /// <param name="coveredAskers">Who asked the requests this run covers; a running run's line lists them after its own requester.</param>
+    public static string ActivityLine(RunningTaskRun r, DateTimeOffset now, Func<long, string>? show = null, IReadOnlyList<string>? coveredAskers = null)
     {
+        show ??= id => id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var values = ValuesText(r.Values);
-        var head = $"run {r.RunId} {r.Task}{(values is null ? "" : $" ({values})")}";
+        var head = $"run {show(r.RunId)} {r.Task}{(values is null ? "" : $" ({values})")}";
         var started = ParseTime(r.StartedAt);
-        return r.State == "queued"
-            ? $"{head} queued{(r.WaitsFor is { } w ? $" (waits for run {w})" : "")}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}"
-            : $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{(r.RequestedBy is { } by ? $", asked by {by}" : ", the person's own run")}";
+        if (r.State == "queued")
+        {
+            var why = r.CoveredByRunId is { } by
+                ? $" {HostTaskService.CoverText(show(by), r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}"
+                : r.WaitsFor is { } w ? $" queued (waits for run {show(w)})" : " queued";
+            return $"{head}{why}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}";
+        }
+        var others = (coveredAskers ?? []).Where(a => !string.Equals(a, r.RequestedBy, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var asked = r.RequestedBy is { } who
+            ? $", asked by {string.Join(", ", others.Prepend(who))}"
+            : others.Count > 0 ? $", the person's own run, also asked by {string.Join(", ", others)}" : ", the person's own run";
+        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{asked}";
     }
 
     /// <summary>"commit=1a2b3c4, n=3" (a commit shortened), or null without values.</summary>

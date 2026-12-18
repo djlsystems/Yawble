@@ -363,11 +363,27 @@ public sealed partial class BusEngine
         WithGate<IReadOnlyList<HostRunNow>>(() => [.. _store.HostRunsNow().Where(r => teamId is null || r.TeamId == teamId)], ct);
 
     /// <summary>The team's host runs as status lines ("run 59 test-ref (commit=1a2b3c4) running 6m, …"), running first; empty when none.</summary>
-    public static IReadOnlyList<string> HostRunLines(IEnumerable<HostRunNow> runs, DateTimeOffset now) =>
-        [.. runs.Select(r => Tasks.HostTaskRunText.ActivityLine(new Tasks.RunningTaskRun(r.RunId, r.Task, r.TeamId, null, r.StartedAt, null)
+    /// <param name="teamKeys">Each team's key by its id: a run is then named as the wire names it ("ENG-T197"); null or no key shows the bare number.</param>
+    public static IReadOnlyList<string> HostRunLines(IEnumerable<HostRunNow> runs, DateTimeOffset now, IReadOnlyDictionary<long, string>? teamKeys = null)
+    {
+        var all = runs.ToList();
+        return [.. all.Select(r =>
         {
-            State = r.State, Values = r.Values, RequestedBy = r.RequestedBy, Deliverable = r.Deliverable, WaitsFor = r.WaitsFor,
-        }, now))];
+            Func<long, string> show = id => teamKeys is not null && teamKeys.TryGetValue(r.TeamId, out var key) && key.Length > 0
+                ? Teams.Ident.Format(key, Teams.IdentKind.HostTaskRun, id)
+                : id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var covered = all.Where(c => c.CoveredByRunId == r.RunId && c.RequestedBy is not null).Select(c => c.RequestedBy!).ToList();
+            return Tasks.HostTaskRunText.ActivityLine(new Tasks.RunningTaskRun(r.RunId, r.Task, r.TeamId, null, r.StartedAt, null)
+            {
+                State = r.State, Values = r.Values, RequestedBy = r.RequestedBy, Deliverable = r.Deliverable, WaitsFor = r.WaitsFor,
+                CoveredByRunId = r.CoveredByRunId, CoveredRelation = r.CoveredRelation, CoveredCommit = r.CoveredCommit, CoveringCommit = r.CoveringCommit,
+            }, now, show, covered);
+        })];
+    }
+
+    /// <summary><see cref="HostRunLines"/> with the teams' keys read, so each run is named as the wire names it.</summary>
+    public async Task<IReadOnlyList<string>> HostRunLinesAsync(IEnumerable<HostRunNow> runs, CancellationToken ct = default) =>
+        HostRunLines(runs, UtcNow, (await TeamKeysForScreenAsync(ct)).Where(k => k.Key.Length > 0).ToDictionary(k => k.TeamId, k => k.Key));
 
     /// <summary>The members that are a script's, every team's: counted as scripts, never as agents.</summary>
     public Task<IReadOnlySet<long>> ScriptMemberIdsAsync(CancellationToken ct = default) => WithGate(() => _store.ScriptMemberIds(), ct);

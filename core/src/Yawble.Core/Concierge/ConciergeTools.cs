@@ -465,7 +465,7 @@ public sealed class ConciergeTools(
             if (!cards.Any(c => c.State == "running"))
                 sb.AppendLine($"Team is busy: {HostRunsCount(hostRuns)} (a restart or quit would stop them).");
             sb.AppendLine("Host runs (programs run on this computer for the team):");
-            foreach (var l in BusEngine.HostRunLines(hostRuns, now)) sb.AppendLine("- " + l);
+            foreach (var l in await bus.HostRunLinesAsync(hostRuns, ct)) sb.AppendLine("- " + l);
         }
         var stalled = StalledOf(bus.StallsNow(), team.Id);
         if (stalled.Count > 0)

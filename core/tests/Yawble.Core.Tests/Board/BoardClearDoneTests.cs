@@ -90,6 +90,23 @@ public class BoardClearDoneTests
         await using var rig = await Rig.StartAsync();
         Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => rig.Call("board.clearDone", new { team = "payments" }))).Code);
         Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => rig.Call("board.clearDone", new { ids = new[] { "x" } }))).Code);
+        // A deliverable's identifier is not a card's.
+        Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => rig.Call("board.clearDone", new { ids = new[] { "ENG-D5" } }))).Code);
+    }
+
+    [Fact]
+    public async Task ClearDone_TakesTheIdentifiersBoardListSends()
+    {
+        // board.list names cards by identifier ("ENG-12") on the wire; the window sends those back to clear them.
+        await using var rig = await Rig.StartAsync();
+        var a = Card(rig.Store, "payments", Lanes.Done);
+        var b = Card(rig.Store, "payments", Lanes.Done);
+        var c = Card(rig.Store, "payments", Lanes.Done);
+        var todo = Card(rig.Store, "payments", Lanes.Todo);
+
+        var result = await rig.Call("board.clearDone", new { ids = new object[] { $"ENG-{a.Id}", $"card {b.Id}", c.Id, $"ENG-{todo.Id}" } });
+        Assert.Equal(3, result["cleared"]!.GetValue<int>());
+        Assert.Equal([todo.Id], await rig.Ids(new { }));
     }
 
     [Fact]

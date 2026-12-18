@@ -1,10 +1,36 @@
 /**
+ * A host run's id as the wire sends it: a string such as "YAWENG-T201" (an older core sent a positive number, kept as it
+ * came so a call hands the core back what it sent).
+ */
+export type HostRunId = string | number;
+
+/** A wire run id: a non-empty string, or an old positive whole number; null for anything else. */
+export function hostRunIdOf(v: unknown): HostRunId | null {
+  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? v : null;
+  if (typeof v === 'string') return v.trim() ? v.trim() : null;
+  return null;
+}
+
+/** A run id as the person reads it, as Settings > Integrations > Programs shows it: "#YAWENG-T201". */
+export const runLabel = (id: HostRunId): string => `#${id}`;
+
+/** Two ids name the same run (a number and its digits as a string do too). */
+export const sameRun = (a: HostRunId | null | undefined, b: HostRunId | null | undefined): boolean =>
+  a != null && b != null && String(a) === String(b);
+
+/** The run's number inside its id ("YAWENG-T201" is 201), for putting runs in order; 0 when it has none. */
+export function runNumber(id: HostRunId): number {
+  const m = /(\d+)\s*$/.exec(String(id));
+  return m ? Number(m[1]) : 0;
+}
+
+/**
  * A request folded into another run (the core's coveredBy): 'same' when it asked for the same task and values as run
  * runId; 'ancestor' when its commit is an ancestor of that run's commit (all other values equal). It gets run runId's
  * result; should that run fail, the core queues it again on its own.
  */
 export interface CoveredBy {
-  runId: number;
+  runId: HostRunId;
   relation: 'same' | 'ancestor';
   commit: string | null;
   coveringCommit: string | null;
@@ -14,8 +40,8 @@ export interface CoveredBy {
 export function coveredByOf(v: unknown): CoveredBy | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const r = v as Record<string, unknown>;
-  const runId = r.runId;
-  if (typeof runId !== 'number' || !Number.isInteger(runId) || runId <= 0) return null;
+  const runId = hostRunIdOf(r.runId);
+  if (runId === null) return null;
   if (r.relation !== 'same' && r.relation !== 'ancestor') return null;
   const sha = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
   return { runId, relation: r.relation, commit: sha(r.commit), coveringCommit: sha(r.coveringCommit) };
@@ -34,9 +60,9 @@ export function coverRelationWords(c: CoveredBy): string {
   return 'an earlier commit of the same task and values';
 }
 
-/** "covered by run 59 (abc1234 is an ancestor of def5678)", "covered by run 59 (same task and values)". */
+/** "covered by #YAWENG-T59 (abc1234 is an ancestor of def5678)", "covered by #YAWENG-T59 (same task and values)". */
 export function coveredWords(c: CoveredBy): string {
-  return `covered by run ${c.runId} (${coverRelationWords(c)})`;
+  return `covered by ${runLabel(c.runId)} (${coverRelationWords(c)})`;
 }
 
 /**
@@ -47,7 +73,7 @@ export interface HostTask {
   task: string;
   team: string | null;
   teamId: number | null;
-  runId: number;
+  runId: HostRunId | null;
   startedAt: string;
   script: string | null;
   /** running, or queued behind another run (an older core lists only running ones). */
@@ -57,7 +83,7 @@ export interface HostTask {
   /** Who asked for the run (a member's name), when known. */
   requestedBy: string | null;
   /** queued: the run it waits for, when known. */
-  waitsFor: number | null;
+  waitsFor: HostRunId | null;
   /** The member's name when a member of the run's team asked for it; null otherwise (or an older core). */
   member?: string | null;
   /** The deliverable it was asked in; null for the person's own run (or an older core). */
@@ -71,11 +97,13 @@ export const isCovered = (t: Pick<HostTask, 'coveredBy'>): boolean => !!t.covere
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-const runIdOf = (v: unknown): number | null => {
-  if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v;
-  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim()) || null;
+const runIdOf = (v: unknown): HostRunId | null => {
   if (v && typeof v === 'object') return runIdOf((v as { runId?: unknown }).runId);
-  return null;
+  return hostRunIdOf(v);
+};
+const deliverableOf = (v: unknown): number | null => {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
 };
 
 const valuesOf = (v: unknown): Record<string, string> | null => {
@@ -108,7 +136,7 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
       task,
       team: text(r.team),
       teamId: typeof r.teamId === 'number' && Number.isInteger(r.teamId) ? r.teamId : null,
-      runId: typeof r.runId === 'number' ? r.runId : 0,
+      runId: hostRunIdOf(r.runId),
       startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
       script: text(r.script),
       // A covered request runs nothing of its own: it is listed beside the queue, never as running.
@@ -117,7 +145,7 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
       requestedBy: text(r.requestedBy),
       waitsFor: r.state === 'queued' && !coveredBy ? runIdOf(r.waitsFor) : null,
       member: text(r.member),
-      deliverable: runIdOf(r.deliverable),
+      deliverable: deliverableOf(r.deliverable),
       ...(coveredBy ? { coveredBy } : {}),
     });
   }
@@ -150,14 +178,14 @@ export function hostRunLine(t: HostTask, now: number, kind: 'quit' | 'restart' =
   const values = t.values ? Object.entries(t.values).map(([k, v]) => `${k} ${shortValue(v)}`).join(', ') : '';
   const what = values ? `${t.task} (${values})` : t.task;
   let where: string;
-  if (t.coveredBy) where = `covered by run ${t.coveredBy.runId}, so it ends with that run`;
-  else if (t.state === 'queued') where = t.waitsFor ? `queued behind run ${t.waitsFor}` : 'queued';
+  if (t.coveredBy) where = `covered by ${runLabel(t.coveredBy.runId)}, so it ends with that run`;
+  else if (t.state === 'queued') where = t.waitsFor ? `queued behind ${runLabel(t.waitsFor)}` : 'queued';
   else {
     const took = elapsedWords(t.startedAt, now);
     where = took ? `running ${took}` : 'running';
   }
   const verb = kind === 'restart' ? 'restarting' : 'quitting';
-  const head = t.runId > 0 ? `Run ${t.runId}` : 'A run';
+  const head = t.runId !== null ? `Run ${runLabel(t.runId)}` : 'A run';
   return `${[head, t.team, what, where].filter((x): x is string => !!x).join(', ')}: ${verb} ${t.state === 'queued' ? 'cancels' : 'stops'} it`;
 }
 
@@ -187,7 +215,7 @@ export function andList(items: string[]): string {
 
 /** One task as the person reads it: "release-mac (Deploy)", "release-mac (Deploy, started by the script release-watcher)". */
 export function hostTaskWords(t: HostTask, markQueued = false): string {
-  const mark = !markQueued || t.state !== 'queued' ? null : t.coveredBy ? `covered by run ${t.coveredBy.runId}` : 'queued';
+  const mark = !markQueued || t.state !== 'queued' ? null : t.coveredBy ? `covered by ${runLabel(t.coveredBy.runId)}` : 'queued';
   const about = [t.team, t.script ? `started by the script ${t.script}` : null, mark].filter((x): x is string => !!x);
   return about.length ? `${t.task} (${about.join(', ')})` : t.task;
 }

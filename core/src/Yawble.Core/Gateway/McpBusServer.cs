@@ -257,7 +257,7 @@ public sealed class McpBusServer : IBusEndpoint
         var bottleneck = JsonSerializer.Serialize(new { bottleneck = Teams.Bottleneck.Line(members) }, RpcJson);
         var slots = await run.Engine.RunSlotsAsync(ct);
         // Programs run on this computer for the team: the team is busy while one goes, even with no agent running.
-        var hostLines = BusEngine.HostRunLines(await run.Engine.HostRunsNowAsync(run.Member.TeamId, ct), run.Engine.UtcNow);
+        var hostLines = await run.Engine.HostRunLinesAsync(await run.Engine.HostRunsNowAsync(run.Member.TeamId, ct), ct);
         var hostRuns = hostLines.Count == 0 ? "Host runs of your team: none."
             : $"Host runs of your team (programs run on this computer; the team is busy while one goes): {string.Join("; ", hostLines)}.";
         return roster + Environment.NewLine + bottleneck + Environment.NewLine + hostRuns + Environment.NewLine
