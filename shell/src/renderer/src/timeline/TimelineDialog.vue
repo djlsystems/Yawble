@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { TIMELINE_GET, type Timeline, type TimelineBand } from '../../../shared/coreTypes';
+import { TIMELINE_GET, type Ident, type Timeline, type TimelineBand } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
@@ -161,7 +161,7 @@ const bandSays = (b: TimelineBand) => {
   return `${categoryLabel(b.category)}, ${clockSec(b.start)} to ${b.end ? clockSec(b.end) : 'now'}, ${formatDuration(bandLen(b))}`
     + (cut > 0 ? ` (${formatShort(cut)} of it drawn shorter, behind the break)` : '');
 };
-const markerSays = (m: { kind: string; at: string; card?: number | null }) =>
+const markerSays = (m: { kind: string; at: string; card?: Ident | null }) =>
   `${markerLabel(m.kind)}${m.card != null && !isCard.value ? ` (card ${m.card})` : ''}, ${clockSec(m.at)}`;
 const legend = computed(() => {
   const seen = new Set<string>([...allBands.value.map((b) => b.category), ...breakdown.value.map((b) => b.category)]);

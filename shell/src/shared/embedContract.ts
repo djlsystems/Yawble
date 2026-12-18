@@ -33,7 +33,7 @@ export interface EmbedPlace {
 export type EmbedTeamDot = 'idle' | 'running' | 'waiting' | 'queued' | 'paused' | 'attention';
 
 export interface EmbedTeam {
-  id: number;
+  id: string;
   name: string;
   dot: EmbedTeamDot;
   /** How many of its agents are running, or null when none is. */
@@ -84,7 +84,7 @@ export interface EmbedReadyMessage { type: 'yawble.ready'; version: 1 }
 /** Where the cloud asks the desktop to go: exactly what the same click in the desktop sidebar does. */
 export type EmbedNavigateTarget =
   | { kind: 'place'; id: EmbedPlaceId }
-  | { kind: 'team'; id: number }
+  | { kind: 'team'; id: string }
   | { kind: 'chat'; id: string }
   | { kind: 'newTeam' }
   | { kind: 'chatAction'; id: string; action: EmbedChatActionId };

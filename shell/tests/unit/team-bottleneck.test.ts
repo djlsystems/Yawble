@@ -25,7 +25,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm3', name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
 const base = { 'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [], 'teams.syncToBase': () => ({ on: false, note: null, behind: null }) };
 const line = 'TesterYuki has 2 cards queued; 1 developer idle: hire a tester?';
 
@@ -42,7 +42,7 @@ describe('the Team page bottleneck banner', () => {
     expect(banner.exists()).toBe(true);
     expect(banner.text()).toBe(line);
     expect(banner.attributes('role')).toBe('status');
-    expect(calls.find((c) => c.method === 'teams.bottleneck')?.params).toEqual({ teamId: 3 });
+    expect(calls.find((c) => c.method === 'teams.bottleneck')?.params).toEqual({ teamId: 'tm3' });
     w.unmount();
   });
 

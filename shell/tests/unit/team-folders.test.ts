@@ -48,7 +48,7 @@ afterEach(() => {
 
 async function open(answers: Record<string, (params: any) => unknown>, opts: Parameters<typeof fakeApi>[1] = {}) {
   const fake = fakeApi(answers, opts);
-  const w = keep(mount(TeamFolders, { props: { teamId: 4, teamName: 'Alpha', api: fake.api } }));
+  const w = keep(mount(TeamFolders, { props: { teamId: 'tm4', teamName: 'Alpha', api: fake.api } }));
   await flushPromises();
   return { w, ...fake };
 }
@@ -61,7 +61,7 @@ describe('TeamFolders: the list', () => {
     const { w, calls } = await open({
       'policy.teamFolders': (p) => ({ teamId: p.teamId, folders: [folder(SESSIONS), folder('D:\\output', { access: 'readwrite', addedBy: 'ines', addedVia: 'cloud' })] }),
     });
-    expect(calls).toEqual([{ method: 'policy.teamFolders', params: { teamId: 4 } }]);
+    expect(calls).toEqual([{ method: 'policy.teamFolders', params: { teamId: 'tm4' } }]);
     const about = w.get('[data-test=team-folders-about]').text();
     expect(about).toContain('every member of Alpha may use');
     expect(about).toContain('members hired later too');
@@ -75,13 +75,13 @@ describe('TeamFolders: the list', () => {
   });
 
   it('says so when the team has none', async () => {
-    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) });
+    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) });
     expect(w.get('[data-test=team-folders-empty]').text()).toBe('No folders are shared with the whole team.');
     expect(w.find('[data-test=team-folder]').exists()).toBe(false);
   });
 
   it('shows a path as plain text, never HTML', async () => {
-    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [folder('Z:\\<img src=x onerror=1>')] }) });
+    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [folder('Z:\\<img src=x onerror=1>')] }) });
     expect(w.find('img').exists()).toBe(false);
     expect(w.get('[data-test=team-folder-path]').text()).toBe('Z:\\<img src=x onerror=1>');
   });
@@ -91,8 +91,8 @@ describe('TeamFolders: Add a folder', () => {
   it('states exactly what it grants, and adds nothing until Confirm', async () => {
     let list: TeamFolder[] = [];
     const { w, calls } = await open({
-      'policy.teamFolders': () => ({ teamId: 4, folders: list }),
-      'policy.addTeamFolder': (p) => { list = [folder(p.path, { access: p.access })]; return { teamId: 4, folders: list }; },
+      'policy.teamFolders': () => ({ teamId: 'tm4', folders: list }),
+      'policy.addTeamFolder': (p) => { list = [folder(p.path, { access: p.access })]; return { teamId: 'tm4', folders: list }; },
     });
     expect((w.get('[data-test=team-folder-add]').element as HTMLButtonElement).disabled).toBe(true); // nothing typed
     await w.get('[data-test=team-folder-path-input]').setValue(`  ${SESSIONS}  `);
@@ -106,7 +106,7 @@ describe('TeamFolders: Add a folder', () => {
 
     await w.get('[data-test=team-folder-confirm]').trigger('click');
     await flushPromises();
-    expect(addCalls(calls)).toEqual([{ teamId: 4, path: SESSIONS, access: 'readwrite' }]);
+    expect(addCalls(calls)).toEqual([{ teamId: 'tm4', path: SESSIONS, access: 'readwrite' }]);
     expect(w.get('[data-test=team-folder]').attributes('data-access')).toBe('readwrite');
     expect(w.find('[data-test=team-folder-confirm-box]').exists()).toBe(false);
     expect((w.get('[data-test=team-folder-path-input]').element as HTMLInputElement).value).toBe('');
@@ -115,7 +115,7 @@ describe('TeamFolders: Add a folder', () => {
   });
 
   it('read-only is the first choice, and its confirm says read, not change', async () => {
-    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }), 'policy.addTeamFolder': (p) => ({ teamId: 4, folders: [folder(p.path)] }) });
+    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }), 'policy.addTeamFolder': (p) => ({ teamId: 'tm4', folders: [folder(p.path)] }) });
     expect((w.get('[data-test=team-folder-access-read]').element as HTMLInputElement).checked).toBe(true);
     await w.get('[data-test=team-folder-path-input]').setValue(SESSIONS);
     await w.get('[data-test=team-folder-add]').trigger('click');
@@ -123,11 +123,11 @@ describe('TeamFolders: Add a folder', () => {
     expect(w.get('[data-test=team-folder-confirm-text]').text()).toContain(`read-only access to ${SESSIONS}: they can read, and not change, the files in it`);
     await w.get('[data-test=team-folder-confirm]').trigger('click');
     await flushPromises();
-    expect(addCalls(calls)).toEqual([{ teamId: 4, path: SESSIONS, access: 'read' }]);
+    expect(addCalls(calls)).toEqual([{ teamId: 'tm4', path: SESSIONS, access: 'read' }]);
   });
 
   it('Cancel, or a change to the path or the access, drops the step waiting for Confirm', async () => {
-    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) });
+    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) });
     await w.get('[data-test=team-folder-path-input]').setValue(SESSIONS);
     await w.get('[data-test=team-folder-add]').trigger('click');
     await flushPromises();
@@ -144,7 +144,7 @@ describe('TeamFolders: Add a folder', () => {
   });
 
   it('a path that is not a full path is refused here, with no confirm step', async () => {
-    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) });
+    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) });
     await w.get('[data-test=team-folder-path-input]').setValue('data\\sessions');
     await w.get('[data-test=team-folder-add]').trigger('click');
     await flushPromises();
@@ -156,7 +156,7 @@ describe('TeamFolders: Add a folder', () => {
   it('the core\'s refusal is shown as it says it, and nothing is added', async () => {
     const refusal = "'C:\\Users\\pat\\.ssh' is a folder that keeps the person's secrets or keys (C:\\Users\\pat\\.ssh); it is never granted";
     const { w, calls } = await open({
-      'policy.teamFolders': () => ({ teamId: 4, folders: [] }),
+      'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }),
       'policy.addTeamFolder': () => { throw rpcError('policy_refused', refusal); },
     });
     await w.get('[data-test=team-folder-path-input]').setValue('C:\\Users\\pat\\.ssh');
@@ -173,7 +173,7 @@ describe('TeamFolders: Add a folder', () => {
   });
 
   it('a folder on the list with the other access: the confirm says it changes; with the same access nothing is asked', async () => {
-    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [folder(SESSIONS)] }), 'policy.addTeamFolder': (p) => ({ teamId: 4, folders: [folder(SESSIONS, { access: p.access })] }) });
+    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [folder(SESSIONS)] }), 'policy.addTeamFolder': (p) => ({ teamId: 'tm4', folders: [folder(SESSIONS, { access: p.access })] }) });
     await w.get('[data-test=team-folder-path-input]').setValue('z:\\SmokeSessions\\');
     await w.get('[data-test=team-folder-add]').trigger('click');
     await flushPromises();
@@ -188,7 +188,7 @@ describe('TeamFolders: Add a folder', () => {
   });
 
   it('a folder that is not on this computer yet is said before Confirm', async () => {
-    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) }, { exists: false });
+    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) }, { exists: false });
     await w.get('[data-test=team-folder-path-input]').setValue(SESSIONS);
     await w.get('[data-test=team-folder-add]').trigger('click');
     await flushPromises();
@@ -197,14 +197,14 @@ describe('TeamFolders: Add a folder', () => {
   });
 
   it('Browse opens the desktop window\'s folder picker and fills the path; a remote view types it', async () => {
-    const desktop = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) }, { pick: 'D:\\picked' });
+    const desktop = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) }, { pick: 'D:\\picked' });
     await desktop.w.get('[data-test=team-folder-browse]').trigger('click');
     await flushPromises();
     expect(desktop.picks).toHaveLength(1);
     expect((desktop.w.get('[data-test=team-folder-path-input]').element as HTMLInputElement).value).toBe('D:\\picked');
     expect(desktop.w.find('[data-test=team-folder-confirm-box]').exists()).toBe(false); // picking adds nothing
 
-    const remote = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) }, { remote: true });
+    const remote = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) }, { remote: true });
     expect(remote.w.find('[data-test=team-folder-browse]').exists()).toBe(false);
     expect(remote.w.find('[data-test=team-folder-path-input]').exists()).toBe(true);
   });
@@ -214,8 +214,8 @@ describe('TeamFolders: Remove', () => {
   it('asks first, saying what the team loses; Cancel keeps it; Confirm calls policy.removeTeamFolder', async () => {
     let list = [folder(SESSIONS), folder('D:\\output', { access: 'readwrite' })];
     const { w, calls } = await open({
-      'policy.teamFolders': () => ({ teamId: 4, folders: list }),
-      'policy.removeTeamFolder': (p) => { list = list.filter((f) => f.path !== p.path); return { teamId: 4, folders: list }; },
+      'policy.teamFolders': () => ({ teamId: 'tm4', folders: list }),
+      'policy.removeTeamFolder': (p) => { list = list.filter((f) => f.path !== p.path); return { teamId: 'tm4', folders: list }; },
     });
     await w.findAll('[data-test=team-folder-remove]')[0].trigger('click');
     expect(removeCalls(calls)).toEqual([]);
@@ -228,7 +228,7 @@ describe('TeamFolders: Remove', () => {
     await w.findAll('[data-test=team-folder-remove]')[0].trigger('click');
     await w.get('[data-test=team-folder-confirm]').trigger('click');
     await flushPromises();
-    expect(removeCalls(calls)).toEqual([{ teamId: 4, path: SESSIONS }]);
+    expect(removeCalls(calls)).toEqual([{ teamId: 'tm4', path: SESSIONS }]);
     expect(w.findAll('[data-test=team-folder]').map((r) => r.attributes('data-path'))).toEqual(['D:\\output']);
     expect(w.emitted('changed')).toHaveLength(1);
   });
@@ -236,7 +236,7 @@ describe('TeamFolders: Remove', () => {
   it('removed meanwhile in another view: the core\'s words, and the list is read again', async () => {
     let list = [folder(SESSIONS)];
     const { w } = await open({
-      'policy.teamFolders': () => ({ teamId: 4, folders: list }),
+      'policy.teamFolders': () => ({ teamId: 'tm4', folders: list }),
       'policy.removeTeamFolder': () => { list = []; throw rpcError('not_found', `'${SESSIONS}' is not on this team's folder list`); },
     });
     await w.get('[data-test=team-folder-remove]').trigger('click');
@@ -251,7 +251,7 @@ describe('TeamFolders: Remove', () => {
 describe('TeamFolders: a read-only view (Visitor)', () => {
   it('sees the list and no controls', async () => {
     applyRemoteAccess('read');
-    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [folder(SESSIONS)] }) }, { remote: true });
+    const { w, calls } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [folder(SESSIONS)] }) }, { remote: true });
     expect(w.get('[data-test=team-folder-path]').text()).toBe(SESSIONS);
     expect(w.get('[data-test=team-folder-access]').text()).toBe('read-only');
     expect(w.find('[data-test=team-folder-remove]').exists()).toBe(false);
@@ -266,12 +266,12 @@ describe('TeamFolders: on a phone', () => {
     const before = Object.getOwnPropertyDescriptor(window, 'matchMedia');
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) });
     try {
-      const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [folder(SESSIONS)] }) });
+      const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [folder(SESSIONS)] }) });
       expect(w.get('[data-test=team-folders]').classes()).toContain('phone');
     } finally {
       if (before) Object.defineProperty(window, 'matchMedia', before); else delete (window as any).matchMedia;
     }
-    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 4, folders: [] }) });
+    const { w } = await open({ 'policy.teamFolders': () => ({ teamId: 'tm4', folders: [] }) });
     expect(w.get('[data-test=team-folders]').classes()).not.toContain('phone');
   });
 });
@@ -279,14 +279,14 @@ describe('TeamFolders: on a phone', () => {
 describe('Team settings', () => {
   it('has a Folders tab right after Network, with the list and where one member\'s own folders are', async () => {
     const { api } = fakeApi({
-      'policy.teamFolders': () => ({ teamId: 4, folders: [folder(SESSIONS)] }),
-      'policy.teamHosts': () => ({ teamId: 4, hosts: [] }),
+      'policy.teamFolders': () => ({ teamId: 'tm4', folders: [folder(SESSIONS)] }),
+      'policy.teamHosts': () => ({ teamId: 'tm4', hosts: [] }),
       'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
       'teams.push': () => ({ on: false, origin: null }), 'teams.syncToBase': () => ({ on: true, note: null }),
       'teams.repos': () => ({ main: null, extras: [] }), 'teams.approvals': () => [],
       'integrations.list': () => ({ integrations: [] }), 'integrations.mcpList': () => [], 'integrations.apiList': () => [],
     });
-    const team = { id: 4, name: 'Alpha', paused: false, archived: false } as TeamSummary;
+    const team = { id: 'tm4', name: 'Alpha', paused: false, archived: false } as TeamSummary;
     const w = keep(mount(TeamManageDialog, { props: { team, api } }));
     await flushPromises();
     const tabs = w.findAll('[data-test=manage-tabs] button').map((b) => b.text());

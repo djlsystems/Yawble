@@ -32,8 +32,8 @@ import { openDeliverablesPage } from '../deliverables/page';
  * is deleted, "Show cleared" lists them dimmed with Restore, in pages with a search, and a cleared card moved out of Done
  * shows again by itself.
  */
-const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: number | null; cardId?: number | null }>();
-const emit = defineEmits<{ openTeam: [teamId: number]; backlog: []; connections: []; cardShown: [] }>();
+const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: string | null; cardId?: string | null }>();
+const emit = defineEmits<{ openTeam: [teamId: string]; backlog: []; connections: []; cardShown: [] }>();
 const api = resolveApi(props.api);
 
 const board = ref<BoardList | null>(null);
@@ -41,7 +41,7 @@ const error = ref<string | null>(null);
 const team = ref<string>('');
 const member = ref<string>('');
 const search = ref('');
-const openCard = ref<number | null>(null);
+const openCard = ref<number | string | null>(null);
 // A card alert opens the board with its card open; the page then forgets the request.
 watch(() => props.cardId, (id) => { if (id != null) { openCard.value = id; emit('cardShown'); } }, { immediate: true });
 const panel = ref<InstanceType<typeof CardPanel> | null>(null);

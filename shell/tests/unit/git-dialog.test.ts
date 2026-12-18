@@ -23,7 +23,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const base: TeamGitStatus = {
   repoPath: 'C:\\work\\service', managed: false, baseBranch: 'main', checkedOut: 'main', dirty: false, origin: 'https://github.com/x/service.git',
   baseSha: 'aaaaaaaaaaaa', originBaseSha: 'aaaaaaaaaaaa', baseAheadOfOrigin: 0, baseBehindOrigin: 0,
@@ -47,7 +47,7 @@ describe('git dialog', () => {
     expect(w.find('[data-test=git-merge-confirm]').text()).toContain('push main to origin');
     await w.find('[data-test=git-merge-yes]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.merge')!.params).toEqual({ teamId: 3 });
+    expect(calls.find((c) => c.method === 'git.merge')!.params).toEqual({ teamId: 'tm3' });
     expect(w.find('[data-test=git-result]').text()).toContain('fast-forwarded');
     expect(w.find('[data-test=git-merge]').exists()).toBe(false); // now up to date
   });
@@ -63,7 +63,7 @@ describe('git dialog', () => {
     expect(w.find('[data-test=git-behind]').text()).toContain('team/ops is 3 commits behind main');
     await w.find('[data-test=git-sync-now]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 3 });
+    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 'tm3' });
     expect(w.find('[data-test=git-result]').text()).toContain('Brought the branches up to main (team/ops)');
     expect(w.find('[data-test=git-behind]').exists()).toBe(false); // reloaded: in step now
   });
@@ -111,12 +111,12 @@ describe('git dialog', () => {
     await flushPromises();
     expect(w.find('[data-test=git-delete-plan]').text()).toBe('Delete members/ops/ada here and on origin.');
     expect(calls.filter((c) => c.method === 'git.deleteBranches').map((c) => c.params)).toEqual([
-      { teamId: 3, branches: ['members/ops/ada'], remote: true },
+      { teamId: 'tm3', branches: ['members/ops/ada'], remote: true },
     ]);
     await w.find('[data-test=git-delete-yes]').trigger('click');
     await flushPromises();
     expect(calls.filter((c) => c.method === 'git.deleteBranches').at(-1)!.params).toEqual(
-      { teamId: 3, branches: ['members/ops/ada'], remote: true, confirm: 'tok-members/ops/ada' });
+      { teamId: 'tm3', branches: ['members/ops/ada'], remote: true, confirm: 'tok-members/ops/ada' });
     expect(w.find('[data-test=git-result]').text()).toBe('Deleted members/ops/ada.');
     expect(w.find('[data-test=git-delete]').exists()).toBe(false);
     expect(rows().map((r) => r[0])).toEqual(['members/adaold']); // reloaded
@@ -128,8 +128,8 @@ describe('git dialog', () => {
     await w.find('[data-test=git-delete-yes]').trigger('click');
     await flushPromises();
     expect(calls.filter((c) => c.method === 'git.deleteBranches').slice(-2).map((c) => c.params)).toEqual([
-      { teamId: 3, branches: ['members/ada'], remote: true },
-      { teamId: 3, branches: ['members/ada'], remote: true, confirm: 'tok-members/ada' },
+      { teamId: 'tm3', branches: ['members/ada'], remote: true },
+      { teamId: 'tm3', branches: ['members/ada'], remote: true, confirm: 'tok-members/ada' },
     ]);
     expect(w.find('[data-test=git-result]').text()).toBe('Deleted members/ada.');
     expect(w.find('[data-test=git-old-branch]').exists()).toBe(false);
@@ -157,9 +157,9 @@ describe('git dialog', () => {
     await w.find('[data-test=git-delete-yes]').trigger('click');
     await flushPromises();
     expect(calls.filter((c) => c.method === 'git.deleteBranches').map((c) => c.params)).toEqual([
-      { teamId: 3, branches: ['members/ada'], remote: false },
-      { teamId: 3, branches: ['members/ada'], remote: false, unmergedOk: ['members/ada'] },
-      { teamId: 3, branches: ['members/ada'], remote: false, unmergedOk: ['members/ada'], confirm: 'tok-2' },
+      { teamId: 'tm3', branches: ['members/ada'], remote: false },
+      { teamId: 'tm3', branches: ['members/ada'], remote: false, unmergedOk: ['members/ada'] },
+      { teamId: 'tm3', branches: ['members/ada'], remote: false, unmergedOk: ['members/ada'], confirm: 'tok-2' },
     ]);
   });
 

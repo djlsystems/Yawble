@@ -4,7 +4,7 @@
 // lists them with the core's reason, and Assign tries those again. `changed` is said after every run that changed any,
 // so the page reads its rows again. A Visitor's Assign is disabled (v-change).
 import { computed, ref } from 'vue';
-import type { Goal } from '../../../shared/coreTypes';
+import type { Goal, Ident } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { vChange } from '../remoteAccess';
@@ -12,7 +12,7 @@ import Modal from '../components/Modal.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import { goalsApi } from './goals';
 
-const props = defineProps<{ api: YawbleApi; deliverables: readonly { id: number; title: string }[]; goals: readonly Goal[] }>();
+const props = defineProps<{ api: YawbleApi; deliverables: readonly { id: Ident; title: string }[]; goals: readonly Goal[] }>();
 const emit = defineEmits<{ done: []; changed: []; close: [] }>();
 
 const Unassigned = 'none';
@@ -22,7 +22,7 @@ const left = ref([...props.deliverables]);
 const value = ref('');
 const busy = ref(false);
 const at = ref(0);
-const failed = ref<{ id: number; title: string; why: string }[]>([]);
+const failed = ref<{ id: Ident; title: string; why: string }[]>([]);
 const count = computed(() => left.value.length);
 const many = (n: number) => `${n} deliverable${n === 1 ? '' : 's'}`;
 

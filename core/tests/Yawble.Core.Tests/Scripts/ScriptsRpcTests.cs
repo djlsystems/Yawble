@@ -238,6 +238,21 @@ public sealed class ScriptsRpcTests : IAsyncLifetime
             Assert.Equal(["running", "succeeded"], pushed.Where(e => e.Name == ScriptsRpc.RunEvent).Select(e => e.Data!["status"]!.GetValue<string>()));
         }
 
+        // Every event names the run as its identifier (ENG-S7) and the team by its uid, never the numbers.
+        var uid = (await _bus.TeamKeysForScreenAsync(Ct)).Single().Uid;
+        var runNumber = start["runId"]!.GetValue<long>();
+        lock (pushed)
+        {
+            foreach (var e in pushed.Where(e => e.Name is ScriptsRpc.OutputEvent or ScriptsRpc.RunEvent))
+            {
+                var named = e.Name == ScriptsRpc.RunEvent ? e.Data!["id"] : e.Data!["runId"];
+                Assert.True(named!.AsValue().TryGetValue<string>(out var text), $"{e.Name} names its run as text");
+                Assert.Equal(runNumber, Yawble.Core.Teams.Ident.Read(text)!.Number);
+                Assert.Equal(Yawble.Core.Teams.IdentKind.ScriptRun, Yawble.Core.Teams.Ident.Read(text)!.Kind ?? Yawble.Core.Teams.IdentKind.ScriptRun);
+            }
+            Assert.All(pushed.Where(e => e.Name == ScriptsRpc.RunEvent), e => Assert.Equal(uid, e.Data!["teamId"]!.GetValue<string>()));
+        }
+
         // The window starts no Test run: a call that asks for one is refused and runs nothing, and what a Test run
         // is given (an input, setting values, made-up replies) is not taken by a real run.
         var refused = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.run", new JsonObject { ["id"] = id, ["test"] = true, ["input"] = new JsonObject { ["kind"] = "folder" } }));

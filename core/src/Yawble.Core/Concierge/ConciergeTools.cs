@@ -191,6 +191,7 @@ public sealed class ConciergeTools(
         var a = new RpcArgs(args, ArgErrors.Tool);
         try
         {
+            await TeamNames.NameUidAsync(bus, args, ct); // a team named by its uid is the team by that name
             if (!_turn.ByPerson && Acting.Contains(name) && !(_turn.CarriesOn && CarryOn.Contains(name))) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
             var text = name switch
@@ -558,9 +559,9 @@ public sealed class ConciergeTools(
         var said = $"ok: told the Manager of {team.Name} (message {r?["seq"]}, new deliverable {r?["deliverable"]}). It runs when a slot is free.";
         // Every dispatch is followed up: the app watches the new deliverable and posts here when it finishes, fails, is
         // blocked or needs a decision, so the person hears back without asking.
-        if (conversationId is null || r?["deliverable"] is not JsonValue wv || !wv.TryGetValue<long>(out var deliverable))
+        if (conversationId is null || ConciergeIds.Number(r?["deliverable"]) is not { } deliverable)
             return said + " Check on it with team_status.";
-        var since = r["seq"] is JsonValue sv && sv.TryGetValue<long>(out var seq) ? seq : deliverable;
+        var since = ConciergeIds.Number(r?["seq"]) ?? deliverable;
         var w = store.AddWatch(conversationId, team.Name, deliverable, Clip(FirstLine(instruction), 120), followUp, since, Now() + ConciergeWatcher.DefaultLife);
         return said + $" The app now watches this deliverable (watch {w.Id}) and posts updates in this chat when it finishes, fails, " +
                "is blocked or needs a decision" + (followUp ? "; you will be woken to review the outcome." : ". Tell the person so.");
@@ -763,8 +764,7 @@ public sealed class ConciergeTools(
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
-    private static long? Long(RpcArgs args, string name) =>
-        args[name] is JsonValue v ? (v.TryGetValue<long>(out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null) : null;
+    private static long? Long(RpcArgs args, string name) => ConciergeIds.Long(args, name);
 
     private static int? Int(RpcArgs args, string name) =>
         args[name] is JsonValue v ? (v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && int.TryParse(s, out var j) ? j : null) : null;

@@ -15,7 +15,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
  */
 
 const Reason = 'the effective policy is refused: network is closed';
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: 'failed', lastRunReason: Reason, lastRunFailureClass: 'start_failed', attention: 'failed',
@@ -99,7 +99,7 @@ describe('the teams list says cannot start', () => {
   it('the marked member says cannot start, and one whose mark is clear stays Last run failed', async () => {
     const w = mount(TeamMembers, {
       props: {
-        teamId: 1,
+        teamId: 'tm1',
         api: fakeApi([
           card({ policyRefusedStart: true }),
           card({ policyRefusedStart: false, member: { ...member, id: 8, name: 'TesterKofi' } }),

@@ -48,7 +48,7 @@ function fake(list = { all: ALL, open: OPEN }, gets = GETS): Fake {
 }
 async function page(f = fake(), props: Record<string, unknown> = {}) {
   lastFake = f;
-  const w = mount(DeliverablesView, { props: { teams: [{ id: n('web'), name: 'Web' }, { id: n('cloud'), name: 'Cloud' }] as TeamSummary[], api: f.api, pollMs: 600_000, ...props }, attachTo: document.body });
+  const w = mount(DeliverablesView, { props: { teams: [{ id: `tm${n('web')}`, name: 'Web' }, { id: `tm${n('cloud')}`, name: 'Cloud' }] as TeamSummary[], api: f.api, pollMs: 600_000, ...props }, attachTo: document.body });
   await flushPromises();
   return w;
 }
@@ -56,7 +56,7 @@ type W = Awaited<ReturnType<typeof page>>;
 const ids = (w: W) => w.findAll('[data-test=deliverables-row]').map((r) => Number(r.attributes('data-wf')));
 let lastFake: Fake | null = null;
 const f0 = (_w: W) => (lastFake?.calls ?? []).filter((c) => c.method === 'deliverables.list').map((c) => c.params ?? {});
-const rowOf = (w: W, id: number) => w.find(`[data-test=deliverables-row][data-wf="${id}"]`);
+const rowOf = (w: W, id: string | number) => w.find(`[data-test=deliverables-row][data-wf="${id}"]`);
 
 enableAutoUnmount(afterEach);
 beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });

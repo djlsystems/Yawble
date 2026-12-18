@@ -63,9 +63,9 @@ describe('the Deliverables page Who column', () => {
   const EVE = 17;
   async function page(members: DeliverableRow['members']) {
     const answer = structuredClone(real);
-    answer.deliverables.find((w) => w.id === EVE)!.members = members;
+    answer.deliverables.find((w) => String(w.id) === String(EVE))!.members = members;
     const api = { call: async (m: string) => (m === 'deliverables.list' ? structuredClone(answer) : {}) } as unknown as YawbleApi;
-    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'Web' }, { id: 2, name: 'Cloud' }] as TeamSummary[], api, pollMs: 600_000 }, attachTo: document.body });
+    const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'Web' }, { id: 'tm2', name: 'Cloud' }] as TeamSummary[], api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromises();
     const r = w.find(`[data-test=deliverables-row][data-wf="${EVE}"]`);
     return { who: r.findAll('[data-test=deliverables-who] > .face').map((f) => f.attributes('title')), tip: r.find('td.st').attributes('title') };
@@ -83,7 +83,7 @@ describe('the Deliverables page Who column', () => {
 });
 
 describe('the member pane state line', () => {
-  const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+  const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (over: Partial<AgentCard>): AgentCard => ({
     member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 1, statusLine: null, runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -134,7 +134,7 @@ describe('an agent card with waitState beside state', () => {
   });
   it('rings waiting and says the wait on the member pane', () => {
     expect(memberStateOf({ state: 'idle', waitState: 'pending' })).toBe('waiting');
-    const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+    const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
     const card = {
       member, state: 'idle', waitState: 'waits-for-run', waitsFor: 'TesterBen', queuePosition: null, queueLength: 0, queuedInstructions: 1, statusLine: null,
       runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],

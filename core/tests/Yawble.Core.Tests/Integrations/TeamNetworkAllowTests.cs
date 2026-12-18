@@ -73,7 +73,7 @@ public sealed partial class TeamNetworkAllowTests : IAsyncLifetime
 
     /// <summary>A call as the person at the window makes it (audited by the dispatcher).</summary>
     private async Task<JsonNode?> Call(string method, object? args = null) =>
-        await _rpc.DispatchAsAsync(Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+        await WireId.WithTeamNumberAsync(_bus, method, _rpc.DispatchAsAsync(Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct));
 
     private async Task<RpcException> Refused(string method, object? args = null) => await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 

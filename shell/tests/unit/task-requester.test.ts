@@ -16,8 +16,8 @@ const concierge = `_concierge/${conversation}`;
 const companion = '_companion/claude-code';
 
 const ask = (member: string): IntegrationAsk => ({
-  id: 41, at: '2026-11-17T16:00:00Z', integration: 'task', teamId: 3, member, command: 'pwsh -File scripts/deploy.ps1', reason: 'the person asked to deploy',
-  deliverable: 0, task: true, taskName: 'deploy', commit: 'abcdef1234567890', detail: null,
+  id: 41, at: '2026-11-17T16:00:00Z', integration: 'task', teamId: 'tm3', member, command: 'pwsh -File scripts/deploy.ps1', reason: 'the person asked to deploy',
+  deliverable: 'ENG-D0', task: true, taskName: 'deploy', commit: 'abcdef1234567890', detail: null,
 });
 
 function fakeApi(answers: Record<string, (params: any) => unknown>) {
@@ -36,10 +36,10 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return api;
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const def: HostTaskDef = { name: 'deploy', repo: 'main', program: 'pwsh', args: ['-File', 'scripts/deploy.ps1'], workdir: '.', timeoutSeconds: 1800, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false };
 const run = (id: number, requestedBy: string | null): TaskRun => ({
-  id, task: 'deploy', teamId: 3, state: 'done', startedAt: '2026-11-17T16:00:00Z', endedAt: '2026-11-17T16:01:00Z', commit: 'abcdef1234567890', headAfter: null,
+  id, task: 'deploy', teamId: 'tm3', state: 'done', startedAt: '2026-11-17T16:00:00Z', endedAt: '2026-11-17T16:01:00Z', commit: 'abcdef1234567890', headAfter: null,
   definitionHash: null, filesHash: null, program: 'C:\\pwsh.exe', exitCode: 0, timedOut: false, killedBy: null, outputBytes: 10, truncated: false, logPath: null,
   dirtyAfter: false, askId: 41, requestedBy, missingEnv: null,
 });

@@ -45,7 +45,7 @@ public interface ICredentialIndex
 public sealed record DoctorTeam(
     string Name, bool Paused, bool Archived, DateTimeOffset LastActivityAt,
     int UnattendedDeliverables, IReadOnlyList<StuckMember> Stuck,
-    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "", long Id = 0);
+    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "", long Id = 0, string Uid = "");
 
 /// <summary>A member whose run has been going longer than the watchdog allows.</summary>
 public sealed record StuckMember(string Name, TimeSpan Running);

@@ -54,7 +54,7 @@ function fakeCore(risks: ReadWebState['risks'] = none, opts: { sites?: { host: s
 }
 
 async function mountIt(api: YawbleApi) {
-  const w = mount(TeamReadWeb, { props: { teamId: 4, api } });
+  const w = mount(TeamReadWeb, { props: { teamId: 'tm4', api } });
   await flushPromises();
   return w;
 }
@@ -73,7 +73,7 @@ describe('Team settings > Network: Read the web', () => {
   it('is off by default; turning it on first shows exactly what it allows, and nothing is sent until Turn on', async () => {
     const { api, calls, state } = fakeCore();
     const w = await mountIt(api);
-    expect(calls[0]).toEqual({ method: TEAM_READ_WEB, params: { teamId: 4 } });
+    expect(calls[0]).toEqual({ method: TEAM_READ_WEB, params: { teamId: 'tm4' } });
     expect(toggle(w).checked).toBe(false);
     expect(w.get('[data-test=read-web-state]').text()).toContain('Off (the default)');
     expect(w.find('[data-test=read-web-confirm]').exists()).toBe(false);
@@ -94,14 +94,14 @@ describe('Team settings > Network: Read the web', () => {
 
     await w.get('[data-test=read-web-turn-on]').trigger('click');
     await flushPromises();
-    expect(sets(calls)).toEqual([{ teamId: 4, on: true }]);
+    expect(sets(calls)).toEqual([{ teamId: 'tm4', on: true }]);
     expect(state.on).toBe(true);
     expect(toggle(w).checked).toBe(true);
     expect(w.find('[data-test=read-web-confirm]').exists()).toBe(false);
 
     // Off is at once, with no confirmation.
     await switchTo(w, false);
-    expect(sets(calls).at(-1)).toEqual({ teamId: 4, on: false });
+    expect(sets(calls).at(-1)).toEqual({ teamId: 'tm4', on: false });
     expect(state.on).toBe(false);
     w.unmount();
   });
@@ -141,7 +141,7 @@ describe('Team settings > Network: Read the web', () => {
       expect(turnOn.disabled).toBe(false);
       await w.get('[data-test=read-web-turn-on]').trigger('click');
       await flushPromises();
-      expect(sets(calls)).toEqual([{ teamId: 4, on: true, confirm: true }]);
+      expect(sets(calls)).toEqual([{ teamId: 'tm4', on: true, confirm: true }]);
       expect(state.on).toBe(true);
       w.unmount();
     });
@@ -191,7 +191,7 @@ describe('Team settings > Network: Read the web', () => {
     await w.get('[data-test=read-web-passthrough-host]').setValue('Pinned.Example.com.');
     await w.get('[data-test=read-web-passthrough-form]').trigger('submit');
     await flushPromises();
-    expect(calls.filter((c) => c.method === TEAM_READ_WEB_ADD_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 4, host: 'Pinned.Example.com.' }]);
+    expect(calls.filter((c) => c.method === TEAM_READ_WEB_ADD_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 'tm4', host: 'Pinned.Example.com.' }]);
     expect(state.passthrough).toEqual(['pinned.example.com']);
     expect(w.find('[data-test="read-web-passthrough-pinned.example.com"]').exists()).toBe(true);
     expect(w.find('[role=dialog]').exists()).toBe(false);
@@ -211,7 +211,7 @@ describe('Team settings > Network: Read the web', () => {
 
     await w.get('[data-test="read-web-passthrough-remove-pinned.example.com"]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === TEAM_READ_WEB_REMOVE_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 4, host: 'pinned.example.com' }]);
+    expect(calls.filter((c) => c.method === TEAM_READ_WEB_REMOVE_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 'tm4', host: 'pinned.example.com' }]);
     expect(state.passthrough).toEqual([]);
     w.unmount();
   });
@@ -236,7 +236,7 @@ describe('Team settings > Network: Read the web', () => {
 
   it('is on the team\'s Network tab', async () => {
     const { api } = fakeCore();
-    const team = { id: 4, name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+    const team = { id: 'tm4', name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
     const w = mount(TeamManageDialog, { props: { team, api },
       global: { stubs: { IntegrationDialog: true, TeamNetworkAllows: true, Modal: { template: '<div><slot /></div>' } } } });
     await flushPromises();

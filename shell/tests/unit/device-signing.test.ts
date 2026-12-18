@@ -1,4 +1,4 @@
-﻿// @vitest-environment happy-dom
+// @vitest-environment happy-dom
 // The remote view's signed calls (remoteApi.ts with deviceEnrol.ts) and its Enrol banner (DeviceEnrolBanner.vue),
 // as the computer expects them: unsigned until device.status says "enrolled", then every call goes
 // out with `sig` and no outer params; an "unknown key" refusal asks device.status again and falls back to unsigned with

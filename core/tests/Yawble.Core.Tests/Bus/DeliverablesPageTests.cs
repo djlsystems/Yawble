@@ -234,14 +234,14 @@ public class DeliverablesPageTests
         var withRetros = await rig.List(new { state = "all", retros = true });
         Assert.Equal([open, retro, done], Ids(withRetros));
         Assert.Equal((3, 2, 1), (withRetros["counts"]!["all"]!.GetValue<int>(), withRetros["counts"]!["open"]!.GetValue<int>(), withRetros["counts"]!["retros"]!.GetValue<int>()));
-        Assert.Equal(done, Row(withRetros, retro)["retroOf"]!.GetValue<long>());
+        Assert.Equal(done, WireId.Number(Row(withRetros, retro)["retroOf"]));
 
         // bus.deliverables (a team's tile and the Monitor): the same, and the bus's own read keeps every one.
         var tile = await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"] }, Ct);
-        Assert.Equal([open, done], tile!.AsArray().Select(w => w!["id"]!.GetValue<long>()));
+        Assert.Equal([open, done], tile!.AsArray().Select(w => WireId.Number(w!["id"])));
         var tileAll = await rig.Rpc.DispatchAsync("bus.deliverables", new JsonObject { ["teamId"] = rig.Teams["Alpha"], ["retros"] = true }, Ct);
-        Assert.Equal([open, retro, done], tileAll!.AsArray().Select(w => w!["id"]!.GetValue<long>()));
-        Assert.Equal(done, tileAll.AsArray().Single(w => w!["id"]!.GetValue<long>() == retro)!["retroOf"]!.GetValue<long>());
+        Assert.Equal([open, retro, done], tileAll!.AsArray().Select(w => WireId.Number(w!["id"])));
+        Assert.Equal(done, WireId.Number(tileAll.AsArray().Single(w => WireId.Number(w!["id"]) == retro)!["retroOf"]));
         Assert.Contains(retro, (await rig.Engine.DeliverablesAsync("Alpha", 30, Ct)).Select(d => d.Id));
     }
 

@@ -21,8 +21,8 @@ export function setHostRuns(list: HostTask[] | null): void {
 }
 
 /** A team's runs, in the overview's order. */
-export function teamHostRuns(runs: readonly HostTask[], teamId: number | null | undefined): HostTask[] {
-  return teamId == null ? [] : runs.filter((r) => r.teamId === teamId);
+export function teamHostRuns(runs: readonly HostTask[], teamId: string | number | null | undefined): HostTask[] {
+  return teamId == null || teamId === '' ? [] : runs.filter((r) => r.teamId != null && String(r.teamId) === String(teamId));
 }
 
 /** The run whose live view is open (one at a time, over any page), or null. */

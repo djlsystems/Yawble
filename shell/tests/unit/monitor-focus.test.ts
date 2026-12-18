@@ -7,8 +7,8 @@ import type { Effect } from '../../src/renderer/src/monitor/model';
 // The Monitor view's focus on a team, density, You-node click and sound. The wall is a fake scene with
 // the scene's setFocus / setDensity / hitYouNode; a scene picks on its own pointerdown, as the real one.
 type Fake = {
-  onPick?: (k: string | null) => void; onOpenDeliverable?: (team: string, id?: number) => void;
-  focus: (number | null)[]; density: string[]; you: { x: number; y: number; r: number } | null; nextPick: string | null;
+  onPick?: (k: string | null) => void; onOpenDeliverable?: (team: string, id?: string) => void;
+  focus: (string | null)[]; density: string[]; you: { x: number; y: number; r: number } | null; nextPick: string | null;
 };
 const scenes: Fake[] = [];
 let withExtras = true;
@@ -16,13 +16,13 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
   const real = await orig<typeof import('../../src/renderer/src/monitor/scene')>();
   class FakeScene {
     model: unknown; onHover?: unknown; onPick?: (k: string | null) => void; onOpenDeliverable?: unknown; effects: unknown[] = [];
-    focus: (number | null)[] = []; density: string[] = []; you: { x: number; y: number; r: number } | null = null; nextPick: string | null = null;
+    focus: (string | null)[] = []; density: string[] = []; you: { x: number; y: number; r: number } | null = null; nextPick: string | null = null;
     constructor(cv: HTMLCanvasElement) {
       scenes.push(this as unknown as Fake);
       cv.addEventListener('pointerdown', () => { if (this.nextPick) { const k = this.nextPick; this.nextPick = null; this.onPick?.(k); } });
       if (withExtras) {
         Object.assign(this, {
-          setFocus: (id: number | null) => { this.focus.push(id); },
+          setFocus: (id: string | null) => { this.focus.push(id); },
           setDensity: (d: string) => { this.density.push(d); },
           hitYouNode: (x: number, y: number) => !!this.you && Math.hypot(x - this.you.x, y - this.you.y) <= this.you.r,
         });
@@ -38,8 +38,8 @@ const snd = await import('../../src/renderer/src/monitor/sound');
 const lay = await import('../../src/renderer/src/monitor/layout');
 
 let teams = [
-  { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
-  { id: 2, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
+  { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
+  { id: 'tm2', name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
 ];
 function api(): YawbleApi {
   return {
@@ -74,8 +74,8 @@ function click(cv: HTMLCanvasElement, x: number, y: number, move = 0) {
 beforeEach(() => {
   localStorage.clear(); document.body.innerHTML = ''; scenes.length = 0; withExtras = true;
   teams = [
-    { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
-    { id: 2, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
+    { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
+    { id: 'tm2', name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
   ];
   HTMLCanvasElement.prototype.getContext = (() => ({})) as any;
 });
@@ -88,7 +88,7 @@ describe('focus on a team', () => {
     scene.nextPick = 't:alpha';
     click(cv, 100, 100);
     await settle(2);
-    expect(scene.focus).toEqual([2]);
+    expect(scene.focus).toEqual(['tm2']);
     expect(w.get('[data-test=monitor-focus]').text()).toContain('alpha');
     // A member's pick keeps the focus; another team's hub moves it.
     scene.nextPick = 'm:alpha/ines';
@@ -96,7 +96,7 @@ describe('focus on a team', () => {
     scene.nextPick = 't:payments';
     click(cv, 140, 100);
     await settle(2);
-    expect(scene.focus).toEqual([2, 1]);
+    expect(scene.focus).toEqual(['tm2', 'tm1']);
   });
 
   it('Esc leaves the focus; Esc in a text field does not', async () => {
@@ -107,10 +107,10 @@ describe('focus on a team', () => {
     document.body.appendChild(input);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await settle(2);
-    expect(scene.focus).toEqual([2]);
+    expect(scene.focus).toEqual(['tm2']);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await settle(2);
-    expect(scene.focus).toEqual([2, null]);
+    expect(scene.focus).toEqual(['tm2', null]);
     expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
   });
 
@@ -119,14 +119,14 @@ describe('focus on a team', () => {
     scene.onPick!('t:alpha');
     click(cv, 50, 50, 30); // a pan
     await settle(2);
-    expect(scene.focus).toEqual([2]);
+    expect(scene.focus).toEqual(['tm2']);
     scene.nextPick = 'm:alpha/ines';
     click(cv, 50, 50);
     await settle(2);
-    expect(scene.focus).toEqual([2]);
+    expect(scene.focus).toEqual(['tm2']);
     click(cv, 300, 200);
     await settle(2);
-    expect(scene.focus).toEqual([2, null]);
+    expect(scene.focus).toEqual(['tm2', null]);
     expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
   });
 
@@ -135,7 +135,7 @@ describe('focus on a team', () => {
     scene.onPick!('t:alpha');
     await settle(2);
     await w.get('[data-test=monitor-focus-leave]').trigger('click');
-    expect(scene.focus).toEqual([2, null]);
+    expect(scene.focus).toEqual(['tm2', null]);
   });
 
   it('a focused team that is gone from the next snapshot leaves the focus', async () => {
@@ -147,11 +147,11 @@ describe('focus on a team', () => {
       const scene = scenes.at(-1)!;
       scene.onPick!('t:payments');
       await settle(2);
-      expect(scene.focus).toEqual([1]);
-      teams = teams.filter((t) => t.id !== 1);
+      expect(scene.focus).toEqual(['tm1']);
+      teams = teams.filter((t) => t.id !== 'tm1');
       await vi.advanceTimersByTimeAsync(100);
       await settle();
-      expect(scene.focus).toEqual([1, null]);
+      expect(scene.focus).toEqual(['tm1', null]);
       expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
     } finally { vi.useRealTimers(); }
   });
@@ -177,7 +177,7 @@ describe('the You node', () => {
     click(cv, 205, 150);
     await settle(2);
     expect(w.emitted('openNeedsYou')).toHaveLength(1);
-    expect(scene.focus).toEqual([2]);
+    expect(scene.focus).toEqual(['tm2']);
     click(cv, 205, 150, 20); // a drag over it opens nothing
     expect(w.emitted('openNeedsYou')).toHaveLength(1);
   });

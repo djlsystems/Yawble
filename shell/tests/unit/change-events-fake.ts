@@ -25,7 +25,7 @@ export function fakeCore(changeEvents: boolean, answers: Record<string, (params?
   const overview = () => ({
     ...(changeEvents ? { changeEvents: true } : {}),
     slots: { running: 0, limit: 8, queued: 0 },
-    teams: [{ id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }],
+    teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }],
     needsYou: 0,
   });
   const api = {

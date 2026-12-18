@@ -6,16 +6,16 @@ import { NOTHING_SELECTED, REASONS, joinNames, toolbarState } from '../../src/re
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
-const mk = (id: number, name: string, over: Partial<TeamSummary> = {}): TeamSummary =>
-  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over });
+const mk = (n: number, name: string, over: Partial<TeamSummary> = {}): TeamSummary =>
+  ({ id: `tm${n}`, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over });
 
 type Call = { method: string; params: Record<string, unknown> };
-function fakeApi(fail: Record<number, string> = {}) {
+function fakeApi(fail: Record<string, string> = {}) {
   const calls: Call[] = [];
   const api = {
     call: async (method: string, params: Record<string, unknown>) => {
       calls.push({ method, params });
-      const id = params.teamId as number;
+      const id = params.teamId as string;
       if (fail[id]) throw new Error(fail[id]);
       return method === 'teams.delete' ? { deleted: String(params.confirm), left: [] } : { ok: true };
     },
@@ -23,7 +23,7 @@ function fakeApi(fail: Record<number, string> = {}) {
   } as unknown as YawbleApi;
   return { api, calls };
 }
-function mountBar(selected: TeamSummary[], opts: { fail?: Record<number, string>; archivedView?: boolean } = {}) {
+function mountBar(selected: TeamSummary[], opts: { fail?: Record<string, string>; archivedView?: boolean } = {}) {
   const { api, calls } = fakeApi(opts.fail);
   const refresh = vi.fn(async () => {});
   const w = mount(TeamsToolbar, { props: { selected, api, refresh, archivedView: opts.archivedView } });
@@ -112,7 +112,7 @@ describe('TeamsToolbar', () => {
     expect(btn(w, 'export').attributes('disabled')).toBeUndefined();
     expect(btn(w, 'export').attributes('title')).toBe('Export 2 teams');
     await btn(w, 'export').trigger('click');
-    expect(w.emitted('export')).toEqual([[[1, 2]]]);
+    expect(w.emitted('export')).toEqual([[['tm1', 'tm2']]]);
     expect(calls).toEqual([]);
   });
 
@@ -136,7 +136,7 @@ describe('TeamsToolbar', () => {
     const { w, calls, refresh } = mountBar([mk(1, 'A'), mk(2, 'B'), mk(3, 'C')]);
     await btn(w, 'pause').trigger('click');
     await flushPromises();
-    expect(calls).toEqual([1, 2, 3].map((teamId) => ({ method: 'teams.pause', params: { teamId } })));
+    expect(calls).toEqual(['tm1', 'tm2', 'tm3'].map((teamId) => ({ method: 'teams.pause', params: { teamId } })));
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(w.emitted('done')).toHaveLength(1);
     expect(w.find('[data-test=teams-tb-error]').exists()).toBe(false);
@@ -151,15 +151,15 @@ describe('TeamsToolbar', () => {
       const { w, calls } = mountBar([...sel]);
       await btn(w, action).trigger('click');
       await flushPromises();
-      expect(calls).toEqual([{ method, params: { teamId: 1 } }]);
+      expect(calls).toEqual([{ method, params: { teamId: 'tm1' } }]);
     }
   });
 
   it('a partial failure goes on with the rest and lists only the failed team', async () => {
-    const { w, calls, refresh } = mountBar([mk(1, 'A'), mk(2, 'B'), mk(3, 'C')], { fail: { 2: 'Error: team is busy' } });
+    const { w, calls, refresh } = mountBar([mk(1, 'A'), mk(2, 'B'), mk(3, 'C')], { fail: { tm2: 'Error: team is busy' } });
     await btn(w, 'archive').trigger('click');
     await flushPromises();
-    expect(calls.map((c) => c.params.teamId)).toEqual([1, 2, 3]);
+    expect(calls.map((c) => c.params.teamId)).toEqual(['tm1', 'tm2', 'tm3']);
     const lines = w.findAll('[data-test=teams-tb-failure]').map((f) => f.text());
     expect(lines).toEqual(['B: team is busy']);
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -193,8 +193,8 @@ describe('TeamsToolbar', () => {
     await w.get('[data-test=teams-tb-delete-yes]').trigger('click');
     await flushPromises();
     expect(calls).toEqual([
-      { method: 'teams.delete', params: { teamId: 1, confirm: 'A' } },
-      { method: 'teams.delete', params: { teamId: 2, confirm: 'B' } },
+      { method: 'teams.delete', params: { teamId: 'tm1', confirm: 'A' } },
+      { method: 'teams.delete', params: { teamId: 'tm2', confirm: 'B' } },
     ]);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(w.emitted('done')).toHaveLength(1);

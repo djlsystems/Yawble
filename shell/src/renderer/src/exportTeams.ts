@@ -1,9 +1,11 @@
+import type { TeamUid } from '../../shared/coreTypes';
+
 // Export several teams: one .yawble-team file per team in one folder, one team at a time (each is paused only when its
 // turn comes). A failure is listed and the rest carry on; Cancel stops after the current team.
 
 // pausing: the team is being paused and drained; exporting: its file is written; done: written, and the team stays paused.
 export type ExportState = 'waiting' | 'pausing' | 'exporting' | 'done' | 'failed' | 'skipped';
-export interface ExportRow { id: number; name: string; state: ExportState; path?: string; error?: string; percent?: number }
+export interface ExportRow { id: TeamUid; name: string; state: ExportState; path?: string; error?: string; percent?: number }
 
 /** A file name part that is safe on every operating system: no path separators or reserved characters. */
 export function safePart(name: string): string {

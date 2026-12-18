@@ -10,8 +10,8 @@ import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // Team settings > Scripts: every script with a switch that says whether this team uses it. Turning one on enables the
 // script on the team; turning one off asks once and disables it. A fake core only.
-const use = (teamId: number, team: string, more: Partial<ScriptTeam> = {}): ScriptTeam =>
-  ({ useId: 30 + teamId, teamId, team, memberId: 20 + teamId, member: 'x', timeoutMin: null, maxTells: 20, running: false, lastRun: null, ...more });
+const use = (teamId: string, team: string, more: Partial<ScriptTeam> = {}): ScriptTeam =>
+  ({ useId: 30, teamId, team, memberId: 20, member: 'x', timeoutMin: null, maxTells: 20, running: false, lastRun: null, ...more });
 const script = (id: number, key: string, name: string, teams: ScriptTeam[], saved = true): ScriptSummary =>
   ({ id, key, name, description: `${name} does things.`, saved, savedCommit: saved ? 'abc' : null, updatedAt: '', teams, running: teams.some((t) => t.running), lastRun: null });
 
@@ -19,7 +19,7 @@ function fake() {
   const calls: { method: string; params: Record<string, any> }[] = [];
   const listeners: ((e: CoreEvent) => void)[] = [];
   const state = {
-    scripts: [script(1, 'logger', 'Logger', [use(3, 'Photos')]), script(2, 'sorter', 'Sorter', [use(4, 'Ops')]), script(3, 'draft', 'Draft', [], false)],
+    scripts: [script(1, 'logger', 'Logger', [use('tm3', 'Photos')]), script(2, 'sorter', 'Sorter', [use('tm4', 'Ops')]), script(3, 'draft', 'Draft', [], false)],
     refuse: null as string | null,
   };
   const api = {
@@ -46,7 +46,7 @@ beforeEach(() => { applyRemoteAccess('full'); scriptRequest.value = null; });
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; confirmState.value?.resolve(false); });
 
 async function shown(f = fake()) {
-  const w = mount(TeamScripts, { props: { api: f.api, teamId: 3, teamName: 'Photos' }, attachTo: document.body });
+  const w = mount(TeamScripts, { props: { api: f.api, teamId: 'tm3', teamName: 'Photos' }, attachTo: document.body });
   wrappers.push(w);
   await flushPromises();
   return { w, f };
@@ -75,7 +75,7 @@ describe('team settings > Scripts', () => {
     f.state.refuse = null;
     await w.get('[data-test=team-script-switch-sorter]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.enable').at(-1)!.params).toEqual({ id: 2, teamId: 3 });
+    expect(f.of('scripts.enable').at(-1)!.params).toEqual({ id: 2, teamId: 'tm3' });
     expect(confirmState.value).toBeNull(); // enabling asks nothing
     expect(on(w, 'sorter')).toBe(true);
     expect(w.find('[data-test=team-scripts-error]').exists()).toBe(false);
@@ -97,13 +97,13 @@ describe('team settings > Scripts', () => {
     await flushPromises();
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(f.of('scripts.disable')[0]!.params).toEqual({ id: 1, teamId: 3 });
+    expect(f.of('scripts.disable')[0]!.params).toEqual({ id: 1, teamId: 'tm3' });
     expect(on(w, 'logger')).toBe(false);
   });
 
   it('a script that is running on the team is not switched off, and a read-only viewer changes nothing', async () => {
     const f = fake();
-    f.state.scripts[0]!.teams = [use(3, 'Photos', { running: true })];
+    f.state.scripts[0]!.teams = [use('tm3', 'Photos', { running: true })];
     const { w } = await shown(f);
     expect(w.get('[data-test=team-script-switch-logger]').attributes('disabled')).toBeDefined();
     expect(w.get('[data-test=team-script-switch-sorter]').attributes('disabled')).toBeUndefined();
@@ -115,7 +115,7 @@ describe('team settings > Scripts', () => {
   it('Open asks the Scripts page for the script, as this team when the team uses it', async () => {
     const { w } = await shown();
     await w.get('[data-test=team-script-open-logger]').trigger('click');
-    expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([1, 3]);
+    expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([1, 'tm3']);
     await w.get('[data-test=team-script-open-sorter]').trigger('click');
     expect([scriptRequest.value?.id, scriptRequest.value?.teamId]).toEqual([2, undefined]);
   });
@@ -123,21 +123,21 @@ describe('team settings > Scripts', () => {
 
 describe('a script and its teams, in words', () => {
   it('names the teams, or says Unassigned; and says who test-ran it', () => {
-    expect(teamsText(script(1, 'a', 'A', [use(3, 'Photos'), use(4, 'Ops')]))).toBe('Photos, Ops');
+    expect(teamsText(script(1, 'a', 'A', [use('tm3', 'Photos'), use('tm4', 'Ops')]))).toBe('Photos, Ops');
     expect(teamsText(script(1, 'a', 'A', []))).toBe('Unassigned');
     expect(startedByText('test:script-concierge')).toBe("Test run by the script's Concierge");
   });
 
   it('Run as is the team kept for the script while it still uses it, else its first team, else none', () => {
-    const s = script(77, 'a', 'A', [use(3, 'Photos'), use(4, 'Ops')]);
+    const s = script(77, 'a', 'A', [use('photos-uid', 'Photos'), use('ops-uid', 'Ops')]);
     keepRunAs(77, null);
     expect(keptRunAs(77)).toBeNull();
-    expect(runAsOf(s)).toBe(3);
-    keepRunAs(77, 4);
-    expect(runAsOf(s)).toBe(4);
-    expect(runAsOf(s, 3)).toBe(3); // the team asked for wins
-    keepRunAs(77, 9); // a team that no longer uses it
-    expect(runAsOf(s)).toBe(3);
+    expect(runAsOf(s)).toBe('photos-uid');
+    keepRunAs(77, 'ops-uid');
+    expect(runAsOf(s)).toBe('ops-uid');
+    expect(runAsOf(s, 'photos-uid')).toBe('photos-uid'); // the team asked for wins
+    keepRunAs(77, 'gone-uid'); // a team that no longer uses it
+    expect(runAsOf(s)).toBe('photos-uid');
     expect(runAsOf(script(77, 'a', 'A', []))).toBeNull();
     keepRunAs(77, null);
   });
@@ -146,7 +146,7 @@ describe('a script and its teams, in words', () => {
 describe('a Manager\'s proposal to enable a script that exists', () => {
   it('says so, and its yes is Enable it on that team', async () => {
     const proposal: ScriptProposal = {
-      id: 5, teamId: 4, team: 'Ops', name: 'Logger', does: 'Logs Ops\' sessions too.', replaces: 'Hand-written logs.', trigger: null, files: [], proposedBy: 'Manager',
+      id: 5, teamId: 'ops-uid', team: 'Ops', name: 'Logger', does: 'Logs Ops\' sessions too.', replaces: 'Hand-written logs.', trigger: null, files: [], proposedBy: 'Manager',
       createdAt: '2026-11-29T10:00:00Z', kind: 'enable', scriptId: 1,
     };
     const calls: { method: string; params: Record<string, unknown> }[] = [];
@@ -154,7 +154,7 @@ describe('a Manager\'s proposal to enable a script that exists', () => {
       call: async (method: string, params: Record<string, unknown>) => {
         calls.push({ method, params });
         if (method === 'scripts.proposals') return calls.some((c) => c.method === 'scripts.proposalAnswer') ? [] : [proposal];
-        return { answer: 'create', script: script(1, 'logger', 'Logger', [use(3, 'Photos'), use(4, 'Ops')]), skipped: [] };
+        return { answer: 'create', script: script(1, 'logger', 'Logger', [use('tm3', 'Photos'), use('tm4', 'Ops')]), skipped: [] };
       },
       onEvent: () => () => {},
     } as unknown as YawbleApi;

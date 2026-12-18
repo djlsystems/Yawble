@@ -33,7 +33,7 @@ const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); applyRemoteAccess('full'); document.body.innerHTML = ''; });
 
 const draining = (waiting: string[] = ['Ann (card 7)']) => ({ team: 'Web', state: 'draining' as const, prior: 'running' as const, waiting });
-const team = { id: 4, name: 'Web' };
+const team = { id: 'tm4', name: 'Web' };
 
 function openDialog(answers: Record<string, Answer>, initial?: ReturnType<typeof draining>) {
   const f = fakeApi(answers);
@@ -76,7 +76,7 @@ describe('the drain dialog', () => {
   it('reads teams.drainStatus on open when it was given no state (a drain after a restart)', async () => {
     const { w, of } = openDialog({ 'teams.drainStatus': () => draining(['Ann']) });
     await flushPromises();
-    expect(of('teams.drainStatus')[0].params).toEqual({ teamId: 4 });
+    expect(of('teams.drainStatus')[0].params).toEqual({ teamId: 'tm4' });
     expect(t(w, 'team-drain-waiting').text()).toContain('Ann');
   });
 
@@ -84,7 +84,7 @@ describe('the drain dialog', () => {
     const { w, of } = openDialog({ 'teams.stopDrainWork': () => ({ stopped: 2 }) }, draining());
     await t(w, 'team-drain-stop').trigger('click');
     await flushPromises();
-    expect(of('teams.stopDrainWork')[0].params).toEqual({ teamId: 4 });
+    expect(of('teams.stopDrainWork')[0].params).toEqual({ teamId: 'tm4' });
     expect(t(w, 'team-drain-stopped').text()).toBe('Stopped 2 pieces of work.');
   });
 
@@ -140,7 +140,7 @@ describe('the drain dialog', () => {
 });
 
 describe('Settings > Pause and archive', () => {
-  const summary = { id: 4, name: 'Web', paused: false, archived: false } as unknown as TeamSummary;
+  const summary = { id: 'tm4', name: 'Web', paused: false, archived: false } as unknown as TeamSummary;
   function manage(answers: Record<string, Answer>, paused = false) {
     const f = fakeApi({ 'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [], ...answers });
     const w = mount(TeamManageDialog, { props: { team: { ...summary, paused } as TeamSummary, api: f.api }, attachTo: document.body });
@@ -162,7 +162,7 @@ describe('Settings > Pause and archive', () => {
     expect(w.find('[data-test=team-drain-state]').exists()).toBe(false);
     await w.get('[data-test=team-drain]').trigger('click');
     await flushPromises();
-    expect(of('teams.drain')[0].params).toEqual({ teamId: 4 });
+    expect(of('teams.drain')[0].params).toEqual({ teamId: 'tm4' });
     expect(of('teams.pause')).toHaveLength(0);
     expect(w.get('[data-test=team-drain-waiting]').text()).toContain('Ann');
   });

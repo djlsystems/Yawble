@@ -9,12 +9,12 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 // Export teams: one file per team in one folder, one team at a time; a failure is listed and the rest carry on; Retry
 // failed runs just those; Cancel stops after the current team. A scripted fake core; no file is written.
-const team = (id: number, name: string) => ({ id, name } as TeamSummary);
-const TEAMS = [team(1, 'Alpha'), team(2, 'Beta'), team(3, 'Gamma')];
+const team = (id: string, name: string) => ({ id, name } as TeamSummary);
+const TEAMS = [team('tm1', 'Alpha'), team('tm2', 'Beta'), team('tm3', 'Gamma')];
 
-function mountDialog(opts: { fail?: Set<number>; selected?: number[] } = {}) {
+function mountDialog(opts: { fail?: Set<string>; selected?: string[] } = {}) {
   const calls: { method: string; params: any }[] = [];
-  const failing = opts.fail ?? new Set<number>();
+  const failing = opts.fail ?? new Set<string>();
   const api = {
     call: async (method: string, params?: any) => {
       if (method === 'teams.exportEstimate') throw new Error('no estimate');
@@ -26,7 +26,7 @@ function mountDialog(opts: { fail?: Set<number>; selected?: number[] } = {}) {
     onEvent: () => () => {},
     pickFolder: async () => 'C:\\out',
   } as unknown as YawbleApi;
-  const w = mount(ExportTeamsDialog, { props: { teams: TEAMS, selected: opts.selected ?? [1, 2], api }, attachTo: document.body });
+  const w = mount(ExportTeamsDialog, { props: { teams: TEAMS, selected: opts.selected ?? ['tm1', 'tm2'], api }, attachTo: document.body });
   wrappers.push(w);
   return { w, calls, failing };
 }
@@ -55,8 +55,8 @@ describe('Export teams dialog', () => {
     const api = {
       call: async (method: string, params?: any) => {
         if (method === 'teams.exportEstimate') {
-          if (params.teamId === 1) return { bytes: 2.5 * 1024 ** 3, files: 10, leftOut: [] };
-          if (params.teamId === 2) return { bytes: 300 * 1024 ** 2, files: 3, leftOut: [] };
+          if (params.teamId === 'tm1') return { bytes: 2.5 * 1024 ** 3, files: 10, leftOut: [] };
+          if (params.teamId === 'tm2') return { bytes: 300 * 1024 ** 2, files: 3, leftOut: [] };
           throw new Error('unknown method');
         }
         if (method === 'teams.exportStart') return { opId: 'op' + params.teamId };
@@ -65,12 +65,12 @@ describe('Export teams dialog', () => {
       onEvent: () => () => {},
       pickFolder: async () => 'C:\\out',
     } as unknown as YawbleApi;
-    const w = mount(ExportTeamsDialog, { props: { teams: TEAMS, selected: [1, 3], api }, attachTo: document.body });
+    const w = mount(ExportTeamsDialog, { props: { teams: TEAMS, selected: ['tm1', 'tm3'], api }, attachTo: document.body });
     wrappers.push(w);
     await flushPromises();
-    expect(w.get('[data-test=export-estimate-1]').text()).toBe('about 2.5 GB');
-    expect(w.get('[data-test=export-estimate-2]').text()).toBe('about 300 MB');
-    expect(w.find('[data-test=export-estimate-3]').exists()).toBe(false);
+    expect(w.get('[data-test=export-estimate-tm1]').text()).toBe('about 2.5 GB');
+    expect(w.get('[data-test=export-estimate-tm2]').text()).toBe('about 300 MB');
+    expect(w.find('[data-test=export-estimate-tm3]').exists()).toBe(false);
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
@@ -80,8 +80,8 @@ describe('Export teams dialog', () => {
 
   it('starts with the selected teams ticked and needs a folder', async () => {
     const { w } = mountDialog();
-    expect((w.get('[data-test=export-team-1]').element as HTMLInputElement).checked).toBe(true);
-    expect((w.get('[data-test=export-team-3]').element as HTMLInputElement).checked).toBe(false);
+    expect((w.get('[data-test=export-team-tm1]').element as HTMLInputElement).checked).toBe(true);
+    expect((w.get('[data-test=export-team-tm3]').element as HTMLInputElement).checked).toBe(false);
     expect((w.get('[data-test=export-start]').element as HTMLButtonElement).disabled).toBe(true);
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
@@ -99,7 +99,7 @@ describe('Export teams dialog', () => {
     await flushPromises();
     expect(calls.map((c) => c.method)).toEqual(['teams.exportStart', 'teams.exportStart']);
     expect(calls.map((c) => [c.params.teamId, c.params.path.replace(/\d{4}-\d\d-\d\d/, 'DAY')])).toEqual([
-      [1, 'C:\\out\\Alpha-DAY.yawble-team'], [2, 'C:\\out\\Beta-DAY.yawble-team'],
+      ['tm1', 'C:\\out\\Alpha-DAY.yawble-team'], ['tm2', 'C:\\out\\Beta-DAY.yawble-team'],
     ]);
     expect(Object.keys(calls[0].params).sort()).toEqual(['path', 'teamId']);
     expect(w.emitted('exported')).toHaveLength(1);
@@ -107,7 +107,7 @@ describe('Export teams dialog', () => {
   });
 
   it('a team that cannot start (busy) is listed with the reason; the rest start; Retry failed starts only it again', async () => {
-    const { w, calls, failing } = mountDialog({ fail: new Set([1]) });
+    const { w, calls, failing } = mountDialog({ fail: new Set(['tm1']) });
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
@@ -119,14 +119,14 @@ describe('Export teams dialog', () => {
     failing.clear();
     await w.get('[data-test=export-retry]').trigger('click');
     await flushPromises();
-    expect(calls.map((c) => c.params.teamId)).toEqual([1, 2, 1]);
+    expect(calls.map((c) => c.params.teamId)).toEqual(['tm1', 'tm2', 'tm1']);
     expect(rowsOf(w)).toEqual(['done', 'done']);
     expect(w.find('[data-test=export-retry]').exists()).toBe(false);
     expect(w.emitted('close')).toHaveLength(1);
   });
 
   it('no longer uses the old blocking route or the progress poll', async () => {
-    const { w, calls } = mountDialog({ selected: [1] });
+    const { w, calls } = mountDialog({ selected: ['tm1'] });
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');

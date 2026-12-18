@@ -50,8 +50,8 @@ function run(ms: number): void { for (const end = t + ms; t < end;) tick(); }
 const member = (name: string, state: MemberState, role: 'manager' | 'member' = 'member', queued = 0) =>
   ({ id: 1, name, role, state, queued, statusLine: null, cli: 'claude' });
 const teamsOf = (state: MemberState, queued = 0): TeamSnapshot[] => [
-  { id: 1, name: 'payments', members: [member('Manager', 'idle', 'manager'), member('DeveloperAda', state, 'member', queued), member('TesterBen', 'idle')] },
-  { id: 2, name: 'checkout', members: [member('Manager', 'idle', 'manager'), member('DeveloperCleo', 'idle')] },
+  { id: 'tm1', name: 'payments', members: [member('Manager', 'idle', 'manager'), member('DeveloperAda', state, 'member', queued), member('TesterBen', 'idle')] },
+  { id: 'tm2', name: 'checkout', members: [member('Manager', 'idle', 'manager'), member('DeveloperCleo', 'idle')] },
 ];
 const think = (id: number): StepRow => ({ id, at: new Date().toISOString(), team: 'payments', member: 'DeveloperAda', run: 1, kind: 'think', tool: null, target: null } as unknown as StepRow);
 
@@ -186,7 +186,7 @@ describe('the Monitor at rest', () => {
     const S = o.scene as unknown as { cam: { k: number }; target: { k: number } };
     const k0 = S.cam.k;
     run(RestTickMs - 50); // well into the wait: the last frame is long ago
-    o.scene.setFocus(1);
+    o.scene.setFocus('tm1');
     expect(asked.size, 'a frame asked for at once').toBe(1);
     tick();
     expect(S.target.k, 'the focus zooms in').toBeGreaterThan(k0 * 1.05);

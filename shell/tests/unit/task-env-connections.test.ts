@@ -31,12 +31,12 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'Linux Worker', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'Linux Worker', repoPath: null, members: 2, running: 0, queued: 0 }];
 // The core never sends a secret in full; `shown` is masked. The test still checks the masked text does not leak into a task.
 const release: Connection = {
   id: 7, name: 'GitHub release (Yawble)', kind: 'secret', status: 'works', statusReason: null, testedAt: null, usedBy: [],
   fields: [{ key: 'token', label: 'Token', secret: true, shown: 'gith••••••hown', set: true }, { key: 'account', label: 'Account', secret: false, shown: 'me', set: true }],
-  usedByTasks: [{ teamId: 3, taskName: 'linux-release' }],
+  usedByTasks: [{ teamId: 'tm3', taskName: 'linux-release' }],
 };
 const twoSecrets: Connection = {
   id: 9, name: 'Cloud keys', kind: 'secret', status: 'works', statusReason: null, testedAt: null, usedBy: [],

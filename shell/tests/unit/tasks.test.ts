@@ -25,9 +25,9 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const run: TaskRun = {
-  id: 14, task: 'e2e', teamId: 3, state: 'done', startedAt: '2026-11-09T20:00:00Z', endedAt: '2026-11-09T20:06:52Z', commit: 'abcdef1234567890', headAfter: 'abcdef1234567890',
+  id: 14, task: 'e2e', teamId: 'tm3', state: 'done', startedAt: '2026-11-09T20:00:00Z', endedAt: '2026-11-09T20:06:52Z', commit: 'abcdef1234567890', headAfter: 'abcdef1234567890',
   definitionHash: 'aaaaaaaaaaaa', filesHash: 'bbbbbbbbbbbb', program: 'C:\\npm.cmd', exitCode: 1, timedOut: false, killedBy: null, outputBytes: 1200, truncated: false,
   logPath: 'C:\\docs\\task-runs\\e2e-14.log', dirtyAfter: true, askId: 31, requestedBy: 'ops/Ada', missingEnv: null,
 };
@@ -45,7 +45,7 @@ const requested: HostTaskInfo = {
   updatedAt: '2026-11-09T19:00:00Z', updatedBy: null, origin: 'request', askedBy: 'ops/Manager', reason: 'Deploy the site you asked for.', allowed: true,
 };
 const waiting: IntegrationAsk = {
-  id: 31, at: '', integration: 'task:az-webapp', teamId: 3, team: 'ops', member: '_concierge/c1', asker: 'concierge', command: 'task az-webapp', reason: 'Restart the web app.', deliverable: 0,
+  id: 31, at: '', integration: 'task:az-webapp', teamId: 'tm3', team: 'ops', member: '_concierge/c1', asker: 'concierge', command: 'task az-webapp', reason: 'Restart the web app.', deliverable: 'ENG-D0',
   task: true, taskName: 'az-webapp', commit: 'abcdef1234567890',
   detail: { commit: 'abcdef1234567890', program: 'C:\\az.cmd', workdir: 'C:\\repo', args: ['webapp', 'restart'], timeout_s: 600, env_names: [], pin_mode: 'files', pinned: [], warnings: [], standingApproval: false },
 };
@@ -151,7 +151,7 @@ describe('Settings > Integrations: programs agents may run', () => {
     await w.find('[data-test=task-pwsh-deploy] [data-test=task-revoke]').trigger('click');
     await flushPromises();
     expect(confirm.mock.calls[0]![0]).toBe('Revoke pwsh -File scripts/deploy.ps1? An agent must ask you again before it runs. Its run records stay.');
-    expect(calls.find((c) => c.method === 'tasks.delete')!.params).toEqual({ teamId: 3, name: 'pwsh-deploy' });
+    expect(calls.find((c) => c.method === 'tasks.delete')!.params).toEqual({ teamId: 'tm3', name: 'pwsh-deploy' });
   });
 
   it("Advanced opens the entry's options: its name, time limit, a secret, what to check after, extra files; Ask me each time keeps it listed", async () => {
@@ -189,7 +189,7 @@ describe('Settings > Integrations: programs agents may run', () => {
     await flushPromises();
     await w.find('[data-test=task-ask-each-time]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'tasks.revoke')!.params).toEqual({ teamId: 3, name: 'pwsh-deploy' });
+    expect(calls.find((c) => c.method === 'tasks.revoke')!.params).toEqual({ teamId: 'tm3', name: 'pwsh-deploy' });
   });
 
   it('what an entry holds that the form does not offer is kept when it is saved', async () => {
@@ -263,7 +263,7 @@ describe('Settings > Integrations: programs agents may run', () => {
 
     await w.find('[data-test=task-pwsh-deploy] [data-test=task-run-now]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'tasks.runNow')!.params).toEqual({ teamId: 3, name: 'pwsh-deploy' });
+    expect(calls.find((c) => c.method === 'tasks.runNow')!.params).toEqual({ teamId: 'tm3', name: 'pwsh-deploy' });
     expect(w.find('[data-test=tasks-notice]').text()).toBe('Started. Its result appears under Recent runs.');
   });
 });
@@ -425,7 +425,7 @@ describe('a run allowed that waits for another run to finish', () => {
 
 describe('task ask card', () => {
   const ask: IntegrationAsk = {
-    id: 31, at: '', integration: 'task:e2e', teamId: 3, member: 'ops/Ada', command: 'task e2e', reason: 'check <b>my</b> change', deliverable: 9, task: true, taskName: 'e2e', commit: 'abcdef1234567890',
+    id: 31, at: '', integration: 'task:e2e', teamId: 'tm3', member: 'ops/Ada', command: 'task e2e', reason: 'check <b>my</b> change', deliverable: 'ENG-D9', task: true, taskName: 'e2e', commit: 'abcdef1234567890',
     detail: {
       commit: 'abcdef1234567890', program: 'C:\\npm.cmd', workdir: 'C:\\repo\\shell', args: ['run', 'test:e2e'], timeout_s: 900, env_names: [], pin_mode: 'files', pinned: ['shell/package.json'], warnings: [], standingApproval: true,
       changed: {

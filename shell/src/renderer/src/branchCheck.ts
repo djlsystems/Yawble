@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../shared/coreTypes';
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import type { YawbleApi } from '../../shared/ipc';
 
@@ -10,7 +11,7 @@ export type BranchCheck = { free: boolean; team?: string | null; suggestion?: st
  * core without the route, or a failed call: nothing is shown and nothing is blocked (the core still refuses on save).
  * A later keystroke's answer wins over an earlier, slower one.
  */
-export function useBranchCheck(api: YawbleApi, name: Ref<string>, teamId?: () => number | string | undefined, delayMs = 250) {
+export function useBranchCheck(api: YawbleApi, name: Ref<string>, teamId?: () => TeamUid | undefined, delayMs = 250) {
   const taken = ref<{ message: string; suggestion: string | null } | null>(null);
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;

@@ -14,7 +14,7 @@ import TimeBar from './TimeBar.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
 import StallLine from '../components/StallLine.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
-import { highlight, statusLook, statusTip, type Chip, type Filters, type SortKey } from './page';
+import { highlight, statusLook, statusTip, type Chip, type Filters, type Ident, type SortKey } from './page';
 
 /**
  * The Deliverables page's table: the rows the page shows, their checkboxes, the sortable headers, and what the table
@@ -22,8 +22,8 @@ import { highlight, statusLook, statusTip, type Chip, type Filters, type SortKey
  * draws them and says what was clicked.
  */
 const props = defineProps<{
-  rows: DeliverableRow[]; q: string; chip: Chip; sort: Filters['sort']; selected: number | null; cursor: number | null;
-  fresh: Set<number>; picked: Set<number>; allPicked: boolean; somePicked: boolean; api: YawbleApi; backlog: boolean;
+  rows: DeliverableRow[]; q: string; chip: Chip; sort: Filters['sort']; selected: Ident | null; cursor: Ident | null;
+  fresh: Set<Ident>; picked: Set<Ident>; allPicked: boolean; somePicked: boolean; api: YawbleApi; backlog: boolean;
   goals: Goal[]; narrow: boolean; loading: boolean; loaded: boolean; filteredOut: boolean;
 }>();
 const emit = defineEmits<{
@@ -74,7 +74,7 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
         </td>
         <td class="ttl">
           <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
-          <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable #${w.retroOf}`">Retro of #{{ w.retroOf }}</span>
+          <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable ${w.retroOf}`">Retro of {{ w.retroOf }}</span>
           <span class="wtitle" data-test="deliverables-title"><template v-for="(p, i) in highlight(w.title, q)" :key="i"><mark v-if="p.hit" data-test="deliverables-hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
         </td>
         <td class="itm"><ItemLink :item="w.item" :backlog="backlog" :q="q" /></td>

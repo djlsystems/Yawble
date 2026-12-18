@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, RECONNECTED } from '../usePoll';
-import type { ReleaseChecklist } from '../../../shared/coreTypes';
+import type { ReleaseChecklist, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { usePhone } from '../phone';
 import { releaseHeadline as headline, releaseLineText as lineText } from '../releaseChecklists';
@@ -15,7 +15,7 @@ import { releaseHeadline as headline, releaseLineText as lineText } from '../rel
  * closes when every line is ok. Read once when shown, then again only on overview.changed (the core sends it whenever an
  * entry changes) and after a remote view reconnects; it has no timer of its own. An older core shows nothing.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; teamId?: number }>();
+const props = defineProps<{ api: YawbleApi; pollMs?: number; teamId?: TeamUid }>();
 const emit = defineEmits<{ count: [n: number] }>();
 const phone = usePhone();
 

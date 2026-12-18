@@ -73,7 +73,7 @@ describe('TeamNetworkAllows', () => {
         { host: 'api.nuget.org', addedBy: 'me', addedVia: 'app', addedAt: '2026-11-15T10:00:00Z' },
       ] }),
     });
-    const w = mount(TeamNetworkAllows, { props: { teamId: 4, api } });
+    const w = mount(TeamNetworkAllows, { props: { teamId: 'tm4', api } });
     await flushPromises();
     expect(w.get('[data-test="team-host-*.digicert.com"] [data-test=team-host-domain]').text()).toBe('every subdomain of digicert.com');
     expect(w.find('[data-test="team-host-api.nuget.org"] [data-test=team-host-domain]').exists()).toBe(false);

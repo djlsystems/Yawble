@@ -12,7 +12,7 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { AgentCard, AgentModelShown, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 3, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 3, running: 0, queued: 0 } as TeamSummary;
 const ZOE_AT = '2020-01-01T00:00:00.000Z';
 const ADA_AT = '2024-06-01T00:00:00.000Z';
 
@@ -22,7 +22,7 @@ function shown(name: string, source: AgentModelShown['source'] = 'member'): Agen
 function card(p: { id: number; name: string; role?: 'manager' | 'member'; hireRole?: string | null; cli?: string; model?: string; credential?: string; instructions?: string; state?: AgentCard['state']; statusLine?: string | null; agentModel?: AgentModelShown | null; attention?: AgentCard['attention']; interactive?: boolean; hasClone?: boolean; kind?: 'agent' | 'script' }): AgentCard {
   return {
     member: {
-      id: p.id, teamId: 1, team: 'payments', name: p.name, role: p.role ?? (p.name === 'Manager' ? 'manager' : 'member'),
+      id: p.id, teamId: 'tm1', team: 'payments', name: p.name, role: p.role ?? (p.name === 'Manager' ? 'manager' : 'member'),
       cli: p.cli ?? 'claude', instructions: p.instructions ?? '', model: p.model ?? '', credential: p.credential ?? 'default', hireRole: p.hireRole,
     },
     state: p.state ?? 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: p.statusLine ?? null,

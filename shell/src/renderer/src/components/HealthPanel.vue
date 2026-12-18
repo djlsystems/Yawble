@@ -9,7 +9,7 @@ import InfoTip from './InfoTip.vue';
 import KernelMemoryRow from './KernelMemoryRow.vue';
 import { healthTips } from '../settingsTips';
 import { readOnly } from '../remoteAccess';
-import { openDeliverablesPage } from '../deliverables/page';
+import { openDeliverablesPage, teamUidOf } from '../deliverables/page';
 import { openLogsRetention } from '../logsLink';
 import { checkedText } from '../healthTime';
 
@@ -79,8 +79,8 @@ const deliverablesPrefix = 'open-deliverables:';
 /** An "open" fix: the screen it names (a team's deliverables, the Logs' retention); any other goes to Settings' handler. */
 function open(f: DoctorFix) {
   if (f.id.startsWith(deliverablesPrefix)) {
-    const id = Number(f.id.slice(deliverablesPrefix.length));
-    openDeliverablesPage(Number.isInteger(id) && id > 0 ? { teamId: id } : {});
+    const uid = teamUidOf(f.id.slice(deliverablesPrefix.length).trim());
+    openDeliverablesPage(uid ? { teamId: uid } : {});
     return;
   }
   if (f.id === 'open-logs-retention') { openLogsRetention(); return; }

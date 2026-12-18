@@ -28,7 +28,7 @@ function fakeApi(answers: Record<string, Answer>) {
 const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); applyRemoteAccess('full'); document.body.innerHTML = ''; });
 
-const team = { id: 4, name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+const team = { id: 'tm4', name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
 const info = (key: string, aliases: string[] = []): TeamKeyInfo => ({ name: 'Web Platform', uid: 'u4', key, keyConfirmed: true, aliases });
 const base: Record<string, Answer> = { 'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [] };
 
@@ -69,7 +69,7 @@ describe('Settings > Team > General key', () => {
     await w.get('[data-test=team-key-dialog-input]').setValue(' web2 ');
     await saveBtn(w).trigger('click');
     await flushPromises();
-    expect(of('teams.setKey').map((c) => c.params)).toEqual([{ teamId: 4, key: 'WEB2' }]);
+    expect(of('teams.setKey').map((c) => c.params)).toEqual([{ teamId: 'tm4', key: 'WEB2' }]);
     expect(w.findComponent(TeamKeyDialog).exists()).toBe(false);
     expect(w.get('[data-test=team-general-key]').text()).toBe('WEB2');
     expect(w.get('[data-test=team-general-aliases]').text()).toContain('ENG');

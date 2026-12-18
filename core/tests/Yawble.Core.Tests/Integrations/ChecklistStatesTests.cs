@@ -214,6 +214,32 @@ public class ChecklistStatesTests
         Assert.Equal(Decisions.Allow, n.TeamDecision);
     }
 
+    /// <summary>Saving a checklist for one team writes rules of that team only: another team's rules, and the rules for every team, stay as they were.</summary>
+    [Fact]
+    public async Task SavingAChecklistForOneTeam_ChangesOnlyThatTeamsRules()
+    {
+        using var rig = await GhRig();
+        var alpha = rig.AddTeam("Alpha");
+        var beta = rig.AddTeam("Beta");
+        rig.Svc.SaveChoices("gh", null, [C("pr view", "allow")]);
+        rig.Svc.SaveChoices("gh", beta, [C("pr create", "off"), C("pr list", "allow")]);
+        var betaBefore = rig.Rules("gh").Where(r => r.Team == beta).ToList();
+        var everyTeamBefore = rig.Rules("gh").Where(r => r.Team is null).ToList();
+        Assert.NotEmpty(betaBefore);
+        Assert.NotEmpty(everyTeamBefore);
+
+        var saved = rig.Svc.SaveChecklist("gh", alpha, ["pr list", "pr create"]);
+
+        Assert.Equal(2, saved.Allowed);
+        var rules = rig.Rules("gh");
+        Assert.Contains(rules, r => r is { Team: var t, Pattern: "pr create *", Decision: Decisions.Allow } && t == alpha);
+        Assert.Contains(rules, r => r is { Team: var t, Pattern: "pr list *", Decision: Decisions.Allow } && t == alpha);
+        Assert.Equal(betaBefore, rules.Where(r => r.Team == beta).ToList());
+        Assert.Equal(everyTeamBefore, rules.Where(r => r.Team is null).ToList());
+        Assert.Equal(Decisions.Deny, Decide(rig, beta, "pr", "create", "--fill"));
+        Assert.Equal(Decisions.Allow, Decide(rig, alpha, "pr", "create", "--fill"));
+    }
+
     [Fact]
     public async Task CountsFollowTheScope()
     {

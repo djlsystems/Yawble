@@ -15,7 +15,7 @@ function api(): YawbleApi {
     getAvailableBackends: async () => [],
     call: async (method: string) => {
       switch (method) {
-        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] } as any;
+        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] } as any;
         case 'link.status': return { state: 'off', viewers: [] } as any;
         case 'concierge.list': return [{ ...conversation }] as any;
         case 'concierge.get': return JSON.parse(JSON.stringify(conversation));

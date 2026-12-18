@@ -1,3 +1,4 @@
+import type { Ident } from '../../../shared/coreTypes';
 import {
   GOALS_ASSIGN, GOALS_DELETE, GOALS_LIST, GOALS_SAVE, GoalNameMax, type Goal, type GoalTime,
 } from '../../../shared/coreTypes';
@@ -13,7 +14,7 @@ export const goalsApi = (api: Caller) => ({
   save: (g: { id?: number | null; name: string; description?: string }) =>
     api.call(GOALS_SAVE, { ...(g.id != null ? { id: g.id } : {}), name: g.name.trim(), description: (g.description ?? '').trim() }),
   remove: (id: number) => api.call(GOALS_DELETE, { id }),
-  assign: (deliverable: number, goal: number | null) => api.call(GOALS_ASSIGN, { deliverable, goal }),
+  assign: (deliverable: Ident, goal: number | null) => api.call(GOALS_ASSIGN, { deliverable, goal }),
 });
 
 /** What is wrong with a name before it is sent (the core says the same and more, e.g. a name already taken); null when fine. */

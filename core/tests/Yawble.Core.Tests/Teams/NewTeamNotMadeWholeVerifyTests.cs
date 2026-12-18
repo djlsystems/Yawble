@@ -302,7 +302,7 @@ public sealed class NewTeamNotMadeWholeVerifyTests : IAsyncLifetime
 
         Heal();
         var created = (await TeamsCreateAsync("payments", Paths(main, extra), roles, hire))!;
-        Assert.Equal(await TeamIdAsync("payments"), created["teamId"]!.GetValue<long>());
+        Assert.Equal(await TeamIdAsync("payments"), await WireId.TeamNumberAsync(_bus, created["teamId"]!.GetValue<string>()));
         Assert.Equal(3, Count("SELECT COUNT(*) FROM members;"));
         Assert.Equal(1, Count("SELECT COUNT(*) FROM team_extra_repos;"));
         Assert.True(Directory.Exists(Path.Combine(main, ".git")));

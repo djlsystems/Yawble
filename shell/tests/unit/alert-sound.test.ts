@@ -7,7 +7,7 @@ import { AlertSound, AlertSoundGapMs, AlertSoundStorageKey, alertKey, readAlertS
 
 // The bell's sound: something new that waits for the person sounds once; the person can turn it off in the bell's list.
 
-const alert = (title: string, teamId: number | null = 1, kind = 'question', at: string | null = '2026-01-01T00:00:00Z'): TeamAlert =>
+const alert = (title: string, teamId: string | null = 'tm-1', kind = 'question', at: string | null = '2026-01-01T00:00:00Z'): TeamAlert =>
   ({ kind, title, team: teamId == null ? null : `Team ${teamId}`, teamId, at });
 
 function heard() {
@@ -22,7 +22,7 @@ describe('the bell sound', () => {
 
     expect(sound.hear([alert('Ship it?')], true, 0)).toBe(false);
     expect(sound.hear([alert('Ship it?')], true, 10_000)).toBe(false);
-    expect(sound.hear([alert('Ship it?'), alert('api.example.com', 2, 'host')], true, 20_000)).toBe(true);
+    expect(sound.hear([alert('Ship it?'), alert('api.example.com', 'tm-2', 'host')], true, 20_000)).toBe(true);
 
     expect(count()).toBe(1);
   });
@@ -69,7 +69,7 @@ describe('the bell sound', () => {
   });
 
   it('tells two things apart by kind, team, time and title', () => {
-    const keys = [alert('a'), alert('a', 2), alert('a', 1, 'host'), alert('a', 1, 'question', '2026-01-02T00:00:00Z'), alert('b'), alert('a', null)].map(alertKey);
+    const keys = [alert('a'), alert('a', 'tm-2'), alert('a', 'tm-1', 'host'), alert('a', 'tm-1', 'question', '2026-01-02T00:00:00Z'), alert('b'), alert('a', null)].map(alertKey);
 
     expect(new Set(keys).size).toBe(keys.length);
     expect(alertKey(alert('a'))).toBe(alertKey(alert('a')));

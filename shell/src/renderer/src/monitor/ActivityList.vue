@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, ref } from 'vue';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import type { MemberState } from '../faces/faces';
@@ -20,7 +21,7 @@ const props = defineProps<{
   playhead: number | null;
   rowState: (team: string, member: string) => MemberState;
 }>();
-const emit = defineEmits<{ unpick: []; openTeam: [teamId: number]; openTerminal: [teamId: number, memberId: number] }>();
+const emit = defineEmits<{ unpick: []; openTeam: [teamId: TeamUid]; openTerminal: [teamId: TeamUid, memberId: number] }>();
 
 const phone = useNarrow();
 const activityOpen = ref(phone.value ? false : (() => { try { return localStorage.getItem('yawble.monitor.activity') !== 'collapsed'; } catch { return true; } })());

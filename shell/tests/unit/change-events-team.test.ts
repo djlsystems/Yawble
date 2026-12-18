@@ -9,9 +9,9 @@ import { fakeCore, type FakeCore } from './change-events-fake';
 // A team's page: its cards, questions and approvals every second, and its activity feed every 1.5 s, from a core that
 // sends no change events; from one that does, when the bus moves and slowly beside that. While a member runs, the
 // feed keeps its interval: a step is not told of by any event.
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 const card = (id: number, name: string, state = 'idle', statusLine = 'hello'): AgentCard => ({
-  member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+  member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state, queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
 }) as AgentCard;

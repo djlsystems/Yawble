@@ -30,13 +30,13 @@ const tp = await import('../../src/renderer/src/terminalPane');
 const { createRemoteApi } = await import('../../src/renderer/src/remoteApi');
 
 const teams = [
-  { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
-  { id: 2, name: 'alpha', repoPath: null, members: 2, running: 0, queued: 0 },
+  { id: 'tm-1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
+  { id: 'tm-2', name: 'alpha', repoPath: null, members: 2, running: 0, queued: 0 },
 ];
 const card = (id: number, name: string, team: string) => ({
   member: { id, name, role: 'Developer', cli: 'claude', team, state: 'idle' }, queuedInstructions: 0, statusLine: null,
 });
-const cardsOf: Record<number, unknown[]> = { 1: [card(3, 'Ben', 'payments')], 2: [card(4, 'Ines', 'alpha'), card(5, 'Kofi', 'alpha')] };
+const cardsOf: Record<string, unknown[]> = { 'tm-1': [card(3, 'Ben', 'payments')], 'tm-2': [card(4, 'Ines', 'alpha'), card(5, 'Kofi', 'alpha')] };
 
 function api(): YawbleApi {
   return {
@@ -96,7 +96,7 @@ describe('member terminals open on the team page', () => {
     await picks.get('[data-test=monitor-open-terminal]').trigger('click');
     await settle();
     expect(w.find('[data-test=monitor-activity]').exists()).toBe(false); // left the Monitor
-    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 2, name: 'alpha' });
+    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 'tm-2', name: 'alpha' });
     expect(focused.at(-1)).toEqual(['alpha', 'Ines']);
     expect(tp.terminalPane.open).toBe(false);
     expect(w.find('[data-test=terminal-pane]').exists()).toBe(false);
@@ -114,13 +114,13 @@ describe('member terminals open on the team page', () => {
     scenes.at(-1)!.onPick!('m:payments/ben');
     await settle(2);
     await w.get('[data-test=monitor-open-terminal]').trigger('click');
-    expect(w.emitted('openTerminal')).toEqual([[1, 3]]);
+    expect(w.emitted('openTerminal')).toEqual([['tm-1', 3]]);
     w.unmount();
   });
 
   it('there is no View > Terminal and Ctrl+` does nothing: a member terminal opens from its pane, the Monitor or >_', async () => {
     const w = await app();
-    await mt.openMemberTerminal(2, 5);
+    await mt.openMemberTerminal('tm-2', 5);
     await settle();
     await w.get('[data-test=nav-monitor]').trigger('click');
     focused.length = 0;
@@ -136,7 +136,7 @@ describe('member terminals open on the team page', () => {
     pv.resetMemberViews();
     mt.setMemberTerminalFocus(null);
     const w = await app();
-    expect(await mt.openMemberTerminal(2, 5)).toBe(true);
+    expect(await mt.openMemberTerminal('tm-2', 5)).toBe(true);
     await settle();
     expect(pv.getMemberView('alpha', 'Kofi')).toBe('terminal');
     expect(pv.getMemberView('2', '5')).toBe('report'); // not keyed by ids
@@ -150,7 +150,7 @@ describe('member terminals open on the team page', () => {
     tp.showMemberTerminal(3, 'Ben · payments');
     await settle();
     expect(focused.at(-1)).toEqual(['payments', 'Ben']);
-    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 1 });
+    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 'tm-1' });
     expect(tp.terminalPane.open).toBe(false);
     expect(tp.terminalPane.target).toBeNull();
     w.unmount();
@@ -159,7 +159,7 @@ describe('member terminals open on the team page', () => {
   it('a member on no team: nothing opens, no error', async () => {
     const w = await app();
     expect(await mt.openMemberTerminalById(99)).toBe(false);
-    expect(await mt.openMemberTerminal(2, 3)).toBe(false); // Ben is on payments, not alpha
+    expect(await mt.openMemberTerminal('tm-2', 3)).toBe(false); // Ben is on payments, not alpha
     await settle();
     expect(focused).toEqual([]);
     expect(tp.terminalPane.open).toBe(false);
@@ -176,7 +176,7 @@ describe('member terminals open on the team page', () => {
     await settle();
     expect(open).not.toHaveBeenCalled();
     expect(focused.at(-1)).toEqual(['alpha', 'Ines']);
-    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 2 });
+    expect(w.findComponent({ name: 'TeamView' }).props('team')).toMatchObject({ id: 'tm-2' });
     open.mockRestore();
     vi.unstubAllGlobals();
     w.unmount();

@@ -47,11 +47,9 @@ public sealed class RpcDispatcher(
     public async Task<JsonNode?> DispatchAsAsync(Provenance.Actor actor, string method, JsonObject? parameters, CancellationToken ct)
     {
         using var acting = Provenance.Actor.Use(actor);
-        // The names the call's ids stand for, read before it runs: a delete removes what it names.
-        var names = audit?.Names(method, parameters);
         try
         {
-            return await RunAsync(actor, method, parameters, names, ct).ConfigureAwait(false);
+            return await RunAsync(actor, method, parameters, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -69,8 +67,9 @@ public sealed class RpcDispatcher(
     /// <summary>The machine's name; a test replaces it so it never runs the real hostname lookup.</summary>
     public Func<string> MachineName { get; set; } = () => Environment.MachineName;
 
-    private async Task<JsonNode?> RunAsync(Provenance.Actor actor, string method, JsonObject? parameters, string? names, CancellationToken ct)
+    private async Task<JsonNode?> RunAsync(Provenance.Actor actor, string method, JsonObject? parameters, CancellationToken ct)
     {
+        string? names = null;
         try
         {
             // A file or long text sent in pieces is put into the call here, so the call runs and is recorded as if
@@ -79,6 +78,8 @@ public sealed class RpcDispatcher(
             // A team named by its uid in teamId, or a deliverable by its identifier, becomes the number every route reads,
             // for every area's methods alike.
             if (ui is not null && parameters is not null) await ui.ResolveNamesAsync(parameters, ct).ConfigureAwait(false);
+            // The names the call's ids stand for, read after the ids are numbers and before it runs: a delete removes what it names.
+            names = audit?.Names(method, parameters);
             var result = await DispatchAsync(method, parameters, ct).ConfigureAwait(false);
             audit?.Record(actor, method, parameters, "done", names);
             return result;

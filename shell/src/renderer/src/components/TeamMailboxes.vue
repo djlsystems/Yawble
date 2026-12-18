@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
-import type { EmailIntegration, EmailSendMode, EmailSendPolicy, EmailSendPolicySet } from '../../../shared/coreTypes';
+import type { EmailIntegration, EmailSendMode, EmailSendPolicy, EmailSendPolicySet, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import {
   EMAIL_MAX_ALLOWED_RECIPIENTS, EMAIL_MAX_DAILY_CAP, EMAIL_MAX_RUN_CAP, emailPolicy, emailPolicySet,
@@ -16,7 +16,7 @@ import { readOnly, vChange } from '../remoteAccess';
  * Reads integrations.emailPolicy and writes integrations.emailPolicySet. A rule is checked here with the core's own words before it is
  * sent; the core checks every value again and its refusal is shown as it comes. A read-only view shows the policy without controls.
  */
-const props = defineProps<{ teamId: number; teamName: string; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; teamName: string; api?: YawbleApi }>();
 const api = resolveApi(props.api);
 
 interface Box { name: string; policy: EmailSendPolicy | null; error: string | null; adding: string; daily: string; perRun: string; busy: boolean }

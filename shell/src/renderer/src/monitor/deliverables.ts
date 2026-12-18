@@ -1,4 +1,4 @@
-import type { DeliverableSummary } from '../../../shared/coreTypes';
+import type { DeliverableSummary, Ident } from '../../../shared/coreTypes';
 import { queuedWaitText } from '../waiting';
 
 /**
@@ -73,7 +73,7 @@ export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'busy' | '
 
 /** The `n` deliverables with the latest last entry, newest first. */
 export function latestDeliverables(list: readonly DeliverableSummary[], n = DeliverablesShown): DeliverableSummary[] {
-  return [...list].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt) || b.id - a.id).slice(0, n);
+  return [...list].sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt) || b.id.localeCompare(a.id, undefined, { numeric: true })).slice(0, n);
 }
 
 /** "#12 Add a README", the title cut to 28 characters. */
@@ -198,7 +198,7 @@ export function busyMembers(w: Pick<DeliverableSummary, 'busy'>): string[] {
 }
 
 /** The deliverables that were open before and are completed, closed or expired now (ids absent now are left alone). */
-export function deliverableEnds(before: readonly DeliverableSummary[], now: readonly DeliverableSummary[]): { id: number; status: 'completed' | 'closed' | 'expired' }[] {
+export function deliverableEnds(before: readonly DeliverableSummary[], now: readonly DeliverableSummary[]): { id: Ident; status: 'completed' | 'closed' | 'expired' }[] {
   const was = new Set(before.filter((w) => w.state === 'open').map((w) => w.id));
   return now.filter((w) => was.has(w.id) && w.state !== 'open').map((w) => ({ id: w.id, status: w.state as 'completed' | 'closed' | 'expired' }));
 }

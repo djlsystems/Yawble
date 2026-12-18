@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { AlertRef, Overview, TeamAlert } from '../../shared/coreTypes';
+import type { AlertRef, Overview, TeamAlert, TeamUid } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 
 // What waits for the person, team by team: the bell in the title bar lists it, and the same bell marks the team in the
@@ -38,13 +38,13 @@ export const waitsOnYou = (a: Pick<TeamAlert, 'kind'>): boolean => WaitingKinds.
  * stall of it in the alerts. A timed limit wait (limitWait) ends by itself, so a stall alone during it is not the
  * person's move; a question or a blocked report still is. An untimed limit asks a question, which counts.
  */
-export const teamWaitsOnYou = (team: { id: number; waitingOnYou?: boolean; limitWait?: { resumesAt?: string | null } | null },
+export const teamWaitsOnYou = (team: { id: TeamUid; waitingOnYou?: boolean; limitWait?: { resumesAt?: string | null } | null },
   alerts: readonly TeamAlert[]): boolean =>
   team.waitingOnYou ?? alerts.some((a) => a.teamId === team.id && waitsOnYou(a) && !(a.kind === 'stalled' && !!team.limitWait?.resumesAt));
 
 /** The members each team's blocked entries name, by team id: their tiles say Waiting on you. */
-export function blockedMembersByTeam(overview: Overview | null | undefined): Record<number, string[]> {
-  const out: Record<number, string[]> = {};
+export function blockedMembersByTeam(overview: Overview | null | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
   for (const b of overview?.blocked ?? []) (out[b.teamId] ??= []).push(b.member);
   return out;
 }
@@ -55,10 +55,10 @@ export const offersRunAnyway = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind =
 
 /** A card left out of Done: its alert opens the board at its team with that card open (the core's cardId; without it, the team's board). */
 export const opensCard = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'card';
-export const cardIdOf = (a: Pick<TeamAlert, 'cardId'>): number | null => (typeof a.cardId === 'number' && Number.isFinite(a.cardId) ? a.cardId : null);
+export const cardIdOf = (a: Pick<TeamAlert, 'cardId'>): string | null => (typeof a.cardId === 'string' && a.cardId ? a.cardId : null);
 
 /** What the team's mark in the sidebar opens: the first shown card alert of the team, else nothing (the mark leaves the click to the row). */
-export const cardAlertOfTeam = (teamId: number): TeamAlert | null => shownAlerts.value.find((a) => a.teamId === teamId && opensCard(a)) ?? null;
+export const cardAlertOfTeam = (teamId: TeamUid): TeamAlert | null => shownAlerts.value.find((a) => a.teamId === teamId && opensCard(a)) ?? null;
 
 /** Opens an alert as the bell does (App binds it), so the sidebar's mark does the same. */
 let alertOpener: ((a: TeamAlert) => void) | null = null;
@@ -76,8 +76,8 @@ export function alertsOf(overview: Overview | null | undefined): TeamAlert[] {
 }
 
 /** How many things wait for the person in each team, by team id. */
-export function alertCounts(alerts: TeamAlert[]): Record<number, number> {
-  const counts: Record<number, number> = {};
+export function alertCounts(alerts: TeamAlert[]): Record<string, number> {
+  const counts: Record<string, number> = {};
   for (const a of alerts) if (a.teamId != null) counts[a.teamId] = (counts[a.teamId] ?? 0) + 1;
   return counts;
 }
@@ -141,4 +141,4 @@ export async function dismissAlerts(list: TeamAlert[]): Promise<void> {
 }
 
 /** The shown alerts of one team that its mark's × removes (the ones the core lets the person remove). */
-export const shownOfTeam = (teamId: number): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId && canDismiss(a));
+export const shownOfTeam = (teamId: TeamUid): TeamAlert[] => shownAlerts.value.filter((a) => a.teamId === teamId && canDismiss(a));

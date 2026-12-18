@@ -8,7 +8,7 @@ import wordmarkDark from '../assets/yawble-logo-dark.png';
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, ref } from 'vue';
 import { runningWords } from '../../../shared/uiText';
-import type { ConversationSummary, RunSlots, TeamSummary } from '../../../shared/coreTypes';
+import type { ConversationSummary, RunSlots, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import Icon from './Icon.vue';
 import AlertMark from './AlertMark.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -28,7 +28,7 @@ const props = defineProps<{
   conversations: ConversationSummary[];
   teams: TeamSummary[];
   conversationId: string | null;
-  teamId: number | null;
+  teamId: TeamUid | null;
   slots: RunSlots | null;
   remote: boolean;
   /** Folded: a narrow rail of icons (the places, New chat), each named on hover. */
@@ -49,7 +49,7 @@ const props = defineProps<{
   /** How many deliverables are open across the teams (the Deliverables badge); null: not known. */
   openDeliverables?: number | null;
   /** How many things wait for the person in each team, by team id (the bell on a team's row). */
-  teamAlerts?: Record<number, number>;
+  teamAlerts?: Record<TeamUid, number>;
 }>();
 /** Any team with work running now: the Teams and Deliverables badges turn green and pulse until every team is idle. */
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
@@ -59,7 +59,7 @@ const limitOf = (t: TeamSummary) => (teamState(t) === 'running' ? null : headlin
 const dotState = (t: TeamSummary) => (limitOf(t) ? 'limit' : teamState(t));
 const dotTitle = (t: TeamSummary) => [limitOf(t) ? headerText(limitOf(t)!) : teamStateLabel[teamState(t)], ...hostCountChips(t).map((c) => c.text)].join(' · ');
 const emit = defineEmits<{
-  newChat: []; openConversation: [id: string]; openTeam: [id: number]; go: [view: View]; logs: [];
+  newChat: []; openConversation: [id: string]; openTeam: [id: TeamUid]; go: [view: View]; logs: [];
   teamDocuments: []; teamDeliverables: [];
   rename: [id: string, title: string]; remove: [id: string]; newTeam: []; importTeam: []; collapse: []; expand: []; command: [id: string];
 }>();

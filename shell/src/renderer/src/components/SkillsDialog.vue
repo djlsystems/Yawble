@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { usePhone } from '../phone';
 import type { YawbleApi } from '../../../shared/ipc';
-import type { Skill, SkillVersion, TeamSummary } from '../../../shared/coreTypes';
+import type { Skill, SkillVersion, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import { CONCIERGE_RETROS, SKILLS_RESTORE, SKILLS_VERSIONS, TEAM_RETROS } from '../../../shared/coreTypes';
 import { writerText } from '../../../shared/uiText';
 import { errorText, resolveApi, when } from '../api';
@@ -32,7 +32,7 @@ const editing = ref(false);
 const error = ref<string | null>(null);
 const saved = ref<string | null>(null);
 const loaded = ref(false); // the first skills.list answered (or failed)
-const form = reactive({ name: '', description: '', roles: ['member'] as string[], body: '', teamId: null as number | null });
+const form = reactive({ name: '', description: '', roles: ['member'] as string[], body: '', teamId: null as TeamUid | null });
 
 const roleChoices = [
   { id: 'manager', label: 'Manager' },

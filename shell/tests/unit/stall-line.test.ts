@@ -53,9 +53,9 @@ describe('the stall line', () => {
 describe('the team row', () => {
   const base = { repoPath: null, members: 2, running: 0, queued: 0 };
   const teams = [
-    { id: 1, name: 'Stuck', ...base, stall: { ...stall, deliverable: 42, count: 1 } },
-    { id: 2, name: 'Fine', ...base, stall: null },
-    { id: 3, name: 'Older', ...base },
+    { id: 'tm1', name: 'Stuck', ...base, stall: { ...stall, deliverable: 'ENG-D42', count: 1 } },
+    { id: 'tm2', name: 'Fine', ...base, stall: null },
+    { id: 'tm3', name: 'Older', ...base },
   ] as TeamSummary[];
 
   it('shows the line on a stalled team tile only', () => {
@@ -75,7 +75,7 @@ describe('the team row', () => {
 });
 
 describe('the deliverable', () => {
-  const rows: DeliverableRow[] = [paneRow({ id: 42, stall }), paneRow({ id: 43, stall: null }), paneRow({ id: 44 })];
+  const rows: DeliverableRow[] = [paneRow({ id: 'ENG-D42', stall }), paneRow({ id: 'ENG-D43', stall: null }), paneRow({ id: 'ENG-D44' })];
 
   it('shows the line on a stalled deliverable row only', () => {
     const w = mount(DeliverablesTable, { props: {

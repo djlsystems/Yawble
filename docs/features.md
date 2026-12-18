@@ -1929,6 +1929,17 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - The summary holds facts only: no token counts, cost, usage or price. Titles and log lines are redacted.
 - Workgroup Visitors (read-only viewers) can use the dashboard too. The hello lists `summary` and `logsTail` in its caps.
 
+### Kill Switch
+
+- `computer.killSwitch` (params `{}`) pauses every team on this computer and stops every agent run, interactive terminal
+  session, host task run and script run, in one step: the teams are paused first, under the lock every start takes, so
+  nothing new starts in between. It answers `{teamsPaused, runsStopped, failed: [{kind, team, id, reason}]}`; `kind` is
+  `run`, `terminal`, `hostRun`, `scriptRun` or `team`. A stop that fails is listed in `failed` and the others still stop.
+- Nothing resumes by itself: every team stays paused until the person resumes it. A second call stops nothing more
+  (`runsStopped` 0, the same `teamsPaused`).
+- It is a change: a Visitor is refused, it is audited, and over the Cloud Link only the cloud's Org Admin button sends it.
+  The hello lists `killSwitch` in its caps, so the cloud can tell an older computer apart and sends it nothing.
+
 ## Settings
 
 | Tab | What it has |

@@ -17,8 +17,8 @@ describe("a team's counts", () => {
   });
 
   it('the Teams list shows them on a team whose members are not known yet, and on an archived team', async () => {
-    const teams = [{ id: 1, name: 'Photos', repoPath: null, members: 2, scripts: 1, running: 0, queued: 0 }] as TeamSummary[];
-    const archived = [{ id: 2, name: 'Old', repoPath: null, members: 3, scripts: 2, running: 0, queued: 0, archived: true }] as TeamSummary[];
+    const teams = [{ id: 'tm1', name: 'Photos', repoPath: null, members: 2, scripts: 1, running: 0, queued: 0 }] as TeamSummary[];
+    const archived = [{ id: 'tm2', name: 'Old', repoPath: null, members: 3, scripts: 2, running: 0, queued: 0, archived: true }] as TeamSummary[];
     const api = { call: () => new Promise(() => {}), onEvent: () => () => {} } as unknown as YawbleApi;
     const w = mount(TeamsList, { props: { teams, archived, api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
     expect(w.get('[data-test=team-members-text]').text()).toBe('2 agents · 1 script · 0 running · 0 queued');

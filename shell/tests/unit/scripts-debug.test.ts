@@ -169,7 +169,7 @@ describe('what the window works out about a paused run', () => {
 
 // ---------------------------------------------------------------- the page
 
-const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
+const teams = [{ id: 'photos-uid', name: 'Photos' }] as TeamSummary[];
 
 const frames: DebugFrame[] = [
   { index: 0, function: 'request', file: null, line: 30, column: 1, own: false, scopes: [] },
@@ -187,7 +187,7 @@ function fake() {
   const listeners: ((e: CoreEvent) => void)[] = [];
   const files: Record<string, string> = { 'main.js': source, 'lib/pipes.js': 'export function sort(list) {\n  return list;\n}\n', 'script.json': '{ "name": "Logger" }' };
   const script: ScriptSummary = {
-    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
+    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 'photos-uid', team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
     saved: true, savedCommit: 'abc', updatedAt: '', running: false, lastRun: null,
   };
   const runs: ScriptRun[] = [];
@@ -210,7 +210,7 @@ function fake() {
           return state.breakpoints;
         case 'scripts.debugState': return state.debug;
         case 'scripts.debugStart': {
-          const run: ScriptRun = { id: 700 + runs.length, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null,
+          const run: ScriptRun = { id: `ENG-S${700 + runs.length}`, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null,
             commit: null, test: false, working: true, restarts: 0, startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true };
           runs.unshift(run);
           state.debug = { runId: run.id, paused: null };
@@ -310,7 +310,7 @@ describe('Debug on the Scripts page', () => {
     await w.get('[data-test=script-debug]').trigger('click');
     await flushPromises();
     expect(f.files['main.js']).toBe('// typed\n');
-    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9, teamId: 3 });
+    expect(f.of('scripts.debugStart')[0]!.params).toEqual({ id: 9, teamId: 'photos-uid' });
     expect(f.of('scripts.run')).toHaveLength(0);
     expect(w.get('[data-test=script-run-debug]').text()).toBe('Debug run');
     expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeDefined(); // one run at a time
@@ -357,7 +357,7 @@ describe('Debug on the Scripts page', () => {
 
     await panel.get('[data-test=debug-stepOver]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.debugCommand').at(-1)!.params).toEqual({ runId: 700, command: 'stepOver' });
+    expect(f.of('scripts.debugCommand').at(-1)!.params).toEqual({ runId: 'ENG-S700', command: 'stepOver' });
     // Until the run answers with its next pause, no second move is sent.
     expect(press('F5').defaultPrevented).toBe(true);
     await flushPromises();
@@ -372,7 +372,7 @@ describe('Debug on the Scripts page', () => {
     for (const [key, more, move] of [['F5', {}, 'resume'], ['F10', {}, 'stepOver'], ['F11', {}, 'stepInto'], ['F11', { shiftKey: true }, 'stepOut']] as const) {
       expect(press(key, more).defaultPrevented).toBe(true);
       await flushPromises();
-      expect(f.of('scripts.debugCommand').at(-1)!.params).toEqual({ runId: 700, command: move });
+      expect(f.of('scripts.debugCommand').at(-1)!.params).toEqual({ runId: 'ENG-S700', command: move });
       await f.resume();
       await f.pause(pausedAt({ reason: 'step', line: 3 }));
     }
@@ -399,7 +399,7 @@ describe('Debug on the Scripts page', () => {
     await f.pause();
     await w.get('[data-test=debug-stop]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.stop').at(-1)!.params).toEqual({ runId: 700 });
+    expect(f.of('scripts.stop').at(-1)!.params).toEqual({ runId: 'ENG-S700' });
     f.runs[0] = { ...f.runs[0]!, status: 'stopped', reason: 'stopped', endedAt: '2026-11-29T10:01:00Z' };
     f.state.debug = { runId: null, paused: null };
     f.push('scripts.runChanged', f.runs[0]);
@@ -409,11 +409,22 @@ describe('Debug on the Scripts page', () => {
     expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeUndefined();
   });
 
+  it('a run-ended push that still carries the bare run number clears the paused state of the run named "ENG-S700"', async () => {
+    const { w, f } = await debugging();
+    await f.pause();
+    expect(w.find('[data-test=script-debug-panel]').exists()).toBe(true);
+    f.runs[0] = { ...f.runs[0]!, status: 'stopped', reason: 'stopped', endedAt: '2026-11-29T10:01:00Z' };
+    f.push('scripts.runChanged', { ...f.runs[0], id: 700 });
+    await flushPromises();
+    expect(w.find('[data-test=script-debug-panel]').exists()).toBe(false);
+    expect(w.get('[data-test=script-debug]').attributes('disabled')).toBeUndefined();
+  });
+
   it('a script opened while its Debug run is paused shows the pause', async () => {
     const f = fake();
-    f.runs.push({ id: 700, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null, commit: null, test: false, working: true, restarts: 0,
+    f.runs.push({ id: 'ENG-S700', scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null, commit: null, test: false, working: true, restarts: 0,
       startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true });
-    f.state.debug = { runId: 700, paused: pausedAt({ file: 'main.js', line: 3 }) };
+    f.state.debug = { runId: 'ENG-S700', paused: pausedAt({ file: 'main.js', line: 3 }) };
     const { w } = await opened(f);
     expect(w.find('[data-test=script-debug-panel]').exists()).toBe(true);
     expect(w.getComponent(ScriptEditor).props('pausedLine')).toBe(3);
@@ -422,9 +433,9 @@ describe('Debug on the Scripts page', () => {
   it('a Visitor in the cloud sees the breakpoints and that the run is paused, no Debug, no gutter clicks and no panel; full access gets them', async () => {
     const f = fake();
     (f.api as { remote?: boolean }).remote = true;
-    f.runs.push({ id: 700, scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null, commit: null, test: false, working: true, restarts: 0,
+    f.runs.push({ id: 'ENG-S700', scriptId: 9, startedBy: 'person', status: 'running', exitCode: null, reason: null, commit: null, test: false, working: true, restarts: 0,
       startedAt: '2026-11-29T10:00:00Z', endedAt: null, log: '', debug: true });
-    f.state.debug = { runId: 700, paused: { reason: 'breakpoint', file: 'main.js', line: 2, error: null, holding: ['one of the 4 script run slots'] } };
+    f.state.debug = { runId: 'ENG-S700', paused: { reason: 'breakpoint', file: 'main.js', line: 2, error: null, holding: ['one of the 4 script run slots'] } };
     applyRemoteAccess('read');
     const { w } = await opened(f);
     expect(w.find('[data-test=script-debug]').exists()).toBe(false);
@@ -450,7 +461,7 @@ describe('Debug on the Scripts page', () => {
 
 describe('the panel of a paused run', () => {
   function panel(paused = pausedAt(), f = fake()) {
-    const w = mount(ScriptDebugPanel, { props: { api: f.api, runId: 700, paused }, attachTo: document.body });
+    const w = mount(ScriptDebugPanel, { props: { api: f.api, runId: 'ENG-S700', paused }, attachTo: document.body });
     wrappers.push(w);
     return { w, f };
   }
@@ -464,7 +475,7 @@ describe('the panel of a paused run', () => {
     ]);
     expect(stack.get('[data-test=debug-frame-1]').classes()).toContain('on');
     // The innermost group of the selected frame is open; the others wait for a click.
-    expect(f.of('scripts.debugProperties').map((c) => c.params)).toEqual([{ runId: 700, ref: 'scope-sort' }]);
+    expect(f.of('scripts.debugProperties').map((c) => c.params)).toEqual([{ runId: 'ENG-S700', ref: 'scope-sort' }]);
     const vars = w.get('[data-test=debug-variables]');
     expect(vars.get('[data-test=debug-value-n]').text()).toBe('n: 4');
     expect(vars.get('[data-test=debug-value-list]').text()).toContain('list: Array(2)');
@@ -472,7 +483,7 @@ describe('the panel of a paused run', () => {
     // An object opens one level at a time.
     await vars.get('[data-test=debug-open-list]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.debugProperties').at(-1)!.params).toEqual({ runId: 700, ref: 'obj-list' });
+    expect(f.of('scripts.debugProperties').at(-1)!.params).toEqual({ runId: 'ENG-S700', ref: 'obj-list' });
     expect(vars.get('[data-test=debug-value-0]').text()).toBe('0: "a.jpg"');
     expect(vars.text()).toContain('and 3 more');
     await vars.get('[data-test=debug-open-list]').trigger('click');
@@ -489,7 +500,7 @@ describe('the panel of a paused run', () => {
     await w.get('[data-test=debug-frame-2]').trigger('click');
     await flushPromises();
     expect(w.emitted('show')).toEqual([['main.js', 3]]);
-    expect(f.of('scripts.debugProperties').at(-1)!.params).toEqual({ runId: 700, ref: 'scope-main' });
+    expect(f.of('scripts.debugProperties').at(-1)!.params).toEqual({ runId: 'ENG-S700', ref: 'scope-main' });
     expect(w.get('[data-test=debug-variables]').get('[data-test=debug-value-a]').text()).toBe('a: 1');
     expect(w.get('[data-test=debug-variables] h4').text()).toBe('Variables of (top level)');
   });
@@ -501,7 +512,7 @@ describe('the panel of a paused run', () => {
     await w.get('[data-test=debug-expression]').setValue('n * 2');
     await w.get('[data-test=debug-ask] form').trigger('submit');
     await flushPromises();
-    expect(f.of('scripts.debugEvaluate')[0]!.params).toEqual({ runId: 700, frame: 1, expression: 'n * 2' });
+    expect(f.of('scripts.debugEvaluate')[0]!.params).toEqual({ runId: 'ENG-S700', frame: 1, expression: 'n * 2' });
     expect((w.get('[data-test=debug-expression]').element as HTMLInputElement).value).toBe('');
     await w.get('[data-test=debug-expression]').setValue('nope.x');
     await w.get('[data-test=debug-ask] form').trigger('submit');

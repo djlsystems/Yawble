@@ -6,7 +6,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
 // The documents list shows when each entry was last modified, after its size; the full time is the tooltip. Fakes only.
-const team = { id: 1, name: 'payments' } as TeamSummary;
+const team = { id: 'tm1', name: 'payments' } as TeamSummary;
 const thisYear = new Date().getFullYear();
 const recent = new Date(thisYear, 0, 5, 14, 7).toISOString();
 const old = new Date(2020, 5, 9, 9, 30).toISOString();

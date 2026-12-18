@@ -52,7 +52,7 @@ public class TeamRenameTests
         var renamed = Unique("Wombat Works");
 
         var answer = (await rig.Call("teams.rename", new { teamId = id, name = "  " + renamed + "  " }))!.AsObject();
-        Assert.Equal(id, answer["teamId"]!.GetValue<long>());
+        Assert.Equal(before.Uid, answer["teamId"]!.GetValue<string>());
         Assert.Equal(renamed, answer["name"]!.GetValue<string>());
         Assert.Equal("QW", answer["key"]!.GetValue<string>());
         Assert.Equal("QW", answer["folder"]!.GetValue<string>());

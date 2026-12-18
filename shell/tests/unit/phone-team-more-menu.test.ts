@@ -30,7 +30,7 @@ beforeEach(() => {
 let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; deliverablesRequest.value = null; document.body.innerHTML = ''; });
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 function fakeApi(): YawbleApi {
   return {
     getInfo: async () => { throw new Error('no'); },

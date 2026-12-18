@@ -14,7 +14,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // stepped with the arrow keys, put back by a double-click, kept for the next visit (the dialog and the page share it),
 // and never so wide that the reader has less than its minimum. On a phone the list and the reader stack, no handle.
 const KEY = 'yawble.docsListWidth';
-const team = { id: 1, name: 'payments' } as TeamSummary;
+const team = { id: 'tm1', name: 'payments' } as TeamSummary;
 const api = {
   call: async (m: string) => (m === 'docs.list' ? { path: '', entries: [{ name: 'a.md', path: 'a.md', folder: false, size: 3, modified: '' }] } : null),
   onEvent: () => () => {},

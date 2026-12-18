@@ -437,7 +437,7 @@ describe('the Board\'s Needs You lane counts folder asks', () => {
 });
 
 describe('the member\'s pane shows its own folder asks', () => {
-  const member = { id: 7, teamId: 1, team: 'Smoke-sessions', name: 'OperatorClifford', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+  const member = { id: 7, teamId: 'tm1', team: 'Smoke-sessions', name: 'OperatorClifford', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (name: string = member.name): AgentCard => ({
     member: { ...member, name }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
@@ -476,7 +476,7 @@ describe('the Monitor\'s You node counts folder asks', () => {
     const api = {
       call: async (method: string) => {
         switch (method) {
-          case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'Smoke-sessions', repoPath: null, members: 1, running: 0, queued: 0 }] };
+          case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'Smoke-sessions', repoPath: null, members: 1, running: 0, queued: 0 }] };
           case 'monitor.messages': return { end: 0, messages: [] };
           case 'monitor.steps': return { end: 0, pending: false, steps: [] };
           case 'folder.asks': return folders;

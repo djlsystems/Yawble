@@ -9,7 +9,7 @@ import type { TeamSummary } from '../../src/shared/coreTypes';
 // The Documents and Backlog pages use the whole page height (as Settings > Skills does). happy-dom has no layout and
 // applies no SFC styles, so this checks the structure (classes, wrappers). Fakes only.
 
-const team = { id: 1, name: 'payments' } as TeamSummary;
+const team = { id: 'tm1', name: 'payments' } as TeamSummary;
 const backlogItem = (over: Record<string, unknown> = {}) => ({
   id: 1, label: 'B001', team: 'payments', title: 'Item 1', body: '# Spec', state: 'pending', position: 1, createdAt: '', updatedAt: '',
   archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature', ...over,

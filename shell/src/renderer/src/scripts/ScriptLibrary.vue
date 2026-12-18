@@ -3,8 +3,8 @@ import type { ScriptStarter } from './scripts';
 
 /** The library's forms, kept by the page while a script is open, so coming back finds them as they were left. */
 export interface LibraryForms {
-  creating: { teamId: number | null; name: string; description: string; starter: string; describe: string } | null;
-  importing: { teamId: number | null } | null;
+  creating: { teamId: string | null; name: string; description: string; starter: string; describe: string } | null;
+  importing: { teamId: string | null } | null;
   starters: ScriptStarter[];
 }
 </script>
@@ -35,7 +35,7 @@ const props = defineProps<{
   /** Reads the list again. */
   reload: () => Promise<void>;
   /** Opens a script in the designer. */
-  openScript: (id: number, teamId?: number) => Promise<void>;
+  openScript: (id: number, teamId?: string) => Promise<void>;
   /** A step failed: its error goes on the page. */
   fail: (message: string) => void;
   /** A script made from a description is open: the description goes to its Concierge. */
