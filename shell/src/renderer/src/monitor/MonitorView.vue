@@ -4,9 +4,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { cardText, headerText, headline, loadUsageHolds, usageHolds } from '../usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { useHoverItem } from './hoverItem';
-import { deliverableTime, MONITOR_READ_WEB, type DeliverableItem, type DeliverableSummary } from '../../../shared/coreTypes';
+import { deliverableTime, MONITOR_READ_WEB, type DeliverableSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
+import { openDeliverablesPage } from '../deliverables/page';
 import { FOLDER_ASKS_CHANGED } from '../folderAsks';
 import { resolveApi } from '../api';
 import { readReadWebGroup } from '../readWeb';

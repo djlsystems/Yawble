@@ -580,3 +580,14 @@ describe('LogsDialog paging and counting', () => {
     w2.unmount();
   });
 });
+
+describe('Logs: the Prune and Retention panels fit the dialog', () => {
+  // The full dialog's body hides what overflows, so a panel taller than what is left must shrink and scroll itself.
+  it('a panel shrinks below its content and scrolls', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, '../../src/renderer/src/components/LogsDialog.vue'), 'utf8');
+    const rule = /\n\.panel \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/min-height:\s*0/);
+    expect(rule).toMatch(/overflow:\s*auto/);
+    expect(rule).toMatch(/flex:\s*0 1 auto/);
+  });
+});
