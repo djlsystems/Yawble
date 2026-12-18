@@ -35,8 +35,8 @@ const at = (h: number, m: number, day = 4) => new Date(2026, 11, day, h, m, 0);
 const ok = (id: string): DoctorCheck => ({ id, title: id, status: 'ok', detail: `${id} fine`, fix: null, fixes: [] });
 const teams: DoctorCheck = {
   id: 'teams', title: 'Teams', status: 'warn', detail: 'web: 2 open deliverables nobody is working',
-  fix: { id: 'open-deliverables:7', label: "Open web's deliverables", kind: 'open', confirm: false },
-  fixes: [{ id: 'open-deliverables:7', label: "Open web's deliverables", kind: 'open', confirm: false }],
+  fix: { id: 'open-deliverables:k7Qm2xRt', label: "Open web's deliverables", kind: 'open', confirm: false },
+  fixes: [{ id: 'open-deliverables:k7Qm2xRt', label: "Open web's deliverables", kind: 'open', confirm: false }],
 };
 const logs: DoctorCheck = {
   id: 'logs', title: 'Logs', status: 'warn', detail: '1.4 GB of logs, more than 1 GB: keep them for fewer days in Logs > Retention',
@@ -112,7 +112,7 @@ describe('Settings > Health runs on demand', () => {
 
   it('the Teams and Logs warnings say what is wrong, and their links open Deliverables and Logs > Retention without a fix call', async () => {
     const { api, calls } = fakeApi({
-      'ops.doctorLast': () => ({ checks: [teams, logs, { ...teams, id: 'other', fixes: [{ id: 'open-deliverables:0', label: 'Open deliverables', kind: 'open', confirm: false }] }], checkedAt: new Date().toISOString() }),
+      'ops.doctorLast': () => ({ checks: [teams, logs, { ...teams, id: 'other', fixes: [{ id: 'open-deliverables:', label: 'Open deliverables', kind: 'open', confirm: false }] }], checkedAt: new Date().toISOString() }),
     });
     const w = mount(HealthPanel, { props: { api } });
     await flushPromises();
@@ -124,7 +124,7 @@ describe('Settings > Health runs on demand', () => {
     expect(toDeliverables.text()).toBe("Open web's deliverables");
     expect(toDeliverables.classes()).toContain('link');
     await toDeliverables.trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 7 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'k7Qm2xRt' });
 
     // A team the core could not name opens every team's deliverables.
     await rows[2].get('[data-test=health-fix]').trigger('click');

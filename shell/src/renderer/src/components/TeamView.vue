@@ -6,7 +6,7 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -105,7 +105,7 @@ const loaded = ref(false);
 /** Where work piles up (teams.bottleneck: a tester holding cards while developers sit idle), or null: the one-line banner. */
 const bottleneck = ref<string | null>(null);
 /** Read beside the cards, never holding them up: a core without teams.bottleneck (or one slow to answer) shows no banner. */
-function refreshBottleneck(id: number): Promise<void> {
+function refreshBottleneck(id: TeamUid): Promise<void> {
   try {
     return Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
       (r) => { if (id === props.team.id) setIfChanged(bottleneck, typeof r?.bottleneck === 'string' && r.bottleneck ? r.bottleneck : null); },
@@ -115,7 +115,7 @@ function refreshBottleneck(id: number): Promise<void> {
 /** Questions left in ended deliverables, read beside the cards, never holding them up: a core without
  *  bus.oldDecisions (or one that fails) shows no Old questions list. */
 const oldDecisions = ref<OldDecision[]>([]);
-function refreshOld(id: number): Promise<void> {
+function refreshOld(id: TeamUid): Promise<void> {
   return Promise.resolve().then(() => api.call('bus.oldDecisions', { teamId: id })).then(
     (r) => { if (id === props.team.id) setIfChanged(oldDecisions, Array.isArray(r) ? r : []); },
     () => { /* no list */ });
@@ -126,7 +126,7 @@ function refreshOld(id: number): Promise<void> {
 const OLD_EVERY_MS = 60_000;
 let oldStale = true;
 let oldReadAt = 0;
-function refreshOldIfDue(id: number) {
+function refreshOldIfDue(id: TeamUid) {
   const now = Date.now();
   if (!oldStale && (sendsChangeEvents(api) || now - oldReadAt < OLD_EVERY_MS)) return;
   oldStale = false;

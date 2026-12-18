@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { TeamSummary } from '../../../shared/coreTypes';
+import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import { ago } from '../board/cards';
 import { memberCounts, teamState } from '../teamState';
 import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
@@ -22,12 +22,12 @@ import { usePhone } from '../phone';
  * clicked one to this one the same way. A header click sorts by that column (ascending, then descending); the sort is
  * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given.
  */
-const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<number, number>; selected: number[] }>();
+const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<TeamUid, number>; selected: TeamUid[] }>();
 const emit = defineEmits<{
-  'update:selected': [ids: number[]];
-  open: [teamId: number];
-  backlog: [teamId: number];
-  deliverables: [teamId: number];
+  'update:selected': [ids: TeamUid[]];
+  open: [teamId: TeamUid];
+  backlog: [teamId: TeamUid];
+  deliverables: [teamId: TeamUid];
   settings: [team: TeamSummary];
   export: [team: TeamSummary];
 }>();
@@ -49,12 +49,12 @@ const shownPicked = computed(() => props.teams.filter((t) => picked.value.has(t.
 const allPicked = computed(() => props.teams.length > 0 && shownPicked.value === props.teams.length);
 const somePicked = computed(() => shownPicked.value > 0 && !allPicked.value);
 /** The row last clicked: the start of a shift-click range. */
-const anchor = ref<number | null>(null);
+const anchor = ref<TeamUid | null>(null);
 
 function pickAll() {
   emit('update:selected', allPicked.value ? [] : props.teams.map((t) => t.id));
 }
-function pick(id: number, e: MouseEvent) {
+function pick(id: TeamUid, e: MouseEvent) {
   const on = !picked.value.has(id);
   const order = rows.value.map((t) => t.id);
   const from = anchor.value === null ? -1 : order.indexOf(anchor.value);

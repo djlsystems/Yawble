@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { Connection, EmailIntegration, TeamSummary } from '../../../shared/coreTypes';
+import type { Connection, EmailIntegration, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
@@ -59,8 +59,8 @@ async function loadEmails() {
   try { emails.value = await api.call('integrations.emailList', {}); } catch { emails.value = []; }
 }
 const mailboxOf = (c: Connection) => emails.value.find((e) => e.connectionId === c.id) ?? null;
-const mailboxOn = (c: Connection, teamId: string) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
-async function setMailboxTeam(c: Connection, teamId: string, on: boolean) {
+const mailboxOn = (c: Connection, teamId: TeamUid) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
+async function setMailboxTeam(c: Connection, teamId: TeamUid, on: boolean) {
   if (!begin(c.id, 'mailbox')) return;
   error.value = null;
   try {

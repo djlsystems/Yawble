@@ -115,7 +115,7 @@ describe('Extend', () => {
     let list = [expiring, expired];
     const { api, calls } = fakeApi({
       'bus.deliverables': () => list,
-      'bus.deliverableExtend': (p) => { list = list.map((x) => (x.id === p.deliverable ? { ...x, expiresAt: null } : x)); return {}; },
+      'bus.deliverableExtend': (p) => { list = list.map((x) => (String(x.id) === p.deliverable ? { ...x, expiresAt: null } : x)); return {}; },
     });
     const cards = [{ id: 4, team: 'payments', teamId: 1, status: 'needs-decision', deliverable: 12 } as BoardCard];
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
@@ -125,12 +125,32 @@ describe('Extend', () => {
     expect(w.find('[data-test=deliverable-expiry-9]').exists()).toBe(false);
     await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 1, deliverable: 12 });
+    expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 1, deliverable: '12' });
     expect(w.find('[data-test=deliverable-expiry-12]').exists()).toBe(false);
     expect(w.emitted('count')!.at(-1)).toEqual([0]);
     w.unmount();
   });
 
+  it('with a team uid and a deliverable identifier: several teams are asked in uid order, and Extend sends both as strings', async () => {
+    const ident = { ...expiring, id: 'ENG-D12' } as unknown as DeliverableSummary;
+    const asked: any[] = [];
+    const { api, calls } = fakeApi({
+      'bus.deliverables': (p) => { asked.push(p.teamId); return p.teamId === 'tmeng01' ? [ident] : []; },
+      'bus.deliverableExtend': () => ({}),
+    });
+    const cards = [
+      { id: 4, team: 'ops', teamId: 'tmops02', status: 'needs-decision', deliverable: 'OPS-D3' },
+      { id: 5, team: 'engineering', teamId: 'tmeng01', status: 'needs-decision', deliverable: 'ENG-D12' },
+    ] as unknown as BoardCard[];
+    const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
+    await flushPromises();
+    expect(asked).toEqual(['tmeng01', 'tmops02']);
+    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question 3');
+    await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tmeng01', deliverable: 'ENG-D12' });
+    w.unmount();
+  });
   it('no item without a question waiting (no needs-decision card, no question), nor one expiring later than a day', async () => {
     const quiet = { ...expiring, question: null };
     const later = { ...expiring, id: 13, expiresAt: hours(40) };

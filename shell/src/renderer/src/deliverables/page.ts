@@ -4,6 +4,7 @@ import {
   type DeliverableRowStatus, type DeliverablesListParams,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
+import type { Ident, TeamUid } from '../../../shared/coreTypes';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
 import { capitalized, holdText, waitSays } from '../waiting';
@@ -137,7 +138,7 @@ const group = (w: DeliverableRow) => (w.status === 'needs-you' ? 0 : w.status ==
 const endOf = (w: DeliverableRow) => t(w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt);
 export function elapsedMs(w: Pick<DeliverableRow, 'time'>): number { return w.time?.overallMs ?? 0; }
 /** A row's id as a sortable number: "ENG-D12" gives 12 (an older integer id is itself). */
-function idOrder(id: Ident): number { return typeof id === 'number' ? id : Number(/(\d+)$/.exec(id)?.[1] ?? 0); }
+function idOrder(id: Ident): number { return Number(/(\d+)$/.exec(id)?.[1] ?? 0); }
 export function sortRows(rows: readonly DeliverableRow[], sort: Sort): DeliverableRow[] {
   const cmp = (a: DeliverableRow, b: DeliverableRow): number => {
     switch (sort.key) {
@@ -192,7 +193,7 @@ export function todayByHour(rows: readonly DeliverableRow[], now = Date.now()): 
 // ---- the filters: in the hash (#deliverables?t=<team uid>&q=..&s=open&sel=ENG-D12) and remembered (localStorage) ----
 // Keys never named "team" or "deliverable": remoteHash.ts reads those as a link into the remote view.
 /** A team's uid ("a1b2c3...") or a deliverable's identifier ("ENG-D12"). A number is an old id the core no longer uses. */
-export type Ident = string | number;
+export type { Ident };
 export interface Filters { teamId: string | null; q: string; chip: Chip; sort: Sort }
 export const DefaultFilters: Filters = { teamId: null, q: '', chip: 'open', sort: { key: 'default', desc: false } };
 export const HashPrefix = '#deliverables';
@@ -270,7 +271,7 @@ export interface DeliverablesRequest { teamId?: Ident | null; deliverable?: Iden
  * A request to show the Backlog: at an item (label, and archived for its tab), or filtered to one team (teamId; null:
  * all teams). A request with no teamId leaves the team filter as it is.
  */
-export interface BacklogRequest { label?: string; archived?: boolean; teamId?: number | null; seq: number }
+export interface BacklogRequest { label?: string; archived?: boolean; teamId?: TeamUid | null; seq: number }
 let seq = 0;
 export const deliverablesRequest = shallowRef<DeliverablesRequest | null>(null);
 export const backlogRequest = shallowRef<BacklogRequest | null>(null);
@@ -279,4 +280,4 @@ export function openDeliverablesPage(o: { teamId?: Ident | null; deliverable?: I
 /** Opens the Backlog with this item selected (an archived one in the archive view). */
 export function openBacklogItem(label: string, archived = false): void { backlogRequest.value = { label, archived, seq: ++seq }; }
 /** Opens the Backlog filtered to a team's items (no team, or null: all teams). */
-export function openBacklogPage(o: { teamId?: number | null } = {}): void { backlogRequest.value = { teamId: o.teamId ?? null, seq: ++seq }; }
+export function openBacklogPage(o: { teamId?: TeamUid | null } = {}): void { backlogRequest.value = { teamId: o.teamId ?? null, seq: ++seq }; }

@@ -1,4 +1,4 @@
-import type { TeamFolder, TeamFolders, TeamHosts } from '../../shared/coreTypes';
+import type { TeamFolder, TeamFolders, TeamHosts, TeamUid } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import type { CoreCallByName, CoreMethod } from '../../shared/methods';
 
@@ -19,17 +19,17 @@ export function callByName<T = any>(api: Pick<YawbleApi, 'call'>, method: CoreMe
  * The team's network allow list, oldest first (policy.teamHosts). Both windows send it through call: the desktop's
  * preload bridge and a remote view's socket (the Cloud Link allows policy.*).
  */
-export function teamHosts(api: YawbleApi, teamId: number): Promise<TeamHosts> {
+export function teamHosts(api: YawbleApi, teamId: TeamUid): Promise<TeamHosts> {
   return api.call('policy.teamHosts', { teamId });
 }
 
 /** Takes a host off the team's list (policy.removeTeamHost; the core audits it) and answers the list as it is now. A host not on it: not_found. */
-export function removeTeamHost(api: YawbleApi, teamId: number, host: string): Promise<TeamHosts> {
+export function removeTeamHost(api: YawbleApi, teamId: TeamUid, host: string): Promise<TeamHosts> {
   return api.call('policy.removeTeamHost', { teamId, host });
 }
 
 /** The team's folder list, oldest first (policy.teamFolders). */
-export function teamFolders(api: YawbleApi, teamId: number): Promise<TeamFolders> {
+export function teamFolders(api: YawbleApi, teamId: TeamUid): Promise<TeamFolders> {
   return api.call('policy.teamFolders', { teamId });
 }
 
@@ -37,12 +37,12 @@ export function teamFolders(api: YawbleApi, teamId: number): Promise<TeamFolders
  * Adds a folder to the team's list, or changes the access of one on it (policy.addTeamFolder; the core checks it for
  * every member and audits it), and answers the list as it is now. A folder that may not be granted: policy_refused, with the reason.
  */
-export function addTeamFolder(api: YawbleApi, teamId: number, path: string, access: TeamFolder['access']): Promise<TeamFolders> {
+export function addTeamFolder(api: YawbleApi, teamId: TeamUid, path: string, access: TeamFolder['access']): Promise<TeamFolders> {
   return api.call('policy.addTeamFolder', { teamId, path, access });
 }
 
 /** Takes a folder off the team's list (policy.removeTeamFolder; the core audits it) and answers the list as it is now. A folder not on it: not_found. */
-export function removeTeamFolder(api: YawbleApi, teamId: number, path: string): Promise<TeamFolders> {
+export function removeTeamFolder(api: YawbleApi, teamId: TeamUid, path: string): Promise<TeamFolders> {
   return api.call('policy.removeTeamFolder', { teamId, path });
 }
 

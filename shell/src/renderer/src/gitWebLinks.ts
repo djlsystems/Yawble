@@ -1,7 +1,7 @@
 // "Open on GitHub/GitLab/…" links. The core builds every url (git.webLink) from the
 // repository's provider or link pattern and answers null when there is no link (a commit not on origin, a host it does not
 // know with no pattern); the shell only asks and shows the ones it got.
-import type { GitProvider, GitWebLinkQuery, RepoProviderInfo } from '../../shared/coreTypes';
+import type { GitProvider, GitWebLinkQuery, RepoProviderInfo, TeamUid } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { GIT_WEB_LINK } from '../../shared/coreTypes';
 
@@ -25,7 +25,7 @@ export function linkKey(q: GitWebLinkQuery): string {
 }
 
 /** Asks the core for each query's url; a query with no url (null, or the core not answering) is left out. */
-export async function fetchWebLinks(api: YawbleApi, team: { id: number; name: string }, repo: string | null, queries: GitWebLinkQuery[]): Promise<Record<string, string>> {
+export async function fetchWebLinks(api: YawbleApi, team: { id: TeamUid; name: string }, repo: string | null, queries: GitWebLinkQuery[]): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   const seen = new Set<string>();
   await Promise.all(queries.map(async (q) => {

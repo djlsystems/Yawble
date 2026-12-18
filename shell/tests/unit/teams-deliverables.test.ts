@@ -26,7 +26,7 @@ const agents = [
 ];
 
 // The same deliverables as the Deliverables page's rows (deliverables.list), for where a tile's deliverable leads.
-const rows = list.map((w) => ({ ...w, team: 'payments', teamId: 'tmpay1', status: w.state === 'open' ? (w.busy.length ? 'running' : 'idle') : w.state, working: w.busy.length > 0,
+const rows = list.map((w) => ({ ...w, id: String(w.id), team: 'payments', teamId: 'tmpay1', status: w.state === 'open' ? (w.busy.length ? 'running' : 'idle') : w.state, working: w.busy.length > 0,
   endedAt: w.state === 'open' ? null : w.lastAt, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null, waitingFor: null, item: null, members: [] }));
 
 let asked: any[] = [];

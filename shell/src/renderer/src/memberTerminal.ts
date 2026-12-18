@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../shared/coreTypes';
 import { nextTick } from 'vue';
 import type { TeamUid } from '../../shared/coreTypes';
 import { focusMemberTerminal } from './memberPaneView';

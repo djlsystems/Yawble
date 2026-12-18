@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { vChange } from '../remoteAccess';
 import { computed, ref, watch } from 'vue';
-import type { BoardCardDetail, CardStatus, LaneId } from '../../../shared/coreTypes';
+import type { BoardCardDetail, CardStatus, LaneId, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText, resolveApi } from '../api';
 import { renderMarkdown } from '../markdown';
@@ -16,7 +16,7 @@ import { cardPrompt, discussWithConcierge } from '../conciergeDiscuss';
 // A card in full, on the right: its body, its trail (oldest first), and what the person can do. There is no "send an
 // instruction" box on purpose: every edit, move or comment is told to the team's Manager, which acts on it.
 const props = defineProps<{ id: number | string; lanes: { id: LaneId; label: string }[]; api?: YawbleApi }>();
-const emit = defineEmits<{ close: []; changed: []; openTeam: [teamId: string] }>();
+const emit = defineEmits<{ close: []; changed: []; openTeam: [teamId: TeamUid] }>();
 const api = resolveApi(props.api);
 
 const card = ref<BoardCardDetail | null>(null);

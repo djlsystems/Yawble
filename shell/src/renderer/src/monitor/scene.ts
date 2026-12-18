@@ -121,7 +121,7 @@ export class MonitorScene {
   private reducedMotion: boolean;
   private density: Density = 'lively';
   /** The focused team's id (TeamSnapshot.id), or null. */
-  private focusId: number | null = null;
+  private focusId: string | number | null = null;
   /** The effects drawn in the last frame (capped by density and focus), for the tests and the hover. */
   drawn: Effect[] = [];
   /** The effects alive on the wall. A new list, or a push onto this one, wakes the wall. */
@@ -189,13 +189,15 @@ export class MonitorScene {
    * Zooms to one team (its TeamSnapshot.id) and dims the rest; null leaves focus. Entering or leaving fits once, even
    * pinned; while focused, the camera's fit aims at that team only.
    */
-  setFocus(teamId: number | null): void {
-    const id = typeof teamId === 'number' && Number.isFinite(teamId) ? teamId : null;
+  setFocus(teamId: string | number | null): void {
+    // A team is named by its uid string; a finite number (an older core) still works.
+    const id = typeof teamId === 'string' ? (teamId.trim() ? teamId : null)
+      : typeof teamId === 'number' && Number.isFinite(teamId) ? teamId : null;
     if (id === this.focusId) return;
     this.focusId = id;
     this.fit();
   }
-  get focus(): number | null { return this.focusId; }
+  get focus(): string | number | null { return this.focusId; }
 
   /** The focused team's name in lower case (as in the keys), or null; a focus on a team that is gone is none. */
   focusTeam(): string | null {

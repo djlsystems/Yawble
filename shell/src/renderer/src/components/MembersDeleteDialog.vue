@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { AgentCard, TeamGitStatus } from '../../../shared/coreTypes';
+import type { AgentCard, TeamGitStatus, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import BusyLabel from './BusyLabel.vue';
@@ -11,7 +11,7 @@ import Modal from './Modal.vue';
 // on the team branch (counts from git.status). Delete calls members.remove once per member, in order; each row shows
 // Deleted or the refusal, and one refusal does not stop the rest. The failed members are reported to the page, which
 // keeps only them selected.
-const props = defineProps<{ cards: AgentCard[]; api: YawbleApi; teamId: number; teamName: string; currentCard?: (id: number) => AgentCard | undefined }>();
+const props = defineProps<{ cards: AgentCard[]; api: YawbleApi; teamId: TeamUid; teamName: string; currentCard?: (id: number) => AgentCard | undefined }>();
 const emit = defineEmits<{ close: []; done: [failed: number[]] }>();
 
 const status = ref<TeamGitStatus | null>(null);

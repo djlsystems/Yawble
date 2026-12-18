@@ -1,4 +1,4 @@
-import type { DeliverableSummary, ReadWebGroup } from '../../../shared/coreTypes';
+import type { DeliverableSummary, ReadWebGroup, Ident } from '../../../shared/coreTypes';
 import { readWebGroupText } from '../readWeb';
 import { isRateLimitedText, type MemberState } from '../faces/faces';
 import { changesFile, fileName, stepCaption, stepDoing, type StepKind, type StepRow } from './steps';
@@ -18,7 +18,7 @@ import { CodeMap, codeEventKey, shortSha, type CodeEvent } from './codemap';
 export type FeedKind = 'instruction' | 'completed' | 'failed' | 'stopped' | 'handback' | 'progress' | 'blocked' | 'decision' | 'done';
 
 export interface FeedRow {
-  seq: number; kind: FeedKind; team: string; member: string | null; from: string; text: string | null; deliverable: number; at: string;
+  seq: number; kind: FeedKind; team: string; member: string | null; from: string; text: string | null; deliverable: Ident; at: string;
   /** A failed run's class (a run the person stopped may come as kind "failed" with class "stopped"). */
   failureClass?: string | null;
 }

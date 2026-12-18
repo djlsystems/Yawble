@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId } from 'vue';
-import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, OsCommand, TaskPreview } from '../../../shared/coreTypes';
+import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, OsCommand, TaskPreview, TeamUid } from '../../../shared/coreTypes';
 import OsCommandsDialog from './OsCommandsDialog.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
@@ -19,7 +19,7 @@ import { readOnly, vChange } from '../remoteAccess';
  * person's passed on, asking again after every commit, its note) is kept as it is.
  */
 // Shown in the program dialog (TasksPanel.vue); saveError: why its last Save or Ask me each time failed.
-const props = defineProps<{ api: YawbleApi; teamId: number; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean; saveError?: string | null }>();
+const props = defineProps<{ api: YawbleApi; teamId: TeamUid; repos: string[]; entry: HostTaskInfo | null; busy?: boolean; saving?: boolean; saveError?: string | null }>();
 const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): void; (e: 'ask-each-time'): void }>();
 
 /** One "secret from a Connection" row: the variable, the Connection and which of its secret fields. */

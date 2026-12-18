@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import { DELIVERABLE_EXTEND, type BoardCard, type DeliverableSummary } from '../../../shared/coreTypes';
@@ -17,16 +18,16 @@ import { vChange } from '../remoteAccess';
 const props = defineProps<{ api: YawbleApi; cards: readonly BoardCard[]; pollMs?: number; team?: string }>();
 const emit = defineEmits<{ count: [n: number] }>();
 
-interface Warning { teamId: number; team: string; w: DeliverableSummary }
+interface Warning { teamId: TeamUid; team: string; w: DeliverableSummary }
 const warnings = ref<Warning[]>([]);
 const error = ref<string | null>(null);
 const busy = ref<string | null>(null);
 
 /** The teams with a question waiting (a needs-decision card in a deliverable), as "teamId:team", sorted: the load key. */
 const asking = computed(() => {
-  const set = new Map<number, string>();
+  const set = new Map<TeamUid, string>();
   for (const c of props.cards) if (c.status === 'needs-decision' && c.deliverable != null && c.teamId != null) set.set(c.teamId, c.team);
-  return [...set.entries()].sort((a, b) => a[0] - b[0]);
+  return [...set.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 });
 const askingDeliverables = computed(() => new Set(props.cards.filter((c) => c.status === 'needs-decision' && c.deliverable != null).map((c) => `${c.teamId}:${c.deliverable}`)));
 const shown = computed(() => warnings.value.filter((x) => !props.team || x.team === props.team));
@@ -54,10 +55,10 @@ async function extend(x: Warning) {
   busy.value = key;
   error.value = null;
   try {
-    await props.api.call(DELIVERABLE_EXTEND, { teamId: x.teamId, deliverable: x.w.id });
+    await props.api.call(DELIVERABLE_EXTEND, { teamId: x.teamId, deliverable: String(x.w.id) });
     warnings.value = warnings.value.filter((y) => y !== x);
     await load();
-  } catch (e) { error.value = extendErrorText(e, x.w.id); } finally { busy.value = null; }
+  } catch (e) { error.value = extendErrorText(e, String(x.w.id)); } finally { busy.value = null; }
 }
 
 watch(() => asking.value.map(([id]) => id).join(','), () => void load());

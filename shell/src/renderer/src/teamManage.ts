@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import type { GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests } from '../../shared/coreTypes';
+import type { GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, TeamUid } from '../../shared/coreTypes';
 import { TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS } from '../../shared/coreTypes';
 import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
@@ -14,7 +14,7 @@ import type { Busy } from './busy';
  */
 export interface TeamManageContext {
   api: YawbleApi;
-  teamId: () => number;
+  teamId: () => TeamUid;
   work: Busy;
   error: Ref<string | null>;
   ready: { repos: boolean; ints: boolean };
@@ -92,7 +92,7 @@ export function useTeamIntegrations(ctx: TeamManageContext) {
     return n === 0 ? 'no actions listed yet' : `${n} actions: ${c.allowed} allowed, ${c.ask} ask first`;
   };
   async function loadIntegrations() {
-    const mine = (x: { all: boolean; teams: number[] }) => x.all || x.teams.includes(ctx.teamId());
+    const mine = (x: { all: boolean; teams: TeamUid[] }) => x.all || x.teams.includes(ctx.teamId());
     try {
       const [l, m] = await Promise.all([
         api.call('integrations.list'),

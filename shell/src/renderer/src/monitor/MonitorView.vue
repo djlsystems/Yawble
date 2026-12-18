@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import type { TeamUid, Ident } from '../../../shared/coreTypes';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { cardText, headerText, headline, loadUsageHolds, usageHolds } from '../usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
+import { useHoverItem } from './hoverItem';
 import { deliverableTime, MONITOR_READ_WEB, type DeliverableItem, type DeliverableSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
@@ -41,7 +43,7 @@ import { byMemory, createRunUsagePoll, heavyRuns, RunUsageShown, usageKey, usage
  */
 const props = defineProps<{ api?: YawbleApi; pollMs?: number }>();
 const emit = defineEmits<{
-  openTeam: [teamId: number]; openTerminal: [teamId: number, memberId: number];
+  openTeam: [teamId: TeamUid]; openTerminal: [teamId: TeamUid, memberId: number];
   /** The You node was clicked: the app opens what needs the person (the Board's Needs You). */
   openNeedsYou: [];
 }>();
@@ -88,7 +90,7 @@ function fitOnce(): void {
 }
 /** What the view asks of the scene beyond the camera, each optional: without it the control does nothing on the wall (the view's state is kept). */
 interface SceneExtras {
-  setFocus?: (teamId: number | null) => void;
+  setFocus?: (teamId: string | number | null) => void;
   setDensity?: (level: Density) => void;
   hitYouNode?: (x: number, y: number) => boolean;
 }
@@ -96,8 +98,8 @@ const extras = (): SceneExtras | null => scene as unknown as SceneExtras | null;
 
 // Focus: a click on a team zooms the wall to it and dims the rest; Esc, a click on the empty wall or the chip's ×
 // leaves. Not kept: the Monitor opens on everything.
-const focus = ref<{ id: number; name: string } | null>(null);
-function setFocus(team: { id: number; name: string } | null): void {
+const focus = ref<{ id: string | number; name: string } | null>(null);
+function setFocus(team: { id: string | number; name: string } | null): void {
   if ((focus.value?.id ?? null) === (team?.id ?? null)) return;
   focus.value = team ? { id: team.id, name: team.name } : null;
   try { extras()?.setFocus?.(team ? team.id : null); } catch { /* the scene could not; the view stays as it was */ }
@@ -197,6 +199,8 @@ const heavy = ref<string | null>(null);
 /** The host runs going now, read with the same overview as the counts. */
 const hostRuns = shallowRef<HostTask[]>([]);
 const hover = ref<SceneHover | null>(null);
+const hoverDeliverable = computed(() => (hover.value?.kind === 'deliverable' ? hover.value.deliverable : null));
+const { hoverItem } = useHoverItem(api, hoverDeliverable);
 // Each running member's run: its processes and memory (runs.processes), read every 5 s while the Monitor shows and
 // someone runs; listed under the counts (most memory first, the heavy ones marked) and on a member's hover panel.
 const runUsage = shallowRef<RunUsage[]>([]);
@@ -209,16 +213,6 @@ const hoverUsage = computed(() => {
   return u ? { line: usageLine(u), heavy: usageHeavy.value.has(u.runId) } : null;
 });
 const usagePoll = createRunUsagePoll(api, (runs) => { runUsage.value = runs; }, () => live.counts().running > 0);
-// A deliverable node's panel names the backlog item it came from. Looked up (deliverables.list) when a deliverable
-// is first hovered, once per deliverable; an older core without deliverables.list names none.
-const itemOf = shallowRef(new Map<number, DeliverableItem | null>());
-const hoverItem = computed(() => (hover.value?.kind === 'deliverable' && hover.value.deliverable ? itemOf.value.get(hover.value.deliverable.id) ?? null : null));
-watch(() => (hover.value?.kind === 'deliverable' ? hover.value.deliverable?.id ?? null : null), async (id) => {
-  if (id == null || itemOf.value.has(id)) return;
-  itemOf.value = new Map(itemOf.value).set(id, null);
-  const got = await deliverableItems(api, { q: `#${id}`, limit: 20 });
-  if (got?.items.has(id)) itemOf.value = new Map(itemOf.value).set(id, got.items.get(id)!);
-});
 // The You node's breakdown (YouTip): shown while it is hovered (a desktop) or after a tap on it (a phone, until the next tap).
 const youOpen = ref(false);
 const youShown = computed(() => youOpen.value || hover.value?.kind === 'you');
@@ -243,7 +237,7 @@ let busy = false;
 const DeliverablePollMs = 5000;
 const deliverablesAt = new Map<number, number>();
 /** The deliverables the wall shows, per team, for the list read aloud (and the tests): the canvas draws the same. */
-const deliverableRows = shallowRef<{ teamId: number; team: string; list: DeliverableSummary[] }[]>([]);
+const deliverableRows = shallowRef<{ teamId: TeamUid; team: string; list: DeliverableSummary[] }[]>([]);
 
 const waitHead = computed(() => headline(usageHolds.value));
 const readMembers = membersReader(api);
@@ -287,7 +281,7 @@ async function deliverableFeed(first: boolean, news: Set<string>): Promise<void>
 }
 
 /** The panel's header opens the Deliverables page at the team's deliverables; a row (a deliverable node) at that deliverable. */
-function openDeliverable(teamId: number, deliverable?: number) {
+function openDeliverable(teamId: TeamUid, deliverable?: Ident) {
   openDeliverablesPage(deliverable !== undefined ? { teamId, deliverable } : { teamId });
 }
 
