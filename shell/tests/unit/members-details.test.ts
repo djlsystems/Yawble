@@ -412,3 +412,61 @@ describe('change agent / model', () => {
     expect(w.get('[data-test=members-agent-refused]').text()).toContain('DeveloperAnn: CLI is not ready');
   });
 });
+
+describe('members table: a row opens the member terminal', () => {
+  function withTerminal(cards: AgentCard[], remote = false) {
+    const opened: number[] = [];
+    const api = { call: async () => [], onEvent: () => () => {}, openTerminal: async (id: number) => { opened.push(id); }, ...(remote ? { remote: true } : {}) } as unknown as YawbleApi;
+    const w = mount(MembersTable, { props: { cards, selected: [], api, activityOf: () => [] }, attachTo: document.body });
+    wrappers.push(w);
+    return { w, opened };
+  }
+  const row = (w: VueWrapper, name: string) => w.get(`[data-test=members-row][data-member=${name}]`);
+
+  it('a click or Enter on a row opens that member terminal window, idle or running', async () => {
+    const { w, opened } = withTerminal([zoe(), ada()]);
+    await row(w, 'DeveloperZoe').trigger('click');
+    await flushPromises();
+    await row(w, 'DeveloperAda').trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(opened).toEqual([1, 2]);
+    expect(row(w, 'DeveloperZoe').classes()).toContain('opens');
+  });
+
+  it('the checkbox and the actions button do not open the terminal', async () => {
+    const { w, opened } = withTerminal([zoe()]);
+    await w.get('[data-test=members-pick]').trigger('click');
+    await w.get('[data-test=member-more]').trigger('click');
+    await flushPromises();
+    expect(opened).toEqual([]);
+  });
+
+  it('a busy member offers Watch terminal (read-only) while Open interactive CLI is off; an idle one does not', async () => {
+    const { w, opened } = withTerminal([zoe(), ada()]);
+    await row(w, 'DeveloperAda').get('[data-test=member-more]').trigger('click');
+    await flushPromises();
+    let menu = document.querySelector('[data-test=member-more-menu]')!;
+    expect((menu.querySelector('[data-test=open-interactive-cli]') as HTMLButtonElement).disabled).toBe(true);
+    const watch = menu.querySelector('[data-test=watch-terminal]') as HTMLButtonElement;
+    expect(watch.disabled).toBe(false);
+    expect(watch.textContent).toContain('Watch terminal (read-only)');
+    watch.click();
+    await flushPromises();
+    expect(opened).toEqual([2]);
+    await row(w, 'DeveloperZoe').get('[data-test=member-more]').trigger('click');
+    await flushPromises();
+    menu = document.querySelector('[data-test=member-more-menu]')!;
+    expect(menu.querySelector('[data-test=watch-terminal]')).toBeNull();
+    expect((menu.querySelector('[data-test=open-interactive-cli]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('the remote view has no terminal window: rows do not open one and there is no Watch item', async () => {
+    const { w, opened } = withTerminal([ada()], true);
+    await row(w, 'DeveloperAda').trigger('click');
+    await w.get('[data-test=member-more]').trigger('click');
+    await flushPromises();
+    expect(opened).toEqual([]);
+    expect(row(w, 'DeveloperAda').classes()).not.toContain('opens');
+    expect(document.querySelector('[data-test=watch-terminal]')).toBeNull();
+  });
+});
