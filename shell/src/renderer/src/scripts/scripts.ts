@@ -2,6 +2,7 @@
 // itself: the files as a tree, script.json as a form, setting values by type.
 import { ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
+import type { Ident, TeamUid } from '../../../shared/coreTypes';
 
 /** Settings > Scripts: what applies to every script. tellOtherTeams: a tell may name another team (on by default). */
 export interface ScriptsAppSettings { tellOtherTeams: boolean }
@@ -12,10 +13,24 @@ export const scriptsSettingsApi = (api: YawbleApi) => ({
   set: (settings: ScriptsAppSettings) => (api.call('scripts.setAppSettings', { ...settings }) as Promise<ScriptsAppSettings>),
 });
 
+/**
+ * Two script run ids name the same run: the identifier ("ENG-S7") an answer carries, and the bare number a push event
+ * may still carry (7), match by the number the identifier ends in.
+ */
+export function sameScriptRun(a: Ident | number | null | undefined, b: Ident | number | null | undefined): boolean {
+  if (a == null || b == null) return false;
+  if (String(a) === String(b)) return true;
+  const digits = (v: Ident | number) => (typeof v === 'number' ? String(v) : /^\d+$/.test(v) ? v : null);
+  const bare = digits(a) ?? digits(b);
+  if (bare === null) return false;
+  const tail = (v: Ident | number) => /(\d+)\s*$/.exec(String(v))?.[1];
+  return tail(a) === tail(b);
+}
+
 export interface ScriptRun {
-  id: number; scriptId: number; startedBy: string;
+  id: Ident; scriptId: number; startedBy: string;
   /** The team it ran as. */
-  teamId?: number; team?: string;
+  teamId?: TeamUid; team?: string;
   status: 'running' | 'succeeded' | 'failed' | 'stopped' | 'timed_out' | 'interrupted' | 'skipped';
   exitCode: number | null; reason: string | null; commit: string | null; test: boolean; working: boolean; restarts: number;
   startedAt: string; endedAt: string | null;
@@ -44,7 +59,7 @@ export interface DebugFrame { index: number; function: string; file: string | nu
 /** A paused run as scripts.debugState gives it: frames only in the app's own window. */
 export interface DebugPaused extends DebugPlace { since?: string; holding?: string[]; frames?: DebugFrame[] }
 
-export interface DebugState { runId: number | null; paused: DebugPaused | null }
+export interface DebugState { runId: Ident | null; paused: DebugPaused | null }
 
 /** A value of the paused run: its text, and a ref when it can be opened one level further. */
 export interface DebugValue { type: string; subtype?: string | null; text: string; ref?: string | null }
@@ -99,14 +114,14 @@ export const holdsBreakpoints = (path: string) => /\.(m?js|cjs)$/i.test(path);
  * goes, its last run and what its runs reported. The setting values, the triggers, the saved values and the runs are each team's own.
  */
 export interface ScriptTeam {
-  useId: number; teamId: number; team: string; memberId: number; member: string;
+  useId: number; teamId: TeamUid; team: string; memberId: number; member: string;
   timeoutMin: number | null; maxTells: number; running: boolean; lastRun: ScriptRun | null;
   /** The newest lines its runs reported (report()), newest first; absent from an older core. */
   reports?: ScriptReport[];
 }
 
 /** One line a run reported (report() in the yawble module): what the script did, with when (ISO time). */
-export interface ScriptReport { id: number; runId: number; text: string; test: boolean; at: string }
+export interface ScriptReport { id: number; runId: Ident; text: string; test: boolean; at: string }
 
 /** A script: it stands by itself, and `teams` are the teams that use it (none: it is Unassigned). */
 export interface ScriptSummary {
@@ -126,19 +141,20 @@ export const UNASSIGNED = 'Unassigned';
 export const teamsText = (s: Pick<ScriptSummary, 'teams'>): string => (s.teams?.length ? s.teams.map((t) => t.team).join(', ') : UNASSIGNED);
 
 /** A team a Save would leave without an integration the script names (scripts.save's `breaks`). */
-export interface ScriptBreak { teamId: number; team: string; integrations: string[] }
+export interface ScriptBreak { teamId: TeamUid; team: string; integrations: string[] }
 
 // The team the designer runs a script as ("Run as"), kept per script for the next visit.
 const RUN_AS_KEY = 'yawble.scriptRunAs.';
-export function keptRunAs(scriptId: number): number | null {
-  try { const n = Number(localStorage.getItem(RUN_AS_KEY + scriptId)); return Number.isInteger(n) && n > 0 ? n : null; } catch { return null; }
+/** The kept team uid; an integer kept before teams had uids names no team, so it is dropped. */
+export function keptRunAs(scriptId: number): TeamUid | null {
+  try { const v = (localStorage.getItem(RUN_AS_KEY + scriptId) ?? '').trim(); return v && !/^\d+$/.test(v) ? v : null; } catch { return null; }
 }
-export function keepRunAs(scriptId: number, teamId: number | null): void {
+export function keepRunAs(scriptId: number, teamId: TeamUid | null): void {
   try { if (teamId == null) localStorage.removeItem(RUN_AS_KEY + scriptId); else localStorage.setItem(RUN_AS_KEY + scriptId, String(teamId)); } catch { /* not kept */ }
 }
 
 /** The team a script is run as: the one kept for it while it still uses the script, else the first of its teams; null for an Unassigned script. */
-export function runAsOf(s: Pick<ScriptSummary, 'id' | 'teams'>, wanted?: number | null): number | null {
+export function runAsOf(s: Pick<ScriptSummary, 'id' | 'teams'>, wanted?: TeamUid | null): TeamUid | null {
   const teams = s.teams ?? [];
   const pick = wanted ?? keptRunAs(s.id);
   return teams.find((t) => t.teamId === pick)?.teamId ?? teams[0]?.teamId ?? null;
@@ -444,7 +460,7 @@ export function indentLines(text: string, start: number, end: number, outdent: b
 export const plainEditor = ref(typeof navigator !== 'undefined' && /HappyDOM|jsdom/i.test(navigator.userAgent ?? ''));
 
 /** Asks the Scripts page to open a script (from a script's tile on its team's page). App.vue switches to the page. */
-export const scriptRequest = ref<{ id: number; teamId?: number; seq: number } | null>(null);
+export const scriptRequest = ref<{ id: number; teamId?: TeamUid; seq: number } | null>(null);
 let seq = 0;
 /** Asks the Scripts page for a script; with a team, the designer runs it as that team. */
-export function openScript(id: number, teamId?: number): void { scriptRequest.value = { id, teamId, seq: ++seq }; }
+export function openScript(id: number, teamId?: TeamUid): void { scriptRequest.value = { id, teamId, seq: ++seq }; }

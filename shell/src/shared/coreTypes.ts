@@ -3,6 +3,11 @@
 import type { YawbleApi } from './ipc';
 import type { CoveredBy, HostRunId } from './hostTasks';
 
+/** A team's id on every screen: its uid string, never an integer. */
+export type TeamUid = string;
+/** A deliverable, card, run or task-run identifier such as "ENG-D12", "ENG-3", "ENG-S7", "ENG-T7", never an integer. */
+export type Ident = string;
+
 export interface SandboxInfo {
   sdkVersion: string;
   nativeVersion: string;
@@ -380,7 +385,7 @@ export interface AgentTestSession { cli: string; agent: string; kind: 'terminal'
 export const AGENT_TEST_CHANGED = 'agents.testChanged';
 
 export interface TeamSummary {
-  id: number; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
+  id: TeamUid; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
   /** The computer an archived team moved to (a finished team move); absent otherwise. */
   movedTo?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
@@ -411,19 +416,19 @@ export interface TeamLimitWait { resumesAt: string; resetKnown: boolean; agent: 
  */
 export interface DeliverableStall { stalledSince: string | null; nudges: number; raised: boolean }
 /** A team row's stall: its deliverable stalled longest, and how many of its deliverables are stalled. */
-export interface TeamStall extends DeliverableStall { deliverable: number; count: number }
+export interface TeamStall extends DeliverableStall { deliverable: Ident; count: number }
 /** app.overview stalls: a deliverable raised to the person as stalled (a Needs you entry). */
-export interface StallRaiseRow { team: string; teamId: number; deliverable: number; at: string; title: string }
+export interface StallRaiseRow { team: string; teamId: TeamUid; deliverable: Ident; at: string; title: string }
 /** app.needsYou entry: a stalled deliverable (actions nudge with a note, extend, close with a reason, open). */
 export interface NeedsYouStalled {
-  kind: 'stalled'; team: string; teamId: number; deliverable: number; deliverableTitle: string; at: string; why: string;
+  kind: 'stalled'; team: string; teamId: TeamUid; deliverable: Ident; deliverableTitle: string; at: string; why: string;
   expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
   /** Always null for a stalled entry (older cores: absent). */
   path?: string | null;
 }
 /** app.needsYou entry: a deliverable blocked on the person (actions reply, which tells the Manager, and open). */
 export interface NeedsYouBlocked {
-  kind: 'blocked'; team: string; teamId: number; deliverable: number; deliverableTitle: string; member: string; ask: string;
+  kind: 'blocked'; team: string; teamId: TeamUid; deliverable: Ident; deliverableTitle: string; member: string; ask: string;
   links: string[]; at: string; actions: string[];
   /** The first file (a full path) the ask names, or null (older cores: absent). */
   path?: string | null;
@@ -498,8 +503,8 @@ export interface ItemTime {
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
 export interface TimelineBand { category: TimeCategory; start: string; end?: string | null }
-export interface TimelineRow { card?: number | null; member?: string | null; title?: string | null; bands: TimelineBand[] }
-export interface TimelineMarker { kind: TimelineMarkerKind; at: string; card?: number | null }
+export interface TimelineRow { card?: Ident | null; member?: string | null; title?: string | null; bands: TimelineBand[] }
+export interface TimelineMarker { kind: TimelineMarkerKind; at: string; card?: Ident | null }
 /** timeline.get { card } | { deliverable }: a card's own row, or a deliverable's rows (one per card) and its summary row. */
 export interface Timeline {
   time: ItemTime;
@@ -602,7 +607,7 @@ export interface DeliverableMember {
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
 export interface DeliverableRow extends DeliverableSummary {
   ownerId: number | null;
-  team: string; teamId: number;
+  team: string; teamId: TeamUid;
   status: DeliverableRowStatus;
   /** slot only while a member is in the run queue; else what the undelivered work waits for (WorkerWaitState words). */
   waitingFor: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;
@@ -649,10 +654,10 @@ export interface GoalTime {
   endAt: string | null;
   elapsedMs: number;
 }
-export interface GoalTotals { deliverables: number[]; open: number; total: number; time: GoalTime }
+export interface GoalTotals { deliverables: Ident[]; open: number; total: number; time: GoalTime }
 export interface Goal extends GoalTotals { id: number; name: string; description: string; createdAt: string; updatedAt: string }
 export interface GoalsListAnswer { goals: Goal[]; unassigned: GoalTotals; now: string }
-export interface GoalAssignAnswer { deliverable: number; goal: GoalRef | null }
+export interface GoalAssignAnswer { deliverable: Ident; goal: GoalRef | null }
 export interface GoalDeleteAnswer { deleted: number; unassigned: number }
 /** The longest goal name and description goals.save takes. */
 export const GoalNameMax = 80;
@@ -667,7 +672,7 @@ export interface DocFile {
 }
 /** An integration (integrations.list): one of the person's CLIs, where it is enabled, and its rules. */
 export interface IntegrationInfo {
-  name: string; label: string; description: string; known: boolean; enabled: boolean; all: boolean; teams: number[];
+  name: string; label: string; description: string; known: boolean; enabled: boolean; all: boolean; teams: TeamUid[];
   path: string | null; version: string | null; status: string | null; floors: string[];
   /** The command that signs this CLI in (shown for a terminal login), or null. */
   login: string | null; counts?: DiscoverChecklistData['counts'] | null;
@@ -677,7 +682,7 @@ export interface IntegrationInfo {
   rules: (IntegrationRule & { team: string | null })[];
 }
 /** A saved rule of an integration. commit = true when its pattern holds the token `<commit>` (any commit of the team's repository). */
-export interface IntegrationRule { id: number; teamId: number | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean }
+export interface IntegrationRule { id: number; teamId: TeamUid | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean }
 /** What a row shows and what Save can send for it. never = a sign-in row, set by the app only. */
 export type RowState = 'allow' | 'ask' | 'off' | 'never';
 export type ChoiceState = 'allow' | 'ask' | 'off' | 'default' | 'undecided';
@@ -694,9 +699,9 @@ export interface DiscoverNode {
 }
 /** The checklist of one CLI for a scope (integrations.checklist; teamId null = all teams). */
 export interface DiscoverChecklistData {
-  cli: string; teamId: number | null; version: string | null; discoveredAt: string | null; runs: number; partial: boolean; partialReason: string | null;
+  cli: string; teamId: TeamUid | null; version: string | null; discoveredAt: string | null; runs: number; partial: boolean; partialReason: string | null;
   error: string | null; new: number; changed: number; gone: number; choices: number; nodes: DiscoverNode[];
-  kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: number[]; counts: { allowed: number; ask: number; off: number; undecided: number };
+  kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: TeamUid[]; counts: { allowed: number; ask: number; off: number; undecided: number };
   otherRules: IntegrationRule[];
 }
 /** The walk's state (integrations.discover / discoverStatus). */
@@ -711,7 +716,7 @@ export interface DiscoverJobData {
 export interface McpEnvView { name: string; secret: boolean; value?: string; set?: boolean; shown?: string | null }
 /** An MCP server added as an integration, local or remote (integrations.mcpList). */
 export interface McpServerInfo {
-  name: string; command: string; args: string[]; status: string | null; all: boolean; teams: number[];
+  name: string; command: string; args: string[]; status: string | null; all: boolean; teams: TeamUid[];
   transport: 'stdio' | 'http'; url: string | null;
   auth: McpAuthView | null;
   env: McpEnvView[];
@@ -736,7 +741,7 @@ export interface Connection {
   usedByTasks?: ConnectionTaskUse[];
 }
 /** A program agents may run that takes a secret from a Connection: its team and its name. */
-export interface ConnectionTaskUse { teamId: number; taskName: string }
+export interface ConnectionTaskUse { teamId: TeamUid; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
 export interface ApiRow {
   /** 'website': a site the agents use in a browser window on this computer (six fixed actions); its sign-in is its Connection, never fields. */
@@ -754,26 +759,26 @@ export interface ApiRow {
   /** An OAuth 2 API (auth.type 'oauth2'): the spec's addresses (null when it gave none usable, or only an OpenID address), the scopes the
    * allowed and ask-first actions need, and those its Connection was not granted (non-empty: "Sign in again to allow the new actions"). */
   oauth?: { authorizeUrl: string | null; tokenUrl: string | null; openIdConnectUrl?: string | null; neededScopes: string[]; missingScopes: string[] } | null;
-  status: string | null; all: boolean; teams: number[]; counts: DiscoverChecklistData['counts'] | null;
+  status: string | null; all: boolean; teams: TeamUid[]; counts: DiscoverChecklistData['counts'] | null;
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
-export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: number[] }
+export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: TeamUid[] }
 /** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
  * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
  * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
 export interface EmailSendPolicy {
-  name: string; teamId: number; team: string; mode: EmailSendMode; recipients: string[]; dailyCap: number; runCap: number;
+  name: string; teamId: TeamUid; team: string; mode: EmailSendMode; recipients: string[]; dailyCap: number; runCap: number;
   maxAttachmentBytes: number; sentLast24h: number;
 }
 export type EmailSendMode = 'send' | 'ask';
 /** integrations.emailPolicySet params: what is not given stays; recipients replaces the whole list. */
 export type EmailSendPolicySet = {
-  name: string; teamId: number; mode?: EmailSendMode; recipients?: string[]; dailyCap?: number; runCap?: number; maxAttachmentBytes?: number;
+  name: string; teamId: TeamUid; mode?: EmailSendMode; recipients?: string[]; dailyCap?: number; runCap?: number; maxAttachmentBytes?: number;
 };
 /** The core's limits (IntegrationService.EmailSend.cs). */
 export const EMAIL_MAX_DAILY_CAP = 1000, EMAIL_MAX_RUN_CAP = 100, EMAIL_MAX_ALLOWED_RECIPIENTS = 200;
 /** integrations.emailPolicy {name, teamId}: the policy, the defaults (no recipients) when none was set. */
-export function emailPolicy(api: Pick<YawbleApi, 'call'>, name: string, teamId: number): Promise<EmailSendPolicy> {
+export function emailPolicy(api: Pick<YawbleApi, 'call'>, name: string, teamId: TeamUid): Promise<EmailSendPolicy> {
   return api.call('integrations.emailPolicy', { name, teamId });
 }
 /** integrations.emailPolicySet: sets what is given and answers the policy as it now stands; a bad value is refused (bad_params) naming it. */
@@ -798,7 +803,7 @@ export type OAuthSignInParams = {
 export interface OAuthSignInResult { ok: true; connection: { id: number; name: string; status: Connection['status']; statusReason: string | null } }
 /** A watch (integrations.watches): an integration's command looked at every few minutes; new items become events. */
 export interface WatchInfo {
-  id: number; teamId: number; name: string; integration: string; args: string[]; keyField: string; eventName: string; intervalSec: number;
+  id: number; teamId: TeamUid; name: string; integration: string; args: string[]; keyField: string; eventName: string; intervalSec: number;
   enabled: boolean; nextDueAt: string | null; lastOutcome: string | null; lastReason: string | null;
 }
 /** A secret a program gets, by where it comes from: the Connection's name and field, and the variable it arrives in. Never a value. */
@@ -837,7 +842,7 @@ export interface TaskAskDetail {
 }
 /** A call waiting for the person's approval (integrations.asks). A request to run a program has task = true, a detail, its team's name and who asks. */
 export interface IntegrationAsk {
-  id: number; at: string; integration: string; teamId: number; member: string; command: string; reason: string; deliverable: number;
+  id: number; at: string; integration: string; teamId: TeamUid; member: string; command: string; reason: string; deliverable: Ident;
   repo?: string | null; action?: string | null; canAlways?: boolean; task?: boolean; taskName?: string; commit?: string | null; detail?: TaskAskDetail | null;
   team?: string | null; asker?: string | null;
   /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
@@ -888,11 +893,11 @@ export type TaskRunState = 'running' | 'done' | 'stopped' | 'interrupted' | 'ref
  * read again on every call, so they grow with the log.
  */
 export interface HostRunView {
-  runId: HostRunId; task: string; teamId: number; team: string | null;
+  runId: HostRunId; task: string; teamId: TeamUid; team: string | null;
   state: TaskRunState; text: string;
   startedAt: string; endedAt: string | null; elapsedMs: number;
   exitCode: number | null; killedBy: 'timeout' | 'app-exit' | 'person' | null; timedOut: boolean;
-  values: Record<string, string> | null; requestedBy: string | null; deliverable: number | null; waitsFor: HostRunId | null;
+  values: Record<string, string> | null; requestedBy: string | null; deliverable: Ident | null; waitsFor: HostRunId | null;
   logPath: string | null; lines: string[]; failures: string[];
   /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
   coveredBy?: CoveredBy | null;
@@ -911,7 +916,7 @@ export const TASKS_STOP = 'tasks.stop';
  * An older core omits the three wait fields.
  */
 export interface TaskRun {
-  id: HostRunId; task: string; teamId: number; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
+  id: HostRunId; task: string; teamId: TeamUid; state: TaskRunState; startedAt: string; endedAt: string | null; commit: string | null;
   headAfter: string | null; definitionHash: string | null; filesHash: string | null; program: string | null; exitCode: number | null; timedOut: boolean;
   killedBy: 'timeout' | 'app-exit' | 'person' | null; outputBytes: number | null; truncated: boolean; logPath: string | null; dirtyAfter: boolean | null;
   askId: number | null; requestedBy: string | null; missingEnv: string | null;
@@ -961,7 +966,7 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: number | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: number }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
@@ -983,9 +988,9 @@ export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: Team
  * it was asked in. waitsFor: a queued run's run ahead of it.
  */
 export interface HostTaskRunning {
-  task: string; team: string | null; teamId: number | null; runId: HostRunId | null; startedAt: string; script: string | null;
+  task: string; team: string | null; teamId: TeamUid | null; runId: HostRunId | null; startedAt: string; script: string | null;
   state?: 'running' | 'queued'; values?: Record<string, string> | null; requestedBy?: string | null; member?: string | null;
-  deliverable?: number | null; waitsFor?: HostRunId | null;
+  deliverable?: Ident | null; waitsFor?: HostRunId | null;
 }
 /** How the person answers a folder ask: read-write (only for a read-write ask), read-only, or deny. Never wider than asked. */
 export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
@@ -999,10 +1004,10 @@ export type FolderAskChoice = 'readwrite' | 'read' | 'deny';
  * only). state closed: the member was removed while it waited.
  */
 export interface FolderAsk {
-  id: number; at: string; teamId: number; team: string; memberId: number; member: string; memberName: string; askedBy: string;
+  id: number; at: string; teamId: TeamUid; team: string; memberId: number; member: string; memberName: string; askedBy: string;
   path: string; access: 'read' | 'readwrite'; reason: string; exists: boolean; existedWhenAsked: boolean;
   state: 'pending' | 'approved' | 'denied' | 'closed'; grantedAccess: 'read' | 'readwrite' | null;
-  decidedBy: string | null; decidedVia: string | null; decidedAt: string | null; note: string | null; deliverable: number | null;
+  decidedBy: string | null; decidedVia: string | null; decidedAt: string | null; note: string | null; deliverable: Ident | null;
   choices: FolderAskChoice[];
   scopes?: FolderAskScope[];
 }
@@ -1035,9 +1040,9 @@ export type NetworkAskChoice = 'agent' | 'team' | 'everywhere' | 'deny';
  * removed while the ask waited.
  */
 export interface NetworkAsk {
-  id: number; at: string; teamId: number; team: string; member: string; memberName: string; host: string;
+  id: number; at: string; teamId: TeamUid; team: string; member: string; memberName: string; host: string;
   reason: string | null; method: string | null; pathSample: string | null; count: number; lastSeen: string; hint: string | null;
-  deliverable: number | null; state: 'pending' | 'allowed' | 'denied' | 'closed'; scope: Exclude<NetworkAskChoice, 'deny'> | null;
+  deliverable: Ident | null; state: 'pending' | 'allowed' | 'denied' | 'closed'; scope: Exclude<NetworkAskChoice, 'deny'> | null;
   decidedBy: string | null; decidedAt: string | null; plainHttp: boolean; choices: NetworkAskChoice[];
   /** The host's registrable domain (digicert.com): one member's waiting asks with the same one are one item in Needs you. Null or absent: the host alone. */
   domain?: string | null;
@@ -1049,21 +1054,21 @@ export interface NetworkAsk {
    */
   group?: string | null;
   /** The card the ask came from; null or absent when not known. */
-  card?: number | null;
+  card?: Ident | null;
 }
 /** policy.checkHosts {hosts}: each entry as the core's floor rule judges it (FloorRules.HostProblem); problem null means accepted. */
 export interface HostProblem { host: string; problem: string | null }
 /** One host on a team's network allow list (policy.teamHosts; core: Policy/PolicyStore.cs). addedVia: how it was added (app, cloud, ...). */
 export interface TeamHost { host: string; addedBy: string; addedVia: string | null; addedAt: string }
 /** policy.teamHosts {teamId} and policy.removeTeamHost {teamId, host}: the team's list, oldest first. */
-export interface TeamHosts { teamId: number; hosts: TeamHost[] }
+export interface TeamHosts { teamId: TeamUid; hosts: TeamHost[] }
 /**
  * One folder on a team's folder list (policy.teamFolders; core: Policy/PolicyStore.cs): a folder outside the members' own
  * folders that every member of the team may read (read) or read and write (readwrite). addedVia: how it was added (app, cloud).
  */
 export interface TeamFolder { path: string; access: 'read' | 'readwrite'; addedBy: string; addedVia: string | null; addedAt: string }
 /** policy.teamFolders {teamId}, policy.addTeamFolder {teamId, path, access} and policy.removeTeamFolder {teamId, path}: the team's list, oldest first. */
-export interface TeamFolders { teamId: number; folders: TeamFolder[] }
+export interface TeamFolders { teamId: TeamUid; folders: TeamFolder[] }
 /**
  * network.answer's reply: closed lists every ask the answer closed (the team's or everyone's for that host or domain).
  * allowed: what the policy now lists, the host or the domain allow ("*.digicert.com"); a grouped answer lists each, comma separated.
@@ -1089,9 +1094,9 @@ export type ToolAskChoice = 'install' | 'checkAgain' | 'notNow';
  * error as a hint with Install, not Try again); null before the first attempt. Older cores omit the new fields.
  */
 export interface ToolAsk {
-  id: number; at: string; teamId: number; team: string; member: string; memberName: string; tool: string;
+  id: number; at: string; teamId: TeamUid; team: string; member: string; memberName: string; tool: string;
   displayName: string | null; publisher: string | null; wingetId: string | null; scope: 'user' | 'machine' | null;
-  reason: string | null; count: number; lastSeen: string; deliverable: number | null;
+  reason: string | null; count: number; lastSeen: string; deliverable: Ident | null;
   state: 'pending' | 'installing' | 'installed' | 'dismissed'; attempts: number; error: string | null;
   decidedBy: string | null; decidedVia: string | null; decidedAt: string | null;
   canInstall: boolean; command: string | null; choices: ToolAskChoice[];
@@ -1110,8 +1115,8 @@ export interface ReleaseCheckLine { state: 'ok' | 'fail' | 'other'; what: string
  * source: check (the check task) or watcher (a release watcher run failed for a setup reason). result: the check's RESULT line.
  */
 export interface ReleaseChecklist {
-  teamId: number; team: string; platform: 'mac' | 'linux'; state: 'ok' | 'failing' | 'waiting' | 'checking' | 'not-run';
-  lines: ReleaseCheckLine[]; source: 'check' | 'watcher'; result: string | null; runId: number | null; exitCode: number | null;
+  teamId: TeamUid; team: string; platform: 'mac' | 'linux'; state: 'ok' | 'failing' | 'waiting' | 'checking' | 'not-run';
+  lines: ReleaseCheckLine[]; source: 'check' | 'watcher'; result: string | null; runId: Ident | null; exitCode: number | null;
   askId: number | null; at: string; open: boolean; task: string;
 }
 /**
@@ -1145,7 +1150,7 @@ export interface ConnectionAttention { id: number; name: string; reason: string 
 /** A skill agents load over the bus (core: Skills/SkillCatalog.cs). Built-ins come with the app and are read-only. */
 export interface Skill {
   name: string; description: string; roles: string[]; body: string; kind: 'builtin' | 'custom';
-  teamId: number | null; team: string | null; id: number | null; updatedAt: string | null;
+  teamId: TeamUid | null; team: string | null; id: number | null; updatedAt: string | null;
 }
 
 /** A team's lessons, the team-scoped skill the Manager's retrospectives keep (team_retros_write). */
@@ -1187,12 +1192,12 @@ export const TEAMS_LESSONS = 'teams.lessons';
 export const PERSON_WRITER = 'person';
 /** One kept write of a team skill (core: Skills/TeamRetros.cs). */
 export interface SkillVersion {
-  id: number; teamId: number | null; name: string; version: number; body: string;
-  writer: string; deliverable: number | null; restoredFrom: number | null; writtenAt: string;
+  id: number; teamId: TeamUid | null; name: string; version: number; body: string;
+  writer: string; deliverable: Ident | null; restoredFrom: number | null; writtenAt: string;
 }
 /** A team's lessons: how many (list lines), and the last write (version 0 and nulls: none yet). */
 export interface TeamLessons {
-  count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: number | null; skillId: number | null;
+  count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: Ident | null; skillId: number | null;
 }
 
 /** A trigger (triggers.list / triggers.save): work a member is told on a schedule, as a new deliverable. */
@@ -1204,7 +1209,7 @@ export type WakeManager = 'always' | 'onHandbackOrFailure' | 'never';
 export type WatchFireOn = 'added' | 'added-or-changed' | 'any';
 export const fireOnOf = (w: { fireOn?: WatchFireOn | null } | null | undefined): WatchFireOn => w?.fireOn ?? 'any';
 export interface Trigger {
-  id: number; teamId: number; memberId: number; name: string; schedule: TriggerSchedule; instruction: string;
+  id: number; teamId: TeamUid; memberId: number; name: string; schedule: TriggerSchedule; instruction: string;
   onlyWhenIdle: boolean; enabled: boolean; nextDueAt: string | null; lastFiredAt: string | null;
   /** Whether the trigger's runs wake the Manager when they end (a hand-back always does). */
   wakeManager: WakeManager;
@@ -1330,7 +1335,7 @@ export interface CommitFound {
   author: CommitPerson; committer?: CommitPerson | null;
   isMerge: boolean; parents: string[];
   merge?: { intoBranch: string | null; fromBranch: string | null; fromMember?: string | null; commitCount: number } | null;
-  made?: { member: string; card?: number | null; deliverable?: number | null } | null;
+  made?: { member: string; card?: Ident | null; deliverable?: Ident | null } | null;
   /** deletedFrom: the deleted branch it was on (absent otherwise). */
   where: { inMain: boolean; branches: string[]; otherBranches?: string[]; onlyOnMember?: string | null; pushed: boolean; tags: string[]; deletedFrom?: string };
   files: CommitFile[];
@@ -1346,12 +1351,12 @@ export type CommitShow = CommitGone | CommitFound;
  */
 export const GIT_COMMITS_RESOLVE = 'git.commitsResolve';
 export const GIT_COMMITS_RESOLVE_MAX = 200;
-export interface CommitMatch { team: string; teamId?: number; repo: string | null; fullId: string; shortId?: string; title: string; pushed: boolean }
-export type CommitsResolveParams = { team?: string; teamId?: number; ids: string[] };
+export interface CommitMatch { team: string; teamId?: TeamUid; repo: string | null; fullId: string; shortId?: string; title: string; pushed: boolean }
+export type CommitsResolveParams = { team?: string; teamId?: TeamUid; ids: string[] };
 export interface CommitsResolved {
   max?: number;
   results: { id: string; valid: boolean; matches: CommitMatch[] }[];
-  errors?: { team: string; teamId: number; repo: string | null; message: string }[];
+  errors?: { team: string; teamId: TeamUid; repo: string | null; message: string }[];
 }
 /**
  * git.commitDiff {team | teamId, sha, path, repo?} (core CommitFileDiff.ToJson): one file's diff against the first
@@ -1448,7 +1453,7 @@ export interface DeletePreview {
 }
 
 export interface MemberRow {
-  id: number; teamId: number; team: string; name: string; role: 'manager' | 'member';
+  id: number; teamId: TeamUid; team: string; name: string; role: 'manager' | 'member';
   /** The member's agent: a built-in CLI, or the name of a custom agent (Settings > Agents). */
   cli: 'claude' | 'grok' | 'codex' | 'copilot' | 'antigravity' | 'yawble-agent' | (string & {});
   instructions: string; model: string; credential: string;
@@ -1477,7 +1482,7 @@ export interface AgentCard {
    * Null or absent otherwise (or an older core).
    */
   waitingOnHostRun?: { runId: HostRunId; task: string; startedAt: string; state: 'running' | 'queued' } | null;
-  queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
+  queuedInstructions: number; statusLine: string | null; runId: Ident | null; runStartedAt: string | null;
   lastRunState: string | null; lastRunReason: string | null;
   /**
    * The last run's failure class (core FailureClasses: failed, timeout, idle, stopped, credential, start_failed,
@@ -1514,7 +1519,7 @@ export interface AgentCard {
   /** 'script' for a script's member (its tile shows the script and its runs); absent from an older core: an agent. */
   kind?: 'agent' | 'script';
   /** The deliverables the member's current run works on (their numbers), oldest first; [] when not running; absent from an older core. */
-  runDeliverables?: number[];
+  runDeliverables?: Ident[];
   /** The member holds or waits for an interactive terminal session (not a headless run); absent from an older core. */
   interactive?: boolean;
 }
@@ -1535,7 +1540,7 @@ export interface DecisionOption {
  * them; an older decision has only question. bus.answer takes { teamId, seq, text, optionIndex? } (0-based).
  */
 export interface Decision {
-  seq: number; from: string; question: string; deliverable: number; at: string;
+  seq: number; from: string; question: string; deliverable: Ident; at: string;
   summary?: string | null; options?: DecisionOption[] | null; details?: string | null;
   /** When the deliverable this question holds open expires, and its warning, when this is the question it waits on; else null. */
   expiresAt?: string | null; expiryWarning?: string | null;
@@ -1639,14 +1644,14 @@ export interface MemberPolicyView {
 }
 
 export interface TerminalSessionInfo {
-  kind: 'headless' | 'interactive' | 'host'; runId: number | null; startedAt: string; inputEnabled: boolean;
+  kind: 'headless' | 'interactive' | 'host'; runId: Ident | null; startedAt: string; inputEnabled: boolean;
   command: string | null; ended: boolean; exitCode: number | null; endReason: string | null;
 }
 export interface TerminalSnapshot { channel: string; replay: string; end: number; session: TerminalSessionInfo | null }
 export interface TerminalBanner {
   memberId: number; channel: string; title: string; details: string[]; loosened: string[];
   /** As AgentCard.state: running, idle, or the WorkerWaitState of work not started. */
-  state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: number | null;
+  state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number; runId: Ident | null;
   /** Queued: it waits for memory rather than a run slot (null or absent: a run slot). */
   memoryWait?: MemoryWait | null;
   /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
@@ -1689,7 +1694,7 @@ export interface ConversationSummary {
   id: string;
   title: string;
   cli: string;
-  teamId: number | null;
+  teamId: TeamUid | null;
   team: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1704,7 +1709,7 @@ export interface ConversationSummary {
 export interface ConciergeWatch {
   id: number;
   team: string;
-  deliverable: number | null;
+  deliverable: Ident | null;
   what: string;
   followUp: boolean;
   createdAt: string;
@@ -1750,8 +1755,8 @@ export interface ConciergeTurnEvent {
 export type CardStatus = 'queued' | 'running' | 'blocked' | 'needs-decision' | 'failed' | 'completed' | 'handback' | 'done' | 'stopped';
 export type LaneId = 'todo' | 'in-progress' | 'blocked' | 'done';
 export interface BoardCard {
-  id: number; team: string; teamId: number | null; member: string | null; item: string | null; title: string; body: string;
-  status: CardStatus; lane: LaneId; placed: boolean; awaitingManager: boolean; deliverable: number | null;
+  id: number; team: string; teamId: TeamUid | null; member: string | null; item: string | null; title: string; body: string;
+  status: CardStatus; lane: LaneId; placed: boolean; awaitingManager: boolean; deliverable: Ident | null;
   createdAt: string; updatedAt: string; trailCount: number;
   /** When the person cleared this Done card from the board view (0037); null or absent when it shows. */
   clearedAt?: string | null;
@@ -1768,7 +1773,7 @@ export interface BoardCard {
    * The deliverables that retried this card after the person allowed a host and nothing of its member was open
    * (board_card_retries, 0079), oldest first. A retry deliverable makes no card of its own. Older cores: absent.
    */
-  retries?: { deliverable: number; at: string }[] | null;
+  retries?: { deliverable: Ident; at: string }[] | null;
   /**
    * What a handed-back or finished card (outside Done) waits for: the Manager's review, or the Manager while the team
    * is paused. label is the status as shown, hint the hover. null otherwise; older cores: absent.
@@ -1824,7 +1829,7 @@ export interface BacklogAttachment { name: string; size: number; image: boolean 
 export interface BacklogAttachmentFile { name: string; size: number; base64: string }
 /** One dispatch of a backlog item (0023): its team and deliverable, read live from the bus, the board and usage records. */
 export interface BacklogDispatch {
-  team: string; teamId: number | null; teamGone: boolean; deliverable: number; dispatchedAt: string; dispatchedBy: string | null;
+  team: string; teamId: TeamUid | null; teamGone: boolean; deliverable: Ident; dispatchedAt: string; dispatchedBy: string | null;
   state: DeliverableState | null; ending: string | null; busy: string[] | null; lastAt: string | null;
   cards: number; cardsDone: number; runs: number; members: string[]; inputTokens: number; outputTokens: number;
   firstStart: string | null; lastEnd: string | null;
@@ -1894,8 +1899,8 @@ export interface BusMessage {
  * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
  */
 export type BusAnswerParams =
-  | { teamId: number; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
-  | { teamId: number; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+  | { teamId: TeamUid; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: TeamUid; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
 /**
  * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
  * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
@@ -1909,7 +1914,7 @@ export interface OldDecision extends Decision {
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
 export interface BusAnswerResult { seq: number; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
-export interface TellManagerResult { seq: number; deliverable: number }
+export interface TellManagerResult { seq: number; deliverable: Ident }
 /**
  * One rate or usage hold (bus.usageHolds). scope "agent": every member on that agent account (key
  * "agent:<cli>/<credential>") waits, in every team; "member": only that member. until is null for an untimed hold
@@ -1919,7 +1924,7 @@ export interface TellManagerResult { seq: number; deliverable: number }
  */
 export interface UsageHold {
   failedSeq: number;
-  deliverable: number;
+  deliverable: Ident;
   member: string;
   key: string;
   scope: 'agent' | 'member';
@@ -1949,7 +1954,7 @@ export const CLOUD_PACE = 'runs.cloudPace';
 // ---- code ----
 
 /** code.open params: team and member each by name or id (team/teamId, member/memberId); a member is required. */
-export type CodeOpenParams = { team?: string | number; teamId?: number; member?: string | number; memberId?: number };
+export type CodeOpenParams = { team?: string | number; teamId?: TeamUid; member?: string | number; memberId?: number };
 /** code.open: the session id, the clone's root (the member's name for a cloud viewer), the newest change, and whether the clone exists. */
 export interface CodeOpenAnswer { session: string; root: string; latest: { path: string; line: number } | null; clonePresent: boolean }
 /** One entry of code.list. */
@@ -1973,7 +1978,7 @@ export interface CodeDownloadChunk { name: string; base64: string; size: number;
 // ---- concierge ----
 
 /** concierge.send params: no id (or null) starts a new chat; text may be empty only with images; teamId present (even null) sets the chat's team. */
-export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: number | null; images?: MessageImage[] };
+export type ConciergeSendParams = { id?: string | null; text?: string; cli?: string | null; teamId?: TeamUid | null; images?: MessageImage[] };
 /** concierge.setDefaults params: saves what it carries; with none of the three keys it resets the default agent (null). */
 export type ConciergeSetDefaultsParams = { defaultAgent?: string | null; model?: string | null; notesLimit?: number; lessonsLimit?: number };
 
@@ -1985,34 +1990,34 @@ export type DeliverableListState = 'all' | 'open' | 'needs-you' | 'done' | 'clos
  * deliverables.list params, every key optional; goal is a goal's id or "none". tz: an IANA zone whose local day
  * counts.completedToday counts (as stats.workSeries' tz); absent, the core's own zone. An older core ignores it.
  */
-export type DeliverablesListParams = { teamId?: number; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean; tz?: string };
+export type DeliverablesListParams = { teamId?: TeamUid; q?: string; state?: DeliverableListState; goal?: number | 'none'; limit?: number; retros?: boolean; tz?: string };
 
 // ---- docs ----
 
 /** docs.mkdir / docs.rename / docs.upload: the relative path the core gave the folder or file (an upload may get " (2)"). */
 export interface DocPathAnswer { path: string }
 /** docs.upload params: path is the folder (absent: the top); replace overwrites a same-named file. */
-export type DocUploadParams = { teamId: number; path?: string; name: string; base64: string; replace?: boolean };
+export type DocUploadParams = { teamId: TeamUid; path?: string; name: string; base64: string; replace?: boolean };
 
 // ---- git ----
 
 /** A git call's team: its id, or its name (teamId wins when both are sent). */
-export type GitTeamRef = { teamId: number; team?: string } | { team: string; teamId?: number };
+export type GitTeamRef = { teamId: TeamUid; team?: string } | { team: string; teamId?: TeamUid };
 /** A git call on one repository of the team: repo is a writable extra repository's name (absent: the main one). */
-export type GitRepoParams = { teamId: number; repo?: string };
+export type GitRepoParams = { teamId: TeamUid; repo?: string };
 /** git.deleteBranches params: without confirm, a plan; with the plan's token, the delete. unmergedOk names the unmerged branches the person accepted losing. */
-export type GitDeleteBranchesParams = { teamId: number; repo?: string; branches: string[]; remote?: boolean; unmergedOk?: string[]; confirm?: string };
+export type GitDeleteBranchesParams = { teamId: TeamUid; repo?: string; branches: string[]; remote?: boolean; unmergedOk?: string[]; confirm?: string };
 /** git.branchRealign params: repo 'main' or absent is the main repository; expectOld/expectNew refuse a branch that moved since it was shown. */
 export type BranchRealignParams = GitTeamRef & { repo?: string; member: string; expectOld?: string; expectNew?: string };
 /** git.webLink params: team is an id or a name (a numeric text counts as an id). */
-export type GitWebLinkParams = ({ teamId: number; team?: string | number } | { team: string | number; teamId?: number }) & { repo?: string } & GitWebLinkQuery;
+export type GitWebLinkParams = ({ teamId: TeamUid; team?: string | number } | { team: string | number; teamId?: TeamUid }) & { repo?: string } & GitWebLinkQuery;
 
 // ---- integrations ----
 
 /** The plain acknowledgement most integrations.* writes answer. */
 export interface IntegrationOk { ok: true }
 /** integrations.enable / apiEnable / mcpEnable / emailEnable params: offer to every team (all) and/or turn one team on or off (on defaults to true). */
-export type IntegrationEnableParams = { name: string; all?: boolean; teamId?: number; on?: boolean };
+export type IntegrationEnableParams = { name: string; all?: boolean; teamId?: TeamUid; on?: boolean };
 /** integrations.list: the CLIs (catalog and added) and how many asks wait across all teams. */
 export interface IntegrationsListResult { integrations: IntegrationInfo[]; pendingAsks: number }
 /** integrations.detect: the CLI as just looked at (its path, the first line of --version, and "signed in: ..." / "not signed in: ..."). */
@@ -2020,7 +2025,7 @@ export interface CliDetectResult { name: string; path: string; version: string; 
 /** integrations.openLogin: a terminal opened; command is null when the person must open their own terminal there. */
 export interface OpenLoginResult { ok: true; command: string | null }
 /** integrations.discover / discoverStatus / discoverCancel / checklist params; kind absent = cli; teamId (checklist only) null or absent = the default list. */
-export type DiscoverTarget = { name: string; kind?: 'cli' | 'mcp' | 'api'; teamId?: number | null };
+export type DiscoverTarget = { name: string; kind?: 'cli' | 'mcp' | 'api'; teamId?: TeamUid | null };
 /** integrations.saveChecklist params: per-row choices (mcp and api), or a CLI's ticked command paths. */
 export type SaveChecklistParams = DiscoverTarget & { choices?: { path: string; state: ChoiceState }[]; ticked?: string[] };
 /** integrations.saveChecklist: the rules written. */
@@ -2098,7 +2103,7 @@ export interface McpPasteDraft {
   env: { name: string; value: string | null; secret: boolean; needed: boolean }[]; note: string | null;
 }
 /** integrations.saveWatch params: id = edit that watch (resets what it has seen); intervalSec defaults to 300, at least 60. */
-export type WatchSaveParams = { teamId: number; name: string; integration: string; args?: string[]; keyField: string; eventName: string; intervalSec?: number; id?: number };
+export type WatchSaveParams = { teamId: TeamUid; name: string; integration: string; args?: string[]; keyField: string; eventName: string; intervalSec?: number; id?: number };
 // ---- link .. updates ----
 // The answers of the link, logs, members, monitor, network, ops, policy, roles, scripts, skills, stats, tasks, teams,
 // terminal, timeline, tools, triggers and updates methods, one section per area, as the core's handlers write them.
@@ -2143,7 +2148,7 @@ export type MonitorAttention = 'decision' | 'blocked' | 'failed' | 'stopped' | '
  */
 export interface MonitorMemberCard {
   member: MemberRow; state: 'running' | 'idle' | WorkerWaitState; queuePosition: number | null; queueLength: number;
-  queuedInstructions: number; statusLine: string | null; runId: number | null; runStartedAt: string | null;
+  queuedInstructions: number; statusLine: string | null; runId: Ident | null; runStartedAt: string | null;
   lastRunState: string | null; lastRunReason: string | null;
   lease: 'holding' | 'waiting' | null; leaseWhat: string | null; leasePosition: number | null;
   /** The member holds or waits for an interactive terminal session (not a headless run). */
@@ -2157,7 +2162,7 @@ export interface MonitorMemberCard {
   /** Queued: the kernel memory watchdog holds it (null or absent: no such hold). */
   kernelMemoryHold?: KernelMemoryHold | null;
   /** The deliverables the active run's items belong to, oldest first; [] when not running. */
-  runDeliverables: number[];
+  runDeliverables: Ident[];
   attention: MonitorAttention | null;
   /** As AgentCard's: the last run ended on a usage or rate limit; it resumes by itself (older cores: absent). */
   pausedForLimit?: boolean; limitResumesAt?: string | null; limitResetKnown?: boolean | null;
@@ -2176,7 +2181,7 @@ export type MonitorFeedKind = 'instruction' | 'completed' | 'failed' | 'stopped'
  */
 export interface MonitorFeedRow {
   seq: number; kind: MonitorFeedKind; team: string; member: string | null; from: string; text: string | null;
-  deliverable: number; at: string; failureClass?: string | null;
+  deliverable: Ident; at: string; failureClass?: string | null;
 }
 
 /** monitor.messages: the rows after `after` (other message types are skipped) and the log's newest seq. */
@@ -2200,14 +2205,14 @@ export interface MonitorCodeFile { path: string; status: string; oldPath?: strin
 /** What reached a team repository (monitor.codeEvents), oldest first. into: only on merge-team and landed events; branches: only on push events. */
 export interface MonitorCodeEvent {
   id: number; kind: 'commit' | 'merge-team' | 'landed' | 'push'; team: string; member: string | null; branch: string; sha: string;
-  message: string; files: MonitorCodeFile[]; at: string; recordedAt: string; deliverableId: number | null;
+  message: string; files: MonitorCodeFile[]; at: string; recordedAt: string; deliverableId: Ident | null;
   into?: string; branches?: string[];
 }
 
 // ---- network ----
 
 /** network.asks: pending asks unless all is true; teamId narrows to one team. */
-export type NetworkAsksParams = { all?: boolean; teamId?: number };
+export type NetworkAsksParams = { all?: boolean; teamId?: TeamUid };
 
 /**
  * network.answer. ids: every ask of a grouped item (id among them or not); domain: allow the ask's "*.<domain>" instead of
@@ -2255,7 +2260,7 @@ export interface PolicyGlobalInput {
 // ---- skills ----
 
 /** skills.save: adds or replaces a custom skill by name in its scope (teamId null or absent: every team). roles: manager, member or any. */
-export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: number | null };
+export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: TeamUid | null };
 
 // ---- tasks ----
 
@@ -2279,8 +2284,8 @@ export interface TaskDefInput {
  * manager, script or member (what the request said, else read from member). integration is "task:<taskName>".
  */
 export interface TaskAsk {
-  id: number; at: string; integration: string; task: true; taskName: string; teamId: number; member: string;
-  team: string | null; asker: string; command: string; reason: string; deliverable: number; commit: string | null;
+  id: number; at: string; integration: string; task: true; taskName: string; teamId: TeamUid; member: string;
+  team: string | null; asker: string; command: string; reason: string; deliverable: Ident; commit: string | null;
   detail: TaskAskDetail | null;
 }
 
@@ -2314,7 +2319,7 @@ export type TriggerPreviewParams = Partial<TriggerSaveParams> & Pick<TriggerSave
 // ---- teams ----
 
 /** A team's standing approval ("Always approve for this team"). createdBy: who added it; null on an older row. */
-export interface TeamApproval { id: number; teamId: number; text: string; createdAt: string; createdBy: string | null }
+export interface TeamApproval { id: number; teamId: TeamUid; text: string; createdAt: string; createdBy: string | null }
 
 /** One repository of the New team dialog's list: an address the app clones with the person's git, or a folder on this computer. */
 export type TeamNewRepo = { url: string } | { path: string };
@@ -2348,7 +2353,7 @@ export type TeamCreateParams = {
 
 /** teams.create: main = the first repository as given (an address redacted), null with noRepo; added = the names the
  *  other repositories got; key = the team's key (absent from an older core). */
-export interface TeamCreateResult { teamId: number; key?: string | null; main: string | null; added: string[] }
+export interface TeamCreateResult { teamId: TeamUid; key?: string | null; main: string | null; added: string[] }
 
 /**
  * A team's key (teams.keys, teams.setKey, teams.keyNotice): uid never changes; key is 2-10 letters and digits, upper
@@ -2376,14 +2381,14 @@ export type TeamSetDefaultsParams = {
 };
 
 /** teams.hireList / teams.setHireList name the team by teamId, or by team (its id, or its name, case-insensitive). With both, teamId wins. */
-export type TeamHireListTeam = { teamId: number; team?: number | string } | { team: number | string };
+export type TeamHireListTeam = { teamId: TeamUid; team?: number | string } | { team: number | string };
 
 /** teams.delete: the deleted team's name, and what could not be removed from this computer. */
 export interface TeamDeleteResult { deleted: string; left: string[] }
 
 /** teams.reset: the members to reset (by name) and what to clear for each; every flag absent = false. */
 export type TeamResetParams = {
-  teamId: number; members?: string[];
+  teamId: TeamUid; members?: string[];
   dropWaiting?: boolean; clearHome?: boolean; removeClone?: boolean; clearDocuments?: boolean;
 };
 
@@ -2445,7 +2450,7 @@ export interface ScriptDebugPlace { reason: ScriptDebugReason; file: string | nu
 
 /** A run on the wire (scripts.runs, a script's lastRun, the scripts.runChanged push), with the team it ran as. */
 export interface ScriptRun {
-  id: number; scriptId: number; teamId: number; team: string;
+  id: Ident; scriptId: number; teamId: TeamUid; team: string;
   /** "person", "tell", "trigger:<id>", "agent:<member>", "concierge", "program:<name>", or "test:..." for a Test run. */
   startedBy: string;
   status: ScriptRunStatus; exitCode: number | null; reason: string | null;
@@ -2469,12 +2474,12 @@ export interface ScriptRunDetail extends ScriptRun {
 
 /** A team's use of a script (the script is enabled on the team): its member for it, its limits, whether its run goes, its last run. */
 export interface ScriptUse {
-  useId: number; teamId: number; team: string; memberId: number; member: string;
+  useId: number; teamId: TeamUid; team: string; memberId: number; member: string;
   /** Minutes; null: no timeout. */
   timeoutMin: number | null;
   maxTells: number; running: boolean; lastRun: ScriptRun | null;
   /** The newest lines its runs reported (report()), newest first. */
-  reports?: { id: number; runId: number; text: string; test: boolean; at: string }[];
+  reports?: { id: number; runId: Ident; text: string; test: boolean; at: string }[];
 }
 
 /** A script (scripts.list, create, import, enable, disable, settings): teams are the teams that use it (none: Unassigned). */
@@ -2519,7 +2524,7 @@ export interface ScriptDetail extends ScriptSummary {
 export interface ScriptProblem { message: string; file: string | null; line: number | null }
 
 /** A team a Save would leave without integrations script.json names. */
-export interface ScriptBreak { teamId: number; team: string; integrations: string[] }
+export interface ScriptBreak { teamId: TeamUid; team: string; integrations: string[] }
 
 /** scripts.save: not saved (problems, or teams it would break), or saved (disabled: the teams it was disabled on first). */
 export type ScriptSaveResult =
@@ -2557,17 +2562,17 @@ export interface ScriptOk { ok: true }
  * scripts.run / scripts.debugStart params: the team it runs as may be left out when exactly one team uses the script.
  * A type, not an interface: params must stay assignable to a plain record (the remote view's send).
  */
-export type ScriptRunParams = { id: number; teamId?: number };
+export type ScriptRunParams = { id: number; teamId?: TeamUid };
 
 /** scripts.run / scripts.debugStart: whether it started, its run, and why not (or why it waits). */
-export interface ScriptRunStart { started: boolean; runId: number | null; reason: string | null }
+export interface ScriptRunStart { started: boolean; runId: Ident | null; reason: string | null }
 
 /** Settings > Scripts: whether a script's tell may go to another team; how many script runs go at once (1 to 16). */
 export interface ScriptAppSettings { tellOtherTeams: boolean; runLimit: number }
 
 /** A Manager's open proposal: a new script (kind 'new'), or that a script that exists (scriptId) be enabled on its team. */
 export interface ScriptProposal {
-  id: number; teamId: number; team: string; name: string; does: string; replaces: string; trigger: string | null;
+  id: number; teamId: TeamUid; team: string; name: string; does: string; replaces: string; trigger: string | null;
   /** The draft files' paths. */
   files: string[];
   proposedBy: string; createdAt: string;
@@ -2595,7 +2600,7 @@ export interface ScriptDebugFrame { index: number; function: string; file: strin
 export interface ScriptDebugPaused extends ScriptDebugPlace { since: string; holding: string[]; frames?: ScriptDebugFrame[] }
 
 /** scripts.debugState: the script's going Debug run (runId null: none; teamId is then absent). */
-export interface ScriptDebugState { runId: number | null; teamId?: number | null; paused: ScriptDebugPaused | null }
+export interface ScriptDebugState { runId: Ident | null; teamId?: TeamUid | null; paused: ScriptDebugPaused | null }
 
 /** A value of the paused run, cut to size: ref when it can be opened one level further. */
 export interface ScriptDebugValue { type: string; subtype: string | null; text: string; ref: string | null }
