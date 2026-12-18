@@ -74,12 +74,13 @@ public class NamedCardReportTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task NoCard_KeepsTheOldRule_TheNewestOpenCard()
+    public async Task ProgressWithNoCardInTheDeliverable_WritesNoLineOnAnyOpenCard()
     {
         var (a, b, d) = Setup();
         Say(MessageTypes.Progress, new JsonObject { ["status"] = "working" }, "Ada", d);
         await _board.ProjectAsync(Ct);
-        Assert.Equal(Lanes.InProgress, _store.Card(b.Id)!.Lane);
+        Assert.Equal("queued", _store.Card(b.Id)!.Status);
+        Assert.DoesNotContain(_store.Trail(b.Id), t => t.Kind == "progress");
         Assert.Equal("queued", _store.Card(a.Id)!.Status);
         Assert.False(FellBack(b.Id));
     }
@@ -121,8 +122,9 @@ public class NamedCardReportTests : IAsyncDisposable
         await _board.ProjectAsync(Ct);
         Assert.Equal("queued", _store.Card(foreign.Id)!.Status);
         Assert.DoesNotContain(_store.Trail(foreign.Id), t => t.Kind == "progress");
-        Assert.Contains(_store.Trail(b.Id), t => t.Text.Contains("belongs to another team"));
-        Assert.Contains(_store.Trail(b.Id), t => t.Text.Contains("there is no such card"));
+        // A progress line with no usable card and no card in the deliverable writes nothing anywhere.
+        Assert.Equal("queued", _store.Card(b.Id)!.Status);
+        Assert.DoesNotContain(_store.Trail(b.Id), t => t.Kind is "progress" or "comment");
     }
 
     // The member was wrongly on card A (an old card it was still told), works on B: naming B leaves A alone.
@@ -132,12 +134,13 @@ public class NamedCardReportTests : IAsyncDisposable
         var (a, b, d) = Setup();
         Say(MessageTypes.Progress, new JsonObject { ["status"] = "A work" }, "Ada", d);
         await _board.ProjectAsync(Ct);
-        // Without the id the newest card (B) is the one that moved; A is untouched.
+        // Without the id no card moves: the run has no card in its deliverable.
         Assert.Equal("queued", _store.Card(a.Id)!.Status);
+        Assert.Equal("queued", _store.Card(b.Id)!.Status);
         Say(MessageTypes.Blocked, new JsonObject { ["reason"] = "A is stuck", ["card"] = a.Id }, "Ada", d);
         await _board.ProjectAsync(Ct);
         Assert.Equal("blocked", _store.Card(a.Id)!.Status);
-        Assert.Equal("running", _store.Card(b.Id)!.Status);
+        Assert.Equal("queued", _store.Card(b.Id)!.Status);
         Assert.DoesNotContain(_store.Trail(b.Id), t => t.Kind == "blocked");
     }
 
