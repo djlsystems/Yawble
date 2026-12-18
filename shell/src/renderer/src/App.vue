@@ -45,6 +45,7 @@ import CommitChooser from './components/CommitChooser.vue';
 import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
+import BackgroundOpsIndicator from './components/BackgroundOpsIndicator.vue';
 import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
@@ -463,6 +464,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <span v-if="phone" class="title" data-test="phone-title">{{ title }}</span>
         <span class="grow" />
         <button v-if="view === 'teams' && team" class="pill" data-test="ask-concierge" :aria-label="phone ? 'Ask the Concierge' : undefined" @click="askAbout(team.id)"><Icon name="spark" :size="14" /><span class="pill-text">Ask the Concierge</span></button>
+        <BackgroundOpsIndicator :api="api" />
         <button v-if="!api.remote" class="ghost cloud-ind" :class="linkState" data-test="cloud-link-indicator" :title="linkTitle"
           :aria-label="linkTitle" @click="dialog = 'link'">
           <Icon name="cloud" :size="18" :filled="linkState === 'connected'" />
@@ -542,7 +544,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     </main>
 
     <NewTeamDialog v-if="dialog === 'newTeam'" :api="api" @close="dialog = null" @created="created" />
-    <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" @imported="created" />
+    <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" />
     <TeamManageDialog v-if="manageTeam" :api="api" :team="manageTeam" @close="manageTeam = null" @changed="refresh"
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />

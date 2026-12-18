@@ -12,18 +12,16 @@ import type { YawbleApi } from '../../src/shared/ipc';
 const team = (id: number, name: string) => ({ id, name } as TeamSummary);
 const TEAMS = [team(1, 'Alpha'), team(2, 'Beta'), team(3, 'Gamma')];
 
-function mountDialog(opts: { fail?: Set<number>; selected?: number[]; hold?: () => Promise<void>; progress?: () => any } = {}) {
+function mountDialog(opts: { fail?: Set<number>; selected?: number[] } = {}) {
   const calls: { method: string; params: any }[] = [];
   const failing = opts.fail ?? new Set<number>();
   const api = {
     call: async (method: string, params?: any) => {
-      if (method === 'teams.packageProgress') return opts.progress?.() ?? { op: null, step: null, percent: 0, running: false };
       if (method === 'teams.exportEstimate') throw new Error('no estimate');
       calls.push({ method, params });
-      if (method !=='teams.exportTeam') throw new Error(`unexpected ${method}`);
-      await opts.hold?.();
-      if (failing.has(params.teamId)) throw new Error('disk full');
-      return { path: params.path, bytes: 1, key: 'K', name: 'n' };
+      if (method !== 'teams.exportStart') throw new Error(`unexpected ${method}`);
+      if (failing.has(params.teamId)) throw Object.assign(new Error('An export is already running for this team.'), { code: 'busy' });
+      return { opId: 'op' + params.teamId };
     },
     onEvent: () => () => {},
     pickFolder: async () => 'C:\\out',
@@ -61,8 +59,7 @@ describe('Export teams dialog', () => {
           if (params.teamId === 2) return { bytes: 300 * 1024 ** 2, files: 3, leftOut: [] };
           throw new Error('unknown method');
         }
-        if (method === 'teams.packageProgress') return { op: null, step: null, percent: 0, running: false };
-        if (method === 'teams.exportTeam') return { path: params.path, bytes: 1, key: 'K', name: 'n' };
+        if (method === 'teams.exportStart') return { opId: 'op' + params.teamId };
         throw new Error(`unexpected ${method}`);
       },
       onEvent: () => () => {},
@@ -94,86 +91,49 @@ describe('Export teams dialog', () => {
     expect(w.get('[data-test=export-start]').text()).toBe('Export 3 teams');
   });
 
-  it('exports one file per team, in order, and reports it', async () => {
+  it('starts one background export per team (teams.exportStart), then closes with nothing left to wait for', async () => {
     const { w, calls } = mountDialog();
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
+    expect(calls.map((c) => c.method)).toEqual(['teams.exportStart', 'teams.exportStart']);
     expect(calls.map((c) => [c.params.teamId, c.params.path.replace(/\d{4}-\d\d-\d\d/, 'DAY')])).toEqual([
       [1, 'C:\\out\\Alpha-DAY.yawble-team'], [2, 'C:\\out\\Beta-DAY.yawble-team'],
     ]);
-    expect(rowsOf(w)).toEqual(['done', 'done']);
-    expect(w.get('[data-test=export-summary]').text()).toBe('2 exported');
+    expect(Object.keys(calls[0].params).sort()).toEqual(['path', 'teamId']);
+    expect(w.emitted('exported')).toHaveLength(1);
+    expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('one failing does not stop the rest; Retry failed runs only it again', async () => {
+  it('a team that cannot start (busy) is listed with the reason; the rest start; Retry failed starts only it again', async () => {
     const { w, calls, failing } = mountDialog({ fail: new Set([1]) });
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
     expect(rowsOf(w)).toEqual(['failed', 'done']);
-    expect(w.get('[data-test=export-error]').text()).toBe('disk full');
-    expect(w.get('[data-test=export-summary]').text()).toBe('1 exported, 1 failed');
+    expect(w.get('[data-test=export-error]').text()).toBe('An export is already running for this team.');
+    expect(w.get('[data-test=export-summary]').text()).toBe('1 started, 1 could not start');
+    expect(w.emitted('close')).toBeUndefined();
     failing.clear();
     await w.get('[data-test=export-retry]').trigger('click');
     await flushPromises();
     expect(calls.map((c) => c.params.teamId)).toEqual([1, 2, 1]);
     expect(rowsOf(w)).toEqual(['done', 'done']);
     expect(w.find('[data-test=export-retry]').exists()).toBe(false);
+    expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('Cancel stops after the current team; the rest are not started', async () => {
-    let release: () => void = () => {};
-    const { w, calls } = mountDialog({ hold: () => new Promise<void>((r) => { release = r; }) });
+  it('no longer uses the old blocking route or the progress poll', async () => {
+    const { w, calls } = mountDialog({ selected: [1] });
     await w.get('[data-test=export-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(rowsOf(w)).toEqual(['pausing', 'waiting']);
-    await w.get('[data-test=export-cancel]').trigger('click');
-    release();
-    await flushPromises();
-    expect(calls.map((c) => c.params.teamId)).toEqual([1]);
-    expect(rowsOf(w)).toEqual(['done', 'skipped']);
-    expect(w.get('[data-test=export-summary]').text()).toBe('1 exported, 1 not started');
-  });
-
-  it('shows Pausing…, then an Exporting… bar from the core progress, then Done · Paused', async () => {
-    let release: () => void = () => {};
-    let step: any = { op: 'export', step: 'pausing', percent: 0, running: true };
-    const { w } = mountDialog({ selected: [1], hold: () => new Promise<void>((r) => { release = r; }), progress: () => step });
-    await w.get('[data-test=export-pick]').trigger('click');
-    await flushPromises();
-    await w.get('[data-test=export-start]').trigger('click');
-    await flushPromises();
-    expect(w.get('[data-test=export-row]').text()).toContain('Pausing…');
-    step = { op: 'export', step: 'files', percent: 40, running: true };
-    await new Promise((r) => setTimeout(r, 500));
-    await flushPromises();
-    expect(w.get('[data-test=export-row]').text()).toContain('Exporting…');
-    expect((w.get('[data-test=export-bar]').element as HTMLProgressElement).value).toBe(40);
-    release();
-    await flushPromises();
-    expect(w.get('[data-test=export-row]').text()).toContain('Done · Paused');
-    expect(w.find('[data-test=export-bar]').exists()).toBe(false);
-  });
-
-  it('ignores a progress answer of an import', async () => {
-    let release: () => void = () => {};
-    const { w } = mountDialog({ selected: [1], hold: () => new Promise<void>((r) => { release = r; }), progress: () => ({ op: 'import', step: 'rows', percent: 70, running: true }) });
-    await w.get('[data-test=export-pick]').trigger('click');
-    await flushPromises();
-    await w.get('[data-test=export-start]').trigger('click');
-    await new Promise((r) => setTimeout(r, 500));
-    await flushPromises();
-    expect(rowsOf(w)).toEqual(['pausing']);
-    release();
-    await flushPromises();
+    expect(calls.map((c) => c.method)).toEqual(['teams.exportStart']);
   });
 });
-
 describe('the sidebar', () => {
   it('has an Import team entry that asks the window to open the import dialog, and none in a remote view', async () => {
     const base = { view: 'teams', conversations: [], teams: [], conversationId: null, teamId: null, slots: null, remote: false } as any;
