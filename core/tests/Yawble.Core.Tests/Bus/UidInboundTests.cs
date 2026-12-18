@@ -82,7 +82,7 @@ public class UidInboundTests
 
         var plain = new JsonObject { ["runId"] = 12, ["cardId"] = 4 };
         await rig.Ui.ResolveNamesAsync(plain, Ct);
-        Assert.Equal((12L, 4L), (plain["runId"]!.GetValue<long>(), plain["cardId"]!.GetValue<long>()));
+        Assert.Equal((12, 4), (plain["runId"]!.GetValue<int>(), plain["cardId"]!.GetValue<int>()));
     }
 
     [Fact]
