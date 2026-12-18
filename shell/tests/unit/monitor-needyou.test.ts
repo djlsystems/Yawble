@@ -16,9 +16,9 @@ import { MonitorSound, SoundGapMs, type SoundKind } from '../../src/renderer/src
 type State = TeamSnapshot['members'][number]['state'];
 const member = (name: string, state: State = 'idle', statusLine: string | null = null, id = 1) =>
   ({ id, name, role: 'member' as const, state, queued: 0, statusLine, cli: 'claude' });
-const team = (name: string, members: ReturnType<typeof member>[], id = 1): TeamSnapshot => ({ id, name, members });
+const team = (name: string, members: ReturnType<typeof member>[], id = 'tm1'): TeamSnapshot => ({ id, name, members });
 const row = (seq: number, kind: FeedRow['kind'], memberName: string, text: string | null = null, teamName = 'payments'): FeedRow =>
-  ({ seq, kind, team: teamName, member: memberName, from: memberName, text, deliverable: 1, at: new Date().toISOString() });
+  ({ seq, kind, team: teamName, member: memberName, from: memberName, text, deliverable: 'ENG-D1', at: new Date().toISOString() });
 const youFx = (m: MonitorModel) => m.effects.filter((e): e is Extract<Effect, { kind: 'you' }> => e.kind === 'you');
 /** The header's count and the You node's count: the same list's length. */
 const both = (m: MonitorModel) => ({ header: m.counts().needYou, you: m.needYouItems().length });
@@ -65,8 +65,8 @@ describe('needYouItems: one list for the header and the You node', () => {
   it('a mix: a member asking and also asking for a host is two items; listed by kind', () => {
     const m = new MonitorModel();
     m.reconcile([
-      team('payments', [member('Ana', 'decision'), member('Bo', 'failed')], 1),
-      team('alpha', [member('Cy', 'decision'), member('Di', 'blocked')], 2),
+      team('payments', [member('Ana', 'decision'), member('Bo', 'failed')], 'tm1'),
+      team('alpha', [member('Cy', 'decision'), member('Di', 'blocked')], 'tm2'),
     ], 0);
     m.setAsks([
       { key: 'n:1', kind: 'network', team: 'payments', member: 'Ana', label: 'registry.npmjs.org' },
@@ -229,7 +229,7 @@ function api(): YawbleApi {
   return {
     call: async (method: string) => {
       switch (method) {
-        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 3, running: 0, queued: 0 }] } as any;
+        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 3, running: 0, queued: 0 }] } as any;
         case 'teams.agents': return [card(1, 'DeveloperAna', 'decision'), card(2, 'TesterBo', 'failed'), card(3, 'DeveloperCy', null, 'running')] as any;
         case 'monitor.messages': return { end: 0, messages: [] } as any;
         case 'monitor.steps': return { end: 0, pending: false, steps: [] } as any;

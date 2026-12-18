@@ -21,7 +21,7 @@ import { readOnly } from '../remoteAccess';
  * (IntegrationApiSection); an MCP server its sign-in and secrets (IntegrationMcpSection); a CLI its terminal login
  * (IntegrationCliLogin).
  */
-const props = defineProps<{ api?: YawbleApi; kind: 'cli' | 'mcp' | 'api'; name: string; teams: TeamSummary[]; initialScope?: number | null; website?: boolean }>();
+const props = defineProps<{ api?: YawbleApi; kind: 'cli' | 'mcp' | 'api'; name: string; teams: TeamSummary[]; initialScope?: string | null; website?: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>();
 useEscapeClose(() => emit('close'));
 const api = resolveApi(props.api);
@@ -90,7 +90,7 @@ async function offer(params: Record<string, unknown>) {
   finally { busy.value = false; }
 }
 const setAll = (on: boolean) => offer({ all: on });
-const setTeam = (teamId: number, on: boolean) => offer({ teamId, on });
+const setTeam = (teamId: string, on: boolean) => offer({ teamId, on });
 
 /** A discover ran its CLI's status command too: show the new sign-in state here and on the card. */
 async function discovered() {

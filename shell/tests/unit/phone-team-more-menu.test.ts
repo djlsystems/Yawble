@@ -30,7 +30,7 @@ beforeEach(() => {
 let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; deliverablesRequest.value = null; document.body.innerHTML = ''; });
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 function fakeApi(): YawbleApi {
   return {
     getInfo: async () => { throw new Error('no'); },
@@ -86,7 +86,7 @@ describe('the team ⋯ menu on a phone', () => {
     await flushPromises();
     expect(w.find('[data-test=team-more-menu]').exists()).toBe(false);
     expect(dialogTitles()).toEqual([]);
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1' });
     expect(deliverablesRequest.value?.deliverable ?? null).toBeNull();  });
 
   it('the Deliverables item is still labelled Deliverables and its tooltip says it opens the Deliverables page', async () => {

@@ -195,6 +195,38 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void TheKillSwitch_IsAChangeOnTheLink_NeverAVisitors_AndTheHelloSaysSo()
+    {
+        Assert.True(RemoteAccess.OnAllowList("computer.killSwitch"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["computer.killSwitch"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Full));
+        Assert.Equal("killSwitch", CloudLink.KillSwitchCap);
+        Assert.Contains("killSwitch", CloudLink.Hello()["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task TheKillSwitch_OnTheLink_RunsOnlyOnTheKillSwitchSession()
+    {
+        await using var fx = new Fixture();
+        var ok = await fx.CallAsync("kill-switch", 1, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Null(ok["error"]);
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        var other = await fx.CallAsync("v2", 2, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Equal("remote_refused", other["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(CloudLink.KillSwitchRefusal, other["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("the Kill Switch can be thrown over the link only by an Org Admin, from the cloud's Kill Switch", CloudLink.KillSwitchRefusal);
+
+        var visitor = await fx.CallAsync("kill-switch", 3, "computer.killSwitch", new JsonObject(), "read");
+        Assert.Equal(Visitor, visitor["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        // The window's own call does not pass the link.
+        Assert.Null(RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Full));
+    }
+
+    [Fact]
     public void RenamingATeam_IsAFullViewersChange()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.rename"));
@@ -246,7 +278,7 @@ public class RemoteAccessLevelTests
     {
         var hello = CloudLink.Hello();
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
-        Assert.Equal(["access", "summary", "logsTail", "actions"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
         Assert.NotNull(hello["name"]);
         Assert.NotNull(hello["os"]);
         Assert.NotNull(hello["version"]);

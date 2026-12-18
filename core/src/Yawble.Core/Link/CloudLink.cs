@@ -1139,7 +1139,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves = false)
     {
-        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
+        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, KillSwitchCap);
         if (deviceList) caps.Add(DeviceListLink.Cap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
@@ -1171,6 +1171,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>The capability: logs.tail / logs.untail and the logs.tailEntry push.</summary>
     public const string LogsTailCap = "logsTail";
+
+    /// <summary>The capability: computer.killSwitch (pause every team, stop every run). The cloud tells an older computer apart by it.</summary>
+    public const string KillSwitchCap = "killSwitch";
 
     /// <summary>Each viewer session's access (full | read) as its latest call said, while the link is connected.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sessionAccess = new(StringComparer.Ordinal);
@@ -1255,6 +1258,8 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         var refusal = RemoteAccess.Refusal(method, parameters, access);
         // Enrolment is a person's browser's: never the site's own session.
         if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod or DeviceKeys.RemoveMethod && session == HubSession) refusal = DeviceRefusedForSite;
+        // Access alone cannot tell an Org Admin from a Workgroup Owner: only the cloud's own kill-switch session may throw it.
+        if (refusal is null && method == "computer.killSwitch" && session != KillSwitchSession) refusal = KillSwitchRefusal;
         if (refusal is not null)
         {
             reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = refusal };
@@ -1311,8 +1316,14 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
+    /// <summary>The session the cloud throws the Kill Switch on, only for an Org Admin.</summary>
+    public const string KillSwitchSession = "kill-switch";
+
+    /// <summary>What any other session reads for computer.killSwitch over the link.</summary>
+    public const string KillSwitchRefusal = "the Kill Switch can be thrown over the link only by an Org Admin, from the cloud's Kill Switch";
+
     /// <summary>What the site's own session reads for device.enroll or device.status: enrolment is a person's browser's.</summary>
-    public const string DeviceRefusedForSite = "device enrolment is for a person's browser, not the cloud site's own calls";
+    public const string DeviceRefusedForSite ="device enrolment is for a person's browser, not the cloud site's own calls";
 
     /// <summary>
     /// A Yuri call held for the window's answer: until it is answered, or its <c>ts</c> leaves the window (checked by the

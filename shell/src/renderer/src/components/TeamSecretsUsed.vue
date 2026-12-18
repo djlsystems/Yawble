@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { SecretsManifest } from '../../../shared/coreTypes';
+import type { SecretsManifest, TeamUid } from '../../../shared/coreTypes';
 import { TEAM_SECRETS_MANIFEST } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { resolveApi } from '../api';
@@ -11,7 +11,7 @@ import LoadingNote from './LoadingNote.vue';
  * names, the Connections its integrations reach (with the names of their fields, a secret one marked) and the agent
  * programs its members use. No value is shown or fetched. An older core without it: nothing is shown.
  */
-const props = defineProps<{ teamId: number; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const api = resolveApi(props.api);
 
 const manifest = ref<SecretsManifest | null>(null);

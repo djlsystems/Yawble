@@ -28,7 +28,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const oauthConn = (o: Partial<Connection> = {}): Connection => ({
   id: 9, name: 'acme sign-in', kind: 'oauth', status: 'works', statusReason: null, testedAt: null, usedBy: ['acme'],
   fields: [
@@ -42,7 +42,7 @@ const oauthConn = (o: Partial<Connection> = {}): Connection => ({
 const apiRow = (oauth: Partial<NonNullable<ApiRow['oauth']>> = {}): ApiRow => ({
   kind: 'http', name: 'acme', baseUrl: 'https://api.acme.test/', docsUrl: null, specUrl: null, title: null,
   connection: { id: 9, name: 'acme sign-in', status: 'works' },
-  auth: { type: 'oauth2', name: null, description: null }, signIn: null, status: null, all: false, teams: [3],
+  auth: { type: 'oauth2', name: null, description: null }, signIn: null, status: null, all: false, teams: ['tm3'],
   counts: { allowed: 2, ask: 0, off: 0, undecided: 0 },
   oauth: { authorizeUrl: 'https://login.acme.test/authorize', tokenUrl: 'https://login.acme.test/token', neededScopes: ['read', 'write'], missingScopes: [], ...oauth },
 });

@@ -39,7 +39,7 @@ const COMMITS: CommitMatch[] = [
   { team: 'cloud', repo: null, fullId: SHARED, title: 'Shared: the base both teams have', pushed: true },
 ];
 const resolve = (ids: string[]) => ({ max: 200, results: ids.map((id) => ({ id: id.toLowerCase(), valid: true,
-  matches: COMMITS.filter((c) => c.fullId.startsWith(id.toLowerCase())).map((c) => ({ ...c, teamId: 1, shortId: c.fullId.slice(0, 12) })) })) });
+  matches: COMMITS.filter((c) => c.fullId.startsWith(id.toLowerCase())).map((c) => ({ ...c, teamId: 'tm1', shortId: c.fullId.slice(0, 12) })) })) });
 
 function fakeCore(extra: Record<string, (p: any) => unknown> = {}) {
   const calls: { method: string; params: any }[] = [];
@@ -177,7 +177,7 @@ describe('commit links only for confirmed commits', () => {
   });
 
   it('the answer read as the contract gives it; an ID left out or a malformed match is no commit; repo null is main', () => {
-    const m = { team: 'payments', teamId: 1, repo: null, fullId: ADA.toUpperCase(), shortId: ADA.slice(0, 12), title: 't', pushed: false };
+    const m = { team: 'payments', teamId: 'tm1', repo: null, fullId: ADA.toUpperCase(), shortId: ADA.slice(0, 12), title: 't', pushed: false };
     const answer = { max: 200, results: [{ id: 'abc1234', valid: true, matches: [m] }, { id: 'ff00aa1', valid: true, matches: [{ title: 'no id' }] }] } as any;
     expect(answerMatches(answer, 'ABC1234')).toEqual([{ ...m, fullId: ADA }]);
     expect(answerMatches(answer, 'ff00aa1')).toEqual([]);
@@ -314,8 +314,8 @@ describe('every place IDs appear renders a confirmed link', () => {
 
   it('a card\'s trail (CardPanel), with the trail\'s hand-back and comment lines', async () => {
     const card: BoardCard = {
-      id: 5, team: 'payments', teamId: 1, member: 'DeveloperAda', item: 'B074', title: 'Links', body: `Body names ${LOCAL.slice(0, 7)}.`, status: 'done', lane: 'done',
-      placed: true, awaitingManager: false, deliverable: 3, createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2,
+      id: 5, team: 'payments', teamId: 'tm1', member: 'DeveloperAda', item: 'B074', title: 'Links', body: `Body names ${LOCAL.slice(0, 7)}.`, status: 'done', lane: 'done',
+      placed: true, awaitingManager: false, deliverable: 'ENG-D3', createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2,
     } as BoardCard;
     const detail = { ...card, trail: [
       { id: 1, at: '2026-11-18T19:00:00Z', source: 'DeveloperAda', kind: 'handback', text: `Handed back: ${said}` },
@@ -344,7 +344,7 @@ describe('every place IDs appear renders a confirmed link', () => {
   });
 
   it('a deliverable\'s handback (the Deliverables page\'s pane: what was delivered)', async () => {
-    const row = paneRow({ id: 10, title: 'Partial refunds', status: 'completed' });
+    const row = paneRow({ id: 'ENG-D10', title: 'Partial refunds', status: 'completed' });
     const handback = { seq: 4, at: '2026-11-18T19:00:00Z', kind: 'handback', from: 'DeveloperAda', member: 'DeveloperAda', text: said };
     core = fakeCore({ 'deliverables.get': () => ({ deliverable: row, cards: [], messages: [handback], spec: null, backlog: true }) });
     configureCommitResolve({ api: core.api });

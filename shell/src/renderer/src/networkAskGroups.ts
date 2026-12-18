@@ -18,7 +18,7 @@ export interface NetworkAskGroup {
    */
   domainPattern: string | null;
   /** The card the item's asks came from (the core's `card`); null when not known. */
-  card: number | null;
+  card: string | number | null;
 }
 
 const keyOf = (a: NetworkAsk) => `${a.teamId}\u0000${a.member}\u0000${a.group ? `g:${a.group}` : `d:${a.domain || a.host}`}`;
@@ -32,7 +32,7 @@ export function groupAsks(asks: NetworkAsk[]): NetworkAskGroup[] {
     if (!g) groups.set(key, (g = { key, asks: [], hosts: [], domainPattern: null, card: null }));
     g.asks.push(a);
     if (!g.hosts.includes(a.host)) g.hosts.push(a.host);
-    g.card ??= typeof a.card === 'number' ? a.card : null;
+    g.card ??= typeof a.card === 'string' || typeof a.card === 'number' ? a.card : null;
   }
   for (const g of groups.values()) g.domainPattern = domainPatternOf(g.asks);
   return [...groups.values()];

@@ -5,10 +5,10 @@ import App from '../../src/renderer/src/App.vue';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const teams = [
-  { id: 1, name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },
-  { id: 2, name: 'waiting', repoPath: null, members: 2, running: 0, queued: 2 },
-  { id: 3, name: 'held', repoPath: null, members: 2, running: 0, queued: 0, paused: true },
-  { id: 4, name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0 },
+  { id: 'tm1', name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },
+  { id: 'tm2', name: 'waiting', repoPath: null, members: 2, running: 0, queued: 2 },
+  { id: 'tm3', name: 'held', repoPath: null, members: 2, running: 0, queued: 0, paused: true },
+  { id: 'tm4', name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0 },
 ];
 
 function api(): YawbleApi {

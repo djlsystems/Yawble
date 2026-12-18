@@ -36,13 +36,13 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 
 /** The core as it answers: a mailbox on for team 3 (and one that is not), and its policy kept like the core keeps it. */
 function mailApi(o: { refuse?: (p: any) => string | null; policy?: Partial<EmailSendPolicy> } = {}) {
-  let policy: EmailSendPolicy = { name: 'Support', teamId: 3, team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 4, ...o.policy };
+  let policy: EmailSendPolicy = { name: 'Support', teamId: 'tm3', team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 4, ...o.policy };
   const answers: Record<string, (p: any) => unknown> = {
     'integrations.emailList': () => [
-      { id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: [3] },
-      { id: 2, name: 'Billing', kind: 'email', connectionId: 12, connection: null, enabledAll: false, teamIds: [9] },
+      { id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: ['tm3'] },
+      { id: 2, name: 'Billing', kind: 'email', connectionId: 12, connection: null, enabledAll: false, teamIds: ['tm9'] },
     ],
-    'integrations.emailPolicy': (p) => { expect(p).toEqual({ name: 'Support', teamId: 3 }); return policy; },
+    'integrations.emailPolicy': (p) => { expect(p).toEqual({ name: 'Support', teamId: 'tm3' }); return policy; },
     'integrations.emailPolicySet': (p) => {
       const why = o.refuse?.(p);
       if (why) throw new Error(`CoreRpcError[bad_params]: ${why}`);
@@ -56,7 +56,7 @@ function mailApi(o: { refuse?: (p: any) => string | null; policy?: Partial<Email
 
 const sets = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'integrations.emailPolicySet').map((c) => c.params);
 async function mountBoxes(api: YawbleApi) {
-  const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+  const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
   await flushPromises();
   return w;
 }
@@ -77,7 +77,7 @@ describe('Team settings > Integrations: a mailbox send policy', () => {
     const call = whole.call as (m: string, p?: Record<string, unknown>) => Promise<unknown>;
     const mail = api.call as (m: string, p?: Record<string, unknown>) => Promise<unknown>;
     whole.call = ((m: string, p?: Record<string, unknown>) => (m.startsWith('integrations.email') ? mail(m, p) : call(m, p))) as YawbleApi['call'];
-    const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+    const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
     const w = mount(TeamManageDialog, { props: { team, api: whole }, global: { stubs: { IntegrationDialog: true, Modal: { template: '<div><slot /></div>' } } } });
     await flushPromises();
     await w.find('[data-test=manage-tab-integrations]').trigger('click');
@@ -99,9 +99,9 @@ describe('Team settings > Integrations: a mailbox send policy', () => {
     await w.find('[data-test="mailbox-remove-@example.com"]').trigger('click');
     await flushPromises();
     expect(sets(calls)).toEqual([
-      { name: 'Support', teamId: 3, recipients: ['@example.com'] },
-      { name: 'Support', teamId: 3, recipients: ['@example.com', 'pat@example.org'] },
-      { name: 'Support', teamId: 3, recipients: ['pat@example.org'] },
+      { name: 'Support', teamId: 'tm3', recipients: ['@example.com'] },
+      { name: 'Support', teamId: 'tm3', recipients: ['@example.com', 'pat@example.org'] },
+      { name: 'Support', teamId: 'tm3', recipients: ['pat@example.org'] },
     ]);
     await w.find('[data-test="mailbox-remove-pat@example.org"]').trigger('click');
     await flushPromises();
@@ -141,7 +141,7 @@ describe('Team settings > Integrations: a mailbox send policy', () => {
     expect((w.find('[data-test=mailbox-mode-ask]').element as HTMLInputElement).checked).toBe(true);
     await w.find('[data-test=mailbox-mode-send]').setValue(true);
     await flushPromises();
-    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 3, mode: 'ask' }, { name: 'Support', teamId: 3, mode: 'send' }]);
+    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 'tm3', mode: 'ask' }, { name: 'Support', teamId: 'tm3', mode: 'send' }]);
   });
 
   it('refuses caps out of range before asking, saves good ones, and shows the core refusal of a cap', async () => {
@@ -162,7 +162,7 @@ describe('Team settings > Integrations: a mailbox send policy', () => {
     expect(await caps('20', '2.5')).toBe('The per-run cap is a whole number from 1 to 100.');
     expect(sets(calls)).toEqual([]);
     expect(await caps('20', '5')).toBeNull();
-    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 3, dailyCap: 20, runCap: 5 }]);
+    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 'tm3', dailyCap: 20, runCap: 5 }]);
     expect(w.find('[data-test=mailbox-sent]').text()).toBe('Sent in the last 24 hours: 4 of 20');
     expect(await caps('999', '5')).toBe(CORE_DAILY_CAP);
   });

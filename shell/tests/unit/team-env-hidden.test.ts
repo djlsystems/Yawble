@@ -11,7 +11,7 @@ import { ENV_HIDDEN, ENV_HIDDEN_HINT, ENV_UNREADABLE, ENV_UNREADABLE_HINT, envEn
 // the computer keeps the real one. A value the computer cannot read (saved on another computer) arrives with the
 // unreadable marker: the view asks for it again, and a save leaves it as it is until a new value is typed. Fakes only.
 
-const team = { id: 4, name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+const team = { id: 'tm4', name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
 
 function fakeApi(env: Record<string, string>) {
   const calls: { method: string; params: any }[] = [];

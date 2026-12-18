@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import type { TeamHost } from '../../../shared/coreTypes';
+import type { TeamHost, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, removeTeamHost, resolveApi, teamHosts, when } from '../api';
 import LoadingNote from './LoadingNote.vue';
@@ -13,7 +13,7 @@ import { domainAllowNote } from '../hostChecks';
  * "Allow for this team" on a network request adds to it: a host, or a domain allow ("*.digicert.com", every subdomain of digicert.com). Each host says who added it, how and when, and has Remove
  * (policy.removeTeamHost; the core audits it). A failed call shows its own error and the list is read again.
  */
-const props = defineProps<{ teamId: number; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = resolveApi(props.api);
 

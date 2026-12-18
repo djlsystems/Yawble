@@ -23,7 +23,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
  * failed stay failures.
  */
 
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -111,12 +111,12 @@ describe("MemberPane: the member's last run", () => {
 type State = TeamSnapshot['members'][number]['state'];
 const snap = (name: string, state: State) => ({ id: 1, name, role: 'member' as const, state, queued: 0, statusLine: null, cli: 'claude' });
 const row = (seq: number, kind: FeedRow['kind'], m: string, extra: Partial<FeedRow> = {}): FeedRow =>
-  ({ seq, kind, team: 'payments', member: m, from: m, text: null, deliverable: 1, at: new Date().toISOString(), ...extra });
+  ({ seq, kind, team: 'payments', member: m, from: m, text: null, deliverable: 'ENG-D1', at: new Date().toISOString(), ...extra });
 
 describe('Monitor: a stopped run never needs you', () => {
   it('a stopped member raises no Needs you item; a failed one does', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'stopped'), snap('Bo', 'failed')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'stopped'), snap('Bo', 'failed')] }], 0);
     const items = m.needYouItems();
     expect(items.map((i) => [i.kind, i.member])).toEqual([['failed', 'Bo']]);
     expect(m.counts().needYou).toBe(1);
@@ -127,7 +127,7 @@ describe('Monitor: a stopped run never needs you', () => {
 
   it('feed kind "stopped": a neutral burst and "stopped" float; no cross home, no fail burst, no you', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running')] }], 0);
     m.apply(row(1, 'instruction', 'Ana', { from: 'Manager', text: 'card 12: do it' }), 1);
     m.effects.length = 0;
     m.apply(row(2, 'stopped', 'Ana'), 2);
@@ -138,7 +138,7 @@ describe('Monitor: a stopped run never needs you', () => {
 
   it('feed kind "failed" with failureClass "stopped" plays as stopped; a real failure still crosses', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running'), snap('Bo', 'running')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running'), snap('Bo', 'running')] }], 0);
     m.apply(row(1, 'failed', 'Ana', { failureClass: 'stopped' }), 1);
     expect(m.activity[0]).toMatchObject({ verb: 'run stopped by you', tone: 'stopped' });
     expect(m.effects.some((e) => 'color' in e && e.color === 'fail')).toBe(false);
@@ -151,13 +151,13 @@ describe('Monitor: a stopped run never needs you', () => {
 
   it('no fail sound for a stopped run; a failed run still sounds', () => {
     const quiet = new MonitorModel();
-    quiet.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running')] }], 0);
+    quiet.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running')] }], 0);
     quiet.apply(row(1, 'stopped', 'Ana'), 1);
     const s = new MonitorSound(() => {});
     s.on = true;
     expect(s.hear(quiet.effects, 10_000)).toEqual([]);
     const loud = new MonitorModel();
-    loud.reconcile([{ id: 1, name: 'payments', members: [snap('Bo', 'running')] }], 0);
+    loud.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Bo', 'running')] }], 0);
     loud.apply(row(1, 'failed', 'Bo'), 1);
     const s2 = new MonitorSound(() => {});
     s2.on = true;
@@ -180,8 +180,8 @@ describe('Monitor: a stopped run never needs you', () => {
 
 // The board: the core sets a stopped run's card to status "stopped", in In Progress (or To Do), never Needs you.
 const boardCard = (over: Partial<BoardCard> = {}): BoardCard => ({
-  id: 12, team: 'payments', teamId: 1, member: 'DeveloperMarlo', item: 'B097', title: 'Stop it', body: '', status: 'stopped', lane: 'in-progress',
-  placed: true, awaitingManager: false, deliverable: 3, createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2, ...over,
+  id: 12, team: 'payments', teamId: 'tm1', member: 'DeveloperMarlo', item: 'B097', title: 'Stop it', body: '', status: 'stopped', lane: 'in-progress',
+  placed: true, awaitingManager: false, deliverable: 'ENG-D3', createdAt: '2026-11-18T19:00:00Z', updatedAt: '2026-11-18T19:00:00Z', trailCount: 2, ...over,
 });
 
 describe('Board: a stopped run line reads Stopped in a neutral colour', () => {
@@ -253,7 +253,7 @@ describe('the remote (Cloud Link) view shows the same', () => {
     expect(w.get('[data-test=agent-face-state]').text()).toBe('Stopped');
   });
   it('the Teams list tile over the remote API: the stopped member wears the neutral ring and says Stopped', async () => {
-    const w = mount(TeamMembers, { props: { teamId: 1, api: fakeApi(true, [stoppedCard(), card({ member: { ...member, id: 8, name: 'TesterKofi' }, attention: 'failed', lastRunState: 'failed', lastRunFailureClass: 'credential' })]), fallback: '' } });
+    const w = mount(TeamMembers, { props: { teamId: 'tm1', api: fakeApi(true, [stoppedCard(), card({ member: { ...member, id: 8, name: 'TesterKofi' }, attention: 'failed', lastRunState: 'failed', lastRunFailureClass: 'credential' })]), fallback: '' } });
     mounted.push(w);
     await flushPromises();
     const faces = w.findAll('[data-test=team-member]');

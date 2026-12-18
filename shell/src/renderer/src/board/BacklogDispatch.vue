@@ -1,7 +1,7 @@
 <script lang="ts">
 /** Where the item goes: a team, or a new team with its name, repository and Manager's agent (kept by the page while the form is closed). */
 export interface DispatchChoice {
-  target: number | 'new';
+  target: TeamUid | 'new';
   newTeam: { name: string; cli: string; repo: string };
 }
 </script>
@@ -9,7 +9,7 @@ export interface DispatchChoice {
 <script setup lang="ts">
 // A backlog item's dispatch form: to a team or a new one; an item still in flight asks once before it goes again.
 import { computed, ref } from 'vue';
-import type { BacklogItem, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { CoreMethod } from '../../../shared/methods';
 import BusyLabel from '../components/BusyLabel.vue';
 

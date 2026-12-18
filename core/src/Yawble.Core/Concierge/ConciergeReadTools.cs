@@ -64,6 +64,7 @@ public sealed class ConciergeReadTools(
     public async Task<string> CallAsync(string name, JsonObject args, CancellationToken ct)
     {
         if ((actsRemote ?? remote) && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
+        await TeamNames.NameUidAsync(bus, args, ct); // a team named by its uid is the team by that name
         var text = name switch
         {
             "backlog_list" => await BacklogListAsync(new RpcArgs(args).Flag("archived", fromText: true), ct),
@@ -131,10 +132,12 @@ public sealed class ConciergeReadTools(
         catch (Ipc.RpcException) { /* said below */ }
         var counted = overview?["needsYou"] is JsonValue c && c.TryGetValue<int>(out var n) ? n : alerts.Count;
         var sb = new StringBuilder($"Needs you: {counted} counted, {alerts.Count} listed in the bell (newest first, at most 50). Same list as app.overview.\n");
+        // One id form: a team by its uid, a deliverable and a question by their identifiers (the bell's own whole numbers are turned).
+        var keys = await bus.TeamKeysForScreenAsync(ct);
         foreach (var a in alerts)
         {
             var kind = S(a, "kind");
-            var id = S(a, "id");
+            var id = NeedsYouIds.Show(kind, S(a, "id"), S(a, "teamId") is { Length: > 0 } alertUid ? alertUid : null, keys);
             var guide = NeedsYouGuide.For(kind);
             sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             foreach (var (label, value) in NamedIds(kind, id, S(a, "fingerprint"))) sb.Append($" | {label}: {value}");
@@ -151,7 +154,10 @@ public sealed class ConciergeReadTools(
             var dismissed = kept.OfType<JsonObject>().ToList();
             sb.AppendLine(dismissed.Count == 0 ? "Dismissed items: none." : "Dismissed items (hidden in the bell until their fingerprint changes; dismissing is not answering):");
             foreach (var d in dismissed)
-                sb.AppendLine($"- [{S(d, "kind")}] id: {S(d, "id")} | fingerprint: {Clip(S(d, "fingerprint"), 160)} | dismissed: yes{string.Concat(NamedIds(S(d, "kind"), S(d, "id"), S(d, "fingerprint")).Select(x => $" | {x.Label}: {x.Value}"))}");
+            {
+                var shown = NeedsYouIds.Show(S(d, "kind"), S(d, "id"), null, keys);
+                sb.AppendLine($"- [{S(d, "kind")}] id: {shown} | fingerprint: {Clip(S(d, "fingerprint"), 160)} | dismissed: yes{string.Concat(NamedIds(S(d, "kind"), shown, S(d, "fingerprint")).Select(x => $" | {x.Label}: {x.Value}"))}");
+            }
         }
         sb.AppendLine("This is the state as of this call; check the live state of what an item names before acting, and say so if it has moved on.");
         return sb.ToString().TrimEnd();
@@ -166,15 +172,19 @@ public sealed class ConciergeReadTools(
                 yield return ("request", id);
                 break;
             case "stalled" when id.Split('/') is [var team, var deliverable]:
-                yield return ("team id", team);
+                yield return ("team uid", team);
                 yield return ("deliverable", deliverable);
                 break;
             case "card" when id.Split('/') is [_, var del]:
                 yield return ("deliverable", del);
-                if (fingerprint.Length > 0) yield return ("cards", fingerprint);
+                // The cards left out, by identifier when the deliverable's own is (ENG-D41: its team's key is ENG).
+                if (fingerprint.Length > 0)
+                    yield return ("cards", Teams.Ident.Read(del) is { Key: { } cardKey }
+                        ? string.Join(",", fingerprint.Split(',').Select(n => long.TryParse(n, out var cardNumber) ? Teams.Ident.Format(cardKey, Teams.IdentKind.Card, cardNumber) : n))
+                        : fingerprint);
                 break;
             case "release" when id.Split('/') is [var rt, var platform]:
-                yield return ("team id", rt);
+                yield return ("team uid", rt);
                 yield return ("platform", platform);
                 break;
         }
@@ -305,7 +315,7 @@ public sealed class ConciergeReadTools(
             sb.AppendLine(S(lane, "id") == "done" && doneTotal > inLane.Count
                 ? $"{S(lane, "label")} ({doneTotal}, the newest {inLane.Count} listed):"
                 : $"{S(lane, "label")} ({inLane.Count}):");
-            foreach (var c in inLane.OrderBy(c => S(c, "team")).ThenBy(c => c["id"]!.GetValue<long>()))
+            foreach (var c in inLane.OrderBy(c => S(c, "team")).ThenBy(c => ConciergeIds.Number(c["id"]) ?? 0))
             {
                 sb.Append($"- card {S(c, "id")} [{S(c, "team")}{(S(c, "member") is { Length: > 0 } m ? "/" + m : "")}] {S(c, "title")} ({StatusText(c)}");
                 if (S(c, "item") is { Length: > 0 } item) sb.Append($", from {item}");
@@ -531,7 +541,7 @@ public sealed class ConciergeReadTools(
         if (runs.Count == 0) return "Runs' processes and memory: no run is going.";
         var parts = runs.OfType<JsonObject>().Select(o =>
         {
-            var runId = o["runId"] is JsonValue v && v.TryGetValue<long>(out var id) ? $" (run {id.ToString(CultureInfo.InvariantCulture)})" : "";
+            var runId = o["runId"] is JsonValue v && (v.TryGetValue<string>(out var id) ? id : v.TryGetValue<long>(out var number) ? number.ToString(CultureInfo.InvariantCulture) : null) is { Length: > 0 } shown ? $" (run {shown})" : "";
             var count = o["processes"]?.GetValue<int>() ?? 0;
             var mb = o["memoryMb"]?.GetValue<double>() ?? 0;
             return $"{S(o, "team")}/{S(o, "member")}{runId}: {count} process{(count == 1 ? "" : "es")}, {mb.ToString("0.#", CultureInfo.InvariantCulture)} MB";
@@ -564,10 +574,13 @@ public sealed class ConciergeReadTools(
 
     private async Task<string> IntegrationsAsync(CancellationToken ct)
     {
-        var teams = (await bus.TeamsAsync(ct)).ToDictionary(t => t.Id, t => t.Name);
+        var allTeams = await bus.TeamsAsync(ct);
+        // The answer names a team by its uid; the whole number is read too.
+        var teams = allTeams.ToDictionary(t => t.Id.ToString(CultureInfo.InvariantCulture), t => t.Name);
+        foreach (var t in allTeams.Where(t => t.Uid is { Length: > 0 })) teams[t.Uid!.ToLowerInvariant()] = t.Name;
         string Teams(JsonObject o) =>
             o["all"]?.GetValue<bool>() == true ? "all teams"
-            : (o["teams"] as JsonArray ?? []).Select(t => teams.TryGetValue(t!.GetValue<long>(), out var n) ? n : "team " + t).ToList() is { Count: > 0 } l ? string.Join(", ", l) : "no team";
+            : (o["teams"] as JsonArray ?? []).Select(t => t?.ToString().ToLowerInvariant() is { } k && teams.TryGetValue(k, out var n) ? n : "team " + t).ToList() is { Count: > 0 } l ? string.Join(", ", l) : "no team";
         string Status(JsonObject o) => S(o, "status") is { Length: > 0 } s ? s : "not checked yet";
         // A Connection, an API's or a website's: its name and status only (the list RPCs never read a secret; a masked
         // value is in 'fields[].shown' of integrations.connections, which is never read here).

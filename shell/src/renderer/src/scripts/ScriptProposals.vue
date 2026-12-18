@@ -11,7 +11,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import type { ScriptSummary } from './scripts';
 
 export interface ScriptProposal {
-  id: number; teamId: number; team: string; name: string; does: string; replaces: string; trigger: string | null; files: string[]; proposedBy: string; createdAt: string;
+  id: number; teamId: string; team: string; name: string; does: string; replaces: string; trigger: string | null; files: string[]; proposedBy: string; createdAt: string;
   /** 'enable': the script exists (scriptId) and the Manager asks that it be enabled on its team. */
   kind?: 'new' | 'enable'; scriptId?: number | null;
 }

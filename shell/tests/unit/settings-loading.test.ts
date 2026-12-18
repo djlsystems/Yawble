@@ -65,7 +65,7 @@ const claude: DetectedCli = {
   cliId: 'claude', found: true, launcherPath: '/bin/claude', executablePath: '/opt/claude/2.2.0', version: '2.2.0', installKind: 'native',
   readOnlyFolders: ['/opt/claude'], configFolders: ['/home/u/.claude'], problems: [], installHelp: '',
 };
-const team = { id: 1, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 };
+const team = { id: 'tm1', name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 };
 
 let wrapper: VueWrapper | null = null;
 afterEach(() => { wrapper?.unmount(); wrapper = null; });

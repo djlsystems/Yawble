@@ -5,7 +5,7 @@ import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
-const team = { id: 7, name: 'Alpha', repoPath: null, members: 1, running: 0, queued: 0, paused: false, archived: false } as TeamSummary;
+const team = { id: 'tm7', name: 'Alpha', repoPath: null, members: 1, running: 0, queued: 0, paused: false, archived: false } as TeamSummary;
 
 function mountWith(startResult: () => unknown) {
   const calls: Array<[string, any]> = [];
@@ -31,7 +31,7 @@ describe('Teams tile Export', () => {
     expect(btn.attributes('aria-label')).toBe('Export Alpha');
     await btn.trigger('click');
     await flushPromises();
-    expect(calls.filter(([m]) => m === 'teams.exportStart')).toEqual([['teams.exportStart', { teamId: 7, path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
+    expect(calls.filter(([m]) => m === 'teams.exportStart')).toEqual([['teams.exportStart', { teamId: 'tm7', path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
     expect(calls.some(([m]) => m === 'teams.exportTeam')).toBe(false);
     expect(w.get('[data-test=teams-exported]').text()).toContain('started');
     expect(w.find('[data-test=teams-action-error]').exists()).toBe(false);

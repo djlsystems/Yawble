@@ -36,7 +36,7 @@ function answerConfirm(answer: boolean) {
   return stubConfirm(() => answer);
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const conn = (o: Partial<Connection> = {}): Connection => ({
   id: 7, name: 'Pets key', kind: 'secret', fields: [{ key: 'token', label: 'API key or token', secret: true, shown: 'pets••••••a9Qz', set: true }],
   status: 'works', statusReason: null, testedAt: null, usedBy: ['pets'], ...o,
@@ -44,7 +44,7 @@ const conn = (o: Partial<Connection> = {}): Connection => ({
 const apiRow = (o: Partial<ApiRow> = {}): ApiRow => ({
   kind: 'http', name: 'pets', baseUrl: 'https://api.pets.test/v1', docsUrl: null, specUrl: null, title: 'Pets', connection: { id: 7, name: 'Pets key', status: 'works' },
   auth: { type: 'bearer', name: null, description: null }, signIn: { label: 'Token', description: 'Send it as a bearer token.', fields: [{ key: 'token', label: 'Token', secret: true }] },
-  status: 'read 14 actions from the OpenAPI spec', all: false, teams: [3], counts: { allowed: 9, ask: 5, off: 0, undecided: 0 }, ...o,
+  status: 'read 14 actions from the OpenAPI spec', all: false, teams: ['tm3'], counts: { allowed: 9, ask: 5, off: 0, undecided: 0 }, ...o,
 });
 const node = (path: string, o: Record<string, unknown> = {}) => ({
   path, parent: '', name: path, depth: 1, summary: `does ${path}`, hasChildren: false, class: 'readonly', source: 'rule', reason: 'GET', state: 'free', ticked: false, tickedFrom: null,
@@ -439,13 +439,13 @@ describe('APIs and Connections', () => {
   });
 
   it('TeamIntegrationsTab_ListsApisOfferedToTheTeam', async () => {
-    const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+    const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
     const { api } = fakeApi({
       'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [], 'teams.push': () => ({ on: false, origin: null }),
       'teams.repos': () => ({ main: null, extras: [] }), 'teams.approvals': () => [],
       'integrations.list': () => ({ integrations: [], pendingAsks: 0 }),
       'integrations.mcpList': () => [],
-      'integrations.apiList': () => [apiRow({ teams: [3] }), apiRow({ name: 'other', teams: [9] }), apiRow({ name: 'everyone', all: true, teams: [], counts: null })],
+      'integrations.apiList': () => [apiRow({ teams: ['tm3'] }), apiRow({ name: 'other', teams: ['tm9'] }), apiRow({ name: 'everyone', all: true, teams: [], counts: null })],
     });
     const w = mount(TeamManageDialog, { props: { team, api }, global: { stubs: { IntegrationDialog: true, Modal: { template: '<div><slot /></div>' } } } });
     await flushPromises();
@@ -458,7 +458,7 @@ describe('APIs and Connections', () => {
     // The dialog's file is fetched when it is first opened.
     await vi.waitFor(() => expect(w.findComponent(IntegrationDialog).exists()).toBe(true));
     const dlg = w.findComponent(IntegrationDialog);
-    expect(dlg.props()).toMatchObject({ kind: 'api', name: 'pets', initialScope: 3 });
+    expect(dlg.props()).toMatchObject({ kind: 'api', name: 'pets', initialScope: 'tm3' });
   });
 });
 
@@ -709,24 +709,24 @@ describe('Add API: look up one address, and path parameters from the sign-in', (
     const { api, calls } = fakeApi({
       'integrations.connections': () => [mail, conn()],
       'integrations.emailList': () => mailboxes,
-      'integrations.emailSave': (p) => { const m = { id: 1, name: p.name, kind: 'email', connectionId: p.connectionId, connection: null, enabledAll: false, teamIds: [] as number[] }; mailboxes = [m]; return m; },
-      'integrations.emailEnable': (p) => { const m = mailboxes[0]; m.teamIds = p.on ? [...m.teamIds, p.teamId] : m.teamIds.filter((t: number) => t !== p.teamId); return { ok: true }; },
+      'integrations.emailSave': (p) => { const m = { id: 1, name: p.name, kind: 'email', connectionId: p.connectionId, connection: null, enabledAll: false, teamIds: [] as string[] }; mailboxes = [m]; return m; },
+      'integrations.emailEnable': (p) => { const m = mailboxes[0]; m.teamIds = p.on ? [...m.teamIds, p.teamId] : m.teamIds.filter((t: string) => t !== p.teamId); return { ok: true }; },
     });
     const w = mount(ConnectionsPanel, { props: { api, teams } });
     await flushPromises();
     expect(w.find('[data-test=connection-mailbox-7]').exists()).toBe(false);
-    const box = w.find('[data-test=connection-mailbox-11-team-3]');
+    const box = w.find('[data-test=connection-mailbox-11-team-tm3]');
     expect((box.element as HTMLInputElement).checked).toBe(false);
     await box.setValue(true);
     await flushPromises();
     expect(calls.filter((c) => c.method.startsWith('integrations.email') && c.method !== 'integrations.emailList').map((c) => [c.method, c.params])).toEqual([
       ['integrations.emailSave', { name: 'Support inbox', connectionId: 11 }],
-      ['integrations.emailEnable', { name: 'Support inbox', teamId: 3, on: true }],
+      ['integrations.emailEnable', { name: 'Support inbox', teamId: 'tm3', on: true }],
     ]);
-    expect((w.find('[data-test=connection-mailbox-11-team-3]').element as HTMLInputElement).checked).toBe(true);
-    await w.find('[data-test=connection-mailbox-11-team-3]').setValue(false);
+    expect((w.find('[data-test=connection-mailbox-11-team-tm3]').element as HTMLInputElement).checked).toBe(true);
+    await w.find('[data-test=connection-mailbox-11-team-tm3]').setValue(false);
     await flushPromises();
     expect(calls.filter((c) => c.method === 'integrations.emailSave')).toHaveLength(1);
-    expect(calls.filter((c) => c.method === 'integrations.emailEnable').at(-1)!.params).toEqual({ name: 'Support inbox', teamId: 3, on: false });
+    expect(calls.filter((c) => c.method === 'integrations.emailEnable').at(-1)!.params).toEqual({ name: 'Support inbox', teamId: 'tm3', on: false });
   });
 });

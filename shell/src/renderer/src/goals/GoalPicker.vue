@@ -5,14 +5,14 @@
 // once per mount; after a new goal the page is told (goalsChanged) or the list is read again. A Visitor's select is
 // disabled (v-change).
 import { computed, onMounted, ref, watch } from 'vue';
-import type { Goal, GoalRef } from '../../../shared/coreTypes';
+import type { Goal, GoalRef, Ident } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { vChange } from '../remoteAccess';
 import GoalDialog from './GoalDialog.vue';
 import { goalsApi } from './goals';
 
-const props = defineProps<{ api: YawbleApi; deliverable: number; goal?: GoalRef | null; goals?: readonly Goal[] | null; compact?: boolean }>();
+const props = defineProps<{ api: YawbleApi; deliverable: Ident; goal?: GoalRef | null; goals?: readonly Goal[] | null; compact?: boolean }>();
 const emit = defineEmits<{ changed: [goal: GoalRef | null]; goalsChanged: [] }>();
 
 const NewGoal = 'new';

@@ -34,8 +34,8 @@ afterEach(() => { for (const s of scenes.splice(0)) s.destroy(); document.body.i
 type Inner = { frame: (t: number) => void; sim: { alpha: () => number } };
 
 const member = (name: string, role: 'manager' | 'member' = 'member') => ({ id: 1, name, role, state: 'running' as const, queued: 0, statusLine: null, cli: 'claude' });
-const wf = (id: number, busy: string[] = []): DeliverableSummary =>
-  ({ id, title: `Deliverable ${id}`, owner: null, state: 'open', undeclared: false, busy, ending: null, startedAt: new Date(0).toISOString(), lastAt: new Date(id * 1000).toISOString(), messages: 2 });
+const wf = (n: number, busy: string[] = []): DeliverableSummary =>
+  ({ id: `ENG-D${n}`, title: `Deliverable ${n}`, owner: null, state: 'open', undeclared: false, busy, ending: null, startedAt: new Date(0).toISOString(), lastAt: new Date(n * 1000).toISOString(), messages: 2 });
 const edit = (id: number, team: string, m: string, target: string): StepRow => ({ id, at: new Date().toISOString(), team, member: m, run: 1, kind: 'edit', tool: 'Edit', target });
 
 function wall(w = 1280, h = 800, teamCount = 2) {
@@ -48,8 +48,8 @@ function wall(w = 1280, h = 800, teamCount = 2) {
   const scene = new MonitorScene(canvas);
   scenes.push(scene);
   const teams: TeamSnapshot[] = [
-    { id: 1, name: 'payments', members: [member('Manager', 'manager'), member('DeveloperAda'), member('TesterBen')] },
-    { id: 2, name: 'checkout', members: [member('Manager', 'manager'), member('DeveloperCleo')] },
+    { id: 'tm1', name: 'payments', members: [member('Manager', 'manager'), member('DeveloperAda'), member('TesterBen')] },
+    { id: 'tm2', name: 'checkout', members: [member('Manager', 'manager'), member('DeveloperCleo')] },
   ].slice(0, teamCount);
   const m = new MonitorModel();
   m.reconcile(teams, 0);
@@ -115,7 +115,7 @@ describe('the canvas says when the wall is at rest', () => {
   it('a new member wakes it ("false"), and it settles again', () => {
     const o = wall();
     expect(o.untilStill(30_000)).not.toBeNull();
-    const more = o.teams.map((t) => (t.id === 1 ? { ...t, members: [...t.members, member('ReviewerZoe')] } : t));
+    const more = o.teams.map((t) => (t.id === 'tm1' ? { ...t, members: [...t.members, member('ReviewerZoe')] } : t));
     o.scene.setTeams(more);
     o.run(20);
     expect(o.canvas.dataset.settled, 'new nodes wake the forces').toBe('false');
@@ -153,7 +153,7 @@ describe('the canvas says when the wall is at rest', () => {
   it('a focus moves the camera ("camera idle" false) and it arrives again', () => {
     const o = wall();
     expect(o.untilStill(30_000)).not.toBeNull();
-    o.scene.setFocus(1);
+    o.scene.setFocus('tm1');
     o.run(20);
     expect(o.canvas.dataset.cameraIdle, 'easing to the focused team').toBe('false');
     expect(o.untilStill(30_000)).not.toBeNull();

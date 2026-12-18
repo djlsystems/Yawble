@@ -22,7 +22,7 @@ const { default: MonitorView } = await import('../../src/renderer/src/monitor/Mo
 const ids = new Map<string, number>();
 const idOf = (member: string) => ids.get(member) ?? (ids.set(member, 7000 + ids.size), ids.get(member)!);
 const run = (member: string, memoryMb: number, processes = 3, team = 'payments'): RunUsage =>
-  ({ teamId: 1, team, member, runId: idOf(member), processes, memoryMb });
+  ({ teamId: 'tm-1', team, member, runId: idOf(member), processes, memoryMb });
 const answer = (runs: RunUsage[]) => ({ at: '2026-12-06T18:00:00Z', runs });
 
 describe('formatting', () => {
@@ -61,14 +61,14 @@ describe('reading the answer', () => {
 
   it('keeps the run id as the core sends it (a number); null, missing or not a number: the team/member key', () => {
     const got = readRunProcesses({ at: 'x', runs: [
-      { teamId: 4, team: 'payments', member: 'A', runId: 812, processes: 2, memoryMb: 10 },
-      { teamId: 0, team: 'concierge', member: 'Concierge', runId: null, processes: 1, memoryMb: 5 },
+      { teamId: 'tm-4', team: 'payments', member: 'A', runId: 812, processes: 2, memoryMb: 10 },
+      { teamId: '', team: 'concierge', member: 'Concierge', runId: null, processes: 1, memoryMb: 5 },
       { team: 'payments', member: 'B', processes: 1, memoryMb: 5 },
-      { teamId: 4, team: 'payments', member: 'C', runId: '813', processes: 1, memoryMb: 5 },
-      { teamId: 4, team: 'payments', member: 'D', runId: Number.NaN, processes: 1, memoryMb: 5 },
+      { teamId: 'tm-4', team: 'payments', member: 'C', runId: '813', processes: 1, memoryMb: 5 },
+      { teamId: 'tm-4', team: 'payments', member: 'D', runId: Number.NaN, processes: 1, memoryMb: 5 },
     ] });
     expect(got?.map((r) => r.runId)).toEqual([812, 'concierge/Concierge', 'payments/B', 'payments/C', 'payments/D']);
-    expect(got?.map((r) => r.teamId)).toEqual([4, 0, 0, 4, 4]); // 0: not a team's run, or none sent
+    expect(got?.map((r) => r.teamId)).toEqual(['tm-4', '', '', 'tm-4', 'tm-4']); // empty: not a team's run, or none sent
   });
 
   it('reads with runs.processes by its name and no parameters', async () => {
@@ -175,7 +175,7 @@ describe('the poll', () => {
 
 describe('on the Monitor', () => {
   const card = (id: number, name: string, state: string) => ({
-    member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+    member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
     state, queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: state === 'running' ? `r-${name}` : null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
   });
@@ -187,8 +187,8 @@ describe('on the Monitor', () => {
       call: async (method: string) => {
         calls.push(method);
         switch (method) {
-          case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 3, running: 1, queued: 0 }] } as any;
-          case 'monitor.snapshot': return [{ id: 1, name: 'payments', members: Object.entries(states).map(([n, s], i) => card(i + 1, n, s)) }] as any;
+          case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 3, running: 1, queued: 0 }] } as any;
+          case 'monitor.snapshot': return [{ id: 'tm1', name: 'payments', members: Object.entries(states).map(([n, s], i) => card(i + 1, n, s)) }] as any;
           case 'monitor.messages': return { end: 0, messages: [] } as any;
           case 'monitor.steps': return { end: 0, pending: false, steps: [] } as any;
           case 'runs.processes': return processes() as any;

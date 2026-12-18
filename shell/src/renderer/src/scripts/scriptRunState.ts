@@ -2,6 +2,7 @@
 // Stop; and a Debug run: the breakpoints, where the run is paused, and the moves (continue, step) sent to it.
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
+import type { Ident, TeamUid } from '../../../shared/coreTypes';
 import { errorCode, errorText } from '../api';
 import type { Busy } from '../busy';
 import { confirmDialog } from '../confirm';
@@ -20,7 +21,7 @@ export interface ScriptRunDeps {
   busy: Busy;
   open: Ref<ScriptDetail | null>;
   /** The team the open script is run as; null for an Unassigned script. */
-  runAs: Ref<number | null>;
+  runAs: Ref<TeamUid | null>;
   runTeam: ComputedRef<ScriptDetail['teams'][number] | null>;
   error: Ref<string | null>;
   note: Ref<string | null>;
@@ -58,7 +59,7 @@ export function useScriptRun(d: ScriptRunDeps) {
   }
 
   /** Shows a run and its output. A run that is gone (an old run is deleted) is said, and the list is read again. */
-  async function showRun(id: number, again = true) {
+  async function showRun(id: Ident, again = true) {
     try {
       const r = await (api.call('scripts.runGet', { runId: id }) as Promise<ScriptRun>);
       run.value = r;
@@ -79,7 +80,7 @@ export function useScriptRun(d: ScriptRunDeps) {
     note.value = null;
     try {
       await d.flushWrite();
-      const r: { started: boolean; runId: number | null; reason: string | null } = await api.call(debugRun ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, teamId: runAs.value });
+      const r: { started: boolean; runId: Ident | null; reason: string | null } = await api.call(debugRun ? 'scripts.debugStart' : 'scripts.run', { id: open.value.id, teamId: runAs.value });
       if (r.started && open.value?.use) open.value.use.ranLive = true;
       if (r.runId != null) { run.value = null; log.value = ''; await showRun(r.runId); }
       if (!r.started && r.reason) note.value = r.reason;

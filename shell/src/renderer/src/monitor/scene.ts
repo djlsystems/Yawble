@@ -1,5 +1,5 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation } from 'd3-force';
-import type { UsageHold } from '../../../shared/coreTypes';
+import type { Ident, UsageHold } from '../../../shared/coreTypes';
 import { cardText, holdForMember } from '../usageHolds';
 import { LayoutDefaults, type LayoutSettings } from './layout';
 import { Palette } from './palette';
@@ -121,7 +121,7 @@ export class MonitorScene {
   private reducedMotion: boolean;
   private density: Density = 'lively';
   /** The focused team's id (TeamSnapshot.id), or null. */
-  private focusId: number | null = null;
+  private focusId: string | number | null = null;
   /** The effects drawn in the last frame (capped by density and focus), for the tests and the hover. */
   drawn: Effect[] = [];
   /** The effects alive on the wall. A new list, or a push onto this one, wakes the wall. */
@@ -143,7 +143,7 @@ export class MonitorScene {
   onHover: (h: SceneHover | null) => void = () => {};
   onPick: (key: string | null) => void = () => {};
   /** A deliverable node was clicked (not dragged): its team and its deliverable's id. */
-  onOpenDeliverable: (team: string, id?: number) => void = () => {};
+  onOpenDeliverable: (team: string, id?: Ident) => void = () => {};
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -189,13 +189,15 @@ export class MonitorScene {
    * Zooms to one team (its TeamSnapshot.id) and dims the rest; null leaves focus. Entering or leaving fits once, even
    * pinned; while focused, the camera's fit aims at that team only.
    */
-  setFocus(teamId: number | null): void {
-    const id = typeof teamId === 'number' && Number.isFinite(teamId) ? teamId : null;
+  setFocus(teamId: string | number | null): void {
+    // A team is named by its uid string; a finite number (an older core) still works.
+    const id = typeof teamId === 'string' ? (teamId.trim() ? teamId : null)
+      : typeof teamId === 'number' && Number.isFinite(teamId) ? teamId : null;
     if (id === this.focusId) return;
     this.focusId = id;
     this.fit();
   }
-  get focus(): number | null { return this.focusId; }
+  get focus(): string | number | null { return this.focusId; }
 
   /** The focused team's name in lower case (as in the keys), or null; a focus on a team that is gone is none. */
   focusTeam(): string | null {
@@ -310,7 +312,7 @@ export class MonitorScene {
       if (n.kind === 'wf') {
         const hub = this.nodes.get(teamKey(n.team));
         const dx = hub ? n.x! - hub.x! : 1, dy = hub ? n.y! - hub.y! : 0, d = Math.hypot(dx, dy) || 1;
-        this.wfGhosts.set(k, { x: n.x!, y: n.y!, hue: n.hue, id: n.wf?.id ?? 0, outX: dx / d, outY: dy / d, gone: now, hub: hub ? hub.key : null, dx, dy });
+        this.wfGhosts.set(k, { x: n.x!, y: n.y!, hue: n.hue, id: n.wf?.id ?? '', outX: dx / d, outY: dy / d, gone: now, hub: hub ? hub.key : null, dx, dy });
       }
       this.nodes.delete(k);
     }
@@ -490,7 +492,7 @@ export class MonitorScene {
   }))(() => this);
 
   /** The deliverable nodes on the wall now (for the tests): key, its deliverable's id, the members it is tied to, and its label as drawn now. */
-  deliverableNodes(): { key: string; id: number; to: string[]; status: string; label: string; box: LabelBox | null; x: number; y: number }[] {
+  deliverableNodes(): { key: string; id: Ident; to: string[]; status: string; label: string; box: LabelBox | null; x: number; y: number }[] {
     const { labels } = this.wfLabelPlan();
     return [...this.nodes.values()].filter((n) => n.kind === 'wf').map((n) => {
       const l = labels.get(n.key) ?? null;

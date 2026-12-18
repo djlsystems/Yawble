@@ -8,7 +8,7 @@ import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 // The Managers' proposals of scripts on the Scripts page: what each says, the three answers, and that the list follows
 // the core's "proposals changed" event. A fake core only.
 const proposal: ScriptProposal = {
-  id: 4, teamId: 3, team: 'Ops', name: 'Build and check', does: 'Builds the solution and runs the tests.', replaces: 'The same checks in deliverables 12, 15 and 19.',
+  id: 4, teamId: 'tm-3', team: 'Ops', name: 'Build and check', does: 'Builds the solution and runs the tests.', replaces: 'The same checks in deliverables 12, 15 and 19.',
   trigger: 'every push', files: ['main.js', 'script.json'], proposedBy: 'Manager', createdAt: '2026-11-28T10:00:00Z',
 };
 

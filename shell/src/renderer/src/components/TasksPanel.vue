@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type {
-  AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary,
-} from '../../../shared/coreTypes';
+import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
@@ -28,7 +26,7 @@ import TaskAskCard from './TaskAskCard.vue';
 const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; /** One team's own Settings tab: no Team picker. */ single?: boolean }>();
 const api = resolveApi(props.api);
 
-const teamId = ref<number | null>(props.teams[0]?.id ?? null);
+const teamId = ref<TeamUid | null>(props.teams[0]?.id ?? null);
 const teamName = computed(() => props.teams.find((t) => t.id === teamId.value)?.name ?? null);
 const tasks = ref<HostTaskInfo[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
@@ -83,7 +81,7 @@ function resetForm() { editing.value = null; formError.value = null; }
 function openForm(name: string) { formError.value = null; editing.value = name; }
 
 /** The team the panel shows, for a change: every action needs one (the core refuses teamId null). */
-function team(): number {
+function team(): TeamUid {
   if (teamId.value === null) throw new Error('Pick a team first.');
   return teamId.value;
 }

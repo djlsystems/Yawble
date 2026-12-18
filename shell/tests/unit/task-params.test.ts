@@ -24,8 +24,8 @@ const detail = (over: Partial<TaskAskDetail> = {}): TaskAskDetail => ({
   asker: 'manager', origin: 'person', confirmed: true, place: 'repo', repo: 'main', branch: 'main', scripts: ['scripts/test-ref.ps1'], secrets: [], ...over,
 });
 const ask = (d: Partial<TaskAskDetail> = {}, over: Partial<IntegrationAsk> = {}): IntegrationAsk => ({
-  id: 7, at: '2026-12-05T10:00:00Z', integration: 'task:test-ref', teamId: 3, member: 'Site/Manager', command: 'task test-ref', reason: 'Test the commit of card 12.',
-  deliverable: 0, task: true, taskName: 'test-ref', commit: 'abcdef1234567890', team: 'Site', asker: 'manager', detail: detail(d), ...over,
+  id: 7, at: '2026-12-05T10:00:00Z', integration: 'task:test-ref', teamId: 'tm3', member: 'Site/Manager', command: 'task test-ref', reason: 'Test the commit of card 12.',
+  deliverable: 'ENG-D0', task: true, taskName: 'test-ref', commit: 'abcdef1234567890', team: 'Site', asker: 'manager', detail: detail(d), ...over,
 });
 
 describe('the words of a parameter', () => {
@@ -148,9 +148,9 @@ function fakeApi(answers: Record<string, (params: Record<string, unknown> | unde
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const runOf = (id: number, over: Partial<TaskRun> = {}): TaskRun => ({
-  id, task: 'test-ref', teamId: 3, state: 'done', startedAt: '2026-12-05T10:00:00Z', endedAt: '2026-12-05T10:02:00Z', commit: 'abcdef1234567890', headAfter: null,
+  id, task: 'test-ref', teamId: 'tm3', state: 'done', startedAt: '2026-12-05T10:00:00Z', endedAt: '2026-12-05T10:02:00Z', commit: 'abcdef1234567890', headAfter: null,
   definitionHash: null, filesHash: null, program: 'C:\\pwsh.exe', exitCode: 0, timedOut: false, killedBy: null, outputBytes: 10, truncated: false, logPath: null,
   dirtyAfter: null, askId: null, requestedBy: 'ops/Manager', missingEnv: null, ...over,
 });

@@ -52,9 +52,9 @@ public class TellDeliverableAndOpenPathTests
         {
             var root = await r.Engine.PersonTellAsync("Alpha", "Manager", "first thing", ct: Ct);
             var sent = await Call(r, "bus.tellManager", new JsonObject { ["teamId"] = r.TeamId, ["text"] = "and also this", ["deliverableId"] = root.Seq });
-            Assert.Equal(root.Seq, sent["deliverable"]!.GetValue<long>());
-            Assert.NotEqual(root.Seq, sent["seq"]!.GetValue<long>());
-            Assert.Contains(r.Db.OpenStore().Deliverable(root.Seq), m => m.Seq == sent["seq"]!.GetValue<long>());
+            Assert.Equal(root.Seq, WireId.Number(sent["deliverable"]));
+            Assert.NotEqual(root.Seq, WireId.Number(sent["seq"]));
+            Assert.Contains(r.Db.OpenStore().Deliverable(root.Seq), m => m.Seq == WireId.Number(sent["seq"]));
         }
     }
 
@@ -90,8 +90,8 @@ public class TellDeliverableAndOpenPathTests
         {
             var first = await Call(r, "bus.tellManager", new JsonObject { ["teamId"] = r.TeamId, ["text"] = "one" });
             var second = await Call(r, "bus.tellManager", new JsonObject { ["teamId"] = r.TeamId, ["text"] = "two" });
-            Assert.NotEqual(first["deliverable"]!.GetValue<long>(), second["deliverable"]!.GetValue<long>());
-            Assert.Equal(second["seq"]!.GetValue<long>(), second["deliverable"]!.GetValue<long>());
+            Assert.NotEqual(WireId.Number(first["deliverable"]), WireId.Number(second["deliverable"]));
+            Assert.Equal(WireId.Number(second["seq"]), WireId.Number(second["deliverable"]));
         }
     }
 

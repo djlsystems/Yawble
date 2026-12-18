@@ -32,7 +32,7 @@ afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); applyRemote
 
 function open(answers: Record<string, Answer>) {
   const f = fakeApi(answers);
-  const w = mount(TeamRenameDialog, { props: { team: { id: 4, name: 'Web Platform' }, api: f.api }, attachTo: document.body });
+  const w = mount(TeamRenameDialog, { props: { team: { id: 'tm4', name: 'Web Platform' }, api: f.api }, attachTo: document.body });
   wrappers.push(w);
   return { w, ...f };
 }
@@ -78,17 +78,17 @@ describe('the Rename dialog', () => {
     expect(disabled(w)).toBe(false);
     await save(w).trigger('click');
     await flushPromises();
-    expect(of('teams.rename').map((c) => c.params)).toEqual([{ teamId: 4, name: 'Payments' }]);
+    expect(of('teams.rename').map((c) => c.params)).toEqual([{ teamId: 'tm4', name: 'Payments' }]);
     expect(w.emitted('renamed')).toEqual([['Payments']]);
     expect(w.emitted('close')).toHaveLength(1);
   });
 
   it('a letter-case change alone is a rename', async () => {
-    const { w, of } = open({ 'teams.rename': (p: any) => ({ teamId: 4, name: p.name, key: 'WP', folder: 'WP' }) });
+    const { w, of } = open({ 'teams.rename': (p: any) => ({ teamId: 'tm4', name: p.name, key: 'WP', folder: 'WP' }) });
     await w.get('[data-test=team-rename-name]').setValue('web platform');
     await w.get('[data-test=team-rename-name]').trigger('keydown', { key: 'Enter' });
     await flushPromises();
-    expect(of('teams.rename')[0]!.params).toEqual({ teamId: 4, name: 'web platform' });
+    expect(of('teams.rename')[0]!.params).toEqual({ teamId: 'tm4', name: 'web platform' });
   });
 
   it.each([
@@ -175,7 +175,7 @@ describe('the Rename dialog', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await flushPromises();
       expect(w.emitted('close')).toBeUndefined();
-      p.resolve({ teamId: 4, name: 'Payments', key: 'WP', folder: 'Web Platform' });
+      p.resolve({ teamId: 'tm4', name: 'Payments', key: 'WP', folder: 'Web Platform' });
       await flushPromises();
       expect(w.emitted('renamed')).toEqual([['Payments']]);
       expect(w.emitted('close')).toHaveLength(1);
@@ -183,7 +183,7 @@ describe('the Rename dialog', () => {
 
     it('inside Settings > Team, Escape during the rename keeps the dialog, which then shows the refusal', async () => {
       const p = pending();
-      const team = { id: 4, name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+      const team = { id: 'tm4', name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
       const f = fakeApi({
         'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
         'teams.rename': p.answer,
@@ -219,10 +219,10 @@ describe('the Rename dialog', () => {
 });
 
 describe('Settings > Team', () => {
-  const team = { id: 4, name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+  const team = { id: 'tm4', name: 'Web Platform', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
   const answers: Record<string, Answer> = {
     'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
-    'teams.rename': (p: any) => ({ teamId: 4, name: p.name, key: 'WP', folder: 'Web Platform' }),
+    'teams.rename': (p: any) => ({ teamId: 'tm4', name: p.name, key: 'WP', folder: 'Web Platform' }),
   };
 
   it('Rename opens the dialog; a rename shows the new name in Settings at once and tells the page', async () => {
@@ -237,7 +237,7 @@ describe('Settings > Team', () => {
     await dialog.get('[data-test=team-rename-name]').setValue('Payments');
     await dialog.get('[data-test=team-rename-save]').trigger('click');
     await flushPromises();
-    expect(f.of('teams.rename').map((c) => c.params)).toEqual([{ teamId: 4, name: 'Payments' }]);
+    expect(f.of('teams.rename').map((c) => c.params)).toEqual([{ teamId: 'tm4', name: 'Payments' }]);
     expect(w.findComponent(TeamRenameDialog).exists()).toBe(false);
     expect(w.get('[data-test=team-general-name]').text()).toBe('Payments');
     expect(w.emitted('changed')!.length).toBeGreaterThan(0);

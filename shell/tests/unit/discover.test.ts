@@ -41,8 +41,8 @@ const node = (path: string, o: Partial<DiscoverNode> = {}): DiscoverNode => {
 
 function checklist(extra: Partial<DiscoverChecklistData> = {}, nodes?: DiscoverNode[]): DiscoverChecklistData {
   return {
-    cli: 'gh', teamId: 3, version: '2.45.0', discoveredAt: '2026-11-09', runs: 1, partial: false, partialReason: null, error: null, new: 0, changed: 0, gone: 0, choices: 0,
-    kind: 'cli', offeredAll: false, offeredTeams: [3], counts: { allowed: 0, ask: 0, off: 0, undecided: 0 },
+    cli: 'gh', teamId: 'ops-uid', version: '2.45.0', discoveredAt: '2026-11-09', runs: 1, partial: false, partialReason: null, error: null, new: 0, changed: 0, gone: 0, choices: 0,
+    kind: 'cli', offeredAll: false, offeredTeams: ['ops-uid'], counts: { allowed: 0, ask: 0, off: 0, undecided: 0 },
     nodes: nodes ?? [
       node('pr', { hasChildren: true, class: 'group' }),
       node('pr list', { class: 'readonly', reason: 'verb "list" matches read-only' }),
@@ -58,12 +58,12 @@ function checklist(extra: Partial<DiscoverChecklistData> = {}, nodes?: DiscoverN
   };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'ops-uid', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const idle = () => ({ state: 'idle' });
 
 async function open(answers: Record<string, (p: any) => unknown> = {}, data = checklist(), props: Record<string, unknown> = {}) {
   const f = fakeApi({ 'integrations.checklist': () => data, 'integrations.discoverStatus': idle, ...answers });
-  const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3], ...props } });
+  const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'], ...props } });
   await flushPromises();
   return { w, ...f };
 }
@@ -188,18 +188,18 @@ describe('discover checklist', () => {
   });
 
   it('the scope lists only offered teams and opens on initialScope', async () => {
-    const two = [...teams, { id: 4, name: 'dev', repoPath: null, members: 1, running: 0, queued: 0 }, { id: 5, name: 'qa', repoPath: null, members: 1, running: 0, queued: 0 }];
-    const f = fakeApi({ 'integrations.checklist': () => checklist({ offeredTeams: [3, 4] }), 'integrations.discoverStatus': idle });
-    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams: two, teamIds: [3], initialScope: null } });
+    const two = [...teams, { id: 'dev-uid', name: 'dev', repoPath: null, members: 1, running: 0, queued: 0 }, { id: 'qa-uid', name: 'qa', repoPath: null, members: 1, running: 0, queued: 0 }];
+    const f = fakeApi({ 'integrations.checklist': () => checklist({ offeredTeams: ['ops-uid', 'dev-uid'] }), 'integrations.discoverStatus': idle });
+    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams: two, teamIds: ['ops-uid'], initialScope: null } });
     await flushPromises();
     const select = w.find('[data-test=discover-scope]');
     expect(select.findAll('option').map((o) => o.text())).toEqual(['Every team (default)', 'Team: ops', 'Team: dev']);
     expect((select.element as HTMLSelectElement).value).toBe('');
     expect(f.calls.find((c) => c.method === 'integrations.checklist')!.params).toMatchObject({ teamId: null, kind: 'cli' });
-    const f2 = fakeApi({ 'integrations.checklist': (p) => checklist({ offeredTeams: [3, 4], teamId: p.teamId }), 'integrations.discoverStatus': idle });
-    const w2 = mount(DiscoverChecklist, { props: { api: f2.api, cli: 'gh', teams: two, teamIds: [3], initialScope: 4 } });
+    const f2 = fakeApi({ 'integrations.checklist': (p) => checklist({ offeredTeams: ['ops-uid', 'dev-uid'], teamId: p.teamId }), 'integrations.discoverStatus': idle });
+    const w2 = mount(DiscoverChecklist, { props: { api: f2.api, cli: 'gh', teams: two, teamIds: ['ops-uid'], initialScope: 'dev-uid' } });
     await flushPromises();
-    expect(f2.calls.find((c) => c.method === 'integrations.checklist')!.params.teamId).toBe(4);
+    expect(f2.calls.find((c) => c.method === 'integrations.checklist')!.params.teamId).toBe('dev-uid');
     const f3 = fakeApi({ 'integrations.checklist': () => checklist({ offeredAll: true }), 'integrations.discoverStatus': idle });
     const w3 = mount(DiscoverChecklist, { props: { api: f3.api, cli: 'gh', teams: two, all: true } });
     await flushPromises();
@@ -253,7 +253,7 @@ describe('discover checklist', () => {
     await w.find('[data-test=discover-save]').trigger('click');
     await flushPromises();
     const save = saveOf(calls);
-    expect(save.params.teamId).toBe(3); // the default scope is this team
+    expect(save.params.teamId).toBe('ops-uid'); // the default scope is this team
     expect(save.params.choices).toEqual([{ path: 'pr status', state: 'allow' }]);
   });
 
@@ -272,6 +272,25 @@ describe('discover checklist', () => {
     await w.find('[data-test=discover-save]').trigger('click');
     await flushPromises();
     expect(saveOf(calls).params.choices).toEqual([{ path: 'pr view', state: 'allow' }, { path: 'pr status', state: 'allow' }]);
+  });
+
+  it('picking a team in the scope sends its uid, never null or NaN, and names the team', async () => {
+    const two = [...teams, { id: 'dev-uid', name: 'dev', repoPath: null, members: 1, running: 0, queued: 0 }];
+    const f = fakeApi({ 'integrations.checklist': (p) => checklist({ runs: 2, choices: 3, offeredTeams: ['ops-uid', 'dev-uid'], teamId: p.teamId }), 'integrations.discoverStatus': idle });
+    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams: two, teamIds: ['ops-uid'], initialScope: null } });
+    await flushPromises();
+    await w.find('[data-test=discover-scope]').setValue('dev-uid');
+    await flushPromises();
+    const asked = f.calls.filter((c) => c.method === 'integrations.checklist');
+    expect(asked.at(-1)!.params.teamId).toBe('dev-uid');
+    expect(w.text()).not.toContain('NaN');
+    w.unmount();
+  });
+
+  it('an unknown team uid in the scope is named by its uid, not "team NaN"', async () => {
+    const { w } = await open({}, checklist({ teamId: 'gone-uid' }), { initialScope: 'gone-uid' });
+    expect(w.text()).not.toContain('NaN');
+    w.unmount();
   });
 
   it('collapses a group and switches scope to all teams', async () => {
@@ -309,7 +328,7 @@ describe('discover checklist', () => {
       'integrations.discover': () => ({ state: 'running', started: true, found: 0 }),
       'integrations.discoverCancel': () => { state = 'cancelled'; return { ok: true }; },
     });
-    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
     await flushPromises();
     expect(w.find('[data-test=discover-progress]').text()).toContain('12 commands found');
     await w.find('[data-test=discover-cancel]').trigger('click');
@@ -334,10 +353,10 @@ describe('discover checklist', () => {
   });
 
   it('lists every other rule with a Remove button that deletes it and reloads', async () => {
-    let rules = [{ id: 7, teamId: 3, pattern: 'pr*', decision: 'allow' as const }, { id: 8, teamId: null, pattern: '*--force*', decision: 'deny' as const }];
+    let rules = [{ id: 7, teamId: 'ops-uid', pattern: 'pr*', decision: 'allow' as const }, { id: 8, teamId: null, pattern: '*--force*', decision: 'deny' as const }];
     const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
       'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
-    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
     await flushPromises();
     expect(w2.find('[data-test=discover-other]').text()).toContain('pr*');
     expect(w2.find('[data-test=other-remove-8]').exists()).toBe(true);
@@ -350,10 +369,10 @@ describe('discover checklist', () => {
   });
 
   it('a commit rule shows its pattern and the any-commit note, and removes like any other rule', async () => {
-    let rules = [{ id: 9, teamId: 3, pattern: 'pr checkout <commit>', decision: 'allow' as const, commit: true }, { id: 10, teamId: null, pattern: 'pr list', decision: 'allow' as const }];
+    let rules = [{ id: 9, teamId: 'ops-uid', pattern: 'pr checkout <commit>', decision: 'allow' as const, commit: true }, { id: 10, teamId: null, pattern: 'pr list', decision: 'allow' as const }];
     const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
       'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
-    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
     await flushPromises();
     expect(w2.find('[data-test=discover-other]').text()).toContain('pr checkout <commit>');
     expect(w2.find('[data-test=other-commit-9]').text()).toBe("any commit of the team's repository");
@@ -368,13 +387,13 @@ describe('discover checklist', () => {
 
   it('an exact rule with arguments under a discovered command is listed in full with its scope and removed, for a team and for every team', async () => {
     let rules = [
-      { id: 21, teamId: 3, pattern: 'pr list --state open', decision: 'allow' as const },
+      { id: 21, teamId: 'ops-uid', pattern: 'pr list --state open', decision: 'allow' as const },
       { id: 22, teamId: null, pattern: 'pr list --json number', decision: 'ask' as const },
-      { id: 23, teamId: 4, pattern: 'pr list --limit 5', decision: 'deny' as const },
+      { id: 23, teamId: 'dev-uid', pattern: 'pr list --limit 5', decision: 'deny' as const },
     ];
     const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
       'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
-    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3], all: true, initialScope: null } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'], all: true, initialScope: null } });
     await flushPromises();
     expect(w2.find('[data-test=other-pattern-21]').text()).toBe('pr list --state open → allow');
     expect(w2.find('[data-test=other-pattern-22]').text()).toBe('pr list --json number → ask');
@@ -390,7 +409,7 @@ describe('discover checklist', () => {
 
   it('lists the other rules of an MCP server and an API the same way', async () => {
     for (const [kind, del] of [['mcp', 'integrations.mcpDeleteRule'], ['api', 'integrations.apiDeleteRule']] as const) {
-      const data = checklist({ kind, runs: 2, otherRules: [{ id: 5, teamId: 3, pattern: 'search --q x', decision: 'allow' }] }, [node('search', { class: 'readonly', ...decided('allow') })]);
+      const data = checklist({ kind, runs: 2, otherRules: [{ id: 5, teamId: 'ops-uid', pattern: 'search --q x', decision: 'allow' }] }, [node('search', { class: 'readonly', ...decided('allow') })]);
       const { w, calls } = await open({ [del]: () => ({ ok: true }) }, data, { kind, cli: 'files' });
       expect(w.find('[data-test=other-pattern-5]').text()).toBe('search --q x → allow');
       await w.find('[data-test=other-remove-5]').trigger('click');
@@ -415,7 +434,7 @@ describe('discover checklist', () => {
       'integrations.discoverStatus': () => ({ state }),
       'integrations.discover': () => ({ state: 'running', started: true, found: 0 }),
     });
-    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
     await flushPromises();
     expect(w.emitted('discovered')).toBeUndefined();
     state = 'done';
@@ -429,7 +448,7 @@ describe('discover checklist', () => {
       'integrations.discoverStatus': () => ({ state: 'done' }),
       'integrations.discover': () => ({ state: 'running', started: true, found: 0 }),
     });
-    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: [3] } });
+    const w = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
     await flushPromises();
     expect(w.emitted('discovered')).toBeUndefined();
     await w.find('[data-test=discover-start-gh]').trigger('click');

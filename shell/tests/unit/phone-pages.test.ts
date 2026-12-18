@@ -67,7 +67,7 @@ const backlogApi = () => fakeApi({
   'backlog.item': (p) => ({ ...item(p.id, 'First'), dispatches: [] }),
 });
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as any;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as any;
 const agent = (id: number, name: string, statusLine: string | null = null): AgentCard => ({
   member: { id, teamId: 1, team: 'payments', name, role: id === 1 ? 'manager' : 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine, runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null,

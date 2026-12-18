@@ -19,7 +19,10 @@ function fakeApi(): YawbleApi {
     getInfo: async () => ({}) as any,
     getAvailableBackends: async () => [],
     call: async (method: string, params?: unknown) => {
-      const r = JSON.parse(core.answer(JSON.stringify({ id: ++id, method, params }))!);
+      // The fake core still keys its fixtures by number: hand it the number inside the identifier ('ENG-D9' -> 9).
+      const numeric = (v: unknown) => (typeof v === 'string' ? Number(v.replace(/^.*?(\d+)$/, '$1')) : v);
+      const p = method === 'timeline.get' && params ? Object.fromEntries(Object.entries(params as Record<string, unknown>).map(([k, v]) => [k, numeric(v)])) : params;
+      const r = JSON.parse(core.answer(JSON.stringify({ id: ++id, method, params: p }))!);
       if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
       return r.result;
     },
@@ -45,7 +48,7 @@ describe('the axis break in the dialog', () => {
     const c = createFakeCore(); c.setExpiry(true); // the expiry fixtures list deliverable #9, whose axis has a break
     try {
       const w = mount(TimelineDialog, { props: { api: fakeApi() }, attachTo: document.body });
-      openTimeline({ kind: 'deliverable', id: 9 });
+      openTimeline({ kind: 'deliverable', id: 'ENG-D9' });
       await flushPromises();
       const rows = w.findAll('[data-test="timeline-row"]');
       expect(rows.length).toBeGreaterThan(0);

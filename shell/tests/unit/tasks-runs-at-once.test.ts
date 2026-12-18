@@ -27,7 +27,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const baseDef: HostTaskDef = { name: 'test-ref', repo: 'main', program: 'pwsh', args: ['-File', 'scripts/test.ps1'], workdir: '.', timeoutSeconds: 1800, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false };
 const info = (def: HostTaskDef, over: Partial<HostTaskInfo> = {}): HostTaskInfo => ({
   id: 1, def, commandLine: 'pwsh -File scripts/test.ps1', approval: 'asks', approvedAt: null, approvedCommit: null, approvedBy: null,
@@ -159,7 +159,7 @@ describe('a program\'s Runs at once', () => {
 
 describe('Recent runs: a request covered by another run', () => {
   const run = (over: Partial<TaskRun>): TaskRun => ({
-    id: 60, task: 'test-ref', teamId: 3, state: 'queued', startedAt: '2026-12-08T10:00:00Z', endedAt: null, commit: null, headAfter: null, definitionHash: null,
+    id: 60, task: 'test-ref', teamId: 'tm3', state: 'queued', startedAt: '2026-12-08T10:00:00Z', endedAt: null, commit: null, headAfter: null, definitionHash: null,
     filesHash: null, program: 'pwsh', exitCode: null, timedOut: false, killedBy: null, outputBytes: null, truncated: false, logPath: null, dirtyAfter: null,
     askId: null, requestedBy: null, missingEnv: null, ...over,
   });

@@ -12,16 +12,18 @@ import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesVi
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { screensLoaded } from './screens-loaded';
 
-function row(id: number, p: Partial<DeliverableRow> = {}): DeliverableRow {
+function row(id: string, p: Partial<DeliverableRow> = {}): DeliverableRow {
   return {
     id, title: `Deliverable ${id}`, owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null, startedAt: '2026-11-19T08:00:00Z',
     lastAt: '2026-11-19T09:00:00Z', messages: 3, endedAt: null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null,
-    team: 'payments', teamId: 1, waitingFor: null, working: false, item: null, members: [], status: 'idle', ...p,
+    team: 'payments', teamId: PAY, waitingFor: null, working: false, item: null, members: [], status: 'idle', ...p,
   } as DeliverableRow;
 }
 /** What the list holds (the newest), and an old completed one the core still knows but does not list. */
-const listed = [row(30), row(31, { team: 'billing', teamId: 2 }), row(32, { status: 'completed', state: 'completed', endedAt: '2026-11-19T09:30:00Z' })];
-const old = row(4, { title: 'An old one', status: 'completed', state: 'completed', endedAt: '2026-10-01T09:00:00Z' });
+const PAY = 'a1b2c3d4e5f6'; // team uids
+const BILL = 'b7c8d9e0f1a2';
+const listed = [row('ENG-D30'), row('ENG-D31', { team: 'billing', teamId: BILL }), row('ENG-D32', { status: 'completed', state: 'completed', endedAt: '2026-11-19T09:30:00Z' })];
+const old = row('ENG-D4', { title: 'An old one', status: 'completed', state: 'completed', endedAt: '2026-10-01T09:00:00Z' });
 
 function fake() {
   const calls: { method: string; params: any }[] = [];
@@ -39,12 +41,12 @@ function fake() {
   } as unknown as YawbleApi;
   return { api, calls, gets: () => calls.filter((c) => c.method === 'deliverables.get').map((c) => c.params.deliverable) };
 }
-async function page(f: ReturnType<typeof fake>, request: { teamId?: number | null; deliverable?: number | null }) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as any, api: f.api, pollMs: 600_000, request: { ...request, seq: 1 } }, attachTo: document.body });
+async function page(f: ReturnType<typeof fake>, request: { teamId?: string | null; deliverable?: string | null }) {
+  const w = mount(DeliverablesView, { props: { teams: [{ id: PAY, name: 'payments' }, { id: BILL, name: 'billing' }] as any, api: f.api, pollMs: 600_000, request: { ...request, seq: 1 } }, attachTo: document.body });
   for (let i = 0; i < 6; i++) await flushPromises();
   return w;
 }
-const selectedRows = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').filter((r) => r.classes().includes('sel')).map((r) => Number(r.attributes('data-wf')));
+const selectedRows = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').filter((r) => r.classes().includes('sel')).map((r) => r.attributes('data-wf'));
 
 enableAutoUnmount(afterEach);
 beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); deliverablesRequest.value = null; });
@@ -52,55 +54,55 @@ beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); de
 describe('the Deliverables page opened at a deliverable', () => {
   it('one among the loaded rows: selected, its pane open, its team the filter, All; no extra read for the row', async () => {
     const f = fake();
-    const w = await page(f, { teamId: 1, deliverable: 32 });
-    expect(selectedRows(w)).toEqual([32]);
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('32');
-    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('1');
+    const w = await page(f, { teamId: PAY, deliverable: 'ENG-D32' });
+    expect(selectedRows(w)).toEqual(['ENG-D32']);
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D32');
+    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe(PAY);
     expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
-    expect(f.gets().every((id) => id === 32)).toBe(true); // the pane's own reads only
+    expect(f.gets().every((id) => id === 'ENG-D32')).toBe(true); // the pane's own reads only
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
   });
 
   it('an old one outside the rows: read with deliverables.get, shown as a row, selected, its pane open', async () => {
     const f = fake();
-    const w = await page(f, { teamId: 1, deliverable: 4 });
-    expect(f.gets()).toContain(4);
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');
-    expect(selectedRows(w)).toEqual([4]);
-    expect(w.get('[data-wf="4"] [data-test=deliverables-title]').text()).toBe('An old one');
+    const w = await page(f, { teamId: PAY, deliverable: 'ENG-D4' });
+    expect(f.gets()).toContain('ENG-D4');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D4');
+    expect(selectedRows(w)).toEqual(['ENG-D4']);
+    expect(w.get('[data-wf="ENG-D4"] [data-test=deliverables-title]').text()).toBe('An old one');
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
   });
 
-  it('one the core does not know: "Deliverable #N was not found", no pane, nothing selected; choosing a row clears the note', async () => {
+  it('one the core does not know: "Deliverable ID was not found", no pane, nothing selected; choosing a row clears the note', async () => {
     const f = fake();
-    const w = await page(f, { teamId: null, deliverable: 999 });
-    expect(w.get('[data-test=deliverables-not-found]').text()).toContain('Deliverable #999 was not found.');
+    const w = await page(f, { teamId: null, deliverable: 'ENG-D999' });
+    expect(w.get('[data-test=deliverables-not-found]').text()).toContain('Deliverable ENG-D999 was not found.');
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     expect(selectedRows(w)).toEqual([]);
     expect(location.hash).not.toContain('sel=');
-    await w.get('[data-wf="30"]').trigger('click');
+    await w.get('[data-wf="ENG-D30"]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('30');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D30');
   });
 
   it('a read that fails otherwise says so, with no pane', async () => {
     const f = fake();
     const call = asLoose(f.api.call);
     (f.api as any).call = async (m: string, p: any) => { if (m === 'deliverables.get') throw new Error('core unavailable'); return call(m, p); };
-    const w = await page(f, { deliverable: 4 });
-    expect(w.get('[data-test=deliverables-not-found]').text()).toContain('Deliverable #4 could not be loaded');
+    const w = await page(f, { deliverable: 'ENG-D4' });
+    expect(w.get('[data-test=deliverables-not-found]').text()).toContain('Deliverable ENG-D4 could not be loaded');
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
   });
 
   it('a later request at another deliverable, while the page is shown, opens that one', async () => {
     const f = fake();
-    const w = await page(f, { deliverable: 999 });
+    const w = await page(f, { deliverable: 'ENG-D999' });
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(true);
-    await w.setProps({ request: { teamId: 1, deliverable: 4, seq: 2 } });
+    await w.setProps({ request: { teamId: PAY, deliverable: 'ENG-D4', seq: 2 } });
     for (let i = 0; i < 6; i++) await flushPromises();
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D4');
   });
 });
 
@@ -124,16 +126,16 @@ describe('embedded: a Monitor deliverable node opens the page and yawble.nav rep
     const parent = { postMessage: (msg: unknown) => posted.push(JSON.parse(JSON.stringify(msg))) };
     Object.defineProperty(window, 'parent', { configurable: true, get: () => parent });
     (window as any).yawble = { remote: true };
-    const summary = (id: number) => ({ id, title: `Deliverable ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: '', lastAt: '2026-11-19T09:00:00Z', messages: 2 });
+    const summary = (id: string) => ({ id, title: `Deliverable ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: '', lastAt: '2026-11-19T09:00:00Z', messages: 2 });
     const api = {
       remote: true,
       getInfo: async () => { throw new Error('no'); },
       getAvailableBackends: async () => [],
       call: async (method: string, p?: any) => {
         switch (method) {
-          case 'app.overview': return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', archived: false, running: 0, queued: 0, members: 1 }] };
-          case 'bus.deliverables': return [summary(30)];
-          case 'deliverables.list': return { deliverables: [row(30)], counts: { all: 1, open: 1, needsYou: 0, done: 0, closed: 0, completedToday: 0 }, truncated: false, backlog: true, now: '' };
+          case 'app.overview': return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', archived: false, running: 0, queued: 0, members: 1 }] };
+          case 'bus.deliverables': return [summary('ENG-D30')];
+          case 'deliverables.list': return { deliverables: [row('ENG-D30')], counts: { all: 1, open: 1, needsYou: 0, done: 0, closed: 0, completedToday: 0 }, truncated: false, backlog: true, now: '' };
           case 'deliverables.get': return { deliverable: row(p.deliverable), cards: [], messages: [], spec: null, backlog: true };
           case 'monitor.messages': return { end: 0, messages: [] };
           case 'monitor.steps': return { end: 0, pending: false, steps: [] };
@@ -151,12 +153,12 @@ describe('embedded: a Monitor deliverable node opens the page and yawble.nav rep
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'yawble.navigate', to: { kind: 'place', id: 'monitor' } }, origin: location.origin, source: parent as any }));
     for (let i = 0; i < 6; i++) await flushPromises();
     expect(active()).toEqual(['monitor']);
-    await w.get('[data-test=monitor-deliverable][data-id="30"]').trigger('click');
+    await w.get('[data-test=monitor-deliverable][data-id="ENG-D30"]').trigger('click');
     await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(true));
     for (let i = 0; i < 6; i++) await flushPromises();
     expect(active()).toEqual(['deliverables']);
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('30');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D30');
     w.unmount();
   });
 });

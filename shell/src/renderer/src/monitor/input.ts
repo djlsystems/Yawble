@@ -1,6 +1,6 @@
 import type { MemberState } from '../faces/faces';
 import { memberKey, teamKey, type Effect } from './model';
-import type { DeliverableSummary } from '../../../shared/coreTypes';
+import type { DeliverableSummary, Ident } from '../../../shared/coreTypes';
 import { shortSha } from './codemap';
 import { pinchCamera, wheelCamera } from './camera';
 import type { Cam, CommitSpot, MapNode, Node } from './draw/types';
@@ -129,7 +129,7 @@ export interface InputHost {
   youNode(): { x: number; y: number; r: number };
   onHover(h: SceneHover | null): void;
   onPick(key: string | null): void;
-  onOpenDeliverable(team: string, id?: number): void;
+  onOpenDeliverable(team: string, id?: Ident): void;
   /** A font finished loading: the label widths kept are stale. */
   fontsLoaded(): void;
 }

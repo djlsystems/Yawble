@@ -10,7 +10,7 @@ import { loadConciergeDefault } from './conciergeDefault';
 /** Which Integrations tab Settings opens at. */
 export type IntegrationsTab = 'cli' | 'api' | 'mcp' | 'connections' | null;
 
-interface Place { view: View; conversationId: string | null; teamId: number | null; collapsed: boolean }
+interface Place { view: View; conversationId: string | null; teamId: string | null; collapsed: boolean }
 
 /**
  * Where the person is in the main window: the place on screen (view, chat, team), the sidebar's fold, the Settings
@@ -27,7 +27,8 @@ export function useNavigation(api: YawbleApi, phone: Readonly<Ref<boolean>>) {
   const view = ref<View>(typeof location !== 'undefined' && isDeliverablesHash(location.hash) ? 'deliverables' : saved.view ?? 'concierge');
   const prefTab = ref<SettingsTab>('general');
   const conversationId = ref<string | null>(saved.view ? saved.conversationId ?? null : null);
-  const selected = ref<number | null>(saved.view ? saved.teamId ?? null : null);
+  // A team the saved screen kept as an integer (before teams were named by uid) names no team now: the list opens.
+  const selected = ref<string | null>(saved.view && typeof saved.teamId === 'string' ? saved.teamId : null);
   const collapsed = ref(kept.collapsed ?? false);
   watch([view, conversationId, selected, collapsed], () => {
     const place = { view: view.value, conversationId: conversationId.value, teamId: selected.value, collapsed: collapsed.value };
@@ -41,7 +42,7 @@ export function useNavigation(api: YawbleApi, phone: Readonly<Ref<boolean>>) {
   /** Which Integrations tab Settings opens at (Needs You's "reconnect" link opens Connections). */
   const integrationsTab = ref<IntegrationsTab>(null);
   // The team a new chat starts with in focus: the one the person last looked at (or none).
-  const focusTeamId = ref<number | null>(null);
+  const focusTeamId = ref<string | null>(null);
 
   function newChat() {
     view.value = 'concierge';
@@ -55,13 +56,13 @@ export function useNavigation(api: YawbleApi, phone: Readonly<Ref<boolean>>) {
     conversationId.value = id;
   }
 
-  function openTeam(id: number) {
+  function openTeam(id: string) {
     view.value = 'teams';
     selected.value = id;
     focusTeamId.value = id;
   }
 
-  function askAbout(teamId: number) {
+  function askAbout(teamId: string) {
     focusTeamId.value = teamId;
     newChat();
   }

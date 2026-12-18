@@ -26,7 +26,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const baseDef: HostTaskDef = { name: 'build', repo: 'main', program: 'fake-tool', args: ['one'], workdir: '.', timeoutSeconds: 600, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false };
 const info = (def: HostTaskDef): HostTaskInfo => ({
   id: 1, def, commandLine: 'fake-tool one', approval: 'asks', approvedAt: null, approvedCommit: null, approvedBy: null,

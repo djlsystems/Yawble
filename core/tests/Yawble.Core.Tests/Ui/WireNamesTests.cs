@@ -111,7 +111,7 @@ public class WireNamesTests
     [InlineData("board.list", true)]
     [InlineData("backlog.item", true)]
     [InlineData("teams.list", false)]
-    [InlineData("deliverables.get", false)]
+    [InlineData("deliverables.get", true)]
     [InlineData("monitor.snapshot", false)]
     public void TheAreasThatNameTheirAnswersHere_AreExactlyThese(string method, bool applies) =>
         Assert.Equal(applies, Wire.Applies(method));

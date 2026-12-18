@@ -1131,7 +1131,17 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
     private static string Str(JsonObject? p, string n) => p?[n]?.GetValue<string>() ?? throw new RpcException("bad_params", $"'{n}' is required");
     private static string? OptStr(JsonObject? p, string n) => p?[n] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
-    private static long? OptLong(JsonObject? p, string n) => p?[n] is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var l) ? l : null;
+    /// <summary>
+    /// A whole number, or null when the call leaves it out or sends null. A teamId that is there but is no team's number (a uid
+    /// no team has, text, a fraction) is refused: reading it as no team would widen a rule to every team.
+    /// </summary>
+    private static long? OptLong(JsonObject? p, string n)
+    {
+        if (p?[n] is not { } node) return null;
+        if (node is JsonValue v && Ipc.RpcArgs.WholeNumber(v, out var l)) return l;
+        if (n == "teamId") throw new RpcException("invalid_params", "teamId names no team: send the team's uid, or null for every team");
+        return null;
+    }
 
     private SqliteConnection Open()
     {

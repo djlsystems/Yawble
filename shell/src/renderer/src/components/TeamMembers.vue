@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { usePoll } from '../usePoll';
-import type { AgentCard } from '../../../shared/coreTypes';
+import type { AgentCard, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
@@ -13,7 +13,7 @@ import { WaitingOnYouText } from '../teamAlerts';
 // A team's members on its tile in the Teams list: each one's avatar with its state ring and animation, as on the
 // team page. Hovering one shows its name, state and what it is doing. It sits inside the tile's open button (spans only).
 // waitingOn: the members whose blocked report waits on the person (app.overview blocked); one with an open question waits too.
-const props = defineProps<{ teamId: number; api: YawbleApi; pollMs?: number; fallback: string; waitingOn?: string[] }>();
+const props = defineProps<{ teamId: TeamUid; api: YawbleApi; pollMs?: number; fallback: string; waitingOn?: string[] }>();
 
 const waits = (card: AgentCard): boolean => memberStateOf(card) === 'decision' || !!props.waitingOn?.includes(card.member.name);
 

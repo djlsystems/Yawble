@@ -37,9 +37,9 @@ beforeEach(() => {
 let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; document.body.innerHTML = ''; applyRemoteAccess('full'); });
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 const mk = (id: number, name: string): AgentCard => ({
-  member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+  member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: 'hello', runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
 }) as AgentCard;
@@ -198,7 +198,7 @@ describe('team page: the New member button', () => {
     if (other) await cli.setValue(other);
     await dialog().get('[data-test=add-agent]').trigger('click');
     await flushPromises();
-    expect(adds).toEqual([{ teamId: 1, name: 'Developer Priya', cli: other ?? 'claude' }]);
+    expect(adds).toEqual([{ teamId: 'tm1', name: 'Developer Priya', cli: other ?? 'claude' }]);
     expect(w.find('[data-test=agent-DeveloperPriya]').exists()).toBe(true);
     // The dialog closed; the new member is in the grid, and there is still no New member tile.
     expect(w.find('[role=dialog]').exists()).toBe(false);

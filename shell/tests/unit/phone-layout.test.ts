@@ -119,8 +119,8 @@ describe('useNarrow and useSwipe', () => {
 
 const lanes = [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }];
 const bcard = (id: number, lane: BoardCard['lane'], title: string): BoardCard => ({
-  id, team: 'payments', teamId: 1, member: 'DeveloperPriya', item: null, title, body: title, status: 'running', lane, placed: false,
-  awaitingManager: false, deliverable: 10, createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: 0,
+  id, team: 'payments', teamId: 'tm1', member: 'DeveloperPriya', item: null, title, body: title, status: 'running', lane, placed: false,
+  awaitingManager: false, deliverable: 'ENG-D10', createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: 0,
 });
 function boardApi() {
   const cards = [bcard(1, 'todo', 'One'), bcard(2, 'todo', 'Two'), bcard(3, 'in-progress', 'Three'), bcard(4, 'done', 'Four')];
@@ -311,7 +311,7 @@ const agent = (id: number, name: string): AgentCard => ({
   member: member(id, name), state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null,
 } as unknown as AgentCard);
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
 function teamApi() {
   return fakeApi({
     'teams.agents': () => [agent(1, 'Manager'), agent(2, 'DeveloperAda')], 'bus.decisions': () => [], 'integrations.asks': () => [],
@@ -381,7 +381,7 @@ describe('Teams on a phone', () => {
 
 function monitorApi() {
   return fakeApi({
-    'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] }),
+    'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] }),
     'teams.agents': () => [agent(1, 'Manager')],
     'monitor.messages': () => ({ end: 0, messages: [] }),
     'monitor.steps': () => ({ end: 0, pending: false, steps: [] }),

@@ -65,13 +65,13 @@ describe('guardrail check: wiring', () => {
   });
 
   it("opens from an agent card's shield into the agent's Guardrails tab with its last report", async () => {
-    const member = { id: 2, teamId: 1, team: 'payments', name: 'Ben', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' } as const;
+    const member = { id: 2, teamId: 'tm1', team: 'payments', name: 'Ben', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' } as const;
     const card: AgentCard = {
       member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
       runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
     };
     const { api, calls } = fakeApi({
-      'app.overview': () => ({ slots: { running: 0, limit: 3, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] }),
+      'app.overview': () => ({ slots: { running: 0, limit: 3, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] }),
       'teams.agents': () => [card],
       'bus.decisions': () => [],
       'members.get': () => ({ ...member }),

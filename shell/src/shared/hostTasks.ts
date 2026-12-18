@@ -72,7 +72,7 @@ export function coveredWords(c: CoveredBy): string {
 export interface HostTask {
   task: string;
   team: string | null;
-  teamId: number | null;
+  teamId: string | number | null;
   runId: HostRunId | null;
   startedAt: string;
   script: string | null;
@@ -87,7 +87,7 @@ export interface HostTask {
   /** The member's name when a member of the run's team asked for it; null otherwise (or an older core). */
   member?: string | null;
   /** The deliverable it was asked in; null for the person's own run (or an older core). */
-  deliverable?: number | null;
+  deliverable?: string | number | null;
   /** Folded into another run: it follows that run's result and does not wait in the queue itself; null otherwise (or an older core). */
   coveredBy?: CoveredBy | null;
 }
@@ -101,9 +101,19 @@ const runIdOf = (v: unknown): HostRunId | null => {
   if (v && typeof v === 'object') return runIdOf((v as { runId?: unknown }).runId);
   return hostRunIdOf(v);
 };
-const deliverableOf = (v: unknown): number | null => {
-  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
-  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
+/** A team is named by its uid string; an older core's whole number is kept as it is. */
+const teamIdOf = (v: unknown): string | number | null => {
+  if (typeof v === 'string') return v.trim() ? v.trim() : null;
+  return typeof v === 'number' && Number.isInteger(v) ? v : null;
+};
+/** A deliverable as the core names it ("ENG-D12"); an older core's number is kept. */
+const deliverableOf = (v: unknown): string | number | null => {
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (/^\d+$/.test(s)) return Number(s) > 0 ? Number(s) : null;
+    return /^[A-Za-z][A-Za-z0-9]{1,9}-[Dd]\d+$/.test(s) ? s.toUpperCase() : null;
+  }
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null;
 };
 
 const valuesOf = (v: unknown): Record<string, string> | null => {
@@ -135,7 +145,7 @@ export function hostTasksOf(overview: unknown): HostTask[] | null {
     out.push({
       task,
       team: text(r.team),
-      teamId: typeof r.teamId === 'number' && Number.isInteger(r.teamId) ? r.teamId : null,
+      teamId: teamIdOf(r.teamId),
       runId: hostRunIdOf(r.runId),
       startedAt: typeof r.startedAt === 'string' ? r.startedAt : '',
       script: text(r.script),

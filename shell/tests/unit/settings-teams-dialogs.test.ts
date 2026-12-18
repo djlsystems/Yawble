@@ -44,7 +44,7 @@ async function escape(w: VueWrapper) {
   await w.vm.$nextTick();
 }
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 
 describe('Settings > Teams > Roles: Add a role and Edit open the role dialog', () => {
   const ROLES: RoleRow[] = [
@@ -178,7 +178,7 @@ describe('Triggers > Watches: New watch opens the watch dialog', () => {
     await w.get('[data-test=watch-save]').trigger('click');
     await flushPromises();
     expect(f.of('integrations.saveWatch').map((c) => c.params)).toEqual([{
-      teamId: 1, name: 'open PRs', integration: 'gh', args: ['pr', 'list', '--state', 'open', '--json', 'number,title,url,author'],
+      teamId: 'tm1', name: 'open PRs', integration: 'gh', args: ['pr', 'list', '--state', 'open', '--json', 'number,title,url,author'],
       keyField: 'number', eventName: 'payments.open-prs', intervalSec: 300,
     }]);
     expect(dialogs(w)).toHaveLength(0);
@@ -227,7 +227,7 @@ describe('Team settings > Read the web: Add a passthrough host opens a dialog', 
 
   it('opens with the focus on the host; Cancel, Escape and the close button add nothing', async () => {
     const f = webApi();
-    const w = keep(mount(TeamReadWeb, { props: { teamId: 4, api: f.api }, attachTo: document.body }));
+    const w = keep(mount(TeamReadWeb, { props: { teamId: 'tm4', api: f.api }, attachTo: document.body }));
     await flushPromises();
     for (const close of [
       () => w.get('[data-test=read-web-passthrough-cancel]').trigger('click'),
@@ -247,19 +247,19 @@ describe('Team settings > Read the web: Add a passthrough host opens a dialog', 
     await w.get('[data-test=read-web-passthrough-host]').setValue('pinned.example.com');
     await w.get('[data-test=read-web-passthrough-add]').trigger('click');
     await flushPromises();
-    expect(f.of(TEAM_READ_WEB_ADD_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 4, host: 'pinned.example.com' }]);
+    expect(f.of(TEAM_READ_WEB_ADD_PASSTHROUGH).map((c) => c.params)).toEqual([{ teamId: 'tm4', host: 'pinned.example.com' }]);
     expect(dialogs(w)).toHaveLength(0);
   });
 });
 
 describe('Triggers: New trigger and Edit open the trigger dialog over the list', () => {
   const card = (id: number, name: string, role: 'manager' | 'member'): AgentCard => ({
-    member: { id, teamId: 1, team: 'payments', name, role, cli: 'claude', instructions: '', model: '', credential: 'default' },
+    member: { id, teamId: 'tm1', team: 'payments', name, role, cli: 'claude', instructions: '', model: '', credential: 'default' },
     state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null, runStartedAt: null,
     lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
   } as AgentCard);
   const nightly: Trigger = {
-    id: 7, teamId: 1, memberId: 2, name: 'nightly', instruction: 'Check the build.', onlyWhenIdle: true, enabled: true,
+    id: 7, teamId: 'tm1', memberId: 2, name: 'nightly', instruction: 'Check the build.', onlyWhenIdle: true, enabled: true,
     schedule: { kind: 'every', intervalSec: 86400, cron: null, timezone: null, fireAt: null },
     nextDueAt: null, lastFiredAt: null, lastOutcome: null, lastReason: null, lastSeq: null, missedCount: 0, wakeManager: 'onHandbackOrFailure',
   };

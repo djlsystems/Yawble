@@ -43,8 +43,8 @@ let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; document.body.innerHTML = ''; });
 
 const teams = [
-  { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 },
-  { id: 2, name: 'search', repoPath: null, members: 1, running: 0, queued: 0 },
+  { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 },
+  { id: 'tm2', name: 'search', repoPath: null, members: 1, running: 0, queued: 0 },
 ] as TeamSummary[];
 const core: Record<string, () => unknown> = {
   'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams }),

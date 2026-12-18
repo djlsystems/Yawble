@@ -186,7 +186,7 @@ public sealed class NewTeamFolderChoiceTests : IAsyncLifetime
         var r = (await TeamsCreateAsync("payments", MainUrl, ExtraUrl))!;
 
         Assert.Equal("PAY", StoredFolder("payments"));
-        var extra = Assert.Single(_repos.ExtrasOf(r["teamId"]!.GetValue<long>()));
+        var extra = Assert.Single(_repos.ExtrasOf(await WireId.TeamNumberAsync(_bus, r["teamId"]!.GetValue<string>())));
         Assert.Equal(_repos.ExtraClonePathForFolder("PAY", "lib"), extra.Path);
         Assert.Equal(extra.Path, _repos.ExtraClonePathFor("payments", "lib"));
         Assert.Equal([_repos.ClonePathForFolder("PAY"), extra.Path], _clones);

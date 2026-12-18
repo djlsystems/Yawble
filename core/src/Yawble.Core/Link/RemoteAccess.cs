@@ -207,6 +207,8 @@ public static class RemoteAccess
             "teams.exportTeam", "teams.importPreview", "teams.importApply",
             // The background export and import: starting, cancelling and dismissing one work on the computer's own files (refused to every viewer, see WindowOnlyRefusal).
             "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
+            "computer.killSwitch",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
             "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
             "teams.makeMain",

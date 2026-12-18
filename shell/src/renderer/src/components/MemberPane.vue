@@ -24,7 +24,7 @@ import { outputHeight } from '../agentOutputHeight';
 import { errorText, resolveApi } from '../api';
 import { getMemberView, MemberViews, setMemberView, type MemberView } from '../memberPaneView';
 import { useNarrow } from '../narrowScreen';
-import { openDeliverablesPage } from '../deliverables/page';
+import { deliverableIdentOf, openDeliverablesPage } from '../deliverables/page';
 import { HostWaitLabel, hostWaitLine, hostWaitOf, openHostRun } from '../hostRuns';
 import { useNow } from '../timeline/time';
 import { pausedReason, usePolicy } from '../policyView';
@@ -110,8 +110,8 @@ const lease = computed(() => leaseText(props.card));
 const moreWaiting = computed(() => (props.card.state === 'running' && props.card.queuedInstructions > 0 ? props.card.queuedInstructions : 0));
 // The deliverables this run works on: a "#N" link each, to that deliverable on the Deliverables page (read only, so a Visitor too).
 const runDeliverables = computed(() => (props.card.state === 'running'
-  ? (props.card.runDeliverables ?? []).filter((n) => Number.isInteger(n) && n > 0) : []));
-function openRunDeliverable(n: number) { openDeliverablesPage({ teamId: m.value.teamId, deliverable: n }); }
+  ? [...new Set((props.card.runDeliverables as unknown[] ?? []).map(deliverableIdentOf).filter((n): n is string => n !== null))] : []));
+function openRunDeliverable(n: string) { openDeliverablesPage({ teamId: m.value.teamId, deliverable: n }); }
 const moreWaitingTitle = computed(() =>
   `${moreWaiting.value} instruction${moreWaiting.value === 1 ? '' : 's'} waiting; they run after this one (oldest deliverable first)`);
 // While the member has an open decision its report is "Waiting on you" (memberReport), never an earlier

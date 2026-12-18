@@ -9,7 +9,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 // "Waiting on you": the team header, the bell row and the member tile say it when the next move is the person's.
 
-const alert = (kind: string, teamId = 1): TeamAlert => ({ kind, title: `${kind} item`, team: `Team ${teamId}`, teamId, at: null });
+const alert = (kind: string, n = 1): TeamAlert => ({ kind, title: `${kind} item`, team: `Team ${n}`, teamId: `tm${n}`, at: null });
 
 describe('which alerts are the person\'s move', () => {
   it.each(['question', 'blocked', 'stalled'])('%s waits on you', (kind) => expect(waitsOnYou({ kind })).toBe(true));
@@ -19,14 +19,14 @@ describe('which alerts are the person\'s move', () => {
 
 describe('the team header', () => {
   it('uses the core\'s flag when it sends one, true or false', () => {
-    expect(teamWaitsOnYou({ id: 1, waitingOnYou: true }, [])).toBe(true);
-    expect(teamWaitsOnYou({ id: 1, waitingOnYou: false }, [alert('question')])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1', waitingOnYou: true }, [])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', waitingOnYou: false }, [alert('question')])).toBe(false);
   });
   it('from a core without the flag, reads the team\'s own alerts of the waiting kinds', () => {
-    expect(teamWaitsOnYou({ id: 1 }, [alert('stalled')])).toBe(true);
-    expect(teamWaitsOnYou({ id: 1 }, [alert('stalled', 2)])).toBe(false);
-    expect(teamWaitsOnYou({ id: 1 }, [alert('host')])).toBe(false);
-    expect(teamWaitsOnYou({ id: 1 }, [])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1' }, [alert('stalled')])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1' }, [alert('stalled', 2)])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1' }, [alert('host')])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1' }, [])).toBe(false);
   });
 });
 
@@ -42,10 +42,10 @@ describe('the bell', () => {
 });
 
 describe('blockedMembersByTeam', () => {
-  const b = (teamId: number, member: string): NeedsYouBlocked => ({ kind: 'blocked', team: 't', teamId, deliverable: 1, deliverableTitle: 'D', member, ask: 'a', links: [], at: '2026-01-01T00:00:00Z', actions: ['reply'] });
+  const b = (teamId: string, member: string): NeedsYouBlocked => ({ kind: 'blocked', team: 't', teamId, deliverable: 'ENG-D1', deliverableTitle: 'D', member, ask: 'a', links: [], at: '2026-01-01T00:00:00Z', actions: ['reply'] });
   it('groups the blocked entries\' members by team', () => {
-    const o = { blocked: [b(1, 'Manager'), b(2, 'Ana'), b(1, 'Bo')] } as unknown as Overview;
-    expect(blockedMembersByTeam(o)).toEqual({ 1: ['Manager', 'Bo'], 2: ['Ana'] });
+    const o = { blocked: [b('tm1', 'Manager'), b('tm2', 'Ana'), b('tm1', 'Bo')] } as unknown as Overview;
+    expect(blockedMembersByTeam(o)).toEqual({ tm1: ['Manager', 'Bo'], tm2: ['Ana'] });
   });
   it('is empty for no overview and for a core without blocked', () => {
     expect(blockedMembersByTeam(null)).toEqual({});
@@ -58,7 +58,7 @@ describe('the member tile', () => {
   const api = (cards: unknown[]) => ({ remote: false, call: vi.fn(async () => cards) }) as unknown as YawbleApi;
 
   it('says Waiting on you for a member with an open question and for one a blocked entry names', async () => {
-    const w = mount(TeamMembers, { props: { teamId: 1, api: api([card('Ana', 'decision'), card('Bo'), card('Cy')]), fallback: 'x', waitingOn: ['Cy'] } });
+    const w = mount(TeamMembers, { props: { teamId: 'tm1', api: api([card('Ana', 'decision'), card('Bo'), card('Cy')]), fallback: 'x', waitingOn: ['Cy'] } });
     await flushPromises();
     const tiles = w.findAll('[data-test=team-member]');
     expect(tiles.map((t) => t.attributes('data-waiting-on-you'))).toEqual(['true', undefined, 'true']);

@@ -16,7 +16,7 @@ import { readStep, stepCaption, stepDoing, type StepKind, type StepRow } from '.
 import { MaxGapMs, mergeByTime, ReplayClock, ReplayRunningMs, ReplayStates, toneOfRow, trimByTime } from '../../src/renderer/src/monitor/timeline';
 
 const row = (seq: number, kind: FeedRow['kind'], member: string | null, from: string, text: string | null = null, at = new Date().toISOString()): FeedRow =>
-  ({ seq, kind, team: 'payments', member, from, text, deliverable: 1, at });
+  ({ seq, kind, team: 'payments', member, from, text, deliverable: 'ENG-D1', at });
 const step = (id: number, kind: StepKind, target: string | null, offsetMs = 0, member = 'DeveloperPriya'): StepRow =>
   ({ id, at: new Date(Date.now() + offsetMs).toISOString(), team: 'payments', member, run: 1, kind, tool: kind === 'run' ? 'Bash' : 'Edit', target });
 const at = (ms: number) => new Date(ms).toISOString();
@@ -127,7 +127,7 @@ describe('the Monitor model', () => {
     m.apply(row(1, 'failed', 'TesterWren', 'TesterWren', 'timed out'), 0, false);
     expect(m.effects).toHaveLength(0);
     expect(m.activity[0]!.verb).toBe('run failed');
-    const team = (state: 'idle' | 'running') => [{ id: 1, name: 'payments', members: [{ id: 2, name: 'TesterWren', role: 'member' as const, cli: 'claude', state, queued: 0, statusLine: null }] }];
+    const team = (state: 'idle' | 'running') => [{ id: 'tm1', name: 'payments', members: [{ id: 2, name: 'TesterWren', role: 'member' as const, cli: 'claude', state, queued: 0, statusLine: null }] }];
     m.reconcile(team('idle'), 0);
     m.reconcile(team('running'), 5);
     expect(m.effects).toEqual([{ kind: 'ripple', node: memberKey('payments', 'TesterWren'), color: 'start', at: 5 }]);
@@ -136,32 +136,32 @@ describe('the Monitor model', () => {
 });
 
 describe('the deliverables on the wall', () => {
-  const wf = (id: number, lastAt: string, state: DeliverableSummary['state'] = 'open', busy: string[] = [], title = `Deliverable ${id}`): DeliverableSummary =>
+  const wf = (id: string, lastAt: string, state: DeliverableSummary['state'] = 'open', busy: string[] = [], title = `Deliverable ${id}`): DeliverableSummary =>
     ({ id, title, owner: null, state, undeclared: state === 'open' && !busy.length, busy, ending: null, startedAt: lastAt, lastAt, messages: 3 });
 
   it('keeps the last five by their last entry, newest first', () => {
-    const list = [1, 2, 3, 4, 5, 6, 7].map((i) => wf(i, at(Date.parse('2026-11-11T10:00:00Z') + ((i * 5) % 7) * 60_000)));
-    expect(latestDeliverables(list).map((w) => w.id)).toEqual([4, 1, 5, 2, 6]);
+    const list = [1, 2, 3, 4, 5, 6, 7].map((i) => wf(`ENG-D${i}`, at(Date.parse('2026-11-11T10:00:00Z') + ((i * 5) % 7) * 60_000)));
+    expect(latestDeliverables(list).map((w) => w.id)).toEqual(['ENG-D4', 'ENG-D1', 'ENG-D5', 'ENG-D2', 'ENG-D6']);
     expect(latestDeliverables(list, 2)).toHaveLength(2);
     expect(DeliverablesShown).toBe(5);
   });
 
   it('gives each state its colour, icon and words', () => {
     const t = at(Date.now());
-    expect(deliverableLook(wf(1, t, 'completed'))).toMatchObject({ status: 'completed', tone: 'done', icon: 'check' });
-    expect(deliverableLook(wf(1, t, 'open', ['DeveloperPriya is running']))).toMatchObject({ status: 'working', tone: 'start', icon: 'flow' });
-    expect(deliverableLook(wf(1, t, 'open'))).toMatchObject({ status: 'waiting', tone: 'handback', icon: 'pause' });
-    expect(deliverableLook(wf(1, t, 'closed'))).toMatchObject({ status: 'closed', tone: 'inkDim', icon: 'cross' });
+    expect(deliverableLook(wf('ENG-D1', t, 'completed'))).toMatchObject({ status: 'completed', tone: 'done', icon: 'check' });
+    expect(deliverableLook(wf('ENG-D1', t, 'open', ['DeveloperPriya is running']))).toMatchObject({ status: 'working', tone: 'start', icon: 'flow' });
+    expect(deliverableLook(wf('ENG-D1', t, 'open'))).toMatchObject({ status: 'waiting', tone: 'handback', icon: 'pause' });
+    expect(deliverableLook(wf('ENG-D1', t, 'closed'))).toMatchObject({ status: 'closed', tone: 'inkDim', icon: 'cross' });
     expect(DeliverableLooks.map((l) => l.status)).toEqual(['completed', 'working', 'pending', 'waiting', 'closed', 'expired']);
     for (const l of DeliverableLooks) expect(l.label.length).toBeGreaterThan(0);
   });
 
   it('labels a node with its number and a short title, and the last entry compactly', () => {
-    expect(deliverableLabel(wf(12, at(0), 'open', [], 'Add a README'))).toBe('#12 Add a README');
-    const long = deliverableLabel(wf(7, at(0), 'open', [], 'Rewrite the payment reconciliation job end to end'));
-    expect(long.startsWith('#7 Rewrite the payment')).toBe(true);
+    expect(deliverableLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('#ENG-D12 Add a README');
+    const long = deliverableLabel(wf('ENG-D7', at(0), 'open', [], 'Rewrite the payment reconciliation job end to end'));
+    expect(long.startsWith('#ENG-D7 Rewrite the payment')).toBe(true);
     expect(long.endsWith('…')).toBe(true);
-    expect(long.length).toBe('#7 '.length + 28);
+    expect(long.length).toBe('#ENG-D7 '.length + 28);
     const now = new Date(2026, 10, 11, 15, 0).getTime();
     expect(entryTime(new Date(2026, 10, 11, 12, 41).toISOString(), now)).toBe('12:41 PM');
     expect(entryTime(new Date(2026, 10, 11, 0, 5).toISOString(), now)).toBe('12:05 AM');
@@ -171,21 +171,21 @@ describe('the deliverables on the wall', () => {
   });
 
   it('labels a deliverable node "#id title", cut, with "Backlog item " dropped', () => {
-    expect(deliverableNodeLabel(wf(12, at(0), 'open', [], 'Add a README'))).toBe('#12 Add a README');
-    const backlog = deliverableNodeLabel(wf(3848, at(0), 'open', [], "Backlog item B008 Remote UI: xterm's link handler asks first"));
-    expect(backlog).toBe("#3848 B008 Remote UI: xterm's…"); // the docs' example
+    expect(deliverableNodeLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('#ENG-D12 Add a README');
+    const backlog = deliverableNodeLabel(wf('ENG-D3848', at(0), 'open', [], "Backlog item B008 Remote UI: xterm's link handler asks first"));
+    expect(backlog).toBe("#ENG-D3848 B008 Remote UI: xt…"); // the docs' example
     expect(backlog).not.toContain('Backlog item');
     expect(backlog.endsWith('…')).toBe(true);
     expect(backlog.length).toBe(NodeLabelMax);
     expect(NodeLabelMax).toBeGreaterThanOrEqual(28);
     expect(NodeLabelMax).toBeLessThanOrEqual(32);
-    expect(deliverableNodeLabel(wf(5, at(0), 'open', [], '  '))).toBe('#5');
+    expect(deliverableNodeLabel(wf('ENG-D5', at(0), 'open', [], '  '))).toBe('#ENG-D5');
     // A phone zoomed out: only "#id"; zoomed in, or a desktop window at any zoom (whatever its canvas), the title too.
-    const t = wf(3848, at(0), 'open', [], 'Backlog item B008 Remote UI');
-    expect(deliverableNodeLabel(t, { phone: true, zoom: 0.4 })).toBe('#3848');
-    expect(deliverableNodeLabel(t, { phone: true, zoom: 1 })).toBe('#3848 B008 Remote UI');
-    expect(deliverableNodeLabel(t, { phone: false, zoom: 0.25 })).toBe('#3848 B008 Remote UI');
-    expect(deliverableNodeLabel(t, { zoom: 0.39 })).toBe('#3848 B008 Remote UI');
+    const t = wf('ENG-D3848', at(0), 'open', [], 'Backlog item B008 Remote UI');
+    expect(deliverableNodeLabel(t, { phone: true, zoom: 0.4 })).toBe('#ENG-D3848');
+    expect(deliverableNodeLabel(t, { phone: true, zoom: 1 })).toBe('#ENG-D3848 B008 Remote UI');
+    expect(deliverableNodeLabel(t, { phone: false, zoom: 0.25 })).toBe('#ENG-D3848 B008 Remote UI');
+    expect(deliverableNodeLabel(t, { zoom: 0.39 })).toBe('#ENG-D3848 B008 Remote UI');
   });
 
   it('places deliverable labels so that none covers another or a member', () => {
@@ -222,16 +222,16 @@ describe('the deliverables on the wall', () => {
   });
   it('the model keeps each team\'s newest five and says when they change', () => {
     const m = new MonitorModel();
-    const list = [1, 2, 3, 4, 5, 6].map((i) => wf(i, at(1_000_000 + i * 1000)));
+    const list = [1, 2, 3, 4, 5, 6].map((i) => wf(`ENG-D${i}`, at(1_000_000 + i * 1000)));
     m.setDeliverables('Payments', list);
-    expect(m.deliverables.get(teamKey('payments'))!.map((w) => w.id)).toEqual([6, 5, 4, 3, 2]);
+    expect(m.deliverables.get(teamKey('payments'))!.map((w) => w.id)).toEqual(['ENG-D6', 'ENG-D5', 'ENG-D4', 'ENG-D3', 'ENG-D2']);
     const rev = m.deliverablesRev;
     m.setDeliverables('payments', [...list].reverse());
     expect(m.deliverablesRev).toBe(rev); // nothing changed
-    m.setDeliverables('payments', [wf(9, at(2_000_000), 'completed')]);
+    m.setDeliverables('payments', [wf('ENG-D9', at(2_000_000), 'completed')]);
     expect(m.deliverablesRev).toBe(rev + 1);
     // A team that is gone takes its deliverables with it.
-    m.reconcile([{ id: 2, name: 'search', members: [] }], 0);
+    m.reconcile([{ id: 'tm2', name: 'search', members: [] }], 0);
     expect(m.deliverables.has(teamKey('payments'))).toBe(false);
   });
 });
@@ -240,8 +240,8 @@ describe('the Monitor view', () => {
   it('shows the counts and the activity from the core', async () => {
     const api = {
       call: async (method: string) => {
-        if (method === 'app.overview') return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] };
-        if (method === 'teams.agents') return [{ member: { id: 2, teamId: 1, team: 'payments', name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention: 'decision', queuedInstructions: 0, statusLine: null }];
+        if (method === 'app.overview') return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] };
+        if (method === 'teams.agents') return [{ member: { id: 2, teamId: 'tm1', team: 'payments', name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention: 'decision', queuedInstructions: 0, statusLine: null }];
         if (method === 'monitor.messages') return { end: 5, messages: [row(5, 'decision', 'Manager', 'Manager', 'Ship it?')] };
         if (method === 'monitor.steps') return { end: 1, pending: false, steps: [step(1, 'edit', 'src/a.ts', -5_000)] };
         throw new Error(method);
@@ -261,15 +261,15 @@ describe('the Monitor view', () => {
     w.unmount();
   });
   it('reads every team\'s members in one call, and asks for each team\'s cards only when the core does not answer it', async () => {
-    const overview = { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }, { id: 2, name: 'billing', repoPath: null, members: 1, running: 0, queued: 0 }] };
-    const card = (id: number, team: string, attention: string | null) => ({ member: { id, teamId: id, team, name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention, queuedInstructions: 0, statusLine: null });
+    const overview = { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }, { id: 'tm2', name: 'billing', repoPath: null, members: 1, running: 0, queued: 0 }] };
+    const card = (id: number, team: string, attention: string | null) => ({ member: { id, teamId: 'tm' + id, team, name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention, queuedInstructions: 0, statusLine: null });
     const run = async (knowsSnapshot: boolean) => {
       const calls: string[] = [];
       const api = {
         call: async (method: string) => {
           calls.push(method);
           if (method === 'app.overview') return overview;
-          if (method === 'monitor.snapshot' && knowsSnapshot) return [{ id: 2, name: 'billing', members: [card(2, 'billing', null)] }, { id: 1, name: 'payments', members: [card(1, 'payments', 'decision')] }];
+          if (method === 'monitor.snapshot' && knowsSnapshot) return [{ id: 'tm2', name: 'billing', members: [card(2, 'billing', null)] }, { id: 'tm1', name: 'payments', members: [card(1, 'payments', 'decision')] }];
           if (method === 'teams.agents') return [card(1, 'payments', 'decision')];
           if (method === 'monitor.messages') return { end: 0, messages: [] };
           if (method === 'monitor.steps') return { end: 0, pending: false, steps: [] };
@@ -302,8 +302,8 @@ describe('the Monitor view', () => {
     const state = 'running';
     const api = {
       call: async (method: string) => {
-        if (method === 'app.overview') return { slots: { running: 1, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 }] };
-        if (method === 'teams.agents') return [{ member: { id: 3, teamId: 1, team: 'payments', name: 'DeveloperPriya', role: 'member', cli: 'claude' }, state, attention: null, queuedInstructions: 0, statusLine: null }];
+        if (method === 'app.overview') return { slots: { running: 1, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 }] };
+        if (method === 'teams.agents') return [{ member: { id: 3, teamId: 'tm1', team: 'payments', name: 'DeveloperPriya', role: 'member', cli: 'claude' }, state, attention: null, queuedInstructions: 0, statusLine: null }];
         if (method === 'monitor.messages') return { end: 6, messages: [row(5, 'instruction', 'DeveloperPriya', 'Manager', 'go'), row(6, 'progress', 'Gone', 'Gone', 'hi')] };
         if (method === 'monitor.steps') return { end: 0, pending: false, steps: [] };
         throw new Error(method);
@@ -319,14 +319,14 @@ describe('the Monitor view', () => {
   it('shows each team\'s five newest deliverables live, opens the team\'s deliverables from one, and hides them in a replay', async () => {
     const base = Date.now() - 3_600_000;
     const wfs: DeliverableSummary[] = [1, 2, 3, 4, 5, 6, 7].map((i) => ({
-      id: i, title: `Job ${i}`, owner: null, state: i === 7 ? 'completed' : 'open', undeclared: i !== 6, busy: i === 6 ? ['DeveloperPriya is running'] : [],
+      id: `ENG-D${i}`, title: `Job ${i}`, owner: null, state: i === 7 ? 'completed' : 'open', undeclared: i !== 6, busy: i === 6 ? ['DeveloperPriya is running'] : [],
       ending: null, startedAt: at(base), lastAt: at(base + i * 60_000), messages: i,
     }));
     const asked: Record<string, unknown>[] = [];
     const api = {
       call: async (method: string, params: Record<string, unknown> = {}) => {
-        if (method === 'app.overview') return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] };
-        if (method === 'teams.agents') return [{ member: { id: 2, teamId: 1, team: 'payments', name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention: null, queuedInstructions: 0, statusLine: null }];
+        if (method === 'app.overview') return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] };
+        if (method === 'teams.agents') return [{ member: { id: 2, teamId: 'tm1', team: 'payments', name: 'Manager', role: 'manager', cli: 'claude' }, state: 'idle', attention: null, queuedInstructions: 0, statusLine: null }];
         if (method === 'monitor.messages') return { end: 5, messages: [row(5, 'progress', 'Manager', 'Manager', 'on it', at(Date.now() - 120_000))] };
         if (method === 'monitor.steps') return { end: 0, pending: false, steps: [] };
         if (method === 'bus.deliverables') { asked.push(params); return [...wfs].reverse(); }
@@ -336,10 +336,10 @@ describe('the Monitor view', () => {
     } as unknown as YawbleApi;
     const w = mount(MonitorView, { props: { api, pollMs: 60_000 } });
     for (let i = 0; i < 6; i++) await flushPromises();
-    expect(asked[0]).toMatchObject({ teamId: 1, limit: 5 });
+    expect(asked[0]).toMatchObject({ teamId: 'tm1', limit: 5 });
     const items = w.findAll('[data-test=monitor-deliverable]');
-    expect(items.map((x) => x.attributes('data-id'))).toEqual(['7', '6', '5', '4', '3']);
-    expect(items[0]!.text()).toContain('#7 Job 7');
+    expect(items.map((x) => x.attributes('data-id'))).toEqual(['ENG-D7', 'ENG-D6', 'ENG-D5', 'ENG-D4', 'ENG-D3']);
+    expect(items[0]!.text()).toContain('#ENG-D7 Job 7');
     expect(items[0]!.text()).toContain('Completed');
     expect(items[1]!.text()).toContain('Being worked');
     expect(items[2]!.text()).toContain('Waiting');
@@ -352,14 +352,14 @@ describe('the Monitor view', () => {
     // Opening one opens the Deliverables page at that deliverable, filtered to its team (no dialog, no emit).
     deliverablesRequest.value = null;
     await items[0]!.trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1, deliverable: Number(items[0]!.attributes('data-id')) });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: items[0]!.attributes('data-id') });
     // One panel per team: its header opens the page at the team's deliverables, nothing selected.
     const headers = w.findAll('[data-test=monitor-deliverables-team]');
     expect(headers).toHaveLength(1);
     expect(headers[0]!.text()).toContain('payments');
     await headers[0]!.trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1 });
-    expect((deliverablesRequest.value as { deliverable?: number | null } | null)?.deliverable).toBeUndefined();
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1' });
+    expect((deliverablesRequest.value as { deliverable?: string | null } | null)?.deliverable).toBeUndefined();
     expect(w.emitted('openTeam')).toBeUndefined();
     deliverablesRequest.value = null;
     // A replay shows no deliverables (the wall would be faking their history).
@@ -585,13 +585,13 @@ describe('Team spacing', () => {
     const scene = new MonitorScene(canvas);
     scenes.push(scene);
     const names = ['Alpha', 'Beta', 'Gamma'].slice(0, count);
-    const teams: TeamSnapshot[] = names.map((name, i) => ({ id: i + 1, name, members: ['Manager', 'DeveloperTomas', 'TesterKofi', 'DesignerAmy'].map((n, j) =>
+    const teams: TeamSnapshot[] = names.map((name, i) => ({ id: 'tm' + (i + 1), name, members: ['Manager', 'DeveloperTomas', 'TesterKofi', 'DesignerAmy'].map((n, j) =>
       ({ id: j + 1, name: n, role: j ? 'member' as const : 'manager' as const, state: 'idle' as const, queued: 0, statusLine: null, cli: 'claude' })) }));
     const m = new MonitorModel();
     m.reconcile(teams, 0);
     const t0 = Date.parse('2026-11-17T10:00:00Z');
     m.logNow = () => t0 + 60_000;
-    const wfs: DeliverableSummary[] = [1, 2, 3, 4, 5].map((id) => ({ id, title: `Deliverable ${id}`, owner: null, state: 'open', undeclared: false, busy: [], ending: null, startedAt: at(t0), lastAt: at(t0 + id), messages: 2 }));
+    const wfs: DeliverableSummary[] = [1, 2, 3, 4, 5].map((n) => ({ id: `ENG-D${n}`, title: `Deliverable ${n}`, owner: null, state: 'open', undeclared: false, busy: [], ending: null, startedAt: at(t0), lastAt: at(t0 + n), messages: 2 }));
     const frame = (scene as unknown as { frame: (t: number) => void }).frame;
     let f = 0;
     const run = (n: number) => { for (let i = 0; i < n; i++) frame(1000 + ++f * 16); };

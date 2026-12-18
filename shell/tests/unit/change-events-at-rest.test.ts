@@ -20,7 +20,7 @@ await import('../../src/renderer/src/components/TeamView.vue');
 await import('../../src/renderer/src/monitor/MonitorView.vue');
 
 const card = (id: number, name: string) => ({
-  member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+  member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: 'hello', runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
 });
@@ -29,7 +29,7 @@ const cards = [card(7, 'DeveloperMarlo'), card(8, 'TesterWren')];
 function core(changeEvents: boolean): FakeCore {
   return fakeCore(changeEvents, {
     'teams.agents': () => cards,
-    'monitor.snapshot': () => [{ id: 1, name: 'payments', members: cards }],
+    'monitor.snapshot': () => [{ id: 'tm1', name: 'payments', members: cards }],
     'monitor.messages': () => ({ end: 0, messages: [] }),
     'monitor.steps': () => ({ end: 0, pending: false, steps: [] }),
     'deliverables.list': () => ({ deliverables: [], counts: { all: 0, open: 0, needsYou: 0, done: 0, closed: 0 }, truncated: false, backlog: true, now: '2026-11-20T09:00:00Z' }),
@@ -55,7 +55,7 @@ type Place = 'concierge' | 'team' | 'monitor';
 async function minuteAtRest(place: Place, changeEvents: boolean): Promise<Map<string, number>> {
   const c = core(changeEvents);
   // A reload keeps the place (start-place.test.ts): the window opens where the test says.
-  sessionStorage.setItem('yawble.place', JSON.stringify({ view: place === 'team' ? 'teams' : place, conversationId: null, teamId: place === 'team' ? 1 : null }));
+  sessionStorage.setItem('yawble.place', JSON.stringify({ view: place === 'team' ? 'teams' : place, conversationId: null, teamId: place === 'team' ? 'tm1' : null }));
   mounted = mount(App, { props: { api: c.api }, attachTo: document.body });
   // Settle: the first reads, and a slow poll's turn, so the minute starts in the page's steady state.
   for (let i = 0; i < 8; i++) { await flushPromises(); await vi.advanceTimersByTimeAsync(0); }

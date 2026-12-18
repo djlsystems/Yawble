@@ -30,9 +30,9 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, extra: Parti
 }
 
 const ask = (over: Partial<NetworkAsk> = {}): NetworkAsk => ({
-  id: 7, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'Alpha', member: 'Alpha/DeveloperInes', memberName: 'DeveloperInes',
+  id: 7, at: '2026-11-13T21:00:00Z', teamId: 'tm-1', team: 'Alpha', member: 'Alpha/DeveloperInes', memberName: 'DeveloperInes',
   host: 'api.nuget.org', reason: null, method: 'CONNECT', pathSample: null, count: 3, lastSeen: '2026-11-13T21:05:00Z',
-  hint: 'NuGet: .NET packages (dotnet restore, dotnet test)', deliverable: 12, state: 'pending', scope: null,
+  hint: 'NuGet: .NET packages (dotnet restore, dotnet test)', deliverable: 'ENG-D12', state: 'pending', scope: null,
   decidedBy: null, decidedAt: null, plainHttp: false, choices: ['agent', 'team', 'everywhere', 'deny'], ...over,
 });
 const answered = (choice: string) => ({ ok: true, id: 7, host: 'api.nuget.org', choice, closed: [7], told: ['Alpha/Manager'] });
@@ -193,7 +193,7 @@ describe('NetworkAsks', () => {
   });
 
   it('FiltersByTheBoardsTeamAndMember', async () => {
-    const { api } = fakeApi({ 'network.asks': () => [ask(), ask({ id: 9, team: 'Beta', teamId: 2, member: 'Beta/Ana', memberName: 'Ana' })] });
+    const { api } = fakeApi({ 'network.asks': () => [ask(), ask({ id: 9, team: 'Beta', teamId: 'tm-2', member: 'Beta/Ana', memberName: 'Ana' })] });
     const w = mount(NetworkAsks, { props: { api, pollMs: 60_000, team: 'Beta' } });
     await flushPromises();
     expect(w.findAll('[data-test=network-ask]').map((c) => c.attributes('data-id'))).toEqual(['9']);
@@ -385,7 +385,7 @@ describe('grouped asks (one member, one registrable domain)', () => {
 
 describe('grouped asks (one member, one card)', () => {
   const onCard = (id: number, host: string, card: number, over: Partial<NetworkAsk> = {}) =>
-    ask({ id, host, hint: null, count: 1, group: `c:${card}`, card, reason: 'restore the packages', ...over });
+    ask({ id, host, hint: null, count: 1, group: `c:${card}`, card: `ENG-${card}`, reason: 'restore the packages', ...over });
 
   it('OneCardsAsks_AreOneItem_WhateverTheirDomains_AndTwoCardsNeverMerge', () => {
     const groups = groupAsks([
@@ -397,7 +397,7 @@ describe('grouped asks (one member, one card)', () => {
       onCard(6, 'pypi.org', 12, { member: 'Alpha/TesterJo', memberName: 'TesterJo' }), // another member
     ]);
     expect(groups.map((g) => g.asks.map((a) => a.id))).toEqual([[1, 2, 3], [4], [5], [6]]);
-    expect(groups.map((g) => g.card)).toEqual([12, 13, null, 12]);
+    expect(groups.map((g) => g.card)).toEqual(['ENG-12', 'ENG-13', null, 'ENG-12']);
     expect(groups[0].domainPattern).toBeNull(); // three domains: no domain allow
     expect(groups[1].domainPattern).toBe('*.digicert.com');
   });
@@ -413,7 +413,7 @@ describe('grouped asks (one member, one card)', () => {
     expect(w.findAll('[data-test=network-ask]')).toHaveLength(2);
     const item = w.get('[data-test=network-ask][data-id="1"]');
     expect(item.get('[data-test=network-ask-host]').text()).toBe('api.nuget.org, registry.npmjs.org (2 hosts)');
-    expect(item.get('[data-test=network-ask-card]').text()).toBe('for card 12');
+    expect(item.get('[data-test=network-ask-card]').text()).toBe('for card ENG-12');
     expect(item.get('[data-test=network-ask-all]').text()).toContain('One answer covers all 2 hosts');
     expect(item.find('[data-test=network-ask-target]').exists()).toBe(false);
 
@@ -428,6 +428,6 @@ describe('grouped asks (one member, one card)', () => {
     const { api } = fakeApi({});
     const w = mount(NetworkAskCard, { props: { ask: onCard(1, 'api.nuget.org', 12), api } });
     expect(w.find('[data-test=network-ask-all]').exists()).toBe(false);
-    expect(w.get('[data-test=network-ask-card]').text()).toBe('for card 12');
+    expect(w.get('[data-test=network-ask-card]').text()).toBe('for card ENG-12');
   });
 });

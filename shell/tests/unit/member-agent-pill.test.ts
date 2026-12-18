@@ -8,7 +8,7 @@ import type { AgentCard, AgentModelShown } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 // The member pane's agent pill: "<agent>/<model>" from the core's agentModel, and a tooltip saying where the name comes from.
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (agentModel?: AgentModelShown | null, cli = 'claude'): AgentCard => ({
   member: { ...member, cli: cli as any }, agentModel, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null,

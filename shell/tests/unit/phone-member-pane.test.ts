@@ -30,7 +30,7 @@ afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); vi.unstubAl
 beforeEach(() => { localStorage.clear(); resetMemberViews(); setOutputHeight(OUTPUT_DEFAULT); });
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await flushPromises(); };
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as any;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as any;
 const agent = (id: number, name: string): AgentCard => ({
   member: { id, teamId: 1, team: 'payments', name, role: id === 1 ? 'manager' : 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: 'Done.', runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null,

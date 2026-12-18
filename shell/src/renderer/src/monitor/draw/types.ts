@@ -16,7 +16,7 @@ export interface Node extends SimulationNodeDatum {
   wf?: DeliverableSummary;
 }
 /** A deliverable node that left: where it was, its way out from its hub, and (to follow the hub) its hub and offset from it. */
-export interface WfGhost { x: number; y: number; hue: number; id: number; outX: number; outY: number; gone: number; hub: string | null; dx: number; dy: number }
+export interface WfGhost { x: number; y: number; hue: number; id: string; outX: number; outY: number; gone: number; hub: string | null; dx: number; dy: number }
 export interface Link { source: Node; target: Node }
 /** A world box by its corners. */
 export interface Box { x0: number; y0: number; x1: number; y1: number }

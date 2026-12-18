@@ -252,8 +252,5 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         return all.Length <= lines ? string.Join('\n', all) : string.Join('\n', all[^lines..]);
     }
 
-    private static long? Long(RpcArgs args, string name) =>
-        args[name] is JsonValue v
-            ? v.TryGetValue<long>(out var l) ? l : v.TryGetValue<int>(out var i) ? i : v.TryGetValue<string>(out var s) && long.TryParse(s, out var j) ? j : null
-            : null;
+    private static long? Long(RpcArgs args, string name) => ConciergeIds.Long(args, name);
 }

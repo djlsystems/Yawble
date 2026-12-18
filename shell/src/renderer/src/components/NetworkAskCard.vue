@@ -40,7 +40,7 @@ const hostLine = computed(() => hostsLabel(hosts.value));
  */
 const domainPattern = computed(() => domainPatternOf(all.value));
 /** The card the item's asks came from (one card's hosts are one item); null when not known. */
-const card = computed(() => all.value.map((a) => a.card).find((c) => typeof c === 'number') ?? null);
+const card = computed(() => all.value.map((a) => a.card).find((c) => typeof c === 'string' || typeof c === 'number') ?? null);
 const target = ref<'host' | 'domain'>('host');
 const reason = computed(() => all.value.find((a) => a.reason)?.reason ?? null);
 const hint = computed(() => all.value.find((a) => a.hint)?.hint ?? null);

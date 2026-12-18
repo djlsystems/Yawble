@@ -270,7 +270,7 @@ public sealed class NewTeamNotMadeWholeTests : IAsyncLifetime
 
         var payments = Dir("payments");
         var created = (await TeamsCreateAsync("payments", payments, "claude"))!;
-        Assert.Equal(await TeamIdAsync("payments"), created["teamId"]!.GetValue<long>());
+        Assert.Equal(await TeamIdAsync("payments"), await WireId.TeamNumberAsync(_bus, created["teamId"]!.GetValue<string>()));
         Assert.Equal(3, (await MembersOfAsync("payments")).Count); // the Manager and both members
         Assert.True(Directory.Exists(Path.Combine(payments, ".git")));
     }

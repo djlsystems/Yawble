@@ -106,12 +106,12 @@ describe('the pure parts', () => {
 });
 
 describe('the Goals page', () => {
-  const linked = paneRow({ id: 11, title: 'Partial refunds', status: 'completed', goal: { id: 1, name: 'Payments v2' } });
-  const loose = paneRow({ id: 12, title: 'Refund limits', status: 'idle', goal: null });
+  const linked = paneRow({ id: 'ENG-D11', title: 'Partial refunds', status: 'completed', goal: { id: 1, name: 'Payments v2' } });
+  const loose = paneRow({ id: 'ENG-D12', title: 'Refund limits', status: 'idle', goal: null });
 
   it('lists every goal with its counts and elapsed time, and the Unassigned group last', async () => {
-    const core = goalsCore([goal(1, 'Payments v2', { description: 'Ship refunds', total: 3, open: 1, deliverables: [11], time: time(3_725_000) }), goal(2, 'Docs', { time: time(0, null) })],
-      { free: unassigned({ deliverables: [12], total: 1, open: 1, time: time(65_000) }) });
+    const core = goalsCore([goal(1, 'Payments v2', { description: 'Ship refunds', total: 3, open: 1, deliverables: ['ENG-D11'], time: time(3_725_000) }), goal(2, 'Docs', { time: time(0, null) })],
+      { free: unassigned({ deliverables: ['ENG-D12'], total: 1, open: 1, time: time(65_000) }) });
     const w = await page(core);
     const rows = w.findAll('[data-test=goal-row]');
     expect(rows.map((r) => r.get('[data-test=goal-name]').text())).toEqual(['Payments v2', 'Docs']);
@@ -125,7 +125,7 @@ describe('the Goals page', () => {
   });
 
   it('the fold-down is closed at first; opening it lists the goal\'s deliverables, and one opens the Deliverables page', async () => {
-    const core = goalsCore([goal(1, 'Payments v2', { total: 1, deliverables: [11] })], { rows: [linked, loose] });
+    const core = goalsCore([goal(1, 'Payments v2', { total: 1, deliverables: ['ENG-D11'] })], { rows: [linked, loose] });
     const w = await page(core);
     expect(w.find('[data-test=goal-deliverables]').exists()).toBe(false);
     expect(w.findAll('[data-test=goal-fold]').every((b) => b.attributes('aria-expanded') === 'false')).toBe(true);
@@ -134,23 +134,23 @@ describe('the Goals page', () => {
     await flushPromises();
     expect(core.calls.find((c) => c.method === 'deliverables.list')!.params).toMatchObject({ goal: 1, state: 'all' });
     const ds = w.findAll('[data-test=goal-row] [data-test=goal-deliverable]');
-    expect(ds.map((d) => d.attributes('data-id'))).toEqual(['11']);
+    expect(ds.map((d) => d.attributes('data-id'))).toEqual(['ENG-D11']);
     expect(ds[0].text()).toContain('Partial refunds');
     expect(ds[0].text()).toContain('payments');
     expect(ds[0].get('[data-test=goal-deliverable-status]').text()).toBe('Completed');
     await ds[0].trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ deliverable: 11 });
+    expect(deliverablesRequest.value).toMatchObject({ deliverable: 'ENG-D11' });
     await w.get('[data-test=goal-show-all]').trigger('click');
     expect(deliverablesRequest.value).toMatchObject({ goal: { id: 1, name: 'Payments v2' } });
     // Unassigned folds down to the deliverables with no goal
     await w.get('[data-test=goal-unassigned] [data-test=goal-fold]').trigger('click');
     await flushPromises();
-    expect(w.findAll('[data-test=goal-unassigned] [data-test=goal-deliverable]').map((d) => d.attributes('data-id'))).toEqual(['12']);
+    expect(w.findAll('[data-test=goal-unassigned] [data-test=goal-deliverable]').map((d) => d.attributes('data-id'))).toEqual(['ENG-D12']);
   });
 
   it('a fold-down whose list was cut says so and links to the full list', async () => {
-    const many = paneRow({ id: 21, title: 'One of many', goal: { id: 1, name: 'Payments v2' } });
-    const core = goalsCore([goal(1, 'Payments v2', { total: 900, deliverables: [21] })], { rows: [many] });
+    const many = paneRow({ id: 'ENG-D21', title: 'One of many', goal: { id: 1, name: 'Payments v2' } });
+    const core = goalsCore([goal(1, 'Payments v2', { total: 900, deliverables: ['ENG-D21'] })], { rows: [many] });
     const call = asLoose(core.api.call.bind(core.api));
     (core.api as any).call = async (m: string, p: any) => (m === 'deliverables.list' ? { ...(await call(m, p) as object), truncated: true } : call(m, p));
     const w = await page(core);
@@ -215,7 +215,7 @@ describe('the Goals page', () => {
     const browser = vi.fn(() => true);
     const was = (window as { confirm?: unknown }).confirm;
     (window as { confirm?: unknown }).confirm = browser;
-    const core = goalsCore([goal(1, 'Payments v2', { total: 2, deliverables: [11, 13] })]);
+    const core = goalsCore([goal(1, 'Payments v2', { total: 2, deliverables: ['ENG-D11', 'ENG-D13'] })]);
     const w = await page(core);
     await w.get('[data-test=goal-edit]').trigger('click');
     await w.get('[data-test=goal-dialog-delete]').trigger('click');
@@ -248,23 +248,23 @@ describe('the Goals page', () => {
 describe('the goal picker', () => {
   it('offers every goal, Unassigned and New goal…, and a choice assigns', async () => {
     const core = goalsCore([goal(1, 'Payments v2'), goal(2, 'Docs')]);
-    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 11, goal: null }, attachTo: document.body });
+    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 'ENG-D11', goal: null }, attachTo: document.body });
     await flushPromises();
     const sel = w.get('[data-test=goal-picker-select]');
     expect(sel.findAll('option').map((o) => o.text())).toEqual(['Unassigned', 'Payments v2', 'Docs', 'New goal…']);
     expect((sel.element as HTMLSelectElement).value).toBe('');
     await sel.setValue('2');
     await flushPromises();
-    expect(core.changes()).toEqual([{ method: 'goals.assign', params: { deliverable: 11, goal: 2 } }]);
+    expect(core.changes()).toEqual([{ method: 'goals.assign', params: { deliverable: 'ENG-D11', goal: 2 } }]);
     expect(w.emitted('changed')).toEqual([[{ id: 2, name: 'Docs' }]]);
     await sel.setValue('');
     await flushPromises();
-    expect(core.changes().at(-1)).toEqual({ method: 'goals.assign', params: { deliverable: 11, goal: null } });
+    expect(core.changes().at(-1)).toEqual({ method: 'goals.assign', params: { deliverable: 'ENG-D11', goal: null } });
   });
 
   it('New goal… opens the dialog, creates the goal, then assigns it', async () => {
     const core = goalsCore([goal(1, 'Payments v2')]);
-    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 11, goal: { id: 1, name: 'Payments v2' } }, attachTo: document.body });
+    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 'ENG-D11', goal: { id: 1, name: 'Payments v2' } }, attachTo: document.body });
     await flushPromises();
     await w.get('[data-test=goal-picker-select]').setValue('new');
     await flushPromises();
@@ -274,7 +274,7 @@ describe('the goal picker', () => {
     await flushPromises();
     expect(core.changes()).toEqual([
       { method: 'goals.save', params: { name: 'Launch', description: '' } },
-      { method: 'goals.assign', params: { deliverable: 11, goal: 101 } },
+      { method: 'goals.assign', params: { deliverable: 'ENG-D11', goal: 101 } },
     ]);
     expect((w.get('[data-test=goal-picker-select]').element as HTMLSelectElement).value).toBe('101');
   });
@@ -282,7 +282,7 @@ describe('the goal picker', () => {
   it('a Visitor\'s picker is disabled', async () => {
     applyRemoteAccess('read');
     const core = goalsCore([goal(1, 'Payments v2')]);
-    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 11, goal: null }, attachTo: document.body });
+    const w = mount(GoalPicker, { props: { api: core.api, deliverable: 'ENG-D11', goal: null }, attachTo: document.body });
     await flushPromises();
     expect((w.get('[data-test=goal-picker-select]').element as HTMLSelectElement).disabled).toBe(true);
   });
@@ -290,8 +290,8 @@ describe('the goal picker', () => {
 
 describe('the Deliverables page', () => {
   const rows = [
-    paneRow({ id: 11, title: 'Partial refunds', goal: { id: 1, name: 'Payments v2' } }),
-    paneRow({ id: 12, title: 'Refund limits', goal: null }),
+    paneRow({ id: 'ENG-D11', title: 'Partial refunds', goal: { id: 1, name: 'Payments v2' } }),
+    paneRow({ id: 'ENG-D12', title: 'Refund limits', goal: null }),
   ];
   function core() {
     return paneCore(() => rows, { extra: {
@@ -302,32 +302,32 @@ describe('the Deliverables page', () => {
 
   it('each row has a goal picker showing its goal', async () => {
     const c = core();
-    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as never, api: c.api, pollMs: 600_000 }, attachTo: document.body });
+    const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as never, api: c.api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromises();
-    const picker = (id: number) => w.get(`[data-test=deliverables-row][data-wf="${id}"] [data-test=goal-picker-select]`);
-    expect((picker(11).element as HTMLSelectElement).value).toBe('1');
-    expect((picker(12).element as HTMLSelectElement).value).toBe('');
+    const picker = (id: string) => w.get(`[data-test=deliverables-row][data-wf="${id}"] [data-test=goal-picker-select]`);
+    expect((picker('ENG-D11').element as HTMLSelectElement).value).toBe('1');
+    expect((picker('ENG-D12').element as HTMLSelectElement).value).toBe('');
     // one goals.list for the page, not one per row
     expect(c.calls.filter((x) => x.method === 'goals.list')).toHaveLength(1);
-    await picker(12).setValue('1');
+    await picker('ENG-D12').setValue('1');
     await flushPromises();
     expect(c.methods()).toEqual(['goals.assign']);
-    expect(c.calls.find((x) => x.method === 'goals.assign')!.params).toEqual({ deliverable: 12, goal: 1 });
+    expect(c.calls.find((x) => x.method === 'goals.assign')!.params).toEqual({ deliverable: 'ENG-D12', goal: 1 });
   });
 
   it('opened from a goal: a goal chip, the list read for that goal, and clearing the chip shows all again', async () => {
     const c = core();
-    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as never, api: c.api, pollMs: 600_000, request: { goal: { id: 1, name: 'Payments v2' }, seq: 1 } }, attachTo: document.body });
+    const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as never, api: c.api, pollMs: 600_000, request: { goal: { id: 1, name: 'Payments v2' }, seq: 1 } }, attachTo: document.body });
     await flushPromises();
     expect(w.get('[data-test=deliverables-goal-chip]').text()).toContain('Goal: Payments v2');
     const lists = c.calls.filter((x) => x.method === 'deliverables.list');
     expect(lists.at(-1)!.params).toMatchObject({ goal: 1, state: 'all' });
-    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['11']);
+    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['ENG-D11']);
     await w.get('[data-test=deliverables-goal-chip-clear]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=deliverables-goal-chip]').exists()).toBe(false);
     expect(c.calls.filter((x) => x.method === 'deliverables.list').at(-1)!.params.goal).toBeUndefined();
-    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf')).sort()).toEqual(['11', '12']);
+    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf')).sort()).toEqual(['ENG-D11', 'ENG-D12']);
   });
 
   it('a goal deleted elsewhere: the next goals read drops its chip and the page shows every goal\'s', async () => {
@@ -342,11 +342,11 @@ describe('the Deliverables page', () => {
     const c = core();
     const w = mount(DeliverablesView, { props: { teams: [] as never, api: c.api, pollMs: 600_000, request: { goal: { id: 1, name: 'Payments v2' }, seq: 4 } }, attachTo: document.body });
     await flushPromises();
-    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['11']);
-    await w.setProps({ request: { deliverable: 12, seq: 5 } });
+    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['ENG-D11']);
+    await w.setProps({ request: { deliverable: 'ENG-D12', seq: 5 } });
     await flushPromises();
     expect(w.find('[data-test=deliverables-goal-chip]').exists()).toBe(false);
-    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf')).sort()).toEqual(['11', '12']);
+    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf')).sort()).toEqual(['ENG-D11', 'ENG-D12']);
   });
 
   it('each poll reads the goals too, so a goal made elsewhere reaches the pickers', async () => {
@@ -357,7 +357,7 @@ describe('the Deliverables page', () => {
     list = [...list, goal(2, 'Docs')];
     await new Promise((r) => setTimeout(r, 80));
     await flushPromises();
-    const options = w.get('[data-test=deliverables-row][data-wf="12"] [data-test=goal-picker-select]').findAll('option').map((o) => o.text());
+    const options = w.get('[data-test=deliverables-row][data-wf="ENG-D12"] [data-test=goal-picker-select]').findAll('option').map((o) => o.text());
     expect(options).toContain('Docs');
     w.unmount();
   });
@@ -377,6 +377,6 @@ describe('the Deliverables page', () => {
     await flushPromises();
     expect(w.get('[data-test=deliverables-goal-chip]').text()).toContain('No goal');
     expect(c.calls.filter((x) => x.method === 'deliverables.list').at(-1)!.params.goal).toBe('none');
-    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['12']);
+    expect(w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'))).toEqual(['ENG-D12']);
   });
 });

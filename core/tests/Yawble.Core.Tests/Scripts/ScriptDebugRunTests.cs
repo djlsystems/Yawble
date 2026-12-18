@@ -59,6 +59,10 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         _db.Dispose();
     }
 
+    /// <summary>A run as a pushed event names it: the identifier of its team, the number when the team has no key.</summary>
+    private async Task<string> EventRunName(long runId) =>
+        (await Yawble.Core.Ui.Routes.Wire.ReadAsync(_bus, Ct)).Shown(_team, IdentKind.ScriptRun, runId);
+
     private async Task<JsonNode> Call(string method, JsonObject? p = null) => (await _rpc.DispatchAsync(method, p, Ct))!;
 
     private async Task<long> NewScript(string name = "Sorter") =>
@@ -193,7 +197,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         // Paused: the push carries the place, the run and the script say "paused", and the window reads the stack.
         await Wait.UntilAsync(() => Of(pushed, ScriptsRpc.DebugPausedEvent).Count == 1, "the paused push");
         var push = Of(pushed, ScriptsRpc.DebugPausedEvent)[0].Data!;
-        Assert.Equal((id, runId, "breakpoint", "main.js", 4), (push["id"]!.GetValue<long>(), push["runId"]!.GetValue<long>(), push["reason"]!.GetValue<string>(),
+        Assert.Equal((id, await EventRunName(runId), "breakpoint", "main.js", 4), (push["id"]!.GetValue<long>(), push["runId"]!.GetValue<string>(), push["reason"]!.GetValue<string>(),
             push["file"]!.GetValue<string>(), push["line"]!.GetValue<int>()));
         Assert.Null(push["frames"]);
         var listed = (await Call("scripts.runGet", new JsonObject { ["runId"] = runId }));
@@ -226,7 +230,7 @@ public sealed class ScriptDebugRunTests : IAsyncLifetime
         Assert.Equal(["properties", "evaluate", "resume"], given);
         Assert.Equal(ScriptRunStatus.Succeeded, _store.Run(runId)!.Status);
         await Wait.UntilAsync(() => Of(pushed, ScriptsRpc.DebugResumedEvent).Count >= 1, "the resumed push");
-        Assert.Equal((id, runId), (Of(pushed, ScriptsRpc.DebugResumedEvent)[0].Data!["id"]!.GetValue<long>(), Of(pushed, ScriptsRpc.DebugResumedEvent)[0].Data!["runId"]!.GetValue<long>()));
+        Assert.Equal((id, await EventRunName(runId)), (Of(pushed, ScriptsRpc.DebugResumedEvent)[0].Data!["id"]!.GetValue<long>(), Of(pushed, ScriptsRpc.DebugResumedEvent)[0].Data!["runId"]!.GetValue<string>()));
         // The run is over: nothing is paused, and its controls say so.
         Assert.Null((await Call("scripts.debugState", new JsonObject { ["id"] = id }))["runId"]);
         Assert.Null((await Call("scripts.runGet", new JsonObject { ["runId"] = runId }))["paused"]);

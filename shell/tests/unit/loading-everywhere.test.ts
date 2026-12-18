@@ -80,7 +80,7 @@ function busyOf(w: VueWrapper, sel: string) {
   return { disabled: b.attributes('disabled') !== undefined, spinner: b.find('[data-test=btn-spinner]').exists(), text: b.text() };
 }
 
-const team: TeamSummary = { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 } as TeamSummary;
+const team: TeamSummary = { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 } as TeamSummary;
 const lanes: { id: 'todo' | 'in-progress' | 'blocked' | 'done'; label: string }[] = [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }];
 const item = (over: Partial<BacklogItem> = {}): BacklogItem => ({
   id: 7, label: 'B007', team: null, title: 'Dark mode', body: '# Dark mode', state: 'ready', archivedAt: null, dispatchedTeam: null,
@@ -449,7 +449,7 @@ describe('review fixes: per-subject results', () => {
   beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
   it('a team page action started on team A does not show or land on team B', async () => {
-    const teamB = { ...team, id: 2, name: 'search' } as TeamSummary;
+    const teamB = { ...team, id: 'tm2', name: 'search' } as TeamSummary;
     const f = fakeCore({
       'concierge.list': [], 'agents.detect': [], 'link.status': { state: 'off', viewers: [] }, 'companion.list': { pairings: [], actions: [], clients: [] },
       'bus.deliverables': [], 'app.overview': { slots: { running: 0, limit: 4, queued: 0 }, teams: [team, teamB] },
@@ -474,7 +474,7 @@ describe('review fixes: per-subject results', () => {
     await f.answer('bus.tellManager', { deliverable: 9 });
     expect((w.get('[data-test=tell-text]').element as HTMLInputElement).value).toBe('For search');
     expect(w.find('[data-test=tell-sent]').exists()).toBe(false);
-    expect(f.calls.find((c) => c.method === 'bus.tellManager')!.params.teamId).toBe(1);
+    expect(f.calls.find((c) => c.method === 'bus.tellManager')!.params.teamId).toBe('tm1');
   });
 
   it('Concierge: a failed load of the chat the person left shows no error on the one they opened', async () => {

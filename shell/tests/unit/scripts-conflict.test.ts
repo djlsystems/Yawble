@@ -11,8 +11,8 @@ import type { TeamSummary } from '../../src/shared/coreTypes';
 // a write says what the editor last read and the core refuses it when the file changed since; the page then asks:
 // reload the file, or overwrite it. A file that changed under an editor with nothing typed is shown as it is now,
 // quietly. A fake core that keeps the files, hashes them and refuses as the core does; fake timers.
-const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
+const teams = [{ id: 'tm-3', name: 'Photos' }] as TeamSummary[];
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 'tm-3', team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function fake() {
   const files: Record<string, string> = { 'main.js': '// first\n', 'script.json': '{ "name": "Logger" }' };
@@ -149,7 +149,7 @@ describe('the editor and the others who write a script\'s files', () => {
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeUndefined();
     await w.get('[data-test=script-code-composer]').trigger('submit');
     await settle();
-    expect(f.of('scripts.codeSend').map((c) => c.params)).toEqual([{ id: 9, text: 'skip HEIC files', cli: 'claude', teamId: 3 }]);
+    expect(f.of('scripts.codeSend').map((c) => c.params)).toEqual([{ id: 9, text: 'skip HEIC files', cli: 'claude', teamId: 'tm-3' }]);
     expect(f.files['main.js']).toBe('// mine\n');
   });
 

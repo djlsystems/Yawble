@@ -31,7 +31,7 @@ function core() {
   } as unknown as YawbleApi;
   return { api, calls, sent: (m: string) => calls.filter((c) => c.method === m), body: () => live.body };
 }
-const teams = [{ id: 5, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm5', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }];
 
 async function open(api: YawbleApi) {
   const w = mount(BacklogView, { props: { teams, api, pollMs: 60_000 }, attachTo: document.body });

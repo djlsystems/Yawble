@@ -528,7 +528,7 @@ describe('host tasks in app.overview', () => {
   });
 
   it('keeps the entries with a task name, oldest first as sent; wrong types read as unknown', () => {
-    const got = hostTasksOf({ hostTasks: [{ task: ' release-mac ', team: 5, teamId: 'x', runId: 9, startedAt: '2026-12-05T10:00:00Z', script: '' }, task('release-linux')] });
+    const got = hostTasksOf({ hostTasks: [{ task: ' release-mac ', team: 5, teamId: true, runId: 9, startedAt: '2026-12-05T10:00:00Z', script: '' }, task('release-linux')] });
     expect(got?.map((t) => t.task)).toEqual(['release-mac', 'release-linux']);
     expect(got?.[0]).toMatchObject({ team: null, teamId: null, script: null, runId: 9 });
   });

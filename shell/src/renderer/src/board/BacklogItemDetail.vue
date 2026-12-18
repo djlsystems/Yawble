@@ -3,7 +3,7 @@
 // restore and delete when archived), the dispatch form, the title and spec with Save and Discard, its attachments (the
 // page's slot: the same files code serves the new item's form), and the teams it went to.
 import { computed } from 'vue';
-import type { BacklogItem, BacklogItemDetail, BacklogType, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, BacklogItemDetail, BacklogType, TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
 import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import type { CoreMethod } from '../../../shared/methods';
@@ -44,8 +44,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
-  openTeam: [id: number];
-  board: [teamId: number | null];
+  openTeam: [id: TeamUid];
+  board: [teamId: TeamUid | null];
   'update:editTitle': [title: string];
   'update:editBody': [body: string];
   'update:preview': [on: boolean];
@@ -68,8 +68,8 @@ async function simple(method: 'backlog.archive' | 'backlog.restore' | 'backlog.d
 // The teams this item went to, newest dispatch first, once each (a deleted team has no links).
 const teamLinks = computed(() => {
   if (props.info?.id !== props.item.id) return [];
-  const seen = new Set<number>();
-  const out: { teamId: number; team: string; deliverable: number }[] = [];
+  const seen = new Set<TeamUid>();
+  const out: { teamId: TeamUid; team: string; deliverable: Ident }[] = [];
   for (const d of props.info?.dispatches ?? []) {
     if (d.teamId === null || d.teamGone || seen.has(d.teamId)) continue;
     seen.add(d.teamId); out.push({ teamId: d.teamId, team: d.team, deliverable: d.deliverable });
