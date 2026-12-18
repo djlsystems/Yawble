@@ -31,6 +31,16 @@ public interface ITeamRepoBundler
     /// (<paramref name="fromPart"/> to <paramref name="toPart"/>), its team and member branches are renamed to the new part.
     /// </summary>
     void Restore(string bundleFile, string destPath, string? fromPart, string? toPart);
+
+    /// <summary>
+    /// <see cref="Bundle(string, string)"/> for the repository called <paramref name="repoName"/>: it stops at once when
+    /// <paramref name="ct"/> is cancelled, and a step that stalls fails naming the repository. A bundler that does not know
+    /// either ignores them.
+    /// </summary>
+    RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct) => Bundle(repoPath, bundleFile);
+
+    /// <summary><see cref="Restore(string, string, string?, string?)"/> for the repository called <paramref name="repoName"/>, with the same cancel and stall rules as the bundle.</summary>
+    void Restore(string bundleFile, string destPath, string? fromPart, string? toPart, string repoName, CancellationToken ct) => Restore(bundleFile, destPath, fromPart, toPart);
 }
 
 /// <summary>What the package carries from this computer: the folders to read and the repositories to bundle.</summary>
@@ -41,6 +51,19 @@ public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IRea
 
 /// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
 public sealed record PackageProgress(string Op, string Step, int Percent);
+
+/// <summary>
+/// What a running export tells the caller beyond its percent: the step in the contract's words (database, documents, homes,
+/// transcripts, repository, zipping), the repository being bundled, and the bytes added to the package (counted as they are written).
+/// </summary>
+public sealed class PackageHooks
+{
+    /// <summary>A new step began; the detail is the repository's name for "repository", else null.</summary>
+    public Action<string, string?>? Step { get; init; }
+
+    /// <summary>This many more bytes went into the package.</summary>
+    public Action<long>? Bytes { get; init; }
+}
 
 /// <summary>What an export wrote.</summary>
 public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos);
@@ -77,7 +100,7 @@ public static class TeamPackage
     /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
     /// drained by the caller.
     /// </summary>
-    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default)
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null)
     {
         var partial = destFile + ".partial";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destFile))!);
@@ -96,6 +119,7 @@ public static class TeamPackage
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
             {
                 progress?.Invoke("rows", 0);
+                hooks?.Step?.Invoke("database", null);
                 var done = 0;
                 foreach (var t in tables)
                 {
@@ -103,18 +127,21 @@ public static class TeamPackage
                     progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {t.Where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
-                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, team, w));
+                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, team, w), hooks?.Bytes);
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                 }
 
                 progress?.Invoke("files", 30);
                 var files = FilesOf(source, team.Name, excluded).ToList();
                 var fileNo = 0;
+                string? lastKind = null;
                 foreach (var (relative, absolute) in files)
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Invoke("files", 30 + 40 * fileNo++ / Math.Max(1, files.Count));
-                    var (sha, size) = CopyEntry(zip, "files/" + relative, absolute);
+                    var kind = relative.StartsWith("transcripts/", StringComparison.Ordinal) ? "transcripts" : relative.StartsWith("team/documents/", StringComparison.Ordinal) ? "documents" : "homes";
+                    if (kind != lastKind) { lastKind = kind; hooks?.Step?.Invoke(kind, null); }
+                    var (sha, size) = CopyEntry(zip, "files/" + relative, absolute, hooks?.Bytes);
                     fileList.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
                 }
 
@@ -125,9 +152,10 @@ public static class TeamPackage
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Invoke("repositories", 70 + 20 * repoNo++ / Math.Max(1, source.Repos.Count));
+                    hooks?.Step?.Invoke("repository", repo.Name);
                     var temp = Path.Combine(bundleDir, repo.Name + ".bundle");
-                    var info = bundler.Bundle(repo.Path, temp);
-                    var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp);
+                    var info = bundler.Bundle(repo.Path, temp, repo.Name, ct);
+                    var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp, hooks?.Bytes);
                     var heads = new JsonObject();
                     foreach (var (branch, commit) in info.Heads) heads[branch] = commit;
                     repoList.Add(new JsonObject
@@ -138,6 +166,7 @@ public static class TeamPackage
                 }
 
                 progress?.Invoke("manifest", 92);
+                hooks?.Step?.Invoke("zipping", null);
                 var secrets = new JsonArray();
                 foreach (var name in EnvNames(c, teamId)) secrets.Add(new JsonObject { ["name"] = name, ["kind"] = "teamEnv", ["carried"] = false });
 
@@ -190,6 +219,39 @@ public static class TeamPackage
         }
     }
 
+    /// <summary>
+    /// About how many bytes an export will put in the package, from the sizes on disk before it starts: the files it carries plus
+    /// each repository's git folder (its bundle is about that size). An estimate: files change and a bundle packs differently.
+    /// </summary>
+    public static long EstimateBytes(ExportSource source, string teamName)
+    {
+        long total = 0;
+        foreach (var (_, absolute) in FilesOf(source, teamName, new JsonArray()))
+            total += SizeOf(absolute);
+        foreach (var repo in source.Repos)
+        {
+            var git = System.IO.Path.Combine(repo.Path, ".git");
+            total += Directory.Exists(git) ? FolderSize(git) : SizeOf(git);
+        }
+        return total;
+    }
+
+    private static long SizeOf(string file)
+    {
+        try { return new FileInfo(file).Length; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    private static long FolderSize(string folder)
+    {
+        long total = 0;
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) total += SizeOf(f);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return total;
+    }
     private static void TryDelete(string path)
     {
         try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -275,20 +337,20 @@ public static class TeamPackage
         return rows;
     }
 
-    private static (string Sha, long Count) WriteEntry(ZipArchive zip, string name, Func<Stream, long> write)
+    private static (string Sha, long Count) WriteEntry(ZipArchive zip, string name, Func<Stream, long> write, Action<long>? onBytes = null)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
         using var es = entry.Open();
-        using var hasher = new HashingStream(es);
+        using var hasher = new HashingStream(es, onBytes);
         var count = write(hasher);
         return (hasher.Finish(), count);
     }
 
-    private static (string Sha, long Size) CopyEntry(ZipArchive zip, string name, string file)
+    private static (string Sha, long Size) CopyEntry(ZipArchive zip, string name, string file, Action<long>? onBytes = null)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
         using var es = entry.Open();
-        using var hasher = new HashingStream(es);
+        using var hasher = new HashingStream(es, onBytes);
         using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         input.CopyTo(hasher);
         return (hasher.Finish(), hasher.Length);
@@ -334,14 +396,14 @@ public static class TeamPackage
     }
 
     /// <summary>A write-only stream that hashes and counts what passes through it.</summary>
-    private sealed class HashingStream(Stream inner) : Stream
+    private sealed class HashingStream(Stream inner, Action<long>? onBytes = null) : Stream
     {
         private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         private long _length;
 
         public string Finish() => Convert.ToHexString(_hash.GetHashAndReset()).ToLowerInvariant();
-        public override void Write(byte[] buffer, int offset, int count) { _hash.AppendData(buffer, offset, count); inner.Write(buffer, offset, count); _length += count; }
-        public override void Write(ReadOnlySpan<byte> buffer) { _hash.AppendData(buffer); inner.Write(buffer); _length += buffer.Length; }
+        public override void Write(byte[] buffer, int offset, int count) { _hash.AppendData(buffer, offset, count); inner.Write(buffer, offset, count); _length += count; onBytes?.Invoke(count); }
+        public override void Write(ReadOnlySpan<byte> buffer) { _hash.AppendData(buffer); inner.Write(buffer); _length += buffer.Length; onBytes?.Invoke(buffer.Length); }
         public override bool CanRead => false;
         public override bool CanSeek => false;
         public override bool CanWrite => true;

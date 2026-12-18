@@ -55,6 +55,8 @@ public static class PushAccess
             Ui.ScriptsRpc.BreakpointsEvent,
             // A team's drain changed (team name, state, prior state, what it waits for, in words): what teams.drainStatus reads.
             Bus.BusEngine.DrainEvent,
+            // A background export or import changed: what teams.backgroundOps reads.
+            Bus.BusEngine.BackgroundOpsEvent,
         ],
         full:
         [
