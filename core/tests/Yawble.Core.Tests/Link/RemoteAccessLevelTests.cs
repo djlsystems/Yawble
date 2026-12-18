@@ -227,6 +227,33 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task UnderRequiredSigning_TheKillSwitchSessionsKill_RunsUnsigned_AndNothingElseDoes()
+    {
+        await using var fx = new Fixture();
+        fx.Link.Devices.SetSigning(new JsonObject { ["mode"] = DeviceKeys.Required });
+        Assert.Equal(DeviceKeys.Required, fx.Link.Devices.Signing);
+
+        var ok = await fx.CallAsync("kill-switch", 1, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Null(ok["error"]);
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        // Another session is refused as unsigned, before the kill-switch-only check.
+        var other = await fx.CallAsync("v2", 2, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Equal(DeviceKeys.UnsignedCode, other["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(DeviceKeys.UnsignedMessage, other["error"]!["message"]!.GetValue<string>());
+
+        // The kill-switch session may send only the kill unsigned.
+        var pause = await fx.CallAsync("kill-switch", 3, "teams.pause", new JsonObject { ["teamId"] = 1 }, "full");
+        Assert.Equal(DeviceKeys.UnsignedCode, pause["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        Assert.True(DeviceKeys.AlwaysUnsigned("computer.killSwitch", CloudLink.KillSwitchSession, RemoteAccess.Full));
+        Assert.False(DeviceKeys.AlwaysUnsigned("computer.killSwitch", "v2", RemoteAccess.Full));
+        Assert.False(DeviceKeys.AlwaysUnsigned("computer.killswitch", CloudLink.KillSwitchSession, RemoteAccess.Full));
+        Assert.False(DeviceKeys.AlwaysUnsigned("teams.pause", CloudLink.KillSwitchSession, RemoteAccess.Full));
+    }
+
+    [Fact]
     public void RenamingATeam_IsAFullViewersChange()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.rename"));

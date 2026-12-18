@@ -1940,6 +1940,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - It is a change: a Visitor is refused, it is audited, and over the Cloud Link only the cloud's Org Admin button sends it.
   A linked call is refused unless its session is exactly `kill-switch` (access alone cannot tell an Org Admin from a
   Workgroup Owner); the window's own call is unaffected.
+  Under device signing `required` that one call (session `kill-switch`, method `computer.killSwitch`) is accepted unsigned, so a locked-down computer can still be stopped; every other unsigned call is still refused.
   The hello lists `killSwitch` in its caps, so the cloud can tell an older computer apart and sends it nothing.
 
 ## Settings
