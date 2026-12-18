@@ -20,16 +20,16 @@ const step = (kind: StepKind, target: string, atMs: number, member = 'DeveloperI
   ({ id: ++ids, at: iso(atMs), team, member, run: 1, kind, tool: kind, target });
 const commit = (files: [string, string][], atMs: number, extra: Partial<Record<string, unknown>> = {}): Record<string, unknown> => ({
   kind: 'commit', team: 'Code', member: 'DeveloperInes', branch: 'members/code/developerines', sha: 'abcdef1234567890', message: 'Card 1: the map\n\nbody',
-  files: files.map(([status, path]) => ({ path, status })), at: iso(atMs), deliverableId: 7, ...extra,
+  files: files.map(([status, path]) => ({ path, status })), at: iso(atMs), deliverableId: 'ENG-D7', ...extra,
 });
 const ev = (raw: Record<string, unknown>) => readCodeEvent(raw)!;
-const row = (seq: number, kind: FeedRow['kind'], member: string | null, deliverable: number, atMs: number): FeedRow =>
+const row = (seq: number, kind: FeedRow['kind'], member: string | null, deliverable: string, atMs: number): FeedRow =>
   ({ seq, kind, team: 'Code', member, from: 'Manager', text: null, deliverable, at: iso(atMs) });
 
 describe('the code events off the wire', () => {
   it('reads the card\'s shape, never trusts it, and sorts oldest first', () => {
     const e = readCodeEvent(commit([['A', 'src/a.ts'], ['R100', 'src/old.ts\tsrc/new.ts'], ['M', './src\\b.ts']], t0));
-    expect(e).toMatchObject({ kind: 'commit', member: 'DeveloperInes', deliverableId: 7 });
+    expect(e).toMatchObject({ kind: 'commit', member: 'DeveloperInes', deliverableId: 'ENG-D7' });
     expect(e!.files).toEqual([
       { path: 'src/a.ts', status: 'A', from: null },
       { path: 'src/new.ts', status: 'R', from: 'src/old.ts' },
@@ -49,11 +49,11 @@ describe('the code events off the wire', () => {
 describe('the map from the steps', () => {
   it('builds one tree per team: a Write is a new file, an Edit bright, a Read faint; a line per member', () => {
     const map = new CodeMap();
-    map.touchStep(step('create', 'src/a.ts', t0), 7, 100);
-    map.touchStep(step('edit', 'src/b.ts', t0 + 1), 7, 200);
-    map.touchStep(step('read', 'docs/c.md', t0 + 2), 7, 300);
+    map.touchStep(step('create', 'src/a.ts', t0), 'ENG-D7', 100);
+    map.touchStep(step('edit', 'src/b.ts', t0 + 1), 'ENG-D7', 200);
+    map.touchStep(step('read', 'docs/c.md', t0 + 2), 'ENG-D7', 300);
     map.touchStep(step('read', 'src/b.ts', t0 + 3, 'TesterKofi'), null, 400);
-    map.touchStep(step('run', 'npm test', t0 + 4), 7, 500); // not a file
+    map.touchStep(step('run', 'npm test', t0 + 4), 'ENG-D7', 500); // not a file
     map.touchStep(step('edit', 'x', t0, 'Other', 'Other team'), null, null);
     expect(map.teamNames().sort()).toEqual(['Code', 'Other team']);
     expect(map.files('Code').map((f) => f.path).sort()).toEqual(['docs/c.md', 'src/a.ts', 'src/b.ts']);
@@ -70,16 +70,16 @@ describe('the map from the steps', () => {
   it('prunes a file after the idle time (log time) and when every deliverable that touched it has ended', () => {
     const m = new MonitorModel();
     m.map.idleMs = 10 * 60_000;
-    m.apply(row(1, 'instruction', 'DeveloperInes', 7, t0), 0, false);
-    m.apply(row(2, 'instruction', 'TesterKofi', 8, t0), 0, false);
+    m.apply(row(1, 'instruction', 'DeveloperInes', 'ENG-D7', t0), 0, false);
+    m.apply(row(2, 'instruction', 'TesterKofi', 'ENG-D8', t0), 0, false);
     m.applyStep(step('edit', 'src/only7.ts', t0 + 1000), 0, false);
     m.applyStep(step('edit', 'src/both.ts', t0 + 1000), 0, false);
     m.applyStep(step('read', 'src/both.ts', t0 + 2000, 'TesterKofi'), 0, false);
     m.applyStep(step('edit', 'src/late.ts', t0 + 9 * 60_000, 'Unknown'), 0, false); // no deliverable known: idle time only
     // Deliverable 7 ends: its only file leaves; the one deliverable 8 touched too stays.
-    m.apply(row(3, 'done', null, 7, t0 + 3000), 0, false);
+    m.apply(row(3, 'done', null, 'ENG-D7', t0 + 3000), 0, false);
     expect(m.map.files('Code').map((f) => f.path).sort()).toEqual(['src/both.ts', 'src/late.ts']);
-    m.apply(row(4, 'done', null, 8, t0 + 4000), 0, false);
+    m.apply(row(4, 'done', null, 'ENG-D8', t0 + 4000), 0, false);
     expect(m.map.files('Code').map((f) => f.path)).toEqual(['src/late.ts']);
     // Idle: the model prunes against its log clock (the replay's in a replay).
     m.logNow = () => t0 + 9 * 60_000 + 10 * 60_000 - 1;

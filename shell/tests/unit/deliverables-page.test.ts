@@ -37,13 +37,13 @@ function row(p: Partial<DeliverableRow> & Pick<DeliverableRow, 'id' | 'status'>)
   };
 }
 const rows: DeliverableRow[] = [
-  row({ id: 10, status: 'completed', title: 'Refund model', endedAt: iso(60), lastAt: iso(60) }),
-  row({ id: 11, status: 'running', title: 'Partial refunds', item: { label: 'B006', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }],
+  row({ id: 'ENG-D10', status: 'completed', title: 'Refund model', endedAt: iso(60), lastAt: iso(60) }),
+  row({ id: 'ENG-D11', status: 'running', title: 'Partial refunds', item: { label: 'B006', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }],
     time: time(5_400_000, true, [['agent-working', 3_600_000], ['stalled', 600_000], ['idle', 1_200_000]]) }),
-  row({ id: 12, status: 'needs-you', title: 'Refund limits', question: 3, lastAt: iso(50) }),
-  row({ id: 13, status: 'idle', title: 'Old export', team: 'billing', teamId: BILL, expiresAt: new Date(NOW + 5 * 3_600_000).toISOString(), lastAt: iso(500),
+  row({ id: 'ENG-D12', status: 'needs-you', title: 'Refund limits', question: 3, lastAt: iso(50) }),
+  row({ id: 'ENG-D13', status: 'idle', title: 'Old export', team: 'billing', teamId: BILL, expiresAt: new Date(NOW + 5 * 3_600_000).toISOString(), lastAt: iso(500),
     item: { label: 'B005', title: 'Old export', archived: true } }),
-  row({ id: 14, status: 'closed', title: 'Abandoned idea', endedAt: iso(10), lastAt: iso(10) }),
+  row({ id: 'ENG-D14', status: 'closed', title: 'Abandoned idea', endedAt: iso(10), lastAt: iso(10) }),
 ];
 const counts: DeliverableCounts = { all: 5, open: 3, needsYou: 1, done: 1, closed: 1, running: 1, waiting: 0, idle: 1, stopped: 0, completed: 1, expired: 0, completedToday: 1 };
 const detail = (w: DeliverableRow): DeliverableDetail => ({
@@ -66,7 +66,7 @@ function fake(): Fake {
   f.api = {
     call: async (method: string, params: any) => {
       f.calls.push({ method, params });
-      if (method === 'board.card') return { id: params.id, team: 'payments', teamId: PAY, member: null, item: null, title: 'Deliverables core', body: '', status: 'running', lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 11, createdAt: iso(10), updatedAt: iso(5), trailCount: 0, trail: [] };
+      if (method === 'board.card') return { id: params.id, team: 'payments', teamId: PAY, member: null, item: null, title: 'Deliverables core', body: '', status: 'running', lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 'ENG-D11', createdAt: iso(10), updatedAt: iso(5), trailCount: 0, trail: [] };
       if (method === 'deliverables.list') return { deliverables: f.list, counts: f.list.length ? counts : { ...counts, all: 0, open: 0, needsYou: 0, done: 0, closed: 0 }, truncated: false, backlog: f.backlog, now: new Date(NOW).toISOString() } satisfies DeliverablesListAnswer;
       if (method === 'deliverables.get') return { ...detail(f.list.find((w) => w.id === params.deliverable)!), backlog: f.backlog, ...(f.backlog ? {} : { spec: null }) };
       return {};
@@ -79,7 +79,7 @@ async function page(f = fake(), props: Record<string, unknown> = {}) {
   await flushPromises();
   return w;
 }
-const ids = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').map((r) => Number(r.attributes('data-wf')));
+const ids = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'));
 /** This computer's zone: deliverables.list is asked for its local day's "completed today". */
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const lastList = (f: Fake) => [...f.calls].reverse().find((c) => c.method === 'deliverables.list')!.params;
@@ -103,32 +103,32 @@ afterEach(() => {
 
 describe('the pure parts (page.ts)', () => {
   it('chips: Open is every open one; Needs you, Done and Closed/Expired by status', () => {
-    expect(rows.filter((w) => inChip(w, 'open')).map((w) => w.id)).toEqual([11, 12, 13]);
-    expect(rows.filter((w) => inChip(w, 'needs-you')).map((w) => w.id)).toEqual([12]);
-    expect(rows.filter((w) => inChip(w, 'done')).map((w) => w.id)).toEqual([10]);
-    expect(rows.filter((w) => inChip(w, 'closed')).map((w) => w.id)).toEqual([14]);
+    expect(rows.filter((w) => inChip(w, 'open')).map((w) => w.id)).toEqual(['ENG-D11', 'ENG-D12', 'ENG-D13']);
+    expect(rows.filter((w) => inChip(w, 'needs-you')).map((w) => w.id)).toEqual(['ENG-D12']);
+    expect(rows.filter((w) => inChip(w, 'done')).map((w) => w.id)).toEqual(['ENG-D10']);
+    expect(rows.filter((w) => inChip(w, 'closed')).map((w) => w.id)).toEqual(['ENG-D14']);
     expect(rows.filter((w) => inChip(w, 'all'))).toHaveLength(5);
   });
 
   it('text: every word must match one field (id, title, item, team, member); the matches are highlighted', () => {
-    expect(rows.filter((w) => matchesText(w, 'b006 ada')).map((w) => w.id)).toEqual([11]);
-    expect(rows.filter((w) => matchesText(w, '#13')).map((w) => w.id)).toEqual([13]);
-    expect(rows.filter((w) => matchesText(w, 'billing')).map((w) => w.id)).toEqual([13]);
+    expect(rows.filter((w) => matchesText(w, 'b006 ada')).map((w) => w.id)).toEqual(['ENG-D11']);
+    expect(rows.filter((w) => matchesText(w, 'ENG-D13')).map((w) => w.id)).toEqual(['ENG-D13']);
+    expect(rows.filter((w) => matchesText(w, 'billing')).map((w) => w.id)).toEqual(['ENG-D13']);
     expect(rows.filter((w) => matchesText(w, 'refund nothing')).map((w) => w.id)).toEqual([]);
     expect(highlight('Partial refunds', 'REF ial')).toEqual([{ text: 'Part', hit: false }, { text: 'ial', hit: true }, { text: ' ', hit: false }, { text: 'ref', hit: true }, { text: 'unds', hit: false }]);
     expect(highlight('abc', '')).toEqual([{ text: 'abc', hit: false }]);
   });
 
   it('the default order: needs you, running, other open, then ended ones newest end first', () => {
-    expect(sortRows(rows, { key: 'default', desc: false }).map((w) => w.id)).toEqual([12, 11, 13, 14, 10]);
+    expect(sortRows(rows, { key: 'default', desc: false }).map((w) => w.id)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13', 'ENG-D14', 'ENG-D10']);
   });
 
   it('column sorts, and a header click flips the direction', () => {
-    expect(sortRows(rows, { key: 'id', desc: false }).map((w) => w.id)).toEqual([10, 11, 12, 13, 14]);
-    expect(sortRows(rows, { key: 'title', desc: false }).map((w) => w.id)).toEqual([14, 13, 11, 12, 10]);
-    expect(sortRows(rows, { key: 'elapsed', desc: true })[0].id).toBe(11);
+    expect(sortRows(rows, { key: 'id', desc: false }).map((w) => w.id)).toEqual(['ENG-D10', 'ENG-D11', 'ENG-D12', 'ENG-D13', 'ENG-D14']);
+    expect(sortRows(rows, { key: 'title', desc: false }).map((w) => w.id)).toEqual(['ENG-D14', 'ENG-D13', 'ENG-D11', 'ENG-D12', 'ENG-D10']);
+    expect(sortRows(rows, { key: 'elapsed', desc: true })[0].id).toBe('ENG-D11');
     expect(sortRows(rows, { key: 'status', desc: false }).map((w) => w.status)).toEqual(['needs-you', 'running', 'idle', 'completed', 'closed']);
-    expect(sortRows(rows, { key: 'item', desc: false }).slice(0, 2).map((w) => w.id)).toEqual([13, 11]);
+    expect(sortRows(rows, { key: 'item', desc: false }).slice(0, 2).map((w) => w.id)).toEqual(['ENG-D13', 'ENG-D11']);
     expect(nextSort({ key: 'default', desc: false }, 'title')).toEqual({ key: 'title', desc: false });
     expect(nextSort({ key: 'title', desc: false }, 'title')).toEqual({ key: 'title', desc: true });
     expect(nextSort({ key: 'title', desc: false }, 'last')).toEqual({ key: 'last', desc: true });
@@ -173,7 +173,7 @@ describe('the Deliverables page', () => {
     const f = fake();
     const w = await page(f);
     expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
-    expect(ids(w)).toEqual([12, 11, 13]);
+    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
     expect(w.get('[data-test=deliverables-chip-open]').text()).toContain('3');
     expect(w.get('[data-test=deliverables-chip-needs-you]').text()).toContain('1');
     expect(w.get('[data-test=deliverables-chip-all]').text()).toContain('5');
@@ -188,7 +188,7 @@ describe('the Deliverables page', () => {
     await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromises();
     expect(lastList(f).state).toBe('all');
-    expect(ids(w)).toEqual([12, 11, 13, 14, 10]);
+    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13', 'ENG-D14', 'ENG-D10']);
     expect(location.hash).toBe('#deliverables?s=all');
     expect(JSON.parse(localStorage.getItem(StorageKey)!).chip).toBe('all');
     w.unmount();
@@ -201,7 +201,7 @@ describe('the Deliverables page', () => {
     await w.get('[data-test=deliverables-team-filter]').setValue(BILL);
     await flushPromises();
     expect(lastList(f).teamId).toBe(BILL);
-    expect(ids(w)).toEqual([13]);
+    expect(ids(w)).toEqual(['ENG-D13']);
     expect(location.hash).toBe(`#deliverables?t=${BILL}`);
     w.unmount();
   });
@@ -212,7 +212,7 @@ describe('the Deliverables page', () => {
     const w = mount(DeliverablesView, { props: { teams: [], api: f.api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromisesFake();
     await w.get('[data-test=deliverables-search]').setValue('refund');
-    expect(ids(w)).toEqual([12, 11]);
+    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11']);
     expect(w.findAll('[data-test=deliverables-hit]').map((m) => m.text())).toEqual(['Refund', 'refund']);
     expect(f.calls.filter((c) => c.method === 'deliverables.list' && c.params.q)).toEqual([]);
     vi.advanceTimersByTime(250);
@@ -226,24 +226,24 @@ describe('the Deliverables page', () => {
     const f = fake();
     const w = await page(f);
     expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
-    expect(ids(w)).not.toContain(13); // the other team's row
+    expect(ids(w)).not.toContain('ENG-D13'); // the other team's row
     w.unmount();
   });
 
   it('a request opens it at a deliverable: its team, All and that deliverable selected', async () => {
     const f = fake();
-    const w = await page(f, { request: { teamId: PAY, deliverable: 14, seq: 1 } });
+    const w = await page(f, { request: { teamId: PAY, deliverable: 'ENG-D14', seq: 1 } });
     expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('14');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D14');
     w.unmount();
   });
 
   it('a header click sorts by that column, again the other way', async () => {
     const w = await page();
     await w.get('[data-test=deliverables-sort-title]').trigger('click');
-    expect(ids(w)).toEqual([13, 11, 12]);
+    expect(ids(w)).toEqual(['ENG-D13', 'ENG-D11', 'ENG-D12']);
     await w.get('[data-test=deliverables-sort-title]').trigger('click');
-    expect(ids(w)).toEqual([12, 11, 13]);
+    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
     expect(w.get('[data-test=deliverables-sort-title]').attributes('aria-sort')).toBe('descending');
     w.unmount();
   });
@@ -257,43 +257,43 @@ describe('the Deliverables page', () => {
     await flushPromisesFake();
     await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromisesFake();
-    const value = (id: number) => w.get(`[data-wf="${id}"] [data-test=overall-time-value]`).text();
-    expect(value(11)).toBe('1h 30m 00s');
-    expect(value(10)).toBe('1h 00m 00s');
+    const value = (id: string) => w.get(`[data-wf="${id}"] [data-test=overall-time-value]`).text();
+    expect(value('ENG-D11')).toBe('1h 30m 00s');
+    expect(value('ENG-D10')).toBe('1h 00m 00s');
     vi.advanceTimersByTime(3000);
     await flushPromisesFake();
-    expect(value(11)).toBe('1h 30m 03s');
-    expect(value(10)).toBe('1h 00m 00s');
+    expect(value('ENG-D11')).toBe('1h 30m 03s');
+    expect(value('ENG-D10')).toBe('1h 00m 00s');
     w.unmount();
   });
 
   it("the time bar's segments match the breakdown, each named on hover", async () => {
     const w = await page();
-    const segs = w.findAll('[data-wf="11"] [data-test=deliverable-time-seg]');
+    const segs = w.findAll('[data-wf="ENG-D11"] [data-test=deliverable-time-seg]');
     expect(segs.map((s) => s.attributes('data-category'))).toEqual(['agent-working', 'stalled', 'idle']);
     expect(segs[1].attributes('title')).toBe('Stalled: 10m (11%)');
-    expect(w.get('[data-wf="11"] [data-test=deliverable-time-bar]').attributes('title')).toContain('Agent working 1h (67%)');
+    expect(w.get('[data-wf="ENG-D11"] [data-test=deliverable-time-bar]').attributes('title')).toContain('Agent working 1h (67%)');
     w.unmount();
   });
 
   it('the elapsed link and the timeline icon both open the Timeline dialog for the deliverable', async () => {
     const w = await page();
-    await w.get('[data-wf="11"] [data-test=overall-time]').trigger('click');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 11, team: 'payments' });
+    await w.get('[data-wf="ENG-D11"] [data-test=overall-time]').trigger('click');
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D11', team: 'payments' });
     closeTimeline();
-    await w.get('[data-wf="13"] [data-test=deliverables-timeline]').trigger('click');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 13, team: 'billing' });
+    await w.get('[data-wf="ENG-D13"] [data-test=deliverables-timeline]').trigger('click');
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D13', team: 'billing' });
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false); // the row was not opened by it
     w.unmount();
   });
 
   it('the item link opens the Backlog at the item (an archived one in the archive); "—" without one', async () => {
     const w = await page();
-    await w.get('[data-wf="11"] [data-test=deliverable-item-link]').trigger('click');
+    await w.get('[data-wf="ENG-D11"] [data-test=deliverable-item-link]').trigger('click');
     expect(backlogRequest.value).toMatchObject({ label: 'B006', archived: false });
-    await w.get('[data-wf="13"] [data-test=deliverable-item-link]').trigger('click');
+    await w.get('[data-wf="ENG-D13"] [data-test=deliverable-item-link]').trigger('click');
     expect(backlogRequest.value).toMatchObject({ label: 'B005', archived: true });
-    expect(w.find('[data-wf="12"] [data-test=deliverable-item-none]').text()).toBe('—');
+    expect(w.find('[data-wf="ENG-D12"] [data-test=deliverable-item-none]').text()).toBe('—');
     w.unmount();
   });
 
@@ -301,9 +301,9 @@ describe('the Deliverables page', () => {
     const f = fake();
     f.backlog = false;
     const w = await page(f);
-    expect(w.find('[data-wf="11"] [data-test=deliverable-item-link]').exists()).toBe(false);
-    expect(w.get('[data-wf="11"] [data-test=deliverable-item-text]').text()).toBe('B006');
-    await w.get('[data-wf="11"]').trigger('click');
+    expect(w.find('[data-wf="ENG-D11"] [data-test=deliverable-item-link]').exists()).toBe(false);
+    expect(w.get('[data-wf="ENG-D11"] [data-test=deliverable-item-text]').text()).toBe('B006');
+    await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane-spec]').exists()).toBe(false);
     expect(w.find('[data-test=deliverable-pane-cards]').exists()).toBe(true);
@@ -313,9 +313,9 @@ describe('the Deliverables page', () => {
   it('a row opens the pane: header, spec (collapsed, Show all), cards by lane, activity newest first, time', async () => {
     const f = fake();
     const w = await page(f);
-    await w.get('[data-wf="11"]').trigger('click');
+    await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromises();
-    expect(f.calls.find((c) => c.method === 'deliverables.get')!.params).toEqual({ deliverable: 11 });
+    expect(f.calls.find((c) => c.method === 'deliverables.get')!.params).toEqual({ deliverable: 'ENG-D11' });
     const pane = w.get('[data-test=deliverable-pane]');
     expect(pane.get('[data-test=deliverable-pane-title]').text()).toBe('Partial refunds');
     expect(pane.get('[data-test=deliverable-pane-status]').text()).toBe('Running');
@@ -329,7 +329,7 @@ describe('the Deliverables page', () => {
     expect(pane.findAll('[data-test=deliverable-pane-message]')[1].text()).toContain('You');
     expect(pane.findAll('[data-test=deliverable-pane-breakdown-row]')).toHaveLength(3);
     await pane.get('[data-test=deliverable-pane-timeline]').trigger('click');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 11 });
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D11' });
     // a card opens in the board's card panel
     await pane.get('[data-test=deliverable-pane-card][data-id="476"]').trigger('click');
     await flushPromises();
@@ -340,14 +340,14 @@ describe('the Deliverables page', () => {
   it('actions ask first in the app\'s confirm dialog: Cancel calls nothing, OK calls with the row\'s team', async () => {
     const f = fake();
     const w = await page(f);
-    await w.get('[data-wf="13"]').trigger('click');
+    await w.get('[data-wf="ENG-D13"]').trigger('click');
     await flushPromises();
     // idle, nobody on it, will expire: Nudge, Extend and Close; nothing runs, so no Stop
     expect(w.find('[data-test=deliverable-pane-nudge]').exists()).toBe(true);
     expect(w.find('[data-test=deliverable-pane-extend]').exists()).toBe(true);
     expect(w.find('[data-test=deliverable-pane-stop]').exists()).toBe(false);
     await w.get('[data-test=deliverable-pane-nudge]').trigger('click');
-    expect(confirmState.value?.message).toContain('Nudge #13');
+    expect(confirmState.value?.message).toContain('Nudge #ENG-D13');
     confirmState.value!.resolve(false);
     await flushPromises();
     expect(f.calls.map((c) => c.method)).not.toContain('bus.nudgeDeliverable');
@@ -355,13 +355,13 @@ describe('the Deliverables page', () => {
     expect(confirmState.value).toMatchObject({ okLabel: 'Close it', danger: true });
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(f.calls.find((c) => c.method === 'bus.closeDeliverable')!.params).toEqual({ teamId: BILL, deliverable: 13 });
+    expect(f.calls.find((c) => c.method === 'bus.closeDeliverable')!.params).toEqual({ teamId: BILL, deliverable: 'ENG-D13' });
     w.unmount();
   });
 
   it('a running deliverable offers Stop (not Nudge)', async () => {
     const w = await page();
-    await w.get('[data-wf="11"]').trigger('click');
+    await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane-stop]').exists()).toBe(true);
     expect(w.find('[data-test=deliverable-pane-nudge]').exists()).toBe(false);
@@ -371,7 +371,7 @@ describe('the Deliverables page', () => {
   it('a Visitor sees no actions at all', async () => {
     applyRemoteAccess('read');
     const w = await page();
-    await w.get('[data-wf="13"]').trigger('click');
+    await w.get('[data-wf="ENG-D13"]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(true);
     expect(w.find('[data-test=deliverable-pane-actions]').exists()).toBe(false);
@@ -380,13 +380,13 @@ describe('the Deliverables page', () => {
 
   it('a working deliverable\'s icon is animated, and not under prefers-reduced-motion', async () => {
     let w = await page();
-    expect(w.get('[data-wf="11"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('true');
-    expect(w.get('[data-wf="13"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('false');
+    expect(w.get('[data-wf="ENG-D11"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('true');
+    expect(w.get('[data-wf="ENG-D13"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('false');
     w.unmount();
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion'), media: q, addEventListener() {}, removeEventListener() {} }));
     try {
       w = await page();
-      expect(w.get('[data-wf="11"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('false');
+      expect(w.get('[data-wf="ENG-D11"] [data-test=deliverable-status-icon]').attributes('data-animated')).toBe('false');
       w.unmount();
     } finally { vi.unstubAllGlobals(); }
   });
@@ -396,16 +396,16 @@ describe('the Deliverables page', () => {
     const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
     key('ArrowDown');
     await flushPromises();
-    expect(w.get('[data-wf="12"]').classes()).toContain('cur');
+    expect(w.get('[data-wf="ENG-D12"]').classes()).toContain('cur');
     key('ArrowDown');
     await flushPromises();
-    expect(w.get('[data-wf="11"]').classes()).toContain('cur');
+    expect(w.get('[data-wf="ENG-D11"]').classes()).toContain('cur');
     key('ArrowUp'); key('ArrowDown');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     key('Enter');
     await flushPromises();
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('11');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D11');
     key('Escape');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
@@ -414,7 +414,7 @@ describe('the Deliverables page', () => {
 
   it('retrospectives are left out until the Retrospectives toggle asks for them; each says what it looks back on', async () => {
     const f = fake();
-    const retro = row({ id: 15, status: 'completed', title: 'Deliverable 10 is complete: do its retrospective', retroOf: 10, endedAt: iso(2), lastAt: iso(2) });
+    const retro = row({ id: 'ENG-D15', status: 'completed', title: 'Deliverable 10 is complete: do its retrospective', retroOf: 'ENG-D10', endedAt: iso(2), lastAt: iso(2) });
     const inner = f.api.call;
     f.api = { call: async (method: string, params: any) => {
       const a = await (inner as any)(method, params);
@@ -425,20 +425,20 @@ describe('the Deliverables page', () => {
     await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromises();
     expect(lastList(f).retros).toBeUndefined();
-    expect(ids(w)).not.toContain(15);
+    expect(ids(w)).not.toContain('ENG-D15');
     expect(w.get('[data-test=deliverables-retros-count]').text()).toBe('1');
 
     await w.get('[data-test=deliverables-retros-toggle]').setValue(true);
     await flushPromises();
     expect(lastList(f).retros).toBe(true);
-    expect(ids(w)).toContain(15);
-    const tag = w.findAll('[data-test=deliverables-row]').find((r) => r.attributes('data-wf') === '15')!.get('[data-test=deliverables-retro-tag]');
-    expect(tag.text()).toBe('Retro of #10');
+    expect(ids(w)).toContain('ENG-D15');
+    const tag = w.findAll('[data-test=deliverables-row]').find((r) => r.attributes('data-wf') === 'ENG-D15')!.get('[data-test=deliverables-retro-tag]');
+    expect(tag.text()).toBe('Retro of ENG-D10');
     expect(w.findAll('[data-test=deliverables-retro-tag]')).toHaveLength(1);
 
     await w.get('[data-test=deliverables-retros-toggle]').setValue(false);
     await flushPromises();
-    expect(ids(w)).not.toContain(15);
+    expect(ids(w)).not.toContain('ENG-D15');
     w.unmount();
   });
 
@@ -471,7 +471,7 @@ describe('the Deliverables page', () => {
     await w.get('[data-test=deliverables-team-filter]').setValue('');
     await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromisesFake();
-    await w.get('[data-wf="11"]').trigger('click');
+    await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromisesFake();
     const lists = f.calls.filter((c) => c.method === 'deliverables.list').map((c) => c.params);
     expect(lists.length).toBeGreaterThan(6);
@@ -484,7 +484,7 @@ describe('the Deliverables page', () => {
       if ('q' in p) expect(p.q).toBe(p.q.trim());
     }
     expect(lists.some((p) => p.teamId === BILL && p.q === 'b006 ada')).toBe(true);
-    expect(f.calls.filter((c) => c.method === 'deliverables.get').map((c) => c.params)).toEqual([{ deliverable: 11 }]);
+    expect(f.calls.filter((c) => c.method === 'deliverables.get').map((c) => c.params)).toEqual([{ deliverable: 'ENG-D11' }]);
     w.unmount();
   });
 
@@ -507,14 +507,14 @@ describe('the Deliverables page', () => {
     }) as YawbleApi['call'];
     const w = await page(f);
     expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
-    expect(ids(w)).toEqual([12, 11, 13]);
+    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
     expect(w.find('[data-test=deliverables-error]').exists()).toBe(false);
     w.unmount();
   });
 
   it('shows no tokens or cost anywhere', async () => {
     const w = await page();
-    await w.get('[data-wf="11"]').trigger('click');
+    await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromises();
     expect(w.text()).not.toMatch(/token|cost|\$\d/i);
     w.unmount();

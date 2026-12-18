@@ -520,7 +520,7 @@ defineExpose({ refresh, openDocuments });
       <label class="muted" for="tell-target">Add to</label>
       <select id="tell-target" v-model="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
         <option value="">A new deliverable</option>
-        <option v-for="d in openOnes" :key="d.id" :value="d.id">{{ d.id }} {{ d.title }}</option>
+        <option v-for="d in openOnes" :key="d.id" :value="d.id">#{{ d.id }} {{ d.title }}</option>
       </select>
     </div>
     <div v-if="tellImages.images.value.length" class="thumbs" data-test="tell-images">

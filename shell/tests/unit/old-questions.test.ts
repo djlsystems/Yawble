@@ -28,7 +28,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm-3', name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
 const open: Decision = { seq: 'HW-M41', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D9', at: '', question: 'Use Postgres?' };
 const old = (over: Partial<OldDecision> = {}): OldDecision => ({
   seq: 'HW-M12', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D4', at: '2026-11-15T10:00:00Z', question: 'Ship the old importer?',
@@ -83,7 +83,7 @@ describe('the Old questions list', () => {
     await w.get('[data-test=old-question-close]').trigger('click');
     expect(confirmState.value).toBeNull();
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.closeObsolete')?.params).toEqual({ teamId: 3, seq: 'HW-M12' });
+    expect(calls.find((c) => c.method === 'bus.closeObsolete')?.params).toEqual({ teamId: 'tm-3', seq: 'HW-M12' });
     expect(answersSent(calls)).toEqual([]);
     expect(w.find('[data-test=old-question]').exists()).toBe(false);
   });
@@ -150,7 +150,7 @@ describe('the Old questions list', () => {
     await flushPromises();
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(answersSent(calls)).toEqual([{ teamId: 3, seq: 'HW-M12', text: 'Yes, ship it.', reopen: true }]);
+    expect(answersSent(calls)).toEqual([{ teamId: 'tm-3', seq: 'HW-M12', text: 'Yes, ship it.', reopen: true }]);
   });
 
   it('an option button on an old question also asks first, then sends its index with reopen', async () => {
@@ -162,7 +162,7 @@ describe('the Old questions list', () => {
     expect(answersSent(calls)).toEqual([]);
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(answersSent(calls)).toEqual([{ teamId: 3, seq: 'HW-M12', optionIndex: 1, text: '', reopen: true }]);
+    expect(answersSent(calls)).toEqual([{ teamId: 'tm-3', seq: 'HW-M12', optionIndex: 1, text: '', reopen: true }]);
   });
 });
 
@@ -180,8 +180,8 @@ describe('a question that ended while the person was answering (reopen_needed)',
     confirmState.value!.resolve(true);
     await flushPromises();
     expect(answersSent(calls)).toEqual([
-      { teamId: 3, seq: 'HW-M41', text: 'Postgres, please.' },
-      { teamId: 3, seq: 'HW-M41', text: 'Postgres, please.', reopen: true },
+      { teamId: 'tm-3', seq: 'HW-M41', text: 'Postgres, please.' },
+      { teamId: 'tm-3', seq: 'HW-M41', text: 'Postgres, please.', reopen: true },
     ]);
     expect(w.find('[data-test=team-error]').exists()).toBe(false);
   });

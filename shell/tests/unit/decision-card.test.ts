@@ -29,7 +29,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm-3', name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
 
 // A long question as a Manager wrote one (findings list, then the closing question).
 const oldQuestion = 'Part 2 verify: build, isolation and outbound checks behaved as expected, but `dotnet test` cannot run on macOS '
@@ -121,7 +121,7 @@ describe('the decision card', () => {
     await flushPromises();
     await w.get('[data-test=decision-choice-0]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 'HW-M41', optionIndex: 0, text: '' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 'tm-3', seq: 'HW-M41', optionIndex: 0, text: '' });
   });
 
   it('an option with words typed sends only the typed words; the core puts the reply first, once', async () => {
@@ -131,7 +131,7 @@ describe('the decision card', () => {
     await w.get('[data-test=decision-choice-1]').trigger('click');
     await flushPromises();
     const params = calls.find((c) => c.method === 'bus.answer')?.params;
-    expect(params).toEqual({ teamId: 3, seq: 'HW-M41', optionIndex: 1, text: 'Then close the card.' });
+    expect(params).toEqual({ teamId: 'tm-3', seq: 'HW-M41', optionIndex: 1, text: 'Then close the card.' });
     expect(params.text).not.toContain('Skip the test run');
   });
 
@@ -170,12 +170,12 @@ describe('the decision card', () => {
     expect(w.get('[data-test=decision-details-body]').text()).toContain('Loopback to host port 9999');
     await w.get('[data-test=decision-skip]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 'HW-M40', text: 'Skip it.' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 'tm-3', seq: 'HW-M40', text: 'Skip it.' });
   });
 });
 
 describe('"Waiting on you" on the member tile', () => {
-  const member = { id: 1, teamId: 3, team: 'hello-world', name: 'Manager', role: 'manager', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+  const member = { id: 1, teamId: 'tm-3', team: 'hello-world', name: 'Manager', role: 'manager', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (over: Partial<AgentCard> = {}): AgentCard => ({
     member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
     runStartedAt: null, lastRunState: 'completed', lastRunReason: null, ...over,
