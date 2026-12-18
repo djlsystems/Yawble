@@ -153,6 +153,7 @@ public class UiRouteTests
         teams.importApply: change
         teams.importPreview: change
         teams.keyClashes: read
+        teams.keyClashes.recheck: change
         teams.keyNotice: read
         teams.keys: read
         teams.lessons: read

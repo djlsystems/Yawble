@@ -44,9 +44,14 @@ public class KeyReservationsTests
 
         public Task<bool> ReserveAsync(Guid teamUid, string key, CancellationToken ct) => Task.FromResult(false);
 
+        /// <summary>Values another team of the org holds, as a key or an old key.</summary>
+        public HashSet<string> HeldByOtherTeam { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public Task<bool> ReserveAsync(TeamKeyClaim claim, string why, CancellationToken ct)
         {
             if (!Online) return Task.FromResult(false);
+            if (HeldByOtherTeam.Contains(claim.Key)) throw new TeamKeyRefusedException(claim.Key, $"{claim.Key} is held by another team", "key_taken");
+            foreach (var a in claim.Aliases.Where(HeldByOtherTeam.Contains)) throw new TeamKeyRefusedException(a, $"{a} is held by another team", "alias_taken");
             Reserved.Add((why, claim));
             return Task.FromResult(true);
         }
@@ -55,9 +60,13 @@ public class KeyReservationsTests
         {
             if (!Online) return Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(null);
             Batches.Add(teams);
-            IReadOnlyList<TeamKeyConfirmResult> results = [.. teams.Select(t => ClashOn.TryGetValue(t.Key, out var c)
-                ? new TeamKeyConfirmResult(t.Uid, false, [c])
-                : new TeamKeyConfirmResult(t.Uid, true, []))];
+            IReadOnlyList<TeamKeyConfirmResult> results = [.. teams.Select(t =>
+            {
+                var clashes = new List<TeamKeyClash>();
+                if (ClashOn.TryGetValue(t.Key, out var c)) clashes.Add(c);
+                clashes.AddRange(t.Aliases.Where(HeldByOtherTeam.Contains).Select(a => new TeamKeyClash("alias_taken", "alias", a.ToUpperInvariant(), Guid.NewGuid().ToString("D"), "key", null)));
+                return new TeamKeyConfirmResult(t.Uid, clashes.Count == 0, clashes);
+            })];
             return Task.FromResult<IReadOnlyList<TeamKeyConfirmResult>?>(results);
         }
     }
@@ -371,6 +380,139 @@ public class KeyReservationsTests
         Assert.False(await link.ReserveAsync(new TeamKeyClaim(uid, "ENG", [], "eng"), "key", Ct));
         Assert.Null(await link.ConfirmAsync([new TeamKeyClaim(uid, "ENG", [], "eng")], Ct));
         Assert.Empty(sent);
+    }
+
+    private static async Task<(BusEngine Engine, TempDb Db, List<string> Lines)> StartLoggedAsync(FakeOrg org)
+    {
+        var lines = new List<string>();
+        var db = new TempDb();
+        var engine = new BusEngine(new BusStore(db.ConnectionString), new ScriptedRunner(),
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = l => { lock (lines) lines.Add(l); } }) { KeyReservations = org };
+        await engine.StartAsync(Ct);
+        return (engine, db, lines);
+    }
+
+    private static TeamKeyClash OtherTeamHolds(string value, string kind) =>
+        new(kind == "key" ? "key_taken" : "alias_taken", kind, value, Guid.NewGuid().ToString("D"), "key", null);
+
+    [Fact]
+    public async Task AKeyChange_DropsAnOldKeyAnotherTeamHolds_AndItsClash()
+    {
+        var org = new FakeOrg();
+        var (engine, db, lines) = await StartLoggedAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(id, "CORE", Ct); // ENG is now an old key
+        var uid = (await engine.TeamKeysAsync(Ct)).Single().Uid;
+        await engine.RecordToldKeyClashAsync(uid, OtherTeamHolds("ENG", "alias"), Ct);
+        org.HeldByOtherTeam.Add("ENG");
+        var told = 0;
+        engine.KeyClashesChanged += () => told++;
+
+        var row = await engine.SetTeamKeyAsync(id, "PLAT", Ct);
+
+        Assert.Equal("PLAT", row.Key);
+        Assert.DoesNotContain("ENG", row.Aliases, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("CORE", row.Aliases);
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.True(told > 0);
+        Assert.Contains(lines, l => l.Contains("ENG is not kept as an old key: another team in the organization has it"));
+        Assert.DoesNotContain("ENG", org.Reserved.Last().Claim.Aliases);
+    }
+
+    [Fact]
+    public async Task AKeyChange_DropsAnOldKeyTheOrgRefusesWithoutARecordedClash_AndReservesAgain()
+    {
+        var org = new FakeOrg();
+        var (engine, db, lines) = await StartLoggedAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(id, "CORE", Ct);
+        org.HeldByOtherTeam.Add("ENG");
+
+        var row = await engine.SetTeamKeyAsync(id, "PLAT", Ct);
+
+        Assert.Equal("PLAT", row.Key);
+        Assert.True(row.KeyConfirmed);
+        Assert.Equal(["CORE"], row.Aliases);
+        Assert.Contains(lines, l => l.Contains("ENG is not kept as an old key"));
+    }
+
+    [Fact]
+    public async Task AKeyChange_DropsTheCurrentKeyWhenTheOrgHoldsItForAnotherTeam_AndTheKeyClashGoesAtOnce()
+    {
+        var org = new FakeOrg();
+        var (engine, db, lines) = await StartLoggedAsync(org);
+        await using var _ = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        var uid = (await engine.TeamKeysAsync(Ct)).Single().Uid;
+        await engine.RecordToldKeyClashAsync(uid, OtherTeamHolds("ENG", "key"), Ct);
+        org.HeldByOtherTeam.Add("ENG");
+
+        var row = await engine.SetTeamKeyAsync(id, "PLAT", Ct);
+
+        Assert.Equal("PLAT", row.Key);
+        Assert.Empty(row.Aliases);
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.Contains(lines, l => l.Contains("ENG is not kept as an old key"));
+    }
+
+    [Fact]
+    public async Task AKeyChange_ToAKeyTheOrgHoldsForAnotherTeam_StillRefusesKeyTaken()
+    {
+        var org = new FakeOrg();
+        var (engine, db, _) = await StartLoggedAsync(org);
+        await using var _1 = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        org.HeldByOtherTeam.Add("PLAT");
+
+        var e = await Assert.ThrowsAsync<BusRefusal>(() => engine.SetTeamKeyAsync(id, "PLAT", Ct));
+        Assert.Equal("key_taken", e.Code);
+        Assert.Equal("ENG", (await engine.TeamKeysAsync(Ct)).Single().Key);
+    }
+
+    [Fact]
+    public async Task AfterAKeyChange_TheKeyClashIsGone_AndTheWindowIsTold()
+    {
+        var org = new FakeOrg();
+        var (engine, db, _) = await StartLoggedAsync(org);
+        await using var _1 = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.ConfirmTeamKeysAsync(Ct);
+        var uid = (await engine.TeamKeysAsync(Ct)).Single().Uid;
+        await engine.RecordToldKeyClashAsync(uid, OtherTeamHolds("ENG", "key"), Ct);
+        var told = 0;
+        engine.KeyClashesChanged += () => told++;
+
+        await engine.SetTeamKeyAsync(id, "PLAT", Ct);
+
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct));
+        Assert.True(told > 0);
+    }
+
+    [Fact]
+    public async Task Recheck_AfterTheHolderReleases_ClearsTheAliasClash_AndOfflineLeavesItUnchanged()
+    {
+        var org = new FakeOrg();
+        var (engine, db, _) = await StartLoggedAsync(org);
+        await using var _1 = engine; using var __ = db;
+        var id = await engine.CreateTeamAsync("Engineering", "Manager", "claude", null, Ct);
+        await engine.SetTeamKeyAsync(id, "CORE", Ct);
+        var uid = (await engine.TeamKeysAsync(Ct)).Single().Uid;
+        org.HeldByOtherTeam.Add("ENG");
+        await engine.RecordToldKeyClashAsync(uid, OtherTeamHolds("ENG", "alias"), Ct);
+
+        org.Online = false;
+        var offline = await engine.RecheckAllKeyClashesAsync(Ct);
+        Assert.Equal("ENG", Assert.Single(offline).Clash.Value);
+
+        org.Online = true;
+        var still = await engine.RecheckAllKeyClashesAsync(Ct);
+        Assert.Equal("ENG", Assert.Single(still).Clash.Value); // the org still holds it
+
+        org.HeldByOtherTeam.Remove("ENG"); // the holder released it
+        Assert.Empty(await engine.RecheckAllKeyClashesAsync(Ct));
+        Assert.Contains("ENG", (await engine.TeamKeysAsync(Ct)).Single().Aliases);
     }
 
     [Fact]

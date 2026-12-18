@@ -213,6 +213,7 @@ public class AuditClassificationTests
         // A team's key changed (its old key kept as an alias), and the one-time notice of the keys the update gave dismissed.
         "teams.setKey",
         "teams.releaseKey",
+        "teams.keyClashes.recheck",
         "teams.dismissKeyNotice",
         // A team renamed (its key, folder and branches stay).
         "teams.rename",
