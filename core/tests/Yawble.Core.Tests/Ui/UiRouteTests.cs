@@ -134,6 +134,9 @@ public class UiRouteTests
         teams.allowHiring: read, change with on
         teams.approvals: read
         teams.archive: change
+        teams.backgroundOp.cancel: change
+        teams.backgroundOp.dismiss: change
+        teams.backgroundOps: read
         teams.bottleneck: read
         teams.cancelDrain: change
         teams.checkBranchName: read
@@ -146,12 +149,14 @@ public class UiRouteTests
         teams.drain: change
         teams.drainStatus: read
         teams.env: read
+        teams.exportStart: change
         teams.exportTeam: change
         teams.generateNames: change
         teams.githubRepos: change
         teams.hireList: read
         teams.importApply: change
         teams.importPreview: change
+        teams.importStart: change
         teams.keyClashes: read
         teams.keyClashes.recheck: change
         teams.keyNotice: read

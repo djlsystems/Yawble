@@ -75,6 +75,11 @@ public sealed class ImportContext
     /// <summary>Told the name of each repository just before it is restored.</summary>
     public Action<string>? RepoStarted { get; init; }
 
+    /// <summary>Told how many more bytes were written to this computer (files extracted, repositories restored).</summary>
+    public Action<long>? Bytes { get; init; }
+
+
+
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
 
@@ -250,10 +255,10 @@ public static class TeamPackageImport
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
-            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)));
+            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes);
             Step("repositories", 65);
             RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
-                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel);
+                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
@@ -458,7 +463,7 @@ public static class TeamPackageImport
         }
     }
 
-    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress)
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes)
     {
         Directory.CreateDirectory(teamRoot);
         var all = package.Manifest["files"] as JsonArray ?? [];
@@ -477,6 +482,7 @@ public static class TeamPackageImport
             if (root == transcriptsRoot) created.File(dest);
             using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             input.CopyTo(output);
+            bytes?.Invoke(output.Length);
         }
     }
 
@@ -492,7 +498,7 @@ public static class TeamPackageImport
         return full;
     }
 
-    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct)
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct, Action<long>? bytes)
     {
         var all = package.Manifest["repos"] as JsonArray ?? [];
         var n = 0;
@@ -512,6 +518,7 @@ public static class TeamPackageImport
                     input.CopyTo(output);
                 var dest = role == "team" ? Path.Combine(teamRoot, "repo") : SafeJoin(Path.Combine(teamRoot, "repos"), name);
                 bundler.Restore(temp, dest, rename.From, rename.To, name, ct);
+                bytes?.Invoke(new FileInfo(temp).Length);
             }
             finally { try { File.Delete(temp); } catch (IOException) { } }
         }

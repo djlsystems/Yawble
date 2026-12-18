@@ -1,4 +1,4 @@
-﻿using Yawble.Core.Teams;
+using Yawble.Core.Teams;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
