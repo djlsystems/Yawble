@@ -62,6 +62,8 @@ export interface YawbleApi {
    * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
    */
   openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
+  /** Shows a finished export file in its folder in the system's file manager (desktop window only). */
+  showInFolder?(path: string): Promise<void>;
 }
 export const Channels = {
   getInfo: 'core:getInfo',
@@ -77,6 +79,7 @@ export const Channels = {
   setShellSettings: 'shell:setSettings',
   openDocuments: 'window:openDocuments',
   openDocument: 'window:openDocument',
+  showInFolder: 'window:showInFolder',
   windowCommand: 'window:command',
   setTheme: 'window:setTheme',
   installUpdate: 'app:installUpdate',

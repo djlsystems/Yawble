@@ -459,6 +459,12 @@ app.whenReady().then(async () => {
     if (failed) throw new Error(failed);
     return 'opened';
   });
+  // A finished export in its folder: only an existing .yawble-team file is shown, never run.
+  ipcMain.handle(Channels.showInFolder, async (_e, file: unknown) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.yawble-team$/i.test(file)) throw new Error('that is not an export file');
+    try { if (!statSync(file).isFile()) throw new Error('missing'); } catch { throw new Error('that file is not there any more'); }
+    shell.showItemInFolder(file);
+  });
   ipcMain.handle(Channels.pickFolder, async (e) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
     const result = owner
