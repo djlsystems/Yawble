@@ -167,7 +167,7 @@ public class RemoteAccessLevelTests
             Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds[read]);
             Assert.Null(RemoteAccess.Refusal(read, new JsonObject { ["name"] = "Web Platform" }, RemoteAccess.Read));
         }
-        foreach (var change in new[] { "teams.setKey", "teams.releaseKey", "teams.dismissKeyNotice" })
+        foreach (var change in new[] { "teams.setKey", "teams.releaseKey", "teams.dismissKeyNotice", "teams.keyClashes.recheck" })
         {
             Assert.True(RemoteAccess.OnAllowList(change));
             Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[change]);
