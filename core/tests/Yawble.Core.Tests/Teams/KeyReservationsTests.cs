@@ -212,7 +212,7 @@ public class KeyReservationsTests
         var row = await engine.SetTeamKeyAsync(id, "CORE", Ct);
 
         Assert.False(row.KeyConfirmed);
-        Assert.Single(await engine.TeamKeyClashesAsync(Ct)); // nothing was asked of the org: the window keeps showing it
+        Assert.Empty(await engine.TeamKeyClashesAsync(Ct)); // the key it clashed on is no longer the team's: the clash goes at once
         org.Online = true;
         Assert.Equal(1, await engine.ConfirmTeamKeysAsync(Ct));
         Assert.Empty(await engine.TeamKeyClashesAsync(Ct));

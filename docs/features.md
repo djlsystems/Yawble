@@ -31,7 +31,13 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   suggestion. **Settings > Teams > Team keys** changes a team's key; the rule's reason shows under the field. A key
   another team has, now or as an old key, is refused. The old key stays reserved for the team and is listed as an old
   key; the team's own old key can be taken back. A key change renumbers nothing and renames no folder. On a computer
-  not linked to an organization a key is checked on this computer only. After the update that added keys, a one-time
+  not linked to an organization a key is checked on this computer only. Linked, the organization holds each team's key,
+  old keys and branch part. A key change drops an old key (or the key it replaces) that the organization holds for
+  another team: it is not claimed, not kept as an old key, its clash is cleared and the log says "<KEY> is not kept as
+  an old key: another team in the organization has it"; only the new key being taken is refused (key_taken). A rename
+  keeps the branch part. An old key held on another computer is released there (Settings > Team > Old keys >
+  Release), then the clash window's check again (`teams.keyClashes.recheck`) clears it here; offline, the clashes stay
+  as they are. After the update that added keys, a one-time
   line lists the keys given to the teams already there, with **Change keys** (Settings > Teams) and **Dismiss**.
 - A team's folder in the app's data (its members' working copies and homes, its documents) has a stored name. A team
   made before the name was stored keeps the folder it has, named after the team. A new team's folder is named after its

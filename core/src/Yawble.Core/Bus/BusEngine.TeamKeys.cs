@@ -103,6 +103,7 @@ public sealed partial class BusEngine
         var saved = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseKeyHeldByAnother(key, teamId);
+            var clashesBefore = _store.KeyClashes().Count;
             _store.SetTeamKey(teamId, key, confirmed);
             foreach (var d in dropped)
             {
@@ -113,10 +114,8 @@ public sealed partial class BusEngine
             var kept = all.Where(c => !(string.Equals(c.TeamUid, current.Uid, StringComparison.OrdinalIgnoreCase)
                 && dropped.Contains(c.Clash.Value, StringComparer.OrdinalIgnoreCase))).ToList();
             if (kept.Count != all.Count)
-            {
                 _store.SetKeyClashes(current.Uid, [.. kept.Where(c => string.Equals(c.TeamUid, current.Uid, StringComparison.OrdinalIgnoreCase)).Select(c => c.Clash)]);
-                clashesDropped = true;
-            }
+            clashesDropped = _store.KeyClashes().Count != clashesBefore;
             _teamKeysSeen.TryRemove(teamId, out _);
             var keptOld = !dropped.Contains(current.Key, StringComparer.OrdinalIgnoreCase);
             Log($"team {current.Name}: key {current.Key} changed to {key}{(confirmed ? "" : " (not confirmed by the org)")}{(keptOld ? $"; {current.Key} is kept as its old key" : "")}");
