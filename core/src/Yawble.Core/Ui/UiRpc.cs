@@ -129,6 +129,7 @@ public sealed class UiRpc
             else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
         }
         if (deliverable is { } n) o["deliverable"] = n;
+        if (o["deliverableId"] is JsonValue di && di.TryGetValue<string>(out var dText) && Teams.Ident.Read(dText) is { Kind: null or Teams.IdentKind.Deliverable } dRead) o["deliverableId"] = dRead.Number;
         // A message named by its identifier (ENG-M18474) in seq.
         if (o["seq"] is JsonValue q && q.TryGetValue<string>(out var seqText) && Teams.Ident.Read(seqText) is { Kind: null or Teams.IdentKind.Message } msg) o["seq"] = msg.Number;
         // A card in cardId (ENG-3), and a script, host task or bus run in runId (ENG-S7, ENG-T7, ENG-R7).

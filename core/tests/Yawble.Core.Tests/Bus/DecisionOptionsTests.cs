@@ -294,7 +294,7 @@ public class DecisionOptionsTests
         await Wait.UntilAsync(() => rig.Engine.IsQuiescentAsync(Ct), "quiet");
         Assert.Empty(await rig.Decisions());
         using var store = rig.Db.OpenStore();
-        var answer = store.Find(result["seq"]!.GetValue<long>())!;
+        var answer = store.Find(WireId.Number(result["seq"]))!;
         Assert.Equal(question.Seq, answer.CausationSeq);
         Assert.Equal("Allowed: run the tests again.", Payload.Field(answer, "text"));
         Assert.Contains("Allowed: run the tests again.", rig.AdaSaw);
@@ -311,7 +311,7 @@ public class DecisionOptionsTests
         Assert.False(await rig.LocalhostOn());
         Assert.Empty(rig.LocalhostAudit());
         using var store = rig.Db.OpenStore();
-        Assert.Equal("Keep it off; run the tests as the executable.\n\nThanks.", Payload.Field(store.Find(result["seq"]!.GetValue<long>())!, "text"));
+        Assert.Equal("Keep it off; run the tests as the executable.\n\nThanks.", Payload.Field(store.Find(WireId.Number(result["seq"]))!, "text"));
     }
 
     [Fact]
@@ -386,7 +386,7 @@ public class DecisionOptionsTests
         Assert.True(await rig.LocalhostOn());
         Assert.Single(rig.LocalhostAudit());
         using var store = rig.Db.OpenStore();
-        Assert.Equal("Allowed: run the tests again.", Payload.Field(store.Find(result["seq"]!.GetValue<long>())!, "text"));
+        Assert.Equal("Allowed: run the tests again.", Payload.Field(store.Find(WireId.Number(result["seq"]))!, "text"));
     }
 
     [Fact]
@@ -434,7 +434,7 @@ public class DecisionOptionsTests
 
         const string expected = "Allowed: run the tests again.\n\nThen close the card.";
         using var store = rig.Db.OpenStore();
-        Assert.Equal(expected, Payload.Field(store.Find(result["seq"]!.GetValue<long>())!, "text"));
+        Assert.Equal(expected, Payload.Field(store.Find(WireId.Number(result["seq"]))!, "text"));
         var saw = Assert.Single(rig.AdaSaw, t => t.Contains("Then close the card."));
         Assert.Equal(expected, saw);
         Assert.Equal(1, saw.Split("Allowed: run the tests again.").Length - 1);

@@ -48,9 +48,6 @@ public class JsonIdentifierContractTests
         ["route tasks.list:id"] = "a host task's number; a task is named by its name within a team",
         ["route tasks.list:pendingAskId"] = "a host task ask's number; an ask has no identifier kind",
         // Window routes outside the named areas (Wire.Applies): the screens pass these numbers back as they are.
-        ["route bus.decisions:deliverable"] = "an ask's deliverable number on a window screen that passes it back (a name is accepted on input)",
-        ["route bus.decisions:seq"] = "an ask's message sequence on a window screen that passes it back (a name is accepted on input)",
-        ["route bus.deliverables:id"] = "a deliverable's number on the team's window list that passes it back (a name is accepted on input)",
         ["route members.get:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
         ["route policy.teamHosts:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
     };

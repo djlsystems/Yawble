@@ -456,7 +456,7 @@ public class DeliverableExpiryTests
     [
         "id", "title", "owner", "state", "undeclared", "busy", "ending", "startedAt", "lastAt", "messages",
         "endedAt", "expiredAt", "expiresAt", "expiryWarning", "question", "time", "retroOf", "status", "waitingFor", "memoryWait",
-        "kernelMemoryHold", "waitingOnYou",
+        "kernelMemoryHold", "waitingOnYou", "teamId",
     ];
 
     /// <summary>Team Alpha with Ada on a started engine with a manual clock, called through the RPC dispatcher.</summary>
@@ -495,7 +495,7 @@ public class DeliverableExpiryTests
             await Assert.ThrowsAsync<RpcException>(() => Call(method, args));
 
         public async Task<JsonObject> Item(long deliverable) =>
-            (await Call("bus.deliverables", new { teamId = TeamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            (await Call("bus.deliverables", new { teamId = TeamId }))!.AsArray().Single(w => WireId.Number(w!["id"]) == deliverable)!.AsObject();
 
         public DateTimeOffset LastActivity(long id)
         {
@@ -551,7 +551,7 @@ public class DeliverableExpiryTests
         rig.Clock.Now = last.AddDays(2);
         var extended = (await rig.Call("bus.deliverableExtend", new { teamId = rig.TeamId, deliverable = root.Seq }))!.AsObject();
         Assert.Equal(DeliverableItemKeys.Except(["status", "waitingFor", "memoryWait", "kernelMemoryHold"]).Order(), extended.Select(kv => kv.Key).Order()); // the list item (without the page status), not {}
-        Assert.Equal(root.Seq, extended["id"]!.GetValue<long>());
+        Assert.Equal(root.Seq, WireId.Number(extended["id"]));
         Assert.Equal("open", extended["state"]!.GetValue<string>());
         Assert.Equal(rig.Clock.Now.AddDays(3), At(extended["expiresAt"])); // the clock reset to now
         var listed = (await rig.Item(root.Seq)).DeepClone().AsObject();
@@ -579,7 +579,7 @@ public class DeliverableExpiryTests
         await Wait.UntilAsync(() => rig.Engine.IsQuiescentAsync(Ct), "quiet");
         var question = Assert.Single(await rig.Engine.OpenDecisionsAsync("Alpha", Ct));
         var last = rig.LastActivity(root.Seq);
-        Assert.Equal(question.Seq, (await rig.Item(root.Seq))["question"]!.GetValue<long>()); // number, not null
+        Assert.Equal(question.Seq, WireId.Number((await rig.Item(root.Seq))["question"])); // its identifier, not null
 
         rig.Clock.Now = last.AddDays(2).AddMinutes(1);
         await rig.Engine.SweepExpiryAsync(rig.Clock.Now, Ct);
