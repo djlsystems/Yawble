@@ -119,7 +119,7 @@ const teamOptions = computed(() => {
   return names.sort();
 });
 // Opened for a team (openBacklogPage): its name once the app's teams have it; a team that is gone shows all teams.
-const wantTeam = ref<number | null>(null);
+const wantTeam = ref<TeamUid | null>(null);
 function applyTeam() {
   const id = wantTeam.value;
   if (id === null) return;
@@ -542,7 +542,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
           v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
           :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType"
-          @close="openId = null" @open-team="(id: number) => emit('openTeam', id)" @board="(id: number | null) => emit('board', id)"
+          @close="openId = null" @open-team="(id: TeamUid) => emit('openTeam', id)" @board="(id: TeamUid | null) => emit('board', id)"
           @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">
           <div class="attach" data-test="backlog-attachments">
             <div class="attach-head">

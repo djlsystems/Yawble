@@ -84,7 +84,7 @@ const confirmDelete = ref(false);
 // needs the same "dispatch again" confirm as in the pane.
 const dispatchOpen = ref(false);
 const confirmAgain = ref(false);
-const target = ref<number | 'new'>(props.teams[0]?.id ?? 'new');
+const target = ref<TeamUid | 'new'>(props.teams[0]?.id ?? 'new');
 const newTeam = ref({ name: '', cli: '', repo: '' });
 const isAddress = (s: string) => /^(https?|ssh|file):|^[\w.-]+@[\w.-]+:/i.test(s.trim());
 watch(() => props.teams, (ts) => { if (target.value !== 'new' && !ts.some((t) => t.id === target.value)) target.value = ts[0]?.id ?? 'new'; });

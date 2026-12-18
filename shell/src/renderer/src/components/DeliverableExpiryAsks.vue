@@ -25,7 +25,7 @@ const busy = ref<string | null>(null);
 
 /** The teams with a question waiting (a needs-decision card in a deliverable), as "teamId:team", sorted: the load key. */
 const asking = computed(() => {
-  const set = new Map<number, string>();
+  const set = new Map<TeamUid, string>();
   for (const c of props.cards) if (c.status === 'needs-decision' && c.deliverable != null && c.teamId != null) set.set(c.teamId, c.team);
   return [...set.entries()].sort((a, b) => a[0] - b[0]);
 });

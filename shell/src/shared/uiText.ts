@@ -1,5 +1,5 @@
 // The UI text: labels and wording the screens (and the desktop app) show, word for word.
-import { CONCIERGE_WRITER, PERSON_WRITER, type WatchFireOn } from './coreTypes';
+import { CONCIERGE_WRITER, PERSON_WRITER, type Ident, type WatchFireOn } from './coreTypes';
 
 export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
 /** The warning shown with the toggle, word for word. */
@@ -66,7 +66,7 @@ export function runningWords(running: number, scripts = 0): string {
   return `${a === 0 ? script : s === 0 ? agents : `${agents}, ${script}`} running`;
 }
 /** Who wrote a version, as a person reads it: "you (Settings > Skills)", "the retro of deliverable 12", "the Concierge's retrospective" or the writer's name. */
-export function writerText(v: { writer: string | null; deliverable: number | null; restoredFrom?: number | null }): string {
+export function writerText(v: { writer: string | null; deliverable: Ident | null; restoredFrom?: number | null }): string {
   if (v.writer === PERSON_WRITER) return v.restoredFrom ? `you (restored version ${v.restoredFrom})` : 'you (Settings > Skills)';
   if (v.deliverable !== null) return `the retro of deliverable ${v.deliverable}`;
   if (v.writer === CONCIERGE_WRITER) return "the Concierge's retrospective";
