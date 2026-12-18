@@ -66,6 +66,7 @@ public class RemoteAccessLevelTests
     [Theory]
     [InlineData("app.overview")]
     [InlineData("teams.list")]
+    [InlineData("teams.exportEstimate")]
     [InlineData("docs.read")]
     [InlineData("board.list")]
     [InlineData("backlog.item")]
@@ -174,6 +175,23 @@ public class RemoteAccessLevelTests
             Assert.Equal(Visitor, RemoteAccess.Refusal(change, new JsonObject { ["teamId"] = 1, ["key"] = "WEB" }, RemoteAccess.Read));
             Assert.Null(RemoteAccess.Refusal(change, new JsonObject { ["teamId"] = 1, ["key"] = "WEB" }, RemoteAccess.Full));
         }
+    }
+
+    [Fact]
+    public void BackgroundExportAndImport_ListingIsARead_TheRestAreWindowOnlyChanges()
+    {
+        Assert.True(RemoteAccess.OnAllowList("teams.backgroundOps"));
+        Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["teams.backgroundOps"]);
+        Assert.Null(RemoteAccess.Refusal("teams.backgroundOps", new JsonObject(), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("teams.backgroundOps", new JsonObject(), RemoteAccess.Full));
+        foreach (var change in new[] { "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss" })
+        {
+            Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[change]);
+            Assert.Equal(Visitor, RemoteAccess.Refusal(change, new JsonObject(), RemoteAccess.Read));
+            // Refused to a full viewer as well: the files are on the computer itself.
+            Assert.Equal(RemoteAccess.PackageWindowOnlyRefusal, RemoteAccess.Refusal(change, new JsonObject(), RemoteAccess.Full));
+        }
+        Assert.Equal(RemoteAccess.Read, PushAccess.Of(Yawble.Core.Bus.BusEngine.BackgroundOpsEvent));
     }
 
     [Fact]

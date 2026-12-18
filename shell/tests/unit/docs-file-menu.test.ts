@@ -4,7 +4,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import DocumentsBrowser from '../../src/renderer/src/components/DocumentsBrowser.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import { documentPath, inside, runsWhenOpened } from '../../src/main/open-document';
+import { documentPath, inside, runsWhenOpened, teamIdOf } from '../../src/main/open-document';
 import type { DocFile, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -143,6 +143,13 @@ describe('an HTML document', () => {
 describe('opening a document from the main process', () => {
   const win = path.win32;
   const folder = 'C:\\data\\teams\\payments\\documents';
+
+  it('takes the team as the screens name it (its uid) or the old whole number', () => {
+    expect(teamIdOf('01a22808-adfb-7564-be6b-e62a98e35816')).toBe('01a22808-adfb-7564-be6b-e62a98e35816');
+    expect(teamIdOf(3)).toBe(3);
+    for (const bad of [0, -1, 1.5, '', '3', 'payments', '../x', '01a22808-adfb-7564-be6b-e62a98e3581', null, undefined, {}])
+      expect(teamIdOf(bad)).toBeNull();
+  });
 
   it('takes only a path inside the team\'s documents folder', () => {
     expect(documentPath(folder, 'sessions.html', win)).toBe(`${folder}\\sessions.html`);

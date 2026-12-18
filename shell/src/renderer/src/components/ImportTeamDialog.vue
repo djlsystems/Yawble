@@ -3,16 +3,16 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { ImportPreviewAnswer } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { pollPackageProgress, stepText } from '../packageProgress';
+import { leftOutLine } from '../exportTeams';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
 // the import: the name field is then offered with a free suggestion ("Name (2)"), and every change of it is checked again
-// by the core as the person types. The team lands paused; what still needs the person is listed afterwards.
+// by the core as the person types. The import runs in the background (the title bar's indicator shows it); the team lands paused.
 const props = defineProps<{ api?: YawbleApi }>();
-const emit = defineEmits<{ close: []; imported: [teamId: number] }>();
+const emit = defineEmits<{ close: []; started: [] }>();
 const api = resolveApi(props.api);
 
 const path = ref('');
@@ -22,9 +22,6 @@ const nameEdited = ref(false);
 const failure = ref('');
 const checking = ref(false);
 const importing = ref(false);
-const step = ref('');
-const percent = ref(0);
-const done = ref<{ teamId: number; name: string; needs: string[] } | null>(null);
 
 const canPick = typeof api.pickFile === 'function' && !api.remote;
 const blocking = computed(() => preview.value?.issues.filter((i) => i.blocking) ?? []);
@@ -75,13 +72,12 @@ async function runImport() {
   if (!canImport.value) return;
   importing.value = true;
   failure.value = '';
-  step.value = '';
-  percent.value = 0;
-  const stop = pollPackageProgress(api, 'import', (p) => { step.value = p.step ?? ''; percent.value = p.percent; });
   try {
-    const r = await api.call('teams.importApply', { path: path.value.trim(), ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}) });
-    done.value = { teamId: r.teamId, name: r.name, needs: r.needs };
-  } catch (e) { failure.value = errorText(e); } finally { stop(); importing.value = false; }
+    await api.call('teams.importStart', { path: path.value.trim(), ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}) });
+    // The import runs in the core in the background; the title bar's indicator shows it and says when it ends.
+    emit('started');
+    emit('close');
+  } catch (e) { failure.value = errorText(e); } finally { importing.value = false; }
 }
 
 const counts = computed(() => {
@@ -93,14 +89,6 @@ const counts = computed(() => {
 <template>
   <Modal title="Import team" @close="emit('close')">
     <div class="import-team" data-test="import-team">
-      <template v-if="done">
-        <p data-test="import-done">Imported <strong>{{ done.name }}</strong>. It is paused: resume it when you are ready.</p>
-        <ul v-if="done.needs.length" class="needs" data-test="import-needs">
-          <li v-for="n in done.needs" :key="n">{{ n }}</li>
-        </ul>
-        <div class="row"><span class="grow" /><button class="primary" data-test="import-open" @click="emit('imported', done.teamId)">Open the team</button></div>
-      </template>
-      <template v-else>
         <div class="row">
           <input v-model="path" class="grow" data-test="import-path" placeholder="Path of a .yawble-team file" aria-label="Team file" @change="read" @keydown.enter="read" />
           <button v-if="canPick" type="button" data-test="import-pick" @click="pick">Choose file…</button>
@@ -123,17 +111,13 @@ const counts = computed(() => {
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
           </ul>
           <p v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried: {{ preview.notCarried.join(', ') }}.</p>
+          <p v-for="l in preview.leftOut ?? []" :key="l.rule" class="small muted" data-test="import-left-out">{{ leftOutLine(l) }}</p>
         </template>
-        <div v-if="importing" class="progress" data-test="import-progress">
-          <span class="small" data-test="import-step">{{ stepText(step) || 'Starting…' }}</span>
-          <progress class="bar" max="100" :value="percent" data-test="import-bar" aria-label="Import progress" />
-        </div>
         <div class="row">
           <span class="grow" />
           <button @click="emit('close')">Cancel</button>
-          <button class="primary" data-test="import-apply" :disabled="!canImport" @click="runImport"><BusyLabel :busy="importing" text="Importing…">Import</BusyLabel></button>
+          <button class="primary" data-test="import-apply" :disabled="!canImport" @click="runImport"><BusyLabel :busy="importing" text="Starting…">Import</BusyLabel></button>
         </div>
-      </template>
     </div>
   </Modal>
 </template>
@@ -144,7 +128,5 @@ const counts = computed(() => {
 .grow { flex: 1; min-width: 0; }
 .summary { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .name-step { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
-.progress { display: flex; flex-direction: column; gap: 4px; }
-.bar { width: 100%; height: 8px; }
-.blocking, .notes, .needs { margin: 0; padding-left: 18px; }
+.blocking, .notes { margin: 0; padding-left: 18px; }
 </style>

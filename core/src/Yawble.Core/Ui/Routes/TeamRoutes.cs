@@ -80,11 +80,23 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // issue (the same name, the same team already here) is settled by a new name, which the next preview checks. importApply:
         // { path, name? } -> { teamId, name, key, needs }; the team lands paused. All three touch files the caller names: full viewers only.
         routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct)));
+        // exportEstimate: { teamId } -> { bytes, files, leftOut: [{rule, count, bytes}] }: what an export would hold, from the same walk, nothing written.
+        routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct)));
         routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
         routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
+        // Export and import as background operations (the shell's progress dialog and the bell). exportStart { teamId, path } and
+        // importStart { path, name? } answer { opId } at once and refuse "busy" while an op of that team (or an import) runs;
+        // backgroundOps {} -> { ops: [Op] } (the running ones and the finished ones not yet dismissed); backgroundOp.cancel
+        // { opId } -> { cancelled }; backgroundOp.dismiss { opId } -> { ok } (false for a running op). The teams.backgroundOps event
+        // goes out on every change. The three that start, cancel and dismiss work on the person's files: desktop only.
+        routes.Change("teams.exportStart", async (p, ct) => new JsonObject { ["opId"] = await bus.StartExportAsync(await TeamIdAsync(p, ct), p.Str("path"), ct) });
+        routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name")) }));
+        routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
+        routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
+        routes.Change("teams.backgroundOp.dismiss", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = bus.BackgroundOps.Dismiss(p.Str("opId")) }));
         routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
@@ -120,6 +132,15 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
     }
 
+    /// <summary>One background op as the contract's Op object.</summary>
+    internal static JsonObject PackageOpJson(Bus.PackageOpInfo o) => new()
+    {
+        ["opId"] = o.OpId, ["op"] = o.Op, ["teamId"] = o.TeamId, ["teamName"] = o.TeamName, ["state"] = o.State, ["step"] = o.Step,
+        ["stepDetail"] = o.StepDetail, ["bytesWritten"] = o.BytesWritten, ["totalBytes"] = o.TotalBytes, ["totalIsEstimate"] = o.TotalIsEstimate,
+        ["percent"] = o.Percent, ["startedAt"] = o.StartedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["endedAt"] = o.EndedAt?.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["path"] = o.Path,
+        ["sizeBytes"] = o.SizeBytes, ["error"] = o.Error, ["teamPaused"] = o.TeamPaused,
+    };
     private static JsonObject PackageProgressJson(Teams.PackageProgress? v) => new()
     {
         ["op"] = v?.Op, ["step"] = v?.Step, ["percent"] = v?.Percent ?? 0,
@@ -141,7 +162,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["notCarried"] = new JsonArray([.. v.NotCarried.Select(s => (JsonNode?)s)]),
         ["exportedAt"] = v.ExportedAt,
         ["bytes"] = v.Bytes,
+        ["leftOut"] = LeftOutJson(v.LeftOut),
     };
+
+    private static JsonArray LeftOutJson(IReadOnlyList<Teams.LeftOutRule> rules) =>
+        new([.. rules.Select(r => (JsonNode?)new JsonObject { ["rule"] = r.Rule, ["count"] = r.Count, ["bytes"] = r.Bytes })]);
+
+    private static JsonObject EstimateJson(Teams.ExportEstimate e) => new() { ["bytes"] = e.Bytes, ["files"] = e.Files, ["leftOut"] = LeftOutJson(e.LeftOut) };
 
     private static JsonObject ImportJson(Teams.ImportResult r) => new()
     {

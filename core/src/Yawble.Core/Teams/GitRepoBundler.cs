@@ -4,41 +4,80 @@ namespace Yawble.Core.Teams;
 
 /// <summary>
 /// <see cref="ITeamRepoBundler"/> over the git on this computer: <c>git bundle create --all</c> and, on the other side,
-/// a clone of the bundle with the team's branches renamed to the new branch part. Tests use a fake instead.
+/// a clone of the bundle with the team's branches renamed to the new branch part. Every git step is watched: one that uses no
+/// processor time and prints nothing (and writes nothing to the bundle file) for <see cref="NoProgressTimeout"/> is stopped
+/// with its whole process tree, and a cancel stops it the same way. Tests give a fake starter and clock.
 /// </summary>
 public sealed class GitRepoBundler : ITeamRepoBundler
 {
-    /// <inheritdoc />
-    public RepoBundleInfo Bundle(string repoPath, string bundleFile)
+    /// <summary>How long a git step may show no sign of work before it is stopped.</summary>
+    public static readonly TimeSpan DefaultNoProgressTimeout = TimeSpan.FromMinutes(2);
+
+    private readonly IGitChildStarter _starter;
+    private readonly Func<TimeSpan> _clock;
+    private static readonly Stopwatch Wall = Stopwatch.StartNew();
+
+    /// <summary>The real git, watched for two minutes of no progress.</summary>
+    public GitRepoBundler() : this(new ProcessGitChildStarter(), DefaultNoProgressTimeout, null, null) { }
+
+    /// <summary>A bundler over <paramref name="starter"/>; <paramref name="clock"/> is a monotonic time (null: the real one).</summary>
+    public GitRepoBundler(IGitChildStarter starter, TimeSpan noProgressTimeout, Func<TimeSpan>? clock, TimeSpan? pollInterval)
     {
-        Run(repoPath, "bundle", "create", bundleFile, "--all");
-        Run(repoPath, "bundle", "verify", bundleFile);
+        _starter = starter;
+        NoProgressTimeout = noProgressTimeout;
+        _clock = clock ?? (() => Wall.Elapsed);
+        PollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
+    }
+
+    /// <summary>How long a step may show no progress. Settable so a test can shorten it.</summary>
+    public TimeSpan NoProgressTimeout { get; set; }
+
+    /// <summary>How often a running step is looked at.</summary>
+    public TimeSpan PollInterval { get; set; }
+
+    /// <summary>Told one warning line when a step is stopped for no progress.</summary>
+    public Action<string>? Warn { get; set; }
+
+    /// <inheritdoc />
+    public RepoBundleInfo Bundle(string repoPath, string bundleFile) => Bundle(repoPath, bundleFile, "repo", CancellationToken.None);
+
+    /// <inheritdoc />
+    public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct)
+    {
+        var step = new Step("export", repoName, ct);
+        Run(step, repoPath, bundleFile, "bundle", "create", "--progress", bundleFile, "--all");
+        Run(step, repoPath, null, "bundle", "verify", bundleFile);
         var heads = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in Run(repoPath, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in Run(step, repoPath, null, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = line.Trim().Split(' ');
             if (parts.Length == 2) heads[parts[0]] = parts[1];
         }
         string? url = null;
-        try { url = Run(repoPath, "remote", "get-url", "origin").Trim(); } catch (InvalidOperationException) { }
+        try { url = Run(step, repoPath, null, "remote", "get-url", "origin").Trim(); } catch (InvalidOperationException e) when (e is not GitStalledException) { }
         return new RepoBundleInfo(heads, string.IsNullOrEmpty(url) ? null : url);
     }
 
     /// <inheritdoc />
-    public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart)
+    public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart) =>
+        Restore(bundleFile, destPath, fromPart, toPart, "repo", CancellationToken.None);
+
+    /// <inheritdoc />
+    public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart, string repoName, CancellationToken ct)
     {
-        Run(null, "bundle", "verify", bundleFile);
+        var step = new Step("import", repoName, ct);
+        Run(step, null, null, "bundle", "verify", bundleFile);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destPath))!);
-        Run(null, "clone", "--no-hardlinks", bundleFile, destPath);
+        Run(step, null, null, "clone", "--progress", "--no-hardlinks", bundleFile, destPath);
         // A clone of a bundle has the bundle's branches as remote branches: make them local, then drop the bundle as the remote.
-        foreach (var line in Run(destPath, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in Run(step, destPath, null, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var name = line.Trim()["origin/".Length..];
             if (name == "HEAD") continue;
             var local = Renamed(name, fromPart, toPart);
-            if (Run(destPath, "branch", "--list", local).Trim().Length == 0) Run(destPath, "branch", local, "origin/" + name);
+            if (Run(step, destPath, null, "branch", "--list", local).Trim().Length == 0) Run(step, destPath, null, "branch", local, "origin/" + name);
         }
-        Run(destPath, "remote", "remove", "origin");
+        Run(step, destPath, null, "remote", "remove", "origin");
     }
 
     /// <summary>The branch name after a change of the team's branch part: team/&lt;from&gt; and members/&lt;from&gt;/... take &lt;to&gt;.</summary>
@@ -50,16 +89,59 @@ public sealed class GitRepoBundler : ITeamRepoBundler
         return branch.StartsWith(prefix, StringComparison.Ordinal) ? "members/" + toPart + "/" + branch[prefix.Length..] : branch;
     }
 
-    private static string Run(string? cwd, params string[] args)
+    private sealed record Step(string Op, string Repo, CancellationToken Ct);
+
+    private readonly record struct Sign(TimeSpan Cpu, long Chars, long FileBytes);
+
+    /// <summary>The words for the step in the stall message: bundle create is "bundle", bundle verify is "verify".</summary>
+    private static string Verb(string[] args) => args[0] == "bundle" && args.Length > 1 ? (args[1] == "create" ? "bundle" : args[1]) : args[0];
+
+    private string Run(Step step, string? cwd, string? watchFile, params string[] args)
     {
-        var psi = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        if (cwd is not null) psi.WorkingDirectory = cwd;
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var p = GitProgram.Start(psi);
-        var err = p.StandardError.ReadToEndAsync();
-        var output = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        if (p.ExitCode != 0) throw new InvalidOperationException($"git {args[0]} failed: {err.Result.Trim()}");
-        return output;
+        step.Ct.ThrowIfCancellationRequested();
+        using var child = _starter.Start(cwd, args);
+        Sign Look() => new(child.CpuTime, child.OutputChars, FileLength(watchFile));
+        var last = Look();
+        var lastAt = _clock();
+        try
+        {
+            while (!child.WaitForExit(PollInterval, step.Ct))
+            {
+                var now = Look();
+                var at = _clock();
+                if (now != last) { last = now; lastAt = at; continue; }
+                if (at - lastAt < NoProgressTimeout) continue;
+                child.KillTree();
+                var message = $"git {Verb(args)} for repository {step.Repo} stopped responding (no progress for {Span(NoProgressTimeout)}); the {step.Op} was stopped and nothing was kept. Try again.";
+                try { Warn?.Invoke($"git {string.Join(' ', args.Select(a => a.Contains(' ') ? '"' + a + '"' : a))} in {step.Repo}: no progress for {Span(NoProgressTimeout)}, stopped"); }
+                catch (Exception) { /* a listener must not change the failure */ }
+                throw new GitStalledException(message);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            child.KillTree();
+            throw;
+        }
+        if (child.ExitCode != 0) throw new InvalidOperationException($"git {args[0]} failed: {Reason(child.StderrTail)}");
+        return child.Stdout;
+    }
+
+    private static long FileLength(string? file)
+    {
+        if (file is null) return 0;
+        try { return new FileInfo(file).Length; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    private static string Span(TimeSpan t) =>
+        t >= TimeSpan.FromMinutes(1) ? $"{(int)Math.Round(t.TotalMinutes)} minutes" : $"{(int)Math.Round(t.TotalSeconds)} seconds";
+
+    /// <summary>What git said was wrong: its fatal or error lines, else the last line; progress lines are left out.</summary>
+    private static string Reason(string stderr)
+    {
+        var lines = stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var bad = lines.Where(l => l.StartsWith("fatal:", StringComparison.Ordinal) || l.StartsWith("error:", StringComparison.Ordinal)).ToList();
+        return string.Join(" ", bad.Count > 0 ? bad : lines.TakeLast(1));
     }
 }

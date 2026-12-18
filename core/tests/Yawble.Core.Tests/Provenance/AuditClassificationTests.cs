@@ -201,6 +201,11 @@ public class AuditClassificationTests
         "teams.exportTeam",
         "teams.importPreview",
         "teams.importApply",
+        // The background export and import: starting one, cancelling it and dismissing its result.
+        "teams.exportStart",
+        "teams.importStart",
+        "teams.backgroundOp.cancel",
+        "teams.backgroundOp.dismiss",
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
@@ -300,6 +305,7 @@ public class AuditClassificationTests
     [InlineData("monitor.codeEvents")]
     [InlineData("monitor.readWeb")]
     [InlineData("teams.readWebSites")]
+    [InlineData("teams.exportEstimate")]
     [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]

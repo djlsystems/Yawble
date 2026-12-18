@@ -25,6 +25,27 @@ import type {
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
 import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+
+/** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
+export interface BackgroundOp {
+  opId: string;
+  op: 'export' | 'import';
+  teamId: number | null;
+  teamName: string;
+  state: 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled';
+  step: 'pausing' | 'database' | 'documents' | 'homes' | 'transcripts' | 'repository' | 'zipping' | 'reading' | 'checking' | 'done';
+  stepDetail: string | null;
+  bytesWritten: number;
+  totalBytes: number | null;
+  totalIsEstimate: boolean;
+  percent: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  path: string;
+  sizeBytes: number | null;
+  error: string | null;
+  teamPaused: boolean;
+}
 import type { HostRunId } from './hostTasks';
 import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
@@ -640,10 +661,13 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: number; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: number }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
-  'teams.exportTeam': m<{ teamId: number; path: string }, { path: string; bytes: number; key: string; name: string }>(),
-  'teams.packageProgress': m<Record<string, never>, { op: 'export' | 'import' | null; step: string | null; percent: number; running: boolean }>(),
+  'teams.exportEstimate': m<{ teamId: number }, import('./coreTypes').ExportEstimateAnswer>(),
+  'teams.exportStart': m<{ teamId: number; path: string }, { opId: string }>(),
+  'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
+  'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
+  'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
+  'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),
   'teams.importPreview': m<{ path: string; name?: string }, ImportPreviewAnswer>(),
-  'teams.importApply': m<{ path: string; name?: string }, { teamId: number; name: string; key: string; needs: string[] }>(),
   'teams.drain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.cancelDrain': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.drainStatus': m<{ teamId: number }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
