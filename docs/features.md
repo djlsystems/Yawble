@@ -1938,6 +1938,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - Nothing resumes by itself: every team stays paused until the person resumes it. A second call stops nothing more
   (`runsStopped` 0, the same `teamsPaused`).
 - It is a change: a Visitor is refused, it is audited, and over the Cloud Link only the cloud's Org Admin button sends it.
+  A linked call is refused unless its session is exactly `kill-switch` (access alone cannot tell an Org Admin from a
+  Workgroup Owner); the window's own call is unaffected.
   The hello lists `killSwitch` in its caps, so the cloud can tell an older computer apart and sends it nothing.
 
 ## Settings

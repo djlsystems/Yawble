@@ -206,6 +206,27 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task TheKillSwitch_OnTheLink_RunsOnlyOnTheKillSwitchSession()
+    {
+        await using var fx = new Fixture();
+        var ok = await fx.CallAsync("kill-switch", 1, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Null(ok["error"]);
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        var other = await fx.CallAsync("v2", 2, "computer.killSwitch", new JsonObject(), "full");
+        Assert.Equal("remote_refused", other["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(CloudLink.KillSwitchRefusal, other["error"]!["message"]!.GetValue<string>());
+        Assert.Equal("the Kill Switch can be thrown over the link only by an Org Admin, from the cloud's Kill Switch", CloudLink.KillSwitchRefusal);
+
+        var visitor = await fx.CallAsync("kill-switch", 3, "computer.killSwitch", new JsonObject(), "read");
+        Assert.Equal(Visitor, visitor["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(["computer.killSwitch"], fx.Calls);
+
+        // The window's own call does not pass the link.
+        Assert.Null(RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Full));
+    }
+
+    [Fact]
     public void RenamingATeam_IsAFullViewersChange()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.rename"));
