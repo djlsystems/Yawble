@@ -23,13 +23,13 @@ import { defaultBucket, rememberedBucket } from '../charts/workChart';
 import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
   Chips, DefaultFilters, formatHash, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows,
-  summaryLine, todayByHour, type Chip, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
+  summaryLine, teamUidOf, todayByHour, type Chip, type Filters, type Ident, type GoalFilter, type SortKey, type DeliverablesRequest,
 } from './page';
 
 /**
  * The Deliverables page: every team's deliverables in one table. Read with deliverables.list; the core filters by
  * team, text and state and counts the chips, and the page applies the same filters to what it has while an answer is
- * on its way. The filters are remembered and kept in the hash (#deliverables?t=3&q=..&s=open&sel=12).
+ * on its way. The filters are remembered and kept in the hash (#deliverables?t=<team uid>&q=..&s=open&sel=ENG-D12).
  * Each row has a checkbox; with any ticked, a bar over the table offers what can be done to all of them at once.
  */
 const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
@@ -39,7 +39,7 @@ const phone = useNarrow();
 
 // ---- the filters: remembered, then the hash, then what the screen that opened the page asked for ----
 const start = loadFilters();
-const selected = ref<number | null>(null);
+const selected = ref<Ident | null>(null);
 const fromHash = typeof location !== 'undefined' ? parseHash(location.hash) : null;
 if (fromHash) {
   if (fromHash.teamId !== undefined) start.teamId = fromHash.teamId;
@@ -60,16 +60,16 @@ const notFound = ref<string | null>(null);
 function applyRequest(r: DeliverablesRequest | null | undefined) {
   if (!r) return;
   const f = { ...filters.value };
-  if (r.teamId !== undefined) f.teamId = r.teamId;
+  if (r.teamId !== undefined) f.teamId = teamUidOf(r.teamId); // a number (an old id) is no team: every team shows
   // Opened at a goal: every one of its deliverables, whatever its state or team.
-  if (r.goal !== undefined) { goalFilter.value = r.goal ?? null; if (r.goal) { f.chip = 'all'; f.q = ''; f.teamId = r.teamId ?? null; } }
+  if (r.goal !== undefined) { goalFilter.value = r.goal ?? null; if (r.goal) { f.chip = 'all'; f.q = ''; f.teamId = teamUidOf(r.teamId); } }
   // Opened at one deliverable: whatever its state, it is shown (All, no text).
   // ...and in no goal's filter unless the request names one, so its row is in the table.
   if (r.deliverable != null && r.goal === undefined) goalFilter.value = null;
   if (r.deliverable != null) { f.chip = 'all'; f.q = ''; selected.value = r.deliverable; cursor.value = r.deliverable; notFound.value = null; single.value = null; }
   filters.value = f;
 }
-const cursor = ref<number | null>(selected.value);
+const cursor = ref<Ident | null>(selected.value);
 applyRequest(props.request);
 watch(() => props.request?.seq, () => applyRequest(props.request));
 
@@ -206,7 +206,7 @@ onBeforeUnmount(() => {
 // ---- what is shown ----
 /** The team filter's choices: the person's teams, and any team a row names that is not among them. */
 const teamOptions = computed(() => {
-  const m = new Map<number, string>(props.teams.map((t) => [t.id, t.name]));
+  const m = new Map<Ident, string>(props.teams.map((t) => [t.id, t.name]));
   for (const w of answer.value?.deliverables ?? []) if (!m.has(w.teamId)) m.set(w.teamId, w.team);
   return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 });
@@ -222,7 +222,7 @@ const shown = computed(() => {
   const inGoal = (w: DeliverableRow) => !g || w.goal === undefined || (g.id === 'none' ? !w.goal : w.goal?.id === g.id);
   // A retrospective: only with the toggle on, unless it is the one the page was opened at.
   const inRetros = (w: DeliverableRow) => showRetros.value || w.retroOf == null || w.id === selected.value;
-  const rows = rowsAll.value.filter((w) => (f.teamId === null || w.teamId === f.teamId) && inChip(w, f.chip) && matchesText(w, f.q) && inGoal(w) && inRetros(w));
+  const rows = rowsAll.value.filter((w) => (f.teamId === null || String(w.teamId) === f.teamId) && inChip(w, f.chip) && matchesText(w, f.q) && inGoal(w) && inRetros(w));
   return sortRows(rows, f.sort);
 });
 const counts = computed(() => answer.value?.counts ?? null);
@@ -230,18 +230,19 @@ const backlogReadable = computed(() => answer.value?.backlog ?? true);
 const open = computed(() => (selected.value === null ? null : rowsAll.value.find((w) => w.id === selected.value) ?? null));
 // Opened at a deliverable the list does not hold (older than the newest the core lists, or the list not yet in): read that
 // one with deliverables.get and open its pane; one the core does not know is named in a note and no pane opens.
-let reading: number | null = null;
-async function readSingle(id: number) {
+let reading: Ident | null = null;
+async function readSingle(id: Ident) {
   if (reading === id) return;
   reading = id;
   try {
-    const d = await api.call(DELIVERABLES_GET, { deliverable: id });
+    const d = await api.call(DELIVERABLES_GET, { deliverable: id as number }); // the identifier ("ENG-D12"); the shared param type still says number
     if (selected.value !== id) return;
     if (d?.deliverable?.id !== id) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
     single.value = d.deliverable;
   } catch (e) {
     if (selected.value !== id) return;
-    notFound.value = (e as { code?: string })?.code === 'no_such_deliverable' ? `Deliverable #${id} was not found.` : `Deliverable #${id} could not be loaded: ${errorText(e)}`;
+    const shownId = typeof id === 'number' ? `#${id}` : id;
+    notFound.value = (e as { code?: string })?.code === 'no_such_deliverable' ? `Deliverable ${shownId} was not found.` : `Deliverable ${shownId} could not be loaded: ${errorText(e)}`;
     selected.value = null;
   } finally { if (reading === id) reading = null; }
 }
@@ -265,11 +266,11 @@ const spark = computed(() => {
 });
 
 // ---- rows that appear after the first answer ease in ----
-const seen = new Set<number>();
-const fresh = ref(new Set<number>());
+const seen = new Set<Ident>();
+const fresh = ref(new Set<Ident>());
 let first = true;
 function noteFresh(rows: DeliverableRow[]) {
-  const now = new Set<number>();
+  const now = new Set<Ident>();
   for (const w of rows) { if (!first && !seen.has(w.id)) now.add(w.id); seen.add(w.id); }
   first = false;
   if (now.size) { fresh.value = now; setTimeout(() => { if (fresh.value === now) fresh.value = new Set(); }, 1200); }
@@ -278,7 +279,7 @@ function noteFresh(rows: DeliverableRow[]) {
 // ---- sorting ----
 function sortBy(key: SortKey) { filters.value = { ...filters.value, sort: nextSort(filters.value.sort, key) }; }
 function setChip(c: Chip) { filters.value = { ...filters.value, chip: c }; }
-function setTeam(v: string) { filters.value = { ...filters.value, teamId: v ? Number(v) : null }; }
+function setTeam(v: string) { filters.value = { ...filters.value, teamId: v || null }; }
 function clearFilters() { goalFilter.value = null; filters.value = { ...filters.value, teamId: null, q: '', chip: 'all' }; }
 
 // ---- selection and the keyboard: up/down move the selection, Enter opens the pane, Esc closes it ----
@@ -311,17 +312,17 @@ onBeforeUnmount(() => releaseEsc?.());
 
 // ---- ticked rows: the deliverables an action applies to at once ----
 // A tick is kept only while its row is shown: a filter that hides a row unticks it, so the count is what the person sees.
-const picked = ref(new Set<number>());
+const picked = ref(new Set<Ident>());
 const pickedRows = computed(() => shown.value.filter((w) => picked.value.has(w.id)));
 const allPicked = computed(() => shown.value.length > 0 && pickedRows.value.length === shown.value.length);
 watch(shown, (rows) => {
   if (!picked.value.size) return;
-  const ids = new Set(rows.map((w) => w.id));
+  const ids = new Set<Ident>(rows.map((w) => w.id));
   const kept = [...picked.value].filter((id) => ids.has(id));
   if (kept.length !== picked.value.size) picked.value = new Set(kept);
 });
 /** The row ticked or unticked last: Shift with the next click does the same to every row between the two. */
-let pickedLast: number | null = null;
+let pickedLast: Ident | null = null;
 function pick(w: DeliverableRow, e: MouseEvent) {
   const next = new Set(picked.value);
   const on = !next.has(w.id);
