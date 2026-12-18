@@ -386,7 +386,7 @@ public class RunMemoryGateTests : IDisposable
             var teamId = (await Engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Id;
             var memberId = (await Engine.AgentCardsAsync(teamId, Ct)).Single(c => c.Member.Name == member).Member.Id;
             var banner = (await Call("terminal.banner", new { memberId }))!.AsObject();
-            var item = (await Call("bus.deliverables", new { teamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == deliverable)!.AsObject();
+            var item = (await Call("bus.deliverables", new { teamId }))!.AsArray().Single(w => WireId.Number(w!["id"]) == deliverable)!.AsObject();
             var row = (await Call("deliverables.list", new { teamId }))!["deliverables"]!.AsArray().Single(w => WireId.Number(w!["id"]) == deliverable)!.AsObject();
             var worker = row["members"]!.AsArray().Single(m => m!["name"]!.GetValue<string>() == member)!.AsObject();
             return (banner, item, row, worker);
