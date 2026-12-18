@@ -26,9 +26,37 @@ When you click Export:
 4. When the file is written, the Teams page says **Exported to <path>.** and tells you the team stays paused. The team
    **stays paused** because you may be about to import it on another computer. Resume it when you are ready.
 
-**Several teams:** each team is exported on its own, and each one gets its own file. To export several teams, click
-Export on each team in turn and save each file.
+**Several teams:** each team is exported on its own, and each one gets its own file. The **Export teams** dialog ticks
+several teams, takes one folder and starts one background export per team (`teams.exportStart`), then closes. A team
+that already has an export running is listed in the dialog with the reason, and **Retry failed** starts just those again.
 
+### The background run
+
+The Export teams dialog and the Import team dialog only start the work. The core does it in the background and the
+dialog closes at once, so the page stays usable and you can leave it, or even close the window's page, while it goes on.
+
+- **The indicator.** The title bar shows a small turning ring beside the Cloud Link indicator while a background export
+  or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
+  doing now, the bytes written, the percent and the time it has taken. The ring becomes a tick when only finished tasks
+  are left.
+- **The steps.** *Pausing the team: waiting for N runs*, *Database*, *Documents*, *Member homes*, *Transcripts*,
+  *Repository <name> bundle*, *Zipping*, *Checking* (an import also has *Reading the file*). While the size is only an
+  estimate, the percent reads **about 40%**.
+- **Cancel.** Each running task has a **Cancel** button. It deletes the unfinished `.partial` file and the team stays
+  paused. The entry then says the export was cancelled.
+- **When it ends.** A finished export reads **Exported to <path> (<size>). The team stays paused.** with **Open folder**
+  (shows the file in your file manager) and **Resume team**. A failed task shows the reason, and a cancelled one says so.
+  **Dismiss** removes an entry; the core also drops a finished entry after 30 minutes.
+- **The watchdog.** If a git step (for example the bundle of a repository) makes no progress for 2 minutes, git is
+  stopped and the task fails with: *git bundle for repository <name> stopped responding (no progress for 2 minutes); the
+  export was stopped and nothing was kept. Try again.* The verb changes with the step (`git verify`, `git clone`, ...), and
+  an import says "the import was stopped". The `.partial` file is deleted.
+- **A remote view** shows the indicator read-only: no Cancel, Resume team, Open folder or Dismiss.
+- **The log.** The core logs each task's start, each step, the watchdog, and its end (done, failed or cancelled) with the
+  task id and team, so a stuck export can be followed in the diagnostic log.
+- **One at a time per team.** Starting a second export or import for a team that already has one running is refused as
+  *busy*.
+- The Teams tile's **Export** button (save dialog) is unchanged and still waits for its file.
 ### What the file holds
 
 - The team, its members and their settings, the Board, the backlog items, the deliverables, the messages and the run
@@ -74,17 +102,15 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    - anything that blocks the import, in red;
    - notes on what you will need to do afterwards: environment variable values to enter again, folders to choose again,
      and a key that is already taken here, in which case the team gets a new key.
-3. **Import.** **Import** is enabled only when nothing blocks the import. While the team is copied in, the button reads
-   **Importing…**.
+3. **Import.** **Import** is enabled only when nothing blocks the import. It starts the import in the background\n   (	eams.importStart) and the dialog closes; the title bar's indicator shows how far it is (see\n   [The background run](#the-background-run)). If a task for the team is already running, the dialog stays open and says so.
 
-When it is done, the dialog says **Imported <name>. It is paused: resume it when you are ready.** It lists what still
-needs you:
+When it is done, the indicator's entry says **Imported <name>.** The team is paused: resume it when you are ready. What
+still needs you:
 - enter each environment variable's value again;
 - choose the team's folders on this computer again;
 - sign in to the agent CLIs the team uses, if they are not signed in on this computer.
 
-**Open the team** takes you to the imported team. It is **paused** until you resume it, so nothing runs before you have
-checked it.
+The imported team is **paused** until you resume it, so nothing runs before you have checked it.
 
 On this computer:
 - The team gets its own folder in the app's data, named after its key.
@@ -132,6 +158,7 @@ A file from an older Yawble is brought up to date during the import.
 - **Cancel** in the Import team dialog closes it. Choosing and previewing a file change nothing, so there is nothing to
   undo.
 - An import adds the team in one step at the end. If it fails part-way, there is no new team, no new row in the
-  database and no new team folder. The dialog shows the reason and you can try again.
+  database and no new team folder. The indicator's entry shows the reason and you can try again.
+- **Cancel** on a running task in the indicator stops it the same way (see [The background run](#the-background-run)).
 - An export that fails or does not finish pausing leaves no file under the name you chose (see
   [If an export fails](#if-an-export-fails)).
