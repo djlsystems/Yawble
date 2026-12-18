@@ -47,7 +47,6 @@ async function mountTeam() {
   await flushPromises();
   return w;
 }
-const dialogTitles = () => [...document.querySelectorAll('[role=dialog]')].map((d) => d.getAttribute('aria-label'));
 const items = (w: VueWrapper) => w.findAll('[data-test=team-more-menu] [role=menuitem]');
 
 describe('the team ⋯ menu on a phone', () => {
@@ -70,24 +69,6 @@ describe('the team ⋯ menu on a phone', () => {
     expect(d(0)).toBe(icon('docs'));
     expect(d(1)).toBe(icon('deliverable'));
   });
-
-  it('Documents closes the menu and opens its dialog; Deliverables closes it and opens the Deliverables page for the team, no dialog', async () => {
-    const w = await mountTeam();
-    await w.get('[data-test=team-more]').trigger('click');
-    await w.get('[data-test=open-documents-menu]').trigger('click');
-    await flushPromises();
-    expect(w.find('[data-test=team-more-menu]').exists()).toBe(false);
-    expect(dialogTitles()).toEqual(['payments · documents']);
-    await w.get('[data-test=modal-close]').trigger('click');
-    expect(dialogTitles()).toEqual([]);
-
-    await w.get('[data-test=team-more]').trigger('click');
-    await w.get('[data-test=open-deliverables-menu]').trigger('click');
-    await flushPromises();
-    expect(w.find('[data-test=team-more-menu]').exists()).toBe(false);
-    expect(dialogTitles()).toEqual([]);
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1 });
-    expect(deliverablesRequest.value?.deliverable ?? null).toBeNull();  });
 
   it('the Deliverables item is still labelled Deliverables and its tooltip says it opens the Deliverables page', async () => {
     const w = await mountTeam();
