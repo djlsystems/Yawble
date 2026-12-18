@@ -72,6 +72,9 @@ public sealed class ImportContext
     /// <summary>Told each step with its percent (0 to 100). A callback that throws fails the import at that step, and the import cleans up.</summary>
     public Action<string, int>? Progress { get; init; }
 
+    /// <summary>Told the name of each repository just before it is restored.</summary>
+    public Action<string>? RepoStarted { get; init; }
+
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
 
@@ -250,7 +253,7 @@ public static class TeamPackageImport
             Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)));
             Step("repositories", 65);
             RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
-                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)));
+                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel);
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
@@ -489,14 +492,16 @@ public static class TeamPackageImport
         return full;
     }
 
-    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress)
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct)
     {
         var all = package.Manifest["repos"] as JsonArray ?? [];
         var n = 0;
         foreach (var r in all)
         {
+            ct.ThrowIfCancellationRequested();
             progress(n++, all.Count);
             var name = r?["name"]?.GetValue<string>() ?? "";
+            repoStarted?.Invoke(name);
             var role = r?["role"]?.GetValue<string>() ?? "";
             var entry = package.Zip.GetEntry("git/" + name + ".bundle") ?? throw new PackageRefusal("bad_file", $"the file lacks the bundle of {name}");
             var temp = Path.Combine(Path.GetTempPath(), "yawble-bundle-" + Guid.NewGuid().ToString("N") + ".bundle");
@@ -506,7 +511,7 @@ public static class TeamPackageImport
                 using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                     input.CopyTo(output);
                 var dest = role == "team" ? Path.Combine(teamRoot, "repo") : SafeJoin(Path.Combine(teamRoot, "repos"), name);
-                bundler.Restore(temp, dest, rename.From, rename.To);
+                bundler.Restore(temp, dest, rename.From, rename.To, name, ct);
             }
             finally { try { File.Delete(temp); } catch (IOException) { } }
         }

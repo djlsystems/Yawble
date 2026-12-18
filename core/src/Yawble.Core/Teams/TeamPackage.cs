@@ -31,6 +31,16 @@ public interface ITeamRepoBundler
     /// (<paramref name="fromPart"/> to <paramref name="toPart"/>), its team and member branches are renamed to the new part.
     /// </summary>
     void Restore(string bundleFile, string destPath, string? fromPart, string? toPart);
+
+    /// <summary>
+    /// <see cref="Bundle(string, string)"/> for the repository called <paramref name="repoName"/>: it stops at once when
+    /// <paramref name="ct"/> is cancelled, and a step that stalls fails naming the repository. A bundler that does not know
+    /// either ignores them.
+    /// </summary>
+    RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct) => Bundle(repoPath, bundleFile);
+
+    /// <summary><see cref="Restore(string, string, string?, string?)"/> for the repository called <paramref name="repoName"/>, with the same cancel and stall rules as the bundle.</summary>
+    void Restore(string bundleFile, string destPath, string? fromPart, string? toPart, string repoName, CancellationToken ct) => Restore(bundleFile, destPath, fromPart, toPart);
 }
 
 /// <summary>What the package carries from this computer: the folders to read and the repositories to bundle.</summary>
@@ -126,7 +136,7 @@ public static class TeamPackage
                     ct.ThrowIfCancellationRequested();
                     progress?.Invoke("repositories", 70 + 20 * repoNo++ / Math.Max(1, source.Repos.Count));
                     var temp = Path.Combine(bundleDir, repo.Name + ".bundle");
-                    var info = bundler.Bundle(repo.Path, temp);
+                    var info = bundler.Bundle(repo.Path, temp, repo.Name, ct);
                     var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp);
                     var heads = new JsonObject();
                     foreach (var (branch, commit) in info.Heads) heads[branch] = commit;
