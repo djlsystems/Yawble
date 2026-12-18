@@ -80,6 +80,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // issue (the same name, the same team already here) is settled by a new name, which the next preview checks. importApply:
         // { path, name? } -> { teamId, name, key, needs }; the team lands paused. All three touch files the caller names: full viewers only.
         routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct)));
+        // exportEstimate: { teamId } -> { bytes, files, leftOut: [{rule, count, bytes}] }: what an export would hold, from the same walk, nothing written.
+        routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct)));
         routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
         routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
@@ -160,7 +162,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["notCarried"] = new JsonArray([.. v.NotCarried.Select(s => (JsonNode?)s)]),
         ["exportedAt"] = v.ExportedAt,
         ["bytes"] = v.Bytes,
+        ["leftOut"] = LeftOutJson(v.LeftOut),
     };
+
+    private static JsonArray LeftOutJson(IReadOnlyList<Teams.LeftOutRule> rules) =>
+        new([.. rules.Select(r => (JsonNode?)new JsonObject { ["rule"] = r.Rule, ["count"] = r.Count, ["bytes"] = r.Bytes })]);
+
+    private static JsonObject EstimateJson(Teams.ExportEstimate e) => new() { ["bytes"] = e.Bytes, ["files"] = e.Files, ["leftOut"] = LeftOutJson(e.LeftOut) };
 
     private static JsonObject ImportJson(Teams.ImportResult r) => new()
     {

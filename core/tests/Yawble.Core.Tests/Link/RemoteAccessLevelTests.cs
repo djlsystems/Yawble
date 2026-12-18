@@ -66,6 +66,7 @@ public class RemoteAccessLevelTests
     [Theory]
     [InlineData("app.overview")]
     [InlineData("teams.list")]
+    [InlineData("teams.exportEstimate")]
     [InlineData("docs.read")]
     [InlineData("board.list")]
     [InlineData("backlog.item")]

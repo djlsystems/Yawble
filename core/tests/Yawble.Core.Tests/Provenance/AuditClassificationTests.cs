@@ -305,6 +305,7 @@ public class AuditClassificationTests
     [InlineData("monitor.codeEvents")]
     [InlineData("monitor.readWeb")]
     [InlineData("teams.readWebSites")]
+    [InlineData("teams.exportEstimate")]
     [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]

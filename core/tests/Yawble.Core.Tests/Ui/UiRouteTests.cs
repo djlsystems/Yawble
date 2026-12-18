@@ -149,6 +149,7 @@ public class UiRouteTests
         teams.drain: change
         teams.drainStatus: read
         teams.env: read
+        teams.exportEstimate: read
         teams.exportStart: change
         teams.exportTeam: change
         teams.generateNames: change
