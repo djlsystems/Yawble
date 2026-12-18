@@ -99,7 +99,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",

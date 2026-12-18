@@ -46,6 +46,16 @@ Export on each team in turn and save each file.
 - **No sign-ins.** Files in the members' homes that look like a sign-in, a key or a token are left out. Examples:
   `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, gh's config, `auth.json`, `.netrc`, and `*.key`, `*.pem` and
   `*.pfx` files.
+- **No tool caches.** In the members' homes these folders are left out: `.nuget/packages`, `.npm`, `.cache`,
+  `.pnpm-store`, `.gradle`, `.m2`, `go/pkg/mod`, `.cargo/registry`, `AppData/Local/npm-cache`, `AppData/Local/Temp`,
+  any folder under `AppData` whose name starts with `Cache`, and the `cache`, `Cache*` and `statsig` folders inside
+  `.claude`, `.codex` and `.grok`. The rest of `.claude`, `.codex` and `.grok` (settings, projects, notes) is kept.
+- **No build output.** `node_modules` and `__pycache__` anywhere in a home, and `bin` and `obj` folders that sit
+  beside a `*.csproj`, `*.fsproj`, `*.vbproj` or `*.sln` file. A folder of notes called `bin` is kept.
+  Folders are skipped while the files are collected, so a huge cache is not read.
+- The file's manifest records what each of these two rules left out (`leftOut`: the rule, the number of files and
+  the bytes), and the import preview shows it. The export dialog shows an estimate of the file's size and of what
+  is left out before you save (`teams.exportEstimate`).
 - **No working copies.** The members' clones are not copied. Import rebuilds them from the repositories in the file.
   Work a member has not committed is not in the file.
 - No read-only reference repositories.

@@ -74,6 +74,15 @@ public sealed partial class BusEngine
         }
     }
 
+    /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>
+    public async Task<ExportEstimate> ExportEstimateAsync(long teamId, CancellationToken ct = default)
+    {
+        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
+        var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+        return await Task.Run(() => TeamPackage.Estimate(source, ct), ct);
+    }
+
     private ExportSource ExportSourceOf(long teamId, string name, string appRoot)
     {
         using var c = Db.OpenReadOnly(_store.ConnectionString);

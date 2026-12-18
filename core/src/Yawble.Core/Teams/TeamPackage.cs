@@ -42,6 +42,12 @@ public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IRea
 /// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
 public sealed record PackageProgress(string Op, string Step, int Percent);
 
+/// <summary>What one rule left out of a package: how many files and how many bytes.</summary>
+public sealed record LeftOutRule(string Rule, long Count, long Bytes);
+
+/// <summary>What an export would hold: its size, its files and what each rule leaves out.</summary>
+public sealed record ExportEstimate(long Bytes, long Files, IReadOnlyList<LeftOutRule> LeftOut);
+
 /// <summary>What an export wrote.</summary>
 public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos);
 
@@ -90,6 +96,7 @@ public static class TeamPackage
             var tableList = new JsonArray();
             var fileList = new JsonArray();
             var excluded = new JsonArray();
+            var leftOut = new JsonArray();
             var repoList = new JsonArray();
 
             using (var stream = new FileStream(partial, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
@@ -108,7 +115,10 @@ public static class TeamPackage
                 }
 
                 progress?.Invoke("files", 30);
-                var files = FilesOf(source, team.Name, excluded).ToList();
+                var walk = WalkFiles(source, ct);
+                var files = walk.Files;
+                foreach (var path in walk.Credentials) excluded.Add(new JsonObject { ["path"] = path, ["why"] = "sign-in or secret" });
+                foreach (var rule in walk.LeftOut) leftOut.Add(new JsonObject { ["rule"] = rule.Rule, ["count"] = rule.Count, ["bytes"] = rule.Bytes });
                 var fileNo = 0;
                 foreach (var (relative, absolute) in files)
                 {
@@ -168,6 +178,7 @@ public static class TeamPackage
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
                     ["excluded"] = excluded,
+                    ["leftOut"] = leftOut,
                     ["notCarried"] = skippedList,
                 };
                 var entry = zip.CreateEntry(ManifestEntry, CompressionLevel.Optimal);
@@ -311,26 +322,138 @@ public static class TeamPackage
             || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The files a package carries: the team's documents, its members' homes, its transcripts.</summary>
-    private static IEnumerable<(string Relative, string Absolute)> FilesOf(ExportSource source, string teamName, JsonArray excluded)
+    /// <summary>The rule name for tool caches (package stores and the like) under a member's home.</summary>
+    public const string RuleToolCaches = "tool caches";
+
+    /// <summary>The rule name for build output (node_modules, __pycache__, bin and obj of a project) under a member's home.</summary>
+    public const string RuleBuildOutput = "build output";
+
+    private static readonly string[] HomeCacheFolders =
+        [".nuget/packages", ".npm", ".cache", ".pnpm-store", ".gradle", ".m2", "go/pkg/mod", ".cargo/registry", "appdata/local/npm-cache", "appdata/local/temp"];
+
+    private static readonly string[] AgentFolders = [".claude", ".codex", ".grok"];
+
+    private static readonly string[] ProjectFiles = ["*.csproj", "*.fsproj", "*.vbproj", "*.sln"];
+
+    /// <summary>
+    /// The rule that leaves a folder of a member's home out, or null to keep it. <paramref name="home"/> is the folder's path
+    /// below the home as segments; <paramref name="path"/> is where the folder is, to look beside it for a project file.
+    /// </summary>
+    internal static string? FolderRule(IReadOnlyList<string> home, string path)
     {
-        var list = new List<(string, string)>();
-        void Walk(string root, string prefix, Func<string, bool> inside)
+        if (home.Count == 0) return null;
+        var name = home[^1];
+        if (name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) || name.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)) return RuleBuildOutput;
+        if (name.Equals("bin", StringComparison.OrdinalIgnoreCase) || name.Equals("obj", StringComparison.OrdinalIgnoreCase))
         {
-            if (!Directory.Exists(root)) return;
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            var parent = Path.GetDirectoryName(path);
+            if (parent is not null && ProjectFiles.Any(pattern => Directory.EnumerateFiles(parent, pattern).Any())) return RuleBuildOutput;
+        }
+        var joined = string.Join('/', home).ToLowerInvariant();
+        if (HomeCacheFolders.Contains(joined)) return RuleToolCaches;
+        if (home.Count >= 2 && home[0].Equals("AppData", StringComparison.OrdinalIgnoreCase) && name.StartsWith("Cache", StringComparison.OrdinalIgnoreCase)) return RuleToolCaches;
+        if (home.Count == 2 && AgentFolders.Contains(home[0].ToLowerInvariant())
+            && (name.Equals("cache", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Cache", StringComparison.OrdinalIgnoreCase) || name.Equals("statsig", StringComparison.OrdinalIgnoreCase))) return RuleToolCaches;
+        return null;
+    }
+
+    /// <summary>What a walk of the files found: the files to carry, those left out for a credential, and what each rule left out.</summary>
+    internal sealed class PackageWalk
+    {
+        public List<(string Relative, string Absolute)> Files { get; } = [];
+        public List<string> Credentials { get; } = [];
+        private readonly Dictionary<string, (long Count, long Bytes)> _left = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<LeftOutRule> LeftOut =>
+            [.. new[] { RuleToolCaches, RuleBuildOutput }.Where(_left.ContainsKey).Select(r => new LeftOutRule(r, _left[r].Count, _left[r].Bytes))];
+
+        public long Bytes(long fileCount) => 0 * fileCount;
+
+        internal void Add(string rule, long bytes)
+        {
+            _left.TryGetValue(rule, out var t);
+            _left[rule] = (t.Count + 1, t.Bytes + bytes);
+        }
+    }
+
+    /// <summary>
+    /// Walks the files a package carries: the team's documents, its members' homes, its transcripts. A folder a rule leaves out is
+    /// not entered for the package; it is only measured, so its files are counted for the rule.
+    /// </summary>
+    internal static PackageWalk WalkFiles(ExportSource source, CancellationToken ct = default)
+    {
+        var walk = new PackageWalk();
+        void Visit(string dir, string rel, int homeDepth, string? member, bool all, string? ruleSet)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var file in Directory.EnumerateFiles(dir))
             {
-                var rel = prefix + Path.GetRelativePath(root, file).Replace('\\', '/');
-                if (!inside(rel)) continue;
-                if (LooksLikeCredential(rel)) { excluded.Add(new JsonObject { ["path"] = rel, ["why"] = "sign-in or secret" }); continue; }
-                list.Add((rel, file));
+                var fileRel = rel + Path.GetFileName(file);
+                if (!all && homeDepth < 0) continue;
+                if (LooksLikeCredential(fileRel)) { walk.Credentials.Add(fileRel); continue; }
+                walk.Files.Add((fileRel, file));
+            }
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(sub);
+                var subRel = rel + name + "/";
+                if (all) { Visit(sub, subRel, 0, null, true, null); continue; }
+                var parts = subRel.TrimEnd('/').Split('/');
+                // team/documents/..., team/members/<m>/home/...: nothing else of the team's folder is carried.
+                if (parts.Length == 2) { if (parts[1] is "documents" or "members") Visit(sub, subRel, parts[1] == "documents" ? -2 : -1, null, false, null); continue; }
+                if (homeDepth == -2) { Visit(sub, subRel, -2, null, false, null); continue; }
+                if (parts.Length == 3) { Visit(sub, subRel, -1, null, false, null); continue; }
+                if (parts.Length == 4) { if (parts[3] == "home") Visit(sub, subRel, 1, null, false, null); continue; }
+                var below = parts.Skip(4).ToList();
+                if (FolderRule(below, sub) is { } rule) { Measure(sub, rule); continue; }
+                Visit(sub, subRel, 1, null, false, null);
             }
         }
-        Walk(source.TeamRoot, "team/", rel => rel.StartsWith("team/documents/", StringComparison.Ordinal)
-            || (rel.StartsWith("team/members/", StringComparison.Ordinal) && rel.Split('/') is { Length: > 4 } p && p[3] == "home"));
-        if (source.TranscriptsRoot is { } transcripts) Walk(transcripts, "transcripts/", _ => true);
-        _ = teamName;
-        return list;
+        void Measure(string dir, string rule)
+        {
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                long size = 0;
+                try { size = new FileInfo(file).Length; } catch (IOException) { }
+                walk.Add(rule, size);
+            }
+            foreach (var sub in Directory.EnumerateDirectories(dir)) Measure(sub, rule);
+        }
+        if (Directory.Exists(source.TeamRoot)) Visit(source.TeamRoot, "team/", 0, null, false, null);
+        if (source.TranscriptsRoot is { } transcripts && Directory.Exists(transcripts)) Visit(transcripts, "transcripts/", 0, null, true, null);
+        walk.Files.Sort((a, b) => string.CompareOrdinal(a.Relative, b.Relative));
+        walk.Credentials.Sort(StringComparer.Ordinal);
+        return walk;
+    }
+
+    /// <summary>What an export would hold, worked out by the walk the export uses, without writing anything.</summary>
+    public static ExportEstimate Estimate(ExportSource source, CancellationToken ct = default)
+    {
+        var walk = WalkFiles(source, ct);
+        long bytes = 0;
+        foreach (var (_, absolute) in walk.Files)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { bytes += new FileInfo(absolute).Length; } catch (IOException) { }
+        }
+        foreach (var repo in source.Repos) bytes += FolderBytes(repo.Path, ct);
+        return new ExportEstimate(bytes, walk.Files.Count, walk.LeftOut);
+    }
+
+    private static long FolderBytes(string dir, CancellationToken ct)
+    {
+        long total = 0;
+        if (!Directory.Exists(dir)) return 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                try { total += new FileInfo(file).Length; } catch (IOException) { }
+            }
+        }
+        catch (UnauthorizedAccessException) { }
+        return total;
     }
 
     /// <summary>A write-only stream that hashes and counts what passes through it.</summary>

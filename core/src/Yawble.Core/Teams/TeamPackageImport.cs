@@ -37,7 +37,8 @@ public sealed record ImportPreview(
     IReadOnlyList<string> Secrets,
     IReadOnlyList<string> NotCarried,
     string? ExportedAt,
-    long Bytes);
+    long Bytes,
+    IReadOnlyList<LeftOutRule> LeftOut);
 
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
@@ -160,12 +161,17 @@ public static class TeamPackageImport
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
             var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
-                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length);
+                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m));
         }
     }
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
-        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0);
+        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []);
+
+    /// <summary>What the manifest says the export left out per rule; a package from before the rules has none.</summary>
+    private static IReadOnlyList<LeftOutRule> LeftOutOf(JsonObject m) =>
+        [.. (m["leftOut"] as JsonArray ?? []).Select(n => n is JsonObject o && o["rule"]?.GetValue<string>() is { } rule
+            ? new LeftOutRule(rule, o["count"]?.GetValue<long>() ?? 0, o["bytes"]?.GetValue<long>() ?? 0) : null).OfType<LeftOutRule>()];
 
     private static long Rows(JsonObject m, string table) =>
         (m["tables"] as JsonArray ?? []).FirstOrDefault(t => t?["name"]?.GetValue<string>() == table)?["rows"]?.GetValue<long>() ?? 0;
