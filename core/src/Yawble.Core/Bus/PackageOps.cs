@@ -31,6 +31,7 @@ public sealed class PackageOps(TimeProvider clock)
     {
         internal Entry(string opId, string op, long? teamId, string teamName, string path, DateTimeOffset at, CancellationTokenSource cts)
         {
+            Step = op == "import" ? "checking" : "pausing";
             OpId = opId; Op = op; TeamId = teamId; TeamName = teamName; Path = path; StartedAt = at; Cts = cts;
         }
 
@@ -40,7 +41,7 @@ public sealed class PackageOps(TimeProvider clock)
         internal string TeamName { get; set; }
         internal string Path { get; }
         internal string State { get; set; } = "running";
-        internal string Step { get; set; } = "pausing";
+        internal string Step { get; set; } = "";
         internal string? StepDetail { get; set; }
         internal long Bytes { get; set; }
         internal long? Total { get; set; }

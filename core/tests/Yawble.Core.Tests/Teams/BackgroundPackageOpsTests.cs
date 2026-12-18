@@ -345,6 +345,17 @@ public class BackgroundPackageOpsTests : IDisposable
         Assert.Equal("failed", end.State);
         Assert.False(string.IsNullOrWhiteSpace(end.Error));
         Assert.False(end.TeamPaused);
+        Assert.NotEqual("pausing", end.Step);
+    }
+
+    [Fact]
+    public void AnImportStartsOnChecking_AnExportOnPausing()
+    {
+        var ops = new PackageOps(TimeProvider.System);
+        var import = ops.Start("import", null, "", "x.yawble-team");
+        var export = ops.Start("export", 1, "Alpha", "x");
+        Assert.Equal("checking", ops.Get(import.Id)!.Step);
+        Assert.Equal("pausing", ops.Get(export.Id)!.Step);
     }
 
     [Fact]
