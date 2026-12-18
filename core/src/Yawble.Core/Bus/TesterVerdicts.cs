@@ -159,24 +159,64 @@ public static class TesterVerdicts
         {
             var line = raw.TrimEnd('\r');
             var body = StripLead(ListMarker.Replace(line, "", 1));
-            if (Opening(body) is not { } verdict) continue;
-            var numbers = new List<long>();
-            if (LeadNumber.Match(body) is { Success: true } lead)
-                foreach (Match digits in Digits.Matches(lead.Groups[1].Value))
-                    if ((!digits.Groups[1].Success || Ident.Owns(teamKeys, digits.Groups[1].Value))
-                        && long.TryParse(digits.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
-                        numbers.Add(n);
-            var namesCard = false;
-            foreach (var card in CardsNamed(line, teamKeys))
+            var opening = Opening(body);
+            var mids = MidLineVerdicts(line, line.Length - body.Length, opening is not null, teamKeys);
+            if (opening is { } verdict)
             {
-                namesCard = true;
-                if (!numbers.Contains(card)) numbers.Add(card);
+                var numbers = new List<long>();
+                if (LeadNumber.Match(body) is { Success: true } lead)
+                    foreach (Match digits in Digits.Matches(lead.Groups[1].Value))
+                        if ((!digits.Groups[1].Success || Ident.Owns(teamKeys, digits.Groups[1].Value))
+                            && long.TryParse(digits.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
+                            numbers.Add(n);
+                var namesCard = false;
+                foreach (var card in CardsNamed(line, teamKeys))
+                {
+                    namesCard = true;
+                    if (!numbers.Contains(card)) numbers.Add(card);
+                }
+                if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers, namesCard, first);
+                first = false;
             }
-            if (numbers.Count != 0) yield return (verdict, FirstLine(line), numbers, namesCard, first);
-            first = false;
+            foreach (var mid in mids)
+            {
+                yield return (mid.Verdict, mid.Line, mid.Cards, mid.NamesCard, first);
+                first = false;
+            }
         }
     }
 
+    /// <summary>
+    /// A verdict in the middle of a line: an upper-case PASS/PASSED/FAIL/FAILED followed by card numbers ("PASS 2453: ...",
+    /// "FAIL 7, 8", "FAIL: card 12", "PASS card #12"), ended by ":" "," ";" ")" a full stop before a space, or the end of the line.
+    /// A count ("FAIL: 0", "PASS 4 files", "PASS 1.5") has no card after the word and gives none.
+    /// </summary>
+    private static readonly Regex MidVerdict = new(@"\b(PASSED|FAILED|PASS|FAIL)\b(?:[\s*_`\-]*(?:card\s*)?#?\s*|\s*:\s*card\s*#?\s*)((?:[A-Za-z][A-Za-z0-9]{1,9}-)?\d+(?:\s*,\s*#?(?:[A-Za-z][A-Za-z0-9]{1,9}-)?\d+)*)[\s*_`]*(?=:|,|;|\)|\.(?:\s|$)|$)", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The verdicts a line gives after its start: each <see cref="MidVerdict"/> match past <paramref name="bodyStart"/> (the
+    /// opening verdict, when <paramref name="hasOpening"/>, is read by the caller). NamesCard is true when the word "card" is
+    /// between the verdict and the numbers; Line is the text from the verdict to the next one, cut like <see cref="FirstLine"/>.
+    /// </summary>
+    private static List<(string Verdict, string Line, List<long> Cards, bool NamesCard)> MidLineVerdicts(string line, int bodyStart, bool hasOpening, IReadOnlyCollection<string>? teamKeys)
+    {
+        var found = new List<(string, string, List<long>, bool)>();
+        var matches = MidVerdict.Matches(line).Where(m => !(hasOpening && m.Index <= bodyStart)).ToList();
+        for (var i = 0; i < matches.Count; i++)
+        {
+            var m = matches[i];
+            var numbers = new List<long>();
+            foreach (Match digits in Digits.Matches(m.Groups[2].Value))
+                if ((!digits.Groups[1].Success || Ident.Owns(teamKeys, digits.Groups[1].Value))
+                    && long.TryParse(digits.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && !numbers.Contains(n))
+                    numbers.Add(n);
+            if (numbers.Count == 0) continue;
+            var end = i + 1 < matches.Count ? matches[i + 1].Index : line.Length;
+            var verdict = m.Groups[1].Value.StartsWith("PASS", StringComparison.Ordinal) ? Pass : Fail;
+            found.Add((verdict, FirstLine(line[m.Index..end]), numbers, m.Value.Contains("card", StringComparison.OrdinalIgnoreCase)));
+        }
+        return found;
+    }
     /// <summary>
     /// The verdicts one tester's hand-back gives. A tester's verdict belongs to a card it was told: each verdict line that
     /// names a card number goes to the first card it names that the tester was told in the deliverable

@@ -39,7 +39,7 @@ public class ManagerByRoleTesterChecks
 
     /// <summary>
     /// The three uses for <paramref name="who"/> on <paramref name="team"/>: whether its message clears awaiting_manager,
-    /// whether its report in another deliverable lands on its open card (the OpenCardOf fallback), and whether its failed
+    /// whether its report in another deliverable lands on its open card (it no longer does, for anyone), and whether its failed
     /// card goes to Done when its deliverable completes.
     /// </summary>
     private (bool Clears, bool FallsBack, bool FailedCardToDone) ThreeUses(BoardStore store, BoardProjector p, string team, string who, string completer, long d)
@@ -81,7 +81,7 @@ public class ManagerByRoleTesterChecks
         using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
-        Assert.Equal((false, true, true), ThreeUses(store, p, Team, name, "Boss", 100));
+        Assert.Equal((false, false, true), ThreeUses(store, p, Team, name, "Boss", 100));
     }
 
     [Theory]
@@ -122,7 +122,7 @@ public class ManagerByRoleTesterChecks
         using var db = new TempDb().WithTeams("payments", "search");
         var store = new BoardStore(db.ConnectionString);
         var p = new BoardProjector(store);
-        Assert.Equal((false, true, true), ThreeUses(store, p, Team, "Boss", "Manager", 500));
+        Assert.Equal((false, false, true), ThreeUses(store, p, Team, "Boss", "Manager", 500));
     }
 
     [Fact]
@@ -132,7 +132,7 @@ public class ManagerByRoleTesterChecks
         var store = new BoardStore(db.ConnectionString);
         var p = WithBoss(store);
         Assert.Equal((true, false, true), ThreeUses(store, p, "search", "Manager", "Manager", 600));
-        Assert.Equal((false, true, true), ThreeUses(store, p, "search", "Boss", "Manager", 700));
+        Assert.Equal((false, false, true), ThreeUses(store, p, "search", "Boss", "Manager", 700));
     }
 
     /// <summary>A real bus: "payments" created with Manager "Boss" plus members "Manager" and "Dev"; "search" with the default Manager.</summary>
@@ -213,7 +213,7 @@ public class ManagerByRoleTesterChecks
         await rig.Board.ProjectAsync(Ct);
         named = rig.Store.CardOf(Team, "Manager", open)!;
 
-        // A Boss report in another deliverable does not fall back to its open failed card; the named member's does.
+        // A report in another deliverable falls back to no open card, for Boss or the member named Manager.
         var c = rig.Instruct(Team, "Boss", MessageTypes.PersonSource);
         rig.Append(MessageTypes.Failed, failed, $"{Team}/Boss", c);
         await rig.Board.ProjectAsync(Ct);
@@ -223,7 +223,7 @@ public class ManagerByRoleTesterChecks
         rig.Append(MessageTypes.Progress, """{"status":"named elsewhere"}""", $"{Team}/Manager", d);
         await rig.Board.ProjectAsync(Ct);
         Assert.DoesNotContain(rig.Store.Trail(bossOpen.Id), t => t.Text == "boss elsewhere");
-        Assert.Contains(rig.Store.Trail(named.Id), t => t.Text == "named elsewhere");
+        Assert.DoesNotContain(rig.Store.Trail(named.Id), t => t.Text == "named elsewhere");
 
         // On "search", created with the default name, Manager is still the Manager.
         var s = rig.Instruct("search", "Dev", "search/Manager");

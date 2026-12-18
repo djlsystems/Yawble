@@ -72,17 +72,75 @@ public sealed partial class BusEngine
             return row;
         }, ct);
         if (string.Equals(current.Key, key, StringComparison.Ordinal)) return current;
-        var confirmed = await ReserveKeyAsync(Guid.Parse(current.Uid), key, ct, "key", current.Name, [.. current.Aliases, current.Key]);
+        // An old key (or the current key) the org holds for another team is not claimed and not kept: the recorded
+        // key/alias clashes of this team name them, and a reserve refusal on one of them adds it.
+        var dropped = new List<string>();
+        var held = await WithGate(() => _store.KeyClashes()
+            .Where(c => string.Equals(c.TeamUid, current.Uid, StringComparison.OrdinalIgnoreCase) && c.Clash.Kind is "key" or "alias")
+            .Select(c => c.Clash.Value).ToList(), ct);
+        var uid = Guid.Parse(current.Uid);
+        bool confirmed;
+        while (true)
+        {
+            foreach (var h in held)
+                if (!string.Equals(h, key, StringComparison.OrdinalIgnoreCase) && !dropped.Contains(h, StringComparer.OrdinalIgnoreCase)
+                    && (string.Equals(h, current.Key, StringComparison.OrdinalIgnoreCase) || current.Aliases.Contains(h, StringComparer.OrdinalIgnoreCase)))
+                    dropped.Add(h.ToUpperInvariant());
+            held = [];
+            var aliases = new List<string>([.. current.Aliases, current.Key]);
+            aliases.RemoveAll(a => dropped.Contains(a, StringComparer.OrdinalIgnoreCase));
+            try { confirmed = await ReserveKeyRawAsync(new TeamKeyClaim(uid, key, aliases, Teams.TeamRepos.BranchPartOf(current.Name)), "key", ct); break; }
+            catch (TeamKeyRefusedException e) when (e.Reason != "part_taken" && !string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase)
+                && !dropped.Contains(e.Key, StringComparer.OrdinalIgnoreCase)
+                && (string.Equals(e.Key, current.Key, StringComparison.OrdinalIgnoreCase) || current.Aliases.Contains(e.Key, StringComparer.OrdinalIgnoreCase)))
+            {
+                held = [e.Key];
+            }
+            catch (TeamKeyRefusedException e) when (e.Reason == "part_taken") { throw new BusRefusal("exists", e.Message); }
+            catch (TeamKeyRefusedException e) { throw new BusRefusal("key_taken", e.Message); }
+        }
+        var clashesDropped = false;
         var saved = await WithGate(() => _store.InTransaction(() =>
         {
             RefuseKeyHeldByAnother(key, teamId);
+            var clashesBefore = _store.KeyClashes().Count;
             _store.SetTeamKey(teamId, key, confirmed);
+            foreach (var d in dropped)
+            {
+                _store.ReleaseTeamKeyAlias(teamId, d);
+                Log($"team {current.Name}: {d} is not kept as an old key: another team in the organization has it");
+            }
+            var all = _store.KeyClashes();
+            var kept = all.Where(c => !(string.Equals(c.TeamUid, current.Uid, StringComparison.OrdinalIgnoreCase)
+                && dropped.Contains(c.Clash.Value, StringComparer.OrdinalIgnoreCase))).ToList();
+            if (kept.Count != all.Count)
+                _store.SetKeyClashes(current.Uid, [.. kept.Where(c => string.Equals(c.TeamUid, current.Uid, StringComparison.OrdinalIgnoreCase)).Select(c => c.Clash)]);
+            clashesDropped = _store.KeyClashes().Count != clashesBefore;
             _teamKeysSeen.TryRemove(teamId, out _);
-            Log($"team {current.Name}: key {current.Key} changed to {key}{(confirmed ? "" : " (not confirmed by the org)")}; {current.Key} is kept as its old key");
+            var keptOld = !dropped.Contains(current.Key, StringComparer.OrdinalIgnoreCase);
+            Log($"team {current.Name}: key {current.Key} changed to {key}{(confirmed ? "" : " (not confirmed by the org)")}{(keptOld ? $"; {current.Key} is kept as its old key" : "")}");
             return _store.TeamKey(teamId)!;
         }), ct);
+        if (clashesDropped) KeyClashesChanged?.Invoke();
         await RecheckKeyClashesAsync(saved, ct);
         return await WithGate(() => _store.TeamKey(teamId) ?? saved, ct);
+    }
+
+    /// <summary>
+    /// teams.keyClashes.recheck: every team with a recorded clash is asked of the org again. A clash the org no longer finds is
+    /// cleared; offline or unlinked, the clashes stay as they are (no error).
+    /// </summary>
+    public async Task<IReadOnlyList<BusStore.StoredKeyClash>> RecheckAllKeyClashesAsync(CancellationToken ct = default)
+    {
+        var any = await WithGate(() =>
+        {
+            var teams = _store.TeamKeys();
+            var uids = _store.KeyClashes().Select(c => c.TeamUid).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var t in teams.Where(t => uids.Contains(t.Uid, StringComparer.OrdinalIgnoreCase))) _store.SetTeamKeyConfirmed(t.TeamId, false);
+            return uids.Count > 0;
+        }, ct);
+        if (any) await ConfirmTeamKeysAsync(ct);
+        return await TeamKeyClashesAsync(ct);
     }
 
     /// <summary>
@@ -200,11 +258,17 @@ public sealed partial class BusEngine
     private async Task<bool> ReserveKeyAsync(Guid uid, string key, CancellationToken ct, string why = "key", string? teamName = null, IReadOnlyList<string>? aliases = null)
     {
         var claim = new TeamKeyClaim(uid, key, aliases ?? [], teamName is null ? "" : Teams.TeamRepos.BranchPartOf(teamName));
-        // A deleted team's key may still be held by the org: free it first so the new team can have it.
-        await FlushTeamKeyDeletesAsync(ct);
-        try { return await KeyReservations.ReserveAsync(claim, why, ct); }
+        try { return await ReserveKeyRawAsync(claim, why, ct); }
         catch (TeamKeyRefusedException e) when (e.Reason == "part_taken") { throw new BusRefusal("exists", e.Message); }
         catch (TeamKeyRefusedException e) { throw new BusRefusal("key_taken", e.Message); }
+    }
+
+    /// <summary><see cref="ReserveKeyAsync"/> with the org's refusal passed on as it is.</summary>
+    private async Task<bool> ReserveKeyRawAsync(TeamKeyClaim claim, string why, CancellationToken ct)
+    {
+        // A deleted team's key may still be held by the org: free it first so the new team can have it.
+        await FlushTeamKeyDeletesAsync(ct);
+        return await KeyReservations.ReserveAsync(claim, why, ct);
     }
 
     /// <summary>The event the clashes list changed (a confirm found or cleared one); the window that shows them is a later step.</summary>

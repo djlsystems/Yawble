@@ -41,6 +41,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // holds for another team. Its choices are teams.setKey (a new key) and teams.rename (a new name); the window is
         // told by the teams.keyClashes event.
         routes.Read("teams.keyClashes", async (p, ct) => ClashesJson(await bus.TeamKeysAsync(ct), await bus.TeamKeyClashesAsync(ct)));
+        // The clash window asks the org again when it opens: {clashes: [...]} as teams.keyClashes; offline, the clashes as they are.
+        routes.Change("teams.keyClashes.recheck", async (p, ct) => ClashesJson(await bus.TeamKeysAsync(ct), await bus.RecheckAllKeyClashesAsync(ct)));
         routes.Change("teams.setKey", async (p, ct) => KeyJson(await bus.SetTeamKeyAsync(await TeamIdAsync(p, ct), p.OptStr("key"), ct)));
         // Settings > Team > Old keys > Release: the org frees the old key first (offline: refused, the key stays).
         routes.Change("teams.releaseKey", async (p, ct) => KeyJson(await bus.ReleaseTeamKeyAsync(await TeamIdAsync(p, ct), p.OptStr("key"), ct)));

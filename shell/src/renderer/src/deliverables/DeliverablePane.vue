@@ -18,6 +18,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import { formatShort, hasTime, openTimeline } from '../timeline/time';
+import LeftOutActions from '../board/LeftOutActions.vue';
 import ItemLink from './ItemLink.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
 import StallLine from '../components/StallLine.vue';
@@ -73,8 +74,7 @@ const cardStatus = (s: string) => CardStatusWords[s] ?? s;
 function waitingLook(c: DeliverableCardRow): (CardStatusLook & { kind: CardWaiting['kind'] }) | null {
   const card = { status: c.status as CardStatus, lane: c.lane, waiting: c.waiting };
   const w = cardWaiting(card);
-  return w ? { ...cardStatusLook(card), kind: w.kind } : null;
-}
+  return w ? { ...cardStatusLook(card), kind: w.kind } : null;}
 
 // ---- the activity ----
 const KindWords: Record<string, string> = {
@@ -181,6 +181,7 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
               :data-waiting="c.look.kind" :style="{ color: c.look.color }" :title="c.look.hint || undefined">{{ c.look.label }}</span><template v-else>{{ cardStatus(c.status) }}</template></span>
             <span v-if="c.look?.hint" class="sr-only" data-test="deliverable-pane-card-status-hint">{{ c.look.hint }}</span>
             <OverallTime v-if="hasTime(c.time)" :time="c.time" :target="{ kind: 'card', id: c.id, title: c.title, team: w.team }" />
+            <LeftOutActions v-if="c.look?.kind === 'left-out'" class="cactions" :id="c.id" :member="c.member" :label="c.look.label" :api="api" @changed="emit('changed'); load()" />
           </button>
         </div>
       </section>
@@ -250,6 +251,7 @@ h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing
 .ctitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwho { grid-column: 2; font-size: 11.5px; }
 .cstatus { font-weight: 600; }
+.card-row .cactions { grid-column: 2 / -1; margin-top: 3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .card-row :deep(.ot) { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
 .time-head { display: flex; align-items: center; gap: 8px; }

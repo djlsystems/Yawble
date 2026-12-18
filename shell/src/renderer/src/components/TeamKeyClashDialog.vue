@@ -42,6 +42,21 @@ const what = computed(() => {
   return `the key ${c.value}`;
 });
 
+const computerName = computed(() => clash.value?.heldByComputer?.trim() || 'another computer');
+/** How the clash can be cleared on the computer that holds the value; empty when the New key / New name choices are the way out. */
+const wayOut = computed(() => {
+  const c = clash.value;
+  if (!c) return '';
+  if (c.kind === 'part') {
+    return `The branch name part is the team's git branch name and is kept when a team is renamed. It is held by a team on ${computerName.value}. `
+      + `To free it, on that computer delete or rename that team before it has branches.`;
+  }
+  if (c.heldByAs === 'alias') {
+    return `To free it, on ${computerName.value}: Settings > Team (the team that holds it) > Old keys > Release ${c.value}.`;
+  }
+  return '';
+});
+
 const name = computed(() => draft.value);
 const branch = useBranchCheck(props.api, name, () => clash.value?.uid);
 const problem = computed(() => (choice.value === 'key' ? teamKeyProblem(draft.value) : choice.value === 'name' ? teamNameProblem(draft.value) : null));
@@ -50,8 +65,15 @@ const unchanged = computed(() => (choice.value === 'key'
 const canSave = computed(() => !busy.value && !!choice.value && !!draft.value.trim() && !problem.value && !unchanged.value
   && !(choice.value === 'name' && branch.blocked.value));
 
-async function load() {
-  try { clashes.value = (await props.api.call('teams.keyClashes')).clashes ?? []; } catch { clashes.value = []; }
+async function load(recheck = false) {
+  try {
+    let answer: { clashes: TeamKeyClashInfo[] };
+    // On open the core asks the org again; a core without that route answers from its own list.
+    if (recheck) {
+      try { answer = await props.api.call('teams.keyClashes.recheck'); } catch { answer = await props.api.call('teams.keyClashes'); }
+    } else answer = await props.api.call('teams.keyClashes');
+    clashes.value = answer.clashes ?? [];
+  } catch { clashes.value = []; }
   hidden.value = false;
   // The clash shown may have been settled or replaced: the open choice goes with it.
   if (!clash.value) reset();
@@ -96,7 +118,7 @@ function close() {
 
 onMounted(async () => {
   off = props.api.onEvent?.((e) => { if (e.event === EVENT) void load(); }) ?? null;
-  await load();
+  await load(true);
 });
 onBeforeUnmount(() => { off?.(); });
 </script>
@@ -105,11 +127,12 @@ onBeforeUnmount(() => { off?.(); });
   <Modal v-if="clash && !hidden" title="A team's key or name is taken" @close="close">
     <div class="clash" data-test="key-clash" :data-team="clash.uid" :data-kind="clash.kind">
       <p data-test="key-clash-text">The team <strong>{{ clash.name }}</strong> uses {{ what }}, and {{ holder }} has it. Nothing was
-        changed. Give the team a new {{ clash.kind === 'part' ? 'name' : 'key' }}, or choose the other.</p>
+        changed. <template v-if="clash.kind !== 'part'">Give the team a new key, or a new name.</template></p>
+      <p v-if="wayOut" class="muted" data-test="key-clash-way-out">{{ wayOut }}</p>
       <p v-if="clashes.length > 1" class="muted small" data-test="key-clash-more">{{ clashes.length - 1 }} more to settle after this one.</p>
       <div v-if="!choice" class="buttons">
-        <button v-change class="primary" data-test="key-clash-new-key" @click="choose('key')">New key</button>
-        <button v-change class="primary" data-test="key-clash-new-name" @click="choose('name')">New name</button>
+        <button v-if="clash.kind !== 'part'" v-change class="primary" data-test="key-clash-new-key" @click="choose('key')">New key</button>
+        <button v-if="clash.kind !== 'part'" v-change class="primary" data-test="key-clash-new-name" @click="choose('name')">New name</button>
         <span class="grow" />
         <button class="ghost" data-test="key-clash-later" @click="close">Later</button>
       </div>

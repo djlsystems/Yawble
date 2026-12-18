@@ -146,14 +146,39 @@ public class RenamedManagerRoutingTests
         p.Apply(M(MessageTypes.Progress, new { status = "writing" }, $"{Team}/Manager", 50));
         Assert.True(store.Card(card.Id)!.AwaitingManager);
 
-        // With no card in deliverable 51 it reports on its open card, as any member does.
+        // With no card in deliverable 51 its run writes no line on its open card, as for any member.
         p.Apply(M(MessageTypes.Progress, new { status = "still writing" }, $"{Team}/Manager", 51));
-        Assert.Contains(store.Trail(card.Id), t => t.Kind == "progress" && t.Text == "still writing");
+        Assert.DoesNotContain(store.Trail(card.Id), t => t.Text == "still writing");
 
         // Its blocked card ends with the deliverable, as any member's does.
         p.Apply(M(MessageTypes.Blocked, new { reason = "needs a decision" }, $"{Team}/Manager", 50));
         p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "done" }, $"{Team}/Boss", 50));
         Assert.Equal(Lanes.Done, store.Card(card.Id)!.Lane);
+    }
+
+    [Fact]
+    public void AMembersRunForANewCardInAnotherDeliverable_LeavesItsOldUnfinishedCardTrailUntouched()
+    {
+        var (db, store, p) = Board();
+        using var _ = db;
+        p.Apply(Tell("Boss", "DeveloperPriya", "Old work", 70));
+        p.Apply(M(MessageTypes.Progress, new { status = "old step" }, $"{Team}/DeveloperPriya", 70));
+        var old = store.CardOf(Team, "DeveloperPriya", 70)!;
+        var trail = store.Trail(old.Id).Count;
+
+        // A run in deliverable 71 where Priya has no card yet: no line on the old card.
+        p.Apply(M(MessageTypes.Progress, new { status = "no card here" }, $"{Team}/DeveloperPriya", 71));
+        p.Apply(Raw(MessageTypes.Completed, ManagerRunEnded, $"{Team}/DeveloperPriya", 71));
+        p.Apply(M(MessageTypes.Failed, new { reason = "crashed", failureClass = FailureClasses.Failed }, $"{Team}/DeveloperPriya", 71));
+        Assert.Equal(trail, store.Trail(old.Id).Count);
+        Assert.Equal(old.Status, store.Card(old.Id)!.Status);
+
+        // Once told, the new card gets the lines and the old one still nothing.
+        p.Apply(Tell("Boss", "DeveloperPriya", "New work", 71));
+        p.Apply(M(MessageTypes.Progress, new { status = "new step" }, $"{Team}/DeveloperPriya", 71));
+        var fresh = store.CardOf(Team, "DeveloperPriya", 71)!;
+        Assert.Contains(store.Trail(fresh.Id), t => t.Kind == "progress" && t.Text == "new step");
+        Assert.Equal(trail, store.Trail(old.Id).Count);
     }
 
     [Fact]
