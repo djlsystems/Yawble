@@ -523,7 +523,8 @@ function keepLabel(days: number | null) { return !days ? 'Keep forever' : days %
 .filters label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .filters select { max-width: 220px; }
 .about { margin: 0; }
-.panel { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; }
+/* Prune and Retention can be taller than the dialog: they shrink to what is left above the list's minimum and scroll. */
+.panel { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0; flex: 0 1 auto; min-height: 0; overflow: auto; }
 .confirm { margin-top: 8px; }
 .confirm p { margin: 4px 0; }
 .keep td { padding: 3px 8px 3px 0; vertical-align: top; }
