@@ -21,8 +21,8 @@ afterEach(() => { while (mounted.length) mounted.pop()!.unmount(); });
 
 // The board node as the core sends it after a stop (BoardService.ListAsync + BoardProjector).
 const coreStoppedCard = (status: BoardCard['status'], lane: BoardCard['lane']): BoardCard => ({
-  id: 41, team: 'Alpha', teamId: 1, member: 'stop', item: 'B097', title: 'job stop', body: '', status, lane,
-  placed: false, awaitingManager: false, deliverable: 5, createdAt: '2026-11-18T12:00:00Z', updatedAt: '2026-11-18T12:02:00Z', trailCount: 3,
+  id: 41, team: 'Alpha', teamId: 'tm1', member: 'stop', item: 'B097', title: 'job stop', body: '', status, lane,
+  placed: false, awaitingManager: false, deliverable: 'ENG-D5', createdAt: '2026-11-18T12:00:00Z', updatedAt: '2026-11-18T12:02:00Z', trailCount: 3,
   memberState: { state: 'idle', attention: 'stopped' },
 });
 
@@ -51,7 +51,7 @@ describe('the board card for a run the person stopped, as the core sends it', ()
   // The member's attention says "stopped" on every card of that member; only the stopped run's card is marked.
   it.each([['running', 'in-progress', 'Running'], ['queued', 'todo', 'Queued'], ['handback', 'done', 'Handed back'], ['completed', 'done', 'Run finished']] as const)(
     "the member's older card (status %s) is not marked Stopped", (status, lane, label) => {
-      const older = { ...coreStoppedCard(status, lane), id: 40, deliverable: 4 };
+      const older = { ...coreStoppedCard(status, lane), id: 40, deliverable: 'ENG-D4' };
       expect(cardStatusLook(older).label).toBe(label);
       const w = mount(BoardCardItem, { props: { card: older } });
       mounted.push(w);
@@ -80,7 +80,7 @@ describe('the board card for a run the person stopped, as the core sends it', ()
 
 describe('the Monitor fed the core\'s rows', () => {
   const row = (seq: number, extra: Partial<FeedRow>): FeedRow =>
-    ({ seq, kind: 'failed', team: 'Alpha', member: 'stop', from: 'stop', text: null, deliverable: 5, at: new Date().toISOString(), ...extra });
+    ({ seq, kind: 'failed', team: 'Alpha', member: 'stop', from: 'stop', text: null, deliverable: 'ENG-D5', at: new Date().toISOString(), ...extra });
 
   it('kind "stopped" + failureClass "stopped" is stopped; kind "failed" + "timeout" stays failed', () => {
     expect(feedKindOf(row(1, { kind: 'stopped', failureClass: 'stopped' }))).toBe('stopped');
@@ -92,7 +92,7 @@ describe('the Monitor fed the core\'s rows', () => {
     const slow = memberStateOf({ state: 'idle', attention: 'failed', lastRunFailureClass: 'timeout' });
     expect([stop, slow]).toEqual(['stopped', 'failed']);
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'Alpha', members: [
+    m.reconcile([{ id: 'tm1', name: 'Alpha', members: [
       { id: 1, name: 'stop', role: 'member', state: stop, queued: 0, statusLine: null, cli: 'claude' },
       { id: 2, name: 'slow', role: 'member', state: slow, queued: 0, statusLine: null, cli: 'claude' },
     ] }], 0);

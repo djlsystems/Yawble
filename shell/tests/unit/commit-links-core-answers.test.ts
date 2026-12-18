@@ -284,7 +284,7 @@ describe('a confirmed commit link renders in each place', () => {
   });
 
   it('deliverable threads: a handback in the Deliverables page\'s pane and a thread\'s messages (TranscriptView)', async () => {
-    const row = paneRow({ id: 10, title: 'Partial refunds', status: 'completed', team: 'web' });
+    const row = paneRow({ id: 'ENG-D10', title: 'Partial refunds', status: 'completed', team: 'web' });
     const handback = { seq: 4, at: '2026-11-18T19:00:00Z', kind: 'handback', from: 'Ada', member: 'Ada', text: said() };
     use(fakeCore({ 'deliverables.get': () => ({ deliverable: row, cards: [], messages: [handback], spec: null, backlog: true }) }));
     const p = keep(await mountPane(row, core.api));

@@ -114,13 +114,13 @@ describe("each team's card lists its recent deliverables", () => {
   it('the Teams and Deliverables badges go back to the usual colour when every team is idle', async () => {
     const base = { view: 'teams', conversations: [], conversationId: null, teamId: null, slots: null, remote: false };
     const w = mount(Sidebar, { props: { ...base, teams: [
-      { id: 1, name: 'a', repoPath: null, members: 2, running: 0, queued: 0 },
-      { id: 2, name: 'b', repoPath: null, members: 1, running: 0, queued: 1 },
+      { id: 'tm1', name: 'a', repoPath: null, members: 2, running: 0, queued: 0 },
+      { id: 'tm2', name: 'b', repoPath: null, members: 1, running: 0, queued: 1 },
     ], openDeliverables: 3 } as any });
     expect(w.get('[data-test=nav-teams-count]').classes()).not.toContain('live');
     expect(w.get('[data-test=nav-teams-count]').attributes('title')).toBe('2 teams, all idle');
     expect(w.get('[data-test=nav-deliverables-count]').classes()).not.toContain('live');
-    await w.setProps({ teams: [{ id: 1, name: 'a', repoPath: null, members: 2, running: 1, queued: 0 }] });
+    await w.setProps({ teams: [{ id: 'tm1', name: 'a', repoPath: null, members: 2, running: 1, queued: 0 }] });
     expect(w.get('[data-test=nav-deliverables-count]').classes()).toContain('live');
     expect(w.get('[data-test=nav-deliverables-count]').attributes('title')).toBe('3 open deliverables, work running');
     w.unmount();

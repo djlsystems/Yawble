@@ -45,7 +45,7 @@ describe('the axis break in the dialog', () => {
     const c = createFakeCore(); c.setExpiry(true); // the expiry fixtures list deliverable #9, whose axis has a break
     try {
       const w = mount(TimelineDialog, { props: { api: fakeApi() }, attachTo: document.body });
-      openTimeline({ kind: 'deliverable', id: 9 });
+      openTimeline({ kind: 'deliverable', id: 'ENG-D9' });
       await flushPromises();
       const rows = w.findAll('[data-test="timeline-row"]');
       expect(rows.length).toBeGreaterThan(0);

@@ -42,8 +42,8 @@ const callFake = async (method: string, params?: Record<string, unknown>) => asL
 const openTime = (overallMs: number): ItemTime => ({ createdAt: new Date(Date.now() - overallMs).toISOString(), open: true, overallMs, rebuilt: false, breakdown: [{ category: 'agent-working', ms: overallMs }] });
 const doneTime = (overallMs: number): ItemTime => ({ ...openTime(overallMs), open: false, endedAt: new Date().toISOString(), endedHow: 'done' });
 const card = (id: number, time?: ItemTime | null): BoardCard => ({
-  id, team: 'payments', teamId: 1, member: null, item: 'B086', title: `Card ${id}`, body: '', status: 'running', lane: 'in-progress', placed: false,
-  awaitingManager: false, deliverable: 10, createdAt: '', updatedAt: '', trailCount: 2, time,
+  id, team: 'payments', teamId: 'tm1', member: null, item: 'B086', title: `Card ${id}`, body: '', status: 'running', lane: 'in-progress', placed: false,
+  awaitingManager: false, deliverable: 'ENG-D10', createdAt: '', updatedAt: '', trailCount: 2, time,
 });
 
 enableAutoUnmount(afterEach);
@@ -164,7 +164,7 @@ describe('overall time: the fake cores carry the contract', () => {
   it('every card and deliverable #10 have a time whose breakdown adds up to overallMs exactly', async () => {
     const list = await callFake('board.list');
     for (const c of list.cards) expect(c.time.breakdown.reduce((a: number, b: any) => a + b.ms, 0)).toBe(c.time.overallMs);
-    const wfs = await callFake('bus.deliverables', { teamId: 1 });
+    const wfs = await callFake('bus.deliverables', { teamId: 'tm1' });
     const w = wfs.find((x: any) => x.id === 10);
     expect(w.time.breakdown.reduce((a: number, b: any) => a + b.ms, 0)).toBe(w.time.overallMs);
     const tl = await callFake('timeline.get', { deliverable: 10 });
@@ -183,7 +183,7 @@ describe('overall time: the Timeline dialog', () => {
   }
 
   it('a deliverable: overall, open, a summary row on top and one row per card, a breakdown that adds up, legend and markers', async () => {
-    const { w, api } = await dialog({ kind: 'deliverable', id: 10, title: 'Partial refunds' });
+    const { w, api } = await dialog({ kind: 'deliverable', id: 'ENG-D10', title: 'Partial refunds' });
     expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ deliverable: 10 });
     expect(w.get('[data-test="timeline-overall-value"]').text()).toBe('2h 00m 00s');
     expect(w.find('[data-test="timeline-open"]').exists()).toBe(true);
@@ -215,13 +215,13 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('an open item is asked again every 30 s on the shared clock; a closed one is not', async () => {
-    const { w, api } = await dialog({ kind: 'card', id: 3 });
+    const { w, api } = await dialog({ kind: 'card', id: 'ENG-D3' });
     const n = () => api.asked.filter((a) => a.method === 'timeline.get').length;
     expect(n()).toBe(1);
     vi.advanceTimersByTime(30_000);
     await flushPromises();
     expect(n()).toBe(2);
-    openTimeline({ kind: 'card', id: 5 });
+    openTimeline({ kind: 'card', id: 'ENG-D5' });
     await flushPromises();
     const at = n();
     vi.advanceTimersByTime(60_000);
@@ -232,7 +232,7 @@ describe('overall time: the Timeline dialog', () => {
 
   // A time on another day than the first carries its date ("Nov 26 00:39"), so each time may have one.
   it('a done card: planned · started · done and how long before it started; its own row', async () => {
-    const { w, api } = await dialog({ kind: 'card', id: 5 });
+    const { w, api } = await dialog({ kind: 'card', id: 'ENG-D5' });
     expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ card: 5 });
     expect(w.get('[data-test="timeline-started"]').text()).toMatch(/^planned (?:\S+ \d+ )?\d\d:\d\d · started (?:\S+ \d+ )?\d\d:\d\d · done (?:\S+ \d+ )?\d\d:\d\d · 10m before it started$/);
     expect(w.get('[data-test="timeline-span"]').text()).toContain('(done)');
@@ -243,7 +243,7 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('a card rebuilt from history says so', async () => {
-    const { w } = await dialog({ kind: 'card', id: 6 });
+    const { w } = await dialog({ kind: 'card', id: 'ENG-D6' });
     expect(w.get('[data-test="timeline-rebuilt"]').text()).toContain('Rebuilt from history');
     w.unmount();
   });
@@ -252,7 +252,7 @@ describe('overall time: the Timeline dialog', () => {
     const core = fakeApi();
     // the expiry fixtures list #9; switch them on through the fake's own setter
     const c = createFakeCore(); c.setExpiry(true);
-    const { w } = await dialog({ kind: 'deliverable', id: 9 }, core);
+    const { w } = await dialog({ kind: 'deliverable', id: 'ENG-D9' }, core);
     expect(w.get('[data-test="timeline-span"]').text()).toContain('(expired)');
     expect(w.findAll('[data-test="timeline-break"]').length).toBe(1);
     expect(w.findAll('[data-test="timeline-marker"]').map((m) => m.attributes('data-kind'))).toContain('expired');
@@ -261,14 +261,14 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('a Visitor (read access) sees the same dialog', async () => {
-    const { w } = await dialog({ kind: 'deliverable', id: 10 }, fakeApi('read'));
+    const { w } = await dialog({ kind: 'deliverable', id: 'ENG-D10' }, fakeApi('read'));
     expect(w.find('[data-test="timeline-error"]').exists()).toBe(false);
     expect(w.findAll('[data-test="timeline-row"]')).toHaveLength(7);
     w.unmount();
   });
 
   it('an older core without timeline.get says so', async () => {
-    const { w } = await dialog({ kind: 'card', id: 3 }, fakeApi('full', ['timeline.get']));
+    const { w } = await dialog({ kind: 'card', id: 'ENG-D3' }, fakeApi('full', ['timeline.get']));
     expect(w.get('[data-test="timeline-error"]').text()).toContain('older');
     w.unmount();
   });
@@ -277,7 +277,7 @@ describe('overall time: the Timeline dialog', () => {
 describe('overall time: the deliverable rows', () => {
   it("the Teams list tile row and the Deliverables page's pane show the overall time; clicking it opens the timeline, not the row", async () => {
     const api = fakeApi();
-    const tile = mount(TeamDeliverables, { props: { teamId: 1, api } });
+    const tile = mount(TeamDeliverables, { props: { teamId: 'tm1', api } });
     await flushPromises();
     const row = tile.get('[data-test="team-deliverable"][data-id="10"]');
     expect(row.get('[data-test="overall-time-value"]').text()).toBe('2h 00m 00s');
@@ -287,7 +287,7 @@ describe('overall time: the deliverable rows', () => {
     expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: '10' });
     closeTimeline();
 
-    const wf = (await api.call('deliverables.list', { teamId: 1, state: 'all' })).deliverables.find((w) => w.id === 10)!;
+    const wf = (await api.call('deliverables.list', { teamId: 'tm1', state: 'all' })).deliverables.find((w) => w.id === 'ENG-D10')!;
     const pane = mount(DeliverablePane, { props: { api, row: wf, pollMs: 600_000 }, attachTo: document.body });
     await flushPromises();
     const time = pane.get('[data-test="deliverable-pane-time"]');

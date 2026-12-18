@@ -15,10 +15,10 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 const NOW = Date.parse('2026-11-19T10:00:00Z');
 const counts: DeliverableCounts = { all: 1, open: 1, needsYou: 0, done: 0, closed: 0, running: 0, waiting: 0, idle: 1, stopped: 0, completed: 0, expired: 0, completedToday: 0 };
 const row: DeliverableRow = {
-  id: 10, title: 'Refund model', owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null,
+  id: 'ENG-D10', title: 'Refund model', owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null,
   startedAt: new Date(NOW - 3_600_000).toISOString(), lastAt: new Date(NOW - 60_000).toISOString(), messages: 1, endedAt: null, expiredAt: null, expiresAt: null,
-  question: null, time: null, team: 'payments', teamId: 1, status: 'idle', waitingFor: null, working: false, item: null, members: [],
-} as unknown as DeliverableRow;
+  question: null, time: null, team: 'payments', teamId: 'tm1', status: 'idle', waitingFor: null, working: false, item: null, members: [],
+} as DeliverableRow;
 const series: WorkBucket[] = [
   { start: '2026-11-18T05:00:00.000Z', deliverables: { open: 1, completed: 2, closed: 0 }, agentMs: 7_200_000, scriptMs: 0 },
   { start: '2026-11-19T05:00:00.000Z', deliverables: { open: 1, completed: 0, closed: 1 }, agentMs: 1_800_000, scriptMs: 600_000 },
@@ -42,7 +42,7 @@ function fake(stats: Fake['stats'] = 'ok', buckets: WorkBucket[] = series): Fake
   return f;
 }
 async function page(f = fake()) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
+  const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }, { id: 'tm2', name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
   await flushPromises();
   return w;
 }

@@ -84,7 +84,7 @@ describe('app.overview in the main window', () => {
     const core = fakeCore(true, {
       'app.overview': () => ({
         changeEvents: true, slots: { running: 0, limit: 8, queued: 0 }, needsYou,
-        teams: [{ id: 1, name: needsYou > 0 ? 'payments-renamed' : 'payments', repoPath: null, members: 2, running: 0, queued: 0 }],
+        teams: [{ id: 'tm1', name: needsYou > 0 ? 'payments-renamed' : 'payments', repoPath: null, members: 2, running: 0, queued: 0 }],
       }),
     });
     await open(core);

@@ -208,7 +208,7 @@ describe('the collapsed view', () => {
 
 describe('the replay plays commits and merges at their times', () => {
   it('orders rows, steps and code events by time; a commit before the merge that brings it in', () => {
-    const rows = [row(1, 'instruction', 'DeveloperInes', 7, t0)];
+    const rows = [row(1, 'instruction', 'DeveloperInes', 'ENG-D7', t0)];
     const steps = [step('edit', 'src/a.ts', t0 + 1000), step('edit', 'src/b.ts', t0 + 3000)];
     const events = readCodeEvents([
       commit([['M', 'src/a.ts']], t0 + 2000),
@@ -310,7 +310,7 @@ describe('the scene draws the map', () => {
     const { canvas, calls } = fakeCanvas();
     const scene = new MonitorScene(canvas);
     const m = new MonitorModel();
-    const teams = ['Code', 'Other'].map((name, i) => ({ id: i, name, members: [
+    const teams = ['Code', 'Other'].map((name, i) => ({ id: `tm${i}`, name, members: [
       { id: 1, name: 'DeveloperInes', role: 'member' as const, state: 'running' as const, queued: 0, statusLine: null, cli: 'claude' },
       { id: 2, name: 'TesterKofi', role: 'member' as const, state: 'idle' as const, queued: 0, statusLine: null, cli: 'claude' },
     ] }));
@@ -338,8 +338,8 @@ describe('the scene draws the map', () => {
 });
 
 describe('the Monitor with the code read', () => {
-  const overview = { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'Code', repoPath: null, members: 1, running: 0, queued: 0 }] };
-  const agents = [{ member: { id: 2, teamId: 1, team: 'Code', name: 'DeveloperInes', role: 'member', cli: 'claude' }, state: 'idle', attention: null, queuedInstructions: 0, statusLine: null }];
+  const overview = { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'Code', repoPath: null, members: 1, running: 0, queued: 0 }] };
+  const agents = [{ member: { id: 2, teamId: 'tm1', team: 'Code', name: 'DeveloperInes', role: 'member', cli: 'claude' }, state: 'idle', attention: null, queuedInstructions: 0, statusLine: null }];
 
   it('is a no-op when the core has no monitor.codeEvents: asked once per way, then never again', async () => {
     const asked: string[] = [];

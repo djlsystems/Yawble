@@ -11,7 +11,7 @@ import type { HostTaskDef, HostTaskInfo } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 type Call = { method: string; params: Record<string, unknown> };
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const base: HostTaskInfo = {
   id: 2, def: { name: 'deploy', repo: 'main', program: 'pwsh', args: ['-File', 'scripts/deploy.ps1'], workdir: '.', timeoutSeconds: 600, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false },
   commandLine: 'pwsh -File scripts/deploy.ps1', approval: 'asks', approvedAt: null, approvedCommit: null, approvedBy: null, programResolved: 'C:\\pwsh.exe', commit: 'abc',

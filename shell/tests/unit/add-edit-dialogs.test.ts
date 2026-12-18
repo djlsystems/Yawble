@@ -31,7 +31,7 @@ function fakeApi(answers: Record<string, (params: Record<string, unknown>) => un
   } as unknown as YawbleApi;
   return { api, calls, sent: (m: string) => calls.filter((c) => c.method === m) };
 }
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 
 const dialog = (w: VueWrapper) => w.find('[role=dialog]');
 const escape = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flushPromises(); };
@@ -235,7 +235,7 @@ describe('Tasks: Add a program yourself and Advanced', () => {
     await flushPromises();
     await w.get('[data-test=task-save]').trigger('click');
     await flushPromises();
-    expect(sent('tasks.save')[0]!.params).toMatchObject({ teamId: 3, def: { name: 'npm-test', program: 'npm', args: ['test'] } });
+    expect(sent('tasks.save')[0]!.params).toMatchObject({ teamId: 'tm3', def: { name: 'npm-test', program: 'npm', args: ['test'] } });
     expect(dialog(w).exists()).toBe(false);
     expect(w.get('[data-test=tasks-notice]').text()).toBe('Saved. You are asked the next time an agent wants to run it.');
     w.unmount();
@@ -249,7 +249,7 @@ describe('Tasks: Add a program yourself and Advanced', () => {
     expect((w.get('[data-test=task-name]').element as HTMLInputElement).value).toBe('deploy');
     await w.get('[data-test=task-save]').trigger('click');
     await flushPromises();
-    expect(sent('tasks.save')[0]!.params).toMatchObject({ teamId: 3, def: { name: 'deploy' } });
+    expect(sent('tasks.save')[0]!.params).toMatchObject({ teamId: 'tm3', def: { name: 'deploy' } });
     expect(dialog(w).exists()).toBe(false);
     w.unmount();
   });
@@ -372,7 +372,7 @@ describe('Scripts: New script and Import…', () => {
     await w.get('[data-test=scripts-create-name]').setValue('Build');
     await w.get('[data-test=scripts-create]').trigger('submit');
     await flushPromises();
-    expect(sent('scripts.create')[0]!.params).toEqual({ teamId: 3, name: 'Build', description: '' });
+    expect(sent('scripts.create')[0]!.params).toEqual({ teamId: 'tm3', name: 'Build', description: '' });
     expect(dialog(w).exists()).toBe(false);
     expect(opened).toEqual([7]);
     w.unmount();
@@ -414,7 +414,7 @@ describe('Scripts: New script and Import…', () => {
     expect(dialog(w).find('h2').text()).toBe('Import a script');
     expect(focused('scripts-import-team')).toBe(true);
     await pickFile(w);
-    expect(sent('scripts.import')[0]!.params).toEqual({ teamId: 3, file: '{}' });
+    expect(sent('scripts.import')[0]!.params).toEqual({ teamId: 'tm3', file: '{}' });
     expect(dialog(w).exists()).toBe(false);
     expect(opened).toEqual([7]);
     w.unmount();
@@ -538,7 +538,7 @@ describe('Documents: New file and New folder', () => {
     await w.get('[data-test=docs-name]').setValue('plan');
     await w.get('[data-test=docs-new]').trigger('submit');
     await flushPromises();
-    expect(sent('docs.write').map((c) => c.params)).toEqual([{ teamId: 3, path: 'plan.md', text: '# plan\n\n' }]);
+    expect(sent('docs.write').map((c) => c.params)).toEqual([{ teamId: 'tm3', path: 'plan.md', text: '# plan\n\n' }]);
     expect(dialog(w).exists()).toBe(false);
     w.unmount();
   });
@@ -551,7 +551,7 @@ describe('Documents: New file and New folder', () => {
     await w.get('[data-test=docs-name]').setValue('specs');
     await w.get('[data-test=docs-new]').trigger('submit');
     await flushPromises();
-    expect(sent('docs.mkdir').map((c) => c.params)).toEqual([{ teamId: 3, path: '', name: 'specs' }]);
+    expect(sent('docs.mkdir').map((c) => c.params)).toEqual([{ teamId: 'tm3', path: '', name: 'specs' }]);
     expect(dialog(w).exists()).toBe(false);
     w.unmount();
   });
@@ -593,7 +593,7 @@ describe('Documents: New file and New folder', () => {
     await w.get('[data-test=docs-rename-name]').setValue('todo.md');
     await w.get('[data-test=docs-rename-ok]').trigger('click');
     await flushPromises();
-    expect(sent('docs.rename').map((c) => c.params)).toEqual([{ teamId: 3, path: 'notes.md', name: 'todo.md' }]);
+    expect(sent('docs.rename').map((c) => c.params)).toEqual([{ teamId: 'tm3', path: 'notes.md', name: 'todo.md' }]);
     expect(w.find('[data-test=docs-rename-name]').exists()).toBe(false);
     w.unmount();
   });

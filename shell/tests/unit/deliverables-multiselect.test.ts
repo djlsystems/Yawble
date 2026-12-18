@@ -17,19 +17,19 @@ const NOW = Date.parse('2026-11-19T10:00:00Z');
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString();
 const time: ItemTime = { createdAt: iso(60), startedAt: null, endedAt: null, endedHow: null, open: true, overallMs: 3_600_000, rebuilt: false,
   breakdown: [{ category: 'agent-working', ms: 3_600_000 }] as ItemTime['breakdown'] };
-function row(id: number, title: string, team = 'payments', teamId = 1): DeliverableRow {
+function row(id: number, title: string, team = 'payments', teamId = 'tm1'): DeliverableRow {
   return {
-    id, status: 'idle', title, owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null, startedAt: iso(120), lastAt: iso(id),
+    id: `ENG-D${id}`, status: 'idle', title, owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null, startedAt: iso(120), lastAt: iso(id),
     messages: 3, endedAt: null, expiredAt: null, expiresAt: null, question: null, time, team, teamId, waitingFor: null, working: false, item: null, members: [], goal: null,
   } as DeliverableRow;
 }
 const counts: DeliverableCounts = { all: 4, open: 4, needsYou: 0, done: 0, closed: 0, running: 0, waiting: 0, idle: 4, stopped: 0, completed: 0, expired: 0, completedToday: 0 };
 const goals = [{ id: 1, name: 'Launch' }, { id: 2, name: 'Payments v2' }] as Goal[];
 
-interface Fake { api: YawbleApi; calls: { method: string; params: any }[]; list: DeliverableRow[]; refuse: Set<number> }
+interface Fake { api: YawbleApi; calls: { method: string; params: any }[]; list: DeliverableRow[]; refuse: Set<string> }
 function fake(): Fake {
   const f: Fake = { calls: [], refuse: new Set(), api: null as unknown as YawbleApi,
-    list: [row(21, 'Refund model'), row(22, 'Partial refunds'), row(23, 'Refund limits'), row(24, 'Old export', 'billing', 2)] };
+    list: [row(21, 'Refund model'), row(22, 'Partial refunds'), row(23, 'Refund limits'), row(24, 'Old export', 'billing', 'tm2')] };
   f.api = {
     call: async (method: string, params: any) => {
       f.calls.push({ method, params });
@@ -47,7 +47,7 @@ function fake(): Fake {
   return f;
 }
 async function page(f: Fake) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
+  const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }, { id: 'tm2', name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
   await flushPromises();
   return w;
 }
@@ -101,7 +101,7 @@ describe('ticking deliverables', () => {
     const rows = w.findAll('[data-test=deliverables-row]');
     const hit = rows[1].get('td.pk > label.pkhit');
     const box = hit.get('input[type=checkbox][data-test=deliverables-pick]');
-    const id = Number(rows[1].attributes('data-wf'));
+    const id = rows[1].attributes('data-wf');
     expect(box.attributes('aria-label')).toBe(`Select deliverable #${id}`);
     await hit.trigger('click');
     const picks = table.emitted('pick') as [DeliverableRow, MouseEvent][];
@@ -109,7 +109,7 @@ describe('ticking deliverables', () => {
     expect(picks[0][0].id).toBe(id);
     expect(picks[0][1]).toBeInstanceOf(MouseEvent);
     expect(w.get('[data-test=deliverables-picked-count]').text()).toBe('1 selected');
-    expect(w.findAll('tr.picked').map((r) => Number(r.attributes('data-wf')))).toEqual([id]);
+    expect(w.findAll('tr.picked').map((r) => r.attributes('data-wf'))).toEqual([id]);
     // The tick does not open the row's pane.
     expect(table.emitted('select')).toBeUndefined();
     // A second click on the label unticks it, again once.
@@ -145,7 +145,7 @@ describe('Assign goal for the ticked deliverables', () => {
     expect(dialog.get('[data-test=assign-goal-save]').text()).toBe('Assign to 3 deliverables');
     await dialog.get('form').trigger('submit');
     await flushPromises();
-    const ids = w.findAll('[data-test=deliverables-row]').map((r) => Number(r.attributes('data-wf')));
+    const ids = w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'));
     expect(assigns(f)).toEqual([ids[0], ids[1], ids[3]].map((deliverable) => ({ deliverable, goal: 2 })));
     // Done: the dialog closes, nothing stays ticked, and the rows show the goal.
     expect(w.findComponent({ name: 'AssignGoalDialog' }).exists()).toBe(false);
@@ -174,7 +174,7 @@ describe('Assign goal for the ticked deliverables', () => {
     const f = fake();
     const w = await page(f);
     await w.get('[data-test=deliverables-pick-all]').trigger('change');
-    const refused = Number(w.findAll('[data-test=deliverables-row]')[1].attributes('data-wf'));
+    const refused = w.findAll('[data-test=deliverables-row]')[1].attributes('data-wf')!;
     f.refuse.add(refused);
     await w.get('[data-test=deliverables-assign-goal]').trigger('click');
     await w.get('[data-test=assign-goal-select]').setValue('1');

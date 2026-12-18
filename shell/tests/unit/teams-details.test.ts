@@ -13,8 +13,8 @@ import { nextTeamsSort, orderTeams } from '../../src/renderer/src/teamsOrder';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
-const mk = (id: number, name: string, over: Partial<TeamSummary> = {}): TeamSummary =>
-  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over });
+const mk = (n: number, name: string, over: Partial<TeamSummary> = {}): TeamSummary =>
+  ({ id: `tm${n}`, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over });
 
 function fakeApi(calls: string[] = []): YawbleApi {
   return {
@@ -22,7 +22,7 @@ function fakeApi(calls: string[] = []): YawbleApi {
     onEvent: () => () => {},
   } as unknown as YawbleApi;
 }
-function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], teamAlerts: Record<number, number> = {}) {
+function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], teamAlerts: Record<string, number> = {}) {
   return mount(TeamsList, { props: { teams, archived, api: fakeApi(), pollMs: 60_000, refresh: async () => {}, teamAlerts }, attachTo: document.body });
 }
 /** A core that keeps the Teams view like the computer does (tiles by default), recording every call. */
@@ -48,8 +48,8 @@ function mountWith(api: YawbleApi) {
   return mount(TeamsList, { props: { teams: three(), archived: [], api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
 }
 /** The table on its own, keeping the selection as the page does (v-model). */
-function mountTable(teams: TeamSummary[], selected: number[] = []) {
-  const w = mount(TeamsTable, { props: { teams, selected, 'onUpdate:selected': (ids: number[]) => { void w.setProps({ selected: ids }); } } });
+function mountTable(teams: TeamSummary[], selected: string[] = []) {
+  const w = mount(TeamsTable, { props: { teams, selected, 'onUpdate:selected': (ids: string[]) => { void w.setProps({ selected: ids }); } } });
   return w;
 }
 type W = ReturnType<typeof mount>;
@@ -230,18 +230,18 @@ describe('Teams page: the Details table', () => {
     const active = w.get('[data-test=teams-details]');
     await active.findAll('[data-test=team-row-deliverables]')[2].trigger('click');
     expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([[3]]);
-    expect(req()).toMatchObject({ teamId: 3 });
+    expect(req()).toMatchObject({ teamId: 'tm3' });
     expect(req()?.deliverable).toBeUndefined();
     const first = req()?.seq ?? 0;
     // The same row again asks again (a new request, so the page reacts even when already on it).
     await active.findAll('[data-test=team-row-deliverables]')[2].trigger('click');
     expect(req()?.seq).toBeGreaterThan(first);
     await active.findAll('[data-test=team-row-deliverables]')[0].trigger('click');
-    expect(req()).toMatchObject({ teamId: 1 });
+    expect(req()).toMatchObject({ teamId: 'tm1' });
 
     await w.get('[data-test=show-archived]').trigger('click');
     await w.get('[data-test=teams-details-archived]').findAll('[data-test=team-row-deliverables]')[1].trigger('click');
-    expect(req()).toMatchObject({ teamId: 8 });
+    expect(req()).toMatchObject({ teamId: 'tm8' });
     // Neither button changes the selection or opens the team.
     expect(w.emitted('open')).toBeUndefined();
     expect(w.findAll<HTMLInputElement>('[data-test=teams-pick]').every((b) => !b.element.checked)).toBe(true);
@@ -254,15 +254,15 @@ describe('Teams page: the Details table', () => {
     expect(all().checked).toBe(false);
     expect(all().indeterminate).toBe(false);
     await boxes(w)[1].trigger('click');
-    expect(lastSelected(w)).toEqual([2]);
+    expect(lastSelected(w)).toEqual(['tm2']);
     expect(all().indeterminate).toBe(true);
     await boxes(w)[1].trigger('click');
     expect(lastSelected(w)).toEqual([]);
     await boxes(w)[0].trigger('click');
     await boxes(w)[2].trigger('click');
-    expect(lastSelected(w)).toEqual([1, 3]);
+    expect(lastSelected(w)).toEqual(['tm1', 'tm3']);
     await w.get('[data-test=teams-pick-all]').trigger('change');
-    expect(lastSelected(w)).toEqual([1, 2, 3]);
+    expect(lastSelected(w)).toEqual(['tm1', 'tm2', 'tm3']);
     expect(all().checked).toBe(true);
     expect(all().indeterminate).toBe(false);
     await w.get('[data-test=teams-pick-all]').trigger('change');
@@ -275,17 +275,17 @@ describe('Teams page: the Details table', () => {
     const w = mountTable(teams);
     await boxes(w)[1].trigger('click');
     await boxes(w)[3].trigger('click', { shiftKey: true });
-    expect(lastSelected(w)).toEqual([2, 3, 4]);
+    expect(lastSelected(w)).toEqual(['tm2', 'tm3', 'tm4']);
     // Unticking with shift unticks the range back to the last clicked row.
     await boxes(w)[2].trigger('click', { shiftKey: true });
-    expect(lastSelected(w)).toEqual([2]);
+    expect(lastSelected(w)).toEqual(['tm2']);
     // Sorted by name descending, a range follows the rows as shown.
     await w.get('[data-test=teams-sort-name]').trigger('click');
     await w.get('[data-test=teams-sort-name]').trigger('click');
     expect(names(w)).toEqual(['e', 'd', 'c', 'b', 'a']);
     await boxes(w)[0].trigger('click'); // e
     await boxes(w)[2].trigger('click', { shiftKey: true }); // c
-    expect(lastSelected(w)).toEqual([2, 3, 4, 5]);
+    expect(lastSelected(w)).toEqual(['tm2', 'tm3', 'tm4', 'tm5']);
   });
 
   it('sorts by name, state, running, queued and last activity, both ways, with aria-sort', async () => {
@@ -353,7 +353,7 @@ describe('Teams page: the Details table', () => {
     expect(active().map((b) => b.element.checked)).toEqual([false, true, false]);
 
     // A selected team that leaves the list leaves the selection.
-    await w.setProps({ teams: three().filter((t) => t.id !== 2) });
+    await w.setProps({ teams: three().filter((t) => t.id !== 'tm2') });
     await w.setProps({ teams: three() });
     expect(active().map((b) => b.element.checked)).toEqual([false, false, false]);
 
@@ -367,15 +367,15 @@ describe('Teams page: the Details table', () => {
     const req = (): BacklogRequest | null => backlogRequest.value;
     const w = mountList(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
     await w.get('[data-test=teams-details]').findAll('[data-test=team-row-backlog]')[2].trigger('click');
-    expect(req()).toMatchObject({ teamId: 3 });
+    expect(req()).toMatchObject({ teamId: 'tm3' });
     expect(req()?.label).toBeUndefined();
     const first = req()?.seq ?? 0;
     await w.get('[data-test=teams-details]').findAll('[data-test=team-row-backlog]')[0].trigger('click');
-    expect(req()).toMatchObject({ teamId: 1 });
+    expect(req()).toMatchObject({ teamId: 'tm1' });
     expect(req()?.seq).toBeGreaterThan(first);
     await w.get('[data-test=show-archived]').trigger('click');
     await w.get('[data-test=teams-details-archived]').findAll('[data-test=team-row-backlog]')[0].trigger('click');
-    expect(req()).toMatchObject({ teamId: 7 });
+    expect(req()).toMatchObject({ teamId: 'tm7' });
     expect(w.emitted('open')).toBeUndefined();
     w.unmount();
   });
@@ -530,7 +530,7 @@ describe('Teams page: the toolbar', () => {
     await rows()[0].get('[data-test=teams-pick]').trigger('click');
     await rows()[1].get('[data-test=team-row-settings]').trigger('click');
     expect(w.emitted('settings')).toEqual([[teams[2]], [teams[1]]]);
-    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1]);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual(['tm1']);
 
     await w.get('[data-test=show-archived]').trigger('click');
     expect(w.get('[data-test=teams-details-archived]').find('[data-test=team-row-settings]').exists()).toBe(false);
@@ -542,7 +542,7 @@ describe('Teams page: the toolbar', () => {
     const { w } = mountWithCalls(three(), [mk(7, 'old-one', { archived: true })]);
     await w.findAll('[data-test=teams-pick]')[0].trigger('click');
     await w.findAll('[data-test=teams-pick]')[2].trigger('click');
-    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([1, 3]);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual(['tm1', 'tm3']);
     await w.get('[data-test=teams-view-tiles]').trigger('click');
     expect(w.find('[data-test=teams-toolbar]').exists()).toBe(false);
     await w.get('[data-test=teams-view-details]').trigger('click');
@@ -569,7 +569,7 @@ describe('Teams page: the toolbar', () => {
 
     await w.get('[data-test=teams-tb-pause]').trigger('click');
     await flushPromises();
-    expect(acting(calls, 'teams.pause')).toEqual([1, 3]);
+    expect(acting(calls, 'teams.pause')).toEqual(['tm1', 'tm3']);
     expect(refreshed()).toBe(1);
     expect(bar(w).emitted('done')).toHaveLength(1);
     expect(bar(w).props('selected')).toEqual([]);
@@ -585,12 +585,12 @@ describe('Teams page: the toolbar', () => {
     await old()[0].trigger('click');
     await old()[1].trigger('click');
     expect(bar(w).props('archivedView')).toBe(true);
-    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual([7, 8]);
+    expect(bar(w).props('selected').map((t: TeamSummary) => t.id)).toEqual(['tm7', 'tm8']);
     expect(w.find('[data-test=teams-tb-pause]').exists()).toBe(false);
 
     await w.get('[data-test=teams-tb-unarchive]').trigger('click');
     await flushPromises();
-    expect(acting(calls, 'teams.unarchive')).toEqual([7, 8]);
+    expect(acting(calls, 'teams.unarchive')).toEqual(['tm7', 'tm8']);
     expect(old().every((b) => !b.element.checked)).toBe(true);
     expect(bar(w).props('selected')).toEqual([]);
     expect(bar(w).props('archivedView')).toBe(false);

@@ -8,7 +8,7 @@ import type { BackgroundOp } from '../../src/shared/methods';
 
 // The background-activity indicator against a fake core that answers the contract's routes and publishes its event.
 const op = (o: Partial<BackgroundOp> = {}): BackgroundOp => ({
-  opId: 'op1', op: 'export', teamId: 7, teamName: 'Alpha', state: 'running', step: 'database', stepDetail: null, bytesWritten: 0, totalBytes: null,
+  opId: 'op1', op: 'export', teamId: 'tm7', teamName: 'Alpha', state: 'running', step: 'database', stepDetail: null, bytesWritten: 0, totalBytes: null,
   totalIsEstimate: false, percent: null, startedAt: new Date(Date.now() - 5000).toISOString(), endedAt: null, path: 'C:\\out\\alpha.yawble-team',
   sizeBytes: null, error: null, teamPaused: false, ...o,
 });
@@ -142,7 +142,7 @@ describe('a finished op', () => {
     expect(shown).toEqual(['C:\\out\\alpha.yawble-team']);
     await w.find('[data-test=bg-op-resume]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.resume')?.params).toEqual({ teamId: 7 });
+    expect(calls.find((c) => c.method === 'teams.resume')?.params).toEqual({ teamId: 'tm7' });
     await w.find('[data-test=bg-op-dismiss]').trigger('click');
     await flushPromises();
     expect(calls.find((c) => c.method === 'teams.backgroundOp.dismiss')?.params).toEqual({ opId: 'op1' });

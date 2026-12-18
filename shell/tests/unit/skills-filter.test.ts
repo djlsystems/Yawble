@@ -15,7 +15,7 @@ const sk = (o: Partial<Skill>): Skill => ({
 });
 const manager = sk({ name: 'manager' });
 const member = sk({ name: 'member' });
-const retros = sk({ name: 'team_retros', kind: 'custom', teamId: 4, team: 'payments', id: 31, roles: ['any'] });
+const retros = sk({ name: 'team_retros', kind: 'custom', teamId: 'tm4', team: 'payments', id: 31, roles: ['any'] });
 const mine = sk({ name: 'release-notes', kind: 'custom', teamId: null, team: null, id: 5 });
 const all = [manager, member, retros, mine];
 const same = (a: Skill, b: Skill) => a.name === b.name && a.teamId === b.teamId && a.kind === b.kind;
@@ -67,7 +67,7 @@ function fakeApi(list: () => Skill[], save?: (p: any) => Skill) {
   } as unknown as YawbleApi;
   return { api, calls };
 }
-const team = { id: 4, name: 'payments' } as TeamSummary;
+const team = { id: 'tm4', name: 'payments' } as TeamSummary;
 afterEach(() => { document.body.innerHTML = ''; });
 
 const names = (w: ReturnType<typeof mount>) => w.findAll('[data-test=skills-list] .item strong').map((s) => s.text());

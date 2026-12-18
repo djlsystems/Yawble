@@ -24,7 +24,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const entry = (approval: HostTaskInfo['approval'], extra: Partial<HostTaskInfo> = {}): HostTaskInfo => ({
   id: 1, def: { name: 'release', repo: 'main', program: 'node', args: ['scripts/release-platform.mjs'], workdir: '.', timeoutSeconds: 900, envNames: [], watch: ['scripts/lib/**'], pinMode: 'files', commandLineOnly: false,
     envFromConnections: [{ name: 'GH_TOKEN', connectionId: '7', field: 'githubToken', connectionName: 'Release keys (Mac)' }] },
@@ -72,7 +72,7 @@ describe('Programs agents may run: the Always allow switch', () => {
 
     await toggle.trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').map((c) => c.params)).toEqual([{ teamId: 3, name: 'release' }]);
+    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').map((c) => c.params)).toEqual([{ teamId: 'tm3', name: 'release' }]);
     const shown = w.find('[data-test=task-always-cover]');
     expect(shown.find('[data-test=task-always-cover-intro]').text()).toBe('Always allow lets agents run it without asking you, as long as all of this stays the same:');
     expect(shown.findAll('[data-test=task-always-line]').map((l) => l.text())).toEqual(cover('k1').covers!.lines);
@@ -80,7 +80,7 @@ describe('Programs agents may run: the Always allow switch', () => {
 
     await shown.find('[data-test=task-always-confirm]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').at(-1)!.params).toEqual({ teamId: 3, name: 'release', on: true, key: 'k1' });
+    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').at(-1)!.params).toEqual({ teamId: 'tm3', name: 'release', on: true, key: 'k1' });
     expect(calls.some((c) => c.method === 'tasks.runNow')).toBe(false);
     expect(w.find('[data-test=tasks-notice]').text()).toBe('Always allowed for this team. Nothing ran.');
     expect(w.find('[data-test=task-always-cover]').exists()).toBe(false);
@@ -131,7 +131,7 @@ describe('Programs agents may run: the Always allow switch', () => {
     expect((w.find('[data-test=task-always-switch]').element as HTMLInputElement).checked).toBe(true);
     await w.find('[data-test=task-always-switch]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').map((c) => c.params)).toEqual([{ teamId: 3, name: 'release', on: false }]);
+    expect(calls.filter((c) => c.method === 'tasks.alwaysAllow').map((c) => c.params)).toEqual([{ teamId: 'tm3', name: 'release', on: false }]);
     expect(w.find('[data-test=task-always-cover]').exists()).toBe(false);
     expect(w.find('[data-test=tasks-notice]').text()).toBe('You are asked before each run of it.');
     expect(w.find('[data-test=task-approval]').text()).toBe('You are asked each time');

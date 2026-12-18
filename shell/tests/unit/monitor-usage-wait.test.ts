@@ -8,11 +8,11 @@ import { cardText } from '../../src/renderer/src/usageHolds';
 import type { UsageHold } from '../../src/shared/coreTypes';
 
 const hold = (o: Partial<UsageHold> = {}): UsageHold => ({
-  failedSeq: 1, deliverable: 9, member: 'alpha/Ann', key: 'member:alpha/Ann', scope: 'member', agent: 'claude', credential: 'default',
+  failedSeq: 'ENG-M1', deliverable: 'ENG-D9', member: 'alpha/Ann', key: 'member:alpha/Ann', scope: 'member', agent: 'claude', credential: 'default',
   kind: 'usage', until: '2026-12-14T18:30:00Z', resetKnown: true, actionRequired: false, step: 0, reason: null, evidence: null,
   since: '2026-12-14T16:00:00Z', active: true, endedBy: null, ...o,
 });
-const teams: TeamSnapshot[] = [{ id: 1, name: 'alpha', members: [
+const teams: TeamSnapshot[] = [{ id: 'tm1', name: 'alpha', members: [
   { id: 1, name: 'Ann', role: 'member', state: 'idle', queued: 0, statusLine: null, cli: 'claude' },
   { id: 2, name: 'Bob', role: 'member', state: 'running', queued: 0, statusLine: null, cli: 'codex' },
 ] }];

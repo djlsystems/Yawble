@@ -8,8 +8,9 @@ import { createPoll, type Poll } from '../usePoll';
  */
 
 /**
- * One run in the runs.processes answer. `teamId` is 0 for a run that is not a team's. `runId` is the run's id as the
- * core sends it (a number); a run the core sends without one (null) is found by its team and member ("team/member").
+ * One run in the runs.processes answer. `teamId` is the team's uid, or '' for a run that is not a team's (the core sends
+ * null). The core names a run "ENG-R12": a run id that is not a number, or a run sent without one (null), is keyed by its
+ * team and member ("team/member"), which is unique per running member.
  */
 export interface RunUsage {
   teamId: TeamUid; team: string; member: string; runId: number | string; processes: number; memoryMb: number;

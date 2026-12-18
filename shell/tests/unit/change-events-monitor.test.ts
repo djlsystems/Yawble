@@ -26,7 +26,7 @@ function core(changeEvents: boolean): FakeCore {
     'app.overview': () => ({
       ...(changeEvents ? { changeEvents: true } : {}),
       slots: { running, limit: 8, queued: 0 },
-      teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running, queued: 0 }],
+      teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running, queued: 0 }],
     }),
     'monitor.snapshot': () => [{
       id: 1, name: 'payments', members: [{

@@ -20,8 +20,8 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 // sorts, the ticking elapsed time and its time bar, the Timeline link, the item link, the pane (spec, cards, activity,
 // time), the actions (asked first, none for a Visitor) and reduced motion. Fakes only.
 
-const PAY = 'a1b2c3d4e5f6' as unknown as number; // team uids: the shared types still say number
-const BILL = 'b7c8d9e0f1a2' as unknown as number;
+const PAY = 'a1b2c3d4e5f6'; // team uids
+const BILL = 'b7c8d9e0f1a2';
 const NOW = Date.parse('2026-11-19T10:00:00Z');
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString();
 function time(ms: number, open: boolean, breakdown: [string, number][] = [['agent-working', ms]]): ItemTime {
@@ -40,7 +40,7 @@ const rows: DeliverableRow[] = [
   row({ id: 'ENG-D10', status: 'completed', title: 'Refund model', endedAt: iso(60), lastAt: iso(60) }),
   row({ id: 'ENG-D11', status: 'running', title: 'Partial refunds', item: { label: 'B006', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }],
     time: time(5_400_000, true, [['agent-working', 3_600_000], ['stalled', 600_000], ['idle', 1_200_000]]) }),
-  row({ id: 'ENG-D12', status: 'needs-you', title: 'Refund limits', question: 3, lastAt: iso(50) }),
+  row({ id: 'ENG-D12', status: 'needs-you', title: 'Refund limits', question: 'ENG-M3', lastAt: iso(50) }),
   row({ id: 'ENG-D13', status: 'idle', title: 'Old export', team: 'billing', teamId: BILL, expiresAt: new Date(NOW + 5 * 3_600_000).toISOString(), lastAt: iso(500),
     item: { label: 'B005', title: 'Old export', archived: true } }),
   row({ id: 'ENG-D14', status: 'closed', title: 'Abandoned idea', endedAt: iso(10), lastAt: iso(10) }),
@@ -49,8 +49,8 @@ const counts: DeliverableCounts = { all: 5, open: 3, needsYou: 1, done: 1, close
 const detail = (w: DeliverableRow): DeliverableDetail => ({
   deliverable: w,
   cards: [
-    { id: 476, title: 'Deliverables core', lane: 'in-progress', member: 'DeveloperTomas', status: 'running', time: time(600_000, true) },
-    { id: 477, title: 'Deliverables shell', lane: 'todo', member: null, status: 'queued', time: time(60_000, true) },
+    { id: 'ENG-476', title: 'Deliverables core', lane: 'in-progress', member: 'DeveloperTomas', status: 'running', time: time(600_000, true) },
+    { id: 'ENG-477', title: 'Deliverables shell', lane: 'todo', member: null, status: 'queued', time: time(60_000, true) },
   ],
   messages: [
     { seq: 9, at: iso(1), kind: 'progress', from: 'DeveloperAda', member: 'DeveloperAda', text: 'Writing the page' },
@@ -324,14 +324,14 @@ describe('the Deliverables page', () => {
     await pane.get('[data-test=deliverable-pane-spec-toggle]').trigger('click');
     expect(pane.get('[data-test=deliverable-pane-spec] .md').classes()).not.toContain('collapsed');
     // cards by lane: To Do before In Progress
-    expect(pane.findAll('[data-test=deliverable-pane-card]').map((c) => c.attributes('data-id'))).toEqual(['477', '476']);
+    expect(pane.findAll('[data-test=deliverable-pane-card]').map((c) => c.attributes('data-id'))).toEqual(['ENG-477', 'ENG-476']);
     expect(pane.findAll('[data-test=deliverable-pane-message]').map((m) => m.attributes('data-kind'))).toEqual(['progress', 'instruction']);
     expect(pane.findAll('[data-test=deliverable-pane-message]')[1].text()).toContain('You');
     expect(pane.findAll('[data-test=deliverable-pane-breakdown-row]')).toHaveLength(3);
     await pane.get('[data-test=deliverable-pane-timeline]').trigger('click');
     expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D11' });
     // a card opens in the board's card panel
-    await pane.get('[data-test=deliverable-pane-card][data-id="476"]').trigger('click');
+    await pane.get('[data-test=deliverable-pane-card][data-id="ENG-476"]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=card-panel]').exists()).toBe(true);
     w.unmount();

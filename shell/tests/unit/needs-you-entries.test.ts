@@ -9,10 +9,10 @@ import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 // The stalled and blocked Needs-you entries (app.needsYou) with their actions, against the core's contract; fakes only.
 
 const hours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
-const stalled: NeedsYouStalled = { kind: 'stalled', team: 'payments', teamId: 1, deliverable: 12, deliverableTitle: 'Refund limits', at: hours(-3),
+const stalled: NeedsYouStalled = { kind: 'stalled', team: 'payments', teamId: 'tm1', deliverable: 'ENG-D12', deliverableTitle: 'Refund limits', at: hours(-3),
   why: 'Nobody is working it: every member finished, nothing is queued and no wake is set since 10:00 UTC.', expiresAt: hours(20), nudgedAt: null,
   title: '#12 Refund limits is stalled', actions: ['nudge', 'extend', 'close', 'open'] };
-const blocked: NeedsYouBlocked = { kind: 'blocked', team: 'payments', teamId: 1, deliverable: 14, deliverableTitle: 'Export', member: 'Manager',
+const blocked: NeedsYouBlocked = { kind: 'blocked', team: 'payments', teamId: 'tm1', deliverable: 'ENG-D14', deliverableTitle: 'Export', member: 'Manager',
   ask: 'Review https://example.com/spec and C:\\docs\\plan.md', links: ['https://example.com/spec', 'C:\\docs\\plan.md'], at: hours(-1), actions: ['reply', 'open'] };
 
 function fake(initial: NeedsYouEntry[], answers: Record<string, (p: any) => unknown> = {}) {
@@ -76,13 +76,13 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-note]').setValue('  look at the refunds  ');
     await w.get('[data-test=needs-you-nudge-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.nudgeDeliverable')[0]!.params).toEqual({ teamId: 1, deliverable: 12, note: 'look at the refunds' });
+    expect(sent(f.calls, 'bus.nudgeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12, note: 'look at the refunds' });
     expect(w.find('[data-test=needs-you-write]').exists()).toBe(false);
     await w.get('[data-test=needs-you-nudge]').trigger('click');
     await w.get('[data-test=needs-you-note]').setValue('   ');
     await w.get('[data-test=needs-you-nudge-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.nudgeDeliverable')[1]!.params).toEqual({ teamId: 1, deliverable: 12 });
+    expect(sent(f.calls, 'bus.nudgeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
     w.unmount();
   });
 
@@ -92,7 +92,7 @@ describe('Needs you entries', () => {
     await flushPromises();
     await w.get('[data-test=needs-you-extend]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.deliverableExtend')[0]!.params).toEqual({ teamId: 1, deliverable: 12 });
+    expect(sent(f.calls, 'bus.deliverableExtend')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
     expect(w.find('[data-test=needs-you-stalled]').exists()).toBe(false);
     expect(w.emitted('count')!.at(-1)).toEqual([0]);
     w.unmount();
@@ -120,11 +120,11 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-note]').setValue('not needed any more');
     await w.get('[data-test=needs-you-close-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.closeDeliverable')[0]!.params).toEqual({ teamId: 1, deliverable: 12, reason: 'not needed any more' });
+    expect(sent(f.calls, 'bus.closeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12, reason: 'not needed any more' });
     await w.get('[data-test=needs-you-close]').trigger('click');
     await w.get('[data-test=needs-you-close-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.closeDeliverable')[1]!.params).toEqual({ teamId: 1, deliverable: 12 });
+    expect(sent(f.calls, 'bus.closeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
     w.unmount();
   });
 
@@ -145,10 +145,10 @@ describe('Needs you entries', () => {
     const w = mountIt(f.api);
     await flushPromises();
     await w.get('[data-test=needs-you-entry-open]').trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1, deliverable: 12 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 12 });
     deliverablesRequest.value = null;
     await w.get('[data-test=needs-you-open]').trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1, deliverable: 12 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 12 });
     w.unmount();
   });
 
@@ -178,7 +178,7 @@ describe('Needs you entries', () => {
     expect((send.element as HTMLButtonElement).disabled).toBe(false);
     await send.trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.replyBlocked')[0]!.params).toEqual({ teamId: 1, deliverable: 14, text: 'go ahead' });
+    expect(sent(f.calls, 'bus.replyBlocked')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 14, text: 'go ahead' });
     expect((w.get('[data-test=needs-you-reply]').element as HTMLTextAreaElement).value).toBe('');
     w.unmount();
   });
@@ -196,7 +196,7 @@ describe('Needs you entries', () => {
   });
 
   it('a blocked entry without a reply action only offers Open; the Board team filter narrows the list', async () => {
-    const f = fake([{ ...blocked, actions: ['open'] }, { ...stalled, team: 'ops', teamId: 2 }]);
+    const f = fake([{ ...blocked, actions: ['open'] }, { ...stalled, team: 'ops', teamId: 'tm2' }]);
     const w = mountIt(f.api, 'payments');
     await flushPromises();
     expect(w.find('[data-test=needs-you-reply]').exists()).toBe(false);
@@ -207,14 +207,14 @@ describe('Needs you entries', () => {
   });
 
   it('Open file shows only when the entry has a path, and calls bus.openPath with it', async () => {
-    const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }, { ...blocked, deliverable: 15, path: null }], { 'bus.openPath': (p) => ({ opened: true, path: p.path }) });
+    const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }, { ...blocked, deliverable: 'ENG-D15', path: null }], { 'bus.openPath': (p) => ({ opened: true, path: p.path }) });
     const w = mountIt(f.api);
     await flushPromises();
     const buttons = w.findAll('[data-test=needs-you-open-file]');
     expect(buttons).toHaveLength(1);
     await buttons[0]!.trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.openPath')[0]!.params).toEqual({ teamId: 1, path: 'C:\\docs\\plan.md' });
+    expect(sent(f.calls, 'bus.openPath')[0]!.params).toEqual({ teamId: 'tm1', path: 'C:\\docs\\plan.md' });
     expect(w.find('[data-test=needs-you-entry-error]').exists()).toBe(false);
     w.unmount();
   });

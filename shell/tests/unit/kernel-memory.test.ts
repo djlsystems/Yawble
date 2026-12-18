@@ -281,7 +281,7 @@ describe('the hold reason where a memory wait shows', () => {
     expect(statusTip(row({ members: [{ id: 1, name: 'Eve', state: 'queued', kernelMemoryHold: HELD }] }))).toBe(`H${SAYS.slice(1)}`);
   });
 
-  const member = { id: 7, teamId: 1, team: 'payments', name: 'Eve', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+  const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'Eve', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (over: Partial<AgentCard>): AgentCard => ({
     member: { ...member }, state: 'queued', queuePosition: 2, queueLength: 3, queuedInstructions: 1, statusLine: 'reading', runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -295,7 +295,7 @@ describe('the hold reason where a memory wait shows', () => {
   });
 
   it("the team tile's member tip", async () => {
-    const w = mount(TeamMembers, { props: { teamId: 1, api: fakeApi({ 'teams.agents': () => [card({ kernelMemoryHold: HELD })] }).api, fallback: '' } });
+    const w = mount(TeamMembers, { props: { teamId: 'tm1', api: fakeApi({ 'teams.agents': () => [card({ kernelMemoryHold: HELD })] }).api, fallback: '' } });
     await flushPromises();
     expect(w.get('[data-test=team-member]').attributes('title')).toContain(`(#2 in the queue, ${SAYS})`);
   });
@@ -394,7 +394,7 @@ describe('Needs you (the title bar bell): the kernel memory alerts', () => {
   });
 
   it('other kinds are unchanged: no Run anyway, and an unknown kind still reads "Needs you"', async () => {
-    const { w } = await openBell([{ kind: 'question', team: 'payments', teamId: 1, at: null, title: 'A member waits for your answer' },
+    const { w } = await openBell([{ kind: 'question', team: 'payments', teamId: 'tm1', at: null, title: 'A member waits for your answer' },
       { kind: 'somethingNew', team: null, teamId: null, at: null, title: 'x' }]);
     expect(w.find('[data-test=alert-run-anyway]').exists()).toBe(false);
     expect(alertKindSays('somethingNew')).toBe('Needs you');

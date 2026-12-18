@@ -13,9 +13,9 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // the program's text, shown as plain text. Fakes only: a scripted core and fake timers; nothing runs or stops.
 
 const view = (over: Partial<HostRunView> = {}): HostRunView => ({
-  runId: 59, task: 'test-ref', teamId: 3, team: 'Yawble Ops', state: 'running', text: 'running',
+  runId: 59, task: 'test-ref', teamId: 'tm3', team: 'Yawble Ops', state: 'running', text: 'running',
   startedAt: '2026-12-05T10:00:00Z', endedAt: null, elapsedMs: 6 * 60_000, exitCode: null, killedBy: null, timedOut: false,
-  values: { commit: '1a2b3c4d5e6f7a8b9c0d' }, requestedBy: 'Yawble Ops/Manager', deliverable: 12, waitsFor: null,
+  values: { commit: '1a2b3c4d5e6f7a8b9c0d' }, requestedBy: 'Yawble Ops/Manager', deliverable: 'ENG-D12', waitsFor: null,
   logPath: 'C:\\docs\\task-runs\\test-ref-59.log', lines: ['building…', 'running tests'], failures: [], ...over,
 });
 
@@ -323,7 +323,7 @@ describe('a host run covered by another run', () => {
     await flushPromises();
     (q('[data-test="host-run-anyway"]') as HTMLButtonElement).click();
     await flushPromises();
-    expect(c.calls.find((x) => x.method === 'tasks.runNow')!.params).toEqual({ teamId: 3, name: 'test-ref', values: { commit: Older }, runAnyway: true });
+    expect(c.calls.find((x) => x.method === 'tasks.runNow')!.params).toEqual({ teamId: 'tm3', name: 'test-ref', values: { commit: Older }, runAnyway: true });
     expect(q('[data-test="host-run-notice"]')!.textContent).toBe('Started run 63.');
     expect(q('[data-test="host-run-anyway-error"]')).toBeNull();
   });

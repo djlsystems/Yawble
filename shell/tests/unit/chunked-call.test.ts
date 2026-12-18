@@ -65,7 +65,7 @@ describe('a request with a file or long text, from the remote view', () => {
   it('a small request is sent as it is', async () => {
     const core = fakeCore();
     const { call } = createChunkedCall(core.send);
-    const params = { teamId: 1, name: 'a.png', base64: b64(bytesOf(100_000)) };
+    const params = { teamId: 'tm1', name: 'a.png', base64: b64(bytesOf(100_000)) };
     await call('docs.upload', params);
     expect(core.sent).toEqual([{ method: 'docs.upload', params }]);
   });
@@ -74,7 +74,7 @@ describe('a request with a file or long text, from the remote view', () => {
     const core = fakeCore();
     const { call } = createChunkedCall(core.send);
     const file = bytesOf(PIECE_BYTES * 3 + 1234);
-    const params = { teamId: 1, path: 'specs', name: 'big.bin', base64: b64(file) };
+    const params = { teamId: 'tm1', path: 'specs', name: 'big.bin', base64: b64(file) };
 
     const answer = await call<{ got: Uint8Array; params: Record<string, unknown> }>('docs.upload', params);
 
@@ -83,7 +83,7 @@ describe('a request with a file or long text, from the remote view', () => {
     expect(core.sent.slice(1, 5).map((s) => s.params!.index)).toEqual([0, 1, 2, 3]);
     expect(core.sent.slice(1, 5).map((s) => unB64(s.params!.base64 as string).length)).toEqual([PIECE_BYTES, PIECE_BYTES, PIECE_BYTES, 1234]);
     // The request itself: the same fields, the content replaced by the upload.
-    expect(answer.params).toEqual({ teamId: 1, path: 'specs', name: 'big.bin', uploadId: 'u1' });
+    expect(answer.params).toEqual({ teamId: 'tm1', path: 'specs', name: 'big.bin', uploadId: 'u1' });
     expect(answer.got).toEqual(file);
     // No message is large, and the caller's own object is untouched.
     for (const s of core.sent) expect(new TextEncoder().encode(JSON.stringify(s)).length).toBeLessThan(MiB * 0.6);
@@ -95,7 +95,7 @@ describe('a request with a file or long text, from the remote view', () => {
     const core = fakeCore({ chunkBytes: 100_000 });
     const { call } = createChunkedCall(core.send);
     const file = bytesOf(350_000);
-    const answer = await call<{ got: Uint8Array }>('docs.upload', { teamId: 1, name: 'f.bin', base64: b64(file) });
+    const answer = await call<{ got: Uint8Array }>('docs.upload', { teamId: 'tm1', name: 'f.bin', base64: b64(file) });
     expect(core.sent.filter((s) => s.method === 'uploads.chunk').map((s) => unB64(s.params!.base64 as string).length)).toEqual([100_000, 100_000, 100_000, 50_000]);
     expect(answer.got).toEqual(file);
   });
@@ -126,7 +126,7 @@ describe('a request with a file or long text, from the remote view', () => {
     const core = fakeCore();
     const { call } = createChunkedCall(core.send);
     const [a, small, c] = [bytesOf(400_000), bytesOf(900), bytesOf(250_000)];
-    const params = { teamId: 2, text: 'look', images: [{ name: 'a.png', base64: b64(a) }, { name: 's.png', base64: b64(small) }, { name: 'c.png', base64: b64(c) }] };
+    const params = { teamId: 'tm2', text: 'look', images: [{ name: 'a.png', base64: b64(a) }, { name: 's.png', base64: b64(small) }, { name: 'c.png', base64: b64(c) }] };
 
     const answer = await call<{ images: { name: string; bytes: Uint8Array }[]; params: Record<string, unknown> }>(method, params);
 
@@ -155,7 +155,7 @@ describe('a request with a file or long text, from the remote view', () => {
   it.each(['unknown_method', 'remote_refused'])('a core that does not take pieces (%s) gets the whole request, and is not asked again until a new connection', async (code) => {
     const core = fakeCore({ fail: (s) => (s.method.startsWith('uploads.') ? coded(code) : null) });
     const chunked = createChunkedCall(core.send);
-    const params = { teamId: 1, name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) };
+    const params = { teamId: 'tm1', name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) };
 
     const answer = await chunked.call<{ params: Record<string, unknown> }>('docs.upload', params);
     expect(core.methods()).toEqual(['uploads.begin', 'docs.upload']);
@@ -172,7 +172,7 @@ describe('a request with a file or long text, from the remote view', () => {
   it('a core that takes pieces but refuses this file says so: the request is not sent whole instead', async () => {
     const core = fakeCore({ fail: (s) => (s.method === 'uploads.begin' ? coded('too_large', 'the file is larger than 25 MB') : null) });
     const { call } = createChunkedCall(core.send);
-    const failed = await call('docs.upload', { teamId: 1, name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) }).catch((e: Error) => e);
+    const failed = await call('docs.upload', { teamId: 'tm1', name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) }).catch((e: Error) => e);
     expect((failed as Error).message).toBe('the file is larger than 25 MB');
     expect(core.methods()).toEqual(['uploads.begin']);
   });
@@ -180,7 +180,7 @@ describe('a request with a file or long text, from the remote view', () => {
   it('a piece that fails in the middle fails the request: the upload is cancelled and nothing is sent whole', async () => {
     const core = fakeCore({ fail: (s) => (s.method === 'uploads.chunk' && s.params!.index === 1 ? new Error('the connection to the instance closed') : null) });
     const { call } = createChunkedCall(core.send);
-    const failed = await call('docs.upload', { teamId: 1, name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES * 3)) }).catch((e: Error) => e);
+    const failed = await call('docs.upload', { teamId: 'tm1', name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES * 3)) }).catch((e: Error) => e);
     expect((failed as Error).message).toBe('the connection to the instance closed');
     await Promise.resolve();
     expect(core.methods()).toEqual(['uploads.begin', 'uploads.chunk', 'uploads.chunk', 'uploads.cancel']);
@@ -193,7 +193,7 @@ describe('a request with a file or long text, from the remote view', () => {
     const core = fakeCore({ fail: (s) => (s.method === 'uploads.begin' && ++begins === 2 ? coded('busy', 'too many files are being sent at once') : null) });
     const { call } = createChunkedCall(core.send);
     const failed = await call('bus.tellManager', {
-      teamId: 1, text: 'x', images: [{ name: 'a.png', base64: b64(bytesOf(300_000)) }, { name: 'b.png', base64: b64(bytesOf(300_000)) }],
+      teamId: 'tm1', text: 'x', images: [{ name: 'a.png', base64: b64(bytesOf(300_000)) }, { name: 'b.png', base64: b64(bytesOf(300_000)) }],
     }).catch((e: Error) => e);
     expect((failed as Error).message).toBe('too many files are being sent at once');
     await Promise.resolve();
@@ -204,7 +204,7 @@ describe('a request with a file or long text, from the remote view', () => {
   it('a request the core refuses after its pieces arrived fails as itself', async () => {
     const core = fakeCore({ fail: (s) => (s.method === 'docs.upload' ? coded('not_a_folder', "'specs' is not a folder") : null) });
     const { call } = createChunkedCall(core.send);
-    const failed = await call('docs.upload', { teamId: 1, path: 'specs', name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) }).catch((e) => e);
+    const failed = await call('docs.upload', { teamId: 'tm1', path: 'specs', name: 'big.bin', base64: b64(bytesOf(PIECE_BYTES)) }).catch((e) => e);
     expect([(failed as { code: string }).code, (failed as Error).message]).toEqual(['not_a_folder', "'specs' is not a folder"]);
     await Promise.resolve();
     expect(core.methods()).toEqual(['uploads.begin', 'uploads.chunk', 'docs.upload', 'uploads.cancel']);
@@ -245,13 +245,13 @@ describe('the remote view’s socket', () => {
     const socket = FakeSocket.all[0];
     socket.open();
 
-    const answer = await api.call('docs.upload', { teamId: 1, name: 'big.bin', base64: b64(bytesOf(3 * MiB)) });
+    const answer = await api.call('docs.upload', { teamId: 'tm1', name: 'big.bin', base64: b64(bytesOf(3 * MiB)) });
 
     expect(answer).toEqual({ path: 'big.bin' });
     const methods = socket.frames.map((f) => JSON.parse(f).method);
     expect(methods).toEqual(['uploads.begin', ...Array(8).fill('uploads.chunk'), 'docs.upload']);
     expect(Math.max(...socket.frames.map((f) => new TextEncoder().encode(f).length))).toBeLessThan(0.6 * MiB);
-    expect(JSON.parse(socket.frames[socket.frames.length - 1]).params).toEqual({ teamId: 1, name: 'big.bin', uploadId: 'u1' });
+    expect(JSON.parse(socket.frames[socket.frames.length - 1]).params).toEqual({ teamId: 'tm1', name: 'big.bin', uploadId: 'u1' });
   });
 
   it('sends the whole document to a computer whose app has no such calls, and asks again after a reconnect', async () => {
@@ -262,7 +262,7 @@ describe('the remote view’s socket', () => {
     try {
       const api = createRemoteApi('ws://example.invalid/rpc');
       FakeSocket.all[0].open();
-      const params = { teamId: 1, name: 'big.bin', base64: b64(bytesOf(MiB)) };
+      const params = { teamId: 'tm1', name: 'big.bin', base64: b64(bytesOf(MiB)) };
       await api.call('docs.upload', params);
       await api.call('docs.upload', params);
       expect(FakeSocket.all[0].frames.map((f) => JSON.parse(f).method)).toEqual(['uploads.begin', 'docs.upload', 'docs.upload']);

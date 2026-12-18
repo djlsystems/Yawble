@@ -10,8 +10,8 @@ import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 // and calls nothing; with full access each is asked first in the app's confirm, then sent, and while one is in flight
 // they are all held. Fakes only.
 
-const running = paneRow({ id: 10, title: 'Partial refunds', status: 'running', busy: ['DeveloperAda is running'], members: [{ id: 2, name: 'DeveloperAda', state: 'running' }] });
-const idle = paneRow({ id: 11, title: 'Refund limits', status: 'idle', expiresAt: new Date(Date.now() + 5 * 3_600_000).toISOString() });
+const running = paneRow({ id: 'ENG-D10', title: 'Partial refunds', status: 'running', busy: ['DeveloperAda is running'], members: [{ id: 2, name: 'DeveloperAda', state: 'running' }] });
+const idle = paneRow({ id: 'ENG-D11', title: 'Refund limits', status: 'idle', expiresAt: new Date(Date.now() + 5 * 3_600_000).toISOString() });
 const ActionIds = ['deliverable-pane-nudge', 'deliverable-pane-extend', 'deliverable-pane-stop', 'deliverable-pane-close-wf'];
 const shownActions = (w: { findAll: (s: string) => { attributes: (n: string) => string | undefined }[] }) =>
   w.findAll('[data-test=deliverable-pane-actions] button').map((b) => b.attributes('data-test'));
@@ -34,7 +34,7 @@ describe('the Deliverables page for a Visitor', () => {
   it('the page in a read-only view opens the pane read-only: no actions, nothing called', async () => {
     applyRemoteAccess('read');
     const core = paneCore(() => [running, idle]);
-    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as never, api: core.api, pollMs: 600_000, request: { teamId: 1, deliverable: 11, seq: 1 } }, attachTo: document.body });
+    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as never, api: core.api, pollMs: 600_000, request: { teamId: 'tm1', deliverable: 'ENG-D11', seq: 1 } }, attachTo: document.body });
     await vi.waitFor(() => expect(w.find('[data-test=deliverable-pane]').exists()).toBe(true));
     await flushPromises();
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('11');
@@ -58,7 +58,7 @@ describe('the Deliverables page with full access', () => {
     await w.get('[data-test=deliverable-pane-nudge]').trigger('click');
     await flushPromises();
     expect(asked).toHaveBeenCalledWith('Nudge #11? Its Manager is told to pick it up.');
-    expect(core.calls.find((c) => c.method === 'bus.nudgeDeliverable')!.params).toEqual({ teamId: 1, deliverable: 11 });
+    expect(core.calls.find((c) => c.method === 'bus.nudgeDeliverable')!.params).toEqual({ teamId: 'tm1', deliverable: 11 });
     w.unmount();
   });
 

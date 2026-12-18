@@ -10,13 +10,13 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // find the item by that identifier, and a click hands the identifier on.
 
 const item = (label: string) => ({ id: 'ENG-B7', label, title: 'The backlog item', type: 'feature' });
-const summary = (id: string) => ({ id, title: `Title of ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: '', lastAt: '2026-11-11T12:00:00Z', messages: 1, time: null });
+const summary = (id: string, lastAt = '2026-11-11T12:00:00Z') => ({ id, title: `Title of ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: '', lastAt, messages: 1, time: null });
 
 function fakeApi(asked: { method: string; p: any }[]): YawbleApi {
   return {
     call: async (method: string, p?: any) => {
       asked.push({ method, p });
-      if (method === 'bus.deliverables') return [summary('ENG-D12'), summary('ENG-D13')] as any;
+      if (method === 'bus.deliverables') return [summary('ENG-D13'), summary('ENG-D12', '2026-11-11T13:00:00Z')] as any;
       if (method === 'deliverables.list') return { deliverables: [{ ...summary('ENG-D12'), item: item('ENG-B7') }], counts: { all: 2, open: 2 }, truncated: false, backlog: true, now: '' } as any;
       return [] as any;
     },

@@ -77,7 +77,7 @@ describe('the sidebar badge of open deliverables', () => {
 });
 
 describe('the Deliverables page', () => {
-  const page = (c: FakeCore) => mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as TeamSummary[], api: c.api }, attachTo: document.body });
+  const page = (c: FakeCore) => mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as TeamSummary[], api: c.api }, attachTo: document.body });
 
   it('reads its list and the goals every 3 s from a core that sends no change events', async () => {
     const c = core(false);
@@ -111,7 +111,7 @@ describe('the Deliverables page', () => {
 });
 
 describe("a team tile's deliverables", () => {
-  const tile = (c: FakeCore) => mount(TeamDeliverables, { props: { teamId: 1, api: c.api }, attachTo: document.body });
+  const tile = (c: FakeCore) => mount(TeamDeliverables, { props: { teamId: 'tm1', api: c.api }, attachTo: document.body });
 
   it('are read every 5 s from a core that sends no change events', async () => {
     const c = core(false);

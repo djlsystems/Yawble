@@ -257,7 +257,7 @@ describe('the memory wait in words', () => {
 });
 
 describe('each place a queued run shows', () => {
-  const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+  const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (over: Partial<AgentCard>): AgentCard => ({
     member: { ...member }, state: 'queued', queuePosition: 2, queueLength: 3, queuedInstructions: 1, statusLine: 'reading', runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -271,7 +271,7 @@ describe('each place a queued run shows', () => {
 
   it("the team tile's member tip", async () => {
     const tips = async (c: AgentCard) => {
-      const w = mount(TeamMembers, { props: { teamId: 1, api: fakeApi({ 'teams.agents': () => [c] }).api, fallback: '' } });
+      const w = mount(TeamMembers, { props: { teamId: 'tm1', api: fakeApi({ 'teams.agents': () => [c] }).api, fallback: '' } });
       await flushPromises();
       return w.get('[data-test=team-member]').attributes('title');
     };
@@ -280,7 +280,7 @@ describe('each place a queued run shows', () => {
   });
 
   it("the Monitor wall's line under a queued member", async () => {
-    const read = async (c: AgentCard) => (await membersReader(fakeApi({ 'monitor.snapshot': () => [{ id: 1, members: [c] }] }).api)([{ id: 1, name: 'payments' } as any]))[0].members[0].statusLine;
+    const read = async (c: AgentCard) => (await membersReader(fakeApi({ 'monitor.snapshot': () => [{ id: 'tm1', members: [c] }] }).api)([{ id: 'tm1', name: 'payments' } as any]))[0].members[0].statusLine;
     expect(await read(card({ memoryWait: MEM }))).toBe(MEM_TEXT);
     expect(await read(card({}))).toBe('reading');
     expect(await read(card({ state: 'running', memoryWait: MEM }))).toBe('reading');

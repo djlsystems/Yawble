@@ -41,8 +41,8 @@ function api(): YawbleApi {
       calls.push(method);
       switch (method) {
         case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [
-          { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
-          { id: 2, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
+          { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 },
+          { id: 'tm2', name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 },
         ] } as any;
         case 'monitor.messages': return { end: 0, messages: [] } as any;
         case 'monitor.steps': return { end: 0, pending: false, steps: [] } as any;

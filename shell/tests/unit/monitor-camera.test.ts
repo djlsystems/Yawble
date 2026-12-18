@@ -43,8 +43,8 @@ type Inner = {
 
 const TEAM2 = 'checkout-web-with-a-rather-long-team-name';
 const member = (name: string, role: 'manager' | 'member' = 'member') => ({ id: 1, name, role, state: 'running' as const, queued: 0, statusLine: null, cli: 'claude' });
-const wf = (id: number, busy: string[] = []): DeliverableSummary =>
-  ({ id, title: `Deliverable ${id}`, owner: null, state: 'open', undeclared: false, busy, ending: null, startedAt: new Date(0).toISOString(), lastAt: new Date(id * 1000).toISOString(), messages: 2 });
+const wf = (n: number, busy: string[] = []): DeliverableSummary =>
+  ({ id: `ENG-D${n}`, title: `Deliverable ${n}`, owner: null, state: 'open', undeclared: false, busy, ending: null, startedAt: new Date(0).toISOString(), lastAt: new Date(n * 1000).toISOString(), messages: 2 });
 const edit = (id: number, team: string, m: string, target: string): StepRow => ({ id, at: new Date().toISOString(), team, member: m, run: 1, kind: 'edit', tool: 'Edit', target });
 
 /** The monitor e2e spec's test 5 wall: payments (three members, three deliverables) and a second team, each with a small code map. */
@@ -58,8 +58,8 @@ function wall(w: number, h: number) {
   const scene = new MonitorScene(canvas);
   scenes.push(scene);
   const teams: TeamSnapshot[] = [
-    { id: 1, name: 'payments', members: [member('Manager', 'manager'), member('DeveloperAda'), member('TesterBen')] },
-    { id: 2, name: TEAM2, members: [member('Manager', 'manager'), member('DeveloperCleo')] },
+    { id: 'tm1', name: 'payments', members: [member('Manager', 'manager'), member('DeveloperAda'), member('TesterBen')] },
+    { id: 'tm2', name: TEAM2, members: [member('Manager', 'manager'), member('DeveloperCleo')] },
   ];
   const m = new MonitorModel();
   m.reconcile(teams, 0);
@@ -123,7 +123,7 @@ describe('the camera settles with two teams\' code maps', () => {
     const o = wall(660, 654);
     o.run(12_000);
     const k0 = o.S.cam.k;
-    o.scene.setFocus(1);
+    o.scene.setFocus('tm1');
     o.run(10_000);
     expect(o.S.cam.k, 'zoomed in').toBeGreaterThan(k0 * 1.15);
     let d = drift(o, 3_000);

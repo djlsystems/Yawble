@@ -69,7 +69,7 @@ function keep<T extends VueWrapper>(w: T): T { wrappers.push(w); return w; }
 // ---- the fake core: one team with a long name, one chat with a few messages
 const longTeam = 'Yawble Engineering Platform';
 const chat: Conversation = {
-  id: 'c1', title: 'Payments today', cli: 'claude', teamId: 1, team: longTeam, createdAt: '', updatedAt: '', running: false, unread: 0, watching: 0, watches: [],
+  id: 'c1', title: 'Payments today', cli: 'claude', teamId: 'tm1', team: longTeam, createdAt: '', updatedAt: '', running: false, unread: 0, watching: 0, watches: [],
   messages: [
     { id: 1, role: 'user', text: 'How is payments doing?', at: '', state: null, error: null, tools: [], cli: null },
     { id: 2, role: 'assistant', text: 'All green.', at: '', state: 'done', error: null, tools: [], cli: 'claude' },
@@ -78,7 +78,7 @@ const chat: Conversation = {
 } as unknown as Conversation;
 function fakeApi(watches: unknown[] = []): YawbleApi {
   const answers: Record<string, (p: any) => unknown> = {
-    'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: longTeam, repoPath: null, members: 2, running: 0, queued: 0 }] }),
+    'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: longTeam, repoPath: null, members: 2, running: 0, queued: 0 }] }),
     'link.status': () => ({ state: 'off', viewers: [] }),
     'agents.detect': () => [{ cliId: 'claude', found: true, signIn: { status: 'signed-in', detail: null } }],
     'concierge.list': () => [{ ...chat, messages: undefined }],

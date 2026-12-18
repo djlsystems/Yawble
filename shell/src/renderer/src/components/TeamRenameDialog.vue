@@ -63,7 +63,7 @@ async function rename() {
         <span class="grow" />
         <button data-test="team-rename-cancel" :disabled="busy" @click="close">Cancel</button>
         <button v-change class="primary" data-test="team-rename-save" :disabled="busy || !changed || !!teamNameProblem(draft) || branch.blocked.value" :aria-busy="busy" @click="rename">
-          <BusyLabel :busy="busy" text="Renamingâ€¦">Rename</BusyLabel></button>
+          <BusyLabel :busy="busy" text="Renaming…">Rename</BusyLabel></button>
       </div>
     </div>
   </Modal>

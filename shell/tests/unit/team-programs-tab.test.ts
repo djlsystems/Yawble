@@ -23,7 +23,7 @@ function fakeApi(answers: Record<string, (p: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const entry = (extra: Partial<HostTaskInfo> = {}, def: Partial<HostTaskInfo['def']> = {}): HostTaskInfo => ({
   id: 1, def: { name: 'release', repo: 'main', program: 'node', args: ['release.mjs'], workdir: '.', timeoutSeconds: 900, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false, ...def },
   commandLine: 'node release.mjs', approval: 'asks', approvedAt: null, approvedCommit: null, approvedBy: null,
@@ -88,9 +88,9 @@ describe('Team settings > Programs', () => {
     await row().find('[data-test=task-revoke]').trigger('click');
     await flushPromises();
     const sent = (m: string) => calls.filter((c) => c.method === m).map((c) => c.params);
-    expect(sent('tasks.alwaysAllow')).toEqual([{ teamId: 3, name: 'release' }, { teamId: 3, name: 'release', on: true, key: 'k1' }]);
-    expect(sent('tasks.runNow')).toEqual([{ teamId: 3, name: 'release' }]);
-    expect(sent('tasks.delete')).toEqual([{ teamId: 3, name: 'release' }]);
+    expect(sent('tasks.alwaysAllow')).toEqual([{ teamId: 'tm3', name: 'release' }, { teamId: 'tm3', name: 'release', on: true, key: 'k1' }]);
+    expect(sent('tasks.runNow')).toEqual([{ teamId: 'tm3', name: 'release' }]);
+    expect(sent('tasks.delete')).toEqual([{ teamId: 'tm3', name: 'release' }]);
   });
 
   it('a read-only remote view hides Always allow and holds Run now for an entry the person never confirmed', async () => {

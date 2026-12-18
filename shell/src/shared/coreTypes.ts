@@ -1892,7 +1892,7 @@ export interface BusMessage {
   seq: Ident; teamId: TeamUid; type: string;
   // free-form: the message's own payload as JSON text; its shape depends on `type` (the core writes it per message kind).
   payload: string;
-  source: string; correlationId: Ident; causationSeq: number | null; depth: number; occurredAt: string;
+  source: string; correlationId: Ident; causationSeq: string | null; depth: number; occurredAt: string;
 }
 /**
  * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in

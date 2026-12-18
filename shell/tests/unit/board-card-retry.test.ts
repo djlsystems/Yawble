@@ -10,8 +10,8 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // A card the person's host allow retried (the core's board.card / board.list "retries": [{ deliverable, at }])
 // shows a small chip on the original card; the retry deliverable makes no card of its own. Fakes only.
 const card = (over: Record<string, unknown> = {}): BoardCard => ({
-  id: 7, team: 'payments', teamId: 1, member: 'DeveloperPriya', item: 'B007', title: 'Restore the packages', body: '', status: 'done',
-  lane: 'done', placed: false, awaitingManager: false, deliverable: 12, createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
+  id: 7, team: 'payments', teamId: 'tm1', member: 'DeveloperPriya', item: 'B007', title: 'Restore the packages', body: '', status: 'done',
+  lane: 'done', placed: false, awaitingManager: false, deliverable: 'ENG-D12', createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
   trailCount: 2, ...over,
 } as BoardCard);
 const at = '2026-12-02T20:00:00Z';
@@ -63,11 +63,11 @@ describe('the Board: a retry is a chip, not a card', () => {
   it('the retried card shows once, with its chip; the retry deliverable has no card', async () => {
     const cards = [
       card({ retries: [{ deliverable: 15, at }] }),
-      card({ id: 8, title: 'Write the README', status: 'running', lane: 'in-progress', deliverable: 13, retries: null }),
+      card({ id: 8, title: 'Write the README', status: 'running', lane: 'in-progress', deliverable: 'ENG-D13', retries: null }),
     ];
     const api = {
       call: async (method: string) => {
-        if (method === 'board.list') return { lanes: [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }], cards, teams: [{ id: 1, name: 'payments' }] };
+        if (method === 'board.list') return { lanes: [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }], cards, teams: [{ id: 'tm1', name: 'payments' }] };
         throw new Error(method);
       },
       onEvent: () => () => {},

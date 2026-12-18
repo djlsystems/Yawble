@@ -22,21 +22,21 @@ vi.mock('../../src/renderer/src/monitor/scene', async (orig) => {
 });
 const { default: MonitorView } = await import('../../src/renderer/src/monitor/MonitorView.vue');
 
-type T = { id: number; name: string; repoPath: null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean };
+type T = { id: string; name: string; repoPath: null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean };
 let teams: T[] = [];
 const card = (id: number, name: string, state: string) => ({
   member: { id, name, role: 'member', cli: 'claude' }, state, queuedInstructions: 0, statusLine: null,
 });
-const membersOf: Record<number, unknown[]> = {
-  1: [card(11, 'Ines', 'running')],
-  2: [card(21, 'Omar', 'idle')],
-  3: [card(31, 'Zed', 'running'), card(32, 'Yan', 'running')],
+const membersOf: Record<string, unknown[]> = {
+  tm1: [card(11, 'Ines', 'running')],
+  tm2: [card(21, 'Omar', 'idle')],
+  tm3: [card(31, 'Zed', 'running'), card(32, 'Yan', 'running')],
 };
-let deliverablesAsked: number[] = [];
+let deliverablesAsked: string[] = [];
 let snapshotAnswers = true;
 function api(): YawbleApi {
   return {
-    call: async (method: string, args?: { teamId?: number }) => {
+    call: async (method: string, args?: { teamId?: string }) => {
       switch (method) {
         case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams } as any;
         // The core's snapshot answers every team, archived or not: the shell leaves the archived ones out.
@@ -58,9 +58,9 @@ const names = (s: { teams: TeamSnapshot[][] }) => (s.teams.at(-1) ?? []).map((t)
 beforeEach(() => {
   localStorage.clear(); document.body.innerHTML = ''; scenes.length = 0; deliverablesAsked = []; snapshotAnswers = true;
   teams = [
-    { id: 1, name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 },
-    { id: 2, name: 'resting', repoPath: null, members: 1, running: 0, queued: 0, paused: true },
-    { id: 3, name: 'old', repoPath: null, members: 2, running: 2, queued: 0, archived: true },
+    { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 },
+    { id: 'tm2', name: 'resting', repoPath: null, members: 1, running: 0, queued: 0, paused: true },
+    { id: 'tm3', name: 'old', repoPath: null, members: 2, running: 2, queued: 0, archived: true },
   ];
   HTMLCanvasElement.prototype.getContext = (() => ({})) as any;
 });
@@ -71,9 +71,9 @@ describe('the archived rule', () => {
     expect(isArchived({ archived: true })).toBe(true);
     expect(isArchived({ archived: false })).toBe(false);
     expect(isArchived({})).toBe(false);
-    const list = [{ id: 1 }, { id: 2, archived: true }, { id: 3, archived: false }];
-    expect(unarchivedTeams(list).map((t) => t.id)).toEqual([1, 3]);
-    expect(archivedTeams(list).map((t) => t.id)).toEqual([2]);
+    const list = [{ id: 'tm1' }, { id: 'tm2', archived: true }, { id: 'tm3', archived: false }];
+    expect(unarchivedTeams(list).map((t) => t.id)).toEqual(['tm1', 'tm3']);
+    expect(archivedTeams(list).map((t) => t.id)).toEqual(['tm2']);
   });
 });
 
@@ -117,7 +117,7 @@ describe('the Monitor view', () => {
     const scene = scenes.at(-1)!;
     expect(names(scene)).toEqual(['payments', 'resting']);
     // Archive payments, unarchive old.
-    teams = teams.map((t) => (t.id === 1 ? { ...t, archived: true } : t.id === 3 ? { ...t, archived: false } : t));
+    teams = teams.map((t) => (t.id === 'tm1' ? { ...t, archived: true } : t.id === 'tm3' ? { ...t, archived: false } : t));
     await vi.waitFor(async () => { await settle(); expect(names(scene)).toEqual(['resting', 'old']); }, { timeout: 4000 });
     await vi.waitFor(async () => { await settle(); expect(w.text()).toContain('2 teams · 3 members'); }, { timeout: 4000 });
     expect(w.get('[data-test=monitor-counts]').text()).toContain('2 running');

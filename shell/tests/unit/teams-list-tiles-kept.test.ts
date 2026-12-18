@@ -10,8 +10,8 @@ import { PHONE_QUERY } from '../../src/renderer/src/phone';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 
-const mk = (id: number, name: string) =>
-  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false }) as TeamSummary;
+const mk = (n: number, name: string) =>
+  ({ id: `tm${n}`, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false }) as TeamSummary;
 
 type Size = { w: number; h: number };
 /** A fake computer: keeps the size as the core does, and records the calls. */

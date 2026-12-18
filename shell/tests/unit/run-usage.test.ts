@@ -175,7 +175,7 @@ describe('the poll', () => {
 
 describe('on the Monitor', () => {
   const card = (id: number, name: string, state: string) => ({
-    member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+    member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
     state, queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: state === 'running' ? `r-${name}` : null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
   });
@@ -187,7 +187,7 @@ describe('on the Monitor', () => {
       call: async (method: string) => {
         calls.push(method);
         switch (method) {
-          case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 3, running: 1, queued: 0 }] } as any;
+          case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 3, running: 1, queued: 0 }] } as any;
           case 'monitor.snapshot': return [{ id: 1, name: 'payments', members: Object.entries(states).map(([n, s], i) => card(i + 1, n, s)) }] as any;
           case 'monitor.messages': return { end: 0, messages: [] } as any;
           case 'monitor.steps': return { end: 0, pending: false, steps: [] } as any;

@@ -7,8 +7,8 @@ import type { BoardCard } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const card = (id: number, lane: BoardCard['lane'], status: BoardCard['status'], member: string | null, title: string, team = 'payments'): BoardCard => ({
-  id, team, teamId: 1, member, item: id === 3 ? 'B007' : null, title, body: `${title} in full`, status, lane, placed: false,
-  awaitingManager: id === 2, deliverable: 10 + id, createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: id,
+  id, team, teamId: 'tm1', member, item: id === 3 ? 'B007' : null, title, body: `${title} in full`, status, lane, placed: false,
+  awaitingManager: id === 2, deliverable: `ENG-D${10 + id}`, createdAt: '2026-11-08T10:00:00Z', updatedAt: `2026-11-08T10:0${id}:00Z`, trailCount: id,
 });
 
 function fakeApi() {
@@ -22,7 +22,7 @@ function fakeApi() {
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
-      if (method === 'board.list') return { lanes: [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }], cards, teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'i18n' }] };
+      if (method === 'board.list') return { lanes: [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }], cards, teams: [{ id: 'tm1', name: 'payments' }, { id: 'tm2', name: 'i18n' }] };
       if (method === 'board.card') return { ...cards.find((c) => c.id === params.id)!, trail: [{ id: 1, at: '2026-11-08T10:00:00Z', source: 'Manager', kind: 'told', text: 'Write it' }] };
       if (method === 'board.move') return { ...cards.find((c) => c.id === params.id)!, lane: params.lane, awaitingManager: true, trail: [] };
       throw new Error(method);
@@ -101,7 +101,7 @@ describe('the Board: Needs You', () => {
   it('lists a network ask with its four answers, counts it, and follows the team filter', async () => {
     const { api, calls } = fakeApi();
     const call = asLoose(api.call.bind(api));
-    let pending = [{ id: 5, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
+    let pending = [{ id: 5, at: '2026-11-13T21:00:00Z', teamId: 'tm1', team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       host: 'registry.npmjs.org', reason: 'npm ci for the site', method: null, pathSample: null, count: 2, lastSeen: '2026-11-13T21:01:00Z',
       hint: 'npm: Node.js packages (npm install, npm ci)', deliverable: 11, state: 'pending', scope: null, decidedBy: null, decidedAt: null,
       choices: ['agent', 'team', 'everywhere', 'deny'] }];
@@ -135,7 +135,7 @@ describe('the Board: Needs You', () => {
   it('lists a tool ask with Install and Not now, counts it, and follows the team filter', async () => {
     const { api, calls } = fakeApi();
     const call = asLoose(api.call.bind(api));
-    let pending = [{ id: 3, at: '2026-11-13T21:00:00Z', teamId: 1, team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
+    let pending = [{ id: 3, at: '2026-11-13T21:00:00Z', teamId: 'tm1', team: 'payments', member: 'payments/DeveloperPriya', memberName: 'DeveloperPriya',
       tool: 'nodejs-lts', displayName: 'Node.js LTS', publisher: 'OpenJS Foundation', wingetId: 'OpenJS.NodeJS.LTS', scope: 'machine',
       reason: 'build the site', count: 1, lastSeen: '2026-11-13T21:00:00Z', deliverable: 11, state: 'pending', attempts: 0, error: null,
       decidedBy: null, decidedVia: null, decidedAt: null, canInstall: true, command: 'winget install --id OpenJS.NodeJS.LTS --exact', choices: ['install', 'notNow'] }];
@@ -212,7 +212,7 @@ describe('the Board: Clear done', () => {
           const done = open.filter((c) => c.lane === 'done').sort((a, b) => b.id - a.id);
           const kept = new Set(done.slice(0, params?.doneLimit ?? 200).map((c) => c.id));
           return {
-            lanes, teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'i18n' }],
+            lanes, teams: [{ id: 'tm1', name: 'payments' }, { id: 'tm2', name: 'i18n' }],
             cards: open.filter((c) => c.lane !== 'done' || kept.has(c.id)).map((c) => ({ ...c, clearedAt: null })),
             clearedCount, doneTotal: done.length, doneMore: done.length > kept.size,
           };

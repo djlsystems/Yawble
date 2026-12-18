@@ -24,7 +24,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
 const counts = { allowed: 4, ask: 2, off: 1, undecided: 0 };
 const manageApi = () => fakeApi({
   'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }),
@@ -77,7 +77,7 @@ describe('team Integrations tab', () => {
 });
 
 describe('remember-choice approvals', () => {
-  const ask = (o: Record<string, unknown> = {}) => ({ id: 12, at: 'now', integration: 'gh', teamId: 3, member: 'ops/dev', command: 'gh pr merge 4', reason: 'wants to merge', deliverable: 1, repo: null, action: 'pr merge', canAlways: true, ...o });
+  const ask = (o: Record<string, unknown> = {}) => ({ id: 12, at: 'now', integration: 'gh', teamId: 'tm3', member: 'ops/dev', command: 'gh pr merge 4', reason: 'wants to merge', deliverable: 1, repo: null, action: 'pr merge', canAlways: true, ...o });
   const mountView = (a: unknown) => {
     const { api, calls } = fakeApi({
       'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [a],

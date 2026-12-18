@@ -13,17 +13,17 @@ import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 // Settings > Skills shows a team skill's versions and who last wrote it (Restore a version);
 // Team settings shows "Lessons: n, last updated <date> by the retro of deliverable <id>" with a link to the skill. Fakes only.
 
-const team = { id: 4, name: 'payments' } as TeamSummary;
+const team = { id: 'tm4', name: 'payments' } as TeamSummary;
 const retros: Skill = {
-  name: 'team_retros', description: 'Lessons from this team\'s earlier work.', roles: ['any'], kind: 'custom', teamId: 4, team: 'payments', id: 31,
+  name: 'team_retros', description: 'Lessons from this team\'s earlier work.', roles: ['any'], kind: 'custom', teamId: 'tm4', team: 'payments', id: 31,
   body: '## Git\n- Fetch the team branch before merging (2026-11-18, deliverable 12)\n- the person\'s own lesson', updatedAt: '2026-11-18T10:00:00Z',
 };
 const plain: Skill = { name: 'release-notes', description: 'How to write release notes.', roles: ['any'], kind: 'custom', teamId: null, team: null, id: 5, body: 'Short.', updatedAt: null };
-const v = (o: Partial<SkillVersion>): SkillVersion => ({ id: 1, teamId: 4, name: 'team_retros', version: 1, body: '- old', writer: 'Manager', deliverable: 12, restoredFrom: null, writtenAt: '2026-11-17T09:00:00Z', ...o });
+const v = (o: Partial<SkillVersion>): SkillVersion => ({ id: 1, teamId: 'tm4', name: 'team_retros', version: 1, body: '- old', writer: 'Manager', deliverable: 'ENG-D12', restoredFrom: null, writtenAt: '2026-11-17T09:00:00Z', ...o });
 const versions = [
   v({ id: 3, version: 3, body: retros.body, writer: 'person', deliverable: null, writtenAt: '2026-11-18T10:00:00Z' }),
-  v({ id: 2, version: 2, body: '- Fetch the team branch before merging (2026-11-18, deliverable 12)', deliverable: 12, writtenAt: '2026-11-18T09:00:00Z' }),
-  v({ id: 1, version: 1, body: '- first lesson', deliverable: 9 }),
+  v({ id: 2, version: 2, body: '- Fetch the team branch before merging (2026-11-18, deliverable 12)', deliverable: 'ENG-D12', writtenAt: '2026-11-18T09:00:00Z' }),
+  v({ id: 1, version: 1, body: '- first lesson', deliverable: 'ENG-D9' }),
 ];
 
 const conciergeRetros: Skill = {
@@ -105,7 +105,7 @@ describe('Settings > Skills: a team skill\'s versions and last writer', () => {
     await flushPromises();
     await w.get('[data-test=skill-team_retros]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'skills.versions')!.params).toEqual({ teamId: 4, name: 'team_retros' });
+    expect(calls.find((c) => c.method === 'skills.versions')!.params).toEqual({ teamId: 'tm4', name: 'team_retros' });
     expect(w.get('[data-test=skill-last-writer]').text()).toContain('Last written by you (Settings > Skills)');
     expect(w.get('[data-test=skill-last-writer]').text()).toContain('(version 3)');
     expect(w.get('[data-test=skill-lessons-note]').text()).toContain('every run of team payments gets this text in its prompt');
@@ -156,8 +156,8 @@ describe('Settings > Skills: a team skill\'s versions and last writer', () => {
   });
 
   it('the Lessons link selects that team\'s team_retros when Skills opens', async () => {
-    skillLink.value = { teamId: 4, name: 'team_retros' };
-    const { api } = fakeApi({ 'skills.list': () => [plain, { ...retros, teamId: 9, team: 'other' }, retros], 'skills.versions': () => versions });
+    skillLink.value = { teamId: 'tm4', name: 'team_retros' };
+    const { api } = fakeApi({ 'skills.list': () => [plain, { ...retros, teamId: 'tm9', team: 'other' }, retros], 'skills.versions': () => versions });
     const w = mount(SkillsDialog, { props: { api, teams: [team], inline: true }, attachTo: document.body });
     await flushPromises();
     const view = w.get('[data-test=skill-view]'); // rendered markdown
@@ -172,7 +172,7 @@ describe('Settings > Skills: a team skill\'s versions and last writer', () => {
   it('writerText names the person, a retro by its deliverable, or the writer', () => {
     expect(writerText({ writer: 'person', deliverable: null })).toBe('you (Settings > Skills)');
     expect(writerText({ writer: 'person', deliverable: null, restoredFrom: 2 })).toBe('you (restored version 2)');
-    expect(writerText({ writer: 'Manager', deliverable: 41 })).toBe('the retro of deliverable 41');
+    expect(writerText({ writer: 'Manager', deliverable: 'ENG-D41' })).toBe('the retro of deliverable 41');
     expect(writerText({ writer: 'Manager', deliverable: null })).toBe('Manager');
   });
 });
@@ -186,15 +186,15 @@ describe('Team settings: the "Lessons" line and link', () => {
   };
 
   it('reads "Lessons: n, last updated <date> by the retro of deliverable <id>" and links to the skill', async () => {
-    const lessons: TeamLessons = { count: 2, version: 2, updatedAt: '2026-11-18T09:00:00Z', writer: 'Manager', deliverable: 12, skillId: 31 };
+    const lessons: TeamLessons = { count: 2, version: 2, updatedAt: '2026-11-18T09:00:00Z', writer: 'Manager', deliverable: 'ENG-D12', skillId: 31 };
     const { api, calls } = fakeApi({ ...others, 'teams.lessons': () => lessons });
     const w = mount(TeamManageDialog, { props: { team, api }, attachTo: document.body });
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.lessons')!.params).toEqual({ teamId: 4 });
+    expect(calls.find((c) => c.method === 'teams.lessons')!.params).toEqual({ teamId: 'tm4' });
     const line = w.get('[data-test=team-lessons-line]').text();
     expect(line).toBe(`Lessons: 2, last updated ${new Date('2026-11-18T09:00:00Z').toLocaleDateString()} by the retro of deliverable 12`);
     await w.get('[data-test=team-lessons-link]').trigger('click');
-    expect(skillLink.value).toEqual({ teamId: 4, name: 'team_retros' });
+    expect(skillLink.value).toEqual({ teamId: 'tm4', name: 'team_retros' });
     expect(w.emitted('close')).toHaveLength(1);
     w.unmount();
   });

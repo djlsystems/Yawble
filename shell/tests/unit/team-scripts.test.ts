@@ -46,7 +46,7 @@ beforeEach(() => { applyRemoteAccess('full'); scriptRequest.value = null; });
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; confirmState.value?.resolve(false); });
 
 async function shown(f = fake()) {
-  const w = mount(TeamScripts, { props: { api: f.api, teamId: 3, teamName: 'Photos' }, attachTo: document.body });
+  const w = mount(TeamScripts, { props: { api: f.api, teamId: 'tm3', teamName: 'Photos' }, attachTo: document.body });
   wrappers.push(w);
   await flushPromises();
   return { w, f };
@@ -75,7 +75,7 @@ describe('team settings > Scripts', () => {
     f.state.refuse = null;
     await w.get('[data-test=team-script-switch-sorter]').trigger('click');
     await flushPromises();
-    expect(f.of('scripts.enable').at(-1)!.params).toEqual({ id: 2, teamId: 3 });
+    expect(f.of('scripts.enable').at(-1)!.params).toEqual({ id: 2, teamId: 'tm3' });
     expect(confirmState.value).toBeNull(); // enabling asks nothing
     expect(on(w, 'sorter')).toBe(true);
     expect(w.find('[data-test=team-scripts-error]').exists()).toBe(false);
@@ -97,7 +97,7 @@ describe('team settings > Scripts', () => {
     await flushPromises();
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(f.of('scripts.disable')[0]!.params).toEqual({ id: 1, teamId: 3 });
+    expect(f.of('scripts.disable')[0]!.params).toEqual({ id: 1, teamId: 'tm3' });
     expect(on(w, 'logger')).toBe(false);
   });
 

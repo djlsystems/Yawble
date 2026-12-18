@@ -9,23 +9,23 @@ const iso = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
 const later = (mins: number) => new Date(now + mins * 60_000).toISOString();
 
 const teamRows = [
-  { id: 1, name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 1 },
-  { id: 2, name: 'checkout-web-with-a-rather-long-team-name', repoPath: 'C:/repos/checkout', members: 2, running: 0, queued: 0 },
+  { id: 'tm1', name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 1 },
+  { id: 'tm2', name: 'checkout-web-with-a-rather-long-team-name', repoPath: 'C:/repos/checkout', members: 2, running: 0, queued: 0 },
 ];
 /** Like the core's TeamsAsync (teams.list and app.overview): each team with its deliverableExpiryDays (default 3). */
 const teamList = () => teamRows.map((t) => ({ ...t, deliverableExpiryDays: expiryDays(t.id) }));
 
-const member = (id: number, teamId: number, team: string, name: string, role: 'manager' | 'member') =>
+const member = (id: number, teamId: string, team: string, name: string, role: 'manager' | 'member') =>
   ({ id, teamId, team, name, role, cli: 'claude', instructions: 'Builds things.', model: '', credential: 'default' });
-const agent = (id: number, teamId: number, team: string, name: string, role: 'manager' | 'member', state: 'running' | 'queued' | 'idle') => ({
+const agent = (id: number, teamId: string, team: string, name: string, role: 'manager' | 'member', state: 'running' | 'queued' | 'idle') => ({
   member: member(id, teamId, team, name, role), state, queuePosition: state === 'queued' ? 1 : null, queueLength: state === 'queued' ? 1 : 0,
   queuedInstructions: 0, statusLine: state === 'running' ? 'Editing src/payments/refund.ts to add the partial refund path' : null,
   runId: state === 'running' ? 41 : null, runStartedAt: state === 'running' ? iso(3) : null, lastRunState: 'completed', lastRunReason: null,
   attention: null, net: 'allowlist', wallTimeout: '2h', loosened: [], policyProblems: [], hasClone: true,
 });
-const agents: Record<number, unknown[]> = {
-  1: [agent(1, 1, 'payments', 'Manager', 'manager', 'idle'), agent(2, 1, 'payments', 'DeveloperAda', 'member', 'running'), agent(3, 1, 'payments', 'TesterBen', 'member', 'queued')],
-  2: [agent(4, 2, teamRows[1].name, 'Manager', 'manager', 'idle'), agent(5, 2, teamRows[1].name, 'DeveloperCleo', 'member', 'idle')],
+const agents: Record<string, unknown[]> = {
+  tm1: [agent(1, 'tm1', 'payments', 'Manager', 'manager', 'idle'), agent(2, 'tm1', 'payments', 'DeveloperAda', 'member', 'running'), agent(3, 'tm1', 'payments', 'TesterBen', 'member', 'queued')],
+  tm2: [agent(4, 'tm2', teamRows[1].name, 'Manager', 'manager', 'idle'), agent(5, 'tm2', teamRows[1].name, 'DeveloperCleo', 'member', 'idle')],
 };
 
 /** On the core's wire contract for time: each card's stretches, back to back from its creation, as minutes; the last one
@@ -93,7 +93,7 @@ const timeline = (() => {
 
 const lanes = [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }];
 const card = (id: number, lane: string, title: string, status: string, memberName = 'DeveloperAda') => ({
-  id, team: 'payments', teamId: 1, member: memberName, item: 'B012', title, body: `${title}\n\nThe details of the card, with a long line that has to wrap on a phone screen without making it scroll sideways.`,
+  id, team: 'payments', teamId: 'tm1', member: memberName, item: 'B012', title, body: `${title}\n\nThe details of the card, with a long line that has to wrap on a phone screen without making it scroll sideways.`,
   status, lane, placed: false, awaitingManager: false, deliverable: 10, createdAt: iso(120), updatedAt: iso(id), trailCount: 2,
 });
 const cards = [
@@ -110,19 +110,19 @@ const backlogItem = (id: number, title: string, state: string) => ({
 const backlog = [backlogItem(1, 'Partial refunds', 'declared'), backlogItem(2, 'Refund limits per merchant, set by the Owner in Settings', 'ready'), backlogItem(3, 'Refund report', 'pending')];
 
 const networkAsk = {
-  id: 7, at: iso(10), teamId: 1, team: 'payments', member: 'payments/DeveloperAda', memberName: 'DeveloperAda', host: 'api.nuget.org',
+  id: 7, at: iso(10), teamId: 'tm1', team: 'payments', member: 'payments/DeveloperAda', memberName: 'DeveloperAda', host: 'api.nuget.org',
   reason: 'restore the NuGet packages for the build', method: 'CONNECT', pathSample: null, count: 3, lastSeen: iso(5), hint: 'NuGet: .NET packages',
   deliverable: 10, state: 'pending', scope: null, decidedBy: null, decidedAt: null, plainHttp: false, choices: ['agent', 'team', 'everywhere', 'deny'],
 };
 const toolAsk = {
-  id: 4, at: iso(10), teamId: 1, team: 'payments', member: 'payments/TesterBen', memberName: 'TesterBen', tool: 'dotnet-sdk-10',
+  id: 4, at: iso(10), teamId: 'tm1', team: 'payments', member: 'payments/TesterBen', memberName: 'TesterBen', tool: 'dotnet-sdk-10',
   displayName: '.NET SDK 10', publisher: 'Microsoft', wingetId: 'Microsoft.DotNet.SDK.10', scope: 'machine', reason: 'build and test', count: 2,
   lastSeen: iso(5), deliverable: 10, state: 'pending', attempts: 0, error: null, decidedBy: null, decidedVia: null, decidedAt: null,
   canInstall: true, command: 'winget install --id Microsoft.DotNet.SDK.10 --exact --silent', choices: ['install', 'checkAgain', 'notNow'], installer: 'winget',
 };
 /** A read-write folder ask; listed only after setFolderAsks(true), so the other phone tests see no extra banner. */
 const folderAsk = {
-  id: 21, at: iso(6), teamId: 1, team: 'payments', memberId: 2, member: 'payments/TesterBen', memberName: 'TesterBen', askedBy: 'payments/TesterBen',
+  id: 21, at: iso(6), teamId: 'tm1', team: 'payments', memberId: 2, member: 'payments/TesterBen', memberName: 'TesterBen', askedBy: 'payments/TesterBen',
   path: 'Z:\\smokesessions', access: 'readwrite', reason: 'read the smoke session recordings and write the results next to them', exists: true,
   existedWhenAsked: true, state: 'pending', grantedAccess: null, decidedBy: null, decidedVia: null, decidedAt: null, note: null, deliverable: 10,
   choices: ['readwrite', 'read', 'deny'],
@@ -135,7 +135,7 @@ const managerFolderAsk = {
 const folder = { on: false, manager: false, answered: new Map<number, string>() };
 /** A request to run a program on this computer, as tasks.asks and integrations.asks send it; listed only with setProgramAsks(true). */
 const programAsk = {
-  id: 31, at: iso(3), integration: 'task:deploy', task: true, taskName: 'deploy', teamId: 1, team: 'payments', member: 'payments/Manager', asker: 'manager',
+  id: 31, at: iso(3), integration: 'task:deploy', task: true, taskName: 'deploy', teamId: 'tm1', team: 'payments', member: 'payments/Manager', asker: 'manager',
   command: 'task deploy', reason: 'Deploy the payments site you asked for.', deliverable: 10, commit: 'abcdef1234567890',
   detail: {
     commit: 'abcdef1234567890', program: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', workdir: 'Z:\\work\\payments', args: ['-File', 'scripts/deploy.ps1', '-Target', 'production'],
@@ -161,13 +161,13 @@ function programList() {
   }];
 }
 const integrationAsk = {
-  id: 9, at: iso(8), integration: 'gh', teamId: 1, member: 'DeveloperAda', command: 'gh pr create --title "Partial refunds" --body-file pr.md',
+  id: 9, at: iso(8), integration: 'gh', teamId: 'tm1', member: 'DeveloperAda', command: 'gh pr create --title "Partial refunds" --body-file pr.md',
   reason: 'open the pull request for card 1', deliverable: 10, repo: 'payments', action: 'pr create', canAlways: true,
 };
 const decision = { seq: 77, from: 'Manager', question: 'What should the refund limit be: 30 days or 90 days?', deliverable: 10, at: iso(4) };
 
 const conversations = [
-  { id: 'c1', title: 'Payments today', cli: 'claude', teamId: 1, team: 'payments', createdAt: iso(300), updatedAt: iso(2), running: false, unread: 1, watching: 1 },
+  { id: 'c1', title: 'Payments today', cli: 'claude', teamId: 'tm1', team: 'payments', createdAt: iso(300), updatedAt: iso(2), running: false, unread: 1, watching: 1 },
   { id: 'c2', title: 'A long chat title that should be cut off in the drawer', cli: 'claude', teamId: null, team: null, createdAt: iso(900), updatedAt: iso(200), running: false, unread: 0, watching: 0 },
 ];
 const conversation = (id: string) => ({
@@ -215,10 +215,10 @@ function quietTimeline(time: ReturnType<typeof idleTime>) {
 /** The core's DeliverableIdleness.WarningText. */
 const warningText = (deliverable: number, question: number) => `#${deliverable} will expire tomorrow; it waits on your answer to question ${question}`;
 /** The expiry fixtures on or off, the deliverables extended (id -> their new expiresAt), and each team's deliverableExpiryDays. */
-const expiry = { on: false, extended: new Map<number, string>(), days: new Map<number, number>() };
-const expiryDays = (teamId: number) => expiry.days.get(teamId) ?? 3;
+const expiry = { on: false, extended: new Map<number, string>(), days: new Map<string, number>() };
+const expiryDays = (teamId: string) => expiry.days.get(teamId) ?? 3;
 /** The teams whose "Allow localhost (macOS)" is on (off by default; a new fake core starts with none). */
-const localhostOn = new Set<number>();
+const localhostOn = new Set<string>();
 
 /** The Deliverables page's rows (deliverables.list / deliverables.get, as the core's contract has them), across
  *  both teams: #10 running (item "B011", Ada on it), #12 waiting on you, #15 waiting for the lease, #16 idle (expires in 20 h),
@@ -232,7 +232,7 @@ function deliverableRows() {
   };
   const base = { undeclared: false, busy: [] as string[], ending: null as string | null, endedAt: null as string | null, expiredAt: null, expiresAt: null as string | null,
     expiryWarning: null as string | null, question: null as number | null, waitingFor: null as string | null, working: false, item: null as unknown, members: [] as unknown[], ownerId: 1 };
-  const t1 = { team: 'payments', teamId: 1 }, t2 = { team: teamRows[1].name, teamId: 2 };
+  const t1 = { team: 'payments', teamId: 'tm1' }, t2 = { team: teamRows[1].name, teamId: 'tm2' };
   return followExpiry([
     { ...base, ...t1, id: 10, title: 'Partial refunds', owner: 'Manager', state: 'open', status: 'running', working: true, busy: ['DeveloperAda is running'], startedAt: iso(120), lastAt: iso(1), messages: 14,
       item: { label: 'B011', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }, { id: 3, name: 'TesterBen', state: 'queued' }], time: timeline.deliverable.time },
@@ -275,8 +275,8 @@ function deliverablesList(p: any) {
   const limit = Math.min(1000, Math.max(1, p?.limit ?? 200));
   let rows = deliverableRows();
   if (p?.teamId != null) {
-    if (!teamRows.some((t) => t.id === Number(p.teamId))) throw Object.assign(new Error('no such team'), { code: 'no_such_team' });
-    rows = rows.filter((w) => w.teamId === Number(p.teamId));
+    if (!teamRows.some((t) => t.id === String(p.teamId))) throw Object.assign(new Error('no such team'), { code: 'no_such_team' });
+    rows = rows.filter((w) => w.teamId === String(p.teamId));
   }
   const words = String(p?.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   rows = rows.filter((w) => words.every((x) => [`#${w.id}`, String(w.id), w.title, (w.item as any)?.label ?? '', (w.item as any)?.title ?? '', w.team, w.owner, ...w.members.map((m: any) => m.name)]
@@ -336,15 +336,15 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'tools.asks': () => [toolAsk],
   'folder.asks': () => (folder.on ? [folderAsk, ...(folder.manager ? [managerFolderAsk] : [])] : []).filter((a) => !folder.answered.has(a.id)),
   'folder.answer': (p) => { folder.answered.set(Number(p?.id), String(p?.choice)); return { id: p?.id, state: p?.choice === 'deny' ? 'denied' : 'approved' }; },
-  'integrations.asks': (p) => [...(needsYou ? [integrationAsk] : []), ...(programWaits() && (p?.teamId === undefined || p?.teamId === 1) ? [programAsk] : [])],
-  'tasks.asks': (p) => (programWaits() && (p?.teamId === undefined || p?.teamId === 1) ? [programAsk] : []),
+  'integrations.asks': (p) => [...(needsYou ? [integrationAsk] : []), ...(programWaits() && (p?.teamId === undefined || p?.teamId === 'tm1') ? [programAsk] : [])],
+  'tasks.asks': (p) => (programWaits() && (p?.teamId === undefined || p?.teamId === 'tm1') ? [programAsk] : []),
   'integrations.approve': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: String(p?.remember ?? 'once') }; return { ok: true, started: true }; },
   'integrations.decline': (p) => { if (Number(p?.id) === programAsk.id) program.answered = { answer: 'decline', note: p?.note }; return { ok: true }; },
   'integrations.connectionAttention': () => [{ id: 3, name: 'Stripe test key', reason: '401 from the API', where: 'Settings, Connections' }],
   // As the core answers a cloud viewer: the Concierge's requests only, never a pairing or a client.
   'companion.list': () => ({ clients: [], pairings: [], actions: [] }),
   'companion.status': () => ({ endpoint: null, controlFile: null, binaryPath: null, claudeCommand: null }),
-  'bus.decisions': (p) => !needsYou ? [] : (p?.teamId === 1 || p?.team === 'payments' || p?.teamId === undefined ? [decision] : []),
+  'bus.decisions': (p) => !needsYou ? [] : (p?.teamId === 'tm1' || p?.team === 'payments' || p?.teamId === undefined ? [decision] : []),
   'bus.deliverables': () => (expiry.on ? [...deliverables, ...expiryDeliverables()] : deliverables),
   // Extend resets the deliverable's clock to now + the team's deliverableExpiryDays (its warning goes); teams.deliverableExpiry
   // reads, or sets with days. Like the core: returns the updated list item; an ended deliverable is refused with already_ended.
@@ -352,7 +352,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     const id = Number(p?.deliverable);
     const w = [...deliverables, ...(expiry.on ? expiryDeliverables() : [])].find((x) => x.id === id) ?? deliverableRows().find((x) => x.id === id);
     if (w && w.state !== 'open') throw Object.assign(new Error(`deliverable #${id} has already ended`), { code: 'already_ended' });
-    const expiresAt = new Date(Date.now() + expiryDays(Number(p?.teamId ?? 1)) * 86400_000).toISOString();
+    const expiresAt = new Date(Date.now() + expiryDays(String(p?.teamId ?? 'tm1')) * 86400_000).toISOString();
     expiry.extended.set(id, expiresAt);
     return { ...(w ?? { id }), expiresAt, expiryWarning: null };
   },
@@ -360,13 +360,13 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     if (p?.days != null) {
       if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (!Number.isInteger(p.days) || p.days < 1 || p.days > 365) throw Object.assign(new Error('days: a whole number from 1 to 365'), { code: 'bad_request' });
-      expiry.days.set(Number(p.teamId), p.days);
+      expiry.days.set(String(p.teamId), p.days);
     }
-    return { days: expiryDays(Number(p?.teamId)) };
+    return { days: expiryDays(String(p?.teamId)) };
   },
   // { teamId } reads "Allow localhost (macOS)", { teamId, on } sets it (a Visitor's set is refused, as the core does).
   'teams.localhost': (p, access) => {
-    const id = Number(p?.teamId);
+    const id = String(p?.teamId);
     if (p?.on !== undefined) {
       if (access === 'read') throw Object.assign(new Error('Read-only (Workgroup Visitor): refused by the fake'), { code: 'remote_refused' });
       if (typeof p.on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { code: 'bad_request' });
@@ -374,7 +374,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     }
     return { on: localhostOn.has(id) };
   },
-  'teams.agents': (p) => agents[p?.teamId ?? p?.id ?? 1] ?? [],
+  'teams.agents': (p) => agents[p?.teamId ?? p?.id ?? 'tm1'] ?? [],
   'teams.quiet': () => ({ quiet: false, working: ['DeveloperAda'], openDeliverables: [10] }),
   'teams.approvals': () => [],
   'teams.repos': () => [],
@@ -488,7 +488,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'tasks.list': () => ({ tasks: programList(), repos: ['main'] }),
   'tasks.runs': () => [],
   'tasks.preview': () => ({ problem: null, programResolved: 'C:/Program Files/nodejs/npm.cmd', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: true }),
-  'members.get': (p) => (agents[1] as any[]).map((a) => a.member).find((m) => m.id === p?.memberId) ?? (agents[1] as any)[0].member,
+  'members.get': (p) => (agents.tm1 as any[]).map((a) => a.member).find((m) => m.id === p?.memberId) ?? (agents.tm1 as any)[0].member,
 };
 
 /** What Tidy… deleted and realigned (resetTidy puts the plan back). */
@@ -557,7 +557,7 @@ function commitShow(sha: string) {
 }
 function commitsResolve(id: string) {
   const c = commitShow(id) as { found: boolean; sha?: string; title?: string; where?: { pushed: boolean } };
-  return c.found ? [{ team: 'payments', teamId: 1, repo: null, fullId: c.sha!, shortId: c.sha!.slice(0, 12), title: c.title ?? '', pushed: !!c.where?.pushed }] : [];
+  return c.found ? [{ team: 'payments', teamId: 'tm1', repo: null, fullId: c.sha!, shortId: c.sha!.slice(0, 12), title: c.title ?? '', pushed: !!c.where?.pushed }] : [];
 }
 function commitDiff(sha: string, path: string) {
   const c = commitShow(sha) as { found: boolean; goneReason?: string; files: { path: string; oldPath?: string; status: string; added: number; deleted: number; binary: boolean }[] };

@@ -61,7 +61,7 @@ describe('emailRule against the bypass inputs (verify)', () => {
 
 function mailApi(policy: Partial<EmailSendPolicy> = {}) {
   const calls: { method: string; params: any }[] = [];
-  let p: EmailSendPolicy = { name: 'Support', teamId: 3, team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 0, ...policy };
+  let p: EmailSendPolicy = { name: 'Support', teamId: 'tm3', team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 0, ...policy };
   const answers: Record<string, (params: any) => unknown> = {
     'integrations.emailList': () => [{ id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: [3] }],
     'integrations.emailPolicy': () => p,
@@ -87,7 +87,7 @@ const sets = (calls: { method: string; params: any }[]) => calls.filter((c) => c
 describe('Team settings > Integrations: a mailbox send policy (verify)', () => {
   it('asks the core nothing for a bypass rule typed in', async () => {
     const { api, calls } = mailApi();
-    const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
     // a text input drops CR and LF from its value (HTML value sanitization), so those are pinned in the next test
     for (const text of BAD_RULES.filter((t) => t.trim().length > 0 && !/[\r\n]/.test(t))) {
@@ -104,7 +104,7 @@ describe('Team settings > Integrations: a mailbox send policy (verify)', () => {
 
   it('pinned: a line break typed or pasted into the field is dropped by the input, so the core never gets a CR or LF from here', async () => {
     const { api, calls } = mailApi();
-    const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
     const add = async (text: string) => {
       await w.find('[data-test=mailbox-add-input]').setValue(text);
@@ -123,7 +123,7 @@ describe('Team settings > Integrations: a mailbox send policy (verify)', () => {
   it('stops at 200 rules without asking, and an upper-case repeat is already allowed', async () => {
     const two = Array.from({ length: 200 }, (_, i) => `a${i}@x.com`);
     const { api, calls } = mailApi({ recipients: two });
-    const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
     await w.find('[data-test=mailbox-add-input]').setValue('new@x.com');
     await w.find('[data-test=mailbox-add]').trigger('click');
@@ -154,7 +154,7 @@ describe('Team settings > Integrations: a mailbox send policy (verify)', () => {
     ['20', 'ten', 'The per-run cap is a whole number from 1 to 100.'],
   ])('refuses the caps %j / %j before asking', async (daily, perRun, error) => {
     const { api, calls } = mailApi({ recipients: ['@x.com'] });
-    const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
     await w.find('[data-test=mailbox-daily-cap]').setValue(daily);
     await w.find('[data-test=mailbox-run-cap]').setValue(perRun);
@@ -166,22 +166,22 @@ describe('Team settings > Integrations: a mailbox send policy (verify)', () => {
 
   it('sends the boundaries as numbers, trimmed', async () => {
     const { api, calls } = mailApi({ recipients: ['@x.com'] });
-    const w = mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
     await w.find('[data-test=mailbox-daily-cap]').setValue(' 1000 ');
     await w.find('[data-test=mailbox-run-cap]').setValue('1');
     await w.find('[data-test=mailbox-caps-save]').trigger('click');
     await flushPromises();
-    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 3, dailyCap: 1000, runCap: 1 }]);
+    expect(sets(calls)).toEqual([{ name: 'Support', teamId: 'tm3', dailyCap: 1000, runCap: 1 }]);
   });
 
   it('asks only for the mailboxes turned on for this team, with this team id', async () => {
     const { api, calls } = mailApi();
-    mount(TeamMailboxes, { props: { teamId: 3, teamName: 'ops', api } });
+    mount(TeamMailboxes, { props: { teamId: 'tm3', teamName: 'ops', api } });
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'integrations.emailPolicy').map((c) => c.params)).toEqual([{ name: 'Support', teamId: 3 }]);
+    expect(calls.filter((c) => c.method === 'integrations.emailPolicy').map((c) => c.params)).toEqual([{ name: 'Support', teamId: 'tm3' }]);
     const { api: other, calls: otherCalls } = mailApi();
-    const w = mount(TeamMailboxes, { props: { teamId: 9, teamName: 'sales', api: other } });
+    const w = mount(TeamMailboxes, { props: { teamId: 'tm9', teamName: 'sales', api: other } });
     await flushPromises();
     expect(otherCalls.filter((c) => c.method === 'integrations.emailPolicy')).toEqual([]);
     expect(w.find('[data-test=team-mailboxes]').exists()).toBe(false);

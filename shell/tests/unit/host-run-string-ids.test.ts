@@ -117,7 +117,7 @@ describe('the screens with string run ids', () => {
 
   it('the live view asks the core for the run by the string and titles it #id', async () => {
     const view: HostRunView = {
-      runId: 'YAWENG-T201', task: 'test-ref', teamId: 1, team: 'Yawble Engineering Team', state: 'running', text: 'running',
+      runId: 'YAWENG-T201', task: 'test-ref', teamId: 'tm1', team: 'Yawble Engineering Team', state: 'running', text: 'running',
       startedAt: '2026-12-17T10:00:00Z', endedAt: null, elapsedMs: 1000, exitCode: null, killedBy: null, timedOut: false,
       values: null, requestedBy: null, deliverable: null, waitsFor: null, logPath: 'x.log', lines: [], failures: [],
     };

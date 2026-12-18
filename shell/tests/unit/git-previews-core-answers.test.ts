@@ -38,7 +38,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 const of = (calls: { method: string; params: any }[], m: string) => calls.filter((c) => c.method === m);
-const team = { id: 7, name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm7', name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 };
 const wrappers: { unmount: () => void }[] = [];
 afterEach(() => { closeCommit(); while (wrappers.length) wrappers.pop()!.unmount(); });
 async function dialog(answers: Record<string, (params: any) => unknown>) {
@@ -112,7 +112,7 @@ describe('git previews: every count opens exactly its commits', () => {
       expect(link.exists(), test).toBe(true);
       await link.trigger('click');
       await flushPromises();
-      expect(of(calls, 'git.commitRange').at(-1)!.params, test).toEqual({ teamId: 7, from: want!.from, to: want!.to });
+      expect(of(calls, 'git.commitRange').at(-1)!.params, test).toEqual({ teamId: 'tm7', from: want!.from, to: want!.to });
     }
     // base is not behind origin's: no link.
     expect(w.find('[data-test=git-count-base-behind-origin]').exists()).toBe(false);
@@ -141,7 +141,7 @@ describe('git previews: every count opens exactly its commits', () => {
     const { w, calls } = await dialog({ 'git.status': () => s, 'git.commitRange': () => behind });
     await w.find('[data-test=git-count-base-behind-origin]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 7, ...s.ranges!.baseBehindOrigin });
+    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 'tm7', ...s.ranges!.baseBehindOrigin });
     const rows = w.findAll('[data-test=git-range] [data-test=commit-list-row]');
     expect(rows).toHaveLength(s.baseBehindOrigin!);
     expect(rows[0].find('[data-test=local-mark]').exists()).toBe(false);
@@ -179,7 +179,7 @@ describe('git previews: the merge preview shows the core\'s words', () => {
     expect(box.findAll('[data-test=git-merge-file]').map((f) => f.attributes('data-path')).sort()).toEqual(['a.txt', 'team.txt']);
     await box.find('[data-test=git-merge-file-open]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.mergeDiff')[0]?.params).toMatchObject({ teamId: 7, from: p.diffFrom, to: p.diffTo });
+    expect(of(calls, 'git.mergeDiff')[0]?.params).toMatchObject({ teamId: 'tm7', from: p.diffFrom, to: p.diffTo });
     expect(w.find('[data-test=git-merge-yes]').attributes('disabled')).toBeUndefined();
   });
 

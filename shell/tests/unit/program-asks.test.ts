@@ -20,8 +20,8 @@ const detail = (over: Partial<TaskAskDetail> = {}): TaskAskDetail => ({
   asker: 'manager', origin: 'request', place: 'repo', repo: 'main', branch: 'main', scripts: ['scripts/deploy.ps1'], secrets: [], ...over,
 });
 const ask = (over: Partial<IntegrationAsk> = {}, d: Partial<TaskAskDetail> = {}): IntegrationAsk => ({
-  id: 7, at: '2026-11-29T10:00:00Z', integration: 'task:deploy', teamId: 3, member: 'Site/Manager', command: 'task deploy', reason: 'Deploy the site you asked for.',
-  deliverable: 0, task: true, taskName: 'deploy', commit: 'abcdef1234567890', team: 'Site', asker: 'manager', detail: detail(d), ...over,
+  id: 7, at: '2026-11-29T10:00:00Z', integration: 'task:deploy', teamId: 'tm3', member: 'Site/Manager', command: 'task deploy', reason: 'Deploy the site you asked for.',
+  deliverable: 'ENG-D0', task: true, taskName: 'deploy', commit: 'abcdef1234567890', team: 'Site', asker: 'manager', detail: detail(d), ...over,
 });
 
 describe('the words of a request to run a program', () => {
@@ -43,7 +43,7 @@ describe('the words of a request to run a program', () => {
   it('the bell calls it a program to run', () => {
     expect(alertKindSays('program')).toBe('Program to run');
     expect(alertKindSays('action')).toBe('Action to approve');
-    const alerts: TeamAlert[] = [{ kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1', team: 'Site', teamId: 3, at: new Date().toISOString() }];
+    const alerts: TeamAlert[] = [{ kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1', team: 'Site', teamId: 'tm3', at: new Date().toISOString() }];
     const w = mount(AlertBell, { props: { alerts }, attachTo: document.body });
     w.get('[data-test=alert-bell-button]').element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     return flushPromises().then(() => {
@@ -145,7 +145,7 @@ describe("the Board's Needs You lane", () => {
   }
 
   it('lists the waiting requests of the team the board shows, counts them, and sends the answer', async () => {
-    const { api, calls } = fake([ask(), ask({ id: 8, team: 'Other', teamId: 4, member: 'Other/Manager' })]);
+    const { api, calls } = fake([ask(), ask({ id: 8, team: 'Other', teamId: 'tm4', member: 'Other/Manager' })]);
     const w = mount(ProgramAsks, { props: { api, team: 'Site', pollMs: 100000 } });
     await flushPromises();
     expect(w.findAll('[data-test=task-ask]')).toHaveLength(1);

@@ -11,7 +11,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // The Documents preview's "Move to Backlog" button: shown for a text document the editor opens (not while editing),
 // disabled for a Visitor; a Move to Backlog dialog with a required Type; docs.moveToBacklog with the team, the path
 // and the type; then the preview closes, the list reloads and a note links to the new item in the Backlog. Fakes only.
-const team = { id: 7, name: 'payments' } as TeamSummary;
+const team = { id: 'tm7', name: 'payments' } as TeamSummary;
 
 const files: Record<string, DocFile> = {
   'plan.md': { name: 'plan.md', path: 'plan.md', kind: 'markdown', size: 20, text: '# A plan\n\nSome text.' } as DocFile,
@@ -152,7 +152,7 @@ describe('Documents: Move to Backlog', () => {
     await flushPromises();
 
     const moves = f.calls.filter((c) => c.method === 'docs.moveToBacklog');
-    expect(moves).toEqual([{ method: 'docs.moveToBacklog', params: { teamId: 7, path: 'plan.md', type: 'Research' } }]);
+    expect(moves).toEqual([{ method: 'docs.moveToBacklog', params: { teamId: 'tm7', path: 'plan.md', type: 'Research' } }]);
     expect(moveDialog()).toBeNull();
     expect(w.find('.vname').exists()).toBe(false);
     expect(w.find('.pick').exists()).toBe(true);

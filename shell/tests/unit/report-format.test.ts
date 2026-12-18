@@ -5,7 +5,7 @@ import AgentCardView from '../../src/renderer/src/components/MemberPane.vue';
 import { splitReport } from '../../src/renderer/src/reportFormat';
 import type { AgentCard } from '../../src/shared/coreTypes';
 
-const member = { id: 7, teamId: 1, team: 'payments', name: 'TesterWren', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'TesterWren', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (statusLine: string): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine, runId: null,
   runStartedAt: null, lastRunState: 'completed', lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],

@@ -32,7 +32,7 @@ function core() {
   return { c, raw, api, sent };
 }
 async function page(api: YawbleApi, props: Record<string, unknown> = {}) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as TeamSummary[], api, pollMs: 600_000, ...props }, attachTo: document.body });
+  const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as TeamSummary[], api, pollMs: 600_000, ...props }, attachTo: document.body });
   await flushPromises();
   return w;
 }

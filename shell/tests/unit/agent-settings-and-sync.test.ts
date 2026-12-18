@@ -37,7 +37,7 @@ const lines = (cli: string, model: string, label: string, extra: string[] = []) 
 
 describe('opening agent settings runs nothing on the host', () => {
   it('Settings > Agents and Member settings only read: no update, no terminal, the model list is the app\'s', async () => {
-    const member = { id: 3, teamId: 1, team: 'T', name: 'Ada', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' };
+    const member = { id: 3, teamId: 'tm1', team: 'T', name: 'Ada', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' };
     const { api, calls, terminals } = fakeApi({
       'agents.detect': () => [],
       'agentProfiles.list': () => [builtin('claude'), builtin('grok'), builtin('codex')],
@@ -72,7 +72,7 @@ describe('opening agent settings runs nothing on the host', () => {
 
 describe('member preview uses the member\'s actual agent', () => {
   it('a member on a custom agent is shown that agent\'s argv and default model', async () => {
-    const member = { id: 3, teamId: 1, team: 'T', name: 'Ada', role: 'member', cli: mine.name, instructions: '', model: '', credential: 'default' };
+    const member = { id: 3, teamId: 'tm1', team: 'T', name: 'Ada', role: 'member', cli: mine.name, instructions: '', model: '', credential: 'default' };
     const { api, calls } = fakeApi({
       'agentProfiles.list': () => [builtin('claude', 'sonnet'), mine],
       'agents.models': () => ({ models: ['opus', 'sonnet', 'haiku'], source: 'builtin' }),
@@ -94,7 +94,7 @@ describe('member preview uses the member\'s actual agent', () => {
   });
 });
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
 
 describe('the team\'s sync setting, behind-count, Sync now and the note on the team page', () => {
   it('team settings carry "Bring branches up to <base> before new work", and turning it off saves it', async () => {
@@ -114,7 +114,7 @@ describe('the team\'s sync setting, behind-count, Sync now and the note on the t
     expect(box.element.parentElement!.textContent).toContain('Bring branches up to trunk before new work');
     await box.setValue(false);
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.syncToBase').at(-1)!.params).toEqual({ teamId: 3, on: false });
+    expect(calls.filter((c) => c.method === 'teams.syncToBase').at(-1)!.params).toEqual({ teamId: 'tm3', on: false });
     expect(on).toBe(false);
   });
 
@@ -129,7 +129,7 @@ describe('the team\'s sync setting, behind-count, Sync now and the note on the t
     expect(w.get('[data-test=team-behind]').text()).toContain('team/ops is 4 commits behind main');
     await w.get('[data-test=team-sync-now]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 3 });
+    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 'tm3' });
     expect(w.get('[data-test=team-sync-done]').text()).toContain('Brought the branches up to main (team/ops, members/ada).');
     expect(w.find('[data-test=team-behind]').exists()).toBe(false);
   });

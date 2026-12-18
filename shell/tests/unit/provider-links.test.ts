@@ -24,7 +24,7 @@ function fakeApi(answers: Record<string, (p: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const status = (over: Partial<TeamGitStatus> = {}): TeamGitStatus => ({
   repoPath: 'C:\\work\\service', managed: false, baseBranch: 'main', checkedOut: 'main', dirty: false, origin: 'https://gitlab.com/acme/svc.git',
   baseSha: 'aaaaaaaaaaaa', originBaseSha: 'aaaaaaaaaaaa', baseAheadOfOrigin: 0, baseBehindOrigin: 0,
@@ -71,9 +71,9 @@ describe('Open on … links in the Git dialog', () => {
     for (const a of w.findAll('a.web, a.sha')) expect(a.attributes('target')).toBe('_blank');
     // The contract's names: git.webLink with the team (id and name), no repo for the main one, the kind and its fields.
     const compare = calls.find((c) => c.method === 'git.webLink' && c.params.kind === 'compare')!;
-    expect(compare.params).toEqual({ teamId: 3, team: 'ops', kind: 'compare', from: 'main', to: 'team/ops' });
+    expect(compare.params).toEqual({ teamId: 'tm3', team: 'ops', kind: 'compare', from: 'main', to: 'team/ops' });
     const file = calls.find((c) => c.method === 'git.webLink' && c.params.kind === 'file')!;
-    expect(file.params).toEqual({ teamId: 3, team: 'ops', kind: 'file', commit: 'bbbbbbbbbbbb', file: 'src/a.ts' });
+    expect(file.params).toEqual({ teamId: 'tm3', team: 'ops', kind: 'file', commit: 'bbbbbbbbbbbb', file: 'src/a.ts' });
   });
 
   it('a null url (a commit not pushed) shows no link: the short commit stays plain text', async () => {
@@ -185,7 +185,7 @@ describe('Team settings > Repositories: provider and link pattern', () => {
     await w.find('[data-test=repo-main-provider-save]').trigger('click');
     await flushPromises();
     const save = calls.find((c) => c.method === 'teams.setRepo')!;
-    expect(save.params).toEqual({ teamId: 3, provider: 'gitea', linkPattern: 'https://git.corp.example/{path}/commit/{commit}' });
+    expect(save.params).toEqual({ teamId: 'tm3', provider: 'gitea', linkPattern: 'https://git.corp.example/{path}/commit/{commit}' });
     // Read back from teams.repos: the fields show what was saved, and Save is idle again.
     expect(calls.filter((c) => c.method === 'teams.repos').length).toBeGreaterThan(1);
     expect((w.find('[data-test=repo-main-provider-select]').element as HTMLSelectElement).value).toBe('gitea');
@@ -196,11 +196,11 @@ describe('Team settings > Repositories: provider and link pattern', () => {
     await w.find('[data-test=repo-tools-provider-select]').setValue('gitlab');
     await w.find('[data-test=repo-tools-provider-save]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.setRepo')[1].params).toEqual({ teamId: 3, name: 'tools', provider: 'gitlab', linkPattern: null });
+    expect(calls.filter((c) => c.method === 'teams.setRepo')[1].params).toEqual({ teamId: 'tm3', name: 'tools', provider: 'gitlab', linkPattern: null });
     await w.find('[data-test=repo-tools-provider-select]').setValue('');
     await w.find('[data-test=repo-tools-provider-save]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.setRepo')[2].params).toEqual({ teamId: 3, name: 'tools', provider: null, linkPattern: null });
+    expect(calls.filter((c) => c.method === 'teams.setRepo')[2].params).toEqual({ teamId: 'tm3', name: 'tools', provider: null, linkPattern: null });
     expect(state.tools.provider).toBeNull();
   });
 
@@ -223,7 +223,7 @@ describe('Team settings > Repositories: provider and link pattern', () => {
     await w.find('[data-test=repo-main-link-pattern]').setValue(` ${two} `);
     await w.find('[data-test=repo-main-provider-save]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.setRepo')!.params).toEqual({ teamId: 3, provider: null, linkPattern: two });
+    expect(calls.find((c) => c.method === 'teams.setRepo')!.params).toEqual({ teamId: 'tm3', provider: null, linkPattern: two });
   });
 
   describe('Pull requests', () => {
@@ -270,13 +270,13 @@ describe('Team settings > Repositories: provider and link pattern', () => {
       const reads = calls.filter((c) => c.method === 'teams.repos').length;
       await select(w, 'repo-main').setValue('never');
       await flushPromises();
-      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests').map((c) => c.params)).toEqual([{ teamId: 3, pullRequests: 'never' }]);
+      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests').map((c) => c.params)).toEqual([{ teamId: 'tm3', pullRequests: 'never' }]);
       expect(calls.filter((c) => c.method === 'teams.repos').length).toBe(reads + 1);
       expect((select(w, 'repo-main').element as HTMLSelectElement).value).toBe('never');
 
       await select(w, 'repo-tools').setValue('auto');
       await flushPromises();
-      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests')[1].params).toEqual({ teamId: 3, name: 'tools', pullRequests: 'auto' });
+      expect(calls.filter((c) => c.method === 'teams.setRepoPullRequests')[1].params).toEqual({ teamId: 'tm3', name: 'tools', pullRequests: 'auto' });
       expect(state.tools.pullRequests).toBe('auto');
       expect(calls.some((c) => c.method === 'teams.setRepo')).toBe(false);
     });

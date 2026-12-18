@@ -16,7 +16,7 @@ const backlog = [1, 2, 3].map((id) => ({
 /** The Deliverables page's rows (deliverables.list / deliverables.get) for the same deliverables. */
 const pageRow = (w: (typeof deliverables)[number]) => ({
   ...w, ownerId: 1, endedAt: w.state === 'completed' ? w.lastAt : null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null,
-  team: 'payments', teamId: 1, waitingFor: null, working: false, item: null, members: [], status: w.state === 'completed' ? 'completed' : 'idle',
+  team: 'payments', teamId: 'tm1', waitingFor: null, working: false, item: null, members: [], status: w.state === 'completed' ? 'completed' : 'idle',
 });
 const calls: { method: string; p: any }[] = [];
 
@@ -27,7 +27,7 @@ function api(): YawbleApi {
     call: async (method: string, p?: any) => {
       calls.push({ method, p });
       switch (method) {
-        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] } as any;
+        case 'app.overview': return { slots: { running: 0, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }] } as any;
         case 'link.status': return { state: 'off', viewers: [] } as any;
         case 'bus.deliverables': return deliverables as any;
         case 'deliverables.list': return { deliverables: deliverables.map(pageRow), counts: { all: 3, open: 1, needsYou: 0, done: 2, closed: 0, completedToday: 0 }, truncated: false, backlog: true, now: '' } as any;

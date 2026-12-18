@@ -14,10 +14,10 @@ const review: CardWaiting = { kind: 'review', label: "Handed back, waiting for t
 const paused: CardWaiting = { kind: 'review-paused', label: 'Run finished, waiting for the Manager (team paused)', hint: `${Hint} Resume team to let the Manager run.` };
 
 const row = (id: number, lane: DeliverableCardRow['lane'], status: string, waiting?: CardWaiting | null): DeliverableCardRow =>
-  ({ id, title: `Card title ${id}`, lane, member: 'DeveloperAda', status, time: null, ...(waiting === undefined ? {} : { waiting }) });
+  ({ id: `ENG-${id}`, title: `Card title ${id}`, lane, member: 'DeveloperAda', status, time: null, ...(waiting === undefined ? {} : { waiting }) });
 
 function core(cards: DeliverableCardRow[]): YawbleApi {
-  const deliverable = paneRow({ id: 40 });
+  const deliverable = paneRow({ id: 'ENG-D40' });
   return {
     call: async (method: string) =>
       method === 'deliverables.get' ? ({ deliverable, cards, messages: [], spec: null, backlog: true } satisfies DeliverableDetail) : {},
@@ -26,8 +26,8 @@ function core(cards: DeliverableCardRow[]): YawbleApi {
 }
 
 async function pane(cards: DeliverableCardRow[]) {
-  const w = await mountPane(paneRow({ id: 40 }), core(cards));
-  const card = (id: number) => w.get(`[data-test=deliverable-pane-card][data-id="${id}"]`);
+  const w = await mountPane(paneRow({ id: 'ENG-D40' }), core(cards));
+  const card = (id: number) => w.get(`[data-test=deliverable-pane-card][data-id="ENG-${id}"]`);
   return { w, card };
 }
 

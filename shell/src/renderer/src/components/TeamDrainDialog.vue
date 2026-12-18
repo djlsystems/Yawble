@@ -72,12 +72,12 @@ async function cancel() {
   <Modal :title="state === 'drained' ? `${team.name} is paused` : `Pausing ${team.name}`" @close="close">
     <div class="drain" data-test="team-drain">
       <template v-if="state === 'draining'">
-        <p data-test="team-drain-state"><strong>Pausingâ€¦</strong> The team starts nothing new. It pauses when the work already running has finished.</p>
+        <p data-test="team-drain-state"><strong>Pausing…</strong> The team starts nothing new. It pauses when the work already running has finished.</p>
         <div v-if="waiting.length" data-test="team-drain-waiting">
           <p class="muted small">Still waiting for:</p>
           <ul><li v-for="w in waiting" :key="w">{{ w }}</li></ul>
         </div>
-        <p v-else class="muted small" data-test="team-drain-waiting-none">Checking what is still runningâ€¦</p>
+        <p v-else class="muted small" data-test="team-drain-waiting-none">Checking what is still running…</p>
       </template>
       <p v-else-if="state === 'drained'" data-test="team-drain-state"><strong>Done.</strong> The team is paused and nothing is running. Resume it from Pause and archive when you are ready.</p>
       <p v-else class="muted" data-test="team-drain-state">The team is not being paused this way.</p>
@@ -85,10 +85,10 @@ async function cancel() {
       <p v-if="error" class="error" role="alert" data-test="team-drain-error">{{ error }}</p>
       <div class="buttons">
         <button v-if="state === 'draining'" v-change data-test="team-drain-stop" :disabled="!!busy" :aria-busy="busy === 'stop'" @click="stop">
-          <BusyLabel :busy="busy === 'stop'" text="Stoppingâ€¦">Stop the stuck work</BusyLabel></button>
+          <BusyLabel :busy="busy === 'stop'" text="Stopping…">Stop the stuck work</BusyLabel></button>
         <span class="grow" />
         <button v-if="state === 'draining'" v-change data-test="team-drain-cancel" :disabled="!!busy" :aria-busy="busy === 'cancel'" @click="cancel">
-          <BusyLabel :busy="busy === 'cancel'" text="Cancellingâ€¦">Cancel</BusyLabel></button>
+          <BusyLabel :busy="busy === 'cancel'" text="Cancelling…">Cancel</BusyLabel></button>
         <button ref="closeButton" :class="{ primary: state !== 'draining' }" data-test="team-drain-close" :disabled="!!busy" @click="close">{{ state === 'draining' ? 'Hide' : 'Close' }}</button>
       </div>
     </div>

@@ -13,7 +13,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // One member's pane on the team page: one frame with a title bar (its ☰ menu holds every action), a row of tabs
 // (Report, Activity, Terminal) and one view, the chosen tab's.
 // Fakes only: the core is a scripted fake, the terminal screen a stand-in (no xterm, no PTY).
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}, m: Partial<AgentCard['member']> = {}): AgentCard => ({
   member: { ...member, ...m }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,

@@ -90,7 +90,7 @@ export function answerMatches(answer: CommitsResolved | null | undefined, id: st
     .filter((m) => !!m && typeof m.fullId === 'string' && typeof m.team === 'string')
     .map((m) => ({
       team: m.team,
-      ...(typeof m.teamId === 'number' ? { teamId: m.teamId } : {}),
+      ...(typeof m.teamId === 'string' ? { teamId: m.teamId } : {}),
       repo: typeof m.repo === 'string' && m.repo ? m.repo : null,
       fullId: m.fullId.toLowerCase(),
       shortId: typeof m.shortId === 'string' ? m.shortId : m.fullId.slice(0, 12).toLowerCase(),

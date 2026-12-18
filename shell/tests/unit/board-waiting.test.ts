@@ -18,8 +18,8 @@ const paused = { kind: 'review-paused', label: 'Handed back, waiting for the Man
 const finished = { kind: 'review', label: "Run finished, waiting for the Manager's review", hint: Hint } as const;
 
 const card = (over: Record<string, unknown> = {}): BoardCard => ({
-  id: 9101, team: 'payments', teamId: 1, member: 'DeveloperPriya', item: 'B007', title: 'Restore the packages', body: '', status: 'handback',
-  lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 12, createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
+  id: 9101, team: 'payments', teamId: 'tm1', member: 'DeveloperPriya', item: 'B007', title: 'Restore the packages', body: '', status: 'handback',
+  lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 'ENG-D12', createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
   trailCount: 2, ...over,
 } as BoardCard);
 const detail = (over: Record<string, unknown> = {}): BoardCardDetail => ({
@@ -161,7 +161,7 @@ describe('the board, the card dialog and the Concierge prompt', () => {
     ];
     const api = {
       call: async (method: string) => {
-        if (method === 'board.list') return { lanes, cards, teams: [{ id: 1, name: 'payments' }] };
+        if (method === 'board.list') return { lanes, cards, teams: [{ id: 'tm1', name: 'payments' }] };
         throw new Error(method);
       },
       onEvent: () => () => {},

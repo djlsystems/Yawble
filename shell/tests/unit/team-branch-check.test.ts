@@ -96,7 +96,7 @@ describe('New team: the branch part', () => {
 describe('Rename: the branch part', () => {
   function rename(checkAnswer: Answer) {
     const f = fakeApi({ 'teams.checkBranchName': checkAnswer });
-    const w = mount(TeamRenameDialog, { props: { team: { id: 4, name: 'Payments' }, api: f.api }, attachTo: document.body });
+    const w = mount(TeamRenameDialog, { props: { team: { id: 'tm4', name: 'Payments' }, api: f.api }, attachTo: document.body });
     wrappers.push(w);
     return { w, ...f };
   }
@@ -106,7 +106,7 @@ describe('Rename: the branch part', () => {
     const { w, of } = rename(check);
     await w.get('[data-test=team-rename-name]').setValue('web platform');
     await settle();
-    expect(of('teams.checkBranchName').map((c) => c.params)).toEqual([{ name: 'web platform', teamId: 4 }]);
+    expect(of('teams.checkBranchName').map((c) => c.params)).toEqual([{ name: 'web platform', teamId: 'tm4' }]);
     expect(w.get('[data-test=team-rename-taken]').text()).toContain(TAKEN.message);
     expect(w.get('[data-test=team-rename-suggestion]').text()).toBe('web-platform-2');
     expect(saveDisabled(w)).toBe(true);

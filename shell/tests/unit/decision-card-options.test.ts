@@ -34,7 +34,7 @@ function view(d: Decision) {
     openTerminal: async () => {},
     pickFolder: async () => null,
   };
-  const team = { id: 5, name: 't', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+  const team = { id: 'tm5', name: 't', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
   const w = mount(TeamView, { props: { team, api, pollMs: 100000 }, global: { stubs: { TaskAskCard: true, TeamSyncBanner: true } } });
   return { w, calls };
 }
@@ -55,6 +55,6 @@ describe('a decision with a summary and two options', () => {
     // Skip sends its index and no text: the core sends its reply, once.
     await card.get('[data-test=decision-choice-1]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 5, seq: 'HW-M77', optionIndex: 1, text: '' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 'tm5', seq: 'HW-M77', optionIndex: 1, text: '' });
   });
 });

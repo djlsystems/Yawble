@@ -27,11 +27,11 @@ import type { YawbleApi } from '../../src/shared/ipc';
 const MIN = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const run = (over: Partial<HostTask> = {}): HostTask => ({
-  task: 'test-ref', team: 'Yawble Ops', teamId: 3, runId: 59, startedAt: ago(6 * MIN + 5_000), script: null,
+  task: 'test-ref', team: 'Yawble Ops', teamId: 'tm3', runId: 59, startedAt: ago(6 * MIN + 5_000), script: null,
   state: 'running', values: null, requestedBy: 'Yawble Ops/Manager', waitsFor: null, member: 'Manager', deliverable: 12, ...over,
 });
 const team = (over: Partial<TeamSummary> = {}): TeamSummary =>
-  ({ id: 3, name: 'Yawble Ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over } as TeamSummary);
+  ({ id: 'tm3', name: 'Yawble Ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over } as TeamSummary);
 
 function fakeApi(answers: Record<string, (p: any) => unknown> = {}) {
   const calls: { method: string; params: any }[] = [];
@@ -98,10 +98,10 @@ describe('host run counts and words', () => {
   });
 
   it('the overview\'s member and deliverable are read; the runs of one team; an unread list (null) keeps what shows', () => {
-    const [r] = hostTasksOf({ hostTasks: [{ task: 'test-ref', runId: 59, teamId: 3, member: ' Manager ', deliverable: 12 }] })!;
+    const [r] = hostTasksOf({ hostTasks: [{ task: 'test-ref', runId: 59, teamId: 'tm3', member: ' Manager ', deliverable: 12 }] })!;
     expect(r).toMatchObject({ member: 'Manager', deliverable: 12 });
     expect(hostTasksOf({ hostTasks: [{ task: 't', member: 5, deliverable: 'x' }] })![0]).toMatchObject({ member: null, deliverable: null });
-    setHostRuns([run(), run({ runId: 70, teamId: 4 })]);
+    setHostRuns([run(), run({ runId: 70, teamId: 'tm4' })]);
     expect(teamHostRuns(hostRunsNow.value, 3).map((x) => x.runId)).toEqual([59]);
     expect(teamHostRuns(hostRunsNow.value, null)).toEqual([]);
     setHostRuns(null);
@@ -171,7 +171,7 @@ describe('the team page', () => {
   }
 
   it('the header says "1 host run" and "1 queued" next to the agents, and lists the team\'s runs as chips', async () => {
-    hostRunsNow.value = [run(), run({ runId: 60, task: 'build', state: 'queued', waitsFor: 59 }), run({ runId: 70, teamId: 4, team: 'Other' })];
+    hostRunsNow.value = [run(), run({ runId: 60, task: 'build', state: 'queued', waitsFor: 59 }), run({ runId: 70, teamId: 'tm4', team: 'Other' })];
     const w = page(team({ hostRunning: 1, hostQueued: 1 }));
     await flushPromises();
     expect(w.get('[data-test="kpi-host-running"]').text()).toBe('· 1 host run');
@@ -202,7 +202,7 @@ describe('the team page', () => {
 
 describe('a member waiting on its host run', () => {
   const card = (over: Partial<AgentCard> = {}): AgentCard => ({
-    member: { id: 7, teamId: 3, team: 'Yawble Ops', name: 'Manager', role: 'manager', cli: 'claude', instructions: '', model: '', credential: 'default' } as any,
+    member: { id: 7, teamId: 'tm3', team: 'Yawble Ops', name: 'Manager', role: 'manager', cli: 'claude', instructions: '', model: '', credential: 'default' } as any,
     state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
     runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
   } as AgentCard);
@@ -250,7 +250,7 @@ describe('a member waiting on its host run', () => {
 describe('the Board', () => {
   it('In Progress shows the host runs of the team and member filtered to; a click opens the run', async () => {
     const lanes = [{ id: 'todo', label: 'To Do' }, { id: 'in-progress', label: 'In Progress' }, { id: 'blocked', label: 'Needs You' }, { id: 'done', label: 'Done' }];
-    const hostTasks = [run(), run({ runId: 70, team: 'Other', teamId: 4, member: 'DeveloperAda', task: 'build' })];
+    const hostTasks = [run(), run({ runId: 70, team: 'Other', teamId: 'tm4', member: 'DeveloperAda', task: 'build' })];
     const { api } = fakeApi({
       'board.list': () => ({ lanes, cards: [], teams: [{ id: 3, name: 'Yawble Ops' }, { id: 4, name: 'Other' }] }),
       'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [], hostTasks }),
@@ -271,7 +271,7 @@ describe('the Board', () => {
 
 describe('Settings > Programs Recent runs', () => {
   it('a run\'s details open its live view', async () => {
-    const r = { id: 59, task: 'test-ref', teamId: 3, state: 'running', startedAt: '2026-12-05T10:00:00Z', endedAt: null, commit: null, headAfter: null, definitionHash: null,
+    const r = { id: 59, task: 'test-ref', teamId: 'tm3', state: 'running', startedAt: '2026-12-05T10:00:00Z', endedAt: null, commit: null, headAfter: null, definitionHash: null,
       filesHash: null, program: 'npm', exitCode: null, timedOut: false, killedBy: null, outputBytes: 0, truncated: false, logPath: null, dirtyAfter: null, askId: null,
       requestedBy: 'Yawble Ops/Manager', missingEnv: null } as TaskRun;
     const { api } = fakeApi({ 'tasks.list': () => ({ tasks: [], repos: ['main'] }), 'tasks.runs': () => [r], 'tasks.asks': () => [] });
@@ -309,7 +309,7 @@ describe('the Timeline: waiting on a host run', () => {
     };
     const { api } = fakeApi({ 'timeline.get': () => timeline });
     const w = keep(mount(TimelineDialog, { props: { api }, attachTo: document.body }));
-    openTimeline({ kind: 'deliverable', id: 12, title: 'Tests' });
+    openTimeline({ kind: 'deliverable', id: 'ENG-D12', title: 'Tests' });
     await flushPromises();
     const row = document.body.querySelector('[data-test="timeline-breakdown-row"][data-category="waiting-on-host-run"]')!;
     expect(row.textContent).toContain('Waiting on a host run · run #59 (test-ref)');

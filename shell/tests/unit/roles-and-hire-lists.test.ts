@@ -204,7 +204,7 @@ describe('New team: role picker and who the Manager may hire', () => {
   async function dialog(over: Record<string, Answer> = {}) {
     const f = fakeApi({
       'agentProfiles.list': () => [], 'agents.models': models, 'roles.list': () => ROLES, 'teams.defaults': () => defaults(),
-      'teams.create': () => ({ teamId: 9 }), ...over,
+      'teams.create': () => ({ teamId: 'tm9' }), ...over,
     });
     const w = keep(mount(NewTeamDialog, { props: { api: f.api }, attachTo: document.body }));
     await flushPromises();
@@ -286,7 +286,7 @@ describe('New team: role picker and who the Manager may hire', () => {
 });
 
 describe('Team settings > Hiring', () => {
-  const team = { id: 4, name: 'payments', members: 3, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+  const team = { id: 'tm4', name: 'payments', members: 3, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
   function api(list: TeamHireRow[] | null, allowHiring: boolean | null = true) {
     let rows = list;
     let hiringOn = allowHiring ?? true;
@@ -317,7 +317,7 @@ describe('Team settings > Hiring', () => {
     const f = api([{ role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus' }]);
     const w = await openHiring(f.api);
     expect(w.get('[data-test=manage-tab-hiring]').text()).toBe('Hiring');
-    expect(f.of('teams.hireList')[0].params).toMatchObject({ teamId: 4, team: 4 });
+    expect(f.of('teams.hireList')[0].params).toMatchObject({ teamId: 'tm4', team: 4 });
     expect(val(w, 'team-hire-role-0')).toBe('Developer');
     expect(val(w, 'team-hire-agent-0')).toBe('claude');
     expect(val(w, 'team-hire-model-0')).toBe('opus');
@@ -330,7 +330,7 @@ describe('Team settings > Hiring', () => {
     await w.get('[data-test=team-hire-save]').trigger('click');
     await flushPromises();
     expect(f.of('teams.setHireList')[0].params).toEqual({
-      teamId: 4, team: 4,
+      teamId: 'tm4', team: 4,
       rows: [{ role: 'Developer', agent: 'claude', model: null }, { role: 'Tester', agent: 'codex', model: null }],
     });
     expect(w.find('[data-test=team-hire-saved]').exists()).toBe(true);
@@ -478,8 +478,8 @@ describe('Team settings > Hiring', () => {
     control.checked = false;
     await w.get('[data-test=team-allow-hiring-toggle]').trigger('change');
     await flushPromises();
-    expect(f.of('teams.allowHiring').at(-2)?.params).toEqual({ teamId: 4, on: false });
-    expect(f.of('teams.allowHiring').at(-1)?.params).toEqual({ teamId: 4 });
+    expect(f.of('teams.allowHiring').at(-2)?.params).toEqual({ teamId: 'tm4', on: false });
+    expect(f.of('teams.allowHiring').at(-1)?.params).toEqual({ teamId: 'tm4' });
     expect(control.checked).toBe(false);
   });
 
@@ -530,11 +530,11 @@ describe('the role on a member\'s tile', () => {
 
   it('the Teams list tile names the member\'s role', async () => {
     const card = (id: number, name: string, role: 'manager' | 'member', hireRole: string | null) => ({
-      member: { id, teamId: 1, team: 'payments', name, role, cli: 'claude', instructions: '', model: '', credential: '', hireRole },
+      member: { id, teamId: 'tm1', team: 'payments', name, role, cli: 'claude', instructions: '', model: '', credential: '', hireRole },
       state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null,
     });
     const f = fakeApi({ 'teams.agents': () => [card(1, 'Manager', 'manager', null), card(2, 'DeveloperKofi', 'member', 'Developer')] });
-    const w = keep(mount(TeamMembers, { props: { teamId: 1, api: f.api, fallback: '' } }));
+    const w = keep(mount(TeamMembers, { props: { teamId: 'tm1', api: f.api, fallback: '' } }));
     await flushPromises();
     const faces = w.findAll('[data-test=team-member]');
     expect(faces[0].attributes('title')).toMatch(/^Manager · manager\n/);

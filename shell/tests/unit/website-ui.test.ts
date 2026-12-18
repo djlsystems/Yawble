@@ -29,7 +29,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const login = (o: Partial<Connection> = {}): Connection => ({
   id: 5, name: 'intranet.test login', kind: 'website', fields: [{ key: 'site', label: 'Site', secret: false, shown: 'https://intranet.test/', set: true }],
   status: 'works', statusReason: null, testedAt: null, usedBy: [], ...o,
@@ -37,7 +37,7 @@ const login = (o: Partial<Connection> = {}): Connection => ({
 const siteRow = (o: Partial<ApiRow> = {}): ApiRow => ({
   kind: 'website', name: 'intranet.test', baseUrl: 'https://intranet.test/', docsUrl: null, specUrl: null, title: null,
   connection: { id: 5, name: 'intranet.test login', status: 'needs_reconnect', statusReason: 'signed out' },
-  auth: null, signIn: null, status: null, all: false, teams: [3], counts: { allowed: 6, ask: 0, off: 0, undecided: 0 }, ...o,
+  auth: null, signIn: null, status: null, all: false, teams: ['tm3'], counts: { allowed: 6, ask: 0, off: 0, undecided: 0 }, ...o,
 });
 
 describe('Website login and Add website', () => {
@@ -176,7 +176,7 @@ describe('Website login and Add website', () => {
       'integrations.list': () => ({ integrations: [], pendingAsks: 0 }), 'integrations.mcpList': () => [],
       'integrations.apiList': () => [siteRow()],
     });
-    const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+    const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
     const w = mount(TeamManageDialog, { props: { team, api }, global: { stubs: { IntegrationDialog: true, Modal: { template: '<div><slot /></div>' } } } });
     await flushPromises();
     await w.find('[data-test=manage-tab-integrations]').trigger('click');

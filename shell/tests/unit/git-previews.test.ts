@@ -35,7 +35,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 }
 const of = (calls: { method: string; params: any }[], m: string) => calls.filter((c) => c.method === m);
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const A = 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1';
 const B = 'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2';
 const C = 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3';
@@ -164,7 +164,7 @@ describe('Git dialog counts', () => {
     for (const [test, want] of cases) {
       await w.find(`[data-test="${test}"]`).trigger('click');
       await flushPromises();
-      expect(of(calls, 'git.commitRange').at(-1)!.params, test).toEqual({ teamId: 3, ...want });
+      expect(of(calls, 'git.commitRange').at(-1)!.params, test).toEqual({ teamId: 'tm3', ...want });
       const r = w.find('[data-test=git-range]');
       expect(r.attributes('data-to'), test).toBe(want.to);
       expect(r.findAll('[data-test=commit-list-row]')).toHaveLength(2);
@@ -221,7 +221,7 @@ describe('Git dialog counts', () => {
     await flushPromises();
     await w.find('[data-test=git-count-team-ahead]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 3, from: 'refs/heads/main', to: 'refs/heads/team/ops' });
+    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 'tm3', from: 'refs/heads/main', to: 'refs/heads/team/ops' });
     expect(w.findAll('[data-test=git-member-row] [data-test=local-mark]')).toHaveLength(0);
   });
 });
@@ -253,12 +253,12 @@ describe('Git dialog merge preview', () => {
 
     await p.find('[data-test=git-merge-file-open]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.mergeDiff')[0].params).toEqual({ teamId: 3, from: D, to: B, path: 'src/refund.ts' });
+    expect(of(calls, 'git.mergeDiff')[0].params).toEqual({ teamId: 'tm3', from: D, to: B, path: 'src/refund.ts' });
     expect(w.find('[data-test=git-merge-preview] [data-test=diff-view]').exists()).toBe(true);
 
     await w.find('[data-test=git-merge-yes]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.merge')[0].params).toEqual({ teamId: 3 });
+    expect(of(calls, 'git.merge')[0].params).toEqual({ teamId: 'tm3' });
     expect(w.find('[data-test=git-merge-preview]').exists()).toBe(false);
     // What landed: the core's commits, no range read.
     expect(of(calls, 'git.commitRange')).toHaveLength(0);
@@ -308,8 +308,8 @@ describe('Git dialog merge preview', () => {
     expect(w.find('[data-test=git-merge-preview-error]').exists()).toBe(true);
     await w.find('[data-test=git-merge-yes]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.merge')[0].params).toEqual({ teamId: 3 });
-    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 3, from: A, to: B });
+    expect(of(calls, 'git.merge')[0].params).toEqual({ teamId: 'tm3' });
+    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 'tm3', from: A, to: B });
     expect(w.find('[data-test=git-result-commits]').text()).toContain('2 commits came into main:');
   });
 });
@@ -323,7 +323,7 @@ describe('Git dialog delete preview', () => {
     await flushPromises();
     await w.find('[data-test="git-delete-members/ops/ada"]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.deletePreview')[0].params).toEqual({ teamId: 3, branch: 'members/ops/ada' });
+    expect(of(calls, 'git.deletePreview')[0].params).toEqual({ teamId: 'tm3', branch: 'members/ops/ada' });
     const box = w.find('[data-test=git-delete]');
     expect(box.find('div [data-test=local-mark]').exists()).toBe(true);
     const p = box.find('[data-test=git-delete-preview]');
@@ -398,7 +398,7 @@ describe('Git dialog sync and bring current list what came in', () => {
     await flushPromises();
     await w.find('[data-test=git-sync-now]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 3, from: B, to: C });
+    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 'tm3', from: B, to: C });
     expect(w.find('[data-test=git-result-commits]').text()).toContain('2 commits came into team/ops:');
   });
 
@@ -509,7 +509,7 @@ describe('the team page sync banner (teams.syncToBase behind.from / to, git.sync
     await flushPromises();
     await w.find('[data-test=team-behind-count]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 3, from: B, to: D });
+    expect(of(calls, 'git.commitRange')[0].params).toEqual({ teamId: 'tm3', from: B, to: D });
     expect(w.findAll('[data-test=team-behind-list] [data-test=commit-list-row]').map((r) => r.attributes('data-sha'))).toEqual([B, C]);
     await w.find('[data-test=team-behind-count]').trigger('click');
     expect(w.find('[data-test=team-behind-list]').exists()).toBe(false);
@@ -561,7 +561,7 @@ describe('the team page sync banner (teams.syncToBase behind.from / to, git.sync
       return { rows, status };
     };
     // with an origin: the not-pushed commit is marked, the pushed one is not; status asked for this team.
-    expect(await marked(() => status)).toEqual({ rows: [true, false], status: [{ teamId: 3 }] });
+    expect(await marked(() => status)).toEqual({ rows: [true, false], status: [{ teamId: 'tm3' }] });
     // without one: nothing marked.
     expect((await marked(() => ({ ...status, origin: null }))).rows).toEqual([false, false]);
     // git.status unreadable (an older core, a failure): the list still shows, unmarked.

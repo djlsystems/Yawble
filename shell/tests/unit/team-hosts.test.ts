@@ -33,9 +33,9 @@ const rpcError = (code: string, message: string) => Object.assign(new Error(mess
 describe('TeamNetworkAllows', () => {
   it('ListsTheTeamsHosts_OldestFirst_WithWhoAddedItHowAndWhen', async () => {
     const { api, calls } = fakeApi({ 'policy.teamHosts': (p) => ({ teamId: p.teamId, hosts: [host('api.nuget.org'), host('registry.npmjs.org', { addedBy: 'ines', addedVia: 'cloud' })] }) });
-    const w = mount(TeamNetworkAllows, { props: { teamId: 4, api } });
+    const w = mount(TeamNetworkAllows, { props: { teamId: 'tm4', api } });
     await flushPromises();
-    expect(calls).toEqual([{ method: 'policy.teamHosts', params: { teamId: 4 } }]);
+    expect(calls).toEqual([{ method: 'policy.teamHosts', params: { teamId: 'tm4' } }]);
     expect(w.findAll('.row .host').map((r) => r.text())).toEqual(['api.nuget.org', 'registry.npmjs.org']);
     const second = w.get('[data-test="team-host-registry.npmjs.org"] [data-test=team-host-added]').text();
     expect(second).toContain('ines');
@@ -44,8 +44,8 @@ describe('TeamNetworkAllows', () => {
   });
 
   it('SaysSoWhenTheListIsEmpty', async () => {
-    const { api } = fakeApi({ 'policy.teamHosts': () => ({ teamId: 4, hosts: [] }) });
-    const w = mount(TeamNetworkAllows, { props: { teamId: 4, api } });
+    const { api } = fakeApi({ 'policy.teamHosts': () => ({ teamId: 'tm4', hosts: [] }) });
+    const w = mount(TeamNetworkAllows, { props: { teamId: 'tm4', api } });
     await flushPromises();
     expect(w.find('[data-test=team-hosts-empty]').exists()).toBe(true);
   });
@@ -53,14 +53,14 @@ describe('TeamNetworkAllows', () => {
   it('Remove_CallsRemoveTeamHostWithTeamAndHost_AndShowsTheListItAnswers', async () => {
     let list = [host('api.nuget.org'), host('registry.npmjs.org')];
     const { api, calls } = fakeApi({
-      'policy.teamHosts': () => ({ teamId: 4, hosts: list }),
-      'policy.removeTeamHost': (p) => { list = list.filter((h) => h.host !== p.host); return { teamId: 4, hosts: list }; },
+      'policy.teamHosts': () => ({ teamId: 'tm4', hosts: list }),
+      'policy.removeTeamHost': (p) => { list = list.filter((h) => h.host !== p.host); return { teamId: 'tm4', hosts: list }; },
     });
-    const w = mount(TeamNetworkAllows, { props: { teamId: 4, api } });
+    const w = mount(TeamNetworkAllows, { props: { teamId: 'tm4', api } });
     await flushPromises();
     await w.get('[data-test="team-host-remove-api.nuget.org"]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'policy.removeTeamHost').map((c) => c.params)).toEqual([{ teamId: 4, host: 'api.nuget.org' }]);
+    expect(calls.filter((c) => c.method === 'policy.removeTeamHost').map((c) => c.params)).toEqual([{ teamId: 'tm4', host: 'api.nuget.org' }]);
     expect(w.find('[data-test="team-host-api.nuget.org"]').exists()).toBe(false);
     expect(w.find('[data-test="team-host-registry.npmjs.org"]').exists()).toBe(true);
     expect(w.emitted('changed')).toHaveLength(1);
@@ -70,11 +70,11 @@ describe('TeamNetworkAllows', () => {
   it('NotFound_ShowsItsOwnErrorText_AndReadsTheListAgain', async () => {
     let list = [host('api.nuget.org')];
     const { api, calls } = fakeApi({
-      'policy.teamHosts': () => ({ teamId: 4, hosts: list }),
+      'policy.teamHosts': () => ({ teamId: 'tm4', hosts: list }),
       // Removed meanwhile in another view: the core refuses with not_found.
       'policy.removeTeamHost': () => { list = []; throw rpcError('not_found', "'api.nuget.org' is not on this team's network allow list"); },
     });
-    const w = mount(TeamNetworkAllows, { props: { teamId: 4, api } });
+    const w = mount(TeamNetworkAllows, { props: { teamId: 'tm4', api } });
     await flushPromises();
     await w.get('[data-test="team-host-remove-api.nuget.org"]').trigger('click');
     await flushPromises();
@@ -86,13 +86,13 @@ describe('TeamNetworkAllows', () => {
 
   it('IsTheTeamSettingsNetworkTab', async () => {
     const { api } = fakeApi({
-      'policy.teamHosts': () => ({ teamId: 4, hosts: [host('api.nuget.org')] }),
+      'policy.teamHosts': () => ({ teamId: 'tm4', hosts: [host('api.nuget.org')] }),
       'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
       'teams.push': () => ({ on: false, origin: null }), 'teams.syncToBase': () => ({ on: true, note: null }),
       'teams.repos': () => ({ main: null, extras: [] }), 'teams.approvals': () => [],
       'integrations.list': () => ({ integrations: [] }), 'integrations.mcpList': () => [], 'integrations.apiList': () => [],
     });
-    const team = { id: 4, name: 'Alpha', paused: false, archived: false } as TeamSummary;
+    const team = { id: 'tm4', name: 'Alpha', paused: false, archived: false } as TeamSummary;
     const w = mount(TeamManageDialog, { props: { team, api } });
     await flushPromises();
     await w.get('[data-test=manage-tab-network]').trigger('click');

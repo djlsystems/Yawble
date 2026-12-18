@@ -20,13 +20,13 @@ import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remot
 // Team settings edits deliverableExpiryDays (teams.deliverableExpiry). Against the core's contract; fakes only.
 
 const hours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
-const team = { id: 1, name: 'payments' } as TeamSummary;
+const team = { id: 'tm1', name: 'payments' } as TeamSummary;
 const base = { owner: 'Manager', undeclared: false, busy: [] as string[], ending: null, startedAt: hours(-200), messages: 3, endedAt: null, expiredAt: null, expiresAt: null };
-const expired: DeliverableSummary = { ...base, id: 9, title: 'Old export', state: 'expired', ending: 'expired: no activity for 3 days',
+const expired: DeliverableSummary = { ...base, id: 'ENG-D9', title: 'Old export', state: 'expired', ending: 'expired: no activity for 3 days',
   lastAt: hours(-2), endedAt: hours(-96), expiredAt: hours(-24) };
-const completed: DeliverableSummary = { ...base, id: 8, title: 'Done thing', state: 'completed', lastAt: hours(-50), endedAt: hours(-50) };
-const closed: DeliverableSummary = { ...base, id: 7, title: 'Dropped thing', state: 'closed', lastAt: hours(-60), endedAt: hours(-60) };
-const expiring: DeliverableSummary = { ...base, id: 12, title: 'Refund limits', state: 'open', undeclared: true, lastAt: hours(-52), expiresAt: hours(20), question: 3 };
+const completed: DeliverableSummary = { ...base, id: 'ENG-D8', title: 'Done thing', state: 'completed', lastAt: hours(-50), endedAt: hours(-50) };
+const closed: DeliverableSummary = { ...base, id: 'ENG-D7', title: 'Dropped thing', state: 'closed', lastAt: hours(-60), endedAt: hours(-60) };
+const expiring: DeliverableSummary = { ...base, id: 'ENG-D12', title: 'Refund limits', state: 'open', undeclared: true, lastAt: hours(-52), expiresAt: hours(20), question: 'ENG-M3' };
 
 function fakeApi(answers: Record<string, (p: any) => unknown>) {
   const calls: { method: string; params: any }[] = [];
@@ -45,8 +45,8 @@ function fakeApi(answers: Record<string, (p: any) => unknown>) {
 afterEach(() => { applyRemoteAccess('full'); stopConfirmStubs(); document.body.innerHTML = ''; });
 
 // The same deliverables as rows of the Deliverables page (deliverables.list), for its pane.
-const expiredRow = paneRow({ id: 9, title: 'Old export', status: 'expired', ending: expired.ending, lastAt: expired.lastAt, endedAt: expired.endedAt, expiredAt: expired.expiredAt });
-const expiringRow = paneRow({ id: 12, title: 'Refund limits', status: 'idle', undeclared: true, lastAt: expiring.lastAt, expiresAt: expiring.expiresAt });
+const expiredRow = paneRow({ id: 'ENG-D9', title: 'Old export', status: 'expired', ending: expired.ending, lastAt: expired.lastAt, endedAt: expired.endedAt, expiredAt: expired.expiredAt });
+const expiringRow = paneRow({ id: 'ENG-D12', title: 'Refund limits', status: 'idle', undeclared: true, lastAt: expiring.lastAt, expiresAt: expiring.expiresAt });
 
 describe('the "expired" state', () => {
   it('the monitor looks give expired its own status, label and icon, distinct from completed and closed', () => {
@@ -65,8 +65,8 @@ describe('the "expired" state', () => {
   });
 
   it('the Deliverables page\'s pane reads "Expired", with the expiry in its activity; no actions on it', async () => {
-    const rows = [expiredRow, paneRow({ id: 8, status: 'completed' }), paneRow({ id: 7, status: 'closed' })];
-    const core = paneCore(() => rows, { messages: { 9: [{ seq: 4, at: expired.expiredAt!, kind: 'expired', from: 'host', member: null, text: 'no activity for 3 days' }] } });
+    const rows = [expiredRow, paneRow({ id: 'ENG-D8', status: 'completed' }), paneRow({ id: 'ENG-D7', status: 'closed' })];
+    const core = paneCore(() => rows, { messages: { 'ENG-D9': [{ seq: 4, at: expired.expiredAt!, kind: 'expired', from: 'host', member: null, text: 'no activity for 3 days' }] } });
     const w = await mountPane(expiredRow, core.api);
     expect(w.get('[data-test=deliverable-pane-status]').text()).toBe('Expired');
     expect(w.get('[data-test=deliverable-pane-status]').attributes('title')).toBe('Expired');
@@ -76,7 +76,7 @@ describe('the "expired" state', () => {
     expect(m.text()).toContain('no activity for 3 days');
     expect(w.find('[data-test=deliverable-pane-actions]').exists()).toBe(false);
     w.unmount();
-    for (const [id, word] of [[8, 'Completed'], [7, 'Closed']] as const) {
+    for (const [id, word] of [['ENG-D8', 'Completed'], ['ENG-D7', 'Closed']] as const) {
       const p = await mountPane(rows.find((r) => r.id === id)!, core.api);
       expect(p.get('[data-test=deliverable-pane-status]').text()).toBe(word);
       expect(p.find('[data-test=deliverable-pane-actions]').exists()).toBe(false);
@@ -87,46 +87,46 @@ describe('the "expired" state', () => {
 
   it('the Teams-list tile row is marked expired, reads "expired", and shows the endedAt time', async () => {
     const { api } = fakeApi({ 'bus.deliverables': () => [expired, completed] });
-    const w = mount(TeamDeliverables, { props: { teamId: 1, api, pollMs: 60_000 } });
+    const w = mount(TeamDeliverables, { props: { teamId: 'tm1', api, pollMs: 60_000 } });
     await flushPromises();
-    const row = w.get('[data-test=team-deliverable][data-id="9"]');
+    const row = w.get('[data-test=team-deliverable][data-id="ENG-D9"]');
     expect(row.attributes('data-status')).toBe('expired');
     expect(row.classes()).toContain('expired');
     expect(row.get('[data-test=team-deliverable-expired]').text()).toContain('expired');
-    expect(row.attributes('title')).toMatch(/^Expired · #9/);
+    expect(row.attributes('title')).toMatch(/^Expired · #ENG-D9/);
     expect(row.get('[data-test=team-deliverable-time]').text()).toBe(entryTime(expired.endedAt!));
-    expect(w.get('[data-test=team-deliverable][data-id="8"]').attributes('data-status')).toBe('completed');
+    expect(w.get('[data-test=team-deliverable][data-id="ENG-D8"]').attributes('data-status')).toBe('completed');
     w.unmount();
   });
 
   it('a deliverable node on the Monitor that expires leaves with an "expired" wfdone effect, not "closed"', () => {
     const open = { ...expired, state: 'open' as const, endedAt: null, expiredAt: null };
-    expect(deliverableEnds([open, { ...closed, state: 'open' }], [expired, closed])).toEqual([{ id: 9, status: 'expired' }, { id: 7, status: 'closed' }]);
+    expect(deliverableEnds([open, { ...closed, state: 'open' }], [expired, closed])).toEqual([{ id: 'ENG-D9', status: 'expired' }, { id: 'ENG-D7', status: 'closed' }]);
     const m = new MonitorModel();
     m.setDeliverables('payments', [open], 0);
     m.effects.length = 0;
     m.setDeliverables('payments', [expired], 10);
-    expect(m.effects).toEqual([{ kind: 'wfdone', key: deliverableKey('payments', 9), team: 'payments', status: 'expired', at: 10 }]);
+    expect(m.effects).toEqual([{ kind: 'wfdone', key: deliverableKey('payments', 'ENG-D9'), team: 'payments', status: 'expired', at: 10 }]);
   });
 });
 
 describe('Extend', () => {
-  it('the Needs-you item reads "#12 will expire tomorrow; it waits on your answer to question 3" and Extend calls bus.deliverableExtend', async () => {
+  it('the Needs-you item reads "#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3" and Extend calls bus.deliverableExtend', async () => {
     let list = [expiring, expired];
     const { api, calls } = fakeApi({
       'bus.deliverables': () => list,
       'bus.deliverableExtend': (p) => { list = list.map((x) => (String(x.id) === p.deliverable ? { ...x, expiresAt: null } : x)); return {}; },
     });
-    const cards = [{ id: 4, team: 'payments', teamId: 1, status: 'needs-decision', deliverable: 12 } as BoardCard];
+    const cards = [{ id: 4, team: 'payments', teamId: 'tm1', status: 'needs-decision', deliverable: 'ENG-D12' } as BoardCard];
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     expect(w.emitted('count')!.at(-1)).toEqual([1]);
-    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#12 will expire tomorrow; it waits on your answer to question 3');
-    expect(w.find('[data-test=deliverable-expiry-9]').exists()).toBe(false);
+    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
+    expect(w.find('[data-test=deliverable-expiry-ENG-D9]').exists()).toBe(false);
     await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 1, deliverable: '12' });
-    expect(w.find('[data-test=deliverable-expiry-12]').exists()).toBe(false);
+    expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
+    expect(w.find('[data-test=deliverable-expiry-ENG-D12]').exists()).toBe(false);
     expect(w.emitted('count')!.at(-1)).toEqual([0]);
     w.unmount();
   });
@@ -145,7 +145,7 @@ describe('Extend', () => {
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     expect(asked).toEqual(['tmeng01', 'tmops02']);
-    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question 3');
+    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
     await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
     await flushPromises();
     expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tmeng01', deliverable: 'ENG-D12' });
@@ -153,9 +153,9 @@ describe('Extend', () => {
   });
   it('no item without a question waiting (no needs-decision card, no question), nor one expiring later than a day', async () => {
     const quiet = { ...expiring, question: null };
-    const later = { ...expiring, id: 13, expiresAt: hours(40) };
+    const later = { ...expiring, id: 'ENG-D13', expiresAt: hours(40) };
     const { api } = fakeApi({ 'bus.deliverables': () => [quiet, later] });
-    const cards = [{ id: 5, team: 'payments', teamId: 1, status: 'needs-decision', deliverable: 13 } as BoardCard];
+    const cards = [{ id: 5, team: 'payments', teamId: 'tm1', status: 'needs-decision', deliverable: 'ENG-D13' } as BoardCard];
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     expect(w.find('[data-test=deliverable-expiry-asks]').exists()).toBe(false);
@@ -165,7 +165,7 @@ describe('Extend', () => {
   it('Extend is read-only for a Visitor: disabled with the read-only title, nothing called', async () => {
     applyRemoteAccess('read');
     const { api, calls } = fakeApi({ 'bus.deliverables': () => [expiring] });
-    const cards = [{ id: 4, team: 'payments', teamId: 1, status: 'needs-decision', deliverable: 12 } as BoardCard];
+    const cards = [{ id: 4, team: 'payments', teamId: 'tm1', status: 'needs-decision', deliverable: 'ENG-D12' } as BoardCard];
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     const b = w.get('[data-test=deliverable-expiry-extend]').element as HTMLButtonElement;
@@ -183,8 +183,8 @@ describe('Extend', () => {
     expect(statusTip(expiringRow)).toContain('Expires in 19h');
     await w.get('[data-test=deliverable-pane-extend]').trigger('click');
     await flushPromises();
-    expect(asked).toHaveBeenCalledWith('Extend #12? Its expiry clock starts again.');
-    expect(core.calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 1, deliverable: 12 });
+    expect(asked).toHaveBeenCalledWith('Extend #ENG-D12? Its expiry clock starts again.');
+    expect(core.calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
     w.unmount();
   });
 
@@ -199,10 +199,10 @@ describe('Extend', () => {
   });
 
   it('an Extend refused with already_ended says it has already ended, in Needs you and in the Deliverables page\'s pane', async () => {
-    const ended = () => { throw Object.assign(new Error('deliverable #12 has already ended'), { code: 'already_ended' }); };
-    const text = '#12 has already ended, so there is nothing to extend. Telling its team something in it reopens it.';
+    const ended = () => { throw Object.assign(new Error('deliverable #ENG-D12 has already ended'), { code: 'already_ended' }); };
+    const text = '#ENG-D12 has already ended, so there is nothing to extend. Telling its team something in it reopens it.';
     const one = fakeApi({ 'bus.deliverables': () => [expiring], 'bus.deliverableExtend': ended });
-    const cards = [{ id: 4, team: 'payments', teamId: 1, status: 'needs-decision', deliverable: 12 } as BoardCard];
+    const cards = [{ id: 4, team: 'payments', teamId: 'tm1', status: 'needs-decision', deliverable: 'ENG-D12' } as BoardCard];
     const a = mount(DeliverableExpiryAsks, { props: { api: one.api, cards, pollMs: 60_000 } });
     await flushPromises();
     await a.get('[data-test=deliverable-expiry-extend]').trigger('click');
@@ -219,12 +219,12 @@ describe('Extend', () => {
   });
 
   it('the question wording: an identifier as given, an old number, and an empty value drops the word', () => {
-    expect(expiryWarningText({ id: 4, question: 'ENG-M45' })).toBe('#4 will expire tomorrow; it waits on your answer to question ENG-M45');
-    expect(expiryWarningText({ id: 4, question: 45 })).toBe('#4 will expire tomorrow; it waits on your answer to question 45');
+    expect(expiryWarningText({ id: 'ENG-D4', question: 'ENG-M45' })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer to question ENG-M45');
+    expect(expiryWarningText({ id: 'ENG-D4', question: 45 as unknown as string })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer to question 45');
     for (const empty of ['', '  ', null, undefined]) {
-      expect(expiryWarningText({ id: 4, question: empty })).toBe('#4 will expire tomorrow; it waits on your answer');
+      expect(expiryWarningText({ id: 'ENG-D4', question: empty })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer');
     }
-    expect(expiryWarningText({ id: 4, question: 'ENG-M45' })).not.toMatch(/#ENG|NaN/);
+    expect(expiryWarningText({ id: 'ENG-D4', question: 'ENG-M45' })).not.toMatch(/NaN/);
   });
 
   it('the helpers: expiresSoon within a day only for open ones, until, and the text without a question number', () => {
@@ -236,7 +236,7 @@ describe('Extend', () => {
     expect(until('2026-11-17T12:29:30Z', now)).toBe('in 29 min');
     expect(until('2026-11-18T07:59:00Z', now)).toBe('in 19 h');
     expect(until('2026-11-17T11:00:00Z', now)).toBe('within a minute');
-    expect(expiryWarningText({ id: 4, question: null })).toBe('#4 will expire tomorrow; it waits on your answer');
+    expect(expiryWarningText({ id: 'ENG-D4', question: null })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer');
   });
 });
 
@@ -263,7 +263,7 @@ describe('the team setting "Expire idle deliverables after N days"', () => {
     await field.setValue('5');
     await w.get('[data-test=team-deliverable-expiry-save]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.deliverableExpiry').at(-1)!.params).toEqual({ teamId: 1, days: 5 });
+    expect(calls.filter((c) => c.method === 'teams.deliverableExpiry').at(-1)!.params).toEqual({ teamId: 'tm1', days: 5 });
     expect(days.v).toBe(5);
     expect(w.find('[data-test=team-deliverable-expiry-saved]').exists()).toBe(true);
     w.unmount();
