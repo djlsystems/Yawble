@@ -8,7 +8,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // A decision with a summary and two options renders summary, the two option buttons,
 // Discuss with the Concierge and a collapsed Details, with no Approve / Always approve. Fakes only.
 const decision: Decision = {
-  seq: 77, from: 'Manager', deliverable: 9, at: '',
+  seq: 'HW-M77', teamId: 'tm-5', from: 'Manager', deliverable: 'HW-D9', at: '',
   question: 'Tests can\'t run: the sandbox blocks localhost.',
   summary: 'Tests can\'t run: the sandbox blocks localhost.',
   details: '1. Build: succeeded.\n2. dotnet test: SocketException (13).',
@@ -55,6 +55,6 @@ describe('a decision with a summary and two options', () => {
     // Skip sends its index and no text: the core sends its reply, once.
     await card.get('[data-test=decision-choice-1]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 5, seq: 77, optionIndex: 1, text: '' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 5, seq: 'HW-M77', optionIndex: 1, text: '' });
   });
 });

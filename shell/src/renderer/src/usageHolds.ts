@@ -53,7 +53,7 @@ export function localResetTime(iso: string, now: Date = new Date()): string {
 export function holdOfLimitWait(w: TeamLimitWait | null | undefined, team: string): UsageHold | null {
   if (!w || !w.resumesAt) return null;
   return {
-    failedSeq: 0, deliverable: '', key: '', scope: 'member', member: `${team}/${w.members[0] ?? ''}`, agent: w.agent ?? null, credential: null,
+    failedSeq: '', deliverable: '', key: '', scope: 'member', member: `${team}/${w.members[0] ?? ''}`, agent: w.agent ?? null, credential: null,
     kind: 'usage', until: w.resumesAt, resetKnown: w.resetKnown, actionRequired: false, step: 0, reason: null, evidence: null,
     since: w.resumesAt, active: true, endedBy: null,
   };

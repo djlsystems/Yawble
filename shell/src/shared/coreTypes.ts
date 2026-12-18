@@ -440,7 +440,7 @@ export interface NeedsYouList { entries: NeedsYouEntry[] }
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: Ident[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
 export interface DeliverableSummary {
-  id: Ident; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
+  id: Ident; teamId?: TeamUid; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
   busy: string[]; ending: string | null; startedAt: string; lastAt: string; messages: number;
   /** An ended deliverable's recorded end; for an expired one its last real activity, not the expiry time (older cores: absent). */
   endedAt?: string | null;
@@ -448,8 +448,8 @@ export interface DeliverableSummary {
   expiredAt?: string | null;
   /** When an open, idle deliverable would expire; null when it is not idle (a run, a wake or a trigger is pending). */
   expiresAt?: string | null;
-  /** The question an open deliverable waits on the person for (its number), when the core names one. */
-  question?: number | null;
+  /** The question an open deliverable waits on the person for (its identifier, KEY-M12), when the core names one. */
+  question?: Ident | null;
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
   /**
@@ -1541,7 +1541,7 @@ export interface DecisionOption {
  * them; an older decision has only question. bus.answer takes { teamId, seq, text, optionIndex? } (0-based).
  */
 export interface Decision {
-  seq: number; from: string; question: string; deliverable: Ident; at: string;
+  seq: Ident; teamId: TeamUid; from: string; question: string; deliverable: Ident; at: string;
   summary?: string | null; options?: DecisionOption[] | null; details?: string | null;
   /** When the deliverable this question holds open expires, and its warning, when this is the question it waits on; else null. */
   expiresAt?: string | null; expiryWarning?: string | null;
@@ -1889,10 +1889,10 @@ export interface BacklogDeleted { deleted: boolean }
 export interface MessageImage { name?: string; base64?: string; uploadId?: string }
 /** A bus message as stored: what bus.closeDeliverable and bus.nudgeDeliverable answer. */
 export interface BusMessage {
-  seq: number; type: string;
+  seq: Ident; teamId: TeamUid; type: string;
   // free-form: the message's own payload as JSON text; its shape depends on `type` (the core writes it per message kind).
   payload: string;
-  source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
+  source: string; correlationId: Ident; causationSeq: number | null; depth: number; occurredAt: string;
 }
 /**
  * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in
@@ -1900,8 +1900,8 @@ export interface BusMessage {
  * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
  */
 export type BusAnswerParams =
-  | { teamId: TeamUid; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
-  | { teamId: TeamUid; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+  | { teamId: TeamUid; seq: Ident; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: TeamUid; seq: Ident; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
 /**
  * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
  * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
@@ -1913,9 +1913,9 @@ export interface OldDecision extends Decision {
   age: string;
 }
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
-export interface BusAnswerResult { seq: number; applied?: string }
+export interface BusAnswerResult { seq: Ident; teamId: TeamUid; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
-export interface TellManagerResult { seq: number; deliverable: Ident }
+export interface TellManagerResult { seq: Ident; teamId: TeamUid; deliverable: Ident }
 /**
  * One rate or usage hold (bus.usageHolds). scope "agent": every member on that agent account (key
  * "agent:<cli>/<credential>") waits, in every team; "member": only that member. until is null for an untimed hold
@@ -1924,7 +1924,7 @@ export interface TellManagerResult { seq: number; deliverable: Ident }
  * "time", "completed", "person", "available" or "superseded".
  */
 export interface UsageHold {
-  failedSeq: number;
+  failedSeq: Ident;
   deliverable: Ident;
   member: string;
   key: string;
