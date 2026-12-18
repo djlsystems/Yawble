@@ -27,6 +27,16 @@ export function documentPath(folder: string, relative: unknown, p: path.Platform
   return inside(folder, full, p) ? full : null;
 }
 
+/**
+ * The team named by the page, as the core takes it in teamId: the team's uid (what the screens read as a team's id) or
+ * its old whole number. Null for anything else.
+ */
+export function teamIdOf(teamId: unknown): string | number | null {
+  if (typeof teamId === 'number') return Number.isInteger(teamId) && teamId > 0 ? teamId : null;
+  if (typeof teamId === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(teamId)) return teamId;
+  return null;
+}
+
 /** Whether a full path is below a folder (not the folder itself). */
 export function inside(folder: string, full: string, p: path.PlatformPath = path): boolean {
   const rel = p.relative(p.resolve(folder), full);

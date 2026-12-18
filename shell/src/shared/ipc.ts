@@ -56,12 +56,12 @@ export interface YawbleApi {
   shellSettings?(): Promise<ShellSettings>;
   setShellSettings?(patch: Partial<ShellSettings>): Promise<ShellSettings>;
   /** Opens a team's documents folder in the system's file manager (desktop window only). */
-  openDocuments?(teamId: number): Promise<void>;
+  openDocuments?(teamId: number | string): Promise<void>;
   /**
    * Opens one of a team's documents with the system's default program for it (desktop window only). A file that would
    * run as a program or a script is shown in its folder instead: the answer is "shown" then, "opened" otherwise.
    */
-  openDocument?(teamId: number, path: string): Promise<'opened' | 'shown'>;
+  openDocument?(teamId: number | string, path: string): Promise<'opened' | 'shown'>;
 }
 export const Channels = {
   getInfo: 'core:getInfo',

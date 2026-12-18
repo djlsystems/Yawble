@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
-import { documentPath, inside, runsWhenOpened } from './open-document';
+import { documentPath, inside, runsWhenOpened, teamIdOf } from './open-document';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
 import { checkMacFiles, macUpdatePlan } from './mac-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
@@ -436,16 +436,18 @@ app.whenReady().then(async () => {
     openTerminal(memberId);
   });
   // A team's documents folder in the file manager: the path comes from the core, never from the page.
-  ipcMain.handle(Channels.openDocuments, async (_e, teamId: unknown) => {
-    if (typeof teamId !== 'number' || !Number.isInteger(teamId) || teamId <= 0) throw new Error('bad team id');
+  ipcMain.handle(Channels.openDocuments, async (_e, team: unknown) => {
+    const teamId = teamIdOf(team);
+    if (teamId === null) throw new Error('bad team id');
     const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
     const failed = await shell.openPath(r.path);
     if (failed) throw new Error(failed);
   });
   // One document with the system's default program. The folder comes from the core; the page gives only the path
   // inside it, which must stay inside (links resolved too). A file that would run is shown in its folder instead.
-  ipcMain.handle(Channels.openDocument, async (_e, teamId: unknown, relative: unknown) => {
-    if (typeof teamId !== 'number' || !Number.isInteger(teamId) || teamId <= 0) throw new Error('bad team id');
+  ipcMain.handle(Channels.openDocument, async (_e, team: unknown, relative: unknown) => {
+    const teamId = teamIdOf(team);
+    if (teamId === null) throw new Error('bad team id');
     const r = await (await requireClient()).call<{ path: string }>('docs.folder', { teamId });
     const full = documentPath(r.path, relative);
     if (!full) throw new Error('that is not a document of this team');
