@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using Xunit;
 using Yawble.Core.Bus;
 using Yawble.Core.Companion;
@@ -141,6 +141,50 @@ public class NeedsYouToolTests : IDisposable
             Assert.Contains(NeedsYouGuide.Kinds[kind].Why, text);
             Assert.Contains(NeedsYouGuide.Kinds[kind].Resolves, text);
         }
+    }
+
+    [Fact]
+    public async Task TheIdsOfAStalledDeliverableAndAQuestion_AreSaidAsTheTeamsUidAndTheIdentifier_NeverTheNumbers()
+    {
+        await _bus.CreateTeamAsync("Alpha", ct: Ct);
+        var team = (await _bus.TeamKeysForScreenAsync(Ct)).Single();
+        var alerts = new JsonArray
+        {
+            new JsonObject { ["kind"] = "stalled", ["id"] = $"{team.TeamId}/41", ["fingerprint"] = "t", ["title"] = "Ship it (stalled)", ["team"] = "Alpha", ["teamId"] = team.Uid, ["at"] = "2031-03-04T21:45:00.0000000Z" },
+            new JsonObject { ["kind"] = "question", ["id"] = "7", ["fingerprint"] = "7", ["title"] = "Which?", ["team"] = "Alpha", ["teamId"] = team.Uid, ["at"] = "2031-03-04T21:45:00.0000000Z" },
+            new JsonObject { ["kind"] = "card", ["id"] = "Alpha/41", ["fingerprint"] = "512,513", ["title"] = "Left out", ["team"] = "Alpha", ["teamId"] = team.Uid, ["at"] = "2031-03-04T21:45:00.0000000Z" },
+        };
+        var text = await Tools((method, p, ct) => Task.FromResult<JsonNode?>(method == "app.overview"
+            ? new JsonObject { ["needsYou"] = 3, ["needsReconnect"] = 0, ["alerts"] = JsonNode.Parse(alerts.ToJsonString()) }
+            : new JsonArray())).CallAsync(ConciergeReadTools.NeedsYou, [], Ct);
+
+        Assert.Contains($"id: {team.Uid}/{team.Key}-D41", text);
+        Assert.Contains($"| deliverable: {team.Key}-D41", text);
+        Assert.Contains($"id: {team.Key}-M7", text);
+        Assert.Contains($"| cards: {team.Key}-512,{team.Key}-513", text);
+        Assert.DoesNotContain($"{team.TeamId}/41", text);
+        Assert.DoesNotContain("team id", text);
+        // The ids the text says are the ids alert_dismiss takes back, turned into the bell's own.
+        var keys = await _bus.TeamKeysForScreenAsync(Ct);
+        Assert.Equal($"{team.TeamId}/41", NeedsYouIds.Raw("stalled", $"{team.Uid}/{team.Key}-D41", keys));
+        Assert.Equal("7", NeedsYouIds.Raw("question", $"{team.Key}-M7", keys));
+        Assert.Equal("Alpha/41", NeedsYouIds.Raw("card", $"Alpha/{team.Key}-D41", keys));
+        Assert.Equal("12", NeedsYouIds.Raw("host", "12", keys));
+    }
+
+    [Fact]
+    public async Task TheReadTools_TakeATeamByItsUidAsWellAsItsName()
+    {
+        await _bus.CreateTeamAsync("Alpha", ct: Ct);
+        var uid = (await _bus.TeamKeysForScreenAsync(Ct)).Single().Uid;
+        var tools = Tools((m, p, ct) => Task.FromResult<JsonNode?>(new JsonArray()));
+
+        var byName = await tools.CallAsync("board_list", new JsonObject { ["team"] = "Alpha" }, Ct);
+        var byUid = await tools.CallAsync("board_list", new JsonObject { ["team"] = uid }, Ct);
+        Assert.Equal(byName, byUid);
+        Assert.Equal(7, ConciergeIds.Number(JsonValue.Create("ENG-D7")));
+        Assert.Equal(7, ConciergeIds.Long(new RpcArgs(new JsonObject { ["deliverable"] = "ENG-D7" }, ArgErrors.Tool), "deliverable"));
+        Assert.Null(ConciergeIds.Long(new RpcArgs(new JsonObject { ["deliverable"] = "ENG-3" }, ArgErrors.Tool), "deliverable")); // a card is no deliverable
     }
 
     private static JsonObject Alert(string kind, string id, string fingerprint, string title) => new()

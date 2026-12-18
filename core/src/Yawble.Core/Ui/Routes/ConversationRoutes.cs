@@ -62,6 +62,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
             var ask = DecisionAsk.Read(m.Payload);
             var row = new JsonObject
             {
+                ["teamId"] = teamId,
                 ["seq"] = m.Seq,
                 ["from"] = m.Source[(m.Source.IndexOf('/') + 1)..],
                 ["question"] = ask.Question,
@@ -84,7 +85,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
     {
         var team = (await bus.TeamsAsync(ct)).SingleOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
         var row = await bus.CloseDecisionObsoleteAsync(team.Name, seq, ct);
-        return new JsonObject { ["seq"] = row.Seq };
+        return new JsonObject { ["teamId"] = teamId, ["seq"] = row.Seq };
     }
 
     private async Task<JsonNode?> DecisionsAsync(long teamId, CancellationToken ct)
@@ -99,6 +100,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
             var ask = DecisionAsk.Read(m.Payload);
             var row = new JsonObject
             {
+                ["teamId"] = teamId,
                 ["seq"] = m.Seq,
                 ["from"] = m.Source[(m.Source.IndexOf('/') + 1)..],
                 ["question"] = ask.Question,
@@ -212,7 +214,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
             if (action is not null) await ApplyActionAsync(action, teamId, c);
             return body;
         }, ct, action, reopen);
-        var result = new JsonObject { ["seq"] = message.Seq };
+        var result = new JsonObject { ["teamId"] = teamId, ["seq"] = message.Seq };
         if (action is not null) result["applied"] = action;
         return result;
     }

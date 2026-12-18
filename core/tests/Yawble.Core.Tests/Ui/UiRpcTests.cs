@@ -53,7 +53,7 @@ public sealed class UiRpcTests : IAsyncLifetime
     }
 
     private async Task<JsonNode?> Call(string method, object? args = null) =>
-        await _rpc.DispatchAsync(method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), TestContext.Current.CancellationToken);
+        await WireId.WithTeamNumberAsync(_bus, method, _rpc.DispatchAsync(method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), TestContext.Current.CancellationToken));
 
     private async Task<RpcException> Refused(string method, object? args = null) =>
         await Assert.ThrowsAsync<RpcException>(() => Call(method, args));

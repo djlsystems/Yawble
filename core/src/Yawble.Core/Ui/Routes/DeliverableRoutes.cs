@@ -18,12 +18,12 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     {
         // retros: true includes the Managers' retrospectives (the person's lists leave them out by default).
         routes.Read("bus.deliverables", async (p, ct) => await TeamDeliverablesAsync(p, ct));
-        routes.Change("bus.closeDeliverable", async (p, ct) => S(await bus.CloseDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("reason"), ct)));
+        routes.Change("bus.closeDeliverable", async (p, ct) => OfTeam(S(await bus.CloseDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("reason"), ct)), p.Long("teamId")));
         routes.Change("bus.stopDeliverable", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), ct) });
-        routes.Change("bus.nudgeDeliverable", async (p, ct) => S(await bus.NudgeDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("note"), ct)));
+        routes.Change("bus.nudgeDeliverable", async (p, ct) => OfTeam(S(await bus.NudgeDeliverableAsync(await TeamNameOf(p.Long("teamId"), ct), p.Long("deliverable"), p.OptStr("note"), ct)), p.Long("teamId")));
         // Extend: resets an open deliverable's idle clock. teamId is optional (the deliverable names its team).
-        routes.Change("deliverableExtend", async (p, ct) => S(await ExtendAsync(p, ct)));
-        routes.Change("bus.deliverableExtend", async (p, ct) => S(await ExtendAsync(p, ct)));
+        routes.Change("deliverableExtend", async (p, ct) => await ExtendAsync(p, ct));
+        routes.Change("bus.deliverableExtend", async (p, ct) => await ExtendAsync(p, ct));
         // The Deliverables page: every team's deliverables, and one in full (reads only).
         routes.Read("deliverables.list", async (p, ct) => await DeliverablesListAsync(p, ct));
         routes.Read("deliverables.get", async (p, ct) => await DeliverableGetAsync(p.Long("deliverable"), ct));
@@ -82,6 +82,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
         foreach (var (w, node) in list.Zip(items))
         {
             var o = node!.AsObject();
+            o["teamId"] = teamId;
             var row = page.GetValueOrDefault(w.Id);
             o["status"] = w.State != "open" ? w.State : row?.Status;
             o["waitingFor"] = row?.WaitingFor;
@@ -276,11 +277,22 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
     }
 
     /// <summary>deliverableExtend({ deliverable, teamId? }): the deliverable as the list shows it after the Extend.</summary>
-    private async Task<DeliverableSummary> ExtendAsync(RpcArgs p, CancellationToken ct)
+    private async Task<JsonNode?> ExtendAsync(RpcArgs p, CancellationToken ct)
     {
         var deliverable = p.Long("deliverable");
         var team = p.OptLong("teamId") is { } teamId ? await TeamNameOf(teamId, ct)
             : await bus.DeliverableTeamAsync(deliverable, ct) ?? throw new RpcException("no_such_deliverable", $"there is no deliverable {deliverable}");
-        return await bus.ExtendDeliverableAsync(team, deliverable, ct);
+        var summary = await bus.ExtendDeliverableAsync(team, deliverable, ct);
+        return OfTeam(S(summary), await TeamIdOfAsync(team, ct));
     }
+
+    /// <summary>The answer's row with its team's number added, which the wire turns into the team's uid and the row's id into its identifier.</summary>
+    private static JsonNode? OfTeam(JsonNode? row, long teamId)
+    {
+        if (row is JsonObject o) o["teamId"] = teamId;
+        return row;
+    }
+
+    private async Task<long> TeamIdOfAsync(string team, CancellationToken ct) =>
+        (await bus.TeamsForScreenAsync(ct)).First(t => string.Equals(t.Name, team, StringComparison.OrdinalIgnoreCase)).Id;
 }

@@ -261,7 +261,7 @@ public class TeamKeyTests
         }
 
         public async Task<JsonNode?> Call(string method, object? args = null, Actor? actor = null) =>
-            await Rpc.DispatchAsAsync(actor ?? Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+            await WireId.WithTeamNumberAsync(Engine, method, Rpc.DispatchAsAsync(actor ?? Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct));
 
         public async Task<RpcException> Refused(string method, object? args = null) =>
             await Assert.ThrowsAsync<RpcException>(() => Call(method, args));

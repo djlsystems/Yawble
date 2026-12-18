@@ -32,7 +32,7 @@ internal abstract class BusRoutes(BusEngine bus)
         var message = deliverableId is { } open
             ? await bus.PersonTellOpenDeliverableAsync(manager.Team, manager.Name, text.Trim(), open, ct)
             : await bus.PersonTellAsync(manager.Team, manager.Name, text.Trim(), null, ct);
-        return new JsonObject { ["seq"] = message.Seq, ["deliverable"] = message.CorrelationId };
+        return new JsonObject { ["teamId"] = teamId, ["seq"] = message.Seq, ["deliverable"] = message.CorrelationId };
     }
 
     /// <summary>

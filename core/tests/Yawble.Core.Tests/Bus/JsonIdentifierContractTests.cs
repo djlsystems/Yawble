@@ -47,12 +47,6 @@ public class JsonIdentifierContractTests
         ["route tasks.asks:id"] = "a host task ask's number; an ask has no identifier kind",
         ["route tasks.list:id"] = "a host task's number; a task is named by its name within a team",
         ["route tasks.list:pendingAskId"] = "a host task ask's number; an ask has no identifier kind",
-        // Window routes outside the named areas (Wire.Applies): the screens pass these numbers back as they are.
-        ["route bus.decisions:deliverable"] = "an ask's deliverable number on a window screen that passes it back (a name is accepted on input)",
-        ["route bus.decisions:seq"] = "an ask's message sequence on a window screen that passes it back (a name is accepted on input)",
-        ["route bus.deliverables:id"] = "a deliverable's number on the team's window list that passes it back (a name is accepted on input)",
-        ["route members.get:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
-        ["route policy.teamHosts:teamId"] = "the team number on a window screen that passes it back (a uid is accepted on input)",
     };
 
     /// <summary>Integers that are identifiers and still go out: none; a gap is a conversion to do, an allowlist entry a reviewed decision.</summary>
@@ -97,6 +91,9 @@ public class JsonIdentifierContractTests
         public BusEngine Engine { get; private set; } = null!;
         public RpcDispatcher Rpc { get; private set; } = null!;
         public Yawble.Core.Integrations.IntegrationService Integrations { get; private set; } = null!;
+        public UiRpc Ui { get; private set; } = null!;
+        public AppEvents Events { get; } = new();
+        public Yawble.Core.Concierge.ConciergeService Concierge { get; private set; } = null!;
         public TaskFixture Tasks { get; private set; } = null!;
 
         public static async Task<Rig> CreateAsync()
@@ -108,12 +105,17 @@ public class JsonIdentifierContractTests
             rig.Engine.Board = new BoardService(rig.Board, rig.Engine);
             await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
             await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
-            var terminals = new TerminalHub(new AppEvents());
+            var terminals = new TerminalHub(rig.Events);
             var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
             var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
             var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
             var ui = new UiRpc(rig.Engine, new PolicyStore(rig.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
-                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384);
+                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384,
+                skills: new Yawble.Core.Skills.SkillCatalog(rig.Db.ConnectionString));
+            rig.Ui = ui;
+            rig.Concierge = new Yawble.Core.Concierge.ConciergeService(new Yawble.Core.Concierge.ConciergeStore(rig.Db.ConnectionString), rig.Engine,
+                (_, _) => throw new InvalidOperationException("no turn runs here"), new Yawble.Core.Launch.RunRegistry(), rig.Events,
+                (_, _, _) => Task.FromResult<JsonNode?>(null), _ => Task.FromResult("claude"), agentResolver: null);
             rig.Integrations = new Yawble.Core.Integrations.IntegrationService(rig.Db.ConnectionString, rig.Engine);
             // Host tasks over a fixture of their own (a stand-in program, no real system program); an integrations row for gh with a path that exists.
             rig.Tasks = new TaskFixture();
@@ -126,7 +128,7 @@ public class JsonIdentifierContractTests
                 cmd.Parameters.AddWithValue("$p", Environment.ProcessPath!);
                 cmd.ExecuteNonQuery();
             }
-            rig.Rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui, board: rig.Engine.Board, integrations: rig.Integrations);
+            rig.Rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui, board: rig.Engine.Board, integrations: rig.Integrations, concierge: rig.Concierge);
             return rig;
         }
 
@@ -363,6 +365,183 @@ public class JsonIdentifierContractTests
         Assert.True(staleAllowed.Count == 0, "allowlist entries that no longer occur (remove them):\n" + string.Join("\n", staleAllowed));
         Assert.True(unlisted.Count == 0, "identifiers sent as JSON integers, neither allowlisted nor a known gap:\n" + string.Join("\n", unlisted));
         Assert.True(stale.Count == 0, "known gaps that no longer occur (remove them):\n" + string.Join("\n", stale));
+    }
+
+    /// <summary>The fields that name a team, deliverable, card, run or message: never a JSON integer on the wire.</summary>
+    private static readonly HashSet<string> IdentifierFields = new(StringComparer.Ordinal)
+    {
+        "teamId", "deliverable", "deliverableId", "dispatchedDeliverable", "cardId", "card", "runId", "seq", "causationSeq", "decisionId", "failedSeq", "correlationId",
+    };
+
+    private static void WalkIdentifierFields(JsonNode? node, string source, SortedSet<string> found)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach (var (name, child) in o)
+                {
+                    if (IdentifierFields.Contains(name) && IsInteger(child)) found.Add(source + ":" + name);
+                    WalkIdentifierFields(child, source, found);
+                }
+                break;
+            case JsonArray a:
+                foreach (var child in a) WalkIdentifierFields(child, source, found);
+                break;
+        }
+    }
+
+    /// <summary>The routes every screen reads that the walk below must reach; a refusal of one of these fails the test.</summary>
+    private static readonly string[] MustBeWalked =
+    [
+        "teams.list", "teams.agents", "app.overview", "app.needsYou", "bus.deliverables", "bus.decisions", "bus.oldDecisions", "deliverables.list", "deliverables.get",
+        "skills.list", "members.get", "policy.teamHosts", "concierge.list", "concierge.get", "board.list", "board.card", "backlog.list", "integrations.asks",
+        "integrations.taskRuns", "tasks.list", "tasks.runs", "tasks.run", "triggers.list", "teams.backgroundOps",
+    ];
+
+    /// <summary>
+    /// Walks what the fixture can reach, over a seeded team, deliverable, card and run: every read route of the screens' areas
+    /// (UiRpc.Routes, listed by name in the failure text with each one that was refused and why), concierge.list and .get, and
+    /// the Board's, host tasks' and integrations' reads, and every event the calls published. Fails on an integer teamId,
+    /// deliverable, cardId, card, runId, seq or causationSeq anywhere in an answer or an event.
+    /// </summary>
+    [Fact]
+    public async Task EveryReadRouteAndPublishedEvent_NamesTeamsByUid_AndRowsByIdentifier_OverASeededTeamDeliverableCardAndRun()
+    {
+        await using var rig = await Rig.CreateAsync();
+        using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+        rig.Engine.Integrations = rig.Integrations;
+        var events = new List<JsonObject>();
+        using var subscription = rig.Events.Subscribe(e => { lock (events) events.Add(e); return Task.CompletedTask; });
+        var keys = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single();
+        var open = rig.Tell("Ada", "Fix the login bug");
+        var done = rig.Tell("Ada", "Write the release notes");
+        rig.Say(done, MessageTypes.DeliverableCompleted, "Alpha/Ada", new { delivered = "done" });
+        var asking = rig.Tell("Ada", "Pick a colour");
+        rig.Say(asking, MessageTypes.NeedsDecision, "Alpha/Ada", new { question = "dark or light?" });
+        var item = rig.Board.AddItem("A spec", "## Why\nbecause", "Alpha");
+        rig.Board.AddDispatch(item.Id, "Alpha", open, "you");
+        var task = await rig.Tasks.SaveAsync(rig.Tasks.Def("test-ref"));
+        var run = rig.Tasks.Svc.Store.InsertRun(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc123", "dh", "fh", "stand-in", null, null, 0, 0, null);
+        var team = (await rig.Engine.TeamsAsync(Ct)).Single().Id;
+        new Yawble.Core.Concierge.ConciergeStore(rig.Db.ConnectionString).Create("chat-1", "Release", "claude", team);
+
+        JsonObject Seed() => new()
+        {
+            ["teamId"] = keys.Uid, ["team"] = "Alpha", ["deliverable"] = $"{keys.Key}-D{open}", ["deliverableId"] = $"{keys.Key}-D{open}", ["cardId"] = $"{keys.Key}-1",
+            ["runId"] = $"{keys.Key}-T{run}", ["seq"] = $"{keys.Key}-M{open}", ["memberId"] = 1, ["name"] = "test-ref",
+        };
+        var perRoute = new Dictionary<string, JsonObject>(StringComparer.Ordinal)
+        {
+            ["board.card"] = new() { ["id"] = 1 }, ["backlog.item"] = new() { ["id"] = item.Id }, ["concierge.get"] = new() { ["id"] = "chat-1" },
+        };
+        var walked = new SortedSet<string>(StringComparer.Ordinal);
+        var refused = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        var methods = rig.Ui.Routes.Where(r => r.Kind != RouteKind.Change).Select(r => r.Method)
+            .Concat(["concierge.list", "concierge.get", "board.list", "board.card", "backlog.list", "backlog.item", "integrations.list", "integrations.asks", "integrations.taskRuns",
+                "integrations.calls", "tasks.list", "tasks.runs", "tasks.asks", "tasks.run"]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        foreach (var method in methods)
+        {
+            var args = Seed();
+            if (perRoute.TryGetValue(method, out var extra)) foreach (var (k, v) in extra) args[k] = v?.DeepClone();
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(20));
+            try
+            {
+                var answer = await rig.Rpc.DispatchAsAsync(Yawble.Core.Provenance.Actor.Window, method, args, limit.Token);
+                walked.Add(method);
+                WalkIdentifierFields(answer, "answer " + method, found);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !Ct.IsCancellationRequested)
+            {
+                refused[method] = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            }
+        }
+        List<JsonObject> published;
+        lock (events) published = [.. events];
+        foreach (var e in published) WalkIdentifierFields(e["data"], "event " + e["event"]!.GetValue<string>(), found);
+
+        var report = "walked (" + walked.Count + "): " + string.Join(", ", walked) + "\nrefused (" + refused.Count + "):\n" + string.Join("\n", refused.Select(r => "  " + r.Key + " - " + r.Value))
+            + "\nevents seen (" + published.Count + "): " + string.Join(", ", published.Select(e => e["event"]!.GetValue<string>()).Distinct());
+        foreach (var must in MustBeWalked) Assert.True(walked.Contains(must), must + " was not walked.\n" + report);
+        Assert.True(walked.Count >= 40, "too few routes walked to trust the contract.\n" + report);
+        Assert.True(found.Count == 0, "integer identifiers on the wire:\n" + string.Join("\n", found) + "\n" + report);
+    }
+
+    /// <summary>
+    /// The answers the fixture cannot reach through a route (they need a repository, a release checklist, a process keeper, the ask
+    /// services): named as Wire names them, over shapes taken from the routes' own builders, with a team, deliverable, card and run.
+    /// </summary>
+    [Fact]
+    public async Task TheAnswersTheFixtureCannotReach_NameTheirTeamsAndRowsThroughWire()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var keys = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single();
+        var team = keys.TeamId;
+        var wire = await Wire.ReadAsync(rig.Engine, Ct);
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        JsonNode Of(string method, JsonNode answer)
+        {
+            Wire.Of(method, wire, answer);
+            WalkIdentifierFields(answer, method, found);
+            return answer;
+        }
+
+        var processes = Of("runs.processes", new JsonObject { ["at"] = "x", ["runs"] = new JsonArray(
+            new JsonObject { ["teamId"] = team, ["team"] = "Alpha", ["member"] = "Ada", ["runId"] = 482L, ["processes"] = 2, ["memoryMb"] = 10.5 },
+            new JsonObject { ["teamId"] = 0L, ["team"] = "Concierge", ["member"] = "x", ["runId"] = null, ["processes"] = 1, ["memoryMb"] = 1 }) });
+        var first = processes["runs"]![0]!;
+        Assert.Equal(keys.Uid, first["teamId"]!.GetValue<string>());
+        Assert.Equal($"{keys.Key}-R482", first["runId"]!.GetValue<string>());
+        Assert.Null(processes["runs"]![1]!["teamId"]);
+
+        var checklists = Of("teams.releaseChecklists", new JsonArray(new JsonObject { ["teamId"] = team, ["team"] = "Alpha", ["platform"] = "windows", ["runId"] = 31L, ["askId"] = 4 }));
+        Assert.Equal($"{keys.Key}-T31", checklists[0]!["runId"]!.GetValue<string>());
+        Assert.Equal(keys.Uid, checklists[0]!["teamId"]!.GetValue<string>());
+
+        var resolved = Of("git.commitsResolve", new JsonObject { ["max"] = 50, ["results"] = new JsonArray(new JsonObject { ["id"] = "abc1234", ["valid"] = true,
+            ["matches"] = new JsonArray(new JsonObject { ["team"] = "Alpha", ["teamId"] = team, ["repo"] = "main", ["fullId"] = "abc", ["shortId"] = "abc1234", ["title"] = "t", ["pushed"] = true }) }) });
+        Assert.Equal(keys.Uid, resolved["results"]![0]!["matches"]![0]!["teamId"]!.GetValue<string>());
+
+        var hosts = Of("policy.teamHosts", new JsonObject { ["teamId"] = team, ["hosts"] = new JsonArray() });
+        Assert.Equal(keys.Uid, hosts["teamId"]!.GetValue<string>());
+        var member = Of("members.get", new JsonObject { ["id"] = 1, ["teamId"] = team, ["name"] = "Ada" });
+        Assert.Equal(keys.Uid, member["teamId"]!.GetValue<string>());
+        Assert.Equal(1, member["id"]!.GetValue<int>()); // a member has no identifier kind
+
+        // The three ask lists: network.asks over the service's own row builder, tools.asks and folder.asks over their row shapes.
+        var network = (JsonObject)Yawble.Core.Integrations.NetworkAskService.ToJson(new Yawble.Core.Integrations.NetworkAskRow(9, "2026-01-01T00:00:00Z", team, "Alpha", "Alpha/Ada", "example.com",
+            "why", "GET", "/", 1, "2026-01-01T00:00:00Z", 77L, 12345L, "pending", null, null, null, null, null, 1, "c:3"));
+        var networkRows = Of("network.asks", new JsonArray(network));
+        Assert.Equal(keys.Uid, networkRows[0]!["teamId"]!.GetValue<string>());
+        Assert.Equal($"{keys.Key}-D77", networkRows[0]!["deliverable"]!.GetValue<string>());
+        Assert.Equal($"{keys.Key}-3", networkRows[0]!["card"]!.GetValue<string>());
+        var toolRows = Of("tools.asks", new JsonArray(new JsonObject { ["id"] = 5, ["teamId"] = team, ["team"] = "Alpha", ["tool"] = "node", ["deliverable"] = 77L, ["causationSeq"] = 12345L }));
+        Assert.Equal($"{keys.Key}-D77", toolRows[0]!["deliverable"]!.GetValue<string>());
+        Assert.Equal($"{keys.Key}-M12345", toolRows[0]!["causationSeq"]!.GetValue<string>());
+        var folderRows = Of("folder.asks", new JsonArray(new JsonObject { ["id"] = 6, ["teamId"] = team, ["team"] = "Alpha", ["memberId"] = 1, ["path"] = "C:/x", ["deliverable"] = 77L }));
+        Assert.Equal(keys.Uid, folderRows[0]!["teamId"]!.GetValue<string>());
+        Assert.Equal(6, folderRows[0]!["id"]!.GetValue<int>()); // an ask has no identifier kind
+
+        // An integrations ask row and a bus Message carry the message a row answers as its identifier.
+        var message = Of("bus.closeDeliverable", new JsonObject { ["teamId"] = team, ["seq"] = 40L, ["correlationId"] = 38L, ["causationSeq"] = 39L });
+        Assert.Equal($"{keys.Key}-M39", message["causationSeq"]!.GetValue<string>());
+        Assert.Equal($"{keys.Key}-D38", message["correlationId"]!.GetValue<string>());
+
+        Assert.True(found.Count == 0, "integer identifiers left after Wire:\n" + string.Join("\n", found));
+    }
+
+    [Fact]
+    public async Task TheDoctorsTeamList_CarriesEachTeamsUid_ForTheOpenDeliverablesFix()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var uid = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Uid;
+        rig.Tell("Ada", "Fix the login bug");
+        var hostTeams = new Yawble.Core.Ops.DoctorHostTeams(rig.Engine, rig.Db.ConnectionString);
+        var teams = await hostTeams.ListAsync(Ct);
+        Assert.Equal(uid, teams.Single().Uid);
+        // The doctor's own check builds "open-deliverables:" + this uid (DoctorLastTests walks the fix id).
+        Assert.DoesNotContain(teams, t => t.Uid.Length == 0);
     }
 
     [Fact]

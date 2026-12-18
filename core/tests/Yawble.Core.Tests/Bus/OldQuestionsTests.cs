@@ -153,10 +153,10 @@ public sealed class OldQuestionsTests
         var old = Assert.Single(await rig.Engine.OldDecisionsAsync("Alpha", Ct));
         Assert.Equal((asked.Seq, how), (old.Question.Seq, old.DeliverableState));
         var row = Assert.Single((await rig.Call("bus.oldDecisions", new { teamId = rig.TeamId }))!.AsArray())!.AsObject();
-        Assert.Equal(asked.Seq, row["seq"]!.GetValue<long>());
+        Assert.Equal(asked.Seq, WireId.Number(row["seq"]));
         Assert.Equal("Ada", row["from"]!.GetValue<string>());
         Assert.Equal("MIT or Apache?", row["question"]!.GetValue<string>());
-        Assert.Equal(root, row["deliverable"]!.GetValue<long>());
+        Assert.Equal(root, WireId.Number(row["deliverable"]));
         Assert.Equal(asked.OccurredAt, At(row["at"]));
         Assert.Equal(how, row["deliverableState"]!.GetValue<string>());
         using (var s = rig.Db.OpenStore())
@@ -195,7 +195,7 @@ public sealed class OldQuestionsTests
 
         using (var s = rig.Db.OpenStore())
         {
-            var row = s.Find(closed["seq"]!.GetValue<long>())!;
+            var row = s.Find(WireId.Number(closed["seq"]))!;
             Assert.Equal((MessageTypes.DecisionObsolete, MessageTypes.PersonSource, (long?)asked.Seq, root),
                 (row.Type, row.Source, row.CausationSeq, row.CorrelationId));
             Assert.Empty(s.Pending()); // delivered to nobody
@@ -238,7 +238,7 @@ public sealed class OldQuestionsTests
         await rig.Quiet("Ada ran after the answer");
         using (var s = rig.Db.OpenStore())
         {
-            var row = s.Find(answered["seq"]!.GetValue<long>())!;
+            var row = s.Find(WireId.Number(answered["seq"]))!;
             Assert.Equal((MessageTypes.InstructionPrefix + "Alpha/Ada", (long?)asked.Seq, root), (row.Type, row.CausationSeq, row.CorrelationId));
         }
         Assert.Equal(runs + 1, rig.AdaRuns); // the asker is woken
@@ -256,7 +256,7 @@ public sealed class OldQuestionsTests
         var asked = rig.Asked!;
 
         Assert.Equal(asked.Seq, Assert.Single(await rig.Engine.OpenDecisionsAsync("Alpha", Ct)).Seq);
-        Assert.Equal(asked.Seq, Assert.Single((await rig.Call("bus.decisions", new { teamId = rig.TeamId }))!.AsArray())!["seq"]!.GetValue<long>());
+        Assert.Equal(asked.Seq, Assert.Single((await rig.Call("bus.decisions", new { teamId = rig.TeamId }))!.AsArray())!["seq"] is { } shownSeq ? WireId.Number(shownSeq) : -1);
         Assert.Empty(await rig.Engine.OldDecisionsAsync("Alpha", Ct));
         Assert.Empty((await rig.Call("bus.oldDecisions", new { teamId = rig.TeamId }))!.AsArray());
 

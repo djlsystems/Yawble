@@ -44,8 +44,8 @@ public class DoctorLastTests
         public Task ArchiveAsync(string team, CancellationToken ct) => Task.CompletedTask;
     }
 
-    private static DoctorTeam Team(string name, int unattended, long id) =>
-        new(name, false, false, Start, unattended, [], Id: id);
+    private static DoctorTeam Team(string name, int unattended, long id, string uid = "") =>
+        new(name, false, false, Start, unattended, [], Id: id, Uid: uid);
 
     private static DoctorService Doctor(CountingSystem s, Clock clock, IDoctorTeams? teams = null) =>
         new(s, null, null, null, null, teams, clock);
@@ -138,6 +138,17 @@ public class DoctorLastTests
         Assert.Equal("Open Web's deliverables", link.Label);
         Assert.Equal("open", link.Kind);
         Assert.False(link.Confirm);
+    }
+
+    [Fact]
+    public async Task Teams_TheDeliverablesLink_NamesTheTeamByItsUid_AndStaysAScreenTheCoreDoesNotRun()
+    {
+        const string uid = "0194c1a0-0000-7000-8000-000000000042";
+        var doctor = Doctor(new CountingSystem(), new Clock(Start), new FakeTeams(Team("Web", 2, 42, uid)));
+        var link = Assert.Single((await doctor.RunAsync(Ct)).Single(c => c.Id == "teams").Fixes!);
+        Assert.Equal("open-deliverables:" + uid, link.Id);
+        var ex = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => doctor.RunFixAsync(link.Id, true, Ct));
+        Assert.Contains("not a fix the core runs", ex.Message);
     }
 
     [Fact]

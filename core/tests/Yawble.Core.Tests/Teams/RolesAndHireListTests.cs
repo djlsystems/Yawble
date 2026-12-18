@@ -63,7 +63,7 @@ public class RolesAndHireListTests
         }
 
         public async Task<JsonNode?> Call(string method, object? args = null) =>
-            await Rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+            await WireId.WithTeamNumberAsync(Bus, method, Rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct));
 
         public async Task<RpcException> Refused(string method, object? args = null) =>
             await Assert.ThrowsAsync<RpcException>(() => Call(method, args));

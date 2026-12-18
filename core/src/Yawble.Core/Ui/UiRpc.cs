@@ -129,8 +129,13 @@ public sealed class UiRpc
             else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
         }
         if (deliverable is { } n) o["deliverable"] = n;
+        if (o["deliverableId"] is JsonValue di && di.TryGetValue<string>(out var dText) && Teams.Ident.Read(dText) is { Kind: null or Teams.IdentKind.Deliverable } dRead) o["deliverableId"] = dRead.Number;
         // A message named by its identifier (ENG-M18474) in seq.
         if (o["seq"] is JsonValue q && q.TryGetValue<string>(out var seqText) && Teams.Ident.Read(seqText) is { Kind: null or Teams.IdentKind.Message } msg) o["seq"] = msg.Number;
+        // A card in cardId (ENG-3), and a script, host task or bus run in runId (ENG-S7, ENG-T7, ENG-R7).
+        if (o["cardId"] is JsonValue c && c.TryGetValue<string>(out var cardText) && Teams.Ident.Read(cardText) is { Kind: null or Teams.IdentKind.Card } card) o["cardId"] = card.Number;
+        if (o["runId"] is JsonValue r && r.TryGetValue<string>(out var runText)
+            && Teams.Ident.Read(runText) is { Kind: null or Teams.IdentKind.ScriptRun or Teams.IdentKind.HostTaskRun or Teams.IdentKind.BusRun } run) o["runId"] = run.Number;
     }
 
     /// <summary>
@@ -146,7 +151,11 @@ public sealed class UiRpc
     private async Task<JsonNode?> HandleAsync(string method, RpcArgs p, CancellationToken ct)
     {
         if (ScriptsRpc.Handles(method))
-            return await (Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core")).DispatchAsync(method, p.Object, ct);
+        {
+            var scripts = Scripts ?? throw new RpcException("unavailable", "scripts are not available in this core");
+            await ResolveNamesAsync(p.Object, ct);
+            return await scripts.DispatchAsync(method, p.Object, ct);
+        }
         try
         {
             await ResolveNamesAsync(p.Object, ct);

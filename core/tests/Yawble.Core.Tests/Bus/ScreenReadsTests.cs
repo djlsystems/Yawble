@@ -276,7 +276,7 @@ public class ScreenReadsTests
             var listed = await board.DispatchAsync("board.list", null, Ct).WaitAsync(Wait.DefaultTimeout, Ct);
             Assert.Equal("Alpha", listed!["teams"]!.AsArray().Single()!["name"]!.GetValue<string>());
             Assert.Empty((await Call("bus.decisions", new { teamId = team.Id }))!.AsArray());
-            Assert.Equal(w, (await Call("bus.deliverables", new { teamId = team.Id }))!.AsArray().Single()!["id"]!.GetValue<long>());
+            Assert.Equal(w, (await Call("bus.deliverables", new { teamId = team.Id }))!.AsArray().Single()!["id"] is { } shownId ? WireId.Number(shownId) : -1);
             Assert.Equal(ada.Id, (await Call("terminal.banner", new { memberId = ada.Id }))!["memberId"]!.GetValue<long>());
 
             Assert.Equal("Alpha", (await Answer(rig.Engine.TeamsForScreenAsync(Ct))).Single().Name);

@@ -192,6 +192,7 @@ public sealed partial class CompanionService(
         var actor = Actor.ExternalClient(name);
         var method = AuditMethod(tool);
         args = args.DeepClone().AsObject();
+        await TeamNames.NameUidAsync(bus, args, ct); // a team named by its uid is the team by that name
         CompanionResult Refused(string text)
         {
             audit.Record(actor, method, SafeParams(args), text);

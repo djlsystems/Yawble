@@ -62,7 +62,7 @@ public class OrgSummaryExpiryTests
             (await Summary())["deliverables"]!.AsArray().Single(w => w!["id"]!.GetValue<string>().EndsWith("-D" + id, StringComparison.Ordinal))!.AsObject();
 
         public async Task<JsonObject> BusItem(long id) =>
-            (await Call("bus.deliverables", new { teamId = TeamId }))!.AsArray().Single(w => w!["id"]!.GetValue<long>() == id)!.AsObject();
+            (await Call("bus.deliverables", new { teamId = TeamId }))!.AsArray().Single(w => WireId.Number(w!["id"]) == id)!.AsObject();
 
         public DateTimeOffset LastActivity(long id)
         {

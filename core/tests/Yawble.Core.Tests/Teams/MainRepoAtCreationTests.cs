@@ -68,7 +68,7 @@ public sealed class MainRepoAtCreationTests : IAsyncLifetime
         try { TestFiles.DeleteTree(_root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
-    private Task<JsonNode?> Route(string method, JsonObject? p, CancellationToken ct) => _rpc.DispatchAsync(method, p, ct);
+    private Task<JsonNode?> Route(string method, JsonObject? p, CancellationToken ct) => WireId.WithTeamNumberAsync(_bus, method, _rpc.DispatchAsync(method, p, ct));
 
     private async Task<long> CreateTeamAsync(string name, string? repoPath = null, string? repoUrl = null)
     {
