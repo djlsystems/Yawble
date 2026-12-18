@@ -195,12 +195,21 @@ describe('Teams page: the Details table', () => {
     expect(w.findAll('[data-test=team-row-deliverables]')).toHaveLength(3);
     const bl = bravo.get('[data-test=team-row-backlog]');
     const dl = bravo.get('[data-test=team-row-deliverables]');
-    expect(bl.text()).toBe('Backlog');
+    // Icon-only like Export and Settings: no text, an svg, the name in the tooltip and aria-label.
+    for (const b of [bl, dl]) {
+      expect(b.text()).toBe('');
+      expect(b.find('.lbl').exists()).toBe(false);
+      expect(b.find('svg').exists()).toBe(true);
+      expect(b.classes()).toEqual(expect.arrayContaining(['row-btn', 'icon']));
+    }
     expect(bl.attributes('aria-label')).toBe('Backlog of Bravo');
-    expect(bl.attributes('title')).toContain('Bravo');
-    expect(dl.text()).toBe('Deliverables');
+    expect(bl.attributes('title')).toBe('Backlog of Bravo');
     expect(dl.attributes('aria-label')).toBe('Deliverables of Bravo');
-    expect(dl.attributes('title')).toContain('Bravo');
+    expect(dl.attributes('title')).toBe('Deliverables of Bravo');
+    await bl.trigger('click');
+    await dl.trigger('click');
+    expect(w.getComponent(TeamsTable).emitted('backlog')).toEqual([[1]]);
+    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([[1]]);
     w.unmount();
   });
 

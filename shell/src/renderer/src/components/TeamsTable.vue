@@ -105,10 +105,10 @@ function pick(id: number, e: MouseEvent) {
           <td class="repo" :title="t.repoPath ?? undefined" data-test="teams-repo">{{ t.repoPath ? repoName(t.repoPath) : '—' }}</td>
           <td class="nowrap muted" :title="lastActivity(t) ?? undefined" data-test="teams-last">{{ lastActivity(t) ? ago(lastActivity(t) ?? '') : '—' }}</td>
           <td class="act">
-            <button type="button" class="row-btn" :title="`The Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`" data-test="team-row-backlog"
-              @click="emit('backlog', t.id)"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
-            <button type="button" class="row-btn" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`" data-test="team-row-deliverables"
-              @click="emit('deliverables', t.id)"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
+            <button type="button" class="row-btn icon" :title="`Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`" data-test="team-row-backlog"
+              @click="emit('backlog', t.id)"><Icon name="backlog" :size="16" /></button>
+            <button type="button" class="row-btn icon" :title="`Deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`" data-test="team-row-deliverables"
+              @click="emit('deliverables', t.id)"><Icon name="deliverable" :size="16" /></button>
             <button type="button" class="row-btn icon" :title="`Export ${t.name} to a file`" :aria-label="`Export ${t.name}`" data-test="team-row-export"
               @click.stop="emit('export', t)"><Icon name="export" :size="16" /></button>
             <button v-if="!t.archived" type="button" class="row-btn icon" :title="`Settings of ${t.name}`" :aria-label="`Settings of ${t.name}`" data-test="team-row-settings"
