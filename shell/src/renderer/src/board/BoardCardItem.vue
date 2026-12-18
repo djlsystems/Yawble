@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import type { BoardCard } from '../../../shared/coreTypes';
 import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName } from '../faces/faces';
-import { cardFace, cardStatusLook, cardWaiting, retryLabel } from './cards';
+import { cardFace, cardLeftOut, cardStatusLook, cardWaiting, retryLabel } from './cards';
+import LeftOutActions from './LeftOutActions.vue';
 import OverallTime from '../timeline/OverallTime.vue';
 import RunningOutline from '../components/RunningOutline.vue';
 import { hasTime } from '../timeline/time';
@@ -11,12 +12,14 @@ import { hasTime } from '../timeline/time';
 // One card: the member's face in its state ring (none when unassigned), the item it comes from, the title, who and
 // which team, the status in its colour, and what is waiting (the Manager, the person).
 const props = defineProps<{ card: BoardCard; selected?: boolean }>();
-const emit = defineEmits<{ open: [] }>();
+const emit = defineEmits<{ open: []; changed: [] }>();
 // A run the person stopped reads "Stopped" in the neutral colour, not "Failed" in red.
 const look = computed(() => cardStatusLook(props.card));
 const color = computed(() => look.value.color);
 // Handed back (or finished) and waiting for the Manager: the core's label, with its hint as the hover.
 const waitingKind = computed(() => cardWaiting(props.card)?.kind);
+// Its deliverable ended while it was out of Done: the label says so, with Move to Done and Give back on the card.
+const leftOut = computed(() => cardLeftOut(props.card));
 // Its overall time (the core's BoardCard.time), the quiet last thing in the bottom row; clicking it opens the
 // timeline. An older core sends none: nothing shows.
 const time = computed(() => (hasTime(props.card.time) ? props.card.time : null));
@@ -66,6 +69,8 @@ const leaseTitle = computed(() => {
       <span v-if="card.trailCount" class="muted small updates" :title="`${card.trailCount} update${card.trailCount === 1 ? '' : 's'}`">{{ card.trailCount }} update{{ card.trailCount === 1 ? '' : 's' }}</span>
       <OverallTime v-if="time" class="time" :time="time" :target="{ kind: 'card', id: card.id, title: card.title, team: card.team }" />
     </div>
+    <LeftOutActions v-if="leftOut" :id="card.id" :member="card.member ?? null" :label="leftOut.label" @changed="emit('changed')" />
+
   </button>
 </template>
 

@@ -1023,7 +1023,25 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     };
 
     /// <summary>A card's <c>waiting</c> as every card on the wire carries it, with its team's hold read from <paramref name="teams"/>.</summary>
-    public static JsonObject? Waiting(CardRow c, IReadOnlyList<TeamSummary> teams) => Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team));
+    public static JsonObject? Waiting(CardRow c, IReadOnlyList<TeamSummary> teams) =>
+        LeftOut(c.Lane, c.Deliverable, c.EndedHow) ?? Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team));
+
+    /// <summary>
+    /// A card still out of Done whose deliverable has ended (completed, closed or expired): { kind "left-out", label, hint,
+    /// deliverable, how }, so the card says it was left out instead of waiting on a review nobody will run. Null otherwise.
+    /// </summary>
+    public static JsonObject? LeftOut(string lane, long? deliverable, string? endedHow)
+    {
+        if (lane == Lanes.Done || deliverable is not { } d || endedHow is not ("completed" or "closed" or "expired")) return null;
+        return new JsonObject
+        {
+            ["kind"] = "left-out",
+            ["label"] = $"Left out when deliverable {d} {endedHow}",
+            ["hint"] = "Nobody works this card any more. Move it to Done, or give it back to a member to work it again.",
+            ["deliverable"] = d,
+            ["how"] = endedHow,
+        };
+    }
 
     /// <summary>The team takes no new runs (paused or archived), as the team list read for the whole list says.</summary>
     private static bool TeamHeld(IReadOnlyList<TeamSummary> teams, string team) =>

@@ -39,12 +39,21 @@ export const StoppedLook = { label: 'Stopped', color: 'var(--state-stopped)' } a
  * hover. Anything else (absent, null, malformed, a Done card, another status) is none, so an older core reads as before.
  */
 export function cardWaiting(card: Pick<BoardCard, 'status'> & Partial<Pick<BoardCard, 'lane' | 'waiting'>>): CardWaiting | null {
-  if (card.lane === 'done' || (card.status !== 'handback' && card.status !== 'completed')) return null;
+  if (card.lane === 'done') return null;
   const w: unknown = card.waiting;
   if (!w || typeof w !== 'object') return null;
   const { kind, label, hint } = w as Record<string, unknown>;
-  if ((kind !== 'review' && kind !== 'review-paused') || typeof label !== 'string' || !label.trim()) return null;
+  if (typeof label !== 'string' || !label.trim()) return null;
+  // A card left out of Done when its deliverable ended is in any status; a review wait only in a finished one.
+  if (kind === 'left-out') return { kind, label, hint: typeof hint === 'string' ? hint : '' };
+  if ((kind !== 'review' && kind !== 'review-paused') || (card.status !== 'handback' && card.status !== 'completed')) return null;
   return { kind, label, hint: typeof hint === 'string' ? hint : '' };
+}
+
+/** The card was left out of Done when its deliverable ended: it offers Move to Done and Give back. */
+export function cardLeftOut(card: Pick<BoardCard, 'status'> & Partial<Pick<BoardCard, 'lane' | 'waiting'>>): CardWaiting | null {
+  const w = cardWaiting(card);
+  return w?.kind === 'left-out' ? w : null;
 }
 
 export interface CardStatusLook { label: string; color: string; stopped: boolean; hint?: string }
