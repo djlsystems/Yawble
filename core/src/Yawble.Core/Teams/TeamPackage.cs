@@ -367,8 +367,6 @@ public static class TeamPackage
         public IReadOnlyList<LeftOutRule> LeftOut =>
             [.. new[] { RuleToolCaches, RuleBuildOutput }.Where(_left.ContainsKey).Select(r => new LeftOutRule(r, _left[r].Count, _left[r].Bytes))];
 
-        public long Bytes(long fileCount) => 0 * fileCount;
-
         internal void Add(string rule, long bytes)
         {
             _left.TryGetValue(rule, out var t);
@@ -383,30 +381,36 @@ public static class TeamPackage
     internal static PackageWalk WalkFiles(ExportSource source, CancellationToken ct = default)
     {
         var walk = new PackageWalk();
-        void Visit(string dir, string rel, int homeDepth, string? member, bool all, string? ruleSet)
+        // keep: the folder's files are carried. home: the folder's path below the member's home, for the rules.
+        void Visit(string dir, string rel, bool keep, List<string>? home)
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var file in Directory.EnumerateFiles(dir))
-            {
-                var fileRel = rel + Path.GetFileName(file);
-                if (!all && homeDepth < 0) continue;
-                if (LooksLikeCredential(fileRel)) { walk.Credentials.Add(fileRel); continue; }
-                walk.Files.Add((fileRel, file));
-            }
+            if (keep)
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    var fileRel = rel + Path.GetFileName(file);
+                    if (LooksLikeCredential(fileRel)) walk.Credentials.Add(fileRel);
+                    else walk.Files.Add((fileRel, file));
+                }
             foreach (var sub in Directory.EnumerateDirectories(dir))
             {
                 var name = Path.GetFileName(sub);
                 var subRel = rel + name + "/";
-                if (all) { Visit(sub, subRel, 0, null, true, null); continue; }
-                var parts = subRel.TrimEnd('/').Split('/');
-                // team/documents/..., team/members/<m>/home/...: nothing else of the team's folder is carried.
-                if (parts.Length == 2) { if (parts[1] is "documents" or "members") Visit(sub, subRel, parts[1] == "documents" ? -2 : -1, null, false, null); continue; }
-                if (homeDepth == -2) { Visit(sub, subRel, -2, null, false, null); continue; }
-                if (parts.Length == 3) { Visit(sub, subRel, -1, null, false, null); continue; }
-                if (parts.Length == 4) { if (parts[3] == "home") Visit(sub, subRel, 1, null, false, null); continue; }
-                var below = parts.Skip(4).ToList();
-                if (FolderRule(below, sub) is { } rule) { Measure(sub, rule); continue; }
-                Visit(sub, subRel, 1, null, false, null);
+                if (home is not null)
+                {
+                    var below = new List<string>(home) { name };
+                    if (FolderRule(below, sub) is { } rule) Measure(sub, rule);
+                    else Visit(sub, subRel, true, below);
+                }
+                else if (keep) Visit(sub, subRel, true, null);
+                else
+                {
+                    // Only team/documents and team/members/<m>/home of the team's folder are carried.
+                    var parts = subRel.TrimEnd('/').Split('/');
+                    if (parts.Length == 2 && parts[1] == "documents") Visit(sub, subRel, true, null);
+                    else if (parts.Length is 2 or 3 && parts[1] == "members") Visit(sub, subRel, false, null);
+                    else if (parts.Length == 4 && parts[3] == "home") Visit(sub, subRel, true, []);
+                }
             }
         }
         void Measure(string dir, string rule)
@@ -419,8 +423,8 @@ public static class TeamPackage
             }
             foreach (var sub in Directory.EnumerateDirectories(dir)) Measure(sub, rule);
         }
-        if (Directory.Exists(source.TeamRoot)) Visit(source.TeamRoot, "team/", 0, null, false, null);
-        if (source.TranscriptsRoot is { } transcripts && Directory.Exists(transcripts)) Visit(transcripts, "transcripts/", 0, null, true, null);
+        if (Directory.Exists(source.TeamRoot)) Visit(source.TeamRoot, "team/", false, null);
+        if (source.TranscriptsRoot is { } transcripts && Directory.Exists(transcripts)) Visit(transcripts, "transcripts/", true, null);
         walk.Files.Sort((a, b) => string.CompareOrdinal(a.Relative, b.Relative));
         walk.Credentials.Sort(StringComparer.Ordinal);
         return walk;
