@@ -1797,7 +1797,7 @@ export type BoardListParams = {
   includeCleared?: boolean;
 };
 export interface BoardList {
-  lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: number; name: string }[];
+  lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: TeamUid; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
   clearedCount?: number;
   /** The default list: uncleared Done cards in all (cards holds the newest doneLimit of them). An older core sends none. */

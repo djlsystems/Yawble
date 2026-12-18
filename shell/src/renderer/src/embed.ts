@@ -41,7 +41,7 @@ export interface EmbedNavState {
   conversations: readonly ConversationSummary[];
   teams: readonly TeamSummary[];
   conversationId: string | null;
-  teamId: number | null;
+  teamId: string | null;
   slots: RunSlots | null;
   /** A Visitor's view (remoteAccess.ts readOnly). */
   readOnly: boolean;
@@ -112,7 +112,7 @@ export interface EmbedHandlers {
   newChat(): void;
   go(view: EmbedView): void;
   logs(): void;
-  openTeam(id: number): void;
+  openTeam(id: string): void;
   openConversation(id: string): void;
   newTeam(): void;
   rename(id: string, title: string): void;
@@ -137,9 +137,8 @@ export function parseNavigate(data: unknown): EmbedNavigateTarget | null {
   switch (to.kind) {
     case 'place': return typeof to.id === 'string' && PLACE_SET.has(to.id) ? { kind: 'place', id: to.id as EmbedPlaceId } : null;
     case 'team': {
-      // A number, or its decimal string (a parent that keeps every id as text).
-      const id = typeof to.id === 'string' && /^\d+$/.test(to.id) ? Number(to.id) : to.id;
-      return typeof id === 'number' && Number.isInteger(id) ? { kind: 'team', id } : null;
+      // A team's uid string; an integer (an older parent) names no team here and is ignored.
+      return typeof to.id === 'string' && to.id ? { kind: 'team', id: to.id } : null;
     }
     case 'chat': return typeof to.id === 'string' && to.id ? { kind: 'chat', id: to.id } : null;
     case 'newTeam': return { kind: 'newTeam' };

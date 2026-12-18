@@ -15,8 +15,8 @@ import { cardPrompt, discussWithConcierge } from '../conciergeDiscuss';
 
 // A card in full, on the right: its body, its trail (oldest first), and what the person can do. There is no "send an
 // instruction" box on purpose: every edit, move or comment is told to the team's Manager, which acts on it.
-const props = defineProps<{ id: number; lanes: { id: LaneId; label: string }[]; api?: YawbleApi }>();
-const emit = defineEmits<{ close: []; changed: []; openTeam: [teamId: number] }>();
+const props = defineProps<{ id: number | string; lanes: { id: LaneId; label: string }[]; api?: YawbleApi }>();
+const emit = defineEmits<{ close: []; changed: []; openTeam: [teamId: string] }>();
 const api = resolveApi(props.api);
 
 const card = ref<BoardCardDetail | null>(null);

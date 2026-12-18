@@ -19,7 +19,7 @@ import { TEAM_KEY_RULE, teamKeyOf, teamKeyProblem } from '../teamKey';
 // member list, and the other rows offered as one-click "+ <name>" buttons under it, and the default hire list (who the
 // Manager may hire). Each member row may take a role, which fills its agent and model. Everything stays editable.
 const props = defineProps<{ api?: YawbleApi }>();
-const emit = defineEmits<{ close: []; created: [teamId: number] }>();
+const emit = defineEmits<{ close: []; created: [teamId: string] }>();
 const api = resolveApi(props.api);
 const agentOptions = useAgentOptions(api);
 

@@ -24,14 +24,14 @@ function fakeCore() {
     call: async (method: string, params?: Record<string, unknown>) => {
       calls.push({ method, params });
       switch (method) {
-        case 'app.overview': return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] } as any;
+        case 'app.overview': return { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm-1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }] } as any;
         case 'link.status': return { state: 'off', viewers: [] } as any;
         case 'agents.detect': return [{ cliId: 'claude', found: true, signIn: { status: 'signed-in', detail: null } }, { cliId: 'grok', found: true, signIn: { status: 'not-signed-in', detail: null } }] as any;
         case 'concierge.list': return conversations.map(summary) as any;
         case 'concierge.get': return JSON.parse(JSON.stringify(conversations.find((c) => c.id === params!.id))) as any; // a fresh copy, as over IPC
         case 'concierge.send': {
           const c: Conversation = {
-            id: 'c1', title: String(params!.text), cli: String(params!.cli), teamId: (params!.teamId as number) ?? null, team: 'payments',
+            id: 'c1', title: String(params!.text), cli: String(params!.cli), teamId: (params!.teamId as string) ?? null, team: 'payments',
             createdAt: '', updatedAt: '', running: true, unread: 0, watching: 0, watches: [],
             messages: [{ id: 1, role: 'user', text: String(params!.text), at: '', state: null, error: null, tools: [], cli: null }],
             turn: { conversationId: 'c1', state: 'running', text: '', tools: [], error: null },
@@ -63,13 +63,13 @@ describe('the Concierge', () => {
     const picker = w.get('[data-test=concierge-agent-picker]');
     expect(picker.attributes('title')).toBe("Change the Concierge's agent and model");
 
-    await w.get('[data-test=composer-team]').setValue('1');
+    await w.get('[data-test=composer-team]').setValue('tm-1');
     await w.get('[data-test=composer-text]').setValue('What is payments doing?');
     await w.get('[data-test=composer-text]').trigger('keydown', { key: 'Enter' });
     await flushPromises();
     await flushPromises();
     const send = core.calls.find((c) => c.method === 'concierge.send')!;
-    expect(send.params).toMatchObject({ id: null, text: 'What is payments doing?', teamId: 1 });
+    expect(send.params).toMatchObject({ id: null, text: 'What is payments doing?', teamId: 'tm-1' });
     expect(send.params).not.toHaveProperty('cli');
     expect(w.find('[data-test=concierge-hero]').exists()).toBe(false);
     expect(w.findAll('[data-test=chat-message]')[0].text()).toContain('What is payments doing?');
@@ -166,7 +166,7 @@ describe('the Concierge', () => {
     await w.get('[data-test=ask-concierge]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=concierge-hero]').exists()).toBe(true);
-    expect((w.get('[data-test=composer-team]').element as HTMLSelectElement).value).toBe('1');
+    expect((w.get('[data-test=composer-team]').element as HTMLSelectElement).value).toBe('tm-1');
   });
 });
 

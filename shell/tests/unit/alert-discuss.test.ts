@@ -10,7 +10,7 @@ import type { TeamAlert } from '../../src/shared/coreTypes';
 // Discuss with the Concierge on every bell row and on a team's alert mark: a draft naming the notification exactly.
 
 const KINDS = ['question', 'approval', 'program', 'host', 'tool', 'folder', 'action', 'sync', 'stalled', 'blocked', 'kernelMemoryWarn', 'kernelMemoryHold', 'release', 'card'];
-const alert = (kind: string, id: number, teamId: number | null = 3): TeamAlert =>
+const alert = (kind: string, id: number, teamId: string | null = 'tm-3'): TeamAlert =>
   ({ kind, id, title: `Title of ${kind} ${id}`, team: teamId == null ? null : 'Acme', teamId, at: null });
 
 beforeEach(() => { discussRequest.value = null; shownAlerts.value = []; });
@@ -21,7 +21,7 @@ describe('bell rows', () => {
     await w.get('[data-test=alert-bell-button]').trigger('click');
     await w.get('[data-test=alert-discuss]').trigger('click');
     const r = discussRequest.value!;
-    expect(r.teamId).toBe(3);
+    expect(r.teamId).toBe('tm-3');
     expect(r.text).toContain(`kind "${kind}"`);
     expect(r.text).toContain('id #42');
     expect(r.text).toContain('team Acme');
@@ -53,10 +53,10 @@ describe('bell rows', () => {
 describe('a team alert mark', () => {
   it('lists every notification behind it in one draft for that team', async () => {
     shownAlerts.value = [alert('host', 1), alert('tool', 2), alert('question', 9, 4)];
-    const w = mount(AlertMark, { props: { count: 2, teamId: 3 } });
+    const w = mount(AlertMark, { props: { count: 2, teamId: 'tm-3' } });
     await w.get('[data-test=alert-mark-discuss]').trigger('click');
     const r = discussRequest.value!;
-    expect(r.teamId).toBe(3);
+    expect(r.teamId).toBe('tm-3');
     expect(r.text).toContain('2 notifications need me');
     expect(r.text).toContain('kind "host", id #1');
     expect(r.text).toContain('kind "tool", id #2');
@@ -66,7 +66,7 @@ describe('a team alert mark', () => {
 
   it('one notification behind the mark drafts like a bell row', async () => {
     shownAlerts.value = [alert('approval', 8)];
-    const w = mount(AlertMark, { props: { count: 1, teamId: 3 } });
+    const w = mount(AlertMark, { props: { count: 1, teamId: 'tm-3' } });
     await w.get('[data-test=alert-mark-discuss]').trigger('click');
     expect(discussRequest.value!.text).toContain('Explain why this needs me and what I should do.');
     expect(discussRequest.value!.text).toContain('id #8');

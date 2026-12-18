@@ -7,7 +7,7 @@ import { alertsPrompt, discussWithConcierge } from '../conciergeDiscuss';
 // team's row in the sidebar and on its tile in the Teams list, so it reads the same wherever it shows.
 // With a teamId the mark has a small x that removes that team's alerts (a role=button span: the mark sits inside the
 // team's own button, which cannot hold another button).
-const props = defineProps<{ count: number; size?: number; teamId?: number }>();
+const props = defineProps<{ count: number; size?: number; teamId?: string }>();
 function discuss(e: Event) {
   e.preventDefault();
   e.stopPropagation();

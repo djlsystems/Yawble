@@ -13,7 +13,7 @@ import { REMOTE_THEME_KEY, createTheme, pageThemeEnv } from '../../src/renderer/
 
 const OVERVIEW = {
   slots: { running: 1, limit: 4, queued: 0 },
-  teams: [{ id: 7, name: 'Alpha', archived: false, running: 0, queued: 0, paused: false, members: 2 }],
+  teams: [{ id: 'tm-7', name: 'Alpha', archived: false, running: 0, queued: 0, paused: false, members: 2 }],
 };
 const CHATS = [{ id: 'c1', title: 'First chat', updatedAt: '2026-11-20T00:00:00Z' }];
 
@@ -129,9 +129,9 @@ describe('embed mode in the window (App.vue)', { timeout: 30_000 }, () => {
     const { send, navs, calls } = await page('?embed=1&theme=dark');
     await send({ type: 'yawble.navigate', to: { kind: 'place', id: 'documents' } });
     expect(navs().at(-1)!.places.find((p: any) => p.active)?.id).toBe('documents');
-    await send({ type: 'yawble.navigate', to: { kind: 'team', id: 7 } });
+    await send({ type: 'yawble.navigate', to: { kind: 'team', id: 'tm-7' } });
     expect(navs().at(-1)!.teams[0].active).toBe(true);
-    await send({ type: 'yawble.navigate', to: { kind: 'team', id: 999 } }); // not in the state: ignored
+    await send({ type: 'yawble.navigate', to: { kind: 'team', id: 'tm-999' } }); // not in the state: ignored
     expect(navs().at(-1)!.teams[0].active).toBe(true);
     await send({ type: 'yawble.navigate', to: { kind: 'chat', id: 'c1' } });
     expect(navs().at(-1)!.chats[0].active).toBe(true);

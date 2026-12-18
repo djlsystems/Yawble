@@ -97,7 +97,7 @@ export function setTeamAgents(team: string, agents: (string | null | undefined)[
   if (JSON.stringify(teamAgents.value[key] ?? []) !== JSON.stringify(next)) teamAgents.value = { ...teamAgents.value, [key]: next };
 }
 /** Reads the members' agents of every team while an agent-account hold is active (otherwise no team needs them). */
-export async function loadTeamAgents(api: YawbleApi, teams: { id: number; name: string }[]): Promise<void> {
+export async function loadTeamAgents(api: YawbleApi, teams: { id: string; name: string }[]): Promise<void> {
   if (!usageHolds.value.some((h) => h.scope === 'agent')) return;
   await Promise.all(teams.map(async (t) => {
     try {

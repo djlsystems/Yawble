@@ -19,7 +19,7 @@ import { confirmState } from '../../src/renderer/src/confirm';
 enableAutoUnmount(afterEach);
 
 const at = '2026-11-20T09:00:00Z';
-const team = (id: number, name: string, extra: Partial<TeamSummary> = {}): TeamSummary =>
+const team = (id: string, name: string, extra: Partial<TeamSummary> = {}): TeamSummary =>
   ({ id, name, repoPath: null, members: 3, running: 0, queued: 0, ...extra });
 const chat = (id: string, title: string, extra: Partial<ConversationSummary> = {}): ConversationSummary =>
   ({ id, title, cli: 'claude', teamId: null, team: null, createdAt: at, updatedAt: at, running: false, unread: 0, watching: 0, ...extra });
@@ -27,7 +27,7 @@ const chat = (id: string, title: string, extra: Partial<ConversationSummary> = {
 const base = (): EmbedNavState => ({
   view: 'concierge',
   conversations: [chat('c1', 'Plan the release'), chat('c2', 'Ask about logs')],
-  teams: [team(1, 'payments', { running: 2 }), team(2, 'docs', { queued: 1 }), team(3, 'infra', { paused: true }), team(4, 'web')],
+  teams: [team('tm-1', 'payments', { running: 2 }), team('tm-2', 'docs', { queued: 1 }), team('tm-3', 'infra', { paused: true }), team('tm-4', 'web')],
   conversationId: 'c1',
   teamId: null,
   slots: { running: 2, limit: 4, queued: 1 },
@@ -126,18 +126,18 @@ describe('buildNav: the sidebar as data', () => {
     expect(buildNav({ ...base(), view: 'settings' }).places.some((p) => p.active)).toBe(false);
   });
   it('teams: dots by teamState, running count as badge, the open team active', () => {
-    const nav = buildNav({ ...base(), view: 'teams', teamId: 2 });
+    const nav = buildNav({ ...base(), view: 'teams', teamId: 'tm-2' });
     expect(nav.teams).toEqual([
-      { id: 1, name: 'payments', dot: 'running', badge: 2, active: false },
-      { id: 2, name: 'docs', dot: 'queued', badge: null, active: true },
-      { id: 3, name: 'infra', dot: 'paused', badge: null, active: false },
-      { id: 4, name: 'web', dot: 'idle', badge: null, active: false },
+      { id: 'tm-1', name: 'payments', dot: 'running', badge: 2, active: false },
+      { id: 'tm-2', name: 'docs', dot: 'queued', badge: null, active: true },
+      { id: 'tm-3', name: 'infra', dot: 'paused', badge: null, active: false },
+      { id: 'tm-4', name: 'web', dot: 'idle', badge: null, active: false },
     ]);
     // Another screen: no team is active even with a teamId kept.
-    expect(buildNav({ ...base(), view: 'board', teamId: 2 }).teams.some((t) => t.active)).toBe(false);
+    expect(buildNav({ ...base(), view: 'board', teamId: 'tm-2' }).teams.some((t) => t.active)).toBe(false);
   });
   it('a team with an open decision has the waiting dot; running still wins', () => {
-    const nav = buildNav({ ...base(), teams: [team(1, 'asks', { waiting: 1 }), team(2, 'busy', { waiting: 1, running: 1 }), team(3, 'held', { waiting: 1, paused: true })] });
+    const nav = buildNav({ ...base(), teams: [team('tm-1', 'asks', { waiting: 1 }), team('tm-2', 'busy', { waiting: 1, running: 1 }), team('tm-3', 'held', { waiting: 1, paused: true })] });
     expect(nav.teams.map((t) => t.dot)).toEqual(['waiting', 'running', 'waiting']);
   });
   it('the same dots as Sidebar.vue draws', () => {
@@ -181,16 +181,16 @@ describe('buildNav: the sidebar as data', () => {
 describe('parsing the cloud\'s messages', () => {
   it('navigate: every kind, and malformed ones refused', () => {
     expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'place', id: 'board' } })).toEqual({ kind: 'place', id: 'board' });
-    expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'team', id: 2 } })).toEqual({ kind: 'team', id: 2 });
-    // The cloud keeps every nav id as text: a decimal string is the same team.
-    expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'team', id: '2' } })).toEqual({ kind: 'team', id: 2 });
+    expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'team', id: 'tm-2' } })).toEqual({ kind: 'team', id: 'tm-2' });
+    // A team is its uid string; an old integer (a parent from before the uid change) names no team and is refused.
+    expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'team', id: 2 } })).toBeNull();
     expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'chat', id: 'c1' } })).toEqual({ kind: 'chat', id: 'c1' });
     expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'newTeam' } })).toEqual({ kind: 'newTeam' });
     expect(parseNavigate({ type: 'yawble.navigate', to: { kind: 'chatAction', id: 'c1', action: 'delete' } })).toEqual({ kind: 'chatAction', id: 'c1', action: 'delete' });
     for (const bad of [
       null, 'yawble.navigate', { type: 'yawble.navigate' }, { type: 'yawble.nav', to: { kind: 'newTeam' } },
       { type: 'yawble.navigate', to: { kind: 'place', id: 'settings' } }, { type: 'yawble.navigate', to: { kind: 'place', id: 'kanban' } },
-      { type: 'yawble.navigate', to: { kind: 'team', id: '2x' } }, { type: 'yawble.navigate', to: { kind: 'team', id: 1.5 } },
+      { type: 'yawble.navigate', to: { kind: 'team', id: '' } }, { type: 'yawble.navigate', to: { kind: 'team', id: 1.5 } },
       { type: 'yawble.navigate', to: { kind: 'chat', id: '' } }, { type: 'yawble.navigate', to: { kind: 'chatAction', id: 'c1', action: 'archive' } },
       { type: 'yawble.navigate', to: { kind: 'open', id: 'x' } },
     ]) expect(parseNavigate(bad)).toBeNull();
@@ -224,7 +224,7 @@ describe('navigate does what the same sidebar click does', () => {
     ...(['concierge', 'teams', 'goals', 'backlog', 'deliverables', 'board', 'documents', 'monitor'] as const).map((v) =>
       [v, { kind: 'place', id: v }, async (w: ReturnType<typeof mount>) => { await w.get(`[data-test=nav-${v}]`).trigger('click'); }] as [string, unknown, (w: ReturnType<typeof mount>) => Promise<void>]),
     ['logs', { kind: 'place', id: 'logs' }, async (w) => { await w.get('[data-test=nav-logs]').trigger('click'); }],
-    ['team', { kind: 'team', id: 2 }, async (w) => { await w.findAll('[data-test=team-item]')[1].trigger('click'); }],
+    ['team', { kind: 'team', id: 'tm-2' }, async (w) => { await w.findAll('[data-test=team-item]')[1].trigger('click'); }],
     ['chat', { kind: 'chat', id: 'c2' }, async (w) => { await w.findAll('[data-test=chat-item] button.open')[1].trigger('click'); }],
     ['newTeam', { kind: 'newTeam' }, async (w) => { await w.get('[data-test=new-team]').trigger('click'); }],
   ];
@@ -285,7 +285,7 @@ describe('navigate does what the same sidebar click does', () => {
     const confirm = vi.fn(async () => true);
     const askTitle = vi.fn(async () => 'x');
     const ro = { ...s, readOnly: true };
-    await dispatchNavigate({ kind: 'team', id: 99 }, s, h);
+    await dispatchNavigate({ kind: 'team', id: 'tm-99' }, s, h);
     await dispatchNavigate({ kind: 'chat', id: 'nope' }, s, h);
     await dispatchNavigate({ kind: 'chatAction', id: 'nope', action: 'delete' }, s, h, { confirm, askTitle });
     await dispatchNavigate({ kind: 'newTeam' }, ro, h);
@@ -382,10 +382,10 @@ describe('the bridge', () => {
     const { h, calls } = fakeHandlers();
     const b = startEmbedBridge({ state: base, handlers: h, win: f.win, root });
     f.send({ type: 'yawble.navigate', to: { kind: 'place', id: 'monitor' } });
-    f.send({ type: 'yawble.navigate', to: { kind: 'team', id: 1 } });
+    f.send({ type: 'yawble.navigate', to: { kind: 'team', id: 'tm-1' } });
     f.send({ type: 'yawble.navigate', to: { kind: 'chat', id: 'c2' } });
     f.send({ type: 'yawble.theme', theme: 'light' });
-    expect(calls).toEqual([['go', 'monitor'], ['openTeam', 1], ['openConversation', 'c2']]);
+    expect(calls).toEqual([['go', 'monitor'], ['openTeam', 'tm-1'], ['openConversation', 'c2']]);
     expect(root.getAttribute('data-theme')).toBe('light');
     f.send({ type: 'yawble.theme', theme: 'dark' });
     expect(root.getAttribute('data-theme')).toBe('dark');

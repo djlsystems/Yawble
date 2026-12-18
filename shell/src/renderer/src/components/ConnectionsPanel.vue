@@ -59,8 +59,8 @@ async function loadEmails() {
   try { emails.value = await api.call('integrations.emailList', {}); } catch { emails.value = []; }
 }
 const mailboxOf = (c: Connection) => emails.value.find((e) => e.connectionId === c.id) ?? null;
-const mailboxOn = (c: Connection, teamId: number) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
-async function setMailboxTeam(c: Connection, teamId: number, on: boolean) {
+const mailboxOn = (c: Connection, teamId: string) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
+async function setMailboxTeam(c: Connection, teamId: string, on: boolean) {
   if (!begin(c.id, 'mailbox')) return;
   error.value = null;
   try {
