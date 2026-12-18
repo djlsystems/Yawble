@@ -79,8 +79,8 @@ const cards = ref<Card[]>([]);
 const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name)));
 const decisions = ref<Decision[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
-const declineNote = ref<Record<number, string>>({});
-const answers = ref<Record<number, string>>({});
+const declineNote = ref<Record<string, string>>({});
+const answers = ref<Record<string, string>>({});
 const tell = ref('');
 const told = ref<string | null>(null);
 const error = ref<string | null>(null);
@@ -136,7 +136,7 @@ function refreshOldIfDue(id: TeamUid) {
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
 /** Closed as obsolete: off the list at once; the "changed" that follows reads it again (act). */
-function oldClosed(seq: number) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
+function oldClosed(seq: string) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
 /** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
 async function refresh(withBottleneck = true) {
   const id = props.team.id;
@@ -227,7 +227,7 @@ const answer = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
 }, 'answer')();
 // A question's quick answers: Approve, or Approve and remember it for the team (a standing approval the Manager is
 // told in every run), or take it to the Concierge to talk it through first.
-const remembering = ref<Record<number, string>>({});
+const remembering = ref<Record<string, string>>({});
 const approveDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Approved.' }), 'approve')();
 // A question that offers numbered options gets a button per option instead of Approve (an "Approved." to a choice
 // says nothing about which one). The answer names the option and repeats it, so the agent cannot misread it.

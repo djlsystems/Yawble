@@ -23,7 +23,7 @@ const props = defineProps<{
   agents: AgentOption[];
   agentsLoaded?: boolean;
   defaultCli: string;
-  focusTeamId: number | null;
+  focusTeamId: string | null;
   api?: YawbleApi;
   /** Text to start a new chat with (a team's question to discuss), put in the box for the person to finish and send. */
   draft?: string | null;
@@ -43,7 +43,7 @@ const pending = ref<ConciergeMessage | null>(null); // the person's message, sho
 const turn = ref<ConciergeTurnEvent | null>(null);
 const error = ref<string | null>(null);
 const cli = ref(props.defaultCli);
-const teamId = ref<number | null>(props.focusTeamId);
+const teamId = ref<string | null>(props.focusTeamId);
 const scroller = ref<HTMLElement | null>(null);
 const composer = ref<InstanceType<typeof Composer> | null>(null);
 let off: (() => void) | null = null;
@@ -93,7 +93,7 @@ async function load() {
     pending.value = null;
     turn.value = c.turn;
     cli.value = c.cli;
-    teamId.value = c.teamId;
+    teamId.value = typeof c.teamId === 'string' ? c.teamId : null;
     if (c.unread > 0) void markRead();
     await scrollDown();
   } catch (e) {
@@ -133,7 +133,7 @@ function stop() {
   return work.run('stop', async () => { try { await api.call('concierge.stop', { id }); } catch (e) { error.value = errorText(e); } });
 }
 
-async function changeTeam(id: number | null) {
+async function changeTeam(id: string | null) {
   teamId.value = id;
   if (!props.conversationId) return;
   try { await api.call('concierge.setTeam', { id: props.conversationId, teamId: id }); emit('changed'); } catch (e) { error.value = errorText(e); }

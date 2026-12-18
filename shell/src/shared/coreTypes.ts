@@ -437,10 +437,10 @@ export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */
 export interface NeedsYouList { entries: NeedsYouEntry[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
-export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: number[] }
+export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: Ident[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
 export interface DeliverableSummary {
-  id: number; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
+  id: Ident; teamId?: TeamUid; title: string; owner: string | null; state: DeliverableState; undeclared: boolean;
   busy: string[]; ending: string | null; startedAt: string; lastAt: string; messages: number;
   /** An ended deliverable's recorded end; for an expired one its last real activity, not the expiry time (older cores: absent). */
   endedAt?: string | null;
@@ -448,15 +448,15 @@ export interface DeliverableSummary {
   expiredAt?: string | null;
   /** When an open, idle deliverable would expire; null when it is not idle (a run, a wake or a trigger is pending). */
   expiresAt?: string | null;
-  /** The question an open deliverable waits on the person for (its number), when the core names one. */
-  question?: number | null;
+  /** The question an open deliverable waits on the person for (its identifier, KEY-M12), when the core names one. */
+  question?: Ident | null;
   /** Its overall time and breakdown, computed by the core (older cores: absent). */
   time?: ItemTime | null;
   /**
    * A Manager's retrospective: the completed deliverable it looks back on; null (older cores: absent) for any other. The
    * lists leave retrospectives out unless asked ({ retros: true } on bus.deliverables and deliverables.list).
    */
-  retroOf?: number | null;
+  retroOf?: Ident | null;
   /** The warning on an open deliverable about to expire that waits on the person's answer; null otherwise (older cores: absent). */
   expiryWarning?: string | null;
   /**
@@ -605,7 +605,8 @@ export interface DeliverableMember {
   kernelMemoryHold?: KernelMemoryHold | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
-export interface DeliverableRow extends DeliverableSummary {
+export interface DeliverableRow extends Omit<DeliverableSummary, 'id'> {
+  id: Ident;
   ownerId: number | null;
   team: string; teamId: TeamUid;
   status: DeliverableRowStatus;
@@ -635,7 +636,7 @@ export interface DeliverablesListAnswer {
   now: string;
 }
 /** waiting: as BoardCard's (a finished card outside Done waits on the Manager); an older core sends none. */
-export interface DeliverableCardRow { id: number; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
+export interface DeliverableCardRow { id: Ident; title: string; lane: LaneId; member: string | null; status: CardStatus | string; time?: ItemTime | null; waiting?: CardWaiting | null }
 export type DeliverableMessageKind = 'instruction' | 'progress' | 'handback' | 'blocked' | 'decision' | 'completed' | 'failed' | 'stopped' | 'done' | 'closed' | 'expired';
 export interface DeliverableMessage { seq: number; at: string; kind: DeliverableMessageKind | string; from: string | null; member: string | null; text: string | null }
 export interface DeliverableDetail { deliverable: DeliverableRow; cards: DeliverableCardRow[]; messages: DeliverableMessage[]; spec: string | null; backlog: boolean }
@@ -1540,7 +1541,7 @@ export interface DecisionOption {
  * them; an older decision has only question. bus.answer takes { teamId, seq, text, optionIndex? } (0-based).
  */
 export interface Decision {
-  seq: number; from: string; question: string; deliverable: Ident; at: string;
+  seq: Ident; teamId: TeamUid; from: string; question: string; deliverable: Ident; at: string;
   summary?: string | null; options?: DecisionOption[] | null; details?: string | null;
   /** When the deliverable this question holds open expires, and its warning, when this is the question it waits on; else null. */
   expiresAt?: string | null; expiryWarning?: string | null;
@@ -1797,7 +1798,7 @@ export type BoardListParams = {
   includeCleared?: boolean;
 };
 export interface BoardList {
-  lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: number; name: string }[];
+  lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: TeamUid; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
   clearedCount?: number;
   /** The default list: uncleared Done cards in all (cards holds the newest doneLimit of them). An older core sends none. */
@@ -1888,10 +1889,10 @@ export interface BacklogDeleted { deleted: boolean }
 export interface MessageImage { name?: string; base64?: string; uploadId?: string }
 /** A bus message as stored: what bus.closeDeliverable and bus.nudgeDeliverable answer. */
 export interface BusMessage {
-  seq: number; type: string;
+  seq: Ident; teamId: TeamUid; type: string;
   // free-form: the message's own payload as JSON text; its shape depends on `type` (the core writes it per message kind).
   payload: string;
-  source: string; correlationId: number; causationSeq: number | null; depth: number; occurredAt: string;
+  source: string; correlationId: Ident; causationSeq: number | null; depth: number; occurredAt: string;
 }
 /**
  * bus.answer params: text is required unless optionIndex (0-based) picks one of the question's options. A question in
@@ -1899,8 +1900,8 @@ export interface BusMessage {
  * without it the core refuses with code "reopen_needed" and the sentence to ask the person.
  */
 export type BusAnswerParams =
-  | { teamId: TeamUid; seq: number; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
-  | { teamId: TeamUid; seq: number; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
+  | { teamId: TeamUid; seq: Ident; text: string; optionIndex?: undefined; images?: MessageImage[]; reopen?: boolean }
+  | { teamId: TeamUid; seq: Ident; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
 /**
  * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
  * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
@@ -1912,9 +1913,9 @@ export interface OldDecision extends Decision {
   age: string;
 }
 /** bus.answer: the answer's message seq, and the option's action when one was applied. */
-export interface BusAnswerResult { seq: number; applied?: string }
+export interface BusAnswerResult { seq: Ident; teamId: TeamUid; applied?: string }
 /** bus.tellManager: the instruction's seq and the deliverable it opened or joined. */
-export interface TellManagerResult { seq: number; deliverable: Ident }
+export interface TellManagerResult { seq: Ident; teamId: TeamUid; deliverable: Ident }
 /**
  * One rate or usage hold (bus.usageHolds). scope "agent": every member on that agent account (key
  * "agent:<cli>/<credential>") waits, in every team; "member": only that member. until is null for an untimed hold
@@ -1923,7 +1924,7 @@ export interface TellManagerResult { seq: number; deliverable: Ident }
  * "time", "completed", "person", "available" or "superseded".
  */
 export interface UsageHold {
-  failedSeq: number;
+  failedSeq: Ident;
   deliverable: Ident;
   member: string;
   key: string;
@@ -2169,7 +2170,7 @@ export interface MonitorMemberCard {
 }
 
 /** monitor.snapshot: every team in app.overview's order, with its members' cards. */
-export interface MonitorSnapshotTeam { id: number; name: string; members: MonitorMemberCard[] }
+export interface MonitorSnapshotTeam { id: TeamUid; name: string; members: MonitorMemberCard[] }
 
 /** A feed row's kind; "stopped" is a failed run whose class is stopped. */
 export type MonitorFeedKind = 'instruction' | 'completed' | 'failed' | 'stopped' | 'handback' | 'progress' | 'blocked' | 'decision' | 'done';
@@ -2260,7 +2261,7 @@ export interface PolicyGlobalInput {
 // ---- skills ----
 
 /** skills.save: adds or replaces a custom skill by name in its scope (teamId null or absent: every team). roles: manager, member or any. */
-export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId?: TeamUid | null };
+export type SkillSaveParams = { name: string; description: string; body: string; roles?: string[]; teamId: TeamUid | null };
 
 // ---- tasks ----
 

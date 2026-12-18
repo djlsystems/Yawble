@@ -21,7 +21,7 @@ const props = defineProps<{
   /** The agent CLIs have been looked for (an empty list then means none is installed). */
   agentsLoaded?: boolean;
   cli: string;
-  teamId: number | null;
+  teamId: string | null;
   running: boolean;
   /** Stop was clicked and the core has not answered yet: the Stop button is held with a spinner. */
   stopping?: boolean;
@@ -32,7 +32,7 @@ const props = defineProps<{
   /** The chat this box writes to: its unsent text is kept under this key and shown again when the box is rebuilt. */
   draftKey?: string;
 }>();
-const emit = defineEmits<{ send: [text: string, images: { name: string; base64: string }[], previews: AttachedImage[]]; stop: []; 'update:cli': [cli: string]; 'update:teamId': [teamId: number | null]; pickers: [open: boolean] }>();
+const emit = defineEmits<{ send: [text: string, images: { name: string; base64: string }[], previews: AttachedImage[]]; stop: []; 'update:cli': [cli: string]; 'update:teamId': [teamId: string | null]; pickers: [open: boolean] }>();
 
 const text = ref(props.draftKey ? draftOf(props.draftKey) : '');
 const box = ref<HTMLTextAreaElement | null>(null);
@@ -52,7 +52,7 @@ const pickersTitle = computed(() => {
   const agent = props.agents.find((a) => a.id === props.cli)?.label ?? props.cli;
   return `Team: ${team} · Agent: ${agent}`;
 });
-function pickTeam(e: Event) { const v = (e.target as HTMLSelectElement).value; emit('update:teamId', v ? Number(v) : null); }
+function pickTeam(e: Event) { const v = (e.target as HTMLSelectElement).value; emit('update:teamId', v || null); }
 
 function grow() {
   const el = box.value;
@@ -144,7 +144,7 @@ onMounted(() => { grow(); if (props.autofocus && !phone.value) focus(); });
       <label class="pick" title="The team in focus for this chat">
         <Icon name="teams" :size="15" />
         <select :value="teamId ?? ''" data-test="composer-team"
-          @change="emit('update:teamId', ($event.target as HTMLSelectElement).value ? Number(($event.target as HTMLSelectElement).value) : null)">
+          @change="emit('update:teamId', ($event.target as HTMLSelectElement).value || null)">
           <option value="">All teams</option>
           <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
         </select>

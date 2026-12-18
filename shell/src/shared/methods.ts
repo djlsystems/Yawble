@@ -295,7 +295,7 @@ export const CORE_METHODS = {
   'backlog.position': m<{ id: number; after?: number | null; before?: number | null }, BacklogItem[]>(),
   'backlog.restore': m<{ id: number }, BacklogItem>(),
 
-  'board.card': m<{ id: number }, BoardCardDetail>(),
+  'board.card': m<{ id: number | Ident }, BoardCardDetail>(),
   'board.clearDone': m<{ ids: number[] }, { cleared: number }>(),
   'board.comment': m<{ id: number; text: string }, BoardCardDetail>(),
   'board.edit': m<{ id: number; title?: string; status?: CardStatus; note?: string }, BoardCardDetail>(),
@@ -308,7 +308,7 @@ export const CORE_METHODS = {
   'bus.closeDeliverable': m<{ teamId: TeamUid; deliverable: Ident; reason?: string | null }, BusMessage>(),
   'bus.decisions': m<{ teamId: TeamUid }, Decision[]>(),
   'bus.oldDecisions': m<{ teamId: TeamUid }, OldDecision[]>(),
-  'bus.closeObsolete': m<{ teamId: TeamUid; seq: number }, { seq: number }>(),
+  'bus.closeObsolete': m<{ teamId: TeamUid; seq: Ident }, { teamId: TeamUid; seq: Ident }>(),
   'bus.deliverableExtend': m<{ deliverable: Ident; teamId?: TeamUid }, DeliverableSummary>(),
   'bus.deliverables': m<{ teamId: TeamUid; limit?: number; retros?: boolean }, DeliverableSummary[]>(),
   'bus.nudgeDeliverable': m<{ teamId: TeamUid; deliverable: Ident; note?: string | null }, BusMessage>(),

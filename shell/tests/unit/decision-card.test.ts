@@ -39,7 +39,7 @@ const oldQuestion = 'Part 2 verify: build, isolation and outbound checks behaved
   + 'test run repeated, or tell me to skip it and close without the test run.';
 
 const newDecision = (over: Partial<DecisionOption> = {}): Decision => ({
-  seq: 41, from: 'Manager', deliverable: 7, at: '', question: oldQuestion,
+  seq: 'HW-M41', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D7', at: '', question: oldQuestion,
   summary: 'Tests can\'t run: the sandbox blocks localhost. Turn it on for this team?',
   details: 'Results:\n\n1. Build: succeeded.\n2. dotnet test (VSTest): failed.',
   options: [
@@ -121,7 +121,7 @@ describe('the decision card', () => {
     await flushPromises();
     await w.get('[data-test=decision-choice-0]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 41, optionIndex: 0, text: '' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 'HW-M41', optionIndex: 0, text: '' });
   });
 
   it('an option with words typed sends only the typed words; the core puts the reply first, once', async () => {
@@ -131,7 +131,7 @@ describe('the decision card', () => {
     await w.get('[data-test=decision-choice-1]').trigger('click');
     await flushPromises();
     const params = calls.find((c) => c.method === 'bus.answer')?.params;
-    expect(params).toEqual({ teamId: 3, seq: 41, optionIndex: 1, text: 'Then close the card.' });
+    expect(params).toEqual({ teamId: 3, seq: 'HW-M41', optionIndex: 1, text: 'Then close the card.' });
     expect(params.text).not.toContain('Skip the test run');
   });
 
@@ -162,7 +162,7 @@ describe('the decision card', () => {
   });
 
   it('the long question: the ask first, Approve and Skip (no "1. Build" buttons), findings under Details', async () => {
-    const { w, calls } = mountView({ seq: 40, from: 'Manager', deliverable: 7, at: '', question: oldQuestion });
+    const { w, calls } = mountView({ seq: 'HW-M40', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D7', at: '', question: oldQuestion });
     await flushPromises();
     expect(w.get('[data-test=decision-question]').text().startsWith('Do you want to turn on Allow localhost (macOS)')).toBe(true);
     expect(w.findAll('[data-test^=decision-option-]')).toHaveLength(0);
@@ -170,7 +170,7 @@ describe('the decision card', () => {
     expect(w.get('[data-test=decision-details-body]').text()).toContain('Loopback to host port 9999');
     await w.get('[data-test=decision-skip]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 40, text: 'Skip it.' });
+    expect(calls.find((c) => c.method === 'bus.answer')?.params).toEqual({ teamId: 3, seq: 'HW-M40', text: 'Skip it.' });
   });
 });
 
