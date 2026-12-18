@@ -67,7 +67,7 @@ const leaseTitle = computed(() => {
       <span v-if="retried" class="badge retry" title="The person allowed a host this card's work was refused, and the work was retried there" data-test="card-retry">{{ retried }}</span>
       <span v-if="card.awaitingManager" class="badge waiting" title="You changed this card; the Manager has not acted on it yet">awaiting Manager</span>
       <span v-if="card.trailCount" class="muted small updates" :title="`${card.trailCount} update${card.trailCount === 1 ? '' : 's'}`">{{ card.trailCount }} update{{ card.trailCount === 1 ? '' : 's' }}</span>
-      <OverallTime v-if="time" class="time" :time="time" :target="{ kind: 'card', id: card.id, title: card.title, team: card.team }" />
+      <OverallTime v-if="time" class="time" :time="time" :target="{ kind: 'card', id: String(card.id), title: card.title, team: card.team }" />
     </div>
     <LeftOutActions v-if="leftOut" :id="card.id" :member="card.member ?? null" :label="leftOut.label" @changed="emit('changed')" />
 

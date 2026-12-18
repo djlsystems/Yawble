@@ -68,7 +68,7 @@ async function simple(method: 'backlog.archive' | 'backlog.restore' | 'backlog.d
 // The teams this item went to, newest dispatch first, once each (a deleted team has no links).
 const teamLinks = computed(() => {
   if (props.info?.id !== props.item.id) return [];
-  const seen = new Set<number>();
+  const seen = new Set<TeamUid>();
   const out: { teamId: TeamUid; team: string; deliverable: Ident }[] = [];
   for (const d of props.info?.dispatches ?? []) {
     if (d.teamId === null || d.teamGone || seen.has(d.teamId)) continue;
