@@ -46,6 +46,20 @@ const settle = async (ms = 300) => { await new Promise((r) => setTimeout(r, ms))
 const applyDisabled = (w: VueWrapper) => (w.get('[data-test=import-apply]').element as HTMLButtonElement).disabled;
 
 describe('Import team', () => {
+  it('shows one line per left-out rule with its count and size, and none when leftOut is missing', async () => {
+    const withRules = { ...base, leftOut: [{ rule: 'tool caches', count: 12345, bytes: 3.2 * 1024 ** 3 }, { rule: 'build output', count: 1, bytes: 5 * 1024 ** 2 }] };
+    const a = mountDialog(() => withRules);
+    await a.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    const lines = a.w.findAll('[data-test=import-left-out]').map((l) => l.text());
+    expect(lines).toEqual(['Tool caches left out: 12,345 files, 3.2 GB.', 'Build output left out: 1 file, 5 MB.']);
+    expect(a.w.get('[data-test=import-not-carried]').text()).toContain('connections');
+    const b = mountDialog(() => base);
+    await b.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    expect(b.w.findAll('[data-test=import-left-out]').length).toBe(0);
+  });
+
   it('shows what the file holds and imports it when nothing blocks', async () => {
     const { w, of } = mountDialog(() => base);
     expect(applyDisabled(w)).toBe(true);
