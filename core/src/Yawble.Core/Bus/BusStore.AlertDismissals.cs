@@ -19,7 +19,7 @@ public sealed partial class BusStore
     public static readonly IReadOnlyCollection<string> DismissableKinds =
     [
         "question", "stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",
-        "approval", "program", "host", "tool", "folder", "action", "release", "card",
+        "approval", "program", "host", "tool", "folder", "action", "release", "card", "package",
     ];
 
     /// <summary>The kept dismissals, oldest first; none when nothing is kept or the kept text does not read.</summary>

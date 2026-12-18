@@ -21,15 +21,13 @@ const already: ImportPreviewAnswer = {
   ...base, canImport: false, issues: [{ code: 'already_here', message: 'This team is already on this computer.', blocking: true }],
 };
 
-function mountDialog(preview: (p: any) => ImportPreviewAnswer, progress?: () => any, hold?: () => Promise<void>) {
+function mountDialog(preview: (p: any) => ImportPreviewAnswer, hold?: () => Promise<void> | void) {
   const calls: { method: string; params: any }[] = [];
   const api = {
     call: async (method: string, params?: any) => {
-      if (method !== 'teams.packageProgress') calls.push({ method, params });
+      calls.push({ method, params });
       if (method === 'teams.importPreview') return preview(params);
-      if (method === 'teams.packageProgress') return progress?.() ?? { op: null, step: null, percent: 0, running: false };
-      if (method === 'teams.importApply') await hold?.();
-      if (method === 'teams.importApply') return { teamId: 9, name: params.name ?? 'Alpha', key: 'ALP', needs: ['Enter the value of TOKEN again'] };
+      if (method === 'teams.importStart') { await hold?.(); return { opId: 'op1' }; }
       throw new Error(`unexpected ${method}`);
     },
     onEvent: () => () => {},
@@ -46,6 +44,20 @@ const settle = async (ms = 300) => { await new Promise((r) => setTimeout(r, ms))
 const applyDisabled = (w: VueWrapper) => (w.get('[data-test=import-apply]').element as HTMLButtonElement).disabled;
 
 describe('Import team', () => {
+  it('shows one line per left-out rule with its count and size, and none when leftOut is missing', async () => {
+    const withRules = { ...base, leftOut: [{ rule: 'tool caches', count: 12345, bytes: 3.2 * 1024 ** 3 }, { rule: 'build output', count: 1, bytes: 5 * 1024 ** 2 }] };
+    const a = mountDialog(() => withRules);
+    await a.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    const lines = a.w.findAll('[data-test=import-left-out]').map((l) => l.text());
+    expect(lines).toEqual(['Tool caches left out: 12,345 files, 3.2 GB.', 'Build output left out: 1 file, 5 MB.']);
+    expect(a.w.get('[data-test=import-not-carried]').text()).toContain('connections');
+    const b = mountDialog(() => base);
+    await b.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    expect(b.w.findAll('[data-test=import-left-out]').length).toBe(0);
+  });
+
   it('shows what the file holds and imports it when nothing blocks', async () => {
     const { w, of } = mountDialog(() => base);
     expect(applyDisabled(w)).toBe(true);
@@ -58,29 +70,35 @@ describe('Import team', () => {
     expect(applyDisabled(w)).toBe(false);
     await w.get('[data-test=import-apply]').trigger('click');
     await flushPromises();
-    expect(of('teams.importApply')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
-    expect(w.get('[data-test=import-needs]').text()).toContain('TOKEN');
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
+    expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('shows the step and a bar from the core progress while it imports', async () => {
+  it('starts the import in the background (teams.importStart), closes at once and shows no progress of its own', async () => {
     let release: () => void = () => {};
-    let now: any = { op: 'import', step: 'checking', percent: 10, running: true };
-    const { w } = mountDialog(() => base, () => now, () => new Promise<void>((r) => { release = r; }));
+    const { w, of } = mountDialog(() => base, () => new Promise<void>((r) => { release = r; }));
     await w.get('[data-test=import-pick]').trigger('click');
     await flushPromises();
     await w.get('[data-test=import-apply]').trigger('click');
-    await new Promise((r) => setTimeout(r, 100));
-    await flushPromises();
-    expect(w.get('[data-test=import-step]').text()).toBe('Checking the file…');
-    now = { op: 'import', step: 'files', percent: 55, running: true };
-    await new Promise((r) => setTimeout(r, 500));
-    await flushPromises();
-    expect((w.get('[data-test=import-bar]').element as HTMLProgressElement).value).toBe(55);
-    release();
     await flushPromises();
     expect(w.find('[data-test=import-progress]').exists()).toBe(false);
+    expect(w.emitted('close')).toBeUndefined();
+    release();
+    await flushPromises();
+    expect(of('teams.importStart')).toHaveLength(1);
+    expect(w.emitted('close')).toHaveLength(1);
+    expect(w.emitted('started')).toHaveLength(1);
   });
 
+  it('a refused start (busy) is shown inside the dialog, which stays open', async () => {
+    const { w } = mountDialog(() => base, () => { throw new Error('An import is already running for this team.'); });
+    await w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=import-failure]').text()).toBe('An import is already running for this team.');
+    expect(w.emitted('close')).toBeUndefined();
+  });
   it('a name that clashes blocks Import, prefills a free name and checks each typed name again', async () => {
     const { w, of } = mountDialog((p) => (p.name === 'Alpha (2)' || p.name === 'Beta' ? { ...base, finalName: p.name } : clash));
     await w.get('[data-test=import-pick]').trigger('click');
@@ -102,7 +120,7 @@ describe('Import team', () => {
     await settle();
     await w.get('[data-test=import-apply]').trigger('click');
     await flushPromises();
-    expect(of('teams.importApply')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Beta' });
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Beta' });
   });
 
   it('a team that is already here is blocked with no name to choose', async () => {
@@ -112,6 +130,6 @@ describe('Import team', () => {
     expect(w.get('[data-test=import-blocking]').text()).toBe('This team is already on this computer.');
     expect(w.find('[data-test=import-name]').exists()).toBe(false);
     expect(applyDisabled(w)).toBe(true);
-    expect(of('teams.importApply')).toEqual([]);
+    expect(of('teams.importStart')).toEqual([]);
   });
 });

@@ -37,7 +37,8 @@ public sealed record ImportPreview(
     IReadOnlyList<string> Secrets,
     IReadOnlyList<string> NotCarried,
     string? ExportedAt,
-    long Bytes);
+    long Bytes,
+    IReadOnlyList<LeftOutRule> LeftOut);
 
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
@@ -71,6 +72,14 @@ public sealed class ImportContext
 
     /// <summary>Told each step with its percent (0 to 100). A callback that throws fails the import at that step, and the import cleans up.</summary>
     public Action<string, int>? Progress { get; init; }
+
+    /// <summary>Told the name of each repository just before it is restored.</summary>
+    public Action<string>? RepoStarted { get; init; }
+
+    /// <summary>Told how many more bytes were written to this computer (files extracted, repositories restored).</summary>
+    public Action<long>? Bytes { get; init; }
+
+
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
@@ -160,12 +169,17 @@ public static class TeamPackageImport
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
             var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
-                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length);
+                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m));
         }
     }
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
-        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0);
+        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []);
+
+    /// <summary>What the manifest says the export left out per rule; a package from before the rules has none.</summary>
+    private static IReadOnlyList<LeftOutRule> LeftOutOf(JsonObject m) =>
+        [.. (m["leftOut"] as JsonArray ?? []).Select(n => n is JsonObject o && o["rule"]?.GetValue<string>() is { } rule
+            ? new LeftOutRule(rule, o["count"]?.GetValue<long>() ?? 0, o["bytes"]?.GetValue<long>() ?? 0) : null).OfType<LeftOutRule>()];
 
     private static long Rows(JsonObject m, string table) =>
         (m["tables"] as JsonArray ?? []).FirstOrDefault(t => t?["name"]?.GetValue<string>() == table)?["rows"]?.GetValue<long>() ?? 0;
@@ -247,10 +261,10 @@ public static class TeamPackageImport
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
-            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)));
+            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes);
             Step("repositories", 65);
             RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
-                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)));
+                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
@@ -455,7 +469,7 @@ public static class TeamPackageImport
         }
     }
 
-    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress)
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes)
     {
         Directory.CreateDirectory(teamRoot);
         var all = package.Manifest["files"] as JsonArray ?? [];
@@ -474,6 +488,7 @@ public static class TeamPackageImport
             if (root == transcriptsRoot) created.File(dest);
             using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             input.CopyTo(output);
+            bytes?.Invoke(output.Length);
         }
     }
 
@@ -489,14 +504,16 @@ public static class TeamPackageImport
         return full;
     }
 
-    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress)
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct, Action<long>? bytes)
     {
         var all = package.Manifest["repos"] as JsonArray ?? [];
         var n = 0;
         foreach (var r in all)
         {
+            ct.ThrowIfCancellationRequested();
             progress(n++, all.Count);
             var name = r?["name"]?.GetValue<string>() ?? "";
+            repoStarted?.Invoke(name);
             var role = r?["role"]?.GetValue<string>() ?? "";
             var entry = package.Zip.GetEntry("git/" + name + ".bundle") ?? throw new PackageRefusal("bad_file", $"the file lacks the bundle of {name}");
             var temp = Path.Combine(Path.GetTempPath(), "yawble-bundle-" + Guid.NewGuid().ToString("N") + ".bundle");
@@ -506,7 +523,8 @@ public static class TeamPackageImport
                 using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                     input.CopyTo(output);
                 var dest = role == "team" ? Path.Combine(teamRoot, "repo") : SafeJoin(Path.Combine(teamRoot, "repos"), name);
-                bundler.Restore(temp, dest, rename.From, rename.To);
+                bundler.Restore(temp, dest, rename.From, rename.To, name, ct);
+                bytes?.Invoke(new FileInfo(temp).Length);
             }
             finally { try { File.Delete(temp); } catch (IOException) { } }
         }

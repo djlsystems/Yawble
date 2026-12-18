@@ -375,16 +375,19 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// <summary>The alert kind of a deliverable completed with a card left out of Done.</summary>
     internal const string LeftOutKind = "card";
 
+    /// <summary>The alert kind of a finished background export or import (done or failed) not yet dismissed.</summary>
+    internal const string PackageKind = "package";
+
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
     private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null);
 
     /// <summary>Every kind app.overview's alerts can carry: each needs a why and a what-resolves-it in <see cref="Concierge.NeedsYouGuide"/>.</summary>
     internal static readonly IReadOnlyList<string> AlertKinds = ["question", "program", "approval", "host", "tool", "folder", "release", "sync",
-        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, "action", Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
+        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, "action", PackageKind, Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
 
     /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
     private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",
-        "approval", "program", "host", "tool", "folder", "action", "release", LeftOutKind];
+        "approval", "program", "host", "tool", "folder", "action", "release", LeftOutKind, PackageKind];
 
     /// <summary>The approvals, network, tool and folder requests waiting for the person, each with its time, kind, short title and team.</summary>
     private void NewestAsks(List<NeedsYouItem> into, IReadOnlyList<TeamSummary> teams)

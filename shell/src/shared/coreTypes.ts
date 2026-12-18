@@ -2676,6 +2676,14 @@ export interface ImportPreviewAnswer {
   repos: { name: string; role: string; remoteUrl: string | null }[];
   secrets: string[];
   notCarried: string[];
+  /** What the export left out by rule, one entry per rule (absent on older cores). */
+  leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
 }
+
+/** One export rule that leaves files out: how many files and how many bytes. */
+export interface LeftOutRule { rule: string; count: number; bytes: number }
+
+/** teams.exportEstimate: the size an export would have and what it leaves out. */
+export interface ExportEstimateAnswer { bytes: number; files: number; leftOut: LeftOutRule[] }

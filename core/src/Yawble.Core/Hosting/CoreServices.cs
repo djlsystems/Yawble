@@ -1073,11 +1073,12 @@ public sealed class CoreServices : IAsyncDisposable
         var kernelMemory = KernelMemory;
         // The kernel memory watchdog's items (warn once per core process; hold with Run anyway) for every viewer.
         Window.ExtraNeedsYou = Yawble.Core.Companion.CompanionHost.NeedsYou(
-            () => doctorService.LastFailCount + kernelMemory.NeedsYou().Count + (SeesConciergeActions() ? conciergeApprovals.PendingCount : 0), Companion);
+            () => doctorService.LastFailCount + kernelMemory.NeedsYou().Count + Bus.PackageBellEntries().Count + (SeesConciergeActions() ? conciergeApprovals.PendingCount : 0), Companion);
         Window.ExtraAlerts = () =>
         {
             var alerts = new List<(DateTimeOffset At, string Kind, string Title, string? Team)>();
             foreach (var k in kernelMemory.NeedsYou()) alerts.Add((k.At, k.Kind, k.Title, null));
+            foreach (var o in Bus.PackageBellEntries()) alerts.Add((o.EndedAt ?? o.StartedAt, Yawble.Core.Ui.Routes.OverviewRoutes.PackageKind, PackageBellTitle(o), o.TeamName));
             if (SeesConciergeActions())
                 foreach (var e in conciergeApprovals.Pending()) alerts.Add((e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team));
             return alerts;
@@ -1085,6 +1086,15 @@ public sealed class CoreServices : IAsyncDisposable
         // A state change or Run anyway: the screens read the overview again.
         kernelMemory.StateChanged += _ => Changes.Overview();
     }
+
+    /// <summary>The bell line of a finished background export or import.</summary>
+    internal static string PackageBellTitle(Yawble.Core.Bus.PackageOpInfo o) => (o.Op, o.State) switch
+    {
+        ("export", "done") => $"Export of {o.TeamName} finished: {o.Path}",
+        ("export", _) => $"Export of {o.TeamName} failed: {o.Error}",
+        (_, "done") => $"Import of {o.TeamName} finished",
+        _ => $"Import of {o.TeamName} failed: {o.Error}",
+    };
 
     /// <summary>Whether the caller sees the Concierge's requests for approval in Needs you: the window and Cloud Link viewers.</summary>
     internal static bool SeesConciergeActions() =>
@@ -1141,6 +1151,7 @@ public sealed class CoreServices : IAsyncDisposable
         FolderAsks.Changed = () => { Events.Publish(Yawble.Core.Integrations.FolderAskService.ChangedEvent, null); Changes.Overview(); };
         Board.Changed = () => Events.Publish(Yawble.Core.Board.BoardService.ChangedEvent, null); // clear done / restore: open boards refresh
         Bus.KeyClashesChanged += () => Events.Publish(Yawble.Core.Bus.BusEngine.KeyClashesEvent, null); // the clash window refreshes
+        Bus.BackgroundOps.Changed += () => { Events.Publish(Yawble.Core.Bus.BusEngine.BackgroundOpsEvent, null); Changes.Overview(); }; // the progress dialog and the bell refresh
         Bus.LeaseChanged = () => Events.Publish(Yawble.Core.Bus.HeavyLease.LeaseChangedEvent, null); // the Monitor's heavy-work line, the member cards
         Bus.ScreensChanged = Bus.Repos is { } movedRepos
             ? () => { Changes.Teams(); movedRepos.NoteBusMoved(); } // a member with a branch conflict may have gone idle

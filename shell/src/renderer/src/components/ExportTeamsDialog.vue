@@ -3,13 +3,12 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { exportFilePath, exportSummary, type ExportRow } from '../exportTeams';
-import { pollPackageProgress } from '../packageProgress';
+import { estimateText, exportFilePath, type ExportRow } from '../exportTeams';
 import Modal from './Modal.vue';
 
-// Export teams: tick the teams, choose one folder, and each team is exported to its own .yawble-team file, one team at a
-// time (a team is paused only when its turn comes, so the others keep running until then). One failing does not stop the
-// rest: it is listed with its reason and Retry failed runs just those again. Cancel stops after the current team.
+// Export teams: tick the teams, choose one folder; each team's export starts in the core (teams.exportStart) and the dialog
+// closes: the work runs in the background and the title bar's indicator shows it. A team whose export cannot start is listed
+// with its reason, and Retry failed starts just those again.
 const props = defineProps<{ teams: TeamSummary[]; selected?: number[]; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; exported: [] }>();
 const api = resolveApi(props.api);
@@ -20,14 +19,29 @@ const rows = ref<ExportRow[]>([]);
 const running = ref(false);
 const finished = ref(false);
 const failure = ref('');
-let cancelled = false;
 let alive = true;
-onBeforeUnmount(() => { alive = false; cancelled = true; });
+onBeforeUnmount(() => { alive = false; });
 
-const canPick = typeof api.pickFolder === 'function' && !api.remote;
+// The estimated size per team, fetched when the dialog opens; a failing or missing route leaves the row without one.
+const estimates = ref<Record<number, string>>({});
+for (const t of props.teams) {
+  void (async () => {
+    try {
+      const e = await api.call('teams.exportEstimate', { teamId: t.id });
+      const text = estimateText(e?.bytes);
+      if (alive && text) estimates.value = { ...estimates.value, [t.id]: text };
+    } catch { /* no estimate shown */ }
+  })();
+}
+
+const canPick =typeof api.pickFolder === 'function' && !api.remote;
 const started = computed(() => rows.value.length > 0);
 const failed = computed(() => rows.value.filter((r) => r.state === 'failed'));
-const summary = computed(() => exportSummary(rows.value, finished.value));
+const summary = computed(() => {
+  const started = rows.value.filter((r) => r.state === 'done').length;
+  const bad = failed.value.length;
+  return bad ? `${started} started, ${bad} could not start` : `${started} started`;
+});
 
 function toggle(id: number) {
   const next = new Set(ticked.value);
@@ -50,30 +64,23 @@ const day = () => new Date().toISOString().slice(0, 10);
 async function run(todo: ExportRow[], taken: Set<string>) {
   running.value = true;
   finished.value = false;
-  cancelled = false;
-  for (const r of todo) r.state = 'waiting';
+  for (const r of todo) { r.state = 'waiting'; r.error = undefined; }
+  // Each team's export starts in the core and runs there in the background (its progress is the title bar's indicator), so
+  // the page stays usable; a team whose export cannot start (one is already running for it) is listed with its reason.
   for (const r of todo) {
-    if (cancelled || !alive) { r.state = 'skipped'; continue; }
-    r.state = 'pausing';
-    r.percent = 0;
-    r.error = undefined;
-    const stop = pollPackageProgress(api, 'export', (p) => {
-      if (r.state !== 'pausing' && r.state !== 'exporting') return;
-      r.state = p.step === 'pausing' ? 'pausing' : 'exporting';
-      r.percent = p.percent;
-    });
+    if (!alive) return;
     try {
-      const out = await api.call('teams.exportTeam', { teamId: r.id, path: exportFilePath(folder.value.trim(), r.name, day(), taken) });
-      stop();
+      const path = exportFilePath(folder.value.trim(), r.name, day(), taken);
+      await api.call('teams.exportStart', { teamId: r.id, path });
       r.state = 'done';
-      r.percent = 100;
-      r.path = out.path;
-    } catch (e) { stop(); r.state = 'failed'; r.error = errorText(e); } finally { stop(); }
+      r.path = path;
+    } catch (e) { r.state = 'failed'; r.error = errorText(e); }
   }
   if (!alive) return;
   running.value = false;
   finished.value = true;
   emit('exported');
+  if (!rows.value.some((r) => r.state === 'failed')) emit('close');
 }
 
 function start() {
@@ -84,22 +91,23 @@ function start() {
 }
 function retry() {
   if (running.value) return;
-  const again = rows.value.filter((r) => r.state === 'failed' || r.state === 'skipped');
+  const again = rows.value.filter((r) => r.state === 'failed');
   const taken = new Set(rows.value.filter((r) => r.path).map((r) => r.path!.split(/[\\/]/).pop()!.toLowerCase()));
   void run(again, taken);
 }
-const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Done · Paused', failed: 'Failed', skipped: 'Not started' };
+const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Started · runs in the background', failed: 'Failed', skipped: 'Not started' };
 </script>
 
 <template>
   <Modal title="Export teams" @close="emit('close')">
     <div class="export-teams" data-test="export-teams">
       <template v-if="!started">
-        <p class="muted small">Each ticked team is paused, written to its own file in the folder you choose, and left paused.</p>
+        <p class="muted small">Each ticked team is paused and written to its own file in the folder you choose, in the background: you can keep working, and the title bar shows how far it is. The team stays paused afterwards.</p>
         <label class="pick-all small"><input type="checkbox" data-test="export-all" :checked="allTicked" @change="toggleAll" /> All teams</label>
         <ul class="teams">
           <li v-for="t in teams" :key="t.id">
             <label><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
+            <span v-if="estimates[t.id]" class="small muted" :data-test="`export-estimate-${t.id}`"> {{ estimates[t.id] }}</span>
           </li>
         </ul>
         <div class="row">
@@ -125,8 +133,7 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
         </ul>
         <div class="row">
           <span class="grow" />
-          <button v-if="running" data-test="export-cancel" @click="cancelled = true">Cancel</button>
-          <button v-if="finished && (failed.length || rows.some((r) => r.state === 'skipped'))" data-test="export-retry" @click="retry">Retry failed</button>
+          <button v-if="finished && failed.length" data-test="export-retry" @click="retry">Retry failed</button>
           <button v-if="finished" class="primary" data-test="export-close" @click="emit('close')">Close</button>
         </div>
       </template>
