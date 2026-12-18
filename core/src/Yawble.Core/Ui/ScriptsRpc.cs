@@ -120,20 +120,44 @@ public sealed class ScriptsRpc
             };
         if (events is not null)
         {
-            runner.Output += (runId, text) => events.Publish(OutputEvent, new JsonObject { ["runId"] = runId, ["text"] = text });
-            runner.RunChanged += runId => events.Publish(RunEvent, _store.Run(runId) is { } run ? RunJson(run, withLog: false) : new JsonObject { ["id"] = runId });
+            runner.Output += (runId, text) => events.Publish(OutputEvent, new JsonObject { ["runId"] = RunName(runId), ["text"] = text });
+            runner.RunChanged += runId => events.Publish(RunEvent, RunEventJson(runId));
             runner.DebugChanged += session =>
             {
                 if (session.Paused is { } paused)
                 {
                     var data = PlaceJson(paused);
-                    (data["id"], data["runId"]) = (session.ScriptId, session.RunId);
+                    (data["id"], data["runId"]) = (session.ScriptId, RunName(session.RunId));
                     events.Publish(DebugPausedEvent, data);
                 }
-                else events.Publish(DebugResumedEvent, new JsonObject { ["id"] = session.ScriptId, ["runId"] = session.RunId });
+                else events.Publish(DebugResumedEvent, new JsonObject { ["id"] = session.ScriptId, ["runId"] = RunName(session.RunId) });
             };
             runner.BreakpointsChanged += PublishBreakpoints;
         }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _runNames = new();
+
+    /// <summary>
+    /// A script run as an event names it (ENG-S7): the number again when its team has no key or the run is gone. Kept per run,
+    /// so a run's output (many events) reads the keys once.
+    /// </summary>
+    private string RunName(long runId)
+    {
+        if (_runNames.TryGetValue(runId, out var known)) return known;
+        var shown = _store.Run(runId) is { } run
+            ? Routes.Wire.ReadAsync(_bus, CancellationToken.None).GetAwaiter().GetResult().Shown(run.TeamId, Teams.IdentKind.ScriptRun, runId)
+            : runId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return _runNames[runId] = shown;
+    }
+
+    /// <summary>The scripts.runChanged payload: the run as the answers show it (id "ENG-S7", teamId the team's uid).</summary>
+    private JsonObject RunEventJson(long runId)
+    {
+        var json = _store.Run(runId) is { } run ? RunJson(run, withLog: false) : new JsonObject { ["id"] = runId };
+        var wire = Routes.Wire.ReadAsync(_bus, CancellationToken.None).GetAwaiter().GetResult();
+        wire.Rename(json, Teams.IdentKind.ScriptRun, Teams.IdentKind.ScriptRun);
+        return json;
     }
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)

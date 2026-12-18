@@ -47,6 +47,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
             : method.StartsWith("scripts.", StringComparison.Ordinal) || method.StartsWith("triggers.", StringComparison.Ordinal) ? IdentKind.ScriptRun
             : null;
         IdentKind? own = method is "tasks.runs" or "tasks.run" or "integrations.taskRuns" ? IdentKind.HostTaskRun
+            : method is "scripts.runs" or "scripts.runGet" ? IdentKind.ScriptRun
             : method is "board.card" or "board.move" or "board.edit" or "board.comment" ? IdentKind.Card
             : null;
         wire.Rename(answer, runs, own);
@@ -106,7 +107,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
                         o[key] = new JsonArray([.. runList.Select(item => item is JsonValue x && x.TryGetValue<long>(out var id) ? (JsonNode?)Shown(kind, id) : item?.DeepClone())]);
                         continue;
                     }
-                    Walk(value, teamId, teamName, runs, key == "cards" ? IdentKind.Card : key == "lastRun" ? IdentKind.HostTaskRun : null);
+                    Walk(value, teamId, teamName, runs, key == "cards" ? IdentKind.Card : key == "lastRun" ? (runs == IdentKind.ScriptRun ? IdentKind.ScriptRun : IdentKind.HostTaskRun) : null);
                 }
                 break;
         }

@@ -82,7 +82,7 @@ public sealed class FolderAskRpcTests : IAsyncLifetime
     }
 
     private async Task<JsonNode?> Call(string method, object? args = null) =>
-        await _rpc.DispatchAsAsync(Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
+        await WireId.WithTeamNumberAsync(_bus, method, _rpc.DispatchAsAsync(Actor.Window, method, args is null ? null : System.Text.Json.JsonSerializer.SerializeToNode(args)!.AsObject(), Ct));
 
     private async Task<(long TeamId, MemberRef Manager, MemberRef Ada, MemberRef Ben)> Team(string name = "payments")
     {

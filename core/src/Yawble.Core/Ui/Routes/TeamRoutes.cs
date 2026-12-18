@@ -387,10 +387,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             throw;
         }
         await SetNewTeamModelsAsync(teamId.Value, plan, p, ct);
+        var created = (await bus.TeamKeysAsync(ct)).FirstOrDefault(k => k.TeamId == teamId.Value);
         return new JsonObject
         {
-            ["teamId"] = teamId.Value,
-            ["key"] = (await bus.TeamKeysAsync(ct)).FirstOrDefault(k => k.TeamId == teamId.Value)?.Key,
+            ["teamId"] = created?.Uid ?? teamId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["key"] = created?.Key,
             ["main"] = list.FirstOrDefault()?.Text,
             ["added"] = added,
         };
