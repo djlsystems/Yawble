@@ -100,6 +100,55 @@ describe('the Kanban card', () => {
   });
 });
 
+describe('a card left out when its deliverable ended', () => {
+  const left = { kind: 'left-out', label: 'Left out when deliverable 12 completed', hint: 'Nobody works this card any more.' } as const;
+
+  it('reads the left-out label for a card of any status outside Done, never "waiting for the Manager"', () => {
+    for (const status of ['handback', 'completed', 'blocked', 'failed', 'running']) {
+      const look = cardStatusLook(card({ status, waiting: left }));
+      expect(look.label).toBe('Left out when deliverable 12 completed');
+      expect(look.hint).toBe(left.hint);
+    }
+    expect(cardStatusLook(card({ status: 'handback', lane: 'done', waiting: left })).label).toBe('Handed back');
+  });
+
+  it('shows the label and both actions on the card; Move to Done moves it, Give back asks the Manager', async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    (globalThis as unknown as { window: { yawble?: unknown } }).window.yawble = { call: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return {}; } };
+    const w = mount(BoardCardItem, { props: { card: card({ waiting: left }) } });
+    expect(w.get('[data-test=card-status]').text()).toBe('Left out when deliverable 12 completed');
+    expect(w.get('[data-test=card-status]').attributes('data-waiting')).toBe('left-out');
+    expect(w.get('[data-test=left-out-done]').text()).toBe('Move to Done');
+    expect(w.get('[data-test=left-out-back]').text()).toBe('Give back to Developer Priya');
+
+    await w.get('[data-test=left-out-done]').trigger('click');
+    await flushPromises();
+    expect(calls[0]).toEqual({ method: 'board.move', params: { id: 9101, lane: 'done', note: 'Left out when deliverable 12 completed' } });
+    await w.get('[data-test=left-out-back]').trigger('click');
+    await flushPromises();
+    expect(calls[1].method).toBe('board.comment');
+    expect(String(calls[1].params.text)).toContain('Give this card back to Developer Priya');
+    expect(w.emitted('open')).toBeUndefined(); // neither action opens the card
+    expect(w.emitted('changed')).toHaveLength(2);
+  });
+
+  it('an action that fails shows the refusal and does not announce a change', async () => {
+    (globalThis as unknown as { window: { yawble?: unknown } }).window.yawble = { call: async () => { throw new Error('the card is in that lane already'); } };
+    const w = mount(BoardCardItem, { props: { card: card({ waiting: left }) } });
+    await w.get('[data-test=left-out-done]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=left-out-error]').text()).toContain('the card is in that lane already');
+    expect(w.emitted('changed')).toBeUndefined();
+  });
+
+  it('a card with no member offers Give back to a member; a review wait and a Done card show no actions', () => {
+    expect(mount(BoardCardItem, { props: { card: card({ member: null, waiting: left }) } }).get('[data-test=left-out-back]').text()).toBe('Give back to a member');
+    for (const c of [card({ waiting: review }), card({ status: 'done', lane: 'done', waiting: left }), card()]) {
+      expect(mount(BoardCardItem, { props: { card: c } }).find('[data-test=left-out-actions]').exists()).toBe(false);
+    }
+  });
+});
+
 describe('the board, the card dialog and the Concierge prompt', () => {
   beforeEach(() => { discussRequest.value = null; });
 

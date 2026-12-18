@@ -58,6 +58,16 @@ describe('the pane card row and the waiting label', () => {
     }
   });
 
+  it('a card left out when the deliverable ended reads the left-out label, with Move to Done and Give back on its row', async () => {
+    const left: CardWaiting = { kind: 'left-out', label: 'Left out when deliverable 40 expired', hint: 'Nobody works this card any more.' };
+    const { card } = await pane([row(51, 'blocked', 'failed', left), row(52, 'done', 'done', null)]);
+    expect(card(51).get('[data-test=deliverable-pane-card-status]').text()).toBe('Left out when deliverable 40 expired');
+    expect(card(51).get('[data-test=deliverable-pane-card-status]').attributes('data-waiting')).toBe('left-out');
+    expect(card(51).get('[data-test=left-out-done]').text()).toBe('Move to Done');
+    expect(card(51).get('[data-test=left-out-back]').text()).toBe('Give back to Developer Ada');
+    expect(card(52).find('[data-test=left-out-actions]').exists()).toBe(false);
+  });
+
   it('with no waiting (an older core, null, a Done card, another status or a malformed one) reads the plain status word, no hover', async () => {
     const { card } = await pane([
       row(44, 'in-progress', 'handback'), // an older core: no field

@@ -1775,7 +1775,7 @@ export interface BoardCard {
    */
   waiting?: CardWaiting | null;
 }
-export interface CardWaiting { kind: 'review' | 'review-paused'; label: string; hint: string }
+export interface CardWaiting { kind: 'review' | 'review-paused' | 'left-out'; label: string; hint: string }
 export interface BoardTrailLine { id: number; at: string; source: string; kind: string; text: string }
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
 /**
