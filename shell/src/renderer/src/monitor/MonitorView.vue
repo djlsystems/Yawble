@@ -3,6 +3,7 @@ import type { TeamUid, Ident } from '../../../shared/coreTypes';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { cardText, headerText, headline, loadUsageHolds, usageHolds } from '../usageHolds';
 import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
+import { useHoverItem } from './hoverItem';
 import { deliverableTime, MONITOR_READ_WEB, type DeliverableItem, type DeliverableSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { openDeliverablesPage, deliverableItems } from '../deliverables/page';
@@ -198,6 +199,8 @@ const heavy = ref<string | null>(null);
 /** The host runs going now, read with the same overview as the counts. */
 const hostRuns = shallowRef<HostTask[]>([]);
 const hover = ref<SceneHover | null>(null);
+const hoverDeliverable = computed(() => (hover.value?.kind === 'deliverable' ? hover.value.deliverable : null));
+const { hoverItem } = useHoverItem(api, hoverDeliverable);
 // Each running member's run: its processes and memory (runs.processes), read every 5 s while the Monitor shows and
 // someone runs; listed under the counts (most memory first, the heavy ones marked) and on a member's hover panel.
 const runUsage = shallowRef<RunUsage[]>([]);
@@ -210,16 +213,6 @@ const hoverUsage = computed(() => {
   return u ? { line: usageLine(u), heavy: usageHeavy.value.has(u.runId) } : null;
 });
 const usagePoll = createRunUsagePoll(api, (runs) => { runUsage.value = runs; }, () => live.counts().running > 0);
-// A deliverable node's panel names the backlog item it came from. Looked up (deliverables.list) when a deliverable
-// is first hovered, once per deliverable; an older core without deliverables.list names none.
-const itemOf = shallowRef(new Map<number, DeliverableItem | null>());
-const hoverItem = computed(() => (hover.value?.kind === 'deliverable' && hover.value.deliverable ? itemOf.value.get(hover.value.deliverable.id) ?? null : null));
-watch(() => (hover.value?.kind === 'deliverable' ? hover.value.deliverable?.id ?? null : null), async (id) => {
-  if (id == null || itemOf.value.has(id)) return;
-  itemOf.value = new Map(itemOf.value).set(id, null);
-  const got = await deliverableItems(api, { q: `#${id}`, limit: 20 });
-  if (got?.items.has(id)) itemOf.value = new Map(itemOf.value).set(id, got.items.get(id)!);
-});
 // The You node's breakdown (YouTip): shown while it is hovered (a desktop) or after a tap on it (a phone, until the next tap).
 const youOpen = ref(false);
 const youShown = computed(() => youOpen.value || hover.value?.kind === 'you');

@@ -23,7 +23,7 @@ enableAutoUnmount(afterEach);
 afterEach(() => { deliverablesRequest.value = null; backlogRequest.value = null; localStorage.clear(); history.replaceState(null, '', '/'); document.body.innerHTML = ''; });
 
 const at = '2026-11-19T09:00:00Z';
-const wf = (id: number) => ({ id, title: `Deliverable ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: at, lastAt: at, messages: 2 });
+const wf = (id: number) => ({ id: String(id), title: `Deliverable ${id}`, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: at, lastAt: at, messages: 2 });
 const listAnswer = (backlog = true) => ({
   deliverables: [{ ...wf(10), team: 'payments', teamId: 1, status: 'idle', item: { label: 'B096', title: 'Partial refunds', archived: false }, members: [] }, { ...wf(11), team: 'payments', teamId: 1, status: 'idle', item: null, members: [] }],
   counts: { all: 2, open: 2 }, truncated: false, backlog, now: at,
@@ -89,7 +89,7 @@ describe("the team page's Deliverables, a team tile and the page's pane", () => 
     const w = mount(TeamsList, { props: { teams: [team, other], archived: [], api: api({ 'bus.deliverables': (p) => (p?.teamId === 2 ? [wf(30)] : [wf(10)]), 'deliverables.list': () => listAnswer() }), pollMs: 600_000, refresh: () => {} }, attachTo: document.body });
     await flushPromises();
     await w.get('[data-test=team-deliverable][data-id="30"]').trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 2, deliverable: 30 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 2, deliverable: '30' });
     expect(document.querySelector('[role=dialog]')).toBeNull();
     expect(w.emitted('open')).toBeUndefined(); // the list does not open the team's page
   });

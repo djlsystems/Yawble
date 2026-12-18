@@ -135,7 +135,7 @@ describe('overall time: the one shared 1 s timer', () => {
     await w.get('[data-test="overall-time"]').trigger('click');
     expect(w.emitted('open')).toBeUndefined();
     const { timelineTarget } = await import('../../src/renderer/src/timeline/time');
-    expect(timelineTarget.value).toMatchObject({ kind: 'card', id: 7 });
+    expect(timelineTarget.value).toMatchObject({ kind: 'card', id: '7' });
     await w.get('[data-test="overall-time"]').trigger('keydown', { key: 'Enter' });
     expect(w.emitted('open')).toBeUndefined();
   });
@@ -284,7 +284,7 @@ describe('overall time: the deliverable rows', () => {
     await row.get('[data-test="overall-time"]').trigger('click');
     expect(tile.emitted('open')).toBeUndefined();
     const { timelineTarget } = await import('../../src/renderer/src/timeline/time');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 10 });
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: '10' });
     closeTimeline();
 
     const wf = (await api.call('deliverables.list', { teamId: 1, state: 'all' })).deliverables.find((w) => w.id === 10)!;

@@ -31,9 +31,9 @@ async function load() {
 
 // Each deliverable's backlog item as a link; deliverables.list is asked again only when a new deliverable shows.
 const items = ref<ItemsOf | null>(null);
-const looked = new Set<number>();
+const looked = new Set<Ident>();
 async function loadItems() {
-  const ids = (list.value ?? []).map((w) => w.id);
+  const ids = (list.value ?? []).map((w) => String(w.id));
   if (!ids.some((id) => !looked.has(id))) return;
   for (const id of ids) looked.add(id);
   const got = await deliverableItems(props.api, { teamId: props.teamId, limit: TileDeliverablesShown });
@@ -56,10 +56,10 @@ usePoll(load, Math.max(5000, props.pollMs ?? 5000), { on: { api: props.api, even
     <p v-if="list && !list.length" class="muted tiny" data-test="team-deliverables-empty">No deliverables yet.</p>
     <div class="twf-list" data-test="team-deliverables-list">
     <button v-for="w in list ?? []" :key="w.id" type="button" class="twf-row" :class="deliverableLook(w).status"
-      :data-id="w.id" :data-status="deliverableLook(w).status" :title="tip(w)" data-test="team-deliverable" @click="emit('open', w.id)">
+      :data-id="w.id" :data-status="deliverableLook(w).status" :title="tip(w)" data-test="team-deliverable" @click="emit('open', String(w.id))">
       <svg class="twf-icon" viewBox="3 3 10 10" aria-hidden="true"><path :d="DeliverableIconPath[deliverableLook(w).icon]" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-      <span class="twf-title"><span class="twf-id">#{{ w.id }}</span> <ItemLink v-if="items?.items.get(w.id)" nested :item="items.items.get(w.id)" :backlog="items.backlog" :dash="false" /> {{ w.title }}<span v-if="w.state === 'expired'" class="twf-tag" data-test="team-deliverable-expired"> · expired</span></span>
-      <OverallTime v-if="hasTime(w.time)" class="twf-overall" :time="w.time" :target="{ kind: 'deliverable', id: w.id, title: w.title }" />
+      <span class="twf-title"><span class="twf-id">#{{ w.id }}</span> <ItemLink v-if="items?.items.get(String(w.id))" nested :item="items.items.get(String(w.id))" :backlog="items.backlog" :dash="false" /> {{ w.title }}<span v-if="w.state === 'expired'" class="twf-tag" data-test="team-deliverable-expired"> · expired</span></span>
+      <OverallTime v-if="hasTime(w.time)" class="twf-overall" :time="w.time" :target="{ kind: 'deliverable', id: String(w.id), title: w.title }" />
       <span class="twf-time" data-test="team-deliverable-time">{{ entryTime(deliverableTime(w)) }}</span>
     </button>
     </div>
