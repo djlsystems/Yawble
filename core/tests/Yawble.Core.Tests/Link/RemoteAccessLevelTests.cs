@@ -195,6 +195,17 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void TheKillSwitch_IsAChangeOnTheLink_NeverAVisitors_AndTheHelloSaysSo()
+    {
+        Assert.True(RemoteAccess.OnAllowList("computer.killSwitch"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["computer.killSwitch"]);
+        Assert.Equal(Visitor, RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Read));
+        Assert.Null(RemoteAccess.Refusal("computer.killSwitch", new JsonObject(), RemoteAccess.Full));
+        Assert.Equal("killSwitch", CloudLink.KillSwitchCap);
+        Assert.Contains("killSwitch", CloudLink.Hello()["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+    }
+
+    [Fact]
     public void RenamingATeam_IsAFullViewersChange()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.rename"));
@@ -246,7 +257,7 @@ public class RemoteAccessLevelTests
     {
         var hello = CloudLink.Hello();
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
-        Assert.Equal(["access", "summary", "logsTail", "actions"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
         Assert.NotNull(hello["name"]);
         Assert.NotNull(hello["os"]);
         Assert.NotNull(hello["version"]);

@@ -49,6 +49,7 @@ public class UiRouteTests
         bus.tellManager: change
         bus.usageHoldResume: change
         bus.usageHolds: read
+        computer.killSwitch: change
         credentials.remove: change
         credentials.setAnthropicApiKey: change
         credentials.setClaudeSetupToken: change

@@ -941,6 +941,8 @@ public sealed class CoreServices : IAsyncDisposable
         {
             foreach (var run in scriptStore.RunningRuns().Where(r => r.TeamId == teamId).ToList()) scriptRunner.Stop(run.Id);
         };
+        Bus.ScriptRunIdsOf = teamId => [.. scriptStore.RunningRuns().Where(r => r.TeamId == teamId).Select(r => r.Id)];
+        Bus.StopScriptRun = scriptRunner.Stop;
     }
 
     /// <summary>The agents' script tools run scripts through the script runner, which works through the bus.</summary>

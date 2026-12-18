@@ -18,6 +18,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
     public Agents.MemberModels? Models { get; set; }
 
+    internal static JsonObject KillSwitchJson(KillSwitchResult r) => new()
+    {
+        ["teamsPaused"] = r.TeamsPaused,
+        ["runsStopped"] = r.RunsStopped,
+        ["failed"] = new JsonArray([.. r.Failed.Select(f => (JsonNode)new JsonObject { ["kind"] = f.Kind, ["team"] = f.Team, ["id"] = f.Id, ["reason"] = f.Reason })]),
+    };
+
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
     internal void Register(RouteTable routes)
     {
@@ -68,6 +75,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.setHireList", async (p, ct) => S(await bus.SetHireListAsync(await HireListTeamAsync(p, ct), HireRows(p["rows"]) ?? [], ct)));
         routes.Change("teams.pause", async (p, ct) => await Then(bus.PauseTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        // The Kill Switch: {} -> {teamsPaused, runsStopped, failed: [{kind, team, id, reason}]}. Pauses every team and stops every agent run,
+        // terminal session, host task run and script run in one step; nothing resumes by itself, and a second call stops nothing more.
+        routes.Change("computer.killSwitch", async (p, ct) => KillSwitchJson(await bus.KillSwitchAsync(ct)));
         // "Pause and let current work finish": { teamId } -> { team, state: none|draining|drained, prior, waiting[] }. drainStatus reads;
         // stopDrainWork stops what the drain waits for and answers { stopped }.
         routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));

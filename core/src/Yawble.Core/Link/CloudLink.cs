@@ -1139,7 +1139,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves = false)
     {
-        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap);
+        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, KillSwitchCap);
         if (deviceList) caps.Add(DeviceListLink.Cap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
@@ -1171,6 +1171,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>The capability: logs.tail / logs.untail and the logs.tailEntry push.</summary>
     public const string LogsTailCap = "logsTail";
+
+    /// <summary>The capability: computer.killSwitch (pause every team, stop every run). The cloud tells an older computer apart by it.</summary>
+    public const string KillSwitchCap = "killSwitch";
 
     /// <summary>Each viewer session's access (full | read) as its latest call said, while the link is connected.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sessionAccess = new(StringComparer.Ordinal);

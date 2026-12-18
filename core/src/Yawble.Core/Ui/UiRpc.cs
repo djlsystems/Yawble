@@ -15,7 +15,7 @@ namespace Yawble.Core.Ui;
 /// </summary>
 public sealed class UiRpc
 {
-    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles.", "stats.", "alerts."];
+    public static readonly string[] Prefixes = ["app.", "monitor.", "teams.", "members.", "bus.", "policy.", "credentials.", "hostTerminal.", "terminal.", "skills.", "triggers.", "git.", "docs.", "timeline.", "deliverables.", "goals.", "scripts.", "roles.", "stats.", "alerts.", "computer."];
 
     private readonly BusEngine _bus;
     private readonly RouteTable _routes = new();
