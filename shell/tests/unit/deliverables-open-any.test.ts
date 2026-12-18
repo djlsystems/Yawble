@@ -16,11 +16,13 @@ function row(id: number, p: Partial<DeliverableRow> = {}): DeliverableRow {
   return {
     id, title: `Deliverable ${id}`, owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null, startedAt: '2026-11-19T08:00:00Z',
     lastAt: '2026-11-19T09:00:00Z', messages: 3, endedAt: null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null,
-    team: 'payments', teamId: 1, waitingFor: null, working: false, item: null, members: [], status: 'idle', ...p,
+    team: 'payments', teamId: PAY, waitingFor: null, working: false, item: null, members: [], status: 'idle', ...p,
   } as DeliverableRow;
 }
 /** What the list holds (the newest), and an old completed one the core still knows but does not list. */
-const listed = [row(30), row(31, { team: 'billing', teamId: 2 }), row(32, { status: 'completed', state: 'completed', endedAt: '2026-11-19T09:30:00Z' })];
+const PAY = 'a1b2c3d4e5f6' as unknown as number; // team uids: the shared types still say number
+const BILL = 'b7c8d9e0f1a2' as unknown as number;
+const listed = [row(30), row(31, { team: 'billing', teamId: BILL }), row(32, { status: 'completed', state: 'completed', endedAt: '2026-11-19T09:30:00Z' })];
 const old = row(4, { title: 'An old one', status: 'completed', state: 'completed', endedAt: '2026-10-01T09:00:00Z' });
 
 function fake() {
@@ -39,8 +41,8 @@ function fake() {
   } as unknown as YawbleApi;
   return { api, calls, gets: () => calls.filter((c) => c.method === 'deliverables.get').map((c) => c.params.deliverable) };
 }
-async function page(f: ReturnType<typeof fake>, request: { teamId?: number | null; deliverable?: number | null }) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as any, api: f.api, pollMs: 600_000, request: { ...request, seq: 1 } }, attachTo: document.body });
+async function page(f: ReturnType<typeof fake>, request: { teamId?: any; deliverable?: number | null }) {
+  const w = mount(DeliverablesView, { props: { teams: [{ id: PAY, name: 'payments' }, { id: BILL, name: 'billing' }] as any, api: f.api, pollMs: 600_000, request: { ...request, seq: 1 } }, attachTo: document.body });
   for (let i = 0; i < 6; i++) await flushPromises();
   return w;
 }
@@ -52,10 +54,10 @@ beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); de
 describe('the Deliverables page opened at a deliverable', () => {
   it('one among the loaded rows: selected, its pane open, its team the filter, All; no extra read for the row', async () => {
     const f = fake();
-    const w = await page(f, { teamId: 1, deliverable: 32 });
+    const w = await page(f, { teamId: PAY, deliverable: 32 });
     expect(selectedRows(w)).toEqual([32]);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('32');
-    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('1');
+    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe(PAY);
     expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect(f.gets().every((id) => id === 32)).toBe(true); // the pane's own reads only
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
@@ -63,7 +65,7 @@ describe('the Deliverables page opened at a deliverable', () => {
 
   it('an old one outside the rows: read with deliverables.get, shown as a row, selected, its pane open', async () => {
     const f = fake();
-    const w = await page(f, { teamId: 1, deliverable: 4 });
+    const w = await page(f, { teamId: PAY, deliverable: 4 });
     expect(f.gets()).toContain(4);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');
     expect(selectedRows(w)).toEqual([4]);
@@ -97,7 +99,7 @@ describe('the Deliverables page opened at a deliverable', () => {
     const f = fake();
     const w = await page(f, { deliverable: 999 });
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(true);
-    await w.setProps({ request: { teamId: 1, deliverable: 4, seq: 2 } });
+    await w.setProps({ request: { teamId: PAY, deliverable: 4, seq: 2 } });
     for (let i = 0; i < 6; i++) await flushPromises();
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');

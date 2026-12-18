@@ -94,12 +94,12 @@ describe("the team page's Deliverables, a team tile and the page's pane", () => 
     expect(w.emitted('open')).toBeUndefined(); // the list does not open the team's page
   });
   it("the page opened from there lands with the team filter, All, and the deliverable's pane", async () => {
-    const core = paneCore(() => [withItem, paneRow({ id: 11 }), paneRow({ id: 30, team: 'billing', teamId: 2, status: 'completed' })]);
-    const w = mount(DeliverablesView, { props: { teams: [team, { ...team, id: 2, name: 'billing' }], api: core.api, pollMs: 600_000, request: { teamId: 2, deliverable: 30, seq: 1 } }, attachTo: document.body });
+    const core = paneCore(() => [withItem, paneRow({ id: 11 }), paneRow({ id: 30, team: 'billing', teamId: ('tmbill2' as unknown as number), status: 'completed' })]);
+    const w = mount(DeliverablesView, { props: { teams: [team, { ...team, id: ('tmbill2' as unknown as number), name: 'billing' }], api: core.api, pollMs: 600_000, request: { teamId: ('tmbill2' as unknown as number), deliverable: 30, seq: 1 } }, attachTo: document.body });
     await flushPromises();
-    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('2');
+    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('tmbill2');
     expect(w.get('[data-test=deliverables-chip-all]').classes()).toContain('on');
-    expect(core.calls.find((c) => c.method === 'deliverables.list')!.params).toMatchObject({ teamId: 2, state: 'all' });
+    expect(core.calls.find((c) => c.method === 'deliverables.list')!.params).toMatchObject({ teamId: 'tmbill2', state: 'all' });
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('30');
     w.unmount();
   });

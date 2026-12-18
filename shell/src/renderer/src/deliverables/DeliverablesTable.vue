@@ -14,7 +14,7 @@ import TimeBar from './TimeBar.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
 import StallLine from '../components/StallLine.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
-import { highlight, statusLook, statusTip, type Chip, type Filters, type SortKey } from './page';
+import { highlight, statusLook, statusTip, type Chip, type Filters, type Ident, type SortKey } from './page';
 
 /**
  * The Deliverables page's table: the rows the page shows, their checkboxes, the sortable headers, and what the table
@@ -22,8 +22,8 @@ import { highlight, statusLook, statusTip, type Chip, type Filters, type SortKey
  * draws them and says what was clicked.
  */
 const props = defineProps<{
-  rows: DeliverableRow[]; q: string; chip: Chip; sort: Filters['sort']; selected: number | null; cursor: number | null;
-  fresh: Set<number>; picked: Set<number>; allPicked: boolean; somePicked: boolean; api: YawbleApi; backlog: boolean;
+  rows: DeliverableRow[]; q: string; chip: Chip; sort: Filters['sort']; selected: Ident | null; cursor: Ident | null;
+  fresh: Set<Ident>; picked: Set<Ident>; allPicked: boolean; somePicked: boolean; api: YawbleApi; backlog: boolean;
   goals: Goal[]; narrow: boolean; loading: boolean; loaded: boolean; filteredOut: boolean;
 }>();
 const emit = defineEmits<{

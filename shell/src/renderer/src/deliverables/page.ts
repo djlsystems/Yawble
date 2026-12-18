@@ -136,12 +136,14 @@ const group = (w: DeliverableRow) => (w.status === 'needs-you' ? 0 : w.status ==
 /** An ended row's end (an expired one: its last activity), an open one's last activity. */
 const endOf = (w: DeliverableRow) => t(w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt);
 export function elapsedMs(w: Pick<DeliverableRow, 'time'>): number { return w.time?.overallMs ?? 0; }
+/** A row's id as a sortable number: "ENG-D12" gives 12 (an older integer id is itself). */
+function idOrder(id: Ident): number { return typeof id === 'number' ? id : Number(/(\d+)$/.exec(id)?.[1] ?? 0); }
 export function sortRows(rows: readonly DeliverableRow[], sort: Sort): DeliverableRow[] {
   const cmp = (a: DeliverableRow, b: DeliverableRow): number => {
     switch (sort.key) {
-      case 'default': return group(a) - group(b) || endOf(b) - endOf(a) || b.id - a.id;
+      case 'default': return group(a) - group(b) || endOf(b) - endOf(a) || idOrder(b.id) - idOrder(a.id);
       case 'status': return (StatusRank[a.status] ?? 9) - (StatusRank[b.status] ?? 9);
-      case 'id': return a.id - b.id;
+      case 'id': return idOrder(a.id) - idOrder(b.id);
       case 'title': return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
       case 'item': return !a.item || !b.item ? (a.item ? -1 : 0) + (b.item ? 1 : 0) : a.item.label.localeCompare(b.item.label, undefined, { numeric: true });
       case 'team': return a.team.localeCompare(b.team, undefined, { sensitivity: 'base' });
@@ -187,30 +189,39 @@ export function todayByHour(rows: readonly DeliverableRow[], now = Date.now()): 
   return { started, completed };
 }
 
-// ---- the filters: in the hash (#deliverables?t=3&q=..&s=open&sel=12) and remembered (localStorage) ----
+// ---- the filters: in the hash (#deliverables?t=<team uid>&q=..&s=open&sel=ENG-D12) and remembered (localStorage) ----
 // Keys never named "team" or "deliverable": remoteHash.ts reads those as a link into the remote view.
-export interface Filters { teamId: number | null; q: string; chip: Chip; sort: Sort }
+/** A team's uid ("a1b2c3...") or a deliverable's identifier ("ENG-D12"). A number is an old id the core no longer uses. */
+export type Ident = string | number;
+export interface Filters { teamId: string | null; q: string; chip: Chip; sort: Sort }
 export const DefaultFilters: Filters = { teamId: null, q: '', chip: 'open', sort: { key: 'default', desc: false } };
 export const HashPrefix = '#deliverables';
 export const StorageKey = 'yawble.deliverables';
-const posInt = (v: string | null | undefined): number | null => (v && /^[1-9]\d{0,15}$/.test(v) ? Number(v) : null);
+/** A team uid read from a hash or a saved filter: a word that is not only digits (an old integer id is dropped, the page shows every team). */
+export function teamUidOf(v: unknown): string | null {
+  return typeof v === 'string' && /^(?!\d+$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v) ? v : null;
+}
+/** A deliverable identifier ("ENG-D12", any case) in its written form, or null for anything else (an old bare number too). */
+export function deliverableIdentOf(v: unknown): string | null {
+  return typeof v === 'string' && /^[A-Za-z][A-Za-z0-9]{1,9}-[Dd][0-9]{1,18}$/.test(v) ? v.toUpperCase() : null;
+}
 
 export function isDeliverablesHash(hash: string): boolean { return hash === HashPrefix || hash.startsWith(`${HashPrefix}?`); }
 /** What a #deliverables hash asks for (only the parts it names), or null for another hash. */
-export function parseHash(hash: string): (Partial<Filters> & { selected?: number | null }) | null {
+export function parseHash(hash: string): (Partial<Filters> & { selected?: string | null }) | null {
   if (!isDeliverablesHash(hash)) return null;
   const p = new URLSearchParams(hash.slice(HashPrefix.length + 1));
-  const out: Partial<Filters> & { selected?: number | null } = {};
-  if (p.has('t')) out.teamId = posInt(p.get('t'));
+  const out: Partial<Filters> & { selected?: string | null } = {};
+  if (p.has('t')) out.teamId = teamUidOf(p.get('t'));
   if (p.has('q')) out.q = p.get('q') ?? '';
   const s = p.get('s');
   if (isChip(s)) out.chip = s;
   const o = p.get('o');
   if (o) { const [key, dir] = o.split('.'); if (SortKeys.includes(key as SortKey)) out.sort = { key: key as SortKey, desc: dir === 'desc' }; }
-  if (p.has('sel')) out.selected = posInt(p.get('sel'));
+  if (p.has('sel')) out.selected = deliverableIdentOf(p.get('sel'));
   return out;
 }
-export function formatHash(f: Filters, selected: number | null): string {
+export function formatHash(f: Filters, selected: Ident | null): string {
   const p = new URLSearchParams();
   if (f.teamId !== null) p.set('t', String(f.teamId));
   if (f.q.trim()) p.set('q', f.q);
@@ -224,7 +235,7 @@ export function loadFilters(store: Pick<Storage, 'getItem'> | null = safeStorage
   try {
     const v = JSON.parse(store?.getItem(StorageKey) ?? '{}') as Partial<Filters>;
     return {
-      teamId: typeof v.teamId === 'number' && v.teamId > 0 ? v.teamId : null,
+      teamId: teamUidOf(v.teamId),
       q: typeof v.q === 'string' ? v.q : '',
       chip: isChip(v.chip) ? v.chip : DefaultFilters.chip,
       sort: v.sort && SortKeys.includes(v.sort.key) ? { key: v.sort.key, desc: !!v.sort.desc } : { ...DefaultFilters.sort },
@@ -237,7 +248,7 @@ export function saveFilters(f: Filters, store: Pick<Storage, 'setItem'> | null =
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 
 // ---- On the other screens: the backlog item of each deliverable (bus.deliverables does not carry it) ----
-export interface ItemsOf { items: Map<number, DeliverableItem>; backlog: boolean }
+export interface ItemsOf { items: Map<Ident, DeliverableItem>; backlog: boolean }
 /**
  * The items of a team's deliverables (or every team's), by deliverable id, from one deliverables.list; null when the core has no
  * deliverables.list (an older core): the screens then show no item.
@@ -245,7 +256,7 @@ export interface ItemsOf { items: Map<number, DeliverableItem>; backlog: boolean
 export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<DeliverablesListParams, 'teamId' | 'q' | 'state' | 'limit'> = {}): Promise<ItemsOf | null> {
   try {
     const a = await api.call(DELIVERABLES_LIST, { ...o, limit: o.limit ?? 200 });
-    const items = new Map<number, DeliverableItem>();
+    const items = new Map<Ident, DeliverableItem>();
     for (const w of a?.deliverables ?? []) if (w.item) items.set(w.id, w.item);
     return { items, backlog: a?.backlog !== false };
   } catch { return null; }
@@ -254,7 +265,7 @@ export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<Del
 // ---- other screens ask to open the page, or the Backlog at an item (App.vue does it) ----
 /** A goal filter: a goal's id (or "none": the deliverables with no goal) and its name for the chip. */
 export interface GoalFilter { id: number | 'none'; name: string }
-export interface DeliverablesRequest { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null; seq: number }
+export interface DeliverablesRequest { teamId?: Ident | null; deliverable?: Ident | null; goal?: GoalFilter | null; seq: number }
 /**
  * A request to show the Backlog: at an item (label, and archived for its tab), or filtered to one team (teamId; null:
  * all teams). A request with no teamId leaves the team filter as it is.
@@ -264,7 +275,7 @@ let seq = 0;
 export const deliverablesRequest = shallowRef<DeliverablesRequest | null>(null);
 export const backlogRequest = shallowRef<BacklogRequest | null>(null);
 /** Opens the Deliverables page: filtered to a team (null: all teams) or a goal, with a deliverable selected when given. */
-export function openDeliverablesPage(o: { teamId?: number | null; deliverable?: number | null; goal?: GoalFilter | null } = {}): void { deliverablesRequest.value = { ...o, seq: ++seq }; }
+export function openDeliverablesPage(o: { teamId?: Ident | null; deliverable?: Ident | null; goal?: GoalFilter | null } = {}): void { deliverablesRequest.value = { ...o, seq: ++seq }; }
 /** Opens the Backlog with this item selected (an archived one in the archive view). */
 export function openBacklogItem(label: string, archived = false): void { backlogRequest.value = { label, archived, seq: ++seq }; }
 /** Opens the Backlog filtered to a team's items (no team, or null: all teams). */

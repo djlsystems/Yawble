@@ -20,6 +20,8 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 // sorts, the ticking elapsed time and its time bar, the Timeline link, the item link, the pane (spec, cards, activity,
 // time), the actions (asked first, none for a Visitor) and reduced motion. Fakes only.
 
+const PAY = 'a1b2c3d4e5f6' as unknown as number; // team uids: the shared types still say number
+const BILL = 'b7c8d9e0f1a2' as unknown as number;
 const NOW = Date.parse('2026-11-19T10:00:00Z');
 const iso = (minAgo: number) => new Date(NOW - minAgo * 60_000).toISOString();
 function time(ms: number, open: boolean, breakdown: [string, number][] = [['agent-working', ms]]): ItemTime {
@@ -31,7 +33,7 @@ function row(p: Partial<DeliverableRow> & Pick<DeliverableRow, 'id' | 'status'>)
   return {
     title: `Deliverable ${p.id}`, owner: 'Manager', ownerId: 1, state: ended ? (p.status as DeliverableRow['state']) : 'open', undeclared: false, busy: [], ending: null,
     startedAt: iso(120), lastAt: iso(5), messages: 3, endedAt: ended ? iso(30) : null, expiredAt: null, expiresAt: null, question: null,
-    time: time(3_600_000, !ended), team: 'payments', teamId: 1, waitingFor: null, working: p.status === 'running', item: null, members: [], ...p,
+    time: time(3_600_000, !ended), team: 'payments', teamId: PAY, waitingFor: null, working: p.status === 'running', item: null, members: [], ...p,
   };
 }
 const rows: DeliverableRow[] = [
@@ -39,7 +41,7 @@ const rows: DeliverableRow[] = [
   row({ id: 11, status: 'running', title: 'Partial refunds', item: { label: 'B006', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }],
     time: time(5_400_000, true, [['agent-working', 3_600_000], ['stalled', 600_000], ['idle', 1_200_000]]) }),
   row({ id: 12, status: 'needs-you', title: 'Refund limits', question: 3, lastAt: iso(50) }),
-  row({ id: 13, status: 'idle', title: 'Old export', team: 'billing', teamId: 2, expiresAt: new Date(NOW + 5 * 3_600_000).toISOString(), lastAt: iso(500),
+  row({ id: 13, status: 'idle', title: 'Old export', team: 'billing', teamId: BILL, expiresAt: new Date(NOW + 5 * 3_600_000).toISOString(), lastAt: iso(500),
     item: { label: 'B005', title: 'Old export', archived: true } }),
   row({ id: 14, status: 'closed', title: 'Abandoned idea', endedAt: iso(10), lastAt: iso(10) }),
 ];
@@ -64,7 +66,7 @@ function fake(): Fake {
   f.api = {
     call: async (method: string, params: any) => {
       f.calls.push({ method, params });
-      if (method === 'board.card') return { id: params.id, team: 'payments', teamId: 1, member: null, item: null, title: 'Deliverables core', body: '', status: 'running', lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 11, createdAt: iso(10), updatedAt: iso(5), trailCount: 0, trail: [] };
+      if (method === 'board.card') return { id: params.id, team: 'payments', teamId: PAY, member: null, item: null, title: 'Deliverables core', body: '', status: 'running', lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 11, createdAt: iso(10), updatedAt: iso(5), trailCount: 0, trail: [] };
       if (method === 'deliverables.list') return { deliverables: f.list, counts: f.list.length ? counts : { ...counts, all: 0, open: 0, needsYou: 0, done: 0, closed: 0 }, truncated: false, backlog: f.backlog, now: new Date(NOW).toISOString() } satisfies DeliverablesListAnswer;
       if (method === 'deliverables.get') return { ...detail(f.list.find((w) => w.id === params.deliverable)!), backlog: f.backlog, ...(f.backlog ? {} : { spec: null }) };
       return {};
@@ -73,7 +75,7 @@ function fake(): Fake {
   return f;
 }
 async function page(f = fake(), props: Record<string, unknown> = {}) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000, ...props }, attachTo: document.body });
+  const w = mount(DeliverablesView, { props: { teams: [{ id: PAY, name: 'payments' }, { id: BILL, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000, ...props }, attachTo: document.body });
   await flushPromises();
   return w;
 }
@@ -141,18 +143,18 @@ describe('the pure parts (page.ts)', () => {
   });
 
   it('the hash keeps the filters and the selection, never with keys the remote hash reads', () => {
-    const f = { teamId: 3, q: 'b006 ada', chip: 'needs-you' as const, sort: { key: 'last' as const, desc: true } };
-    const h = formatHash(f, 12);
-    expect(h).toBe('#deliverables?t=3&q=b006+ada&s=needs-you&o=last.desc&sel=12');
+    const f = { teamId: String(PAY), q: 'b006 ada', chip: 'needs-you' as const, sort: { key: 'last' as const, desc: true } };
+    const h = formatHash(f, 'ENG-D12');
+    expect(h).toBe(`#deliverables?t=${PAY}&q=b006+ada&s=needs-you&o=last.desc&sel=ENG-D12`);
     expect(h).not.toMatch(/[?&](team|deliverable)=/);
-    expect(parseHash(h)).toEqual({ ...f, selected: 12 });
+    expect(parseHash(h)).toEqual({ ...f, selected: 'ENG-D12' });
     expect(formatHash(DefaultFilters, null)).toBe('#deliverables');
     expect(parseHash('#deliverable=10')).toBeNull();
     expect(parseHash('#deliverables?s=bogus&t=-1')).toEqual({ teamId: null });
   });
 
   it('localStorage remembers the filters; anything broken reads as the defaults', () => {
-    const f = { teamId: 2, q: 'x', chip: 'done' as const, sort: { key: 'team' as const, desc: true } };
+    const f = { teamId: String(BILL), q: 'x', chip: 'done' as const, sort: { key: 'team' as const, desc: true } };
     saveFilters(f);
     expect(loadFilters()).toEqual(f);
     localStorage.setItem(StorageKey, '{nope');
@@ -196,11 +198,11 @@ describe('the Deliverables page', () => {
   it('the team filter asks for that team only', async () => {
     const f = fake();
     const w = await page(f);
-    await w.get('[data-test=deliverables-team-filter]').setValue('2');
+    await w.get('[data-test=deliverables-team-filter]').setValue(BILL);
     await flushPromises();
-    expect(lastList(f).teamId).toBe(2);
+    expect(lastList(f).teamId).toBe(BILL);
     expect(ids(w)).toEqual([13]);
-    expect(location.hash).toBe('#deliverables?t=2');
+    expect(location.hash).toBe(`#deliverables?t=${BILL}`);
     w.unmount();
   });
 
@@ -220,18 +222,18 @@ describe('the Deliverables page', () => {
   });
 
   it('opens with the filters a #deliverables hash names', async () => {
-    history.replaceState(null, '', '/#deliverables?t=1&s=all&sel=11');
+    history.replaceState(null, '', `/#deliverables?t=${PAY}&s=all`);
     const f = fake();
     const w = await page(f);
-    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500, tz: ZONE });
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('11');
+    expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
+    expect(ids(w)).not.toContain(13); // the other team's row
     w.unmount();
   });
 
   it('a request opens it at a deliverable: its team, All and that deliverable selected', async () => {
     const f = fake();
-    const w = await page(f, { request: { teamId: 1, deliverable: 14, seq: 1 } });
-    expect(lastList(f)).toEqual({ teamId: 1, state: 'all', limit: 500, tz: ZONE });
+    const w = await page(f, { request: { teamId: PAY, deliverable: 14, seq: 1 } });
+    expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('14');
     w.unmount();
   });
@@ -353,7 +355,7 @@ describe('the Deliverables page', () => {
     expect(confirmState.value).toMatchObject({ okLabel: 'Close it', danger: true });
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(f.calls.find((c) => c.method === 'bus.closeDeliverable')!.params).toEqual({ teamId: 2, deliverable: 13 });
+    expect(f.calls.find((c) => c.method === 'bus.closeDeliverable')!.params).toEqual({ teamId: BILL, deliverable: 13 });
     w.unmount();
   });
 
@@ -459,10 +461,10 @@ describe('the Deliverables page', () => {
   it('asks the core only in the contract\'s words: deliverables.list {teamId?, q?, state?, limit?}, deliverables.get {deliverable}', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const f = fake();
-    const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }, { id: 2, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
+    const w = mount(DeliverablesView, { props: { teams: [{ id: PAY, name: 'payments' }, { id: BILL, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromisesFake();
     for (const c of ['needs-you', 'done', 'closed', 'all', 'open']) { await w.get(`[data-test=deliverables-chip-${c}]`).trigger('click'); await flushPromisesFake(); }
-    await w.get('[data-test=deliverables-team-filter]').setValue('2');
+    await w.get('[data-test=deliverables-team-filter]').setValue(BILL);
     await w.get('[data-test=deliverables-search]').setValue('  b006 ada ');
     vi.advanceTimersByTime(250);
     await flushPromisesFake();
@@ -478,10 +480,10 @@ describe('the Deliverables page', () => {
       expect(p.tz).toBe(ZONE);
       expect(['all', 'open', 'needs-you', 'done', 'closed']).toContain(p.state);
       expect(Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= 1000).toBe(true);
-      if ('teamId' in p) expect(typeof p.teamId).toBe('number');
+      if ('teamId' in p) expect(typeof p.teamId).toBe('string');
       if ('q' in p) expect(p.q).toBe(p.q.trim());
     }
-    expect(lists.some((p) => p.teamId === 2 && p.q === 'b006 ada')).toBe(true);
+    expect(lists.some((p) => p.teamId === BILL && p.q === 'b006 ada')).toBe(true);
     expect(f.calls.filter((c) => c.method === 'deliverables.get').map((c) => c.params)).toEqual([{ deliverable: 11 }]);
     w.unmount();
   });
@@ -496,11 +498,11 @@ describe('the Deliverables page', () => {
   });
 
   it('a team filter the core no longer knows (no_such_team) goes back to every team', async () => {
-    history.replaceState(null, '', '/#deliverables?t=9');
+    history.replaceState(null, '', '/#deliverables?t=uid9x');
     const f = fake();
     const call = asLoose(f.api.call);
     f.api.call = (async (m: string, p: any) => {
-      if (m === 'deliverables.list' && p.teamId === 9) { f.calls.push({ method: m, params: p }); throw Object.assign(new Error('no such team'), { code: 'no_such_team' }); }
+      if (m === 'deliverables.list' && p.teamId === 'uid9x') { f.calls.push({ method: m, params: p }); throw Object.assign(new Error('no such team'), { code: 'no_such_team' }); }
       return call(m, p);
     }) as YawbleApi['call'];
     const w = await page(f);

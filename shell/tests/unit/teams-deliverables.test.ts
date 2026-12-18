@@ -16,7 +16,7 @@ const list = [
 ];
 
 const agent = (id: number, name: string, role: string, state: string, over: Record<string, unknown> = {}) => ({
-  member: { id, teamId: 1, team: 'payments', name, role, cli: 'claude' }, state, attention: null, queuePosition: null, queueLength: 0,
+  member: { id, teamId: 'tmpay1', team: 'payments', name, role, cli: 'claude' }, state, attention: null, queuePosition: null, queueLength: 0,
   queuedInstructions: 0, statusLine: null, runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null, loosened: [], policyProblems: [], ...over,
 });
 const agents = [
@@ -26,7 +26,7 @@ const agents = [
 ];
 
 // The same deliverables as the Deliverables page's rows (deliverables.list), for where a tile's deliverable leads.
-const rows = list.map((w) => ({ ...w, team: 'payments', teamId: 1, status: w.state === 'open' ? (w.busy.length ? 'running' : 'idle') : w.state, working: w.busy.length > 0,
+const rows = list.map((w) => ({ ...w, team: 'payments', teamId: 'tmpay1', status: w.state === 'open' ? (w.busy.length ? 'running' : 'idle') : w.state, working: w.busy.length > 0,
   endedAt: w.state === 'open' ? null : w.lastAt, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null, waitingFor: null, item: null, members: [] }));
 
 let asked: any[] = [];
@@ -38,11 +38,11 @@ function api(): YawbleApi {
     call: async (method: string, p?: any) => {
       switch (method) {
         case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [
-          { id: 1, name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 0 },
-          { id: 2, name: 'quiet', repoPath: null, members: 1, running: 0, queued: 0 }] } as any;
+          { id: 'tmpay1', name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 0 },
+          { id: 'tmquiet2', name: 'quiet', repoPath: null, members: 1, running: 0, queued: 0 }] } as any;
         case 'link.status': return { state: 'off', viewers: [] } as any;
-        case 'bus.deliverables': asked.push(p); return (p?.teamId === 1 ? list : []) as any;
-        case 'teams.agents': return (p?.teamId === 1 ? agents : []) as any;
+        case 'bus.deliverables': asked.push(p); return (p?.teamId === 'tmpay1' ? list : []) as any;
+        case 'teams.agents': return (p?.teamId === 'tmpay1' ? agents : []) as any;
         case 'deliverables.list': pageAsked.push(p); return { deliverables: rows.filter((r) => p?.teamId === undefined || r.teamId === p.teamId), counts: { all: rows.length, open: 2 }, truncated: false, backlog: true, now: '2026-11-11T12:00:00Z' } as any;
         case 'deliverables.get': return { deliverable: rows.find((r) => r.id === p?.deliverable), cards: [], messages: [], spec: null, backlog: true } as any;
         default: return [] as any;
@@ -66,7 +66,7 @@ describe("each team's card lists its recent deliverables", () => {
 
   it('shows up to the 50 newest (every one the core lists), last updated first, with their state and last-entry time', async () => {
     const w = await teamsPage();
-    expect(asked.filter((p) => p?.teamId === 1).every((p) => p.limit === 50)).toBe(true);
+    expect(asked.filter((p) => p?.teamId === 'tmpay1').every((p) => p.limit === 50)).toBe(true);
     const card = w.findAll('[data-test=team-card]')[0];
     const rows = card.findAll('[data-test=team-deliverable]');
     expect(rows.map((r) => r.attributes('data-id'))).toEqual(['3', '4', '5', '2', '1', '6']);
@@ -141,9 +141,9 @@ describe("each team's card lists its recent deliverables", () => {
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
     expect(w.find('[data-test=team-card]').exists()).toBe(false);
     expect(w.find('[data-test=deliverables]').exists()).toBe(false);
-    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('1');
+    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('tmpay1');
     expect(w.get('[data-test=deliverables-chip-all]').classes()).toContain('on');
-    expect(pageAsked.at(-1)).toMatchObject({ teamId: 1, state: 'all' });
+    expect(pageAsked.at(-1)).toMatchObject({ teamId: 'tmpay1', state: 'all' });
     expect(w.get('[data-test=deliverables-row][data-wf="4"]').attributes('aria-selected')).toBe('true');
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');
     w.unmount();
