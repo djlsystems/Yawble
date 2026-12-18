@@ -21,7 +21,7 @@ defineProps<{
   /** How many teams use the script. */
   teamCount: number;
 }>();
-const emit = defineEmits<{ showRun: [id: number]; goTo: [file: string, line: number] }>();
+const emit = defineEmits<{ showRun: [id: string]; goTo: [file: string, line: number] }>();
 const phone = usePhone();
 
 const output = ref<HTMLElement | null>(null);
@@ -62,7 +62,7 @@ function stepOut(by: number) { outHeight.value = clampOut(outHeight.value + by);
         <a v-if="place" href="#" class="small" data-test="script-error-place" @click.prevent="emit('goTo', place.file, place.line)">Go to {{ place.file }}:{{ place.line }}</a>
       </template>
       <span class="grow" />
-      <select v-if="runs.length" :value="run?.id" data-test="script-runs" aria-label="Earlier runs" @change="emit('showRun', Number(($event.target as HTMLSelectElement).value))">
+      <select v-if="runs.length" :value="run?.id" data-test="script-runs" aria-label="Earlier runs" @change="emit('showRun', ($event.target as HTMLSelectElement).value)">
         <option v-for="r in runs" :key="r.id" :value="r.id">{{ r.id }} · {{ runStatusText[r.status] }} · {{ when(r.startedAt) }}{{ r.test ? ' · test run' : '' }}</option>
       </select>
     </header>

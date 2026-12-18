@@ -12,7 +12,7 @@ import ScriptDebugTree from './ScriptDebugTree.vue';
 import { debugMoves, foldFrames, pausedText, scopeText, type DebugFrame, type DebugMove, type DebugPaused, type DebugValue } from './scripts';
 
 const props = defineProps<{
-  api: YawbleApi; runId: number; paused: DebugPaused;
+  api: YawbleApi; runId: string; paused: DebugPaused;
   /** The move on its way to the run, if any. */
   moving?: DebugMove | null;
   stopping?: boolean;

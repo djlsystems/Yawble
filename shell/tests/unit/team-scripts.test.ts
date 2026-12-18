@@ -10,8 +10,8 @@ import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 
 // Team settings > Scripts: every script with a switch that says whether this team uses it. Turning one on enables the
 // script on the team; turning one off asks once and disables it. A fake core only.
-const use = (teamId: number, team: string, more: Partial<ScriptTeam> = {}): ScriptTeam =>
-  ({ useId: 30 + teamId, teamId, team, memberId: 20 + teamId, member: 'x', timeoutMin: null, maxTells: 20, running: false, lastRun: null, ...more });
+const use = (teamId: string | number, team: string, more: Partial<ScriptTeam> = {}): ScriptTeam =>
+  ({ useId: 30, teamId: teamId as string, team, memberId: 20, member: 'x', timeoutMin: null, maxTells: 20, running: false, lastRun: null, ...more });
 const script = (id: number, key: string, name: string, teams: ScriptTeam[], saved = true): ScriptSummary =>
   ({ id, key, name, description: `${name} does things.`, saved, savedCommit: saved ? 'abc' : null, updatedAt: '', teams, running: teams.some((t) => t.running), lastRun: null });
 
@@ -129,15 +129,15 @@ describe('a script and its teams, in words', () => {
   });
 
   it('Run as is the team kept for the script while it still uses it, else its first team, else none', () => {
-    const s = script(77, 'a', 'A', [use(3, 'Photos'), use(4, 'Ops')]);
+    const s = script(77, 'a', 'A', [use('photos-uid', 'Photos'), use('ops-uid', 'Ops')]);
     keepRunAs(77, null);
     expect(keptRunAs(77)).toBeNull();
-    expect(runAsOf(s)).toBe(3);
-    keepRunAs(77, 4);
-    expect(runAsOf(s)).toBe(4);
-    expect(runAsOf(s, 3)).toBe(3); // the team asked for wins
-    keepRunAs(77, 9); // a team that no longer uses it
-    expect(runAsOf(s)).toBe(3);
+    expect(runAsOf(s)).toBe('photos-uid');
+    keepRunAs(77, 'ops-uid');
+    expect(runAsOf(s)).toBe('ops-uid');
+    expect(runAsOf(s, 'photos-uid')).toBe('photos-uid'); // the team asked for wins
+    keepRunAs(77, 'gone-uid'); // a team that no longer uses it
+    expect(runAsOf(s)).toBe('photos-uid');
     expect(runAsOf(script(77, 'a', 'A', []))).toBeNull();
     keepRunAs(77, null);
   });
@@ -146,7 +146,7 @@ describe('a script and its teams, in words', () => {
 describe('a Manager\'s proposal to enable a script that exists', () => {
   it('says so, and its yes is Enable it on that team', async () => {
     const proposal: ScriptProposal = {
-      id: 5, teamId: 4, team: 'Ops', name: 'Logger', does: 'Logs Ops\' sessions too.', replaces: 'Hand-written logs.', trigger: null, files: [], proposedBy: 'Manager',
+      id: 5, teamId: 'ops-uid', team: 'Ops', name: 'Logger', does: 'Logs Ops\' sessions too.', replaces: 'Hand-written logs.', trigger: null, files: [], proposedBy: 'Manager',
       createdAt: '2026-11-29T10:00:00Z', kind: 'enable', scriptId: 1,
     };
     const calls: { method: string; params: Record<string, unknown> }[] = [];

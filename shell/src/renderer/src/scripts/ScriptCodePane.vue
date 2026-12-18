@@ -19,7 +19,7 @@ import { changeRows, type CodeChat, type CodeMessage, type CodeTurn } from './sc
 const props = defineProps<{
   api: YawbleApi;
   /** The open script; `use` is the team the designer runs it as (its turn is told that team's names and test-runs as it), null for a script no team uses. */
-  script: { id: number; name: string; use?: { teamId: number } | null };
+  script: { id: number; name: string; use?: { teamId: string } | null };
   /** The agent CLIs found on this computer. */
   agents: AgentOption[];
   agentsLoaded?: boolean;

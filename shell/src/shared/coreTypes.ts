@@ -701,7 +701,7 @@ export interface DiscoverNode {
 export interface DiscoverChecklistData {
   cli: string; teamId: TeamUid | null; version: string | null; discoveredAt: string | null; runs: number; partial: boolean; partialReason: string | null;
   error: string | null; new: number; changed: number; gone: number; choices: number; nodes: DiscoverNode[];
-  kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: number[]; counts: { allowed: number; ask: number; off: number; undecided: number };
+  kind: 'cli' | 'mcp' | 'api'; offeredAll: boolean; offeredTeams: TeamUid[]; counts: { allowed: number; ask: number; off: number; undecided: number };
   otherRules: IntegrationRule[];
 }
 /** The walk's state (integrations.discover / discoverStatus). */
@@ -2450,7 +2450,7 @@ export interface ScriptDebugPlace { reason: ScriptDebugReason; file: string | nu
 
 /** A run on the wire (scripts.runs, a script's lastRun, the scripts.runChanged push), with the team it ran as. */
 export interface ScriptRun {
-  id: number; scriptId: number; teamId: TeamUid; team: string;
+  id: Ident; scriptId: number; teamId: TeamUid; team: string;
   /** "person", "tell", "trigger:<id>", "agent:<member>", "concierge", "program:<name>", or "test:..." for a Test run. */
   startedBy: string;
   status: ScriptRunStatus; exitCode: number | null; reason: string | null;

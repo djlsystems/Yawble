@@ -39,7 +39,8 @@ import {
   keepCodePane, keptCodePane, scriptRequest, pausedText,
   type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptSummary, type ScriptVersion, type Breakpoint,
 } from './scripts';
-import { UNASSIGNED, keepRunAs, runAsOf, type ScriptBreak } from './scripts';
+import { UNASSIGNED, keepRunAs, runAsOf, sameScriptRun, type ScriptBreak } from './scripts';
+import type { TeamUid } from '../../../shared/coreTypes';
 import { useScriptFile, type ScriptPane } from './scriptFileState';
 import { useScriptRun, when } from './scriptRunState';
 
@@ -81,11 +82,11 @@ const say = (line: string) => { note.value = line; };
 
 const open = ref<ScriptDetail | null>(null);
 /** The team the designer runs the open script as: Run, Debug, the settings and the list of runs are that team's. Null for an Unassigned script. */
-const runAs = ref<number | null>(null);
+const runAs = ref<TeamUid | null>(null);
 const runTeam = computed(() => open.value?.teams.find((t) => t.teamId === runAs.value) ?? null);
 
 /** Reads a script with the use of the team it is run as (the one asked for, else the one kept for it, else its first team). */
-async function readScript(id: number, wanted?: number | null): Promise<ScriptDetail> {
+async function readScript(id: number, wanted?: TeamUid | null): Promise<ScriptDetail> {
   let s = await (api.call('scripts.get', { id }) as Promise<ScriptDetail>);
   const team = runAsOf(s, wanted ?? (open.value?.id === id ? runAs.value : null));
   if (team != null && s.use?.teamId !== team) s = await (api.call('scripts.get', { id, teamId: team }) as Promise<ScriptDetail>);
@@ -94,8 +95,8 @@ async function readScript(id: number, wanted?: number | null): Promise<ScriptDet
 }
 
 /** "Run as" picks another team: its settings, its runs and its Debug run are shown. */
-async function pickRunAs(teamId: number) {
-  if (!open.value || teamId === runAs.value) return;
+async function pickRunAs(teamId: TeamUid) {
+  if (!open.value || !teamId || teamId === runAs.value) return;
   keepRunAs(open.value.id, teamId);
   runAs.value = teamId;
   run.value = null; runs.value = []; log.value = ''; debug.value = null; moving.value = null; shownFrame.value = null;
@@ -166,7 +167,7 @@ async function reopenUnsaved() {
   } catch { keepOpen(null); }
 }
 
-async function openScript(id: number, teamId?: number) {
+async function openScript(id: number, teamId?: TeamUid) {
   if (undecided()) return;
   await flushWrite();
   error.value = null; note.value = null; problems.value = []; dialog.value = null; menuOpen.value = false; asText.value = false; pane.value = 'editor';
@@ -274,7 +275,7 @@ async function settingsSaved() {
 }
 
 /** Duplicate: a new, separate script from this one, Unassigned or enabled on a team. */
-const dup = ref<{ name: string; teamId: number | null }>({ name: '', teamId: null });
+const dup = ref<{ name: string; teamId: TeamUid | null }>({ name: '', teamId: null });
 const duplicate = () => busy.run('duplicate', async () => {
   const s = open.value;
   const name = dup.value.name.trim();
@@ -364,21 +365,23 @@ onMounted(() => {
   document.addEventListener('click', closeMenuOutside);
   document.addEventListener('keydown', debugKey);
   unsubscribe = api.onEvent((e) => {
-    if (e.event === 'scripts.output' && run.value && e.data?.runId === run.value.id) {
+    if (e.event === 'scripts.output' && run.value && sameScriptRun(e.data?.runId, run.value.id)) {
       log.value += String(e.data.text ?? '');
       requestAnimationFrame(() => runView.value?.scrollToEnd());
     } else if (e.event === 'scripts.runChanged') {
       const changed = e.data as ScriptRun;
-      if (run.value && changed.id === run.value.id) {
-        run.value = { ...run.value, ...changed };
-        if (changed.status !== 'running') void showRun(changed.id);
+      if (run.value && sameScriptRun(changed.id, run.value.id)) {
+        const shown = run.value.id;
+        // the event may carry the bare number: the run keeps the identifier the answers gave it
+        run.value = { ...run.value, ...changed, id: shown };
+        if (changed.status !== 'running') void showRun(shown);
       }
       if (open.value && changed.scriptId === open.value.id) void loadRuns();
       else if (!open.value) void loadList();
-      if (debug.value?.runId === changed.id && changed.status !== 'running') { debug.value = null; moving.value = null; shownFrame.value = null; }
+      if (sameScriptRun(debug.value?.runId, changed.id) && changed.status !== 'running') { debug.value = null; moving.value = null; shownFrame.value = null; }
     } else if ((e.event === 'scripts.debugPaused' || e.event === 'scripts.debugResumed') && open.value && e.data?.id === open.value.id) {
       if (e.event === 'scripts.debugPaused') void loadDebug();
-      else if (debug.value?.runId === e.data.runId) { debug.value = { runId: debug.value!.runId, paused: null }; moving.value = null; shownFrame.value = null; }
+      else if (sameScriptRun(debug.value?.runId, e.data.runId)) { debug.value = { runId: debug.value!.runId, paused: null }; moving.value = null; shownFrame.value = null; }
     } else if (e.event === 'scripts.breakpointsChanged' && open.value && e.data?.id === open.value.id) {
       breakpoints.value = Array.isArray(e.data.breakpoints) ? e.data.breakpoints as Breakpoint[] : [];
     } else if (e.event === 'scripts.filesChanged' && open.value && e.data?.id === open.value.id) {
@@ -416,7 +419,7 @@ watch(scriptRequest, (r) => { if (r) void openScript(r.id, r.teamId); }, { immed
         <span v-if="debug?.paused" class="chip paused" data-test="script-paused">{{ pausedText(debug.paused).toLowerCase() }}</span>
         <span class="grow" />
         <label v-if="open.teams.length > 1" class="run-as" title="The team Run and Debug run this script as. The settings and the list of runs are that team's.">Run as
-          <select :value="runAs" data-test="script-run-as" :disabled="going || busy.is('run')" @change="pickRunAs(Number(($event.target as HTMLSelectElement).value))">
+          <select :value="runAs" data-test="script-run-as" :disabled="going || busy.is('run')" @change="pickRunAs(($event.target as HTMLSelectElement).value)">
             <option v-for="t in open.teams" :key="t.teamId" :value="t.teamId">{{ t.team }}</option>
           </select>
         </label>
