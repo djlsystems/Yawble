@@ -88,7 +88,7 @@ function fitOnce(): void {
 }
 /** What the view asks of the scene beyond the camera, each optional: without it the control does nothing on the wall (the view's state is kept). */
 interface SceneExtras {
-  setFocus?: (teamId: number | null) => void;
+  setFocus?: (teamId: string | number | null) => void;
   setDensity?: (level: Density) => void;
   hitYouNode?: (x: number, y: number) => boolean;
 }
@@ -96,8 +96,8 @@ const extras = (): SceneExtras | null => scene as unknown as SceneExtras | null;
 
 // Focus: a click on a team zooms the wall to it and dims the rest; Esc, a click on the empty wall or the chip's ×
 // leaves. Not kept: the Monitor opens on everything.
-const focus = ref<{ id: number; name: string } | null>(null);
-function setFocus(team: { id: number; name: string } | null): void {
+const focus = ref<{ id: string | number; name: string } | null>(null);
+function setFocus(team: { id: string | number; name: string } | null): void {
   if ((focus.value?.id ?? null) === (team?.id ?? null)) return;
   focus.value = team ? { id: team.id, name: team.name } : null;
   try { extras()?.setFocus?.(team ? team.id : null); } catch { /* the scene could not; the view stays as it was */ }
