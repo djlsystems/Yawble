@@ -25,7 +25,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'docs', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'docs', repoPath: null, members: 2, running: 0, queued: 0 };
 const base: TeamGitStatus = {
   repoPath: 'C:\\work\\service', managed: false, baseBranch: 'main', checkedOut: 'main', dirty: false, origin: 'https://github.com/x/service.git',
   baseSha: 'aaaaaaaaaaaa', originBaseSha: 'aaaaaaaaaaaa', baseAheadOfOrigin: 0, baseBehindOrigin: 0,
@@ -83,9 +83,9 @@ describe('git dialog: blocking members/<slug> branches', () => {
     await w.find('[data-test=git-delete-yes]').trigger('click');
     await flushPromises();
     expect(calls.filter((c) => c.method === 'git.deleteBranches').map((c) => c.params)).toEqual([
-      { teamId: 3, branches: ['members/docs'], remote: true },
-      { teamId: 3, branches: ['members/docs'], remote: true, unmergedOk: ['members/docs'] },
-      { teamId: 3, branches: ['members/docs'], remote: true, unmergedOk: ['members/docs'], confirm: 'tok-2' },
+      { teamId: 'tm3', branches: ['members/docs'], remote: true },
+      { teamId: 'tm3', branches: ['members/docs'], remote: true, unmergedOk: ['members/docs'] },
+      { teamId: 'tm3', branches: ['members/docs'], remote: true, unmergedOk: ['members/docs'], confirm: 'tok-2' },
     ]);
     expect(w.find('[data-test=git-result]').text()).toBe('Deleted origin/members/docs.');
     expect(w.find('[data-test=git-blocking-branch]').exists()).toBe(false); // reloaded
@@ -125,6 +125,6 @@ describe('git dialog: blocking members/<slug> branches', () => {
     expect(w.find('[data-test=git-blocking-branch]').text()).toContain('· here');
     await w.find('[data-test="git-delete-blocking-members/docs"]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.deleteBranches')!.params).toEqual({ teamId: 3, branches: ['members/docs'], remote: false });
+    expect(calls.find((c) => c.method === 'git.deleteBranches')!.params).toEqual({ teamId: 'tm3', branches: ['members/docs'], remote: false });
   });
 });

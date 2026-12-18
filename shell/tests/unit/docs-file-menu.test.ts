@@ -10,7 +10,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 
 // The open document's menu (one button: Edit, View source, Open with default program, Move to Backlog), the formatted
 // view of an HTML document, and the main process's rules for opening a document. Fakes only: nothing is opened.
-const team = { id: 7, name: 'payments' } as TeamSummary;
+const team = { id: 'tm7', name: 'payments' } as TeamSummary;
 const page = '<!DOCTYPE html><html><head><style>h1{color:red}</style></head><body><h1>Sessions</h1><script>x()</script></body></html>';
 const files: Record<string, DocFile> = {
   'plan.md': { name: 'plan.md', path: 'plan.md', kind: 'markdown', size: 20, text: '# A plan' } as DocFile,
@@ -20,7 +20,7 @@ const files: Record<string, DocFile> = {
 };
 
 function fake(o: { desktop?: boolean; fail?: string } = { desktop: true }) {
-  const openedWith: { teamId: number; path: string }[] = [];
+  const openedWith: { teamId: string; path: string }[] = [];
   const api = {
     call: async (method: string, params: Record<string, unknown>) => {
       if (method === 'docs.list') return { path: '', entries: Object.values(files).map((f) => ({ name: f.name, path: f.path, folder: false, size: f.size, modified: '' })) };
@@ -29,7 +29,7 @@ function fake(o: { desktop?: boolean; fail?: string } = { desktop: true }) {
     },
     onEvent: () => () => {},
     ...(o.desktop ? {
-      openDocument: async (teamId: number, p: string) => {
+      openDocument: async (teamId: string, p: string) => {
         if (o.fail) throw new Error(o.fail);
         openedWith.push({ teamId, path: p });
         return p.endsWith('.cmd') ? 'shown' : 'opened';
@@ -89,7 +89,7 @@ describe('the open document\'s menu', () => {
     await w.get('[data-test=doc-menu]').trigger('click');
     await w.get('[data-test=doc-open-with]').trigger('click');
     await flushPromises();
-    expect(f.openedWith).toEqual([{ teamId: 7, path: 'sessions.html' }]);
+    expect(f.openedWith).toEqual([{ teamId: 'tm7', path: 'sessions.html' }]);
     expect(w.find('[data-test=docs-note]').exists()).toBe(false);
     expect(shown(w)).toBe(false);
 

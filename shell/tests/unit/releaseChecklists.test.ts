@@ -30,8 +30,8 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 
 const NOTARY = 'APPLE_NOTARY_KEY not set (the notary key needs APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER): Add the Connection Release keys (Mac) with fields key, keyId, issuer, githubToken';
 const entry = (over: Partial<ReleaseChecklist> = {}): ReleaseChecklist => ({
-  teamId: 3, team: 'MacOS Deploy', platform: 'mac', state: 'failing', source: 'check', result: 'setup has 1 problem(s): notary key',
-  runId: 12, exitCode: 7, askId: null, at: '2026-12-02T10:00:00Z', open: true, task: 'release-mac-check',
+  teamId: 'tm3', team: 'MacOS Deploy', platform: 'mac', state: 'failing', source: 'check', result: 'setup has 1 problem(s): notary key',
+  runId: 'ENG-R12', exitCode: 7, askId: null, at: '2026-12-02T10:00:00Z', open: true, task: 'release-mac-check',
   lines: [
     { state: 'ok', what: 'gh signed in', text: 'yes', action: null },
     { state: 'fail', what: 'notary key', text: NOTARY, action: null },
@@ -86,7 +86,7 @@ describe('ReleaseChecklists', () => {
 
     await w.get('[data-test=release-check-again]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.releaseCheckAgain')?.params).toEqual({ teamId: 3, platform: 'mac' });
+    expect(calls.find((c) => c.method === 'teams.releaseCheckAgain')?.params).toEqual({ teamId: 'tm3', platform: 'mac' });
     expect(w.get('[data-test=release-checklist]').attributes('data-state')).toBe('checking');
     expect(w.get('[data-test=release-check-again]').text()).toBe('Checking…');
     expect(w.get('[data-test=release-check-again]').attributes('disabled')).toBeDefined();
@@ -118,7 +118,7 @@ describe('ReleaseChecklists', () => {
     expect(w.findAll('[data-test=release-update-checkout]')).toHaveLength(1);
     await line.get('[data-test=release-update-checkout]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.releaseUpdateCheckout')?.params).toEqual({ teamId: 3, platform: 'mac' });
+    expect(calls.find((c) => c.method === 'teams.releaseUpdateCheckout')?.params).toEqual({ teamId: 'tm3', platform: 'mac' });
     expect(w.get('[data-test=release-check-said]').text()).toBe('Checkout C:\\repos\\yawble: abc1234 -> def5678. The check runs again; approve it when it asks.');
   });
 

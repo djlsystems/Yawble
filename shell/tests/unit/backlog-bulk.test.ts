@@ -18,7 +18,7 @@ function core(live: ReturnType<typeof item>[], archived: ReturnType<typeof item>
     call: async (method: string, params: Record<string, unknown> = {}) => {
       calls.push({ method, params });
       if (method === 'backlog.list') return params.archived ? archived : live;
-      if (method === 'backlog.item') return { ...live.find((i) => i.id === params.id), dispatches: [{ teamId: 42, team: 'Billing', teamGone: false, deliverable: 7 }] };
+      if (method === 'backlog.item') return { ...live.find((i) => i.id === params.id), dispatches: [{ teamId: 'tm42', team: 'Billing', teamGone: false, deliverable: 7 }] };
       if (fail.includes(params.id as number)) throw new Error(`RpcError[bad_params]: no can do`);
       return live.find((i) => i.id === params.id) ?? {};
     },
@@ -26,7 +26,7 @@ function core(live: ReturnType<typeof item>[], archived: ReturnType<typeof item>
   } as unknown as YawbleApi;
   return { api, calls, sent: (m: string) => calls.filter((c) => c.method === m) };
 }
-const teams = [{ id: 5, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm5', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }];
 
 async function open(api: YawbleApi) {
   const w = mount(BacklogView, { props: { teams, api, pollMs: 60_000 }, attachTo: document.body });
@@ -166,7 +166,7 @@ describe('acting on the picked backlog items', () => {
 
     await w.get('[data-test=backlog-bulk-dispatch]').trigger('click');
     await flushPromises();
-    expect(c.sent('backlog.dispatch').map((x) => x.params)).toEqual([{ id: 2, teamId: 5, again: false }, { id: 3, teamId: 5, again: true }]);
+    expect(c.sent('backlog.dispatch').map((x) => x.params)).toEqual([{ id: 2, teamId: 'tm5', again: false }, { id: 3, teamId: 'tm5', again: true }]);
     expect(w.get('[data-test=backlog-bulk-report-done]').text()).toBe('2 items dispatched.');
     expect(w.get('[data-test=backlog-bulk-report-skipped]').text()).toContain('B001 (pending: mark it ready first)');
     expect(w.get('[data-test=backlog-bulk-report-skipped]').text()).toContain('B004 (done: move it back to pending first)');
@@ -182,6 +182,6 @@ describe('acting on the picked backlog items', () => {
     await w.get('[data-test=backlog-bulk-dispatch]').trigger('click');
     await flushPromises();
     expect(c.sent('backlog.dispatchNew').map((x) => x.params)).toEqual([{ id: 1, name: 'Billing' }]);
-    expect(c.sent('backlog.dispatch').map((x) => x.params)).toEqual([{ id: 2, teamId: 42, again: false }]);
+    expect(c.sent('backlog.dispatch').map((x) => x.params)).toEqual([{ id: 2, teamId: 'tm42', again: false }]);
   });
 });

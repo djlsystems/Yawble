@@ -21,9 +21,9 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   };
   return { api, calls };
 }
-const team = { id: 3, name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
+const team = { id: 'tm-3', name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
 const base = { 'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [], 'teams.syncToBase': () => ({ on: false, note: null, behind: null }) };
-const rows = [{ id: 5, title: 'Five', state: 'open' }, { id: 6, title: 'Six', state: 'ended' }, { id: 7, title: 'Seven', state: 'open' }];
+const rows = [{ id: 'ENG-D5', title: 'Five', state: 'open' }, { id: 'ENG-D6', title: 'Six', state: 'ended' }, { id: 'ENG-D7', title: 'Seven', state: 'open' }];
 
 async function tellWith(w: any, text: string) {
   await w.get('[data-test=tell-text]').setValue(text);
@@ -37,21 +37,21 @@ describe('Tell Manager Add to select', () => {
     const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
     await flushPromises();
     const opts = w.findAll('[data-test=tell-target] option').map((o) => o.text());
-    expect(opts).toEqual(['A new deliverable', '#5 Five', '#7 Seven']);
+    expect(opts).toEqual(['A new deliverable', '#ENG-D5 Five', '#ENG-D7 Seven']);
     await w.get('[data-test=tell-target]').setValue((w.get('[data-test=tell-target]').findAll('option')[2]!.element as HTMLOptionElement).value);
     await tellWith(w, 'hi');
-    expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 3, text: 'hi', deliverableId: 7 });
-    expect(w.text()).toContain('Added to the Manager · deliverable 7');
+    expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 'tm-3', text: 'hi', deliverableId: 'ENG-D7' });
+    expect(w.text()).toContain('Added to the Manager · deliverable ENG-D7');
     w.unmount();
   });
 
   it('no selection starts a new deliverable (no deliverableId)', async () => {
-    const { api, calls } = fakeApi({ ...base, 'bus.deliverables': () => rows, 'bus.tellManager': () => ({ deliverable: 9 }) });
+    const { api, calls } = fakeApi({ ...base, 'bus.deliverables': () => rows, 'bus.tellManager': () => ({ deliverable: 'ENG-D9' }) });
     const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
     await flushPromises();
     await tellWith(w, 'hi');
-    expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 3, text: 'hi' });
-    expect(w.text()).toContain('Sent to the Manager · deliverable 9');
+    expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 'tm-3', text: 'hi' });
+    expect(w.text()).toContain('Sent to the Manager · deliverable ENG-D9');
     w.unmount();
   });
 
@@ -77,9 +77,9 @@ describe('Tell Manager Add to select', () => {
     await tellWith(w, 'hi');
     expect(calls.filter((c) => c.method === 'bus.deliverables').length).toBeGreaterThan(before);
     expect(w.text()).toContain(words);
-    expect(w.text()).toContain('#7');
-    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', '#5 Five']);
-    expect((w.get('[data-test=tell-target]').element as HTMLSelectElement).value).toBe('0');
+    expect(w.text()).toContain('#ENG-D7');
+    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', '#ENG-D5 Five']);
+    expect((w.get('[data-test=tell-target]').element as HTMLSelectElement).value).toBe('');
     w.unmount();
   });
 });

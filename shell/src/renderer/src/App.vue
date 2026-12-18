@@ -243,11 +243,11 @@ function openAlert(a: TeamAlert) {
   if (known && !opensNeedsYou(a)) openTeam(a.teamId!);
   else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
 }
-const focusCardId = ref<number | null>(null);
+const focusCardId = ref<string | null>(null);
 bindAlertOpener(openAlert);
 watch(view, (v) => { if (v !== 'board') focusCardId.value = null; });
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
-function openFromTeams(id: number, panel?: 'deliverables', deliverable?: number) {
+function openFromTeams(id: string, panel?: 'deliverables', deliverable?: string) {
   if (panel === 'deliverables') openDeliverablesPage(deliverable !== undefined ? { teamId: id, deliverable } : { teamId: id });
   else openTeam(id);
 }
@@ -273,10 +273,10 @@ async function openFromHash() {
   const ids = allTeams.value.map((t) => t.id);
   if (target.kind === 'team') { if (ids.includes(target.team)) openTeam(target.team); return; }
   if (target.kind === 'teamName') { const t = allTeams.value.find((x) => x.name === target.name); if (t) openTeam(t.id); return; }
-  let teamId: number | null = target.team !== null && ids.includes(target.team) ? target.team : null;
+  let teamId: string | null = target.team !== null && ids.includes(target.team) ? target.team : null;
   try {
     const d = await api.call(DELIVERABLES_GET, { deliverable: target.deliverable });
-    if (d?.deliverable?.id === target.deliverable && typeof d.deliverable.teamId === 'number') teamId = d.deliverable.teamId;
+    if (d?.deliverable?.id === target.deliverable && typeof d.deliverable.teamId === 'string') teamId = d.deliverable.teamId;
   } catch { /* not known (the page says so) or an older core: the hint, if any */ }
   openDeliverablesPage({ teamId, deliverable: target.deliverable });
 }
@@ -284,7 +284,7 @@ async function openFromHash() {
 // A member's terminal (memberTerminal.ts: the Monitor, View > Terminal, the remote view, an agent's >_) opens here: its
 // team's page, where that member's pane switches to Terminal. The pane is keyed by team and member NAME: the member is
 // looked up in its team (or, known only by id, in each team in turn).
-async function findMember(memberId: number, teamId?: number): Promise<{ teamId: number; team: string; member: string } | null> {
+async function findMember(memberId: number, teamId?: string): Promise<{ teamId: string; team: string; member: string } | null> {
   const known = allTeams.value.find((t) => t.id === teamId);
   for (const t of known ? [known] : allTeams.value) {
     const cards = await (api.call('teams.agents', { teamId: t.id }) as Promise<{ member: { id: number; name: string } }[]>).catch(() => []);
@@ -301,7 +301,7 @@ const manageTeam = ref<TeamSummary | null>(null);
 
 /** "Discuss with the Concierge" on a team's question: a new chat about that team, the question already in the box. */
 const conciergeDraft = ref<string | null>(null);
-function discuss(teamId: number, d: { from: string; question: string; summary?: string | null; options?: { label: string }[] | null; details?: string | null }) {
+function discuss(teamId: string, d: { from: string; question: string; summary?: string | null; options?: { label: string }[] | null; details?: string | null }) {
   const name = allTeams.value.find((t) => t.id === teamId)?.name ?? 'the team';
   // A decision with a summary quotes the ask, the answers offered and the details (not the old question text).
   const text = d.summary?.trim()
@@ -341,7 +341,7 @@ async function remove(id: string) {
 // Team settings' "Lessons" link opens Settings at Skills, where the linked skill is selected (SkillsDialog).
 watch(skillLink, (l) => { if (l) { manageTeam.value = null; menu('skills'); } });
 
-function created(teamId: number) {
+function created(teamId: string) {
   dialog.value = null;
   openTeam(teamId);
   void refresh();

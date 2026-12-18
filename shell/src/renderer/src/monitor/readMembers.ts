@@ -1,4 +1,4 @@
-import type { AgentCard, Overview } from '../../../shared/coreTypes';
+import type { AgentCard, Overview, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { unarchivedTeams } from '../archivedTeams';
 import { memberStateOf } from '../faces/faces';
@@ -16,7 +16,7 @@ function lineOf(c: AgentCard, state: string): string | null {
   return (cardState(c) === 'queued' ? holdText(c) : null) ?? c.statusLine;
 }
 
-const teamOf = (id: number, name: string, cards: AgentCard[]): TeamSnapshot => ({
+const teamOf = (id: TeamUid, name: string, cards: AgentCard[]): TeamSnapshot => ({
   id, name,
   members: cards.map((c) => {
     const state = memberStateOf(c);
@@ -43,7 +43,7 @@ export function membersReader(api: YawbleApi): (teams: Overview['teams']) => Pro
     if (!oneCall) return null;
     const got = await api.call('monitor.snapshot').catch(() => null);
     if (!Array.isArray(got)) { oneCall = false; return null; }
-    const byId = new Map((got as { id: number; members?: AgentCard[] }[]).map((t) => [t?.id, t]));
+    const byId = new Map((got as { id: TeamUid; members?: AgentCard[] }[]).map((t) => [t?.id, t]));
     if (teams.some((t) => !Array.isArray(byId.get(t.id)?.members))) return null;
     return teams.map((t) => teamOf(t.id, t.name, byId.get(t.id)!.members!));
   }

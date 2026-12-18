@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { TeamFolder } from '../../../shared/coreTypes';
+import type { TeamFolder, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { addTeamFolder, errorText, removeTeamFolder, resolveApi, teamFolders, when } from '../api';
 import LoadingNote from './LoadingNote.vue';
@@ -18,7 +18,7 @@ import { readOnly, vChange } from '../remoteAccess';
  * agent may have; its refusal is shown as it is. A read-only view lists the folders and has no controls. Paths are
  * plain text ({{ }}), never HTML.
  */
-const props = defineProps<{ teamId: number; teamName: string; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; teamName: string; api?: YawbleApi }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = resolveApi(props.api);
 const phone = usePhone();

@@ -30,12 +30,12 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'Linux Worker', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm3', name: 'Linux Worker', repoPath: null, members: 2, running: 0, queued: 0 }];
 const SHOWN = "GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)";
 const release: Connection = {
   id: 7, name: 'GitHub release (Yawble)', kind: 'secret', status: 'works', statusReason: null, testedAt: null, usedBy: [],
   fields: [{ key: 'token', label: 'Token', secret: true, shown: 'gith••••', set: true }],
-  usedByTasks: [{ teamId: 3, taskName: 'linux-release' }],
+  usedByTasks: [{ teamId: 'tm3', taskName: 'linux-release' }],
 };
 // As tasks.list sends it: connectionId is a string ("7"), not a number.
 const coreTask = {

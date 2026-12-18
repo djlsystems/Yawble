@@ -69,7 +69,7 @@ const withWords = (over: Partial<ScriptExplainAnswer> = {}): ScriptExplainAnswer
 
 const script: ScriptDetail = {
   id: 9, key: 'inbox', name: 'Inbox SMS alert', description: '', saved: true, running: false, lastRun: null, unsaved: false,
-  teams: [{ useId: 33, teamId: 3, team: 'Ops', memberId: 21, member: 'Inbox SMS alert', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
+  teams: [{ useId: 33, teamId: 'tm-3', team: 'Ops', memberId: 21, member: 'Inbox SMS alert', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
   manifest: { name: 'Inbox SMS alert', description: '', main: 'main.js', triggers: ['every'], settings: [], integrations: ['Inbox', 'SMS'] },
   files: [{ path: 'main.js', size: INBOX_SMS.length, folder: false }, { path: 'script.json', size: 10, folder: false }],
 } as unknown as ScriptDetail;
@@ -130,7 +130,7 @@ describe('the Explain button on the script editor page', () => {
     } as unknown as YawbleApi;
   }
   async function designer() {
-    const w = mount(ScriptsView, { props: { api: pageApi(), teams: [{ id: 3, name: 'Ops' }] as TeamSummary[] }, attachTo: document.body });
+    const w = mount(ScriptsView, { props: { api: pageApi(), teams: [{ id: 'tm-3', name: 'Ops' }] as TeamSummary[] }, attachTo: document.body });
     wrappers.push(w);
     await flushPromises();
     await w.get('[data-test=script-inbox]').trigger('click');

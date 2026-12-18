@@ -12,7 +12,7 @@ import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remot
 // warning word for word. A Visitor sees it read-only (the core refuses a Visitor's set anyway). Fakes only.
 
 const WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
-const team = { id: 4, name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
+const team = { id: 'tm4', name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
 
 function fakeApi(localhost: { on: boolean } | null) {
   const calls: { method: string; params: any }[] = [];
@@ -69,19 +69,19 @@ describe('Team settings: Allow localhost (macOS)', () => {
     expect(warning.text()).toContain('a server an agent starts on 0.0.0.0 can be reached from other machines on your network unless the macOS firewall blocks it');
     expect(warning.text()).toContain('Keep the macOS firewall on.');
     expect(warning.text()).toContain('Outbound traffic still goes only through the gateway.');
-    expect(calls.find((c) => c.method === 'teams.localhost')!.params).toEqual({ teamId: 4 });
+    expect(calls.find((c) => c.method === 'teams.localhost')!.params).toEqual({ teamId: 'tm4' });
 
     toggle(w).checked = true;
     await w.get('[data-test=team-localhost-toggle]').trigger('change');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.localhost').at(-1)!.params).toEqual({ teamId: 4, on: true });
+    expect(calls.filter((c) => c.method === 'teams.localhost').at(-1)!.params).toEqual({ teamId: 'tm4', on: true });
     expect(state.on).toBe(true);
     expect(toggle(w).checked).toBe(true);
 
     toggle(w).checked = false;
     await w.get('[data-test=team-localhost-toggle]').trigger('change');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'teams.localhost').at(-1)!.params).toEqual({ teamId: 4, on: false });
+    expect(calls.filter((c) => c.method === 'teams.localhost').at(-1)!.params).toEqual({ teamId: 'tm4', on: false });
     expect(state.on).toBe(false);
     w.unmount();
   });

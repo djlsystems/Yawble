@@ -46,8 +46,8 @@ describe('TeamStateChip', () => {
 
 describe('the app: team list, page header and sidebar dot', () => {
   const teams = [
-    { id: 1, name: 'asking', repoPath: null, members: 2, running: 0, queued: 0, waiting: 1 },
-    { id: 2, name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0, waiting: 0 },
+    { id: 'tm1', name: 'asking', repoPath: null, members: 2, running: 0, queued: 0, waiting: 1 },
+    { id: 'tm2', name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0, waiting: 0 },
   ];
   const api = (): YawbleApi => ({
     getInfo: async () => { throw new Error('no'); },

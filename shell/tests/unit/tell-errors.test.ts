@@ -5,7 +5,7 @@ const coded = (code: string, message = 'refused') => Object.assign(new Error(mes
 
 describe('tell and open-path refusal texts', () => {
   it('names each refusal of a tell into a deliverable', () => {
-    expect(tellErrorText(coded('deliverable_not_open'), 7)).toContain('#7 has ended');
+    expect(tellErrorText(coded('deliverable_not_open'), 'ENG-D7')).toContain('#ENG-D7 has ended');
     expect(tellErrorText(coded('no_such_deliverable'), 7)).toContain('not one of this team');
     expect(tellErrorText(coded('other', 'boom'), 7)).toBe('boom');
   });

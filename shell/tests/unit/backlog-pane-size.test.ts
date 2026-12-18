@@ -32,7 +32,7 @@ const narrow = (on: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ ma
 
 let wrappers: VueWrapper[] = [];
 async function page(open: number | null = 1) {
-  const w = mount(BacklogView, { props: { teams: [{ id: 1, name: 'payments' }] as TeamSummary[], api, pollMs: 600_000 }, attachTo: document.body });
+  const w = mount(BacklogView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as TeamSummary[], api, pollMs: 600_000 }, attachTo: document.body });
   wrappers.push(w);
   await flushPromises();
   if (open !== null) { await row(w, open).trigger('click'); await flushPromises(); }

@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../shared/coreTypes';
 import { ref } from 'vue';
 import { USAGE_HOLDS, USAGE_HOLD_RESUME, type AgentCard, type TeamLimitWait, type UsageHold } from '../../shared/coreTypes';
 import { localClock } from './faces/faces';
@@ -53,7 +54,7 @@ export function localResetTime(iso: string, now: Date = new Date()): string {
 export function holdOfLimitWait(w: TeamLimitWait | null | undefined, team: string): UsageHold | null {
   if (!w || !w.resumesAt) return null;
   return {
-    failedSeq: 0, deliverable: 0, key: '', scope: 'member', member: `${team}/${w.members[0] ?? ''}`, agent: w.agent ?? null, credential: null,
+    failedSeq: '', deliverable: '', key: '', scope: 'member', member: `${team}/${w.members[0] ?? ''}`, agent: w.agent ?? null, credential: null,
     kind: 'usage', until: w.resumesAt, resetKnown: w.resetKnown, actionRequired: false, step: 0, reason: null, evidence: null,
     since: w.resumesAt, active: true, endedBy: null,
   };
@@ -97,7 +98,7 @@ export function setTeamAgents(team: string, agents: (string | null | undefined)[
   if (JSON.stringify(teamAgents.value[key] ?? []) !== JSON.stringify(next)) teamAgents.value = { ...teamAgents.value, [key]: next };
 }
 /** Reads the members' agents of every team while an agent-account hold is active (otherwise no team needs them). */
-export async function loadTeamAgents(api: YawbleApi, teams: { id: number; name: string }[]): Promise<void> {
+export async function loadTeamAgents(api: YawbleApi, teams: { id: TeamUid; name: string }[]): Promise<void> {
   if (!usageHolds.value.some((h) => h.scope === 'agent')) return;
   await Promise.all(teams.map(async (t) => {
     try {

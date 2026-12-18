@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { BacklogItem, BacklogItemDetail, TeamSummary } from '../../../shared/coreTypes';
+import type { BacklogItem, BacklogItemDetail, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
@@ -84,7 +84,7 @@ const confirmDelete = ref(false);
 // needs the same "dispatch again" confirm as in the pane.
 const dispatchOpen = ref(false);
 const confirmAgain = ref(false);
-const target = ref<number | 'new'>(props.teams[0]?.id ?? 'new');
+const target = ref<TeamUid | 'new'>(props.teams[0]?.id ?? 'new');
 const newTeam = ref({ name: '', cli: '', repo: '' });
 const isAddress = (s: string) => /^(https?|ssh|file):|^[\w.-]+@[\w.-]+:/i.test(s.trim());
 watch(() => props.teams, (ts) => { if (target.value !== 'new' && !ts.some((t) => t.id === target.value)) target.value = ts[0]?.id ?? 'new'; });
@@ -99,7 +99,7 @@ const dispatchBlocked = computed(() => {
 async function dispatch() {
   if (dispatchBlocked.value) return;
   if (inFlight.value.length && !confirmAgain.value) { confirmAgain.value = true; return; }
-  let teamId: number | null = target.value === 'new' ? null : target.value;
+  let teamId: TeamUid | null = target.value === 'new' ? null : target.value;
   let noTeam: string | null = null;
   const fresh = { ...newTeam.value };
   await run('dispatch', async (i, n) => {

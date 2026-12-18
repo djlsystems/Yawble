@@ -28,10 +28,10 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 3, name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
-const open: Decision = { seq: 41, from: 'Manager', deliverable: 9, at: '', question: 'Use Postgres?' };
+const team = { id: 'tm-3', name: 'hello-world', repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false } as any;
+const open: Decision = { seq: 'HW-M41', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D9', at: '', question: 'Use Postgres?' };
 const old = (over: Partial<OldDecision> = {}): OldDecision => ({
-  seq: 12, from: 'Manager', deliverable: 4, at: '2026-11-15T10:00:00Z', question: 'Ship the old importer?',
+  seq: 'HW-M12', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D4', at: '2026-11-15T10:00:00Z', question: 'Ship the old importer?',
   deliverableState: 'expired', endedAt: '2026-11-20T08:30:00Z', age: 'asked 24 days ago, deliverable expired 2026-11-20', ...over,
 });
 const refusal = (message: string) => Object.assign(new Error(message), { code: 'reopen_needed' });
@@ -50,13 +50,13 @@ afterEach(() => { confirmState.value?.resolve(false); });
 
 describe('the Old questions list', () => {
   it('is collapsed, apart from the open questions, its count only its own, with the question and its age', async () => {
-    const { w } = mountView({ 'bus.oldDecisions': () => [old(), old({ seq: 13, question: 'Rename the repo?', age: 'asked 30 days ago, deliverable closed 2026-11-09' })] });
+    const { w } = mountView({ 'bus.oldDecisions': () => [old(), old({ seq: 'HW-M13', question: 'Rename the repo?', age: 'asked 30 days ago, deliverable closed 2026-11-09' })] });
     await flushPromises();
     const list = w.get('[data-test=old-questions]');
     expect((list.element as HTMLDetailsElement).open).toBe(false);
     expect(w.get('[data-test=old-questions-summary]').text()).toBe('Old questions (2)');
     // The open questions (what Needs You and the bell count) are only the open one.
-    expect(w.findAll('[data-test=decision]').map((d) => d.attributes('data-decision-seq'))).toEqual(['41']);
+    expect(w.findAll('[data-test=decision]').map((d) => d.attributes('data-decision-seq'))).toEqual(['HW-M41']);
     expect(list.findAll('[data-test=decision]')).toHaveLength(0);
     const rows = list.findAll('[data-test=old-question]');
     expect(rows.map((r) => r.get('[data-test=old-question-text]').text())).toEqual(['Ship the old importer?', 'Rename the repo?']);
@@ -83,7 +83,7 @@ describe('the Old questions list', () => {
     await w.get('[data-test=old-question-close]').trigger('click');
     expect(confirmState.value).toBeNull();
     await flushPromises();
-    expect(calls.find((c) => c.method === 'bus.closeObsolete')?.params).toEqual({ teamId: 3, seq: 12 });
+    expect(calls.find((c) => c.method === 'bus.closeObsolete')?.params).toEqual({ teamId: 'tm-3', seq: 'HW-M12' });
     expect(answersSent(calls)).toEqual([]);
     expect(w.find('[data-test=old-question]').exists()).toBe(false);
   });
@@ -150,7 +150,7 @@ describe('the Old questions list', () => {
     await flushPromises();
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(answersSent(calls)).toEqual([{ teamId: 3, seq: 12, text: 'Yes, ship it.', reopen: true }]);
+    expect(answersSent(calls)).toEqual([{ teamId: 'tm-3', seq: 'HW-M12', text: 'Yes, ship it.', reopen: true }]);
   });
 
   it('an option button on an old question also asks first, then sends its index with reopen', async () => {
@@ -162,7 +162,7 @@ describe('the Old questions list', () => {
     expect(answersSent(calls)).toEqual([]);
     confirmState.value!.resolve(true);
     await flushPromises();
-    expect(answersSent(calls)).toEqual([{ teamId: 3, seq: 12, optionIndex: 1, text: '', reopen: true }]);
+    expect(answersSent(calls)).toEqual([{ teamId: 'tm-3', seq: 'HW-M12', optionIndex: 1, text: '', reopen: true }]);
   });
 });
 
@@ -180,8 +180,8 @@ describe('a question that ended while the person was answering (reopen_needed)',
     confirmState.value!.resolve(true);
     await flushPromises();
     expect(answersSent(calls)).toEqual([
-      { teamId: 3, seq: 41, text: 'Postgres, please.' },
-      { teamId: 3, seq: 41, text: 'Postgres, please.', reopen: true },
+      { teamId: 'tm-3', seq: 'HW-M41', text: 'Postgres, please.' },
+      { teamId: 'tm-3', seq: 'HW-M41', text: 'Postgres, please.', reopen: true },
     ]);
     expect(w.find('[data-test=team-error]').exists()).toBe(false);
   });
@@ -203,10 +203,10 @@ describe('a question that ended while the person was answering (reopen_needed)',
 describe('answerReopening and the confirm text', () => {
   it('other refusals are thrown as they came, with no confirm; a refusal of a reopen answer is not asked again', async () => {
     const other = fakeApi({ 'bus.answer': () => { throw Object.assign(new Error('no such question'), { code: 'not_found' }); } });
-    await expect(answerReopening(other.api, { teamId: 1, seq: 2, text: 'x' })).rejects.toThrow('no such question');
+    await expect(answerReopening(other.api, { teamId: 'tm-1', seq: 'HW-M2', text: 'x' })).rejects.toThrow('no such question');
     expect(confirmState.value).toBeNull();
     const again = fakeApi({ 'bus.answer': () => { throw refusal('ended'); } });
-    await expect(answerReopening(again.api, { teamId: 1, seq: 2, text: 'x', reopen: true })).rejects.toThrow('ended');
+    await expect(answerReopening(again.api, { teamId: 'tm-1', seq: 'HW-M2', text: 'x', reopen: true })).rejects.toThrow('ended');
     expect(confirmState.value).toBeNull();
     expect(again.calls).toHaveLength(1);
   });

@@ -19,9 +19,9 @@ const items = [
   item(3, { dispatchedTeam: 'billing', dispatchedDeliverable: 10, dispatchCount: 1 }),
   item(4, { dispatchedTeam: 'payments', dispatchedDeliverable: 11, dispatchCount: 1 }),
 ];
-const team = (id: number, name: string): TeamSummary => ({ id, name, repoPath: null, members: 2, running: 0, queued: 0 });
+const team = (id: string, name: string): TeamSummary => ({ id, name, repoPath: null, members: 2, running: 0, queued: 0 });
 // The core keeps the name a team had when the item was dispatched; it compares names ignoring case.
-const teams = [team(1, 'Payments'), team(2, 'billing'), team(3, 'search')];
+const teams = [team('tm1', 'Payments'), team('tm2', 'billing'), team('tm3', 'search')];
 const api = {
   call: async (m: string) => (m === 'backlog.list' ? items : m === 'backlog.item' ? { ...items[0], dispatches: [] } : []),
   onEvent: () => () => {},
@@ -59,11 +59,11 @@ describe('the Backlog team filter', () => {
     const scope = effectScope();
     const nav = scope.run(() => useNavigation(api, ref(false)))!;
     nav.view.value = 'teams';
-    openBacklogPage({ teamId: 2 });
+    openBacklogPage({ teamId: 'tm2' });
     await nextTick();
     expect(nav.view.value).toBe('backlog');
     scope.stop();
-    expect(backlogRequest.value).toMatchObject({ teamId: 2 });
+    expect(backlogRequest.value).toMatchObject({ teamId: 'tm2' });
     expect(backlogRequest.value?.label).toBeUndefined();
 
     const w = await view();
@@ -75,7 +75,7 @@ describe('the Backlog team filter', () => {
   });
 
   it('matches the team name ignoring case, and waits for the teams when they are still loading', async () => {
-    openBacklogPage({ teamId: 1 });
+    openBacklogPage({ teamId: 'tm1' });
     const w = await view({ teams: [], teamsLoading: true });
     expect(titles(w)).toEqual(['Item 1', 'Item 2', 'Item 3', 'Item 4']);
     await w.setProps({ teams, teamsLoading: false });
@@ -85,21 +85,21 @@ describe('the Backlog team filter', () => {
   });
 
   it('a team with nothing dispatched shows an empty list and is still the chosen option', async () => {
-    openBacklogPage({ teamId: 3 });
+    openBacklogPage({ teamId: 'tm3' });
     const w = await view();
     expect(filterValue(w)).toBe('search');
     expect(titles(w)).toEqual([]);
   });
 
   it('a team that is gone shows all teams', async () => {
-    openBacklogPage({ teamId: 99 });
+    openBacklogPage({ teamId: 'tm99' });
     const w = await view();
     expect(filterValue(w)).toBe('');
     expect(titles(w)).toEqual(['Item 1', 'Item 2', 'Item 3', 'Item 4']);
   });
 
   it('openBacklogPage() with no team, or teamId null, shows all teams, clearing a filter set before', async () => {
-    openBacklogPage({ teamId: 2 });
+    openBacklogPage({ teamId: 'tm2' });
     const w = await view();
     expect(titles(w)).toEqual(['Item 3']);
     openBacklogPage();

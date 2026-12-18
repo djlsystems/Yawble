@@ -14,7 +14,7 @@ import type { TeamSummary } from '../../src/shared/coreTypes';
 // read-only while a turn runs and read again after, the pane hidden and shown, one more pane on a phone, and a new
 // script made from its description). A fake core only.
 const agents = [{ id: 'claude', label: 'Claude Code', ready: true }, { id: 'codex', label: 'Codex', ready: true }, { id: 'grok', label: 'Grok', ready: false }];
-const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
+const teams = [{ id: 'tm-3', name: 'Photos' }] as TeamSummary[];
 
 const said = (id: number, text: string): CodeMessage =>
   ({ id, role: 'user', text, at: '2026-11-28T10:00:00Z', state: null, error: null, cli: null, tools: [], changes: null, undo: null });
@@ -29,7 +29,7 @@ function fake() {
   const files: Record<string, string> = { 'main.js': "log('hi');\n", 'script.json': '{ "name": "Logger" }' };
   const chat = { scriptId: 9, agent: 'claude', model: '', messages: [] as CodeMessage[], turn: null as CodeTurn | null };
   const script = {
-    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
+    id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 'tm-3', team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }],
     saved: true, savedCommit: 'abc', updatedAt: '', running: false, lastRun: null,
   };
   let refuse: string | null = null;
@@ -389,10 +389,10 @@ describe('the designer with the code concierge', () => {
     await w.get('[data-test=scripts-create]').trigger('submit');
     await flushPromises();
 
-    expect(f.of('scripts.create')[0]!.params).toEqual({ teamId: 3, name: 'Morning list', description: '' });
+    expect(f.of('scripts.create')[0]!.params).toEqual({ teamId: 'tm-3', name: 'Morning list', description: '' });
     expect(w.get('[data-test=script-code]').isVisible()).toBe(true);
     expect(f.of('scripts.codeSend')).toHaveLength(1);
-    expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 10, text: 'List the new photos every morning.', cli: 'claude', teamId: 3 });
+    expect(f.of('scripts.codeSend')[0]!.params).toEqual({ id: 10, text: 'List the new photos every morning.', cli: 'claude', teamId: 'tm-3' });
     expect(w.find('[data-test=script-code-working]').exists()).toBe(true);
   });
 });

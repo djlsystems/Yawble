@@ -10,7 +10,7 @@ import type { TeamSyncMember, TeamSyncState } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const NeedsYou = 'Needs you: the branches could not be brought up automatically.';
-const team = { id: 7, name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 } as never;
+const team = { id: 'tm7', name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 } as never;
 const minsAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 
 function member(over: Partial<TeamSyncMember> & { member: string }): TeamSyncMember {

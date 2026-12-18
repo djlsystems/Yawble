@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
-import type { TeamKeyInfo } from '../../../shared/coreTypes';
+import type { TeamKeyInfo, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { readOnly, vChange } from '../remoteAccess';
@@ -11,7 +11,7 @@ import { TEAM_KEY_RULE, teamKeyOf, teamKeyProblem } from '../teamKey';
 // Settings > Team > General > Change key…: the team's new key, in its own dialog. The rule's reason shows under the
 // field as the person types; the core's refusal (another team's key or an old key) shows in the dialog after Save, and
 // the dialog stays open. While the save runs Escape, the backdrop, ✕ and Cancel do nothing.
-const props = defineProps<{ team: { id: number; name: string }; current: string; api?: YawbleApi }>();
+const props = defineProps<{ team: { id: TeamUid; name: string }; current: string; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; saved: [info: TeamKeyInfo] }>();
 const api = resolveApi(props.api);
 

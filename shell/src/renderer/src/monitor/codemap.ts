@@ -1,3 +1,4 @@
+import type { Ident } from '../../../shared/coreTypes';
 import { fileName, type StepRow } from './steps';
 
 /**
@@ -16,7 +17,7 @@ export interface CodeFile { path: string; status: FileStatus; from: string | nul
 /** One event as monitor.codeEvents returns it (oldest first). */
 export interface CodeEvent {
   kind: CodeEventKind; team: string; member: string | null; branch: string; sha: string; message: string;
-  files: CodeFile[]; at: string; deliverableId: number | null;
+  files: CodeFile[]; at: string; deliverableId: Ident | null;
 }
 
 const Kinds: readonly CodeEventKind[] = ['commit', 'merge-team', 'landed', 'push'];
@@ -53,7 +54,7 @@ export function readCodeEvent(raw: unknown): CodeEvent | null {
   const wf = e.deliverableId;
   return {
     kind, team: text(e.team), member: text(e.member) || null, branch: text(e.branch), sha: text(e.sha), message: text(e.message),
-    files, at: text(e.at), deliverableId: typeof wf === 'number' && Number.isFinite(wf) ? wf : null,
+    files, at: text(e.at), deliverableId: typeof wf === 'string' && wf ? wf : null,
   };
 }
 
@@ -101,11 +102,11 @@ export interface MapFile {
   /** Who touched it, by member name in lower case. */
   members: Map<string, MemberTouch>;
   /** The deliverables it was touched in (it leaves when they have all ended). */
-  deliverables: Set<number>;
+  deliverables: Set<Ident>;
   touches: number;
 }
 
-interface TeamTree { name: string; files: Map<string, MapFile>; deleted: Map<string, number>; ended: Set<number> }
+interface TeamTree { name: string; files: Map<string, MapFile>; deleted: Map<string, number>; ended: Set<Ident> }
 
 /** The folder of a path ("" for the repository's root). */
 export function folderOf(path: string): string {
@@ -157,7 +158,7 @@ export class CodeMap {
    * A step: a Write makes the file (new unless a commit has already said it exists), an Edit lights it bright, a Read
    * faint. `shown` is the display time when it is played, null when applied quietly (no pop, no light).
    */
-  touchStep(step: Pick<StepRow, 'team' | 'member' | 'kind' | 'target' | 'at'>, deliverable: number | null, shown: number | null): MapFile | null {
+  touchStep(step: Pick<StepRow, 'team' | 'member' | 'kind' | 'target' | 'at'>, deliverable: Ident | null, shown: number | null): MapFile | null {
     if (!step.target || (step.kind !== 'read' && step.kind !== 'edit' && step.kind !== 'create')) return null;
     const path = normPath(step.target);
     if (!path || path.includes('…')) return null; // the core clips a very long path: it would never meet its commit
@@ -223,7 +224,7 @@ export class CodeMap {
   }
 
   /** A deliverable ended: the files only it touched leave the map. */
-  endDeliverable(team: string, deliverable: number): void {
+  endDeliverable(team: string, deliverable: Ident): void {
     const t = this.teams.get(lower(team));
     if (!t) return;
     t.ended.add(deliverable);

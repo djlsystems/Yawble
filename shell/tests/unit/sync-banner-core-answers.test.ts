@@ -32,7 +32,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const team = { id: 7, name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 } as any;
+const team = { id: 'tm7', name: 'Alpha', repoPath: null, members: 2, running: 0, queued: 0 } as any;
 const wrappers: { unmount: () => void }[] = [];
 afterEach(() => { closeCommit(); while (wrappers.length) wrappers.pop()!.unmount(); });
 async function banner(answers: Record<string, (params: any) => unknown>) {
@@ -67,7 +67,7 @@ describe('TeamSyncBanner on the real core\'s teams.syncToBase', () => {
     await flushPromises();
     const rc = calls.filter((c) => c.method === 'git.commitRange');
     expect(rc).toHaveLength(1);
-    expect(rc[0].params).toEqual({ teamId: 7, from: behind.behind.from, to: behind.behind.to });
+    expect(rc[0].params).toEqual({ teamId: 'tm7', from: behind.behind.from, to: behind.behind.to });
     expect(shas(w, '[data-test=team-behind-list]')).toEqual(range.commits.map((c: any) => c.sha));
     // no origin in this rig: no not-pushed mark.
     expect(w.find('[data-test=team-behind-list] [data-test=local-mark]').exists()).toBe(false);
@@ -115,7 +115,7 @@ describe('TeamSyncBanner on the real core\'s teams.syncToBase', () => {
     const synced = real('sync-ff');
     expect(synced.incoming.every((c: any) => c.notPushed)).toBe(true);
     const { w, calls } = await syncWith(() => status, synced);
-    expect(calls.filter((c) => c.method === 'git.status').map((c) => c.params)).toContainEqual({ teamId: 7 });
+    expect(calls.filter((c) => c.method === 'git.status').map((c) => c.params)).toContainEqual({ teamId: 'tm7' });
     expect(marks(w)).toEqual([true, true]);
     expect(w.find('[data-test=team-sync-came-in]').text()).toContain(LOCAL_MARK.short);
   });

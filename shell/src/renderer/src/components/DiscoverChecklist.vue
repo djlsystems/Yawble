@@ -17,7 +17,7 @@ import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
  * A team can override the default list ("Every team") and reset the override to the default.
  */
 const props = defineProps<{
-  api?: YawbleApi; cli: string; kind?: 'cli' | 'mcp' | 'api'; teams: TeamSummary[]; teamIds?: number[]; all?: boolean; initialScope?: number | null; autoStart?: boolean;
+  api?: YawbleApi; cli: string; kind?: 'cli' | 'mcp' | 'api'; teams: TeamSummary[]; teamIds?: string[]; all?: boolean; initialScope?: string | null; autoStart?: boolean;
 }>();
 const emit = defineEmits<{ (e: 'discovered'): void }>();
 const api = resolveApi(props.api);
@@ -27,7 +27,7 @@ const canDiscover = computed(() => !(kind.value === 'api' && readOnly.value));
 
 type Shown = RowState | 'undecided';
 
-const scope = ref<number | null>(props.initialScope !== undefined ? props.initialScope : (props.teamIds?.[0] ?? props.teams[0]?.id ?? null));
+const scope = ref<string | null>(props.initialScope !== undefined ? props.initialScope : (props.teamIds?.[0] ?? props.teams[0]?.id ?? null));
 const data = ref<DiscoverChecklistData | null>(null);
 const job = ref<DiscoverJobData | null>(null);
 const error = ref<string | null>(null);
@@ -280,7 +280,7 @@ async function changeScope(el: HTMLSelectElement) {
     el.value = scope.value === null ? '' : String(scope.value); // the select shows the scope that stays
     return;
   }
-  scope.value = v === '' ? null : Number(v);
+  scope.value = v === '' ? null : v;
   saved.value = null;
   void load();
 }

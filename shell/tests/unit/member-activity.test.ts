@@ -10,9 +10,9 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // The team board: each member's Activity tab, the same lines the Monitor's activity list shows for it (what it did and
 // what it was told), without the face, other teams' and other members' lines left out.
 // A fake api only: no core, program, network or port.
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 const mk = (id: number, name: string): AgentCard => ({
-  member: { id, teamId: 1, team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
+  member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: 'hello', runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
 }) as AgentCard;

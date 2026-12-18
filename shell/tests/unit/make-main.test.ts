@@ -27,7 +27,7 @@ function fakeApi(answers: Record<string, (p: any) => unknown>) {
 /** A refusal as the core sends one: an Error with its code. */
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-const team = { id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const status = (repoPath: string): TeamGitStatus => ({
   repoPath, managed: false, baseBranch: 'main', checkedOut: 'main', dirty: false, origin: null,
   baseSha: 'aaaaaaaaaaaa', originBaseSha: null, baseAheadOfOrigin: 0, baseBehindOrigin: 0,
@@ -72,7 +72,7 @@ describe('Team settings > Repositories: Make main', () => {
 
     await w.find('[data-test=repo-make-main-cloud]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.makeMainPreview')!.params).toEqual({ teamId: 3, name: 'cloud' });
+    expect(calls.find((c) => c.method === 'teams.makeMainPreview')!.params).toEqual({ teamId: 'tm3', name: 'cloud' });
     expect(calls.some((c) => c.method === 'teams.makeMain')).toBe(false); // asked first
     const preview = w.find('[data-test=repo-make-main-preview-cloud]');
     expect(preview.text()).toContain('Make cloud the team\'s main repository?');
@@ -86,7 +86,7 @@ describe('Team settings > Repositories: Make main', () => {
     const reads = calls.filter((c) => c.method === 'teams.repos').length;
     await w.find('[data-test=repo-make-main-confirm-cloud]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'teams.makeMain')!.params).toEqual({ teamId: 3, name: 'cloud' });
+    expect(calls.find((c) => c.method === 'teams.makeMain')!.params).toEqual({ teamId: 'tm3', name: 'cloud' });
     expect(w.find('[data-test=repo-note]').text()).toBe('cloud is the main repository now. The empty repository the app made is removed. Members work in it from their next run.');
     expect(calls.filter((c) => c.method === 'teams.repos').length).toBeGreaterThan(reads);
     expect(w.find('[data-test=repo-cloud]').exists()).toBe(false);
@@ -125,13 +125,13 @@ describe('Git dialog: the unused app-made main', () => {
     const w = mount(GitDialog, { props: { api, team } });
     await flushPromises();
     const reads = calls.filter((c) => c.method === 'git.status');
-    expect(reads.map((c) => c.params)).toEqual([{ teamId: 3, repo: 'cloud' }]); // never the empty main
+    expect(reads.map((c) => c.params)).toEqual([{ teamId: 'tm3', repo: 'cloud' }]); // never the empty main
     expect(w.find('[data-test=git-repo-main]').exists()).toBe(false);
     expect(w.find('[data-test=git-empty-main-note]').text()).toContain('The team works in cloud');
 
     await w.find('[data-test=git-show-empty-main]').trigger('click');
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'git.status').at(-1)!.params).toEqual({ teamId: 3 });
+    expect(calls.filter((c) => c.method === 'git.status').at(-1)!.params).toEqual({ teamId: 'tm3' });
     expect(w.find('[data-test=git-repo-main]').classes()).toContain('on');
     expect(w.find('[data-test=git-repo-cloud]').exists()).toBe(true);
     expect(w.find('[data-test=git-empty-main-note]').exists()).toBe(false);
@@ -141,7 +141,7 @@ describe('Git dialog: the unused app-made main', () => {
     const { api, calls } = fakeApi(answers(false));
     const w = mount(GitDialog, { props: { api, team } });
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.status')!.params).toEqual({ teamId: 3 });
+    expect(calls.find((c) => c.method === 'git.status')!.params).toEqual({ teamId: 'tm3' });
     expect(w.find('[data-test=git-repo-main]').classes()).toContain('on');
     expect(w.find('[data-test=git-show-empty-main]').exists()).toBe(false);
   });

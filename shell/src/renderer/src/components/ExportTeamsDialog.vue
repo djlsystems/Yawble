@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { TeamSummary } from '../../../shared/coreTypes';
+import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { estimateText, exportFilePath, type ExportRow } from '../exportTeams';
@@ -9,11 +9,11 @@ import Modal from './Modal.vue';
 // Export teams: tick the teams, choose one folder; each team's export starts in the core (teams.exportStart) and the dialog
 // closes: the work runs in the background and the title bar's indicator shows it. A team whose export cannot start is listed
 // with its reason, and Retry failed starts just those again.
-const props = defineProps<{ teams: TeamSummary[]; selected?: number[]; api?: YawbleApi }>();
+const props = defineProps<{ teams: TeamSummary[]; selected?: TeamUid[]; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; exported: [] }>();
 const api = resolveApi(props.api);
 
-const ticked = ref<Set<number>>(new Set(props.selected ?? []));
+const ticked = ref<Set<TeamUid>>(new Set(props.selected ?? []));
 const folder = ref('');
 const rows = ref<ExportRow[]>([]);
 const running = ref(false);
@@ -23,7 +23,7 @@ let alive = true;
 onBeforeUnmount(() => { alive = false; });
 
 // The estimated size per team, fetched when the dialog opens; a failing or missing route leaves the row without one.
-const estimates = ref<Record<number, string>>({});
+const estimates = ref<Record<TeamUid, string>>({});
 for (const t of props.teams) {
   void (async () => {
     try {
@@ -43,7 +43,7 @@ const summary = computed(() => {
   return bad ? `${started} started, ${bad} could not start` : `${started} started`;
 });
 
-function toggle(id: number) {
+function toggle(id: TeamUid) {
   const next = new Set(ticked.value);
   if (next.has(id)) next.delete(id); else next.add(id);
   ticked.value = next;

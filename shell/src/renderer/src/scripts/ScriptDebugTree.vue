@@ -8,7 +8,7 @@ import { errorText } from '../api';
 import type { DebugProperty } from './scripts';
 
 defineOptions({ name: 'ScriptDebugTree' });
-const props = defineProps<{ api: YawbleApi; runId: number; target: string; depth?: number }>();
+const props = defineProps<{ api: YawbleApi; runId: string; target: string; depth?: number }>();
 
 const properties = ref<DebugProperty[] | null>(null);
 const more = ref(0);

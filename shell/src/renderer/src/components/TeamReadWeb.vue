@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { ReadWebSite, ReadWebState } from '../../../shared/coreTypes';
+import type { ReadWebSite, ReadWebState, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import {
   TEAM_READ_WEB, TEAM_READ_WEB_ADD_PASSTHROUGH, TEAM_READ_WEB_REMOVE_PASSTHROUGH, TEAM_READ_WEB_SITES,
@@ -24,7 +24,7 @@ import { vAutofocus } from '../autofocus';
  * without it: nothing is shown. A Visitor
  * sees it read-only (v-change); the core refuses a Visitor's changes anyway.
  */
-const props = defineProps<{ teamId: number; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = resolveApi(props.api);
 

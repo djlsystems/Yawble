@@ -12,16 +12,16 @@ import type { DeliverableSummary } from '../../src/shared/coreTypes';
  * motion, with a fake model (MonitorModel fed by hand) and, for the scene itself, a canvas whose 2D context is a stub.
  */
 
-const row = (seq: number, kind: FeedRow['kind'], member: string | null, from: string, text: string | null = null, deliverable = 1): FeedRow =>
+const row = (seq: number, kind: FeedRow['kind'], member: string | null, from: string, text: string | null = null, deliverable = 'ENG-D1'): FeedRow =>
   ({ seq, kind, team: 'payments', member, from, text, deliverable, at: new Date().toISOString() });
 const step = (id: number, kind: StepKind, target: string | null = null, extra: Partial<StepRow> = {}): StepRow =>
   ({ id, at: new Date().toISOString(), team: 'payments', member: 'DeveloperPriya', run: 1, kind, tool: kind === 'run' ? 'Bash' : 'Edit', target, ...extra });
-const wf = (id: number, state: DeliverableSummary['state'] = 'open', busy: string[] = [], lastAt = new Date(1_000_000 + id * 1000).toISOString()): DeliverableSummary =>
-  ({ id, title: `Deliverable ${id}`, owner: null, state, undeclared: false, busy, ending: null, startedAt: lastAt, lastAt, messages: 2 });
+const wf = (n: number, state: DeliverableSummary['state'] = 'open', busy: string[] = [], lastAt = new Date(1_000_000 + n * 1000).toISOString()): DeliverableSummary =>
+  ({ id: `ENG-D${n}`, title: `Deliverable ${n}`, owner: null, state, undeclared: false, busy, ending: null, startedAt: lastAt, lastAt, messages: 2 });
 const member = (name: string, state: TeamSnapshot['members'][number]['state'] = 'idle', role: 'manager' | 'member' = 'member', id = 1) =>
   ({ id, name, role, state, queued: 0, statusLine: null, cli: 'claude' });
-const team = (id: number, name: string, members = [member('Manager', 'idle', 'manager'), member('DeveloperPriya'), member('TesterWren')]): TeamSnapshot =>
-  ({ id, name, members });
+const team = (n: number, name: string, members = [member('Manager', 'idle', 'manager'), member('DeveloperPriya'), member('TesterWren')]): TeamSnapshot =>
+  ({ id: `tm${n}`, name, members });
 
 describe('cards on the comets', () => {
   it('reads the card number from an instruction', () => {
@@ -101,7 +101,7 @@ describe('the You node', () => {
 describe('the deliverable nodes', () => {
   it('each open deliverable is a node; completed and closed ones are not; the busy list says who works it', () => {
     const list = [wf(1, 'completed'), wf(2, 'open', ['DeveloperPriya is running']), wf(3, 'closed'), wf(4, 'open')];
-    expect(openDeliverables(list).map((w) => w.id)).toEqual([4, 2]);
+    expect(openDeliverables(list).map((w) => w.id)).toEqual(['ENG-D4', 'ENG-D2']);
     expect(openDeliverables(Array.from({ length: 20 }, (_, i) => wf(i + 1)))).toHaveLength(DeliverableNodesEach);
     expect(busyMembers(wf(2, 'open', ['DeveloperPriya is running', ' TesterWren queued ', '']))).toEqual(['DeveloperPriya', 'TesterWren']);
     expect(deliverableNodeLook(wf(2, 'open', ['x']), false)).toMatchObject({ status: 'working', icon: 'flow' });
@@ -122,21 +122,21 @@ describe('the deliverable nodes', () => {
 
   it('a deliverable that completes or closes leaves with its own effect; the model tracks the blocked look', () => {
     expect(deliverableEnds([wf(1), wf(2), wf(3, 'completed')], [wf(1, 'completed'), wf(2, 'closed'), wf(3, 'completed')]))
-      .toEqual([{ id: 1, status: 'completed' }, { id: 2, status: 'closed' }]);
+      .toEqual([{ id: 'ENG-D1', status: 'completed' }, { id: 'ENG-D2', status: 'closed' }]);
     const m = new MonitorModel();
     m.setDeliverables('Payments', [wf(1), wf(2, 'open', ['DeveloperPriya is running'])], 0);
-    expect(m.openWfs.get(teamKey('payments'))!.map((w) => w.id)).toEqual([2, 1]);
+    expect(m.openWfs.get(teamKey('payments'))!.map((w) => w.id)).toEqual(['ENG-D2', 'ENG-D1']);
     expect(m.effects).toHaveLength(0); // the first list ends nothing
     const rev = m.deliverablesRev;
-    m.apply(row(1, 'blocked', 'DeveloperPriya', 'DeveloperPriya', 'stuck', 2), 5);
-    expect(m.blockedWfs.has(deliverableKey('payments', 2))).toBe(true);
-    m.apply(row(2, 'progress', 'DeveloperPriya', 'DeveloperPriya', 'going again', 2), 6);
-    expect(m.blockedWfs.has(deliverableKey('payments', 2))).toBe(false);
+    m.apply(row(1, 'blocked', 'DeveloperPriya', 'DeveloperPriya', 'stuck', 'ENG-D2'), 5);
+    expect(m.blockedWfs.has(deliverableKey('payments', 'ENG-D2'))).toBe(true);
+    m.apply(row(2, 'progress', 'DeveloperPriya', 'DeveloperPriya', 'going again', 'ENG-D2'), 6);
+    expect(m.blockedWfs.has(deliverableKey('payments', 'ENG-D2'))).toBe(false);
     m.effects.length = 0;
     m.setDeliverables('payments', [wf(1, 'closed'), wf(2, 'completed')], 50);
     expect(m.effects).toEqual([
-      { kind: 'wfdone', key: deliverableKey('payments', 1), team: 'payments', status: 'closed', at: 50 },
-      { kind: 'wfdone', key: deliverableKey('payments', 2), team: 'payments', status: 'completed', at: 50 },
+      { kind: 'wfdone', key: deliverableKey('payments', 'ENG-D1'), team: 'payments', status: 'closed', at: 50 },
+      { kind: 'wfdone', key: deliverableKey('payments', 'ENG-D2'), team: 'payments', status: 'completed', at: 50 },
     ]);
     expect(m.openWfs.get(teamKey('payments'))).toEqual([]);
     expect(m.deliverablesRev).toBeGreaterThan(rev);
@@ -242,12 +242,12 @@ describe('density and focus', () => {
 
   it('a focused team shows only its own effects (and comets that reach it); the rest is dimmed', () => {
     const mixed: Effect[] = [comet(1), comet(2, memberKey('b', 'manager'), memberKey('b', 'dev')), comet(3, teamKey('b'), memberKey('a', 'dev')),
-      { kind: 'wfdone', key: deliverableKey('b', 4), team: 'b', status: 'completed', at: 4 }, { kind: 'you', from: memberKey('b', 'dev'), color: 'decision', label: null, at: 5 }];
+      { kind: 'wfdone', key: deliverableKey('b', 'ENG-D4'), team: 'b', status: 'completed', at: 4 }, { kind: 'you', from: memberKey('b', 'dev'), color: 'decision', label: null, at: 5 }];
     expect(capEffects(mixed, 'normal', 'a').map((e) => e.at)).toEqual([1, 3]);
     expect(capEffects(mixed, 'normal', 'b').map((e) => e.at)).toEqual([2, 3, 4, 5]);
     expect(capEffects(mixed, 'normal', null)).toHaveLength(5);
     expect(teamOfKey(memberKey('Payments', 'Dev'))).toBe('payments');
-    expect(teamOfKey(deliverableKey('payments', 3))).toBe('payments');
+    expect(teamOfKey(deliverableKey('payments', 'ENG-D3'))).toBe('payments');
     expect(teamOfKey('w:payments')).toBe('payments');
     expect(teamOfKey('you')).toBeNull();
     expect(focusAlpha(memberKey('a', 'dev'), null)).toBe(1);
@@ -300,21 +300,21 @@ describe('the scene', () => {
     const teams = [team(7, 'Payments')];
     m.reconcile(teams, 0);
     m.setDeliverables('Payments', [wf(1, 'open', ['DeveloperPriya is running', 'TesterWren queued']), wf(2), wf(3, 'completed')], 0);
-    m.apply(row(1, 'blocked', 'TesterWren', 'TesterWren', 'no host', 2), 0, false);
+    m.apply(row(1, 'blocked', 'TesterWren', 'TesterWren', 'no host', 'ENG-D2'), 0, false);
     scene.model = m;
     scene.setTeams(teams);
     frame(scene, 16);
-    const nodes = scene.deliverableNodes().sort((a, b) => a.id - b.id);
+    const nodes = scene.deliverableNodes().sort((a, b) => a.id.localeCompare(b.id));
     expect(nodes).toEqual([
-      expect.objectContaining({ key: deliverableKey('payments', 1), id: 1, to: [memberKey('payments', 'DeveloperPriya'), memberKey('payments', 'TesterWren')], status: 'working' }),
-      expect.objectContaining({ key: deliverableKey('payments', 2), id: 2, to: [teamKey('payments')], status: 'blocked' }),
+      expect.objectContaining({ key: deliverableKey('payments', 'ENG-D1'), id: 'ENG-D1', to: [memberKey('payments', 'DeveloperPriya'), memberKey('payments', 'TesterWren')], status: 'working' }),
+      expect.objectContaining({ key: deliverableKey('payments', 'ENG-D2'), id: 'ENG-D2', to: [teamKey('payments')], status: 'blocked' }),
     ]);
     // Deliverable 1 completes: its node leaves (drawn by its effect from where it was).
     m.setDeliverables('Payments', [wf(1, 'completed'), wf(2), wf(3, 'completed')], 32);
     scene.effects.push(...m.effects.splice(0));
     frame(scene, 32);
-    expect(scene.deliverableNodes().map((n) => n.id)).toEqual([2]);
-    expect(scene.drawn).toEqual([expect.objectContaining({ kind: 'wfdone', key: deliverableKey('payments', 1), status: 'completed' })]);
+    expect(scene.deliverableNodes().map((n) => n.id)).toEqual(['ENG-D2']);
+    expect(scene.drawn).toEqual([expect.objectContaining({ kind: 'wfdone', key: deliverableKey('payments', 'ENG-D1'), status: 'completed' })]);
   });
 
   it('setFocus takes a team id, zooms to it and leaves with null; setDensity takes the three levels only', () => {
@@ -323,15 +323,15 @@ describe('the scene', () => {
     scene.model = new MonitorModel();
     scene.setTeams(teams);
     expect(scene.focus).toBeNull();
-    scene.setFocus(9);
-    expect(scene.focus).toBe(9);
+    scene.setFocus('tm9');
+    expect(scene.focus).toBe('tm9');
     expect(scene.focusTeam()).toBe('search');
     // Effects of the other team are not drawn while focused.
     scene.effects.push({ kind: 'burst', node: memberKey('payments', 'DeveloperPriya'), color: 'done', big: false, at: 100 },
       { kind: 'burst', node: memberKey('search', 'DeveloperPriya'), color: 'done', big: false, at: 100 });
     frame(scene, 110);
     expect(scene.drawn.map((e) => (e as Extract<Effect, { kind: 'burst' }>).node)).toEqual([memberKey('search', 'DeveloperPriya')]);
-    scene.setFocus(42); // a team that is not on the wall: no focus in effect
+    scene.setFocus('tm42'); // a team that is not on the wall: no focus in effect
     expect(scene.focusTeam()).toBeNull();
     scene.setFocus(null);
     expect(scene.focus).toBeNull();
@@ -424,7 +424,7 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     for (let i = 1; i <= 60; i++) frame(scene, i * 16);
     const S = scene as unknown as Inner;
     /** Where deliverable `id`'s node is on the canvas, in CSS px. */
-    const at = (id: number) => { const n = scene.deliverableNodes().find((x) => x.id === id)!; return S.toScreen(n.x, n.y); };
+    const at = (id: string) => { const n = scene.deliverableNodes().find((x) => x.id === id)!; return S.toScreen(n.x, n.y); };
     const pointer = (type: string, [x, y]: [number, number]) => canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse' }));
     return { ...made, S, at, pointer };
   }
@@ -437,12 +437,12 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
 
   it('labels a node with its id and its title, clipped, "Backlog item " dropped; the text drawn is that label', () => {
     const { scene, ctx } = wall();
-    const label = scene.deliverableNodes().find((n) => n.id === 3848)!.label;
-    expect(label.startsWith('#3848 B008 Remote UI')).toBe(true);
+    const label = scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label;
+    expect(label.startsWith('#ENG-D3848 B008 Remote UI')).toBe(true);
     expect(label).not.toContain('Backlog item');
     expect(label.endsWith('…')).toBe(true);
     expect(label.length).toBeLessThanOrEqual(32);
-    expect(scene.deliverableNodes().find((n) => n.id === 2)!.label).toBe('#2 Deliverable 2');
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D2')!.label).toBe('#ENG-D2 Deliverable 2');
     const texts: string[] = [];
     (ctx as unknown as Record<string, unknown>).fillText = (s: string) => { texts.push(s); };
     frame(scene, 2000);
@@ -454,17 +454,17 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     const { scene, at, pointer } = wall();
     const tips: unknown[] = [];
     scene.onHover = (h) => tips.push(h);
-    pointer('pointermove', at(3848));
-    expect(tips.at(-1)).toMatchObject({ kind: 'deliverable', team: 'Payments', deliverable: expect.objectContaining({ id: 3848, title }) });
-    const opened: [string, number | undefined][] = [];
+    pointer('pointermove', at('ENG-D3848'));
+    expect(tips.at(-1)).toMatchObject({ kind: 'deliverable', team: 'Payments', deliverable: expect.objectContaining({ id: 'ENG-D3848', title }) });
+    const opened: [string, string | undefined][] = [];
     const picks: (string | null)[] = [];
     scene.onOpenDeliverable = (t, id) => opened.push([t, id]);
     scene.onPick = (k) => picks.push(k);
-    pointer('pointerdown', at(3848));
-    pointer('pointerup', at(3848));
-    expect(opened).toEqual([['Payments', 3848]]);
+    pointer('pointerdown', at('ENG-D3848'));
+    pointer('pointerup', at('ENG-D3848'));
+    expect(opened).toEqual([['Payments', 'ENG-D3848']]);
     expect(picks).toEqual([]); // it does not take the pick
-    const [x, y] = at(2);
+    const [x, y] = at('ENG-D2');
     pointer('pointerdown', [x, y]);
     pointer('pointermove', [x + 40, y + 40]);
     pointer('pointerup', [x + 40, y + 40]);
@@ -475,15 +475,15 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     const { scene, S } = wall(375, 700);
     scene.setPhone(true);
     S.cam.k = 0.4;
-    expect(scene.deliverableNodes().find((n) => n.id === 3848)!.label).toBe('#3848');
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe('#ENG-D3848');
     S.cam.k = 1.2;
-    expect(scene.deliverableNodes().find((n) => n.id === 3848)!.label.startsWith('#3848 B008')).toBe(true);
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label.startsWith('#ENG-D3848 B008')).toBe(true);
   });
 
   it('a desktop window whose wall is narrow (Activity open) still shows the title zoomed out', () => {
     const { scene, S } = wall(660, 700); // 1280 x 800 with the sidebar and Activity open
     S.cam.k = 0.4;
-    expect(scene.deliverableNodes().find((n) => n.id === 3848)!.label).toBe("#3848 B008 Remote UI: xterm's…");
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe("#ENG-D3848 B008 Remote UI: xt…");
   });
 
   it('draws the label at least 8 px on screen, dimmed when another team is focused', () => {
@@ -493,13 +493,13 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     c.fillText = (text: string) => { fonts.push({ font: String(c.font), alpha: Number(c.globalAlpha), text }); };
     S.cam.k = 0.25;
     frame(scene, 3000);
-    const mine = fonts.find((f) => f.text.startsWith('#3848'))!;
+    const mine = fonts.find((f) => f.text.startsWith('#ENG-D3848'))!;
     expect(parseFloat(/(\d+(\.\d+)?)px/.exec(mine.font)![1]!) * S.cam.k).toBeGreaterThanOrEqual(8 - 1e-6);
     expect(mine.alpha).toBe(1);
     scene.setTeams([team(7, 'Payments'), team(9, 'Search')]);
-    scene.setFocus(9);
+    scene.setFocus('tm9');
     fonts.length = 0;
     frame(scene, 3016);
-    expect(fonts.find((f) => f.text.startsWith('#3848'))!.alpha).toBeLessThan(1);
+    expect(fonts.find((f) => f.text.startsWith('#ENG-D3848'))!.alpha).toBeLessThan(1);
   });
 });

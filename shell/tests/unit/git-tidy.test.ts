@@ -29,7 +29,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 }
 const coreError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-const team = { id: 3, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
 const plan = (): TidyPlan => ({ repos: [
   { repo: 'payments', baseBranch: 'main', branches: [
     { name: 'members/payments/ada', where: ['local', 'clone:Ada'], class: 'working', member: 'Ada' },
@@ -99,7 +99,7 @@ describe('TidyPanel', () => {
     const { api, calls } = fakeApi({ 'git.tidyPlan': () => plan() });
     const w = mount(TidyPanel, { props: { api, team, mainName: 'payments' } });
     await flushPromises();
-    expect(calls[0]).toEqual({ method: 'git.tidyPlan', params: { teamId: 3, team: 'payments' } });
+    expect(calls[0]).toEqual({ method: 'git.tidyPlan', params: { teamId: 'tm3', team: 'payments' } });
     expect(w.find('[data-test=tidy-group-merged]').text()).toContain('members/payments/old-ben');
     expect(w.find('[data-test=tidy-group-working]').text()).toContain("Ada's working branch, not a leftover");
     expect(w.find('[data-test=tidy-proof]').text()).toContain('git cherry main: - 1a2b3c4');
@@ -132,8 +132,8 @@ describe('TidyPanel', () => {
     const plans = w.findAll('[data-test=tidy-delete-plan]').map((p) => p.text());
     expect(plans).toEqual(['Delete members/payments/old-ben here and on origin', 'Delete members/payments/wren here and on origin']);
     expect(calls.filter((c) => c.method === 'git.deleteBranches').map((c) => c.params)).toEqual([
-      { teamId: 3, branches: ['members/payments/old-ben'], remote: true },
-      { teamId: 3, repo: 'payments-cloud', branches: ['members/payments/wren'], remote: true },
+      { teamId: 'tm3', branches: ['members/payments/old-ben'], remote: true },
+      { teamId: 'tm3', repo: 'payments-cloud', branches: ['members/payments/wren'], remote: true },
     ]);
     await w.find('[data-test=tidy-delete-yes]').trigger('click');
     await flushPromises();
@@ -190,7 +190,7 @@ describe('TidyPanel', () => {
     expect(calls.some((c) => c.method === 'git.branchRealign')).toBe(false);
     await w.find('[data-test=tidy-realign-yes]').trigger('click');
     await flushPromises();
-    expect(calls.find((c) => c.method === 'git.branchRealign')!.params).toEqual({ teamId: 3, team: 'payments', repo: 'payments', member: 'Marlo', expectOld: '5bbb6ba450df', expectNew: 'e0f2a18aaaaa' });
+    expect(calls.find((c) => c.method === 'git.branchRealign')!.params).toEqual({ teamId: 'tm3', team: 'payments', repo: 'payments', member: 'Marlo', expectOld: '5bbb6ba450df', expectNew: 'e0f2a18aaaaa' });
     expect(w.find('[data-test=tidy-done]').text()).toBe('Realigned members/payments/marlo: 5bbb6ba450 → e0f2a18aaa (the old commit is recorded for recovery).');
     expect(w.findAll('[data-test=tidy-kept]').map((k) => k.text())).toContain("members/payments/marlo (payments): Marlo's working branch, not a leftover");
     expect(w.find('[data-test=tidy-group-moved]').exists()).toBe(false);

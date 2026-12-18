@@ -24,14 +24,14 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
 }
 
 const card = (id: number, name: string, role: 'manager' | 'member'): AgentCard => ({
-  member: { id, teamId: 1, team: 'ops', name, role, cli: 'claude', instructions: '', model: '', credential: 'default' },
+  member: { id, teamId: 'tm1', team: 'ops', name, role, cli: 'claude', instructions: '', model: '', credential: 'default' },
   state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null, runStartedAt: null,
   lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [],
 } as AgentCard);
 
-const team = { id: 1, name: 'ops', repoPath: null, running: 0, queued: 0 } as any;
+const team = { id: 'tm1', name: 'ops', repoPath: null, running: 0, queued: 0 } as any;
 const nightly: Trigger = {
-  id: 7, teamId: 1, memberId: 2, name: 'nightly', instruction: 'Check the build.', onlyWhenIdle: true, enabled: true,
+  id: 7, teamId: 'tm1', memberId: 2, name: 'nightly', instruction: 'Check the build.', onlyWhenIdle: true, enabled: true,
   schedule: { kind: 'every', intervalSec: 86400, cron: null, timezone: null, fireAt: null },
   nextDueAt: '2026-11-07T12:00:00Z', lastFiredAt: null, lastOutcome: 'missed', lastReason: '2 fire(s) passed while the app was not running',
   lastSeq: null, missedCount: 2, wakeManager: 'onHandbackOrFailure',

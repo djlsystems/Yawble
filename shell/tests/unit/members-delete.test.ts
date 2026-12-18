@@ -10,11 +10,11 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { AgentCard, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 4, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tm1', name: 'payments', repoPath: null, members: 4, running: 0, queued: 0 } as TeamSummary;
 
 function card(id: number, name: string, p: { role?: 'manager' | 'member'; hireRole?: string; state?: AgentCard['state'] } = {}): AgentCard {
   return {
-    member: { id, teamId: 1, team: 'payments', name, role: p.role ?? 'member', cli: 'claude', instructions: '', model: '', credential: 'default', hireRole: p.hireRole },
+    member: { id, teamId: 'tm1', team: 'payments', name, role: p.role ?? 'member', cli: 'claude', instructions: '', model: '', credential: 'default', hireRole: p.hireRole },
     state: p.state ?? 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null,
     runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null,
   } as AgentCard;

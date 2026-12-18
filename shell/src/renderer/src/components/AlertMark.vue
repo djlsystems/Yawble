@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import Icon from './Icon.vue';
 import { alertKindSays, alertsSay, cardAlertOfTeam, dismissAlerts, openShownAlert, shownAlerts, shownOfTeam } from '../teamAlerts';
 import { alertsPrompt, discussWithConcierge } from '../conciergeDiscuss';
@@ -7,7 +8,7 @@ import { alertsPrompt, discussWithConcierge } from '../conciergeDiscuss';
 // team's row in the sidebar and on its tile in the Teams list, so it reads the same wherever it shows.
 // With a teamId the mark has a small x that removes that team's alerts (a role=button span: the mark sits inside the
 // team's own button, which cannot hold another button).
-const props = defineProps<{ count: number; size?: number; teamId?: number }>();
+const props = defineProps<{ count: number; size?: number; teamId?: TeamUid }>();
 function discuss(e: Event) {
   e.preventDefault();
   e.stopPropagation();

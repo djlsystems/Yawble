@@ -17,8 +17,8 @@ import type { YawbleApi } from '../../src/shared/ipc';
 enableAutoUnmount(afterEach);
 
 /** TeamSummary as System.Text.Json writes the core record (camelCase, all fields). */
-const core = (id: number, name: string, o: { running?: number; queued?: number; paused?: boolean; waiting?: number } = {}) =>
-  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, deliverableExpiryDays: 3, waiting: 0, ...o });
+const core = (n: number, name: string, o: { running?: number; queued?: number; paused?: boolean; waiting?: number } = {}) =>
+  ({ id: `tm${n}`, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, deliverableExpiryDays: 3, waiting: 0, ...o });
 /** An older core: no 'waiting' field. */
 const older = (id: number, name: string) => {
   const { waiting: _w, ...rest } = core(id, name);
@@ -92,21 +92,21 @@ describe('the app reads a waiting team as Waiting on you', () => {
 
   it('a timed limit wait alone is not Waiting on you; another Needs you item, or an untimed limit\'s question, still is', () => {
     const limitWait = { resumesAt: '2026-12-16T19:55:00Z', resetKnown: true, agent: 'claude', members: ['DeveloperMarlo'] };
-    const stall: TeamAlert = { kind: 'stalled', team: 'payments', teamId: 1, at: null, title: 'deliverable 3 stalled' };
-    const question: TeamAlert = { kind: 'question', team: 'payments', teamId: 1, at: null, title: 'Which one?' };
+    const stall: TeamAlert = { kind: 'stalled', team: 'payments', teamId: 'tm1', at: null, title: 'deliverable 3 stalled' };
+    const question: TeamAlert = { kind: 'question', team: 'payments', teamId: 'tm1', at: null, title: 'Which one?' };
     // The core's flag (app.overview) decides when it is sent: it already leaves out a stall during a timed limit wait.
-    expect(teamWaitsOnYou({ id: 1, waitingOnYou: false, limitWait }, [stall])).toBe(false);
-    expect(teamWaitsOnYou({ id: 1, waitingOnYou: true, limitWait }, [])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', waitingOnYou: false, limitWait }, [stall])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1', waitingOnYou: true, limitWait }, [])).toBe(true);
     // Without the flag: a stall alone during a timed wait is not the person's move ...
-    expect(teamWaitsOnYou({ id: 1, limitWait }, [stall])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm1', limitWait }, [stall])).toBe(false);
     // ... another Needs you item is ...
-    expect(teamWaitsOnYou({ id: 1, limitWait }, [stall, question])).toBe(true);
-    expect(teamWaitsOnYou({ id: 1, limitWait }, [{ ...question, kind: 'blocked' }])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', limitWait }, [stall, question])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', limitWait }, [{ ...question, kind: 'blocked' }])).toBe(true);
     // ... and with no timed wait (limitWait null: an untimed limit asks a question) the stall counts as before.
-    expect(teamWaitsOnYou({ id: 1, limitWait: null }, [stall])).toBe(true);
-    expect(teamWaitsOnYou({ id: 1, limitWait: null }, [question])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', limitWait: null }, [stall])).toBe(true);
+    expect(teamWaitsOnYou({ id: 'tm1', limitWait: null }, [question])).toBe(true);
     // Another team's stall never counts.
-    expect(teamWaitsOnYou({ id: 2 }, [stall])).toBe(false);
+    expect(teamWaitsOnYou({ id: 'tm2' }, [stall])).toBe(false);
   });
 
   it('the header chip reads the core\'s limitWait in local time when no hold was read', () => {
@@ -124,7 +124,7 @@ describe('the app reads a waiting team as Waiting on you', () => {
 
   it('embed: buildNav sends dot waiting, the same as Sidebar.vue draws', () => {
     const s: EmbedNavState = {
-      view: 'teams', conversations: [], teams: teams as unknown as TeamSummary[], conversationId: null, teamId: 1,
+      view: 'teams', conversations: [], teams: teams as unknown as TeamSummary[], conversationId: null, teamId: 'tm1',
       slots: { running: 1, limit: 8, queued: 2 }, readOnly: false, removing: null, openDeliverables: 0,
     };
     const nav = buildNav(s);

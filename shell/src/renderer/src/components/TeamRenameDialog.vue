@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -11,7 +12,7 @@ import { useBranchCheck } from '../branchCheck';
 // Settings > Team > Rename: the team's new name, in its own dialog. The name's problem (empty, a '/') shows under the
 // field as the person types; the core's refusal (another team has the name, something of the team is running) shows
 // in the dialog after Rename, and the dialog stays open. The key, the folder on disk and the branches stay as they are.
-const props = defineProps<{ team: { id: number; name: string }; api?: YawbleApi }>();
+const props = defineProps<{ team: { id: TeamUid; name: string }; api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; renamed: [name: string] }>();
 const api = resolveApi(props.api);
 
@@ -25,7 +26,7 @@ const branch = useBranchCheck(api, draft, () => props.team.id);
 const changed = computed(() => draft.value.trim() !== props.team.name);
 function typed() { error.value = teamNameProblem(draft.value); }
 
-// While the rename runs the dialog stays open (Escape, the backdrop, ✕ and Cancel do nothing), so a refusal that comes
+// While the rename runs the dialog stays open (Escape, the backdrop, âœ• and Cancel do nothing), so a refusal that comes
 // back later is still shown in it.
 function close() { if (!busy.value) emit('close'); }
 

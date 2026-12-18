@@ -1,3 +1,4 @@
+import type { TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { createPoll, type Poll } from '../usePoll';
 
@@ -7,11 +8,12 @@ import { createPoll, type Poll } from '../usePoll';
  */
 
 /**
- * One run in the runs.processes answer. `teamId` is 0 for a run that is not a team's. `runId` is the run's id as the
- * core sends it (a number); a run the core sends without one (null) is found by its team and member ("team/member").
+ * One run in the runs.processes answer. `teamId` is the team's uid, or '' for a run that is not a team's (the core sends
+ * null). The core names a run "ENG-R12": a run id that is not a number, or a run sent without one (null), is keyed by its
+ * team and member ("team/member"), which is unique per running member.
  */
 export interface RunUsage {
-  teamId: number; team: string; member: string; runId: number | string; processes: number; memoryMb: number;
+  teamId: TeamUid; team: string; member: string; runId: number | string; processes: number; memoryMb: number;
 }
 
 /** How often the Monitor reads the runs' processes while it shows. */
@@ -42,7 +44,7 @@ export function readRunProcesses(raw: unknown): RunUsage[] | null {
     const memoryMb = count(r.memoryMb);
     if (typeof r.team !== 'string' || typeof r.member !== 'string' || processes === null || memoryMb === null) continue;
     out.push({
-      teamId: typeof r.teamId === 'number' && Number.isFinite(r.teamId) ? r.teamId : 0, team: r.team, member: r.member,
+      teamId: typeof r.teamId === 'string' ? r.teamId : '', team: r.team, member: r.member,
       runId: typeof r.runId === 'number' && Number.isFinite(r.runId) ? r.runId : `${r.team}/${r.member}`,
       processes: Math.round(processes), memoryMb,
     });

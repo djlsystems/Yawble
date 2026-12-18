@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
+import type { Ident } from '../../../shared/coreTypes';
 import { callByName, errorText, resolveApi } from '../api';
 import { readOnly } from '../remoteAccess';
 import { displayName } from '../faces/faces';
@@ -8,7 +9,7 @@ import { displayName } from '../faces/faces';
 // The two things the person can do with a card left out of Done when its deliverable ended: move it to Done, or give it
 // back to a member to work again (the Manager is told and acts on it). The card is itself a button, so these are
 // role=button spans that never open the card. Not shown to a read-only view.
-const props = defineProps<{ id: number; member: string | null; label: string; api?: YawbleApi }>();
+const props = defineProps<{ id: number | Ident; member: string | null; label: string; api?: YawbleApi }>();
 const emit = defineEmits<{ changed: [] }>();
 const busy = ref<'done' | 'back' | null>(null);
 const error = ref<string | null>(null);

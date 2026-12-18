@@ -6,7 +6,7 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -79,8 +79,8 @@ const cards = ref<Card[]>([]);
 const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name)));
 const decisions = ref<Decision[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
-const declineNote = ref<Record<number, string>>({});
-const answers = ref<Record<number, string>>({});
+const declineNote = ref<Record<string, string>>({});
+const answers = ref<Record<string, string>>({});
 const tell = ref('');
 const told = ref<string | null>(null);
 const error = ref<string | null>(null);
@@ -105,7 +105,7 @@ const loaded = ref(false);
 /** Where work piles up (teams.bottleneck: a tester holding cards while developers sit idle), or null: the one-line banner. */
 const bottleneck = ref<string | null>(null);
 /** Read beside the cards, never holding them up: a core without teams.bottleneck (or one slow to answer) shows no banner. */
-function refreshBottleneck(id: number): Promise<void> {
+function refreshBottleneck(id: TeamUid): Promise<void> {
   try {
     return Promise.resolve(api.call('teams.bottleneck', { teamId: id })).then(
       (r) => { if (id === props.team.id) setIfChanged(bottleneck, typeof r?.bottleneck === 'string' && r.bottleneck ? r.bottleneck : null); },
@@ -115,7 +115,7 @@ function refreshBottleneck(id: number): Promise<void> {
 /** Questions left in ended deliverables, read beside the cards, never holding them up: a core without
  *  bus.oldDecisions (or one that fails) shows no Old questions list. */
 const oldDecisions = ref<OldDecision[]>([]);
-function refreshOld(id: number): Promise<void> {
+function refreshOld(id: TeamUid): Promise<void> {
   return Promise.resolve().then(() => api.call('bus.oldDecisions', { teamId: id })).then(
     (r) => { if (id === props.team.id) setIfChanged(oldDecisions, Array.isArray(r) ? r : []); },
     () => { /* no list */ });
@@ -126,7 +126,7 @@ function refreshOld(id: number): Promise<void> {
 const OLD_EVERY_MS = 60_000;
 let oldStale = true;
 let oldReadAt = 0;
-function refreshOldIfDue(id: number) {
+function refreshOldIfDue(id: TeamUid) {
   const now = Date.now();
   if (!oldStale && (sendsChangeEvents(api) || now - oldReadAt < OLD_EVERY_MS)) return;
   oldStale = false;
@@ -136,7 +136,7 @@ function refreshOldIfDue(id: number) {
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
 /** Closed as obsolete: off the list at once; the "changed" that follows reads it again (act). */
-function oldClosed(seq: number) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
+function oldClosed(seq: string) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
 /** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
 async function refresh(withBottleneck = true) {
   const id = props.team.id;
@@ -191,15 +191,15 @@ async function act(work: () => Promise<unknown>) {
 const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 /** The team's open deliverables a tell can be added to; tellTarget 0 starts a new deliverable. */
-const openOnes = ref<{ id: number; title: string }[]>([]);
-const tellTarget = ref(0);
+const openOnes = ref<{ id: Ident; title: string }[]>([]);
+const tellTarget = ref<Ident | ''>('');
 async function loadOpenOnes() {
   const id = props.team.id;
   try {
     const rows = await api.call('bus.deliverables', { teamId: id });
     if (id !== props.team.id) return;
     openOnes.value = (Array.isArray(rows) ? rows : []).filter((d) => d.state === 'open').map((d) => ({ id: d.id, title: d.title }));
-    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = 0;
+    if (tellTarget.value && !openOnes.value.some((d) => d.id === tellTarget.value)) tellTarget.value = '';
   } catch { /* an older core, or a read that failed: tells start a new deliverable */ }
 }
 void loadOpenOnes();
@@ -227,7 +227,7 @@ const answer = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
 }, 'answer')();
 // A question's quick answers: Approve, or Approve and remember it for the team (a standing approval the Manager is
 // told in every run), or take it to the Concierge to talk it through first.
-const remembering = ref<Record<number, string>>({});
+const remembering = ref<Record<string, string>>({});
 const approveDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Approved.' }), 'approve')();
 // A question that offers numbered options gets a button per option instead of Approve (an "Approved." to a choice
 // says nothing about which one). The answer names the option and repeats it, so the agent cannot misread it.
@@ -428,7 +428,7 @@ watch(() => props.team.id, () => {
   memberSelection.value = [];
   agentBatch.value = null;
   deleteBatch.value = null;
-  told.value = null; tellTarget.value = 0; openOnes.value = []; void loadOpenOnes();
+  told.value = null; tellTarget.value = ''; openOnes.value = []; void loadOpenOnes();
   loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
@@ -518,8 +518,8 @@ defineExpose({ refresh, openDocuments });
     </div>
     <div v-if="openOnes.length" class="row small" data-test="tell-target-row">
       <label class="muted" for="tell-target">Add to</label>
-      <select id="tell-target" v-model.number="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
-        <option :value="0">A new deliverable</option>
+      <select id="tell-target" v-model="tellTarget" data-test="tell-target" @focus="loadOpenOnes">
+        <option value="">A new deliverable</option>
         <option v-for="d in openOnes" :key="d.id" :value="d.id">#{{ d.id }} {{ d.title }}</option>
       </select>
     </div>

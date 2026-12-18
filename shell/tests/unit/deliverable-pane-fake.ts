@@ -12,7 +12,7 @@ export function paneRow(p: Partial<DeliverableRow> & Pick<DeliverableRow, 'id'>)
   return {
     title: `Deliverable ${p.id}`, owner: 'Manager', ownerId: 1, state: ended ? status : 'open', undeclared: false, busy: [], ending: null,
     startedAt: '2026-11-16T10:00:00Z', lastAt: '2026-11-16T11:00:00Z', messages: 3, endedAt: ended ? '2026-11-16T11:00:00Z' : null,
-    expiredAt: null, expiresAt: null, question: null, time: null, team: 'payments', teamId: 1, status, waitingFor: null,
+    expiredAt: null, expiresAt: null, question: null, time: null, team: 'payments', teamId: 'tm1', status, waitingFor: null,
     working: status === 'running', item: null, members: [], ...p,
   } as DeliverableRow;
 }
@@ -22,7 +22,7 @@ export interface PaneCore { api: YawbleApi; calls: { method: string; params: any
  * rows: what deliverables.list and deliverables.get read (a function, so a test can change them); messages: each deliverable's
  * activity; backlog: whether the session may read the backlog (default yes); extra: any other method (an answer, or a throw). An unscripted method answers {}; `hold` delays the actions.
  */
-export function paneCore(rows: () => DeliverableRow[], o: { messages?: Record<number, DeliverableMessage[]>; backlog?: boolean; extra?: Record<string, (p: any) => unknown>; hold?: Promise<void> } = {}): PaneCore {
+export function paneCore(rows: () => DeliverableRow[], o: { messages?: Record<string, DeliverableMessage[]>; backlog?: boolean; extra?: Record<string, (p: any) => unknown>; hold?: Promise<void> } = {}): PaneCore {
   const calls: { method: string; params: any }[] = [];
   const api = {
     call: async (method: string, params?: any) => {

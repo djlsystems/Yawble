@@ -26,7 +26,7 @@ function fakeApi(answers: Record<string, (params: any) => unknown>) {
   return { api, calls };
 }
 
-const member = { id: 2, teamId: 1, team: 'payments', name: 'Ben', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 2, teamId: 'tm1', team: 'payments', name: 'Ben', role: 'member', cli: 'grok', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -41,7 +41,7 @@ const creds = (over: Partial<CredentialStatus['claude']['subscription']> = {}): 
 describe('main window', () => {
   it('shows global run slots, the teams with counts and the agent cards', async () => {
     const { api } = fakeApi({
-      'app.overview': () => ({ slots: { running: 3, limit: 3, queued: 1 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 2, running: 1, queued: 1 }] }),
+      'app.overview': () => ({ slots: { running: 3, limit: 3, queued: 1 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 1, queued: 1 }] }),
       'teams.agents': () => [
         card({ member: { ...member, id: 1, name: 'Manager', role: 'manager', cli: 'claude' }, state: 'running', statusLine: 'Split work' }),
         card({ state: 'queued', queuePosition: 1, queueLength: 2, queuedInstructions: 2, loosened: ['network.allowHosts + registry.npmjs.org'], net: 'model + bus + registry.npmjs.org' }),

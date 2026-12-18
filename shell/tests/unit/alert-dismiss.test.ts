@@ -13,7 +13,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // The × on each bell item and on a team's mark: it removes the alert at once, tells the core (alerts.dismiss), and
 // the alert comes back only when its fingerprint changes.
 
-const alert = (kind: string, id: string | number, fingerprint: string, teamId: number | null = 1, title = `${kind} ${id}`): TeamAlert =>
+const alert = (kind: string, id: string | number, fingerprint: string, teamId: string | null = 'tm-1', title = `${kind} ${id}`): TeamAlert =>
   ({ kind, id, fingerprint, title, team: teamId == null ? null : `Team ${teamId}`, teamId, at: null });
 const KINDS = ['question', 'approval', 'program', 'host', 'tool', 'folder', 'action', 'sync', 'stalled', 'kernelMemoryWarn', 'kernelMemoryHold', 'release', 'card'];
 
@@ -86,8 +86,8 @@ describe('removing a bell item', () => {
   });
 
   it('lets an item without id and fingerprint go by its team and title', () => {
-    const a: TeamAlert = { kind: 'question', title: '2 members wait for your answer', team: 'Ops', teamId: 4, at: null };
-    expect(alertRefOf(a)).toEqual({ kind: 'question', id: 4, fingerprint: '2 members wait for your answer' });
+    const a: TeamAlert = { kind: 'question', title: '2 members wait for your answer', team: 'Ops', teamId: 'tm-4', at: null };
+    expect(alertRefOf(a)).toEqual({ kind: 'question', id: 'tm-4', fingerprint: '2 members wait for your answer' });
   });
 
   it('has no × on a kind the core keeps (a blocked report stays until it is answered)', async () => {
@@ -118,7 +118,7 @@ describe('a removed alert and a changed one', () => {
     await w.get('[data-test=alert-dismiss]').trigger('click');
     await vi.waitFor(() => expect(w.find('[data-test=alert-bell]').exists()).toBe(false));
 
-    source.value = [alert('stalled', 3, 'v1', 1, 'newer title')];
+    source.value = [alert('stalled', 3, 'v1', 'tm-1', 'newer title')];
     await w.vm.$nextTick();
     expect(w.find('[data-test=alert-bell]').exists()).toBe(false);
 
@@ -146,22 +146,22 @@ describe('a removed alert and a changed one', () => {
 
 describe('the × on a team\'s mark', () => {
   it('removes every alert of that team with one click', async () => {
-    shownAlerts.value = [alert('question', 1, 'a', 1), alert('host', 2, 'b', 1), alert('tool', 3, 'c', 2)];
-    const w = mount(AlertMark, { props: { count: 2, teamId: 1 } });
+    shownAlerts.value = [alert('question', 1, 'a', 'tm-1'), alert('host', 2, 'b', 'tm-1'), alert('tool', 3, 'c', 'tm-2')];
+    const w = mount(AlertMark, { props: { count: 2, teamId: 'tm-1' } });
     const x = w.get('[data-test=alert-mark-dismiss]');
     expect(x.attributes('title')).toBe('Remove this notification');
     await x.trigger('click');
     await vi.waitFor(() => expect(calls.map((c) => c[0])).toEqual(['alerts.dismiss', 'alerts.dismiss']));
     expect(calls.map((c) => c[1])).toEqual([{ kind: 'question', id: 1, fingerprint: 'a' }, { kind: 'host', id: 2, fingerprint: 'b' }]);
-    expect(alertCounts(withoutDismissed(shownAlerts.value, dismissedAlerts.value))).toEqual({ 2: 1 });
+    expect(alertCounts(withoutDismissed(shownAlerts.value, dismissedAlerts.value))).toEqual({ 'tm-2': 1 });
   });
 
   it('works from the keyboard: focusable, Enter and Space remove, and the team\'s own click does not fire', async () => {
     const outer = vi.fn();
     for (const key of ['enter', 'space']) {
       calls = []; dismissedAlerts.value = [];
-      shownAlerts.value = [alert('question', 1, 'a', 1)];
-      const w = mount(defineComponent({ render: () => h('button', { onClick: outer }, [h(AlertMark, { count: 1, teamId: 1 })]) }));
+      shownAlerts.value = [alert('question', 1, 'a', 'tm-1')];
+      const w = mount(defineComponent({ render: () => h('button', { onClick: outer }, [h(AlertMark, { count: 1, teamId: 'tm-1' })]) }));
       const x = w.get('[data-test=alert-mark-dismiss]');
       expect(x.attributes('role')).toBe('button');
       expect(x.attributes('tabindex')).toBe('0');
@@ -169,19 +169,19 @@ describe('the × on a team\'s mark', () => {
       await vi.waitFor(() => expect(calls).toHaveLength(1));
       w.unmount();
     }
-    await mount(defineComponent({ render: () => h('button', { onClick: outer }, [h(AlertMark, { count: 1, teamId: 1 })]) })).get('[data-test=alert-mark-dismiss]').trigger('click');
+    await mount(defineComponent({ render: () => h('button', { onClick: outer }, [h(AlertMark, { count: 1, teamId: 'tm-1' })]) })).get('[data-test=alert-mark-dismiss]').trigger('click');
     expect(outer).not.toHaveBeenCalled();
   });
 
   it('leaves a blocked report alone, and has no × when that is all the team has', async () => {
-    shownAlerts.value = [alert('blocked', 5, 'b', 1), alert('host', 2, 'h', 1)];
-    const w = mount(AlertMark, { props: { count: 2, teamId: 1 } });
+    shownAlerts.value = [alert('blocked', 5, 'b', 'tm-1'), alert('host', 2, 'h', 'tm-1')];
+    const w = mount(AlertMark, { props: { count: 2, teamId: 'tm-1' } });
     await w.get('[data-test=alert-mark-dismiss]').trigger('click');
     await vi.waitFor(() => expect(calls).toEqual([['alerts.dismiss', { kind: 'host', id: 2, fingerprint: 'h' }]]));
     w.unmount();
 
-    shownAlerts.value = [alert('blocked', 5, 'b', 1)];
-    expect(mount(AlertMark, { props: { count: 1, teamId: 1 } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
+    shownAlerts.value = [alert('blocked', 5, 'b', 'tm-1')];
+    expect(mount(AlertMark, { props: { count: 1, teamId: 'tm-1' } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
   });
 
   it('has no × without a team (the title bar\'s count)', () => {

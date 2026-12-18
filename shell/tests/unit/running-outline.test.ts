@@ -9,9 +9,9 @@ import type { AgentCard, BoardCard } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const teams = [
-  { id: 1, name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },
-  { id: 2, name: 'waiting', repoPath: null, members: 2, running: 0, queued: 2 },
-  { id: 3, name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0 },
+  { id: 'tm1', name: 'busy', repoPath: null, members: 3, running: 2, queued: 1 },
+  { id: 'tm2', name: 'waiting', repoPath: null, members: 2, running: 0, queued: 2 },
+  { id: 'tm3', name: 'quiet', repoPath: null, members: 2, running: 0, queued: 0 },
 ];
 
 function api(): YawbleApi {
@@ -31,7 +31,7 @@ function api(): YawbleApi {
   } as unknown as YawbleApi;
 }
 
-const member = { id: 1, teamId: 3, team: 'hello-world', name: 'DeveloperAda', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 1, teamId: 'tm3', team: 'hello-world', name: 'DeveloperAda', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: 'completed', lastRunReason: null, ...over,
@@ -47,6 +47,8 @@ describe('a running card has a dotted outline whose dots move clockwise', () => 
   });
 
   it('on the Teams list, only a running team card has it, and its border gives way to it', async () => {
+    // The Teams page is fetched when first opened (lazy.ts): read here, it is there at once when the nav item is clicked.
+    await import('../../src/renderer/src/components/TeamsList.vue');
     const w = mount(App, { props: { api: api(), pollMs: 60_000 } });
     await flushPromises();
     await w.get('[data-test=nav-teams]').trigger('click');
@@ -57,7 +59,7 @@ describe('a running card has a dotted outline whose dots move clockwise', () => 
   });
 
   it('on the team page, only a running member card has it', async () => {
-    const w = mount(MemberPane, { props: { card: card({ state: 'running', runId: 7, runStartedAt: '2026-11-25T10:00:00Z' }) }, global: { stubs: { FolderAsks: true } } });
+    const w = mount(MemberPane, { props: { card: card({ state: 'running', runId: 'ENG-R7', runStartedAt: '2026-11-25T10:00:00Z' }) }, global: { stubs: { FolderAsks: true } } });
     expect(w.find('[data-test=running-outline]').exists()).toBe(true);
     await w.setProps({ card: card() });
     expect(w.find('[data-test=running-outline]').exists()).toBe(false);
@@ -67,8 +69,8 @@ describe('a running card has a dotted outline whose dots move clockwise', () => 
 
   it('on the board, only a running card has it, and its border gives way to it', async () => {
     const boardCard = (over: Partial<BoardCard> = {}): BoardCard => ({
-      id: 7, team: 'payments', teamId: 1, member: 'DeveloperPriya', item: null, title: 'Run the suite', body: '', status: 'running',
-      lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 12, createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
+      id: 7, team: 'payments', teamId: 'tm1', member: 'DeveloperPriya', item: null, title: 'Run the suite', body: '', status: 'running',
+      lane: 'in-progress', placed: false, awaitingManager: false, deliverable: 'ENG-D12', createdAt: '2026-11-08T10:00:00Z', updatedAt: '2026-11-08T10:00:00Z',
       trailCount: 0, ...over,
     });
     const w = mount(BoardCardItem, { props: { card: boardCard() } });

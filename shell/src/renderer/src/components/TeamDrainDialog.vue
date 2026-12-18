@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -9,10 +10,10 @@ import Modal from './Modal.vue';
 // "Pause and let current work finish": the team starts nothing new while what is running ends. The dialog follows
 // teams.drainProgress, lists what the team still waits for, can stop the stuck work, and can cancel the drain while it
 // is still draining. A drain that was running before a restart shows again: the state is read on open (teams.drainStatus).
-// While one of its own calls runs, Escape, the backdrop and ✕ do nothing; otherwise closing only hides the dialog and
+// While one of its own calls runs, Escape, the backdrop and âœ• do nothing; otherwise closing only hides the dialog and
 // the drain goes on.
 type Drain = { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] };
-const props = defineProps<{ team: { id: number; name: string }; api?: YawbleApi; initial?: Drain }>();
+const props = defineProps<{ team: { id: TeamUid; name: string }; api?: YawbleApi; initial?: Drain }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
 const api = resolveApi(props.api);
 

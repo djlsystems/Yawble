@@ -24,7 +24,7 @@ const When = '2026-12-14 01:02:03 UTC';
 const Reason = `rate limited; next run no sooner than ${When}`;
 const Usage = 'the model\'s usage limit was reached; it said to come back at 2026-12-14 03:04 UTC';
 
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
@@ -219,7 +219,7 @@ describe('a usage limit the core marks paused: amber, local reset time, never fa
 
   it('the Monitor never counts a paused member as needing the person', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', memberStateOf(paused())), snap('Bo', 'failed')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', memberStateOf(paused())), snap('Bo', 'failed')] }], 0);
     expect(m.needYouItems().map((i) => i.member)).toEqual(['Bo']);
   });
 });
@@ -227,12 +227,12 @@ describe('a usage limit the core marks paused: amber, local reset time, never fa
 type State = TeamSnapshot['members'][number]['state'];
 const snap = (name: string, state: State) => ({ id: 1, name, role: 'member' as const, state, queued: 0, statusLine: null, cli: 'claude' });
 const row = (seq: number, kind: FeedRow['kind'], m: string, extra: Partial<FeedRow> = {}): FeedRow =>
-  ({ seq, kind, team: 'payments', member: m, from: m, text: null, deliverable: 1, at: new Date().toISOString(), ...extra });
+  ({ seq, kind, team: 'payments', member: m, from: m, text: null, deliverable: 'ENG-D1', at: new Date().toISOString(), ...extra });
 
 describe('Monitor: a rate-limited feed row is not a failure', () => {
   it('class "rate" whose text says "rate limited" uses that verb and the stopped tone; no cross, no fail, no need-you', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', memberStateOf({ state: 'idle', attention: 'failed', lastRunFailureClass: 'rate', lastRunReason: Reason })), snap('Bo', 'failed')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', memberStateOf({ state: 'idle', attention: 'failed', lastRunFailureClass: 'rate', lastRunReason: Reason })), snap('Bo', 'failed')] }], 0);
     expect(m.needYouItems().map((i) => i.member)).toEqual(['Bo']);
     m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: Reason }), 1);
     expect(m.activity[0]).toMatchObject({ verb: 'rate limited', tone: 'stopped', text: Reason });
@@ -244,7 +244,7 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
   });
   it('class "rate" without those words is a usage-limit pause; another class that happens to say them stays a failure', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running'), snap('Bo', 'running')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running'), snap('Bo', 'running')] }], 0);
     m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: Usage }), 1);
     expect(m.activity[0]).toMatchObject({ verb: 'paused for usage limit', tone: 'stopped' });
     expect(m.effects.map((e) => [e.kind, 'color' in e ? e.color : null, 'text' in e ? e.text : null])).toEqual([
@@ -263,7 +263,7 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
   });
   it('odd case still counts, and a rate-limited row makes no fail sound', () => {
     const m = new MonitorModel();
-    m.reconcile([{ id: 1, name: 'payments', members: [snap('Ana', 'running')] }], 0);
+    m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running')] }], 0);
     m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: `RATE LIMITED; next run no sooner than ${When}` }), 1);
     expect(m.activity[0]).toMatchObject({ verb: 'rate limited', tone: 'stopped' });
     const s = new MonitorSound(() => {});
@@ -288,8 +288,8 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
 });
 
 const boardCard = (over: Partial<BoardCard> = {}): BoardCard => ({
-  id: 12, team: 'payments', teamId: 1, member: 'DeveloperMarlo', item: 'B494', title: 'Wait', body: '', status: 'failed', lane: 'in-progress',
-  placed: true, awaitingManager: false, deliverable: 3, createdAt: '2026-12-13T17:00:00Z', updatedAt: '2026-12-13T17:00:00Z', trailCount: 1, ...over,
+  id: 12, team: 'payments', teamId: 'tm1', member: 'DeveloperMarlo', item: 'B494', title: 'Wait', body: '', status: 'failed', lane: 'in-progress',
+  placed: true, awaitingManager: false, deliverable: 'ENG-D3', createdAt: '2026-12-13T17:00:00Z', updatedAt: '2026-12-13T17:00:00Z', trailCount: 1, ...over,
 });
 
 describe('the board: the ring follows the member, the card status stays the core\'s', () => {
@@ -330,7 +330,7 @@ describe('the teams list says Rate limited', () => {
   it('the tile\'s title is Rate limited, and a usage limit stays Last run failed', async () => {
     const w = mount(TeamMembers, {
       props: {
-        teamId: 1,
+        teamId: 'tm1',
         api: fakeApi(false, [limited(), limited({ member: { ...member, id: 8, name: 'TesterKofi' }, lastRunReason: Usage })]),
         fallback: '',
       },

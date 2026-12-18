@@ -8,7 +8,7 @@ import TidyPanel from '../../src/renderer/src/components/TidyPanel.vue';
 import type { TidyPlan } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-const team = { id: 3, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
+const team = { id: 'tm3', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 };
 const plan = (): TidyPlan => ({ repos: [{ repo: 'payments', baseBranch: 'main', branches: [
   { name: 'members/payments/marlo', where: ['local', 'origin', 'clone:Marlo'], class: 'moved', member: 'Marlo', teamSha: '5bbb6ba450df', cloneSha: 'e0f2a18aaaaa',
     commits: [{ sha: '7777777777ef', subject: 'Retry the upload' }], proof: 'the clone was reset' },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TeamUid } from '../../../shared/coreTypes';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -16,7 +17,7 @@ import { openScript, teamsText, type ScriptSummary } from '../scripts/scripts';
  * with its triggers, setting values, saved values and runs; its data folder stays on disk). A read-only view sees the
  * switches and cannot change them.
  */
-const props = defineProps<{ teamId: number; teamName: string; api?: YawbleApi }>();
+const props = defineProps<{ teamId: TeamUid; teamName: string; api?: YawbleApi }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = resolveApi(props.api);
 const busy = useBusy();

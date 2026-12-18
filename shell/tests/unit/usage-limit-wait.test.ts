@@ -16,11 +16,11 @@ import type { YawbleApi } from '../../src/shared/ipc';
 import { noteChangeEvents } from '../../src/renderer/src/usePoll';
 
 const hold = (o: Partial<UsageHold> = {}): UsageHold => ({
-  failedSeq: 1, deliverable: 9, member: 'alpha/Ann', key: 'agent:claude/default', scope: 'agent', agent: 'claude', credential: 'default',
+  failedSeq: 'ENG-M1', deliverable: 'ENG-D9', member: 'alpha/Ann', key: 'agent:claude/default', scope: 'agent', agent: 'claude', credential: 'default',
   kind: 'usage', until: '2026-12-14T18:30:00Z', resetKnown: true, actionRequired: false, step: 0, reason: null, evidence: null,
   since: '2026-12-14T16:00:00Z', active: true, endedBy: null, ...o,
 });
-const card = (name: string, cli: string): AgentCard => ({ member: { id: 1, teamId: 1, team: 'alpha', name, role: 'member', cli, instructions: '', model: '', credential: 'default' } } as unknown as AgentCard);
+const card = (name: string, cli: string): AgentCard => ({ member: { id: 1, teamId: 'tm1', team: 'alpha', name, role: 'member', cli, instructions: '', model: '', credential: 'default' } } as unknown as AgentCard);
 const team = { running: 0, queued: 0, paused: false, waiting: 0 };
 const timeOf = (iso: string) => localResetTime(iso, new Date(iso));
 
@@ -122,7 +122,7 @@ describe('loadUsageHolds', () => {
 
 describe('MemberPane', () => {
   const paneCard = (name: string, cli: string): AgentCard => ({
-    member: { id: 7, teamId: 1, team: 'alpha', name, role: 'member', cli, instructions: '', model: '', credential: 'default' }, state: 'idle', queuePosition: null,
+    member: { id: 7, teamId: 'tm1', team: 'alpha', name, role: 'member', cli, instructions: '', model: '', credential: 'default' }, state: 'idle', queuePosition: null,
     queueLength: 0, queuedInstructions: 0, statusLine: '', runId: null, runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus',
     wallTimeout: '2 h', loosened: [], policyProblems: [],
   } as unknown as AgentCard);
@@ -151,7 +151,7 @@ describe('MemberPane', () => {
 describe('the agent list agrees across header, dot and chip', () => {
   it('an agent hold raised in another team shows in the sidebar dot, the Teams list and the Teams table once the team agents are known', async () => {
     usageHolds.value = [hold({ member: 'beta/Bob' })];
-    const t = { id: 1, name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 } as TeamSummary;
+    const t = { id: 'tm1', name: 'alpha', repoPath: null, members: 1, running: 0, queued: 0 } as TeamSummary;
     setTeamAgents('alpha', ['claude']);
     expect(headline(holdsForTeam(usageHolds.value, 'alpha'))).not.toBeNull();
     const side = mount(Sidebar, { props: { view: 'teams', conversations: [], teams: [t], conversationId: null, teamId: null, slots: null, remote: false } });
@@ -168,11 +168,11 @@ describe('the agent list agrees across header, dot and chip', () => {
     const call = vi.fn(async () => [card('Ann', 'claude')]);
     const api = { call } as unknown as YawbleApi;
     usageHolds.value = [];
-    await loadTeamAgents(api, [{ id: 1, name: 'gamma' }]);
+    await loadTeamAgents(api, [{ id: 'tm1', name: 'gamma' }]);
     expect(call).not.toHaveBeenCalled();
     usageHolds.value = [hold()];
-    await loadTeamAgents(api, [{ id: 1, name: 'gamma' }]);
-    expect(call).toHaveBeenCalledWith('teams.agents', { teamId: 1 });
+    await loadTeamAgents(api, [{ id: 'tm1', name: 'gamma' }]);
+    expect(call).toHaveBeenCalledWith('teams.agents', { teamId: 'tm1' });
     expect(holdsForTeam([hold({ member: 'beta/Bob' })], 'gamma')).toHaveLength(1);
     setTeamAgents('gamma', []);
   });

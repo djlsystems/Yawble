@@ -14,7 +14,7 @@ import { isUiMethod } from '../../src/shared/methods';
 // The core is a fake answering the code.* calls.
 
 const NOW = Date.now();
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperAda', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperAda', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   member: { ...member }, state: 'idle', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: null,
   runStartedAt: null, lastRunState: null, lastRunReason: null, ...over,
@@ -77,7 +77,7 @@ describe('the Code browser in the shell', () => {
     const core = fakeCore({
       'teams.agents': () => [card({ hasClone: true })], 'bus.decisions': () => [], 'integrations.asks': () => [],
     });
-    const w = keep(mount(TeamView, { props: { team: { id: 1, name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }, api: core.api, pollMs: 100000 },
+    const w = keep(mount(TeamView, { props: { team: { id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 0, queued: 0 }, api: core.api, pollMs: 100000 },
       global: { stubs: { TeamSyncBanner: true } }, attachTo: document.body }));
     await flushPromises();
     await w.get('[data-test=member-more]').trigger('click');

@@ -34,7 +34,7 @@ async function dialog(answers: Record<string, Answer>, pick: string | null = nul
     'agentProfiles.list': () => [],
     'teams.githubRepos': () => ({ github: [{ nameWithOwner: 'pat/web', url: 'https://github.com/pat/web' }], recent: ['git@git.example.com:pat/api.git'] }),
     'teams.checkRepos': (p: any) => ({ results: p.repos.map(() => ({ ok: true })) }),
-    'teams.create': () => ({ teamId: 9 }),
+    'teams.create': () => ({ teamId: 'tm-9' }),
     ...answers,
   }, pick);
   const w = mount(NewTeamDialog, { props: { api: f.api }, attachTo: document.body });
@@ -75,7 +75,7 @@ describe('New team dialog: Repositories', () => {
     expect(of('teams.checkRepos')[0].params).toEqual({ name: 'alpha', repos });
     expect(of('teams.create')[0].params).toMatchObject({ name: 'alpha', repos });
     expect(of('teams.create')[0].params.noRepo).toBeUndefined();
-    expect(w.emitted('created')).toEqual([[9]]);
+    expect(w.emitted('created')).toEqual([['tm-9']]);
   });
 
   it('an address typed but not added counts; removing the main one makes the next one Main', async () => {

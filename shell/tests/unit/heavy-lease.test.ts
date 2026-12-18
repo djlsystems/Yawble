@@ -20,8 +20,8 @@ const free: LeaseSnapshot = { limit: 1, holders: [], queue: [] };
 function monitorApi(heavy: () => LeaseSnapshot | undefined): YawbleApi {
   return {
     call: async (method: string) => {
-      if (method === 'app.overview') return { slots: { running: 1, limit: 4, queued: 0 }, teams: [{ id: 1, name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 }], heavy: heavy() };
-      if (method === 'teams.agents') return [{ member: { id: 2, teamId: 1, team: 'payments', name: 'DeveloperPriya', role: 'member', cli: 'claude' }, state: 'running', attention: null, queuedInstructions: 0, statusLine: null }];
+      if (method === 'app.overview') return { slots: { running: 1, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 1, running: 1, queued: 0 }], heavy: heavy() };
+      if (method === 'teams.agents') return [{ member: { id: 2, teamId: 'tm1', team: 'payments', name: 'DeveloperPriya', role: 'member', cli: 'claude' }, state: 'running', attention: null, queuedInstructions: 0, statusLine: null }];
       if (method === 'monitor.messages') return { end: 0, messages: [] };
       if (method === 'monitor.steps') return { end: 0, pending: false, steps: [] };
       if (method === 'bus.deliverables') return [];
@@ -63,9 +63,9 @@ describe('the heavy-work line', () => {
   });
 });
 
-const member = { id: 7, teamId: 1, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
+const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
-  member: { ...member }, state: 'running', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: 3,
+  member: { ...member }, state: 'running', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: 'ENG-R3',
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
 });
 

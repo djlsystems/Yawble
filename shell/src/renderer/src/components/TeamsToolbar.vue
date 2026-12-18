@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import type { TeamDeleteResult, TeamSummary } from '../../../shared/coreTypes';
+import type { TeamDeleteResult, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import { callByName, errorText } from '../api';
 import { useBusy } from '../busy';
 import { usePhone } from '../phone';
@@ -15,7 +15,7 @@ import Icon from './Icon.vue';
 // refreshed once at the end, then `done` lets the page clear its selection. In the archived view the buttons that never
 // apply to an archived team (Pause, Resume, Archive) are not shown. A team's Settings is its row's own button.
 const props = defineProps<{ selected: TeamSummary[]; api: YawbleApi; refresh: () => Promise<void> | void; archivedView?: boolean }>();
-const emit = defineEmits<{ done: []; export: [ids: number[]] }>();
+const emit = defineEmits<{ done: []; export: [ids: TeamUid[]] }>();
 
 const busy = useBusy();
 const anyBusy = computed(() => busy.any());

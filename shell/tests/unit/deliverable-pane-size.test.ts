@@ -15,16 +15,16 @@ import {
 } from '../../src/renderer/src/deliverables/deliverablePaneSize';
 
 const KEY = 'yawble.deliverablePaneW';
-function row(id: number): DeliverableRow {
+function row(id: string): DeliverableRow {
   return {
     id, title: `Deliverable ${id}`, owner: 'Manager', ownerId: 1, state: 'open', undeclared: false, busy: [], ending: null, startedAt: '2026-11-19T08:00:00Z',
     lastAt: '2026-11-19T09:00:00Z', messages: 3, endedAt: null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: null,
-    team: 'payments', teamId: 1, waitingFor: null, working: false, item: null, members: [], status: 'idle',
+    team: 'payments', teamId: 'tm1', waitingFor: null, working: false, item: null, members: [], status: 'idle',
   } as DeliverableRow;
 }
 const api = {
   call: async (method: string, p: any) => {
-    if (method === 'deliverables.list') return { deliverables: [row(30), row(31)], counts: { all: 2, open: 2, needsYou: 0, done: 0, closed: 0, completedToday: 0 }, truncated: false, backlog: true, now: '' };
+    if (method === 'deliverables.list') return { deliverables: [row('ENG-D30'), row('ENG-D31')], counts: { all: 2, open: 2, needsYou: 0, done: 0, closed: 0, completedToday: 0 }, truncated: false, backlog: true, now: '' };
     if (method === 'deliverables.get') return { deliverable: row(p.deliverable), cards: [], messages: [], spec: null, backlog: true };
     return {};
   },
@@ -32,8 +32,8 @@ const api = {
 } as unknown as YawbleApi;
 const narrow = (on: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: on, media: q, addEventListener() {}, removeEventListener() {} }));
 
-async function page(deliverable: number | null = 30) {
-  const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as any, api, pollMs: 600_000, request: { deliverable, seq: 1 } }, attachTo: document.body });
+async function page(deliverable: string | null = 'ENG-D30') {
+  const w = mount(DeliverablesView, { props: { teams: [{ id: 'tm1', name: 'payments' }] as any, api, pollMs: 600_000, request: { deliverable, seq: 1 } }, attachTo: document.body });
   for (let i = 0; i < 6; i++) await flushPromises();
   return w;
 }
@@ -176,12 +176,12 @@ describe('the deliverable pane width (the page)', () => {
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     expect(columns(w)).toBe('');
-    await w.get('[data-test=deliverables-row][data-wf="31"]').trigger('click');
+    await w.get('[data-test=deliverables-row][data-wf="ENG-D31"]').trigger('click');
     await flushPromises();
     expect(columns(w)).toBe(`minmax(0, 1fr) ${DELIVERABLE_PANE_DEFAULT_W + 50}px`);
     w.unmount();
     deliverablePane.reload();
-    w = await page(31);
+    w = await page('ENG-D31');
     expect(columns(w)).toBe(`minmax(0, 1fr) ${DELIVERABLE_PANE_DEFAULT_W + 50}px`);
   });
 

@@ -45,7 +45,7 @@ let wrappers: VueWrapper[] = [];
 afterEach(() => { for (const w of wrappers) w.unmount(); wrappers = []; document.body.innerHTML = ''; });
 function keep<T extends VueWrapper>(w: T): T { wrappers.push(w); return w; }
 
-const team = { id: 1, name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
+const team = { id: 'tmpay1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 } as TeamSummary;
 const core: Record<string, () => unknown> = {
   'app.overview': () => ({ slots: { running: 0, limit: 4, queued: 0 }, teams: [team] }),
   'link.status': () => ({ state: 'off', viewers: [] }),
@@ -137,7 +137,7 @@ describe('the drawer on a phone: the open team\'s Documents and Deliverables', (
     await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(true));
     await flushPromises();
     expect(w.get('[data-test=phone-title]').text()).toBe('Deliverables');
-    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('1');
+    expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('tmpay1');
   });
 
   it('on the desktop: no team group in the sidebar; the header keeps both buttons', async () => {
@@ -151,7 +151,7 @@ describe('the drawer on a phone: the open team\'s Documents and Deliverables', (
   });
 
   it('the Sidebar itself: the group needs the drawer and an open team', () => {
-    const base = { view: 'teams' as const, conversations: [], teams: [team], conversationId: null, teamId: 1, slots: null, remote: false };
+    const base = { view: 'teams' as const, conversations: [], teams: [team], conversationId: null, teamId: 'tmpay1', slots: null, remote: false };
     expect(keep(mount(Sidebar, { props: { ...base, openTeamName: 'payments' } })).find('[data-test=drawer-team]').exists()).toBe(false);
     expect(keep(mount(Sidebar, { props: { ...base, drawer: true, open: true, openTeamName: null } })).find('[data-test=drawer-team]').exists()).toBe(false);
     const w = keep(mount(Sidebar, { props: { ...base, drawer: true, open: true, openTeamName: 'payments' } }));
@@ -194,7 +194,7 @@ describe('the team page header', () => {
     await b.trigger('click');
     await flushPromises();
     expect(dialogTitles()).toEqual([]);
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 1 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tmpay1' });
     expect(deliverablesRequest.value?.deliverable ?? null).toBeNull();
   });
 
