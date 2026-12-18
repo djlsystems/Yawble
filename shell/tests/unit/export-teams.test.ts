@@ -17,6 +17,7 @@ function mountDialog(opts: { fail?: Set<number>; selected?: number[] } = {}) {
   const failing = opts.fail ?? new Set<number>();
   const api = {
     call: async (method: string, params?: any) => {
+      if (method === 'teams.exportEstimate') throw new Error('no estimate');
       calls.push({ method, params });
       if (method !== 'teams.exportStart') throw new Error(`unexpected ${method}`);
       if (failing.has(params.teamId)) throw Object.assign(new Error('An export is already running for this team.'), { code: 'busy' });
@@ -50,6 +51,33 @@ describe('file names', () => {
 });
 
 describe('Export teams dialog', () => {
+  it('shows an estimated size per team on open, in MB under 1 GB, and nothing when the route fails', async () => {
+    const api = {
+      call: async (method: string, params?: any) => {
+        if (method === 'teams.exportEstimate') {
+          if (params.teamId === 1) return { bytes: 2.5 * 1024 ** 3, files: 10, leftOut: [] };
+          if (params.teamId === 2) return { bytes: 300 * 1024 ** 2, files: 3, leftOut: [] };
+          throw new Error('unknown method');
+        }
+        if (method === 'teams.exportStart') return { opId: 'op' + params.teamId };
+        throw new Error(`unexpected ${method}`);
+      },
+      onEvent: () => () => {},
+      pickFolder: async () => 'C:\\out',
+    } as unknown as YawbleApi;
+    const w = mount(ExportTeamsDialog, { props: { teams: TEAMS, selected: [1, 3], api }, attachTo: document.body });
+    wrappers.push(w);
+    await flushPromises();
+    expect(w.get('[data-test=export-estimate-1]').text()).toBe('about 2.5 GB');
+    expect(w.get('[data-test=export-estimate-2]').text()).toBe('about 300 MB');
+    expect(w.find('[data-test=export-estimate-3]').exists()).toBe(false);
+    await w.get('[data-test=export-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(rowsOf(w)).toEqual(['done', 'done']);
+  });
+
   it('starts with the selected teams ticked and needs a folder', async () => {
     const { w } = mountDialog();
     expect((w.get('[data-test=export-team-1]').element as HTMLInputElement).checked).toBe(true);

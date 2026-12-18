@@ -663,6 +663,7 @@ export const CORE_METHODS = {
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportTeam': m<{ teamId: number; path: string }, { path: string; bytes: number; key: string; name: string }>(),
   'teams.packageProgress': m<Record<string, never>, { op: 'export' | 'import' | null; step: string | null; percent: number; running: boolean }>(),
+  'teams.exportEstimate': m<{ teamId: number }, import('./coreTypes').ExportEstimateAnswer>(),
   'teams.exportStart': m<{ teamId: number; path: string }, { opId: string }>(),
   'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),

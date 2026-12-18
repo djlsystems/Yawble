@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { ImportPreviewAnswer } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { leftOutLine } from '../exportTeams';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 
@@ -110,6 +111,7 @@ const counts = computed(() => {
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
           </ul>
           <p v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried: {{ preview.notCarried.join(', ') }}.</p>
+          <p v-for="l in preview.leftOut ?? []" :key="l.rule" class="small muted" data-test="import-left-out">{{ leftOutLine(l) }}</p>
         </template>
         <div class="row">
           <span class="grow" />

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { exportFilePath, type ExportRow } from '../exportTeams';
+import { estimateText, exportFilePath, type ExportRow } from '../exportTeams';
 import Modal from './Modal.vue';
 
 // Export teams: tick the teams, choose one folder; each team's export starts in the core (teams.exportStart) and the dialog
@@ -22,7 +22,19 @@ const failure = ref('');
 let alive = true;
 onBeforeUnmount(() => { alive = false; });
 
-const canPick = typeof api.pickFolder === 'function' && !api.remote;
+// The estimated size per team, fetched when the dialog opens; a failing or missing route leaves the row without one.
+const estimates = ref<Record<number, string>>({});
+for (const t of props.teams) {
+  void (async () => {
+    try {
+      const e = await api.call('teams.exportEstimate', { teamId: t.id });
+      const text = estimateText(e?.bytes);
+      if (alive && text) estimates.value = { ...estimates.value, [t.id]: text };
+    } catch { /* no estimate shown */ }
+  })();
+}
+
+const canPick =typeof api.pickFolder === 'function' && !api.remote;
 const started = computed(() => rows.value.length > 0);
 const failed = computed(() => rows.value.filter((r) => r.state === 'failed'));
 const summary = computed(() => {
@@ -95,6 +107,7 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
         <ul class="teams">
           <li v-for="t in teams" :key="t.id">
             <label><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
+            <span v-if="estimates[t.id]" class="small muted" :data-test="`export-estimate-${t.id}`"> {{ estimates[t.id] }}</span>
           </li>
         </ul>
         <div class="row">
