@@ -23,7 +23,7 @@ const card = ref<BoardCardDetail | null>(null);
 const error = ref<string | null>(null);
 // The card whose action is running and which one (Save, Move, Comment): on that card the button spins and all three
 // are held. Another card opened meanwhile is not held, and the answer does not touch its form.
-const busyFor = ref<number | null>(null);
+const busyFor = ref<number | string | null>(null);
 const doingWhat = ref<string | null>(null);
 const busy = computed(() => busyFor.value === props.id);
 const doing = computed(() => (busy.value ? doingWhat.value : null));

@@ -221,7 +221,7 @@ describe('the Cloud Link indicator', () => {
 describe('keeping tabs', () => {
   it('shows what the chat watches, posts updates as they arrive, and lets the person stop a watch or ask for reviews', async () => {
     const core = fakeCore();
-    const watch = { id: 7, team: 'payments', deliverable: 12, what: 'Add a README', followUp: false, createdAt: '', expiresAt: new Date().toISOString() };
+    const watch = { id: 7, team: 'payments', deliverable: 'ENG-D12', what: 'Add a README', followUp: false, createdAt: '', expiresAt: new Date().toISOString() };
     core.conversations.push({
       id: 'c9', title: 'README', cli: 'claude', teamId: null, team: null, createdAt: '', updatedAt: '', running: false, unread: 2, watching: 1,
       messages: [{ id: 1, role: 'user', text: 'Get payments a README', at: '', state: null, error: null, tools: [], cli: null }],

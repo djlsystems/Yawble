@@ -52,7 +52,7 @@ describe('bell rows', () => {
 
 describe('a team alert mark', () => {
   it('lists every notification behind it in one draft for that team', async () => {
-    shownAlerts.value = [alert('host', 1), alert('tool', 2), alert('question', 9, 4)];
+    shownAlerts.value = [alert('host', 1), alert('tool', 2), alert('question', 9, 'tm-4')];
     const w = mount(AlertMark, { props: { count: 2, teamId: 'tm-3' } });
     await w.get('[data-test=alert-mark-discuss]').trigger('click');
     const r = discussRequest.value!;

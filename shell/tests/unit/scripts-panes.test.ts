@@ -14,8 +14,8 @@ import type { YawbleApi } from '../../src/shared/ipc';
 // The designer's side panes on the Scripts page: the files list and the code concierge are dragged wider or narrower by
 // the handle in the gap beside each (the Teams list's TileGrip), stepped with the arrow keys, put back by a double-click,
 // kept for the next visit, and never so wide that the editor has less than its minimum. A fake core only.
-const teams = [{ id: 3, name: 'Photos' }] as TeamSummary[];
-const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 3, team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
+const teams = [{ id: 'tm-3', name: 'Photos' }] as TeamSummary[];
+const script = { id: 9, key: 'logger', name: 'Logger', description: '', teams: [{ useId: 33, teamId: 'tm-3', team: 'Photos', memberId: 21, member: 'Logger', timeoutMin: null, maxTells: 20, running: false, lastRun: null }], saved: true, running: false, lastRun: null };
 
 function api(): YawbleApi {
   return {

@@ -54,7 +54,7 @@ export function cardPrompt(c: BoardCardDetail, laneLabel: string, statusLabel: s
   const who = c.member ? displayName(c.member) : 'nobody yet';
   const recent = c.trail.slice(-5).map((t) => `- ${t.source === 'you' ? 'You' : displayName(t.source)} (${t.kind}): ${t.text.replace(/\s+/g, ' ').slice(0, 300)}`);
   return [
-    `About card ${c.id} on ${c.team}'s Kanban board: "${c.title}", assigned to ${who}, ${statusLabel}, in ${laneLabel}${c.item ? `, from backlog item ${c.item}` : ''}${c.deliverable ? `, deliverable #${c.deliverable}` : ''}.`,
+    `About card ${c.id} on ${c.team}'s Kanban board: "${c.title}", assigned to ${who}, ${statusLabel}, in ${laneLabel}${c.item ? `, from backlog item ${c.item}` : ''}${c.deliverable ? `, deliverable ${c.deliverable}` : ''}.`,
     ...(c.body.trim() ? [`The card says:\n\n${quoted(c.body)}`] : []),
     ...(recent.length ? [`Its latest updates:\n${recent.join('\n')}`] : []),
     'Help me understand where this stands, whether it needs anything from me, and what I should do next.',

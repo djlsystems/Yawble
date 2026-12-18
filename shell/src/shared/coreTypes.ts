@@ -605,7 +605,8 @@ export interface DeliverableMember {
   kernelMemoryHold?: KernelMemoryHold | null;
 }
 /** A deliverables.list row: every DeliverableSummary field (title cleaned), plus the Deliverables page's fields. No tokens, no cost. */
-export interface DeliverableRow extends DeliverableSummary {
+export interface DeliverableRow extends Omit<DeliverableSummary, 'id'> {
+  id: Ident;
   ownerId: number | null;
   team: string; teamId: TeamUid;
   status: DeliverableRowStatus;

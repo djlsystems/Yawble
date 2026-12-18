@@ -11,24 +11,24 @@ import type { Overview, TeamAlert, TeamSummary } from '../../src/shared/coreType
 // team in the sidebar.
 
 const team = (id: number, name: string, waiting = 0, archived = false): TeamSummary =>
-  ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, waiting, archived });
+  ({ id: `tm-${id}`, name, repoPath: null, members: 2, running: 0, queued: 0, waiting, archived });
 const slots = { running: 0, limit: 4, queued: 0 };
 const alert = (kind: string, title: string, teamName: string | null, teamId: number | null, at: string | null = new Date().toISOString()): TeamAlert =>
-  ({ kind, title, team: teamName, teamId, at });
+  ({ kind, title, team: teamName, teamId: teamId === null ? null : `tm-${teamId}`, at });
 
 describe('what waits for the person, by team', () => {
   it('is what the core names, as it names it', () => {
     const alerts = [alert('question', 'Ship it?', 'Payments', 1), alert('host', 'api.example.com', 'Payments', 1), alert('folder', 'D:\\data', 'Billing', 2), alert('approval', 'github pr merge', null, null)];
     const overview = { slots, teams: [team(1, 'Payments', 1), team(2, 'Billing')], alerts } as Overview;
     expect(alertsOf(overview)).toEqual(alerts);
-    expect(alertCounts(alerts)).toEqual({ 1: 2, 2: 1 });
+    expect(alertCounts(alerts)).toEqual({ 'tm-1': 2, 'tm-2': 1 });
   });
 
   it('with a core that names nothing, is each team with members waiting on a question', () => {
     const overview = { slots, teams: [team(1, 'Payments', 2), team(2, 'Billing'), team(3, 'Old', 1, true), team(4, 'Ops', 1)] } as Overview;
     expect(alertsOf(overview)).toEqual([
-      { kind: 'question', team: 'Payments', teamId: 1, at: null, title: '2 members wait for your answer' },
-      { kind: 'question', team: 'Ops', teamId: 4, at: null, title: 'A member waits for your answer' },
+      { kind: 'question', team: 'Payments', teamId: 'tm-1', at: null, title: '2 members wait for your answer' },
+      { kind: 'question', team: 'Ops', teamId: 'tm-4', at: null, title: 'A member waits for your answer' },
     ]);
     expect(alertsOf(null)).toEqual([]);
   });
@@ -102,7 +102,7 @@ describe('the title bar\'s bell', () => {
 describe('a team\'s row in the sidebar', () => {
   it('wears the bell with its count while something of that team waits', () => {
     const w = mount(Sidebar, {
-      props: { view: 'teams', conversations: [], teams: [team(1, 'Payments', 1), team(2, 'Billing')], conversationId: null, teamId: null, slots, remote: false, teamAlerts: { 1: 2 } },
+      props: { view: 'teams', conversations: [], teams: [team(1, 'Payments', 1), team(2, 'Billing')], conversationId: null, teamId: null, slots, remote: false, teamAlerts: { 'tm-1': 2 } },
     });
     const rows = w.findAll('[data-test=team-item]');
     expect(rows[0].get('[data-test=alert-count]').text()).toBe('2');

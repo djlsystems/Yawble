@@ -28,14 +28,14 @@ function fakeApi(answers: Record<string, (params: any) => unknown>, remote = fal
   return { api, calls };
 }
 
-const teams = [{ id: 3, name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const teams = [{ id: 'tm-3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
 const cli = (o: Partial<IntegrationInfo> = {}): IntegrationInfo => ({
-  name: 'gh', label: 'GitHub', description: 'GitHub CLI', known: true, configured: true, enabled: true, all: false, teams: [3], path: 'C:\\bin\\gh.exe', version: '2.45.0',
+  name: 'gh', label: 'GitHub', description: 'GitHub CLI', known: true, configured: true, enabled: true, all: false, teams: ['tm-3'], path: 'C:\\bin\\gh.exe', version: '2.45.0',
   status: 'signed in as me', floors: [], login: 'gh auth login', counts: { allowed: 4, ask: 2, off: 1, undecided: 0 }, preset: [], rules: [], ...o,
 });
 const checklist = (runs = 1) => ({
   cli: 'gh', teamId: null, version: '2.45.0', discoveredAt: '2026-11-09', runs, partial: false, partialReason: null, error: null, new: 0, changed: 0, gone: 0, choices: 0,
-  kind: 'cli', offeredAll: false, offeredTeams: [3], counts: { allowed: 0, ask: 0, off: 0, undecided: 0 }, nodes: [], otherRules: [],
+  kind: 'cli', offeredAll: false, offeredTeams: ['tm-3'], counts: { allowed: 0, ask: 0, off: 0, undecided: 0 }, nodes: [], otherRules: [],
 });
 const base = (extra: Record<string, (p: any) => unknown> = {}) => ({
   'integrations.list': () => ({ integrations: [cli()], pendingAsks: 0 }),
