@@ -102,7 +102,7 @@ describe('host run counts and words', () => {
     expect(r).toMatchObject({ member: 'Manager', deliverable: 12 });
     expect(hostTasksOf({ hostTasks: [{ task: 't', member: 5, deliverable: 'x' }] })![0]).toMatchObject({ member: null, deliverable: null });
     setHostRuns([run(), run({ runId: 70, teamId: 'tm4' })]);
-    expect(teamHostRuns(hostRunsNow.value, 3).map((x) => x.runId)).toEqual([59]);
+    expect(teamHostRuns(hostRunsNow.value, 'tm3').map((x) => x.runId)).toEqual([59]);
     expect(teamHostRuns(hostRunsNow.value, null)).toEqual([]);
     setHostRuns(null);
     expect(hostRunsNow.value.length).toBe(2);
@@ -241,7 +241,7 @@ describe('a member waiting on its host run', () => {
 
   it('the Monitor\'s wall says the same line under an idle member, and the agent\'s own line otherwise', async () => {
     const cards = [card({ waitingOnHostRun: wait, statusLine: 'old line' }), card({ member: { ...card().member, id: 8, name: 'DeveloperAda', role: 'member' }, statusLine: 'Writing tests' })];
-    const { api: core } = fakeApi({ 'monitor.snapshot': () => [{ id: 3, members: cards }] });
+    const { api: core } = fakeApi({ 'monitor.snapshot': () => [{ id: 'tm3', members: cards }] });
     const [t] = await membersReader(core)([team()]);
     expect(t.members.map((m) => m.statusLine)).toEqual(['waiting on host run #59 (test-ref, 6m)', 'Writing tests']);
   });

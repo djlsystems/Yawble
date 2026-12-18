@@ -13,7 +13,7 @@ import { fakeCore, type FakeCore } from './change-events-fake';
 const counts = { all: 0, open: 0, needsYou: 0, done: 0, closed: 0 };
 let open = 2;
 let listed: unknown[] = [];
-const summary = (id: number, title: string) =>
+const summary = (id: string, title: string) =>
   ({ id, title, owner: 'Manager', state: 'open', undeclared: false, busy: [], ending: null, startedAt: '', lastAt: '2026-11-11T12:00:00Z', messages: 2 });
 
 function core(changeEvents: boolean): FakeCore {
@@ -37,7 +37,7 @@ async function show(w: VueWrapper, c: FakeCore) {
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = '';
-  open = 2; listed = [summary(3, 'Wire the overview')];
+  open = 2; listed = [summary('ENG-D3', 'Wire the overview')];
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -127,7 +127,7 @@ describe("a team tile's deliverables", () => {
     expect(c.count('bus.deliverables')).toBe(1);
 
     await vi.advanceTimersByTimeAsync(6000);
-    listed = [summary(3, 'Wire the overview'), summary(4, 'Fix the parser')];
+    listed = [summary('ENG-D3', 'Wire the overview'), summary('ENG-D4', 'Fix the parser')];
     c.send('teams.changed');
     await flushPromises();
     expect(c.count('bus.deliverables')).toBe(2);

@@ -89,7 +89,7 @@ describe('membersReader', () => {
     const call = vi.spyOn(a, 'call');
     const got = await membersReader(a)(teams as any);
     expect(got.map((t) => t.name)).toEqual(['payments', 'resting']);
-    expect(call.mock.calls.filter(([m]) => m === 'teams.agents').map(([, p]) => (p as { teamId: number }).teamId)).toEqual([1, 2]);
+    expect(call.mock.calls.filter(([m]) => m === 'teams.agents').map(([, p]) => (p as { teamId: string }).teamId)).toEqual(['tm1', 'tm2']);
   });
 
   it('only archived teams: nothing to read', async () => {

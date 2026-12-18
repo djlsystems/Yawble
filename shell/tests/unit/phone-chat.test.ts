@@ -203,7 +203,7 @@ describe.each(Phones)('a chat on a phone, $name', ({ width, height, portrait }) 
     expect(picker.element.closest('.row-pick')).not.toBeNull();
     // The long team name is the picked option, whole, in a select that is not capped at a third of the screen.
     const team = panel.get('[data-test=composer-team]').element as HTMLSelectElement;
-    expect(team.value).toBe('1');
+    expect(team.value).toBe('tm1');
     expect(team.selectedOptions[0].textContent).toBe(longTeam);
     expect(css(team).maxWidth).not.toMatch(/vw/);
     expect(panel.get('[data-test=composer-note]').text()).toContain('The Concierge sees every team');

@@ -63,7 +63,7 @@ describe('Team settings > Programs', () => {
     expect(w.find('[data-test=team-programs-tab]').exists()).toBe(true);
     expect(w.find('[data-test=tasks-team]').exists()).toBe(false);
     expect(w.find('[data-test=task-release] [data-test=task-command]').text()).toBe('node release.mjs');
-    expect(calls.filter((c) => c.method === 'tasks.list').every((c) => c.params.teamId === 3)).toBe(true);
+    expect(calls.filter((c) => c.method === 'tasks.list').every((c) => c.params.teamId === 'tm3')).toBe(true);
     expect(calls.some((c) => c.method === 'tasks.list')).toBe(true);
   });
 

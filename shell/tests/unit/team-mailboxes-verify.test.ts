@@ -63,7 +63,7 @@ function mailApi(policy: Partial<EmailSendPolicy> = {}) {
   const calls: { method: string; params: any }[] = [];
   let p: EmailSendPolicy = { name: 'Support', teamId: 'tm3', team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 0, ...policy };
   const answers: Record<string, (params: any) => unknown> = {
-    'integrations.emailList': () => [{ id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: [3] }],
+    'integrations.emailList': () => [{ id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: ['tm3'] }],
     'integrations.emailPolicy': () => p,
     'integrations.emailPolicySet': (params) => { const { name: _n, teamId: _t, ...change } = params; p = { ...p, ...change }; return p; },
   };

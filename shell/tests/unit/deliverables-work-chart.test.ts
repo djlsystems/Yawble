@@ -152,9 +152,9 @@ describe('the work chart on the Deliverables page', () => {
     expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
     expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
     expect(lastOf(f, 'stats.workSeries').filter.state).toBe('all');
-    await w.find('[data-test=deliverables-team-filter]').setValue('2');
+    await w.find('[data-test=deliverables-team-filter]').setValue('tm2');
     await flushPromises();
-    expect(lastOf(f, 'stats.workSeries').filter).toEqual({ teamId: '2', state: 'all' });
+    expect(lastOf(f, 'stats.workSeries').filter).toEqual({ teamId: 'tm2', state: 'all' });
     expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
     expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
   });

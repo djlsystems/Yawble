@@ -184,7 +184,7 @@ describe('overall time: the Timeline dialog', () => {
 
   it('a deliverable: overall, open, a summary row on top and one row per card, a breakdown that adds up, legend and markers', async () => {
     const { w, api } = await dialog({ kind: 'deliverable', id: 'ENG-D10', title: 'Partial refunds' });
-    expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ deliverable: 10 });
+    expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ deliverable: 'ENG-D10' });
     expect(w.get('[data-test="timeline-overall-value"]').text()).toBe('2h 00m 00s');
     expect(w.find('[data-test="timeline-open"]').exists()).toBe(true);
     expect(w.get('[data-test="timeline-started"]').text()).toMatch(/^first message (?:\S+ \d+ )?\d\d:\d\d · first card started (?:\S+ \d+ )?\d\d:\d\d · 10m before it started$/);
@@ -215,13 +215,13 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('an open item is asked again every 30 s on the shared clock; a closed one is not', async () => {
-    const { w, api } = await dialog({ kind: 'card', id: 'ENG-D3' });
+    const { w, api } = await dialog({ kind: 'card', id: 'ENG-3' });
     const n = () => api.asked.filter((a) => a.method === 'timeline.get').length;
     expect(n()).toBe(1);
     vi.advanceTimersByTime(30_000);
     await flushPromises();
     expect(n()).toBe(2);
-    openTimeline({ kind: 'card', id: 'ENG-D5' });
+    openTimeline({ kind: 'card', id: 'ENG-5' });
     await flushPromises();
     const at = n();
     vi.advanceTimersByTime(60_000);
@@ -232,8 +232,8 @@ describe('overall time: the Timeline dialog', () => {
 
   // A time on another day than the first carries its date ("Nov 26 00:39"), so each time may have one.
   it('a done card: planned · started · done and how long before it started; its own row', async () => {
-    const { w, api } = await dialog({ kind: 'card', id: 'ENG-D5' });
-    expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ card: 5 });
+    const { w, api } = await dialog({ kind: 'card', id: 'ENG-5' });
+    expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ card: 'ENG-5' });
     expect(w.get('[data-test="timeline-started"]').text()).toMatch(/^planned (?:\S+ \d+ )?\d\d:\d\d · started (?:\S+ \d+ )?\d\d:\d\d · done (?:\S+ \d+ )?\d\d:\d\d · 10m before it started$/);
     expect(w.get('[data-test="timeline-span"]').text()).toContain('(done)');
     expect(w.get('[data-test="timeline-overall-value"]').text()).toBe('1h 00m 00s');
@@ -243,7 +243,7 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('a card rebuilt from history says so', async () => {
-    const { w } = await dialog({ kind: 'card', id: 'ENG-D6' });
+    const { w } = await dialog({ kind: 'card', id: 'ENG-6' });
     expect(w.get('[data-test="timeline-rebuilt"]').text()).toContain('Rebuilt from history');
     w.unmount();
   });
@@ -268,7 +268,7 @@ describe('overall time: the Timeline dialog', () => {
   });
 
   it('an older core without timeline.get says so', async () => {
-    const { w } = await dialog({ kind: 'card', id: 'ENG-D3' }, fakeApi('full', ['timeline.get']));
+    const { w } = await dialog({ kind: 'card', id: 'ENG-3' }, fakeApi('full', ['timeline.get']));
     expect(w.get('[data-test="timeline-error"]').text()).toContain('older');
     w.unmount();
   });
@@ -287,7 +287,7 @@ describe('overall time: the deliverable rows', () => {
     expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: '10' });
     closeTimeline();
 
-    const wf = (await api.call('deliverables.list', { teamId: 'tm1', state: 'all' })).deliverables.find((w) => w.id === 'ENG-D10')!;
+    const wf = (await api.call('deliverables.list', { teamId: 'tm1', state: 'all' })).deliverables.find((w) => String(w.id).replace(/\D/g, '') === '10')!; // the fake core's rows may still carry the bare number
     const pane = mount(DeliverablePane, { props: { api, row: wf, pollMs: 600_000 }, attachTo: document.body });
     await flushPromises();
     const time = pane.get('[data-test="deliverable-pane-time"]');

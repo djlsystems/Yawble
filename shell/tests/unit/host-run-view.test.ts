@@ -63,7 +63,7 @@ describe('the live view of a host run', () => {
     expect(c.calls[0]).toEqual({ method: 'tasks.run', params: { runId: 59 } });
     expect(q('[data-test="host-run-state"]')!.textContent).toBe('running');
     expect(q('[data-test="host-run-elapsed"]')!.textContent).toBe('running for 6m 00s');
-    expect(q('[data-test="host-run-about"]')!.textContent).toContain('Yawble Ops · asked by Yawble Ops/Manager in deliverable 12 · commit 1a2b3c4');
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('Yawble Ops · asked by Yawble Ops/Manager in deliverable ENG-D12 · commit 1a2b3c4');
     expect(q('[data-test="host-run-log"]')!.textContent).toBe('building…\nrunning tests');
     expect(q('[data-test="host-run-log-path"]')!.textContent).toBe('C:\\docs\\task-runs\\test-ref-59.log');
   });

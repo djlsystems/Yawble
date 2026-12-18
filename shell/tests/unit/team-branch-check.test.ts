@@ -106,7 +106,7 @@ describe('Rename: the branch part', () => {
     const { w, of } = rename(check);
     await w.get('[data-test=team-rename-name]').setValue('web platform');
     await settle();
-    expect(of('teams.checkBranchName').map((c) => c.params)).toEqual([{ name: 'web platform', teamId: 'tm4' }]);
+    expect(of('teams.checkBranchName').map((c) => c.params)).toEqual([{ name: 'web platform', team: 'tm4' }]);
     expect(w.get('[data-test=team-rename-taken]').text()).toContain(TAKEN.message);
     expect(w.get('[data-test=team-rename-suggestion]').text()).toBe('web-platform-2');
     expect(saveDisabled(w)).toBe(true);

@@ -188,7 +188,7 @@ describe('on the Monitor', () => {
         calls.push(method);
         switch (method) {
           case 'app.overview': return { slots: { running: 1, limit: 8, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 3, running: 1, queued: 0 }] } as any;
-          case 'monitor.snapshot': return [{ id: 1, name: 'payments', members: Object.entries(states).map(([n, s], i) => card(i + 1, n, s)) }] as any;
+          case 'monitor.snapshot': return [{ id: 'tm1', name: 'payments', members: Object.entries(states).map(([n, s], i) => card(i + 1, n, s)) }] as any;
           case 'monitor.messages': return { end: 0, messages: [] } as any;
           case 'monitor.steps': return { end: 0, pending: false, steps: [] } as any;
           case 'runs.processes': return processes() as any;

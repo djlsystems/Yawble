@@ -37,7 +37,7 @@ describe('the Deliverables page for a Visitor', () => {
     const w = mount(DeliverablesView, { props: { teams: [{ id: 1, name: 'payments' }] as never, api: core.api, pollMs: 600_000, request: { teamId: 'tm1', deliverable: 'ENG-D11', seq: 1 } }, attachTo: document.body });
     await vi.waitFor(() => expect(w.find('[data-test=deliverable-pane]').exists()).toBe(true));
     await flushPromises();
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('11');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D11');
     expect(w.find('[data-test=deliverable-pane-actions]').exists()).toBe(false);
     expect(core.methods()).toEqual([]);
     w.unmount();
@@ -57,8 +57,8 @@ describe('the Deliverables page with full access', () => {
     for (const t of shownActions(w)) expect(disabled(w, t!), t).toBe(false);
     await w.get('[data-test=deliverable-pane-nudge]').trigger('click');
     await flushPromises();
-    expect(asked).toHaveBeenCalledWith('Nudge #11? Its Manager is told to pick it up.');
-    expect(core.calls.find((c) => c.method === 'bus.nudgeDeliverable')!.params).toEqual({ teamId: 'tm1', deliverable: 11 });
+    expect(asked).toHaveBeenCalledWith('Nudge #ENG-D11? Its Manager is told to pick it up.');
+    expect(core.calls.find((c) => c.method === 'bus.nudgeDeliverable')!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D11' });
     w.unmount();
   });
 
@@ -71,7 +71,7 @@ describe('the Deliverables page with full access', () => {
     await flushPromises();
     await w.get('[data-test=deliverable-pane-close-wf]').trigger('click');
     await flushPromises();
-    expect(asked.mock.calls.map((c) => c[0])).toEqual(['Stop what runs in #10 now? The deliverable stays open.', 'Close #10 without declaring it complete?']);
+    expect(asked.mock.calls.map((c) => c[0])).toEqual(['Stop what runs in #ENG-D10 now? The deliverable stays open.', 'Close #ENG-D10 without declaring it complete?']);
     expect(core.methods()).toEqual(['bus.stopDeliverable']);
     w.unmount();
   });

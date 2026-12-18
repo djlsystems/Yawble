@@ -69,7 +69,7 @@ describe('the Deliverables page opened at a deliverable', () => {
     expect(f.gets()).toContain('ENG-D4');
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D4');
     expect(selectedRows(w)).toEqual(['ENG-D4']);
-    expect(w.get('[data-wf="ENG-D4"][data-test=deliverables-title]').text()).toBe('An old one');
+    expect(w.get('[data-wf="ENG-D4"] [data-test=deliverables-title]').text()).toBe('An old one');
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
   });
 

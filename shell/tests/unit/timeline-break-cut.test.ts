@@ -19,7 +19,10 @@ function fakeApi(): YawbleApi {
     getInfo: async () => ({}) as any,
     getAvailableBackends: async () => [],
     call: async (method: string, params?: unknown) => {
-      const r = JSON.parse(core.answer(JSON.stringify({ id: ++id, method, params }))!);
+      // The fake core still keys its fixtures by number: hand it the number inside the identifier ('ENG-D9' -> 9).
+      const numeric = (v: unknown) => (typeof v === 'string' ? Number(v.replace(/^.*?(\d+)$/, '$1')) : v);
+      const p = method === 'timeline.get' && params ? Object.fromEntries(Object.entries(params as Record<string, unknown>).map(([k, v]) => [k, numeric(v)])) : params;
+      const r = JSON.parse(core.answer(JSON.stringify({ id: ++id, method, params: p }))!);
       if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
       return r.result;
     },

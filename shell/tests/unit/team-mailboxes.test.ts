@@ -39,8 +39,8 @@ function mailApi(o: { refuse?: (p: any) => string | null; policy?: Partial<Email
   let policy: EmailSendPolicy = { name: 'Support', teamId: 'tm3', team: 'ops', mode: 'send', recipients: [], dailyCap: 50, runCap: 10, maxAttachmentBytes: 10485760, sentLast24h: 4, ...o.policy };
   const answers: Record<string, (p: any) => unknown> = {
     'integrations.emailList': () => [
-      { id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: [3] },
-      { id: 2, name: 'Billing', kind: 'email', connectionId: 12, connection: null, enabledAll: false, teamIds: [9] },
+      { id: 1, name: 'Support', kind: 'email', connectionId: 11, connection: null, enabledAll: false, teamIds: ['tm3'] },
+      { id: 2, name: 'Billing', kind: 'email', connectionId: 12, connection: null, enabledAll: false, teamIds: ['tm9'] },
     ],
     'integrations.emailPolicy': (p) => { expect(p).toEqual({ name: 'Support', teamId: 'tm3' }); return policy; },
     'integrations.emailPolicySet': (p) => {

@@ -458,7 +458,7 @@ describe('APIs and Connections', () => {
     // The dialog's file is fetched when it is first opened.
     await vi.waitFor(() => expect(w.findComponent(IntegrationDialog).exists()).toBe(true));
     const dlg = w.findComponent(IntegrationDialog);
-    expect(dlg.props()).toMatchObject({ kind: 'api', name: 'pets', initialScope: 3 });
+    expect(dlg.props()).toMatchObject({ kind: 'api', name: 'pets', initialScope: 'tm3' });
   });
 });
 

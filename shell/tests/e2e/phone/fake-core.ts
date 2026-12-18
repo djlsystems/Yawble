@@ -391,10 +391,12 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'git.commitsResolve': (p) => ({ max: 200, results: ((p?.ids ?? []) as string[]).map((id) => ({ id: id.toLowerCase(), valid: true, matches: commitsResolve(id) })) }),
   // A card's own row, or deliverable #10's rows and summary; an unknown one is refused like the core (not_found).
   'timeline.get': (p) => {
-    if (p?.deliverable != null) { const quiet = (expiry.on ? expiryDeliverables() : []).find((w) => w.id === Number(p.deliverable));
+    // An id is a number or an identifier ('ENG-D10', 'ENG-5'): its digits are the number.
+    const num = (v: unknown) => Number(String(v).replace(/\D/g, ''));
+    if (p?.deliverable != null) { const quiet = (expiry.on ? expiryDeliverables() : []).find((w) => w.id === num(p.deliverable));
       if (quiet) return quietTimeline(quiet.time);
-      if (Number(p.deliverable) !== 10) throw Object.assign(new Error('no such deliverable'), { code: 'not_found' }); return timeline.deliverable; }
-    const c = timeline.cards[Number(p?.card)];
+      if (num(p.deliverable) !== 10) throw Object.assign(new Error('no such deliverable'), { code: 'not_found' }); return timeline.deliverable; }
+    const c = timeline.cards[num(p?.card)];
     if (!c) throw Object.assign(new Error('no such card'), { code: 'not_found' });
     return { time: c.time, rows: [c.row], summary: null, markers: c.markers };
   },

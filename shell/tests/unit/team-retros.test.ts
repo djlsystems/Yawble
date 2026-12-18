@@ -111,7 +111,7 @@ describe('Settings > Skills: a team skill\'s versions and last writer', () => {
     expect(w.get('[data-test=skill-lessons-note]').text()).toContain('every run of team payments gets this text in its prompt');
     expect(w.get('[data-test=skill-versions] summary').text()).toBe('Versions (3)');
     expect(w.findAll('[data-test=skill-versions] li').map((li) => li.attributes('data-test'))).toEqual(['skill-version-3', 'skill-version-2', 'skill-version-1']);
-    expect(w.get('[data-test=skill-version-2]').text()).toContain('the retro of deliverable 12');
+    expect(w.get('[data-test=skill-version-2]').text()).toContain('the retro of deliverable ENG-D12');
     expect(w.find('[data-test=skill-version-restore-3]').exists()).toBe(false); // the current one
     await w.get('[data-test=skill-version-show-1]').trigger('click');
     expect(w.get('[data-test=skill-version-body-1]').text()).toBe('- first lesson');
@@ -172,7 +172,7 @@ describe('Settings > Skills: a team skill\'s versions and last writer', () => {
   it('writerText names the person, a retro by its deliverable, or the writer', () => {
     expect(writerText({ writer: 'person', deliverable: null })).toBe('you (Settings > Skills)');
     expect(writerText({ writer: 'person', deliverable: null, restoredFrom: 2 })).toBe('you (restored version 2)');
-    expect(writerText({ writer: 'Manager', deliverable: 'ENG-D41' })).toBe('the retro of deliverable 41');
+    expect(writerText({ writer: 'Manager', deliverable: 'ENG-D41' })).toBe('the retro of deliverable ENG-D41');
     expect(writerText({ writer: 'Manager', deliverable: null })).toBe('Manager');
   });
 });
@@ -192,7 +192,7 @@ describe('Team settings: the "Lessons" line and link', () => {
     await flushPromises();
     expect(calls.find((c) => c.method === 'teams.lessons')!.params).toEqual({ teamId: 'tm4' });
     const line = w.get('[data-test=team-lessons-line]').text();
-    expect(line).toBe(`Lessons: 2, last updated ${new Date('2026-11-18T09:00:00Z').toLocaleDateString()} by the retro of deliverable 12`);
+    expect(line).toBe(`Lessons: 2, last updated ${new Date('2026-11-18T09:00:00Z').toLocaleDateString()} by the retro of deliverable ENG-D12`);
     await w.get('[data-test=team-lessons-link]').trigger('click');
     expect(skillLink.value).toEqual({ teamId: 'tm4', name: 'team_retros' });
     expect(w.emitted('close')).toHaveLength(1);

@@ -90,7 +90,7 @@ describe('ticking deliverables', () => {
     const w = await page(fake());
     await w.get('[data-test=deliverables-pick-all]').trigger('change');
     expect(w.get('[data-test=deliverables-picked-count]').text()).toBe('4 selected');
-    await w.get('[data-test=deliverables-team-filter]').setValue('2');
+    await w.get('[data-test=deliverables-team-filter]').setValue('tm2');
     await flushPromises();
     expect(w.get('[data-test=deliverables-picked-count]').text()).toBe('1 selected');
   });

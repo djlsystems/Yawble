@@ -169,7 +169,7 @@ describe('Teams page: the Details table', () => {
   beforeEach(() => { localStorage.clear(); reloadTeamsViewMode(); reloadTeamsSort(); setTeamsViewMode('details'); document.body.innerHTML = ''; });
 
   it('one row per team with its columns; no member icons, no deliverables', async () => {
-    const w = mountList(three(), [], { 3: 2 });
+    const w = mountList(three(), [], { tm3: 2 });
     await flushPromises();
     const rows = w.findAll('[data-test=teams-row]');
     expect(rows).toHaveLength(3);
@@ -208,18 +208,18 @@ describe('Teams page: the Details table', () => {
     expect(dl.attributes('title')).toBe('Deliverables of Bravo');
     await bl.trigger('click');
     await dl.trigger('click');
-    expect(w.getComponent(TeamsTable).emitted('backlog')).toEqual([[1]]);
-    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([[1]]);
+    expect(w.getComponent(TeamsTable).emitted('backlog')).toEqual([['tm1']]);
+    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([['tm1']]);
     w.unmount();
   });
 
   it('the name opens the team; the Backlog button says which team', async () => {
     const w = mountList(three());
     await w.findAll('[data-test=teams-open]')[1].trigger('click');
-    expect(w.emitted('open')).toEqual([[2]]);
+    expect(w.emitted('open')).toEqual([['tm2']]);
     const table = w.getComponent(TeamsTable);
     await w.findAll('[data-test=team-row-backlog]')[2].trigger('click');
-    expect(table.emitted('backlog')).toEqual([[3]]);
+    expect(table.emitted('backlog')).toEqual([['tm3']]);
     w.unmount();
   });
 
@@ -229,7 +229,7 @@ describe('Teams page: the Details table', () => {
     const w = mountList(three(), [mk(7, 'old-one', { archived: true }), mk(8, 'old-two', { archived: true })]);
     const active = w.get('[data-test=teams-details]');
     await active.findAll('[data-test=team-row-deliverables]')[2].trigger('click');
-    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([[3]]);
+    expect(w.getComponent(TeamsTable).emitted('deliverables')).toEqual([['tm3']]);
     expect(req()).toMatchObject({ teamId: 'tm3' });
     expect(req()?.deliverable).toBeUndefined();
     const first = req()?.seq ?? 0;

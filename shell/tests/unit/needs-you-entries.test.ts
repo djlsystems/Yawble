@@ -76,13 +76,13 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-note]').setValue('  look at the refunds  ');
     await w.get('[data-test=needs-you-nudge-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.nudgeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12, note: 'look at the refunds' });
+    expect(sent(f.calls, 'bus.nudgeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12', note: 'look at the refunds' });
     expect(w.find('[data-test=needs-you-write]').exists()).toBe(false);
     await w.get('[data-test=needs-you-nudge]').trigger('click');
     await w.get('[data-test=needs-you-note]').setValue('   ');
     await w.get('[data-test=needs-you-nudge-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.nudgeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
+    expect(sent(f.calls, 'bus.nudgeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
     w.unmount();
   });
 
@@ -92,7 +92,7 @@ describe('Needs you entries', () => {
     await flushPromises();
     await w.get('[data-test=needs-you-extend]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.deliverableExtend')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
+    expect(sent(f.calls, 'bus.deliverableExtend')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
     expect(w.find('[data-test=needs-you-stalled]').exists()).toBe(false);
     expect(w.emitted('count')!.at(-1)).toEqual([0]);
     w.unmount();
@@ -104,7 +104,7 @@ describe('Needs you entries', () => {
     await flushPromises();
     await w.get('[data-test=needs-you-extend]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-error]').text()).toContain('#12 has already ended');
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toContain('#ENG-D12 has already ended');
     w.unmount();
   });
 
@@ -120,11 +120,11 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-note]').setValue('not needed any more');
     await w.get('[data-test=needs-you-close-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.closeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 12, reason: 'not needed any more' });
+    expect(sent(f.calls, 'bus.closeDeliverable')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12', reason: 'not needed any more' });
     await w.get('[data-test=needs-you-close]').trigger('click');
     await w.get('[data-test=needs-you-close-send]').trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.closeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 12 });
+    expect(sent(f.calls, 'bus.closeDeliverable')[1]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
     w.unmount();
   });
 
@@ -145,10 +145,10 @@ describe('Needs you entries', () => {
     const w = mountIt(f.api);
     await flushPromises();
     await w.get('[data-test=needs-you-entry-open]').trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 12 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 'ENG-D12' });
     deliverablesRequest.value = null;
     await w.get('[data-test=needs-you-open]').trigger('click');
-    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 12 });
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 'ENG-D12' });
     w.unmount();
   });
 
@@ -156,7 +156,7 @@ describe('Needs you entries', () => {
     const f = fake([blocked]);
     const w = mountIt(f.api);
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('#14 Export: Manager is blocked on you');
+    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('#ENG-D14 Export: Manager is blocked on you');
     expect(w.get('[data-test=needs-you-ask]').text()).toBe(blocked.ask);
     const link = w.get('[data-test=needs-you-link]');
     expect(link.attributes('href')).toBe('https://example.com/spec');
@@ -167,7 +167,7 @@ describe('Needs you entries', () => {
   });
 
   it('Reply is off until something is written, then sends the trimmed text and clears the box', async () => {
-    const f = fake([blocked], { 'bus.replyBlocked': () => ({ seq: 9, deliverable: 14 }) });
+    const f = fake([blocked], { 'bus.replyBlocked': () => ({ seq: 9, deliverable: 'ENG-D14' }) });
     const w = mountIt(f.api);
     await flushPromises();
     const send = w.get('[data-test=needs-you-reply-send]');
@@ -178,7 +178,7 @@ describe('Needs you entries', () => {
     expect((send.element as HTMLButtonElement).disabled).toBe(false);
     await send.trigger('click');
     await flushPromises();
-    expect(sent(f.calls, 'bus.replyBlocked')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 14, text: 'go ahead' });
+    expect(sent(f.calls, 'bus.replyBlocked')[0]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D14', text: 'go ahead' });
     expect((w.get('[data-test=needs-you-reply]').element as HTMLTextAreaElement).value).toBe('');
     w.unmount();
   });
@@ -190,7 +190,7 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-reply]').setValue('go ahead');
     await w.get('[data-test=needs-you-reply-send]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-error]').text()).toBe('#14 is no longer waiting on you.');
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toBe('#ENG-D14 is no longer waiting on you.');
     expect((w.get('[data-test=needs-you-reply]').element as HTMLTextAreaElement).value).toBe('go ahead');
     w.unmount();
   });

@@ -5,9 +5,9 @@ import App from '../../src/renderer/src/App.vue';
 import BacklogView from '../../src/renderer/src/board/BacklogView.vue';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-const wf = (id: number, title: string, state: string, lastAt: string) =>
+const wf = (id: string, title: string, state: string, lastAt: string) =>
   ({ id, title, owner: 'Manager', state, undeclared: false, busy: [], ending: state === 'completed' ? 'done' : null, startedAt: '', lastAt, messages: 3 });
-const deliverables = [wf(402, 'Backlog item B002', 'completed', '2026-11-11T10:00:00Z'), wf(413, 'Backlog item B009', 'completed', '2026-11-11T12:00:00Z'), wf(77, 'Told directly', 'open', '2026-11-11T09:00:00Z')];
+const deliverables = [wf('ENG-D402', 'Backlog item B002', 'completed', '2026-11-11T10:00:00Z'), wf('ENG-D413', 'Backlog item B009', 'completed', '2026-11-11T12:00:00Z'), wf('ENG-D77', 'Told directly', 'open', '2026-11-11T09:00:00Z')];
 const backlog = [1, 2, 3].map((id) => ({
   id, label: `B00${id}`, team: 'payments', title: `Item ${id}`, body: '', state: 'ready', position: id, createdAt: '', updatedAt: '',
   archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Feature',
@@ -48,41 +48,41 @@ function api(): YawbleApi {
   } as unknown as YawbleApi;
 }
 
-async function clickMonitorDeliverable(id: number) {
+async function clickMonitorDeliverable(id: string) {
   const w = mount(App, { props: { api: api(), pollMs: 60_000 }, attachTo: document.body });
   await flushPromises();
   await w.get('[data-test=nav-monitor]').trigger('click');
   // The Monitor's file is fetched when it is first opened: a few flushPromises are not always long enough.
   await vi.waitFor(() => expect(w.find('[data-test=monitor-deliverable]').exists()).toBe(true));
   for (let i = 0; i < 4; i++) await flushPromises();
-  await w.findAll('[data-test=monitor-deliverable]').find((b) => b.attributes('data-id') === String(id))!.trigger('click');
+  await w.findAll('[data-test=monitor-deliverable]').find((b) => b.attributes('data-id') === id)!.trigger('click');
   await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(true)); // loaded when first opened
   for (let i = 0; i < 6; i++) await flushPromises();
   return w;
 }
 
 const selectedRows = (w: Awaited<ReturnType<typeof clickMonitorDeliverable>>) =>
-  w.findAll('[data-test=deliverables-row]').filter((e) => e.classes().includes('sel')).map((e) => Number(e.attributes('data-wf')));
+  w.findAll('[data-test=deliverables-row]').filter((e) => e.classes().includes('sel')).map((e) => e.attributes('data-wf'));
 const teamFilter = (w: Awaited<ReturnType<typeof clickMonitorDeliverable>>) => (w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value;
 
 describe('a deliverable clicked on the Monitor', () => {
   beforeEach(() => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ''; calls.length = 0; history.replaceState(null, '', '/'); });
 
   it('opens the Deliverables page at that deliverable: its team, All, selected, its pane open, no dialog', async () => {
-    const w = await clickMonitorDeliverable(413);
+    const w = await clickMonitorDeliverable('ENG-D413');
     expect(w.find('[data-test=monitor-deliverable]').exists()).toBe(false); // the page, not the Monitor
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
-    expect(selectedRows(w)).toEqual([413]);
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('413');
-    expect(teamFilter(w)).toBe('1');
+    expect(selectedRows(w)).toEqual(['ENG-D413']);
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D413');
+    expect(teamFilter(w)).toBe('tm1');
     expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect(w.find('[data-test=backlog-row]').exists()).toBe(false);
     w.unmount();
   });
 
   it('Esc closes the pane and stays on the page, as on the page itself', async () => {
-    const w = await clickMonitorDeliverable(413);
+    const w = await clickMonitorDeliverable('ENG-D413');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     for (let i = 0; i < 4; i++) await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
@@ -101,15 +101,15 @@ describe('a deliverable clicked on the Monitor', () => {
     for (let i = 0; i < 6; i++) await flushPromises();
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
-    expect(teamFilter(w)).toBe('1');
+    expect(teamFilter(w)).toBe('tm1');
     expect(selectedRows(w)).toEqual([]);
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     w.unmount();
   });
 
   it('selects whichever deliverable was clicked, whether or not it came from the backlog', async () => {
-    const w = await clickMonitorDeliverable(77);
-    expect(selectedRows(w)).toEqual([77]);
+    const w = await clickMonitorDeliverable('ENG-D77');
+    expect(selectedRows(w)).toEqual(['ENG-D77']);
     w.unmount();
   });
 });

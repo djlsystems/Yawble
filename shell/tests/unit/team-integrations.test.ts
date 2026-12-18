@@ -35,13 +35,13 @@ const manageApi = () => fakeApi({
   'teams.approvals': () => [],
   'integrations.list': () => ({
     integrations: [
-      { name: 'gh', configured: true, all: false, teams: [3], counts, login: null, label: 'GitHub', path: null },
-      { name: 'aws', configured: true, all: false, teams: [9], counts, login: null, label: 'AWS', path: null },
+      { name: 'gh', configured: true, all: false, teams: ['tm3'], counts, login: null, label: 'GitHub', path: null },
+      { name: 'aws', configured: true, all: false, teams: ['tm9'], counts, login: null, label: 'AWS', path: null },
       { name: 'jq', configured: true, all: true, teams: [], counts: { allowed: 1, ask: 0, off: 0, undecided: 0 }, login: null, label: 'jq', path: null },
     ], pendingAsks: 0,
   }),
   'integrations.mcpList': () => [
-    { name: 'files', all: false, teams: [3], counts: { allowed: 1, ask: 0, off: 0, undecided: 2 } },
+    { name: 'files', all: false, teams: ['tm3'], counts: { allowed: 1, ask: 0, off: 0, undecided: 2 } },
     { name: 'other', all: false, teams: [], counts: null },
   ],
 });
@@ -62,7 +62,7 @@ describe('team Integrations tab', () => {
     // The dialog's file is fetched when it is first opened.
     await vi.waitFor(() => expect(w.findComponent(IntegrationDialog).exists()).toBe(true));
     const d = w.findComponent(IntegrationDialog);
-    expect(d.props()).toMatchObject({ kind: 'cli', name: 'gh', initialScope: 3 });
+    expect(d.props()).toMatchObject({ kind: 'cli', name: 'gh', initialScope: 'tm3' });
   });
 
   it('says so when nothing is offered to the team', async () => {

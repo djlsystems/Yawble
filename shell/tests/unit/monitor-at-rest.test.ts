@@ -186,7 +186,7 @@ describe('the Monitor at rest', () => {
     const S = o.scene as unknown as { cam: { k: number }; target: { k: number } };
     const k0 = S.cam.k;
     run(RestTickMs - 50); // well into the wait: the last frame is long ago
-    o.scene.setFocus(1);
+    o.scene.setFocus('tm1');
     expect(asked.size, 'a frame asked for at once').toBe(1);
     tick();
     expect(S.target.k, 'the focus zooms in').toBeGreaterThan(k0 * 1.05);

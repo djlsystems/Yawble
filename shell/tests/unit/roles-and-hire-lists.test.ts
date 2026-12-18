@@ -317,7 +317,7 @@ describe('Team settings > Hiring', () => {
     const f = api([{ role: 'Developer', job: ROLES[0].job, agent: 'claude', model: 'opus' }]);
     const w = await openHiring(f.api);
     expect(w.get('[data-test=manage-tab-hiring]').text()).toBe('Hiring');
-    expect(f.of('teams.hireList')[0].params).toMatchObject({ teamId: 'tm4', team: 4 });
+    expect(f.of('teams.hireList')[0].params).toMatchObject({ teamId: 'tm4', team: 'tm4' });
     expect(val(w, 'team-hire-role-0')).toBe('Developer');
     expect(val(w, 'team-hire-agent-0')).toBe('claude');
     expect(val(w, 'team-hire-model-0')).toBe('opus');
@@ -330,7 +330,7 @@ describe('Team settings > Hiring', () => {
     await w.get('[data-test=team-hire-save]').trigger('click');
     await flushPromises();
     expect(f.of('teams.setHireList')[0].params).toEqual({
-      teamId: 'tm4', team: 4,
+      teamId: 'tm4', team: 'tm4',
       rows: [{ role: 'Developer', agent: 'claude', model: null }, { role: 'Tester', agent: 'codex', model: null }],
     });
     expect(w.find('[data-test=team-hire-saved]').exists()).toBe(true);
