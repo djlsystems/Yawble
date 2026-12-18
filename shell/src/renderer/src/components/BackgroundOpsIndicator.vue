@@ -25,7 +25,7 @@ let alive = true;
 async function load() {
   try {
     const r = await api.call('teams.backgroundOps', {});
-    if (alive) ops.value = r.ops;
+    if (alive) ops.value = Array.isArray(r?.ops) ? r.ops : [];
   } catch { /* the next event reads again */ }
 }
 
