@@ -39,7 +39,8 @@ export function appendEvent(dir, suite, event, now = new Date()) {
   writeFileSync(file, JSON.stringify(all, null, 2));
 }
 
-function readEvents(dir) {
+// Every event of the run, in order; a torn or garbled line is skipped.
+export function readEvents(dir) {
   const file = join(dir, 'events.jsonl');
   if (!existsSync(file)) return [];
   const events = [];
