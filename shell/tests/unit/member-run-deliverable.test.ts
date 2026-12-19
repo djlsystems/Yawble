@@ -42,6 +42,11 @@ describe('member card: the deliverables its run works on', () => {
     expect(w.get('[data-test=agent-run-deliverables]').text()).toBe('ENG-D12, ENG-D15');
   });
 
+  it('an old integer id is not linked (only identifiers are), so no "#12" link shows', () => {
+    const w = pane(card({ state: 'running', runId: 90, runDeliverables: [12, '12'] }));
+    expect(w.find('[data-test=agent-run-deliverable]').exists()).toBe(false);
+  });
+
   it('sits right after the state word and before the "more waiting" note', () => {
     const w = pane(card({ state: 'running', runId: 90, runDeliverables: ['ENG-D12'], queuedInstructions: 2 }));
     const order = [...w.get('[data-test=agent-pills]').element.children].map((e) => (e as HTMLElement).dataset.test);

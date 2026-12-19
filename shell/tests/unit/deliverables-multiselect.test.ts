@@ -170,6 +170,22 @@ describe('Assign goal for the ticked deliverables', () => {
     expect(assigns(f)[0].goal).toBeNull();
   });
 
+  it('an old integer id reads "#12" in the table (id span and aria-label) and in the refused list', async () => {
+    const f = fake();
+    f.list = [{ ...row(21, 'Old one'), id: 12 as never }];
+    const w = await page(f);
+    const r = w.get('[data-test=deliverables-row]');
+    expect(r.get('.wid').text()).toBe('#12');
+    expect(r.get('[data-test=deliverables-pick]').attributes('aria-label')).toBe('Select deliverable #12');
+    await w.get('[data-test=deliverables-pick-all]').trigger('change');
+    f.refuse.add(12 as never);
+    await w.get('[data-test=deliverables-assign-goal]').trigger('click');
+    await w.get('[data-test=assign-goal-select]').setValue('1');
+    await w.get('[data-test=assign-goal-dialog]').trigger('submit');
+    await flushPromises();
+    expect(w.get('[data-test=assign-goal-failed]').text()).toContain('#12 Old one');
+  });
+
   it('a deliverable the core refuses is named with the reason; the others are changed and Try again sends only the refused', async () => {
     const f = fake();
     const w = await page(f);

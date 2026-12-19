@@ -45,6 +45,14 @@ describe('Tell Manager Add to select', () => {
     w.unmount();
   });
 
+  it('an old integer id reads "#12" in the option', async () => {
+    const { api } = fakeApi({ ...base, 'bus.deliverables': () => [{ id: 12, title: 'Twelve', state: 'open' }], 'bus.tellManager': () => ({}) });
+    const w = mount(TeamView, { props: { team, api, pollMs: 60_000 }, attachTo: document.body });
+    await flushPromises();
+    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', '#12 Twelve']);
+    w.unmount();
+  });
+
   it('no selection starts a new deliverable (no deliverableId)', async () => {
     const { api, calls } = fakeApi({ ...base, 'bus.deliverables': () => rows, 'bus.tellManager': () => ({ deliverable: 'ENG-D9' }) });
     const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });

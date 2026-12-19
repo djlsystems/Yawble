@@ -49,6 +49,20 @@ describe('Needs you entries', () => {
     w.unmount();
   });
 
+  it('names an identifier deliverable "ENG-D14" and an old integer one "#12"', async () => {
+    const a = mountIt(fake([blocked]).api);
+    await flushPromises();
+    expect(a.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D14 Export: Manager is blocked on you');
+    expect(a.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open ENG-D14');
+    a.unmount();
+    const b = mountIt(fake([{ ...blocked, deliverable: 12 as never }]).api);
+    await flushPromises();
+    expect(b.get('[data-test=needs-you-entry-title]').text()).toBe('#12 Export: Manager is blocked on you');
+    expect(b.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open #12');
+    expect(b.get('[data-test=needs-you-entry-open]').text()).toContain('#12 Export');
+    b.unmount();
+  });
+
   it('a stalled entry that never expires says so, and one already nudged says when', async () => {
     const f = fake([{ ...stalled, expiresAt: null, nudgedAt: hours(-0.5) }]);
     const w = mountIt(f.api);

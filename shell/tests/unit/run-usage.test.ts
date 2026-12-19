@@ -280,4 +280,10 @@ describe('the member hover panel', () => {
     expect(plain.get('[data-test=monitor-tip-usage]').classes()).not.toContain('heavy-run');
     expect(mount(HoverTip, { props: { hover, item: null } }).find('[data-test=monitor-tip-usage]').exists()).toBe(false);
   });
+
+  it('a deliverable panel names an identifier "ENG-D12" and an old integer id "#12"', () => {
+    const tip = (id: string | number) => mount(HoverTip, { props: { hover: { key: 'w:payments/x', kind: 'deliverable' as const, team: 'payments', deliverable: { id, title: 'Add a README', state: 'open', busy: [], ending: null, owner: null, messages: 1, startedAt: '', lastAt: '', undeclared: false }, x: 10, y: 10 } as never, item: null } });
+    expect(tip('ENG-D12').get('strong').text()).toBe('ENG-D12 Add a README');
+    expect(tip(12).get('strong').text()).toBe('#12 Add a README');
+  });
 });

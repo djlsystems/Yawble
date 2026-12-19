@@ -629,7 +629,7 @@ describe('Team spacing', () => {
     // apart: 440 by the estimate, 580 and 816 before.
     expect(homeDistances(scene)[0]).toBeLessThan(440);
     for (const g of gaps(scene)) expect(g).toBeLessThan(300);
-    for (const g of scene.drawnGaps()) { expect(g).toBeGreaterThan(ClusterGap - 12); expect(g).toBeLessThan(ClusterGap + 14); }
+    for (const g of scene.drawnGaps()) { expect(g).toBeGreaterThan(ClusterGap - 12); expect(g).toBeLessThan(ClusterGap + 13); }
     for (const c of cl) expect(Math.hypot(c.hub.x - c.home.x, c.hub.y - c.home.y)).toBeLessThan(1); // the hubs are held at their homes
   });
 

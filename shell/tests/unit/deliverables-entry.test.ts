@@ -169,4 +169,12 @@ describe('the Backlog', () => {
     await rows[1].get('[data-test=backlog-team-deliverable]').trigger('click');
     expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm2', deliverable: 'ENG-D30' });
   });
+  it('an old integer dispatch reads "deliverable #20"', async () => {
+    const old = { ...answers, 'backlog.item': (p: any) => ({ ...item(p.id, 'B096'), dispatches: [dispatch('payments', 'tm1', 20 as never)] }) };
+    const w = mount(BacklogView, { props: { teams: [], api: api(old), pollMs: 600_000 } });
+    await flushPromises();
+    await w.findAll('[data-test=backlog-row]')[0].trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=backlog-team-deliverable]').text()).toBe('deliverable #20');
+  });
 });

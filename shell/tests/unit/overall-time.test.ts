@@ -182,6 +182,14 @@ describe('overall time: the Timeline dialog', () => {
     return { w, api };
   }
 
+  it('the heading names an identifier deliverable "ENG-D10" and an old integer one "#12"', async () => {
+    const { w } = await dialog({ kind: 'deliverable', id: 'ENG-D10', title: 'Partial refunds' });
+    expect(w.text()).toContain('Deliverable ENG-D10 · time');
+    closeTimeline();
+    const old = await dialog({ kind: 'deliverable', id: 12 as never, title: 'Old one' });
+    expect(old.w.text()).toContain('Deliverable #12 · time');
+  });
+
   it('a deliverable: overall, open, a summary row on top and one row per card, a breakdown that adds up, legend and markers', async () => {
     const { w, api } = await dialog({ kind: 'deliverable', id: 'ENG-D10', title: 'Partial refunds' });
     expect(api.asked.find((a) => a.method === 'timeline.get')!.params).toEqual({ deliverable: 'ENG-D10' });

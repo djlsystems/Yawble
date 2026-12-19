@@ -207,6 +207,11 @@ describe('the Commit view', () => {
     expect(mergeLine({ ...c, merge: { intoBranch: null, fromBranch: 'members/payments/ada', commitCount: 2 } })).toBe('Merged members/payments/ada, 2 commits');
   });
 
+  it('an old integer deliverable id reads "#12" in the Made by row', async () => {
+    const w = await view(fakeCore({ payments: base({ made: { member: 'Manager', deliverable: 12 as never } }) }));
+    expect(w.get('[data-test=commit-made]').text()).toContain('deliverable #12');
+  });
+
   it('made missing: no "Made by" row; a team-branch merge credited to the Manager', async () => {
     const { made: _, ...noMade } = base();
     const w = await view(fakeCore({ payments: noMade as CommitFound }));
