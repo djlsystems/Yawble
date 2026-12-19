@@ -83,7 +83,12 @@ function Get-FailedTestNames {
 # (the recorder could not start a run, or named none). Without a run folder the suites still run, unrecorded.
 # Prints the markers the release window reads: == Release functions ==, == Core suite ==, == Shell suite ==.
 function Invoke-ReleaseSuites {
-    param([string]$Root, [string]$Commit)
+    # -SkipCore <reason>: the team's word that the full core suite already passed on this commit (who, which commit);
+    # core is then not run, and the log says why. Given with no reason, it is refused before anything runs.
+    param([string]$Root, [string]$Commit, [string]$SkipCore)
+    $skip = $PSBoundParameters.ContainsKey('SkipCore')
+    if ($skip -and -not "$SkipCore".Trim()) { throw '-SkipCore needs the reason: who ran the full core suite, on which commit.' }
+    $suiteList = if ($skip) { 'build,release-functions,typecheck,shell' } else { 'build,release-functions,core,typecheck,shell' }
     $testPs1 = Join-Path $Root 'scripts/test.ps1'
     $recorder = Join-Path $Root 'scripts/test-run/test-run.mjs'
     # The same PowerShell edition as this one, found by name: the current process may be a host that embeds PowerShell
@@ -114,7 +119,7 @@ function Invoke-ReleaseSuites {
     $runDir = $null
     $exitCode = 1
     try {
-        $start = @('start', '--repo', 'desktop', '--suites', 'build,release-functions,core,typecheck,shell', '--ref', 'main', '--pid', "$PID")
+        $start = @('start', '--repo', 'desktop', '--suites', $suiteList, '--ref', 'main', '--pid', "$PID")
         if ($Commit) { $start += @('--commit', $Commit) }
         try {
             $runDir = @(& node $recorder @start | Where-Object { "$_".Trim() }) | Select-Object -Last 1
@@ -134,7 +139,8 @@ function Invoke-ReleaseSuites {
         if ($code -ne 0) { $exitCode = $code; throw "The release-function tests failed (exit code $code)." }
 
         Write-Host '== Core suite =='
-        $code = & $runSteps 'core'
+        $code = 0
+        if ($skip) { Write-Host "Core suite skipped: $("$SkipCore".Trim())" } else { $code = & $runSteps 'core' }
         if ($code -ne 0) {
             $exitCode = $code
             # From the run folder; when it names none (unrecorded, or the recorder stopped part way), from the output.

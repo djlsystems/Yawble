@@ -104,14 +104,16 @@ function Set-ReleaseTable([hashtable]$Codes, [string[]]$CoreFailed = @(), [int]$
     ConvertTo-Json -InputObject @($steps) -Depth 5 | Set-Content -LiteralPath $file -Encoding ASCII
     $env:YAWBLE_TEST_STEPS_FILE = $file
 }
-function Invoke-Suites([string]$Runs) {
+function Invoke-Suites([string]$Runs, [object]$SkipCore = $null) {
     if (-not $env:YAWBLE_TEST_STEPS_FILE) { throw 'No fake step table: refusing to run the real suites.' }
     $env:YAWBLE_TEST_RUNS = $Runs
     $env:FAKE_MARK = Join-Path $tmp ("mark-" + [guid]::NewGuid().ToString('N') + '.txt')
     $lines = New-Object System.Collections.Generic.List[string]
     $thrown = ''
     try {
-        Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
+        $more = @{}
+        if ($null -ne $SkipCore) { $more.SkipCore = $SkipCore }
+        Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) @more 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
     } catch {
         $thrown = $_.Exception.Message
     }
@@ -125,7 +127,7 @@ function Invoke-Suites([string]$Runs) {
     }
     return @{ Out = $lines.ToArray(); Thrown = $thrown; Ran = $ran; Folders = $folders.Count; Run = $run; Suites = ($suites -join ',') }
 }
-$markers = '^(== Release functions ==|== Core suite ==|== Shell suite ==|Rerunning alone, once: .*|Passed when rerun alone .*)$'
+$markers = '^(== Release functions ==|== Core suite ==|== Shell suite ==|Core suite skipped: .*|Rerunning alone, once: .*|Passed when rerun alone .*)$'
 
 try {
     # Every suite passes: one run folder by the release, ended with 0, the markers in order.
@@ -149,6 +151,20 @@ try {
     Check 'rerun passes: the markers and the warning in order' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / Rerunning alone, once: Y.A.T, Y.B.U / Passed when rerun alone (timing under full load): Y.A.T, Y.B.U / == Shell suite =='
     Check 'rerun passes: one run folder, by release, ended with 0' "$($r.Folders) $($r.Run.by) $($r.Run.exitCode)" '1 release 0'
     Check 'rerun passes: the run records core and core (rerun)' $r.Suites 'build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
+
+    # -SkipCore with the team's word: core does not run (not even a failing one), the marker says why, the rest runs.
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-skip') 'TesterWren: full suite passed on abc1234 (card 2700)'
+    Check 'skip core: nothing thrown' $r.Thrown ''
+    Check 'skip core: core never runs' $r.Ran 'build;release-functions;typecheck;shell'
+    Check 'skip core: the markers say why' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / Core suite skipped: TesterWren: full suite passed on abc1234 (card 2700) / == Shell suite =='
+    Check 'skip core: the run lists no core suite' "$($r.Run.suites -join ',') | $($r.Run.exitCode)" 'build,release-functions,typecheck,shell | 0'
+
+    # -SkipCore with no reason: refused before anything runs.
+    Set-ReleaseTable @{}
+    $r = Invoke-Suites (Join-Path $tmp 'runs-skip-blank') '  '
+    Check 'skip core without a reason: refused' $r.Thrown '-SkipCore needs the reason: who ran the full core suite, on which commit.'
+    Check 'skip core without a reason: nothing ran' $r.Ran ''
 
     # More than three failures: refused, no rerun, nothing after core.
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.A', 'Y.A.B', 'Y.A.C', 'Y.A.D')

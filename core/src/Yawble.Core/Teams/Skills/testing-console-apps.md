@@ -45,4 +45,6 @@ program end to end as above and say why.
 
 Before running the repository's full test suite, a full build, an image build or anything else you know is heavy,
 take the heavy-work lease with `lease` (action acquire, what = the step); release it as soon as that command
-finishes. While iterating run only the tests you touched; run the full suite once when finished.
+finishes.
+A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
+the commit under test (on a team with no tester, the Manager's, once over the merged work).

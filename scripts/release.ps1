@@ -4,6 +4,8 @@
 #   scripts\release.ps1 -DryRun          # checks, the suites, and the version it would use; tags and publishes nothing
 #   scripts\release.ps1                  # the same, then tag, push the tag, build signed, publish the release
 #   scripts\release.ps1 -TagOnly         # tag and push the tag; no installer, no GitHub release
+#   scripts\release.ps1 -SkipCore "<who ran the full core suite, on which commit>"
+#                                        # any of the above without the core suite: the team already ran it
 #
 # The suites run through scripts/test.ps1 (build, release-functions, core, typecheck, shell) and are recorded in one
 # run folder with by: release, which ends before anything is tagged.
@@ -15,7 +17,10 @@
 # origin. Never force-pushes; never moves an existing tag.
 param(
     [switch]$DryRun,
-    [switch]$TagOnly
+    [switch]$TagOnly,
+    # The team's word that the full core suite passed on the commit being released (who, which commit): core is not
+    # run again. Without it, core runs.
+    [string]$SkipCore
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-functions.ps1')
@@ -41,7 +46,9 @@ Write-Host "Releasing $head (origin/main)."
 # 2. The suites, through scripts/test.ps1 and recorded in one run folder (by: release): the build, these scripts' own
 # offline tests, the core suite, the shell's typecheck and unit tests (Invoke-ReleaseSuites in release-functions.ps1).
 # Up to 3 failed core tests are rerun once alone, by name; the release goes on only if they then pass.
-Invoke-ReleaseSuites -Root $root -Commit $head
+$suiteArgs = @{ Root = $root; Commit = $head }
+if ($PSBoundParameters.ContainsKey('SkipCore')) { $suiteArgs.SkipCore = $SkipCore }
+Invoke-ReleaseSuites @suiteArgs
 
 # 3. The next number, from origin's tags.
 $lines = @(git ls-remote --tags origin 'refs/tags/v*')
