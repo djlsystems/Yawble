@@ -178,6 +178,21 @@ try {
     $starts = @(Get-Content -LiteralPath (Join-Path $callerRun 'events.jsonl') | ConvertFrom-Json | Where-Object { $_.type -eq 'suite-start' } | ForEach-Object { $_.suite })
     Check 'joined run: the steps are recorded in it' ($starts -join ',') 'one,four'
 
+    # -StepName: the one chosen step is run and recorded under another name (release.ps1's "core (rerun)").
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-named'
+    $r = Invoke-TestPs1 @('-Only', 'two', '-StepName', 'two (again)')
+    Check '-StepName: the step runs, with its exit code' "$($r.Code) $($r.Ran)" '3 two'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    if ($runs.Count -eq 1) {
+        $ends = @(Get-Content -LiteralPath (Join-Path $runs[0] 'events.jsonl') | ConvertFrom-Json | Where-Object { $_.type -eq 'suite-end' } | ForEach-Object { "$($_.suite)=$($_.exitCode)" })
+        Check '-StepName: recorded under that name' ($ends -join ',') 'two (again)=3'
+    } else {
+        Check '-StepName: one run folder' $runs.Count 1
+    }
+    Check '-StepName: the step heading uses that name' ($r.Out -match '== two \(again\) ==') 'True'
+    $r = Invoke-TestPs1 @('-Only', 'one,two', '-StepName', 'x')
+    Check '-StepName with two steps: refused, nothing runs' "$($r.Code) $($r.Ran)" '2 '
+
     # The recorder cannot start a run (its root is a file): the steps still run, unrecorded, with their exit codes.
     $blocker = Join-Path $tmp 'runs-blocked'
     Set-Content -LiteralPath $blocker -Value 'not a folder'

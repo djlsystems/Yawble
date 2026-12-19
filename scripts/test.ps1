@@ -5,6 +5,7 @@
 #   scripts\test.ps1                                  every step
 #   scripts\test.ps1 -Only build,core                 the named steps, in table order (an unknown name is refused)
 #   scripts\test.ps1 -Only core -Filter 'A.B.C|D.E.F' the core step runs only those tests (full names, | between)
+#   scripts\test.ps1 -Only core -StepName 'core (rerun)'  the one chosen step, recorded under that name
 #
 # Every chosen step runs, whatever an earlier one returned. The exit code is the first failing step's, 0 when all pass.
 # Run folders go to $env:YAWBLE_TEST_RUNS (default ~/yawble-runs/test-runs). When YAWBLE_TEST_RUN_DIR names a run that
@@ -16,7 +17,8 @@
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
 param(
     [string[]]$Only,
-    [string]$Filter
+    [string]$Filter,
+    [string]$StepName
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test-steps.ps1')
@@ -42,6 +44,11 @@ try {
     Write-Host "test.ps1: $($_.Exception.Message)"
     exit 2
 }
+if ($StepName -and $chosenNames.Count -ne 1) {
+    Write-Host 'test.ps1: -StepName names one step; choose exactly one with -Only.'
+    exit 2
+}
+$suiteNames = if ($StepName) { @($StepName) } else { $chosenNames }
 
 # Join the caller's run when it has not ended; otherwise start one. No run folder: the steps run unrecorded.
 $previousRunDir = $env:YAWBLE_TEST_RUN_DIR
@@ -56,7 +63,7 @@ if ($previousRunDir) {
 }
 $runDir = $null
 try {
-    $runDir = @(& node $recorder start --repo desktop --suites ($chosenNames -join ',') --pid $PID | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+    $runDir = @(& node $recorder start --repo desktop --suites ($suiteNames -join ',') --pid $PID | Where-Object { "$_".Trim() }) | Select-Object -Last 1
 } catch {
     Write-Host "test-run: recording stopped: $($_.Exception.Message)"
 }
@@ -70,8 +77,9 @@ $results = @()
 $finished = $false
 try {
     foreach ($step in $steps) {
+        $label = if ($StepName) { $StepName } else { $step.Name }
         Write-Host ''
-        Write-Host "== $($step.Name) =="
+        Write-Host "== $label =="
         $code = 0
         foreach ($package in @($step.Needs)) {
             if (Test-Path -LiteralPath (Join-Path $package 'node_modules')) { continue }
@@ -87,7 +95,7 @@ try {
                 Pop-Location
             }
             if ($code -ne 0) {
-                Write-Host "npm ci in $package failed (exit code $code); the $($step.Name) step fails with it."
+                Write-Host "npm ci in $package failed (exit code $code); the $label step fails with it."
                 break
             }
         }
@@ -96,17 +104,17 @@ try {
             $arguments = @($step.Command | Select-Object -Skip 1)
             Push-Location -LiteralPath $step.Dir
             try {
-                & node $recorder suite $step.Name --parse (Get-RecorderParse $step.Parse) -- $program @arguments
+                & node $recorder suite $label --parse (Get-RecorderParse $step.Parse) -- $program @arguments
                 $code = $LASTEXITCODE
             } catch {
-                Write-Host "The $($step.Name) step could not start: $($_.Exception.Message)"
+                Write-Host "The $label step could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
                 Pop-Location
             }
         }
         if ($null -eq $code) { $code = 1 }
-        $results += "$($step.Name) $code"
+        $results += "$label $code"
         if ($code -ne 0 -and $exitCode -eq 0) { $exitCode = $code }
     }
     $finished = $true

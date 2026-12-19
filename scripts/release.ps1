@@ -5,6 +5,9 @@
 #   scripts\release.ps1                  # the same, then tag, push the tag, build signed, publish the release
 #   scripts\release.ps1 -TagOnly         # tag and push the tag; no installer, no GitHub release
 #
+# The suites run through scripts/test.ps1 (build, release-functions, core, typecheck, shell) and are recorded in one
+# run folder with by: release, which ends before anything is tagged.
+#
 # Publishing needs what packaging/build.mjs --sign needs (signtool, the Artifact Signing client tools, az login) and gh
 # signed in with access to this repository. The release holds Yawble-Setup-<version>-x64.exe and SHA256SUMS.
 #
@@ -35,39 +38,10 @@ $originSha = ($originMain[0] -split '\s+')[0]
 if ($head -ne $originSha) { throw "Refusing: HEAD is $head but origin/main is $originSha. Check out origin/main (pull or push first)." }
 Write-Host "Releasing $head (origin/main)."
 
-# 2. The suites: the core, the shell's unit tests and its typecheck, and these scripts' own offline tests.
-Write-Host '== Release functions =='
-# The same PowerShell edition as this one, found by name: the current process may be a host that embeds PowerShell
-# (e.g. dotnet.exe), which is not a shell that takes -File.
-$posh = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
-$poshExe = Join-Path $PSHOME "$posh.exe"
-if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = (Get-Command $posh -ErrorAction Stop).Source }
-Invoke-Checked 'The release-function tests' { & $poshExe -NoProfile -File (Join-Path $PSScriptRoot 'tests\release-functions.tests.ps1') }
-Write-Host '== Core suite =='
-# A few core tests are timing-sensitive under full load. A failure in the full run is
-# rerun ONCE on its own, by name; the release goes on only if every one of them then passes, and says which they were.
-$coreTests = Join-Path $root 'core\tests\Yawble.Core.Tests'
-$coreOut = @(dotnet test $coreTests 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -Variable coreLines)
-$coreOut | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }
-if ($LASTEXITCODE -ne 0) {
-    $failed = @(Get-FailedTestNames -Lines $coreOut)
-    if ($failed.Count -eq 0 -or $failed.Count -gt 3) {
-        throw "The core suite failed (exit code $LASTEXITCODE) with $($failed.Count) failing test(s) named; not retrying."
-    }
-    Write-Host "Rerunning alone, once: $($failed -join ', ')"
-    $filter = ($failed | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'
-    Invoke-Checked 'The core tests rerun alone' { dotnet test $coreTests --no-build --filter $filter }
-    Write-Warning "Passed when rerun alone (timing under full load): $($failed -join ', ')"
-}
-Write-Host '== Shell suite =='
-Push-Location (Join-Path $root 'shell')
-try {
-    if (-not (Test-Path 'node_modules')) { Invoke-Checked 'npm ci' { npm ci --no-audit --no-fund } }
-    Invoke-Checked 'The shell typecheck' { npm run typecheck }
-    Invoke-Checked 'The shell unit tests' { npx vitest run }
-} finally {
-    Pop-Location
-}
+# 2. The suites, through scripts/test.ps1 and recorded in one run folder (by: release): the build, these scripts' own
+# offline tests, the core suite, the shell's typecheck and unit tests (Invoke-ReleaseSuites in release-functions.ps1).
+# Up to 3 failed core tests are rerun once alone, by name; the release goes on only if they then pass.
+Invoke-ReleaseSuites -Root $root -Commit $head
 
 # 3. The next number, from origin's tags.
 $lines = @(git ls-remote --tags origin 'refs/tags/v*')

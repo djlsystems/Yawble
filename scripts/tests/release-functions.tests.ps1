@@ -1,4 +1,6 @@
 # Offline checks for scripts/release-functions.ps1. No network, no git, no remote: tags and git output are passed in.
+# Invoke-ReleaseSuites runs scripts/test.ps1 with a fake step table ($env:YAWBLE_TEST_STEPS_FILE) of small `node`
+# stand-ins in a temp folder, its run folders in a temp YAWBLE_TEST_RUNS; no real suite runs.
 # Run: pwsh scripts/tests/release-functions.tests.ps1   (exits non-zero on any failure; scripts/test-all.sh runs it)
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'release-functions.ps1')
@@ -66,6 +68,134 @@ $out = @(
 Check 'failed names: plain, coloured, theory args dropped, unique' ((Get-FailedTestNames -Lines $out) -join ',') 'Yawble.Core.Tests.Scheduling.TeamsUnderOneLimitTests.TwoTeams_Oldest,Yawble.Core.Tests.Teams.TeamFlowTests.Flow'
 Check 'failed names: two names stay two names when wrapped in @()' (@(Get-FailedTestNames -Lines @('failed A.B.C (1s)', 'failed D.E.F (2s)')).Count) '2'
 Check 'failed names: none in a passing run' ((Get-FailedTestNames -Lines @('  failed: 0', '  total: 10')).Count) '0'
+
+# --- Invoke-ReleaseSuites with a fake step table -------------------------------------------------------------------
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$saved = @{}
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'FAKE_MARK') {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $null)
+}
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yawble-release-suites-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+# A stand-in step: node fake.js <code> <rerun code> [failed names...]. It appends the suite name test-run.mjs gives it
+# to $env:FAKE_MARK, prints a `failed <name> (1s)` result line per name when it fails, and exits with the code (the
+# rerun code when it runs as the step "core (rerun)").
+$fake = Join-Path $tmp 'fake.js'
+Set-Content -LiteralPath $fake -Encoding ASCII -Value @(
+    "const fs = require('fs');",
+    "const [code, rerunCode, ...names] = process.argv.slice(2);",
+    "const suite = process.env.YAWBLE_TEST_RUN_SUITE;",
+    "fs.appendFileSync(process.env.FAKE_MARK, suite + ';');",
+    "const exit = Number(suite === 'core (rerun)' ? rerunCode : code);",
+    "console.log('fake ' + suite);",
+    "if (exit !== 0) for (const n of names) console.log('failed ' + n + ' (1s)');",
+    "process.exit(exit);"
+)
+function Set-ReleaseTable([hashtable]$Codes, [string[]]$CoreFailed = @(), [int]$RerunCode = 0) {
+    $steps = foreach ($n in 'build', 'release-functions', 'core', 'typecheck', 'shell') {
+        $code = if ($Codes.ContainsKey($n)) { $Codes[$n] } else { 0 }
+        $command = @('node', $fake, "$code", "$RerunCode")
+        if ($n -eq 'core') { $command += $CoreFailed }
+        @{ Name = $n; Dir = $tmp; Parse = $(if ($n -eq 'core') { 'mtp' } else { 'none' }); Command = $command }
+    }
+    $file = Join-Path $tmp 'steps.json'
+    ConvertTo-Json -InputObject @($steps) -Depth 5 | Set-Content -LiteralPath $file -Encoding ASCII
+    $env:YAWBLE_TEST_STEPS_FILE = $file
+}
+function Invoke-Suites([string]$Runs) {
+    if (-not $env:YAWBLE_TEST_STEPS_FILE) { throw 'No fake step table: refusing to run the real suites.' }
+    $env:YAWBLE_TEST_RUNS = $Runs
+    $env:FAKE_MARK = Join-Path $tmp ("mark-" + [guid]::NewGuid().ToString('N') + '.txt')
+    $lines = New-Object System.Collections.Generic.List[string]
+    $thrown = ''
+    try {
+        Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
+    } catch {
+        $thrown = $_.Exception.Message
+    }
+    $ran = if (Test-Path -LiteralPath $env:FAKE_MARK) { (Get-Content -Raw -LiteralPath $env:FAKE_MARK).TrimEnd(';') } else { '' }
+    $folders = @(if (Test-Path -LiteralPath $Runs -PathType Container) { Get-ChildItem -LiteralPath $Runs -Directory | ForEach-Object { $_.FullName } })
+    $run = $null
+    $suites = @()
+    if ($folders.Count -eq 1) {
+        $run = Get-Content -Raw -LiteralPath (Join-Path $folders[0] 'run.json') | ConvertFrom-Json
+        $suites = @(Get-Content -LiteralPath (Join-Path $folders[0] 'events.jsonl') | ConvertFrom-Json | Where-Object { $_.type -eq 'suite-end' } | ForEach-Object { "$($_.suite)=$($_.exitCode)" })
+    }
+    return @{ Out = $lines.ToArray(); Thrown = $thrown; Ran = $ran; Folders = $folders.Count; Run = $run; Suites = ($suites -join ',') }
+}
+$markers = '^(== Release functions ==|== Core suite ==|== Shell suite ==|Rerunning alone, once: .*|Passed when rerun alone .*)$'
+
+try {
+    # Every suite passes: one run folder by the release, ended with 0, the markers in order.
+    Set-ReleaseTable @{}
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pass')
+    Check 'suites pass: nothing thrown' $r.Thrown ''
+    Check 'suites pass: the steps in order' $r.Ran 'build;release-functions;core;typecheck;shell'
+    Check 'suites pass: the markers in order' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / == Shell suite =='
+    Check 'suites pass: each marker comes before its step' ([array]::IndexOf($r.Out, '== Core suite ==') -lt [array]::IndexOf($r.Out, 'fake core')) 'True'
+    Check 'suites pass: one run folder' $r.Folders 1
+    Check 'suites pass: run.json by release, its suites, ended with 0' "$($r.Run.by) | $($r.Run.suites -join ',') | $($r.Run.exitCode) | $($null -ne $r.Run.endedAt)" 'release | build,release-functions,core,typecheck,shell | 0 | True'
+    Check 'suites pass: the run names the commit' $r.Run.commit ('b' * 40)
+    Check 'suites pass: every step recorded in that run' $r.Suites 'build=0,release-functions=0,core=0,typecheck=0,shell=0'
+    Check 'suites pass: the environment is put back' "[$env:YAWBLE_TEST_RUN_DIR][$env:YAWBLE_TEST_RUN_BY]" '[][]'
+
+    # Core fails with two tests (one a theory with two rows); they pass when rerun alone: warned, and the release goes on.
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T(x: 1)', 'Y.A.T(x: 2)', 'Y.B.U') -RerunCode 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-rerun')
+    Check 'rerun passes: nothing thrown' $r.Thrown ''
+    Check 'rerun passes: the rerun is its own step, then the shell' $r.Ran 'build;release-functions;core;core (rerun);typecheck;shell'
+    Check 'rerun passes: the markers and the warning in order' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / Rerunning alone, once: Y.A.T, Y.B.U / Passed when rerun alone (timing under full load): Y.A.T, Y.B.U / == Shell suite =='
+    Check 'rerun passes: one run folder, by release, ended with 0' "$($r.Folders) $($r.Run.by) $($r.Run.exitCode)" '1 release 0'
+    Check 'rerun passes: the run records core and core (rerun)' $r.Suites 'build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
+
+    # More than three failures: refused, no rerun, nothing after core.
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.A', 'Y.A.B', 'Y.A.C', 'Y.A.D')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-many')
+    Check 'four failures: refused, not retried' $r.Thrown 'The core suite failed (exit code 1) with 4 failing test(s) named; not retrying.'
+    Check 'four failures: no rerun, no shell' $r.Ran 'build;release-functions;core'
+    Check 'four failures: the run ended with the failure' "$($r.Folders) $($r.Run.exitCode)" '1 1'
+
+    # A failed core run that names no test: refused.
+    Set-ReleaseTable @{ core = 4 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-none')
+    Check 'no names: refused, not retried' $r.Thrown 'The core suite failed (exit code 4) with 0 failing test(s) named; not retrying.'
+
+    # The rerun fails too: refused.
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T') -RerunCode 2
+    $r = Invoke-Suites (Join-Path $tmp 'runs-rerun-fails')
+    Check 'rerun fails: refused' $r.Thrown 'The core tests rerun alone failed (exit code 2).'
+    Check 'rerun fails: nothing after the rerun' $r.Ran 'build;release-functions;core;core (rerun)'
+    Check 'rerun fails: the run ended with the failure' "$($r.Folders) $($r.Run.exitCode)" '1 2'
+
+    # Any other step failing stops the release there.
+    Set-ReleaseTable @{ shell = 7 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-shell')
+    Check 'shell fails: refused' $r.Thrown 'The shell unit tests failed (exit code 7).'
+    Check 'shell fails: the run ended with the failure' "$($r.Folders) $($r.Run.exitCode)" '1 7'
+    Set-ReleaseTable @{ typecheck = 3 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-typecheck')
+    Check 'typecheck fails: refused before the unit tests' "$($r.Thrown) | $($r.Ran)" 'The shell typecheck failed (exit code 3). | build;release-functions;core;typecheck'
+    Set-ReleaseTable @{ 'release-functions' = 1 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-functions')
+    Check 'release functions fail: refused before core' "$($r.Thrown) | $($r.Ran)" 'The release-function tests failed (exit code 1). | build;release-functions'
+    Set-ReleaseTable @{ build = 1 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-build')
+    Check 'build fails: refused first' "$($r.Thrown) | $($r.Ran)" 'The build failed (exit code 1). | build'
+
+    # No run folder (the recorder cannot start one: its root is a file): the suites still run, and the failed names
+    # come from the core output.
+    $blocker = Join-Path $tmp 'runs-blocked'
+    Set-Content -LiteralPath $blocker -Value 'not a folder'
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.C.V(n: 1)') -RerunCode 0
+    $r = Invoke-Suites $blocker
+    Check 'unrecorded: nothing thrown' $r.Thrown ''
+    Check 'unrecorded: the names come from the output' (@($r.Out | Where-Object { $_ -like 'Rerunning alone*' }) -join '') 'Rerunning alone, once: Y.C.V'
+    Check 'unrecorded: every step ran' $r.Ran 'build;release-functions;core;core (rerun);typecheck;shell'
+} finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host ''
 Write-Host "$passed passed, $failures failed"

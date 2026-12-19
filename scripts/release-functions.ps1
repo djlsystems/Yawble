@@ -1,5 +1,6 @@
-# Shared by release.ps1. Dot-source it. Every function here touches nothing outside its arguments (no git, no network),
-# so scripts/tests/release-functions.tests.ps1 checks them offline with tags and git output passed in.
+# Shared by release.ps1. Dot-source it. Every function here but Invoke-ReleaseSuites touches nothing outside its
+# arguments (no git, no network), so scripts/tests/release-functions.tests.ps1 checks them offline with tags and git
+# output passed in; it checks Invoke-ReleaseSuites with stand-in steps (YAWBLE_TEST_STEPS_FILE).
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
 
 # The next release version for a date, given the tags already on origin. A release tag is v<yyyy>.<mm>.<dd>.<N>;
@@ -71,4 +72,98 @@ function Get-FailedTestNames {
         if ($m.Success -and -not $names.Contains($m.Groups[1].Value)) { $names.Add($m.Groups[1].Value) }
     }
     return $names.ToArray()
+}
+
+# The release's suites, through scripts/test.ps1, in one run folder (by: release) that this function starts and ends:
+# the build, these scripts' own tests, the core suite, the shell's typecheck and its unit tests, in that order. Each is
+# its own test.ps1 call that joins the run, so the first failure stops there and throws "<What> failed (exit code N).".
+# A few core tests are timing-sensitive under full load: when 1 to 3 core tests fail, they are rerun ONCE on their own,
+# by name, as the step "core (rerun)" of the same run; the release goes on only if every one of them then passes, with
+# a warning naming them. The failed names come from the run folder (test-run.mjs failed); when the recorder cannot
+# start a run, the suites still run, unrecorded, and the names come from the core output.
+# Prints the markers the release window reads: == Release functions ==, == Core suite ==, == Shell suite ==.
+function Invoke-ReleaseSuites {
+    param([string]$Root, [string]$Commit)
+    $testPs1 = Join-Path $Root 'scripts/test.ps1'
+    $recorder = Join-Path $Root 'scripts/test-run/test-run.mjs'
+    # The same PowerShell edition as this one, found by name: the current process may be a host that embeds PowerShell
+    # (e.g. dotnet.exe), which is not a shell that takes -File.
+    $posh = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
+    $poshExe = Join-Path $PSHOME "$posh.exe"
+    if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = (Get-Command $posh -ErrorAction Stop).Source }
+    # One test.ps1 call; its output streams to the console and is kept in $lines. Returns its exit code.
+    $lines = New-Object System.Collections.Generic.List[string]
+    $runSteps = {
+        param([string]$Only, [string]$Filter, [string]$StepName)
+        $arguments = @('-NoProfile', '-File', $testPs1, '-Only', $Only)
+        if ($Filter) { $arguments += @('-Filter', $Filter) }
+        if ($StepName) { $arguments += @('-StepName', $StepName) }
+        $lines.Clear()
+        & $poshExe @arguments | ForEach-Object {
+            $line = "$_"
+            $lines.Add($line)
+            Write-Host $line
+        }
+        return [int]$LASTEXITCODE
+    }
+
+    $savedDir = $env:YAWBLE_TEST_RUN_DIR
+    $savedBy = $env:YAWBLE_TEST_RUN_BY
+    $env:YAWBLE_TEST_RUN_DIR = $null
+    $env:YAWBLE_TEST_RUN_BY = 'release'
+    $runDir = $null
+    $exitCode = 1
+    try {
+        $start = @('start', '--repo', 'desktop', '--suites', 'build,release-functions,core,typecheck,shell', '--ref', 'main', '--pid', "$PID")
+        if ($Commit) { $start += @('--commit', $Commit) }
+        try {
+            $runDir = @(& node $recorder @start | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+        } catch {
+            Write-Host "test-run: recording stopped: $($_.Exception.Message)"
+        }
+        if ($runDir) {
+            $runDir = "$runDir".Trim()
+            $env:YAWBLE_TEST_RUN_DIR = $runDir
+            Write-Host "Run folder: $runDir"
+        }
+
+        $code = & $runSteps 'build'
+        if ($code -ne 0) { $exitCode = $code; throw "The build failed (exit code $code)." }
+        Write-Host '== Release functions =='
+        $code = & $runSteps 'release-functions'
+        if ($code -ne 0) { $exitCode = $code; throw "The release-function tests failed (exit code $code)." }
+
+        Write-Host '== Core suite =='
+        $code = & $runSteps 'core'
+        if ($code -ne 0) {
+            $exitCode = $code
+            $found = if ($runDir) { @(& node $recorder failed --suite core) } else { @(Get-FailedTestNames -Lines $lines.ToArray()) }
+            # A theory's rows are one test by name (a rerun by name runs every row).
+            $failed = @($found | ForEach-Object { ("$_" -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
+            if ($failed.Count -eq 0 -or $failed.Count -gt 3) {
+                throw "The core suite failed (exit code $code) with $($failed.Count) failing test(s) named; not retrying."
+            }
+            Write-Host "Rerunning alone, once: $($failed -join ', ')"
+            $code = & $runSteps 'core' ($failed -join '|') 'core (rerun)'
+            if ($code -ne 0) { $exitCode = $code; throw "The core tests rerun alone failed (exit code $code)." }
+            Write-Warning "Passed when rerun alone (timing under full load): $($failed -join ', ')"
+        }
+
+        Write-Host '== Shell suite =='
+        $code = & $runSteps 'typecheck'
+        if ($code -ne 0) { $exitCode = $code; throw "The shell typecheck failed (exit code $code)." }
+        $code = & $runSteps 'shell'
+        if ($code -ne 0) { $exitCode = $code; throw "The shell unit tests failed (exit code $code)." }
+        $exitCode = 0
+    } finally {
+        if ($runDir) {
+            try {
+                & node $recorder end --exit $exitCode
+            } catch {
+                Write-Host "test-run: recording stopped: $($_.Exception.Message)"
+            }
+        }
+        $env:YAWBLE_TEST_RUN_DIR = $savedDir
+        $env:YAWBLE_TEST_RUN_BY = $savedBy
+    }
 }
