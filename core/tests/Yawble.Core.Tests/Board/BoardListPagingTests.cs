@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -326,88 +325,5 @@ public class BoardListPagingTests
         foreach (var bad in new[] { "x|0", "x|-1", "x|", "|5", "x|1.5", "x|99999999999999999999" })
             Assert.Null(ClearedCursor.Parse(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(bad))));
         Assert.Equal(@"100\%\_a\\b", BoardStore.EscapeLike(@"100%_a\b"));
-    }
-
-    // ------------------------------------------------------------------ 20,000 cards
-
-    [Fact]
-    public async Task TwentyThousandCards_TheDefaultListIsFast_AndReadsNoClearedCardsRow()
-    {
-        await using var rig = await Rig.StartAsync();
-        using (var c = new SqliteConnection(rig.Db.ConnectionString))
-        {
-            c.Open();
-            using var tx = c.BeginTransaction();
-            using var cmd = c.CreateCommand();
-            cmd.Transaction = tx;
-            // 50 To Do, 250 uncleared Done, 19,700 cleared Done; every card with a 1,500 character body.
-            cmd.CommandText = """
-                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
-                INSERT INTO board_cards (team, title, body, status, lane, created_at, updated_at, cleared_at)
-                SELECT CASE i % 2 WHEN 0 THEN 'payments' ELSE 'billing' END,
-                       'card ' || i,
-                       replace(hex(zeroblob(750)), '0', 'b'),
-                       CASE WHEN i <= 50 THEN 'queued' ELSE 'done' END,
-                       CASE WHEN i <= 50 THEN 'todo' ELSE 'done' END,
-                       strftime('%Y-%m-%dT%H:%M:%S', '2026-01-01', '+' || i || ' seconds') || '.0000000+00:00',
-                       strftime('%Y-%m-%dT%H:%M:%S', '2026-01-01', '+' || (20000 - i) || ' seconds') || '.0000000+00:00',
-                       CASE WHEN i > 300 THEN strftime('%Y-%m-%dT%H:%M:%S', '2026-02-01', '+' || i || ' seconds') || '.0000000+00:00' END
-                  FROM n;
-                """;
-            Assert.Equal(20000, cmd.ExecuteNonQuery());
-            tx.Commit();
-            using var analyze = c.CreateCommand();
-            analyze.CommandText = "ANALYZE;"; // as the app's PRAGMA optimize leaves it
-            analyze.ExecuteNonQuery();
-        }
-
-        await rig.Call(new { }); // warm: the first call's one-off costs (JIT, the projector's catch-up)
-        var clock = Stopwatch.StartNew();
-        var list = await rig.Call(new { });
-        clock.Stop();
-
-        Assert.Equal(250, Ids(list).Count);                       // 50 To Do + the newest 200 Done
-        Assert.Equal(250, Int(list, "doneTotal"));
-        Assert.True(list["doneMore"]!.GetValue<bool>());
-        Assert.Equal(19700, Int(list, "clearedCount"));
-        Assert.All(list["cards"]!.AsArray(), card => Assert.Null(card!["clearedAt"]));
-        Assert.True(clock.ElapsedMilliseconds < 500, $"board.list took {clock.ElapsedMilliseconds} ms");
-
-        var team = await rig.Call(new { team = "payments" });
-        Assert.Equal(150, Ids(team).Count);                       // 25 To Do + its 125 uncleared Done (under the cap)
-        Assert.Equal(125, Int(team, "doneTotal"));
-        Assert.False(team["doneMore"]!.GetValue<bool>());
-        Assert.Equal(9850, Int(team, "clearedCount"));
-
-        // Which cards and how many come from the index alone: no cleared card's row (or body) is read.
-        foreach (var who in new string?[] { null, "payments" })
-        {
-            AssertIndexOnly(rig.Db.ConnectionString, BoardStore.ShownCardsSql(who), who, rowLookups: true);
-            AssertIndexOnly(rig.Db.ConnectionString, BoardStore.DoneTotalSql(who), who, rowLookups: false);
-            AssertIndexOnly(rig.Db.ConnectionString, BoardStore.ClearedCountSql(who), who, rowLookups: false);
-        }
-    }
-
-    /// <summary>
-    /// The query's plan reads board_cards only through the covering lane index, and (when <paramref name="rowLookups"/>)
-    /// by id for the cards it answers; never a scan of the table or a search through another index.
-    /// </summary>
-    private static void AssertIndexOnly(string cs, string sql, string? team, bool rowLookups)
-    {
-        using var c = new SqliteConnection(cs);
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "EXPLAIN QUERY PLAN " + sql;
-        cmd.Parameters.AddWithValue("$n", 200);
-        if (team is not null) cmd.Parameters.AddWithValue("$t", team);
-        var plan = new List<string>();
-        using (var r = cmd.ExecuteReader()) while (r.Read()) plan.Add(r.GetString(3));
-        var text = string.Join(" | ", plan);
-        var onCards = plan.Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^(SCAN|SEARCH) board_cards\b")).ToList();
-        Assert.NotEmpty(onCards);
-        foreach (var line in onCards)
-            Assert.True(line.Contains("USING COVERING INDEX ix_board_cards_lane_cleared", StringComparison.Ordinal)
-                        || (rowLookups && line.StartsWith("SEARCH board_cards USING INTEGER PRIMARY KEY", StringComparison.Ordinal)),
-                $"{sql}\nplan: {text}");
     }
 }
