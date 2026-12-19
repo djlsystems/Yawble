@@ -716,6 +716,21 @@ public class HostTaskTests
     }
 
     [Fact]
+    public async Task AHostProgramGetsYawbleHostTaskAndYawbleTeam()
+    {
+        using var f = new TaskFixture();
+        f.Write(f.ScriptPath, "print task=[${YAWBLE_HOST_TASK}] team=[${YAWBLE_TEAM}]");
+        f.Commit("names script");
+        await f.SaveAsync(f.Def("cloud-test-ref"));
+
+        var run = await f.Svc.RunNowAsync(f.TeamId, "cloud-test-ref", Ct);
+        Assert.Equal(RequestKind.Started, run.Kind);
+        await f.Svc.WaitForRunAsync(run.RunId!.Value);
+        var log = File.ReadAllText(f.Svc.Store.Run(run.RunId.Value)!.LogPath!);
+        Assert.Contains("task=[cloud-test-ref] team=[Alpha]", log); // the fixture's team is named Alpha
+    }
+
+    [Fact]
     public async Task OneRunAtATimePerTaskAndPerCheckout_ACancelStopsItAndTheAgentIsTold_AndARestartMarksItInterrupted()
     {
         using var f = new TaskFixture();

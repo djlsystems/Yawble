@@ -1786,6 +1786,9 @@ public sealed class HostTaskService
                 env[name] = value;
                 secrets.AddRange(TaskProcess.MaskedParts(value));
             }
+            // After the declared and bound values: nothing a task names can replace what says who started the program.
+            env["YAWBLE_HOST_TASK"] = task.Def.Name;
+            if (TeamNameOrNull(task.TeamId) is { Length: > 0 } teamName) env["YAWBLE_TEAM"] = teamName;
             if (missing.Count > 0) _store.SetMissingEnv(runId, string.Join(",", missing));
             var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", LogFileName(task.Def.Name, task.TeamId, runId));
             var options = new TaskProcessOptions
@@ -1815,6 +1818,13 @@ public sealed class HostTaskService
     /// A log already written keeps its name: the run's record stores the path.</summary>
     internal string LogFileName(string taskName, long teamId, long runId) =>
         $"{taskName}-{ShownRun(teamId, runId)}-{_clock.GetUtcNow():yyyyMMdd-HHmmss}.log";
+
+    /// <summary>The team's name from the store; null when it cannot be read (a lookup error never stops a run).</summary>
+    private string? TeamNameOrNull(long teamId)
+    {
+        try { return _store.TeamName(teamId); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }
 
     /// <summary>A run as the wire and the Programs list name it ("ENG-T197"); the bare number for a team without a key.</summary>
     public string ShownRun(long teamId, long runId)

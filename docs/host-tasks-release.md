@@ -25,7 +25,7 @@ page is about the shape a release or deploy job should have, so that the request
   a registry enough (30 to 60 minutes): the asker can ask for it, and you can change it under **Advanced**. The
   program and everything it started is stopped at the limit.
 - **A small environment.** A program gets only the basic variables (`PATH`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
-  `TEMP`, `ProgramFiles`, ...; `TERM=dumb`, `CI=1`, `NO_COLOR=1` are set), plus **a secret from a Connection**: a
+  `TEMP`, `ProgramFiles`, ...; `TERM=dumb`, `CI=1`, `NO_COLOR=1` are set; `YAWBLE_HOST_TASK` is the task's name and `YAWBLE_TEAM` the team's name), plus **a secret from a Connection**: a
   variable whose value is a secret field of a Connection, read when the program starts, hidden in the log, never
   shown to an agent. Use this for tokens (`GH_TOKEN`).
 
