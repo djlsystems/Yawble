@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -323,21 +323,21 @@ public class RemoteIdCallsTests
         Assert.DoesNotContain(rig.Lines, l => l.Contains("teamId not resolved", StringComparison.Ordinal));
     }
 
-    /// <summary>A teamId that names no team is refused, and the link's log says how it arrived.</summary>
+    /// <summary>A teamId that is no whole number and no name is refused, and the link's log says how it arrived.</summary>
     [Theory]
     [InlineData(false, "params")]
     [InlineData(true, "sig.p")]
     public async Task ATeamIdThatStaysUnresolved_IsLoggedWithItsMethodSourceAndShape(bool signed, string from)
     {
         await using var rig = await Rig.CreateAsync();
-        var p = new JsonObject { ["teamId"] = "No Such Team" };
+        var p = new JsonObject { ["teamId"] = 12.5 };
         var agents = signed ? await rig.Signed("teams.agents", p) : await rig.Unsigned("teams.agents", p);
         var asks = signed ? await rig.Signed("integrations.asks", p.DeepClone().AsObject()) : await rig.Unsigned("integrations.asks", p.DeepClone().AsObject());
         Assert.Equal("teamId must be a number", agents["error"]?["message"]?.GetValue<string>());
         Assert.Contains("names no team", asks["error"]?["message"]?.GetValue<string>());
         var s = signed ? "yes" : "no";
-        Assert.Contains($"Cloud Link: teamId not resolved: method=teams.agents signed={s} from={from} kind=String shape=text(len 12) \"No Such Team\"", rig.Lines);
-        Assert.Contains($"Cloud Link: teamId not resolved: method=integrations.asks signed={s} from={from} kind=String shape=text(len 12) \"No Such Team\"", rig.Lines);
+        Assert.Contains($"Cloud Link: teamId not resolved: method=teams.agents signed={s} from={from} kind=Number shape=12.5", rig.Lines);
+        Assert.Contains($"Cloud Link: teamId not resolved: method=integrations.asks signed={s} from={from} kind=Number shape=12.5", rig.Lines);
     }
 
     [Fact]
