@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue';
 import type { DeliverableItem, Ident } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { deliverableItems } from '../deliverables/page';
 
 /**
@@ -14,7 +15,7 @@ export function useHoverItem(api: Pick<YawbleApi, 'call'>, hovered: Ref<{ id: Id
   watch(key, async (id) => {
     if (id == null || itemOf.value.has(id)) return;
     itemOf.value = new Map(itemOf.value).set(id, null);
-    const got = await deliverableItems(api, { q: `#${id}`, limit: 20 });
+    const got = await deliverableItems(api, { q: deliverableIdLabel(id), limit: 20 });
     if (got?.items.has(id)) itemOf.value = new Map(itemOf.value).set(id, got.items.get(id)!);
   });
   return { hoverItem };

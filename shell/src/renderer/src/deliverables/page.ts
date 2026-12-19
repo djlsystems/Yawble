@@ -4,6 +4,7 @@ import {
   type DeliverableRowStatus, type DeliverablesListParams,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
+import { deliverableSearchTerms } from '../../../shared/deliverableLabel';
 import type { Ident, TeamUid } from '../../../shared/coreTypes';
 import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
@@ -101,7 +102,7 @@ export function inChip(w: Pick<DeliverableRow, 'status' | 'state'>, chip: Chip):
 // ---- the text filter (the core's rule: every word matches one field) and its highlight ----
 export const words = (q: string): string[] => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 function fields(w: DeliverableRow): string[] {
-  return [`#${w.id}`, String(w.id), w.title, w.item?.label ?? '', w.item?.title ?? '', w.team, w.owner ?? '', ...w.members.map((m) => m.name)].map((s) => s.toLowerCase());
+  return [...deliverableSearchTerms(w.id), w.title, w.item?.label ?? '', w.item?.title ?? '', w.team, w.owner ?? '', ...w.members.map((m) => m.name)].map((s) => s.toLowerCase());
 }
 export function matchesText(w: DeliverableRow, q: string): boolean {
   const ws = words(q);

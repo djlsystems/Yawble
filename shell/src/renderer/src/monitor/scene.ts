@@ -1,3 +1,4 @@
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation } from 'd3-force';
 import type { Ident, UsageHold } from '../../../shared/coreTypes';
 import { cardText, holdForMember } from '../usageHolds';
@@ -300,7 +301,7 @@ export class MonitorScene {
         keep.add(wk);
         const first = busyMembers(w).map((b) => this.nodes.get(memberKey(t.name, b))).find((n) => n);
         const near = first ?? team;
-        this.upsert(wk, { kind: 'wf', team: t.name, name: `#${w.id}`, r: WfR, hue, homeX, homeY, wf: w },
+        this.upsert(wk, { kind: 'wf', team: t.name, name: deliverableIdLabel(w.id), r: WfR, hue, homeX, homeY, wf: w },
           (near.x ?? homeX) + (Math.random() - 0.5) * 50, (near.y ?? homeY) + (Math.random() - 0.5) * 50);
       }
     });

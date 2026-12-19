@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { vChange } from '../remoteAccess';
 import { computed, ref, watch } from 'vue';
 import type { BoardCardDetail, CardStatus, LaneId, TeamUid } from '../../../shared/coreTypes';
@@ -99,7 +100,7 @@ defineExpose({ load });
         <div v-if="card" class="sub">
           {{ card.member ? displayName(card.member) : 'Unassigned' }} ·
           <a href="#" @click.prevent="card.teamId && emit('openTeam', card.teamId)">{{ card.team }}</a>
-          · card {{ card.id }}<template v-if="card.deliverable"> · deliverable #{{ card.deliverable }}</template>
+          · card {{ card.id }}<template v-if="card.deliverable"> · deliverable {{ deliverableIdLabel(card.deliverable) }}</template>
         </div>
         <button v-if="card" class="discuss" title="Talk this card through with the Concierge" data-test="card-discuss"
           @click="discussWithConcierge(card.teamId, cardPrompt(card, lanes.find((l) => l.id === card!.lane)?.label ?? card.lane, look?.label ?? StatusLabel[card.status]))">Discuss with the Concierge</button>

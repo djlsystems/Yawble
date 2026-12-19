@@ -170,7 +170,7 @@ describe('the Commit view', () => {
     expect(w.get('[data-test=commit-body]').text()).toContain('Refunds can be partial now.');
     expect(w.get('[data-test=commit-author]').text()).toContain('DeveloperAda');
     expect(w.find('[data-test=commit-committer]').exists()).toBe(false);
-    expect(w.get('[data-test=commit-made]').text()).toBe('Developer Ada · card ENG-12 · deliverable #ENG-D10');
+    expect(w.get('[data-test=commit-made]').text()).toBe('Developer Ada · card ENG-12 · deliverable ENG-D10');
     expect(w.get('[data-test=commit-sha]').text()).toBe(SHA);
     expect(w.find('[data-test=commit-merge]').exists()).toBe(false);
     expect(whereTexts(w)).toEqual(['In main', 'On origin']);
@@ -214,7 +214,7 @@ describe('the Commit view', () => {
     expect(w.text()).not.toMatch(/undefined|null/);
     const m = await view(fakeCore({ payments: base({ isMerge: true, parents: ['a1a1a1a', 'b2b2b2b'], made: { member: 'Manager', deliverable: 'ENG-D7' },
       merge: { intoBranch: 'team/payments', fromBranch: 'members/payments/developerada', fromMember: 'DeveloperAda', commitCount: 2 } }) }));
-    expect(m.get('[data-test=commit-made]').text()).toBe('Manager · deliverable #ENG-D7');
+    expect(m.get('[data-test=commit-made]').text()).toBe('Manager · deliverable ENG-D7');
   });
 
   it('a malformed ID: the core\'s bad_params message is shown', async () => {

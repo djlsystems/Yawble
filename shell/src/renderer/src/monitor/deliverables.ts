@@ -1,4 +1,5 @@
 import type { DeliverableSummary, Ident } from '../../../shared/coreTypes';
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { queuedWaitText } from '../waiting';
 
 /**
@@ -79,7 +80,7 @@ export function latestDeliverables(list: readonly DeliverableSummary[], n = Deli
 /** "#12 Add a README", the title cut to 28 characters. */
 export function deliverableLabel(w: Pick<DeliverableSummary, 'id' | 'title'>, max = 28): string {
   const t = w.title.replace(/\s+/g, ' ').trim();
-  return `#${w.id} ${t.length <= max ? t : t.slice(0, max - 1) + '…'}`;
+  return `${deliverableIdLabel(w.id)} ${t.length <= max ? t : t.slice(0, max - 1) + '…'}`;
 }
 
 // ---------- the deliverable nodes ----------
@@ -107,7 +108,7 @@ export const NodeIdOnlyZoom = 0.6;
  */
 export function deliverableNodeLabel(w: Pick<DeliverableSummary, 'id' | 'title'>, opts: { zoom?: number; phone?: boolean; max?: number } = {}): string {
   const { zoom = 1, phone = false, max = NodeLabelMax } = opts;
-  const id = `#${w.id}`;
+  const id = deliverableIdLabel(w.id);
   if (phone && zoom < NodeIdOnlyZoom) return id;
   const title = w.title.replace(/\s+/g, ' ').trim().replace(/^Backlog item\s+/i, '');
   if (!title) return id;

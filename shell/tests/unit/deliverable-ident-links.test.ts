@@ -49,13 +49,13 @@ describe('the Monitor hover panel\'s backlog item', () => {
     hovered.value = { id: 'ENG-D12' };
     await flushPromises();
     expect(hoverItem.value?.label).toBe('ENG-B7');
-    expect(asked.filter((a) => a.method === 'deliverables.list').map((a) => a.p.q)).toEqual(['#ENG-D12']);
+    expect(asked.filter((a) => a.method === 'deliverables.list').map((a) => a.p.q)).toEqual(['ENG-D12']);
     hovered.value = { id: 'ENG-D13' };
     await flushPromises();
     expect(hoverItem.value).toBeNull();
     hovered.value = { id: 'ENG-D12' };
     await flushPromises();
     expect(hoverItem.value?.label).toBe('ENG-B7');
-    expect(asked.filter((a) => a.method === 'deliverables.list' && a.p.q === '#ENG-D12')).toHaveLength(1);
+    expect(asked.filter((a) => a.method === 'deliverables.list' && a.p.q === 'ENG-D12')).toHaveLength(1);
   });
 });

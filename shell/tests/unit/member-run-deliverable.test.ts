@@ -36,10 +36,10 @@ describe('member card: the deliverables its run works on', () => {
   it('shows one "#N" link per deliverable while running, oldest first, joined with commas, each with its tooltip', () => {
     const w = pane(card({ state: 'running', runId: 90, runDeliverables: ['ENG-D12', 'ENG-D15'] }));
     const links = w.findAll('[data-test=agent-run-deliverable]');
-    expect(links.map((l) => l.text())).toEqual(['#ENG-D12', '#ENG-D15']);
+    expect(links.map((l) => l.text())).toEqual(['ENG-D12', 'ENG-D15']);
     expect(links.map((l) => l.attributes('data-id'))).toEqual(['ENG-D12', 'ENG-D15']);
-    expect(links.map((l) => l.attributes('title'))).toEqual(['Open deliverable #ENG-D12 on the Deliverables page', 'Open deliverable #ENG-D15 on the Deliverables page']);
-    expect(w.get('[data-test=agent-run-deliverables]').text()).toBe('#ENG-D12, #ENG-D15');
+    expect(links.map((l) => l.attributes('title'))).toEqual(['Open deliverable ENG-D12 on the Deliverables page', 'Open deliverable ENG-D15 on the Deliverables page']);
+    expect(w.get('[data-test=agent-run-deliverables]').text()).toBe('ENG-D12, ENG-D15');
   });
 
   it('sits right after the state word and before the "more waiting" note', () => {

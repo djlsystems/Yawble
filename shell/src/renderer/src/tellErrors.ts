@@ -1,11 +1,12 @@
+import { deliverableIdLabel } from '../../shared/deliverableLabel';
 import type { Ident } from '../../shared/coreTypes';
 import { errorCode, errorText } from './api';
 
 /** The message for a refused bus.tellManager with a deliverableId (nothing was sent). */
 export function tellErrorText(err: unknown, deliverable: Ident | number): string {
   switch (errorCode(err)) {
-    case 'deliverable_not_open': return `#${deliverable} has ended, so nothing was sent. Choose "A new deliverable" to start a new one.`;
-    case 'no_such_deliverable': return `#${deliverable} is not one of this team's deliverables, so nothing was sent.`;
+    case 'deliverable_not_open': return `${deliverableIdLabel(deliverable)} has ended, so nothing was sent. Choose "A new deliverable" to start a new one.`;
+    case 'no_such_deliverable': return `${deliverableIdLabel(deliverable)} is not one of this team's deliverables, so nothing was sent.`;
     default: return errorText(err);
   }
 }

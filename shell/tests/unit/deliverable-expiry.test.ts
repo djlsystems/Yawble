@@ -93,7 +93,7 @@ describe('the "expired" state', () => {
     expect(row.attributes('data-status')).toBe('expired');
     expect(row.classes()).toContain('expired');
     expect(row.get('[data-test=team-deliverable-expired]').text()).toContain('expired');
-    expect(row.attributes('title')).toMatch(/^Expired · #ENG-D9/);
+    expect(row.attributes('title')).toMatch(/^Expired · ENG-D9/);
     expect(row.get('[data-test=team-deliverable-time]').text()).toBe(entryTime(expired.endedAt!));
     expect(w.get('[data-test=team-deliverable][data-id="ENG-D8"]').attributes('data-status')).toBe('completed');
     w.unmount();
@@ -111,7 +111,7 @@ describe('the "expired" state', () => {
 });
 
 describe('Extend', () => {
-  it('the Needs-you item reads "#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3" and Extend calls bus.deliverableExtend', async () => {
+  it('the Needs-you item reads "ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3" and Extend calls bus.deliverableExtend', async () => {
     let list = [expiring, expired];
     const { api, calls } = fakeApi({
       'bus.deliverables': () => list,
@@ -121,7 +121,7 @@ describe('Extend', () => {
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     expect(w.emitted('count')!.at(-1)).toEqual([1]);
-    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
+    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
     expect(w.find('[data-test=deliverable-expiry-ENG-D9]').exists()).toBe(false);
     await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
     await flushPromises();
@@ -145,7 +145,7 @@ describe('Extend', () => {
     const w = mount(DeliverableExpiryAsks, { props: { api, cards, pollMs: 60_000 } });
     await flushPromises();
     expect(asked).toEqual(['tmeng01', 'tmops02']);
-    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('#ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
+    expect(w.get('[data-test=deliverable-expiry-text]').text()).toBe('ENG-D12 will expire tomorrow; it waits on your answer to question ENG-M3');
     await w.get('[data-test=deliverable-expiry-extend]').trigger('click');
     await flushPromises();
     expect(calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tmeng01', deliverable: 'ENG-D12' });
@@ -183,7 +183,7 @@ describe('Extend', () => {
     expect(statusTip(expiringRow)).toContain('Expires in 19h');
     await w.get('[data-test=deliverable-pane-extend]').trigger('click');
     await flushPromises();
-    expect(asked).toHaveBeenCalledWith('Extend #ENG-D12? Its expiry clock starts again.');
+    expect(asked).toHaveBeenCalledWith('Extend ENG-D12? Its expiry clock starts again.');
     expect(core.calls.find((c) => c.method === 'bus.deliverableExtend')!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D12' });
     w.unmount();
   });
@@ -199,8 +199,8 @@ describe('Extend', () => {
   });
 
   it('an Extend refused with already_ended says it has already ended, in Needs you and in the Deliverables page\'s pane', async () => {
-    const ended = () => { throw Object.assign(new Error('deliverable #ENG-D12 has already ended'), { code: 'already_ended' }); };
-    const text = '#ENG-D12 has already ended, so there is nothing to extend. Telling its team something in it reopens it.';
+    const ended = () => { throw Object.assign(new Error('deliverable ENG-D12 has already ended'), { code: 'already_ended' }); };
+    const text = 'ENG-D12 has already ended, so there is nothing to extend. Telling its team something in it reopens it.';
     const one = fakeApi({ 'bus.deliverables': () => [expiring], 'bus.deliverableExtend': ended });
     const cards = [{ id: 4, team: 'payments', teamId: 'tm1', status: 'needs-decision', deliverable: 'ENG-D12' } as BoardCard];
     const a = mount(DeliverableExpiryAsks, { props: { api: one.api, cards, pollMs: 60_000 } });
@@ -219,10 +219,10 @@ describe('Extend', () => {
   });
 
   it('the question wording: an identifier as given, an old number, and an empty value drops the word', () => {
-    expect(expiryWarningText({ id: 'ENG-D4', question: 'ENG-M45' })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer to question ENG-M45');
-    expect(expiryWarningText({ id: 'ENG-D4', question: 45 as unknown as string })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer to question 45');
+    expect(expiryWarningText({ id: 'ENG-D4', question: 'ENG-M45' })).toBe('ENG-D4 will expire tomorrow; it waits on your answer to question ENG-M45');
+    expect(expiryWarningText({ id: 'ENG-D4', question: 45 as unknown as string })).toBe('ENG-D4 will expire tomorrow; it waits on your answer to question 45');
     for (const empty of ['', '  ', null, undefined]) {
-      expect(expiryWarningText({ id: 'ENG-D4', question: empty })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer');
+      expect(expiryWarningText({ id: 'ENG-D4', question: empty })).toBe('ENG-D4 will expire tomorrow; it waits on your answer');
     }
     expect(expiryWarningText({ id: 'ENG-D4', question: 'ENG-M45' })).not.toMatch(/NaN/);
   });
@@ -236,7 +236,7 @@ describe('Extend', () => {
     expect(until('2026-11-17T12:29:30Z', now)).toBe('in 29 min');
     expect(until('2026-11-18T07:59:00Z', now)).toBe('in 19 h');
     expect(until('2026-11-17T11:00:00Z', now)).toBe('within a minute');
-    expect(expiryWarningText({ id: 'ENG-D4', question: null })).toBe('#ENG-D4 will expire tomorrow; it waits on your answer');
+    expect(expiryWarningText({ id: 'ENG-D4', question: null })).toBe('ENG-D4 will expire tomorrow; it waits on your answer');
   });
 });
 

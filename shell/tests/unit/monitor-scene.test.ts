@@ -438,11 +438,11 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
   it('labels a node with its id and its title, clipped, "Backlog item " dropped; the text drawn is that label', () => {
     const { scene, ctx } = wall();
     const label = scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label;
-    expect(label.startsWith('#ENG-D3848 B008 Remote UI')).toBe(true);
+    expect(label.startsWith('ENG-D3848 B008 Remote UI')).toBe(true);
     expect(label).not.toContain('Backlog item');
     expect(label.endsWith('…')).toBe(true);
     expect(label.length).toBeLessThanOrEqual(32);
-    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D2')!.label).toBe('#ENG-D2 Deliverable 2');
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D2')!.label).toBe('ENG-D2 Deliverable 2');
     const texts: string[] = [];
     (ctx as unknown as Record<string, unknown>).fillText = (s: string) => { texts.push(s); };
     frame(scene, 2000);
@@ -475,15 +475,15 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     const { scene, S } = wall(375, 700);
     scene.setPhone(true);
     S.cam.k = 0.4;
-    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe('#ENG-D3848');
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe('ENG-D3848');
     S.cam.k = 1.2;
-    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label.startsWith('#ENG-D3848 B008')).toBe(true);
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label.startsWith('ENG-D3848 B008')).toBe(true);
   });
 
   it('a desktop window whose wall is narrow (Activity open) still shows the title zoomed out', () => {
     const { scene, S } = wall(660, 700); // 1280 x 800 with the sidebar and Activity open
     S.cam.k = 0.4;
-    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe("#ENG-D3848 B008 Remote UI: xt…");
+    expect(scene.deliverableNodes().find((n) => n.id === 'ENG-D3848')!.label).toBe("ENG-D3848 B008 Remote UI: xte…");
   });
 
   it('draws the label at least 8 px on screen, dimmed when another team is focused', () => {
@@ -493,13 +493,13 @@ describe('no DELIVERABLES panel; the deliverable nodes say "#id title"', () => {
     c.fillText = (text: string) => { fonts.push({ font: String(c.font), alpha: Number(c.globalAlpha), text }); };
     S.cam.k = 0.25;
     frame(scene, 3000);
-    const mine = fonts.find((f) => f.text.startsWith('#ENG-D3848'))!;
+    const mine = fonts.find((f) => f.text.startsWith('ENG-D3848'))!;
     expect(parseFloat(/(\d+(\.\d+)?)px/.exec(mine.font)![1]!) * S.cam.k).toBeGreaterThanOrEqual(8 - 1e-6);
     expect(mine.alpha).toBe(1);
     scene.setTeams([team(7, 'Payments'), team(9, 'Search')]);
     scene.setFocus('tm9');
     fonts.length = 0;
     frame(scene, 3016);
-    expect(fonts.find((f) => f.text.startsWith('#ENG-D3848'))!.alpha).toBeLessThan(1);
+    expect(fonts.find((f) => f.text.startsWith('ENG-D3848'))!.alpha).toBeLessThan(1);
   });
 });

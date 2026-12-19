@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import type { DeliverableItem } from '../../../shared/coreTypes';
 import { MemberStateLabel } from '../faces/faces';
 import { spaced } from './model';
@@ -38,7 +39,7 @@ withDefaults(defineProps<{
       <span class="dim">{{ spaced(hover.name) }} · {{ hover.team }}</span>
     </template>
     <template v-else-if="hover.kind === 'deliverable' && hover.deliverable">
-      <strong>#{{ hover.deliverable.id }} {{ hover.deliverable.title }}</strong>
+      <strong>{{ deliverableIdLabel(hover.deliverable.id) }} {{ hover.deliverable.title }}</strong>
       <span v-if="item" class="dim" data-test="monitor-tip-item">Backlog item <b>{{ item.label }}</b>{{ item.archived ? ' (archived)' : '' }}</span>
       <span :style="{ color: Palette[deliverableLook(hover.deliverable).tone] }">{{ deliverableLook(hover.deliverable).label }}</span>
       <span v-if="hover.deliverable.busy.length" class="dim">{{ hover.deliverable.busy.join(' · ') }}</span>

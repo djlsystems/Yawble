@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed } from 'vue';
 import type { BoardCard } from '../../../shared/coreTypes';
 import MemberAvatar from '../faces/MemberAvatar.vue';
@@ -57,7 +58,7 @@ const leaseTitle = computed(() => {
     </div>
     <div class="meta">
       <span>{{ card.member ? displayName(card.member) : 'Unassigned' }}</span> · <span>{{ card.team }}</span>
-      <span class="muted"> · card {{ card.id }}<template v-if="card.deliverable"> · #{{ card.deliverable }}</template></span>
+      <span class="muted"> · card {{ card.id }}<template v-if="card.deliverable"> · {{ deliverableIdLabel(card.deliverable) }}</template></span>
     </div>
     <div class="foot">
       <span class="status" data-test="card-status" :data-stopped="look.stopped || undefined" :data-waiting="waitingKind" :title="look.hint || undefined">{{ look.label }}</span>

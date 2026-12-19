@@ -165,7 +165,7 @@ describe('the Backlog', () => {
     await flushPromises();
     const rows = w.findAll('[data-test=backlog-team-links]');
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.get('[data-test=backlog-team-deliverable]').text())).toEqual(['deliverable #ENG-D21', 'deliverable #ENG-D30']);
+    expect(rows.map((r) => r.get('[data-test=backlog-team-deliverable]').text())).toEqual(['deliverable ENG-D21', 'deliverable ENG-D30']);
     await rows[1].get('[data-test=backlog-team-deliverable]').trigger('click');
     expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm2', deliverable: 'ENG-D30' });
   });

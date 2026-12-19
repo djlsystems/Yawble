@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { DiffView } from '@yawble/code-browser';
 import type { CommitDiff, CommitFile, CommitFound, CommitShow } from '../../../shared/coreTypes';
@@ -112,7 +113,7 @@ function askGit(focus: 'compare' | 'branch') {
           </template>
           <template v-if="c.made">
             <dt>Made by</dt>
-            <dd data-test="commit-made">{{ spaced(c.made.member) }}<template v-if="c.made.card"> · card {{ c.made.card }}</template><template v-if="c.made.deliverable"> · deliverable #{{ c.made.deliverable }}</template></dd>
+            <dd data-test="commit-made">{{ spaced(c.made.member) }}<template v-if="c.made.card"> · card {{ c.made.card }}</template><template v-if="c.made.deliverable"> · deliverable {{ deliverableIdLabel(c.made.deliverable) }}</template></dd>
           </template>
           <dt>ID</dt><dd><code class="sha" data-test="commit-sha">{{ c.sha }}</code></dd>
         </dl>

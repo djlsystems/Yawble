@@ -102,7 +102,7 @@ describe('ticking deliverables', () => {
     const hit = rows[1].get('td.pk > label.pkhit');
     const box = hit.get('input[type=checkbox][data-test=deliverables-pick]');
     const id = rows[1].attributes('data-wf');
-    expect(box.attributes('aria-label')).toBe(`Select deliverable #${id}`);
+    expect(box.attributes('aria-label')).toBe(`Select deliverable ${id}`);
     await hit.trigger('click');
     const picks = table.emitted('pick') as [DeliverableRow, MouseEvent][];
     expect(picks).toHaveLength(1);
@@ -183,7 +183,7 @@ describe('Assign goal for the ticked deliverables', () => {
     expect(assigns(f)).toHaveLength(4);
     const failed = w.get('[data-test=assign-goal-failed]').text();
     expect(failed).toContain('1 deliverable could not be changed');
-    expect(failed).toContain(`#${refused}`);
+    expect(failed).toContain(refused);
     expect(failed).toContain('that deliverable is gone');
     expect(w.get('[data-test=assign-goal-save]').text()).toBe('Try again');
     f.refuse.clear();
