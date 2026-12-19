@@ -1139,7 +1139,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves = false)
     {
-        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, KillSwitchCap);
+        var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, KillSwitchCap, KillHoldCap);
         if (deviceList) caps.Add(DeviceListLink.Cap);
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
@@ -1174,6 +1174,9 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>The capability: computer.killSwitch (pause every team, stop every run). The cloud tells an older computer apart by it.</summary>
     public const string KillSwitchCap = "killSwitch";
+
+    /// <summary>The capability: this computer keeps the Kill Switch hold (computer.killSwitch with hold, computer.killSwitchOn).</summary>
+    public const string KillHoldCap = "killHold";
 
     /// <summary>Each viewer session's access (full | read) as its latest call said, while the link is connected.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sessionAccess = new(StringComparer.Ordinal);
@@ -1259,7 +1262,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         // Enrolment is a person's browser's: never the site's own session.
         if (refusal is null && method is DeviceKeys.EnrollMethod or DeviceKeys.StatusMethod or DeviceKeys.RemoveMethod && session == HubSession) refusal = DeviceRefusedForSite;
         // Access alone cannot tell an Org Admin from a Workgroup Owner: only the cloud's own kill-switch session may throw it.
-        if (refusal is null && method == "computer.killSwitch" && session != KillSwitchSession) refusal = KillSwitchRefusal;
+        if (refusal is null && method is "computer.killSwitch" or "computer.killSwitchOn" && session != KillSwitchSession) refusal = KillSwitchRefusal;
         if (refusal is not null)
         {
             reply["error"] = new JsonObject { ["code"] = "remote_refused", ["message"] = refusal };

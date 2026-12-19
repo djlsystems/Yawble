@@ -50,6 +50,7 @@ public class UiRouteTests
         bus.usageHoldResume: change
         bus.usageHolds: read
         computer.killSwitch: change
+        computer.killSwitchOn: change
         credentials.remove: change
         credentials.setAnthropicApiKey: change
         credentials.setClaudeSetupToken: change

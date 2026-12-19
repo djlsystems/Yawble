@@ -32,6 +32,7 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var row = TeamRow(team);
+            if (_store.KillHeld()) throw new BusRefusal(KillHeldCode, KillHeldText);
             if (row.Archived) throw new BusRefusal("archived", $"'{team}' is archived; unarchive it first (it comes back paused), then resume it");
             if (_store.DrainOf(row.Id) is { State: Draining })
                 throw new BusRefusal("draining", $"'{team}' is still pausing; cancel that first, then resume it");

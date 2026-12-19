@@ -59,6 +59,16 @@ public sealed partial class BusStore
     public void SetPaused(long teamId, bool paused) =>
         Exec("UPDATE teams SET paused_at = $at WHERE id = $id;", ("$at", paused ? Now() : null), ("$id", teamId));
 
+    /// <summary>Whether the organization's Kill Switch holds every team paused on this computer (0110).</summary>
+    public bool KillHeld() => Scalar<long>("SELECT count(*) FROM kill_switch_hold;") > 0;
+
+    /// <summary>Sets or clears the Kill Switch hold. Setting it twice keeps the first time.</summary>
+    public void SetKillHeld(bool held)
+    {
+        if (held) Exec("INSERT OR IGNORE INTO kill_switch_hold (id, held_at) VALUES (1, $at);", ("$at", Now()));
+        else Exec("DELETE FROM kill_switch_hold;");
+    }
+
     /// <summary>The team's drain (0105): its state ("draining" or "drained"), the state it had before ("running" or "paused") and when it began; null when it is not draining.</summary>
     public (string State, string Prior, string StartedAt)? DrainOf(long teamId)
     {

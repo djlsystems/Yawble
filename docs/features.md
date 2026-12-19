@@ -1942,6 +1942,16 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   Workgroup Owner); the window's own call is unaffected.
   Under device signing `required` that one call (session `kill-switch`, method `computer.killSwitch`) is accepted unsigned, so a locked-down computer can still be stopped; every other unsigned call is still refused.
   The hello lists `killSwitch` in its caps, so the cloud can tell an older computer apart and sends it nothing.
+- The hold (two-position switch, ON and KILL): the cloud's KILL sends `computer.killSwitch` with params `{"hold": true}`
+  (honoured only from the `kill-switch` session; the window's own call never holds). The computer stores the hold (it
+  survives a restart and being offline), then pauses and stops as above, and the answer adds `"held": true`. Without
+  `hold` nothing changes. While held, no team can be resumed on any path (the window, the companion and Concierge
+  tools, the cloud's calls, cancelling a pause that would resume): the refusal has code `kill_switch_held` and the text
+  "The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud." Pausing stays allowed.
+- `computer.killSwitchOn` (params `{}`, session `kill-switch` only, accepted unsigned under required signing, a change)
+  clears the hold, resumes nothing (people resume teams by hand) and answers `{"held": false}`; sending it again is
+  harmless. The hello lists `killHold` in its caps for this. `teams.list` rows carry `killHeld`, and a paused team's page
+  shows the refusal text in its paused banner while the hold is on.
 
 ## Settings
 

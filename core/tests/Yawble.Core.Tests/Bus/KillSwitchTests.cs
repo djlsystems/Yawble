@@ -193,4 +193,70 @@ public class KillSwitchTests
         Assert.Equal("team", failed[1]!["kind"]!.GetValue<string>());
         await Task.CompletedTask;
     }
+
+    [Fact]
+    public async Task TheHold_IsSetByKillWithHold_RefusesEveryResume_AndSurvivesARestart()
+    {
+        var (db, engine) = await Two(new ScriptedRunner());
+        try
+        {
+            Assert.False(await engine.KillHeldAsync(Ct));
+            var result = await engine.KillSwitchAsync(Ct, hold: true);
+            Assert.True(result.Held);
+            Assert.Equal(2, result.TeamsPaused);
+            Assert.True(await engine.KillHeldAsync(Ct));
+
+            var refused = await Assert.ThrowsAsync<BusRefusal>(() => engine.ResumeTeamAsync("Alpha", Ct));
+            Assert.Equal("kill_switch_held", refused.Code);
+            Assert.Equal("The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud.", refused.Message);
+            Assert.All(await engine.TeamsAsync(Ct), t => Assert.True(t.Paused));
+
+            // Pausing stays allowed.
+            await engine.PauseTeamAsync("Alpha", Ct);
+        }
+        finally { await engine.DisposeAsync(); }
+
+        // A restart: the same database, a new engine.
+        var again = Engine(db, new ScriptedRunner());
+        try
+        {
+            Assert.True(await again.KillHeldAsync(Ct));
+            await Assert.ThrowsAsync<BusRefusal>(() => again.ResumeTeamAsync("Beta", Ct));
+        }
+        finally { await again.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task KillWithoutHold_IsAsToday_AndTeamsResumeByHand()
+    {
+        var (_, engine) = await Two(new ScriptedRunner());
+        try
+        {
+            var result = await engine.KillSwitchAsync(Ct);
+            Assert.False(result.Held);
+            Assert.False(await engine.KillHeldAsync(Ct));
+            await engine.ResumeTeamAsync("Alpha", Ct);
+            Assert.False((await engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Paused);
+        }
+        finally { await engine.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task On_ClearsTheHold_ResumesNothing_AndIsIdempotent()
+    {
+        var (_, engine) = await Two(new ScriptedRunner());
+        try
+        {
+            await engine.KillSwitchAsync(Ct, hold: true);
+            await engine.KillSwitchOnAsync(Ct);
+            Assert.False(await engine.KillHeldAsync(Ct));
+            Assert.All(await engine.TeamsAsync(Ct), t => Assert.True(t.Paused));
+            await engine.KillSwitchOnAsync(Ct);
+            Assert.False(await engine.KillHeldAsync(Ct));
+
+            await engine.ResumeTeamAsync("Alpha", Ct);
+            Assert.False((await engine.TeamsAsync(Ct)).Single(t => t.Name == "Alpha").Paused);
+        }
+        finally { await engine.DisposeAsync(); }
+    }
 }

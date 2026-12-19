@@ -1,8 +1,10 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Yawble.Core.Bus;
 using Yawble.Core.Link;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 
 namespace Yawble.Core.Tests.Link;
@@ -227,6 +229,34 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task TheKillSwitchOn_RunsOnlyOnTheKillSwitchSession_AndUnsignedUnderRequiredSigning()
+    {
+        await using var fx = new Fixture();
+        var ok = await fx.CallAsync("kill-switch", 1, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Null(ok["error"]);
+        Assert.Equal(["computer.killSwitchOn"], fx.Calls);
+
+        var other = await fx.CallAsync("v2", 2, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Equal("remote_refused", other["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(CloudLink.KillSwitchRefusal, other["error"]!["message"]!.GetValue<string>());
+
+        var visitor = await fx.CallAsync("kill-switch", 3, "computer.killSwitchOn", new JsonObject(), "read");
+        Assert.Equal(Visitor, visitor["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(["computer.killSwitchOn"], fx.Calls);
+
+        Assert.True(RemoteAccess.OnAllowList("computer.killSwitchOn"));
+        Assert.Equal("killHold", CloudLink.KillHoldCap);
+        Assert.True(DeviceKeys.AlwaysUnsigned("computer.killSwitchOn", CloudLink.KillSwitchSession, RemoteAccess.Full));
+        Assert.False(DeviceKeys.AlwaysUnsigned("computer.killSwitchOn", "v2", RemoteAccess.Full));
+
+        fx.Link.Devices.SetSigning(new JsonObject { ["mode"] = DeviceKeys.Required });
+        var unsigned = await fx.CallAsync("kill-switch", 4, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Null(unsigned["error"]);
+        var otherUnsigned = await fx.CallAsync("v2", 5, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Equal(DeviceKeys.UnsignedCode, otherUnsigned["error"]!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task UnderRequiredSigning_TheKillSwitchSessionsKill_RunsUnsigned_AndNothingElseDoes()
     {
         await using var fx = new Fixture();
@@ -251,6 +281,98 @@ public class RemoteAccessLevelTests
         Assert.False(DeviceKeys.AlwaysUnsigned("computer.killSwitch", "v2", RemoteAccess.Full));
         Assert.False(DeviceKeys.AlwaysUnsigned("computer.killswitch", CloudLink.KillSwitchSession, RemoteAccess.Full));
         Assert.False(DeviceKeys.AlwaysUnsigned("teams.pause", CloudLink.KillSwitchSession, RemoteAccess.Full));
+    }
+
+    /// <summary>The real computer.killSwitch route on a real engine; the link's dispatcher calls it as the link's actor.</summary>
+    private static Route KillRoute(BusEngine bus)
+    {
+        var routes = new RouteTable();
+        new TeamRoutes(bus, null!, null!).Register(routes);
+        return routes.Find("computer.killSwitch")!;
+    }
+
+    private static Func<string, JsonObject?, CancellationToken, Task<JsonNode?>> Through(Route route) =>
+        (_, p, ct) => route.Handler(new Yawble.Core.Ipc.RpcArgs(p), ct);
+
+    [Fact]
+    public async Task KillSwitchWithHold_FromTheKillSwitchSession_SetsTheHold_AndSaysHeld()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        await using var fx = new Fixture(Through(KillRoute(bus)));
+
+        var sent = await fx.CallAsync("kill-switch", 1, "computer.killSwitch", new JsonObject { ["hold"] = true }, "full");
+        Assert.Null(sent["error"]);
+        Assert.True(sent["result"]!["held"]!.GetValue<bool>());
+        Assert.True(await bus.KillHeldAsync(Ct));
+    }
+
+    [Fact]
+    public async Task KillSwitchWithHold_FromAnotherLinkSession_IsRefused_AndSetsNoHold()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        await using var fx = new Fixture(Through(KillRoute(bus)));
+
+        var sent = await fx.CallAsync("v2", 1, "computer.killSwitch", new JsonObject { ["hold"] = true }, "full");
+        Assert.Equal("remote_refused", sent["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(CloudLink.KillSwitchRefusal, sent["error"]!["message"]!.GetValue<string>());
+        Assert.Null(sent["result"]);
+        Assert.False(await bus.KillHeldAsync(Ct));
+    }
+
+    [Fact]
+    public async Task KillSwitchWithHold_FromTheWindowsOwnRoute_SetsNoHold_AndHasNoHeldField()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        var route = KillRoute(bus);
+
+        // No actor (the window's own call), and the same call as another cloud session would reach the route.
+        var local = (await route.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject { ["hold"] = true }), Ct))!.AsObject();
+        Assert.False(local.ContainsKey("held"));
+        Assert.False(await bus.KillHeldAsync(Ct));
+
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("v", "full", "v2")))
+        {
+            var other = (await route.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject { ["hold"] = true }), Ct))!.AsObject();
+            Assert.False(other.ContainsKey("held"));
+        }
+        Assert.False(await bus.KillHeldAsync(Ct));
+    }
+
+    [Fact]
+    public async Task KillSwitchOnRoute_RefusesTheWindowAndOtherSessions_AndClearsTheHoldOnlyInTheKillSwitchSession()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        var routes = new RouteTable();
+        new TeamRoutes(bus, null!, null!).Register(routes);
+        var on = routes.Find("computer.killSwitchOn")!;
+        await bus.KillSwitchAsync(Ct, true);
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (a) no actor: the window's own route table.
+        var local = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct));
+        Assert.Equal("remote_refused", local.Code);
+        Assert.Equal(CloudLink.KillSwitchRefusal, local.Message);
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (b) a cloud actor in another session.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("v", "full", "v2")))
+        {
+            var other = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct));
+            Assert.Equal("remote_refused", other.Code);
+        }
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (c) the kill-switch session.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("v", "full", CloudLink.KillSwitchSession)))
+        {
+            var ok = (await on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct))!.AsObject();
+            Assert.False(ok["held"]!.GetValue<bool>());
+        }
+        Assert.False(await bus.KillHeldAsync(Ct));
     }
 
     [Fact]
@@ -305,7 +427,7 @@ public class RemoteAccessLevelTests
     {
         var hello = CloudLink.Hello();
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
-        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch", "killHold"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
         Assert.NotNull(hello["name"]);
         Assert.NotNull(hello["os"]);
         Assert.NotNull(hello["version"]);
@@ -725,14 +847,14 @@ public class RemoteAccessLevelTests
         /// <summary>When set, the dispatcher waits for it before it answers, so calls can overlap.</summary>
         public Task? Hold { get; set; }
 
-        public Fixture()
+        public Fixture(Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>? dispatch = null)
         {
-            Link = new CloudLink(_dir.Dir, async (method, _, _) =>
+            Link = new CloudLink(_dir.Dir, dispatch ?? (async (method, _, _) =>
             {
                 if (Hold is { } h) await h;
                 lock (Calls) Calls.Add(method);
                 return method == "core.getInfo" ? Info() : new JsonObject { ["echo"] = method };
-            }, new AppEvents());
+            }), new AppEvents());
         }
 
         public static JsonNode Info() => new JsonObject { ["product"] = "Yawble", ["version"] = "test" };
