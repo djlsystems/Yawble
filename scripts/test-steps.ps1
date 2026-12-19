@@ -1,0 +1,104 @@
+# The steps of the desktop repository's full test run, for scripts/test.ps1. Dot-source it. Nothing here runs a step;
+# scripts/tests/test-steps.tests.ps1 checks the table offline. The steps and their order follow scripts/test-all.sh
+# (the Mac and Linux run); a test there keeps the two in step.
+# Written for Windows PowerShell 5.1 as well as PowerShell 7.
+#
+# A step: Name; Dir (where it runs); Parse (how its results are read: mtp = dotnet test --output detailed lines,
+# vitest / playwright = the run-folder reporter on its command line, none = only its exit code); Command (program and
+# arguments); Needs (package folders whose node_modules must exist first).
+
+# The steps, in run order. -RunDir: the run folder (the .NET test steps write TRX files to <RunDir>\trx; without one
+# they write none). -NoBuild $false: the build step is not in the run, so the .NET steps build for themselves.
+# -Filter: full test names separated by |, for the core step only.
+function Get-TestSteps {
+    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true)
+    $noBuildFlag = if ($NoBuild) { @('--no-build') } else { @() }
+    $trx = if ($RunDir) { @('--report-trx', '--results-directory', (Join-Path $RunDir 'trx')) } else { @() }
+    $dotnetTest = {
+        param([string]$Project)
+        @('dotnet', 'test', '--project', $Project, '-c', 'Debug') + $noBuildFlag +
+            @('--output', 'detailed', '--no-ansi', '--no-progress') + $trx + @('--hangdump', '--hangdump-timeout', '10m')
+    }
+    $coreCommand = & $dotnetTest 'core/tests/Yawble.Core.Tests'
+    $names = @(Split-TestNames $Filter)
+    if ($names.Count -gt 0) {
+        # The VSTest filter syntax: xunit's MTP runner takes one such filter, and | joins full names.
+        $coreCommand += @('--filter', (($names | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'))
+    }
+    $gate = @('dotnet', 'run', '--project', 'core/tools/Yawble.SandboxCheck') + $noBuildFlag
+    if ($env:YAWBLE_GATE_ARGS) { $gate += @('--') + @($env:YAWBLE_GATE_ARGS.Trim() -split '\s+') }
+
+    # The PowerShell test files run in the same PowerShell edition as the caller.
+    $posh = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
+    $poshExe = Join-Path $PSHOME "$posh.exe"
+    if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = $posh }
+    $psTests = @('release-functions.tests.ps1', 'test-steps.tests.ps1') | ForEach-Object {
+        "`$global:LASTEXITCODE = 0; & '$((Join-Path $Root "scripts/tests/$_").Replace("'", "''"))'; if (`$LASTEXITCODE -ne 0) { `$failed = `$LASTEXITCODE }"
+    }
+    $psCommand = (@('$failed = 0') + $psTests + @('exit $failed')) -join '; '
+
+    $vitest = @('npx', 'vitest', 'run', '--reporter=default', "--reporter=$(Join-Path $Root 'scripts/test-run/vitest-reporter.mjs')")
+    $shell = Join-Path $Root 'shell'
+    $codeBrowser = Join-Path $Root 'code-browser'
+    $packaging = Join-Path $Root 'packaging'
+
+    $table = @(
+        @{ Name = 'build'; Dir = $Root; Parse = 'none'; Command = @('dotnet', 'build', 'Yawble.slnx', '-c', 'Debug') },
+        @{ Name = 'core'; Dir = $Root; Parse = 'mtp'; Command = $coreCommand },
+        @{ Name = 'bridge'; Dir = $Root; Parse = 'mtp'; Command = (& $dotnetTest 'bridge/tests/Yawble.Bridge.Tests') },
+        @{ Name = 'codebrowser-dotnet'; Dir = $Root; Parse = 'mtp'; Command = (& $dotnetTest 'core/tests/Yawble.CodeBrowser.Tests') },
+        @{ Name = 'sandbox-gate'; Dir = $Root; Parse = 'none'; Command = $gate },
+        @{ Name = 'release-functions'; Dir = $Root; Parse = 'none'; Command = @($poshExe, '-NoProfile', '-Command', $psCommand) },
+        @{ Name = 'script-tests'; Dir = $Root; Parse = 'none'; Command = @('node', '--test', '--test-concurrency=1',
+                'scripts/tests/build-version-stamp.test.mjs',
+                'scripts/tests/release-platform.test.mjs',
+                'scripts/tests/catalog-snapshot.test.mjs',
+                'scripts/tests/agent-checksums-sign.test.mjs',
+                'scripts/tests/test-run-folder.test.mjs',
+                'scripts/tests/test-run-parse.test.mjs',
+                'scripts/tests/test-run-cli.test.mjs',
+                'scripts/tests/test-run-reporters.test.mjs',
+                'packaging/tests/nsis-include.test.mjs',
+                'packaging/tests/windows-signing.test.mjs') },
+        @{ Name = 'code-browser'; Dir = $codeBrowser; Parse = 'vitest'; Command = $vitest; Needs = @($codeBrowser) },
+        # Copies Electron from shell/node_modules and needs packaging's own packages (@electron/asar).
+        @{ Name = 'fuses'; Dir = $packaging; Parse = 'none'; Command = @('node', '--test', 'tests/fuses.test.mjs'); Needs = @($shell, $packaging) },
+        @{ Name = 'typecheck'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'typecheck'); Needs = @($shell) },
+        @{ Name = 'lint'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'lint'); Needs = @($shell) },
+        @{ Name = 'shell-build'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'build'); Needs = @($shell) },
+        @{ Name = 'shell'; Dir = $shell; Parse = 'vitest'; Command = $vitest; Needs = @($shell) },
+        @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell); Command = @('npx', 'playwright', 'test',
+                "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
+    )
+    foreach ($s in $table) {
+        if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }
+        [pscustomobject]$s
+    }
+}
+
+# Full test names from "a|b|c": trimmed, empty ones dropped.
+function Split-TestNames {
+    param([string]$Filter)
+    if (-not $Filter) { return @() }
+    return @($Filter -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+# The steps named in -Only (names may come comma-separated in one string), in table order; every step when -Only is
+# empty. An unknown name throws before anything runs.
+function Select-TestSteps {
+    param([object[]]$Steps, [string[]]$Only)
+    $names = @($Only | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($names.Count -eq 0) { return @($Steps) }
+    $known = @($Steps | ForEach-Object { $_.Name })
+    $unknown = @($names | Where-Object { $known -notcontains $_ })
+    if ($unknown.Count -gt 0) { throw "Unknown step: $($unknown -join ', '). The steps: $($known -join ', ')." }
+    return @($Steps | Where-Object { $names -contains $_.Name })
+}
+
+# What test-run.mjs suite is told to parse: vitest and Playwright steps carry their own reporter, so the recorder
+# reads nothing from them.
+function Get-RecorderParse {
+    param([string]$Parse)
+    if ($Parse -eq 'vitest' -or $Parse -eq 'playwright' -or -not $Parse) { return 'none' }
+    return $Parse
+}

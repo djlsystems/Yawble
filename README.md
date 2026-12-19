@@ -169,6 +169,21 @@ On Linux without a display the window tests run under `xvfb-run`; where Chromium
 (containers, Ubuntu 24.04's AppArmor default) set `YAWBLE_E2E_NO_SANDBOX=1`. That switch exists only in the test
 harness.
 
+On Windows the full run is:
+
+```powershell
+pwsh scripts/test.ps1                          # every step
+pwsh scripts/test.ps1 -Only build,core         # the named steps, in run order
+pwsh scripts/test.ps1 -Only build,core -Filter 'Ns.Class.TestA|Ns.Class.TestB'   # only those core tests
+```
+
+It runs the same steps as `scripts/test-all.sh` (`build`, `core`, `bridge`, `codebrowser-dotnet`, `sandbox-gate`,
+`release-functions`, `script-tests`, `code-browser`, `fuses`, `typecheck`, `lint`, `shell-build`, `shell`, `e2e`;
+the table is `scripts/test-steps.ps1`). Every chosen step runs; the exit code is the first failing step's. Each run is
+recorded in a run folder under `~/yawble-runs/test-runs` (or `YAWBLE_TEST_RUNS`), named
+`<UTC yyyyMMdd-HHmmss>-desktop-<short commit>`: `run.json`, `events.jsonl` (one line per test as it ends),
+`summary.json`, `failed.json` and the .NET TRX files in `trx/`. A package without `node_modules` gets `npm ci` first.
+
 Pieces on their own:
 
 ```bash
