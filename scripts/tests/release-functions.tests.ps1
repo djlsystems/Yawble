@@ -79,7 +79,8 @@ foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_R
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("yawble-release-suites-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 # A stand-in step: node fake.js <code> <rerun code> [failed names...]. It appends the suite name test-run.mjs gives it
-# to $env:FAKE_MARK, prints a `failed <name> (1s)` result line per name when it fails, and exits with the code (the
+# to $env:FAKE_MARK, prints a `failed <name> (1s)` result line per name when it fails (indented, which the recorder
+# does not read as a result line, for a name given as "indent:<name>"), and exits with the code (the
 # rerun code when it runs as the step "core (rerun)").
 $fake = Join-Path $tmp 'fake.js'
 Set-Content -LiteralPath $fake -Encoding ASCII -Value @(
@@ -89,7 +90,7 @@ Set-Content -LiteralPath $fake -Encoding ASCII -Value @(
     "fs.appendFileSync(process.env.FAKE_MARK, suite + ';');",
     "const exit = Number(suite === 'core (rerun)' ? rerunCode : code);",
     "console.log('fake ' + suite);",
-    "if (exit !== 0) for (const n of names) console.log('failed ' + n + ' (1s)');",
+    "if (exit !== 0) for (const n of names) console.log(n.startsWith('indent:') ? '  failed ' + n.slice(7) + ' (1s)' : 'failed ' + n + ' (1s)');",
     "process.exit(exit);"
 )
 function Set-ReleaseTable([hashtable]$Codes, [string[]]$CoreFailed = @(), [int]$RerunCode = 0) {
@@ -182,6 +183,14 @@ try {
     Set-ReleaseTable @{ build = 1 }
     $r = Invoke-Suites (Join-Path $tmp 'runs-build')
     Check 'build fails: refused first' "$($r.Thrown) | $($r.Ran)" 'The build failed (exit code 1). | build'
+
+    # Recorded, but the recorder saw no failed test (here: indented result lines it does not read): the names come from
+    # the core output, and the rerun still happens.
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('indent:Y.D.W', 'indent:Y.D.X') -RerunCode 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-unparsed')
+    Check 'recorder names none: nothing thrown' $r.Thrown ''
+    Check 'recorder names none: the names come from the output' (@($r.Out | Where-Object { $_ -like 'Rerunning alone*' }) -join '') 'Rerunning alone, once: Y.D.W, Y.D.X'
+    Check 'recorder names none: the rerun is recorded in the run' "$($r.Folders) $($r.Run.exitCode) | $($r.Suites)" '1 0 | build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
 
     # No run folder (the recorder cannot start one: its root is a file): the suites still run, and the failed names
     # come from the core output.

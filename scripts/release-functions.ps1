@@ -79,8 +79,8 @@ function Get-FailedTestNames {
 # its own test.ps1 call that joins the run, so the first failure stops there and throws "<What> failed (exit code N).".
 # A few core tests are timing-sensitive under full load: when 1 to 3 core tests fail, they are rerun ONCE on their own,
 # by name, as the step "core (rerun)" of the same run; the release goes on only if every one of them then passes, with
-# a warning naming them. The failed names come from the run folder (test-run.mjs failed); when the recorder cannot
-# start a run, the suites still run, unrecorded, and the names come from the core output.
+# a warning naming them. The failed names come from the run folder (test-run.mjs failed), else from the core output
+# (the recorder could not start a run, or named none). Without a run folder the suites still run, unrecorded.
 # Prints the markers the release window reads: == Release functions ==, == Core suite ==, == Shell suite ==.
 function Invoke-ReleaseSuites {
     param([string]$Root, [string]$Commit)
@@ -137,7 +137,10 @@ function Invoke-ReleaseSuites {
         $code = & $runSteps 'core'
         if ($code -ne 0) {
             $exitCode = $code
-            $found = if ($runDir) { @(& node $recorder failed --suite core) } else { @(Get-FailedTestNames -Lines $lines.ToArray()) }
+            # From the run folder; when it names none (unrecorded, or the recorder stopped part way), from the output.
+            $found = @()
+            if ($runDir) { $found = @(& node $recorder failed --suite core | Where-Object { "$_".Trim() }) }
+            if ($found.Count -eq 0) { $found = @(Get-FailedTestNames -Lines $lines.ToArray()) }
             # A theory's rows are one test by name (a rerun by name runs every row).
             $failed = @($found | ForEach-Object { ("$_" -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
             if ($failed.Count -eq 0 -or $failed.Count -gt 3) {
