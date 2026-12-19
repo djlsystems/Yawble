@@ -69,8 +69,16 @@ Check 'no build step: no --no-build anywhere' (@($selfBuilt | Where-Object { $_.
 Check 'no build step: core is otherwise the same' ((Find-Step $selfBuilt 'core').Command -join ' ') ($core.Command -join ' ').Replace(' --no-build', '')
 
 # -Filter: full test names separated by |, for the core step only.
+# A FullyQualifiedName never holds theory arguments, so each name is taken up to its first "(" (failed.json names
+# failed tests with their arguments).
 $filtered = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Filter 'A.B.C|D.E.F(x: 1)')
-Check 'filter: core gets a VSTest filter of full names' ((Find-Step $filtered 'core').Command[-2..-1] -join ' ') '--filter FullyQualifiedName=A.B.C|FullyQualifiedName=D.E.F(x: 1)'
+Check 'filter: core gets a VSTest filter of full names, theory arguments dropped' ((Find-Step $filtered 'core').Command[-2..-1] -join ' ') '--filter FullyQualifiedName=A.B.C|FullyQualifiedName=D.E.F'
+$theory = Find-Step @(Get-TestSteps -Root $root -Filter 'X.Y.Method(name: "a", n: 1)|X.Y.Method(name: "b", n: 2)') 'core'
+Check 'filter: two rows of one theory give one filter term' $theory.Command[-1] 'FullyQualifiedName=X.Y.Method'
+$piped = Find-Step @(Get-TestSteps -Root $root -Filter 'X.Y.M(line: "a|b (c")|X.Y.N') 'core'
+Check 'filter: a | inside theory arguments does not split the name' $piped.Command[-1] 'FullyQualifiedName=X.Y.M|FullyQualifiedName=X.Y.N'
+$odd = Find-Step @(Get-TestSteps -Root $root -Filter 'A.B!C&D=E~F\G)H') 'core'
+Check 'filter: VSTest filter operators in a name are escaped' $odd.Command[-1] 'FullyQualifiedName=A.B\!C\&D\=E\~F\\G\)H'
 Check 'filter: other steps are unchanged' ((Find-Step $filtered 'bridge').Command -join ' ') ((Find-Step $steps 'bridge').Command -join ' ')
 Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -Root $root -Filter ' A.B | |C.D ') 'core').Command[-1]) 'FullyQualifiedName=A.B|FullyQualifiedName=C.D'
 

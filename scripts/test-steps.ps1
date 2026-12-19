@@ -22,8 +22,7 @@ function Get-TestSteps {
     $coreCommand = & $dotnetTest 'core/tests/Yawble.Core.Tests'
     $names = @(Split-TestNames $Filter)
     if ($names.Count -gt 0) {
-        # The VSTest filter syntax: xunit's MTP runner takes one such filter, and | joins full names.
-        $coreCommand += @('--filter', (($names | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'))
+        $coreCommand += @('--filter', (ConvertTo-TestFilter $names))
     }
     $gate = @('dotnet', 'run', '--project', 'core/tools/Yawble.SandboxCheck') + $noBuildFlag
     if ($env:YAWBLE_GATE_ARGS) { $gate += @('--') + @($env:YAWBLE_GATE_ARGS.Trim() -split '\s+') }
@@ -76,11 +75,42 @@ function Get-TestSteps {
     }
 }
 
-# Full test names from "a|b|c": trimmed, empty ones dropped.
+# Full test names from "a|b|c": trimmed, empty ones dropped. A | inside a name's theory arguments (within its
+# parentheses or a quoted string) does not split it.
 function Split-TestNames {
     param([string]$Filter)
     if (-not $Filter) { return @() }
-    return @($Filter -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $names = New-Object System.Collections.Generic.List[string]
+    $current = New-Object System.Text.StringBuilder
+    $depth = 0
+    $quoted = $false
+    for ($i = 0; $i -lt $Filter.Length; $i++) {
+        $c = $Filter[$i]
+        if ($quoted) {
+            if ($c -eq '\' -and $i + 1 -lt $Filter.Length) { [void]$current.Append($c); $i++; $c = $Filter[$i] }
+            elseif ($c -eq '"') { $quoted = $false }
+        } elseif ($c -eq '"') { $quoted = $true }
+        elseif ($c -eq '(') { $depth++ }
+        elseif ($c -eq ')' -and $depth -gt 0) { $depth-- }
+        elseif ($c -eq '|' -and $depth -eq 0) {
+            $names.Add($current.ToString())
+            [void]$current.Clear()
+            continue
+        }
+        [void]$current.Append($c)
+    }
+    $names.Add($current.ToString())
+    return @($names | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+# The VSTest filter (xunit's MTP runner takes one) for full test names: FullyQualifiedName=a|FullyQualifiedName=b.
+# A FullyQualifiedName holds no theory arguments, so each name is taken up to its first "(" and rows of one theory
+# give one term. Characters the filter syntax reads as operators are escaped with a backslash.
+function ConvertTo-TestFilter {
+    param([string[]]$Names)
+    $methods = @($Names | ForEach-Object { ($_ -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $terms = $methods | ForEach-Object { 'FullyQualifiedName=' + ($_ -replace '([()&|!=\\~])', '\$1') }
+    return ($terms -join '|')
 }
 
 # The steps named in -Only (names may come comma-separated in one string), in table order; every step when -Only is
