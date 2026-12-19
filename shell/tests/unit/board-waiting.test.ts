@@ -88,6 +88,11 @@ describe('the Kanban card', () => {
     expect(w.get('[data-test=card-status]').attributes('title')).toBe(Hint);
   });
 
+  it('names an identifier deliverable "ENG-D12" and an old integer one "#12"', () => {
+    expect(mount(BoardCardItem, { props: { card: card() } }).text()).toContain('card 9101 · ENG-D12');
+    expect(mount(BoardCardItem, { props: { card: card({ deliverable: 12 }) } }).text()).toContain('card 9101 · #12');
+  });
+
   it('a Done card and a card without waiting: no hover, no hint, as today', () => {
     for (const c of [card({ status: 'done', lane: 'done' }), card()]) {
       const w = mount(BoardCardItem, { props: { card: c } });
@@ -174,6 +179,16 @@ describe('the board, the card dialog and the Concierge prompt', () => {
     expect(status(9103)).toBe('Done');
     expect(status(9104)).toBe('Handed back');
     w.unmount();
+  });
+
+  it('the dialog names an identifier deliverable "ENG-D12" and an old integer one "#12"', async () => {
+    for (const [id, text] of [['ENG-D12', 'deliverable ENG-D12'], [12, 'deliverable #12']] as const) {
+      const api = { call: async (m: string) => (m === 'board.card' ? detail({ deliverable: id }) : null), onEvent: () => () => {} } as unknown as YawbleApi;
+      const w = mount(CardPanel, { props: { id: 9101, lanes: [...lanes], api } });
+      await flushPromises();
+      expect(w.text()).toContain(text);
+      w.unmount();
+    }
   });
 
   it('the dialog: the label in its chip with the hover; Discuss with the Concierge says the same label', async () => {

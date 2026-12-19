@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import type { Goal, DeliverableRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { ago } from '../board/cards';
@@ -66,14 +67,14 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
     <tbody>
       <tr v-for="w in rows" :key="w.id" :class="[statusLook(w).status, { sel: selected === w.id, cur: cursor === w.id, fresh: fresh.has(w.id), working: w.working, picked: picked.has(w.id) }]"
         :aria-selected="selected === w.id" :data-wf="w.id" :data-status="w.status" data-test="deliverables-row" @click="emit('select', w)">
-        <td v-if="!readOnly" class="pk" @click.stop><label class="pkhit"><input type="checkbox" :checked="picked.has(w.id)" :aria-label="`Select deliverable #${w.id}`"
+        <td v-if="!readOnly" class="pk" @click.stop><label class="pkhit"><input type="checkbox" :checked="picked.has(w.id)" :aria-label="`Select deliverable ${deliverableIdLabel(w.id)}`"
           data-test="deliverables-pick" @click="emit('pick', w, $event)" /></label></td>
         <td class="st" :title="statusTip(w)">
           <span class="st-in"><DeliverableStatusIcon :deliverable="w" /><span class="st-word" data-test="deliverables-status">{{ statusLook(w).label }}</span></span>
           <StallLine class="st-stall" :stall="w.stall" />
         </td>
         <td class="ttl">
-          <span class="wid mono">#<template v-for="(p, i) in highlight(String(w.id), q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
+          <span class="wid mono"><template v-if="deliverableIdLabel(w.id).startsWith('#')">#</template><template v-for="(p, i) in highlight(String(w.id), q)" :key="i"><mark v-if="p.hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
           <span v-if="w.retroOf != null" class="retro-tag" data-test="deliverables-retro-tag" :title="`The retrospective of deliverable ${w.retroOf}`">Retro of {{ w.retroOf }}</span>
           <span class="wtitle" data-test="deliverables-title"><template v-for="(p, i) in highlight(w.title, q)" :key="i"><mark v-if="p.hit" data-test="deliverables-hit">{{ p.text }}</mark><template v-else>{{ p.text }}</template></template></span>
         </td>

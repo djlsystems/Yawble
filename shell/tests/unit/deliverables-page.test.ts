@@ -347,7 +347,7 @@ describe('the Deliverables page', () => {
     expect(w.find('[data-test=deliverable-pane-extend]').exists()).toBe(true);
     expect(w.find('[data-test=deliverable-pane-stop]').exists()).toBe(false);
     await w.get('[data-test=deliverable-pane-nudge]').trigger('click');
-    expect(confirmState.value?.message).toContain('Nudge #ENG-D13');
+    expect(confirmState.value?.message).toContain('Nudge ENG-D13');
     confirmState.value!.resolve(false);
     await flushPromises();
     expect(f.calls.map((c) => c.method)).not.toContain('bus.nudgeDeliverable');

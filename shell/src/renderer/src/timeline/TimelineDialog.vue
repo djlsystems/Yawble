@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { TIMELINE_GET, type Ident, type Timeline, type TimelineBand } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -66,7 +67,7 @@ const isCard = computed(() => target.value?.kind === 'card');
 const title = computed(() => {
   const t = target.value;
   if (!t) return '';
-  return `${t.kind === 'card' ? `Card ${t.id}` : `Deliverable #${t.id}`} · time`;
+  return `${t.kind === 'card' ? `Card ${t.id}` : `Deliverable ${deliverableIdLabel(t.id)}`} · time`;
 });
 const overall = computed(() => (time.value ? liveOverallMs(time.value, now.value) : 0));
 

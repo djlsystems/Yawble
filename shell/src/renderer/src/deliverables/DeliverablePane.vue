@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import type { TeamUid } from '../../../shared/coreTypes';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
@@ -95,10 +96,10 @@ const canExtend = computed(() => w.value.state === 'open' && !!w.value.expiresAt
 const canClose = computed(() => w.value.state === 'open');
 interface Action { id: 'nudge' | 'extend' | 'stop' | 'close'; method: 'bus.nudgeDeliverable' | typeof DELIVERABLE_EXTEND | 'bus.stopDeliverable' | 'bus.closeDeliverable'; ask: string; ok: string; danger?: boolean; doing: string }
 const Actions: Record<Action['id'], Action> = {
-  nudge: { id: 'nudge', method: 'bus.nudgeDeliverable', ask: 'Nudge #{id}? Its Manager is told to pick it up.', ok: 'Nudge', doing: 'Nudging…' },
-  extend: { id: 'extend', method: DELIVERABLE_EXTEND, ask: 'Extend #{id}? Its expiry clock starts again.', ok: 'Extend', doing: 'Extending…' },
-  stop: { id: 'stop', method: 'bus.stopDeliverable', ask: 'Stop what runs in #{id} now? The deliverable stays open.', ok: 'Stop', danger: true, doing: 'Stopping…' },
-  close: { id: 'close', method: 'bus.closeDeliverable', ask: 'Close #{id} without declaring it complete?', ok: 'Close it', danger: true, doing: 'Closing…' },
+  nudge: { id: 'nudge', method: 'bus.nudgeDeliverable', ask: 'Nudge {id}? Its Manager is told to pick it up.', ok: 'Nudge', doing: 'Nudging…' },
+  extend: { id: 'extend', method: DELIVERABLE_EXTEND, ask: 'Extend {id}? Its expiry clock starts again.', ok: 'Extend', doing: 'Extending…' },
+  stop: { id: 'stop', method: 'bus.stopDeliverable', ask: 'Stop what runs in {id} now? The deliverable stays open.', ok: 'Stop', danger: true, doing: 'Stopping…' },
+  close: { id: 'close', method: 'bus.closeDeliverable', ask: 'Close {id} without declaring it complete?', ok: 'Close it', danger: true, doing: 'Closing…' },
 };
 /** The pane's own question while it is on screen: closed (as Cancel) when access turns read-only, the deliverable
  *  changes or the pane goes, so a Visitor's OK never acts. */
@@ -114,7 +115,7 @@ onBeforeUnmount(cancelAsk);
 async function act(a: Action) {
   if (busy.value || props.readOnly) return;
   const id = w.value.id;
-  const answer = confirmDialog({ message: a.ask.replace('{id}', String(id)), okLabel: a.ok, danger: a.danger });
+  const answer = confirmDialog({ message: a.ask.replace('{id}', deliverableIdLabel(id)), okLabel: a.ok, danger: a.danger });
   const q = confirmState.value;
   asking = q;
   const ok = await answer;
@@ -136,7 +137,7 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
     <div class="phead">
       <DeliverableStatusIcon :deliverable="w" :size="18" />
       <span class="word" :style="{ color: look.tone }" :title="statusTip(w)" data-test="deliverable-pane-status">{{ look.label }}</span>
-      <span class="mono muted">#{{ w.id }}</span>
+      <span class="mono muted">{{ deliverableIdLabel(w.id) }}</span>
       <span class="grow" />
       <button v-if="phone" class="tool back" title="Back to the deliverables" data-test="deliverable-pane-back" @click="emit('close')">← Deliverables</button>
       <button v-else class="tool" title="Close (Esc)" aria-label="Close" data-test="deliverable-pane-close" @click="emit('close')"><Icon name="close" :size="16" /></button>

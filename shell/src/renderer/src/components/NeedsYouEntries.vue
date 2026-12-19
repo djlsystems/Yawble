@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import { DELIVERABLE_EXTEND, type NeedsYouBlocked, type NeedsYouEntry, type NeedsYouStalled } from '../../../shared/coreTypes';
@@ -107,7 +108,7 @@ const reply = (e: NeedsYouBlocked) => run(`reply:${keyOf(e)}`, async () => {
   replies.value = rest;
 }, (err) => {
   const code = errorCode(err);
-  if (code === 'not_blocked') { void load(); return `#${e.deliverable} is no longer waiting on you.`; }
+  if (code === 'not_blocked') { void load(); return `${deliverableIdLabel(e.deliverable)} is no longer waiting on you.`; }
   if (code === 'empty_reply') return 'Write a reply first.';
   return errorText(err);
 });
@@ -120,9 +121,9 @@ defineExpose({ load });
   <div v-if="shown.length || error" class="ny-entries" data-test="needs-you-entries">
     <p v-if="error" class="error small" data-test="needs-you-entry-error">{{ error }}</p>
     <div v-for="e in shown" :key="keyOf(e)" class="ny-card" :class="e.kind" :data-test="`needs-you-${e.kind}`" :data-deliverable="e.deliverable">
-      <button type="button" class="ny-head" data-test="needs-you-entry-open" :title="`Open #${e.deliverable}`" @click="open(e)">
-        <b data-test="needs-you-entry-title">{{ e.kind === 'stalled' ? e.title : `#${e.deliverable} ${e.deliverableTitle}: ${e.member} is blocked on you` }}</b>
-        <span class="small muted">{{ e.team }} · #{{ e.deliverable }} {{ e.deliverableTitle }}<template v-if="ago(e.at)"> · {{ ago(e.at) }}</template></span>
+      <button type="button" class="ny-head" data-test="needs-you-entry-open" :title="`Open ${deliverableIdLabel(e.deliverable)}`" @click="open(e)">
+        <b data-test="needs-you-entry-title">{{ e.kind === 'stalled' ? e.title : `${deliverableIdLabel(e.deliverable)} ${e.deliverableTitle}: ${e.member} is blocked on you` }}</b>
+        <span class="small muted">{{ e.team }} · {{ deliverableIdLabel(e.deliverable) }} {{ e.deliverableTitle }}<template v-if="ago(e.at)"> · {{ ago(e.at) }}</template></span>
       </button>
 
       <template v-if="e.kind === 'stalled'">

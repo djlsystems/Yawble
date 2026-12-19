@@ -1,3 +1,4 @@
+import { deliverableIdLabel } from '../../shared/deliverableLabel';
 import type { DeliverableSummary, Ident } from '../../shared/coreTypes';
 import { errorCode, errorText } from './api';
 
@@ -34,12 +35,12 @@ export function questionRef(q: unknown): string {
 /** The Needs-you item's words: "#12 will expire tomorrow; it waits on your answer to question ENG-M45". */
 export function expiryWarningText(w: Pick<DeliverableSummary, 'id' | 'question'>): string {
   const q = questionRef(w.question);
-  return `#${w.id} will expire tomorrow; it waits on your answer${q ? ` to question ${q}` : ''}`;
+  return `${deliverableIdLabel(w.id)} will expire tomorrow; it waits on your answer${q ? ` to question ${q}` : ''}`;
 }
 
 /** An Extend's error: the core refuses an ended deliverable with already_ended (it ended meanwhile). */
 export function extendErrorText(e: unknown, deliverable: Ident): string {
   return errorCode(e) === 'already_ended'
-    ? `#${deliverable} has already ended, so there is nothing to extend. Telling its team something in it reopens it.`
+    ? `${deliverableIdLabel(deliverable)} has already ended, so there is nothing to extend. Telling its team something in it reopens it.`
     : errorText(e);
 }

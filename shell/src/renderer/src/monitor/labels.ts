@@ -1,3 +1,4 @@
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { spaced, type MonitorModel } from './model';
 import { nodeLabelFont, placeDeliverableLabels, deliverableNodeLabel, deliverableNodeLook, type LabelAsk, type LabelBox, type LabelObstacle, type PlacedLabel } from './deliverables';
 import type { Cam, MapNode, Node } from './draw/types';
@@ -81,7 +82,7 @@ export function wfLabelPlan(s: LabelHost): { font: number; labels: Map<string, P
     const order = status === 'blocked' ? 0 : status === 'working' ? 1 : 2;
     const at = Date.parse(n.wf.lastAt);
     asks.push({
-      key: n.key, x: n.x!, y: n.y!, r: n.r, short: `#${n.wf.id}`, owner: n.team.toLowerCase(), rank: order * 1e14 - (Number.isFinite(at) ? at : 0),
+      key: n.key, x: n.x!, y: n.y!, r: n.r, short: deliverableIdLabel(n.wf.id), owner: n.team.toLowerCase(), rank: order * 1e14 - (Number.isFinite(at) ? at : 0),
       full: deliverableNodeLabel(n.wf, { zoom: k, phone: s.phone }),
     });
   }

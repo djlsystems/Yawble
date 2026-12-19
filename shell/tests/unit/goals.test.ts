@@ -148,6 +148,15 @@ describe('the Goals page', () => {
     expect(w.findAll('[data-test=goal-unassigned] [data-test=goal-deliverable]').map((d) => d.attributes('data-id'))).toEqual(['ENG-D12']);
   });
 
+  it('an old integer id reads "#12" in the fold-down', async () => {
+    const old = paneRow({ id: 12 as never, title: 'Old one', goal: { id: 1, name: 'Payments v2' } });
+    const core = goalsCore([goal(1, 'Payments v2', { total: 1, deliverables: [12 as never] })], { rows: [old] });
+    const w = await page(core);
+    await w.get('[data-test=goal-row] [data-test=goal-fold]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=goal-row] [data-test=goal-deliverable]').text()).toContain('#12 Old one');
+  });
+
   it('a fold-down whose list was cut says so and links to the full list', async () => {
     const many = paneRow({ id: 'ENG-D21', title: 'One of many', goal: { id: 1, name: 'Payments v2' } });
     const core = goalsCore([goal(1, 'Payments v2', { total: 900, deliverables: ['ENG-D21'] })], { rows: [many] });
@@ -277,6 +286,15 @@ describe('the goal picker', () => {
       { method: 'goals.assign', params: { deliverable: 'ENG-D11', goal: 101 } },
     ]);
     expect((w.get('[data-test=goal-picker-select]').element as HTMLSelectElement).value).toBe('101');
+  });
+
+  it('names an identifier deliverable "ENG-D11" and an old integer one "#12" in its label', async () => {
+    const core = goalsCore([goal(1, 'Payments v2')]);
+    const a = mount(GoalPicker, { props: { api: core.api, deliverable: 'ENG-D11', goal: null }, attachTo: document.body });
+    const b = mount(GoalPicker, { props: { api: core.api, deliverable: 12 as never, goal: null }, attachTo: document.body });
+    await flushPromises();
+    expect(a.get('[data-test=goal-picker-select]').attributes('aria-label')).toBe('Goal of deliverable ENG-D11');
+    expect(b.get('[data-test=goal-picker-select]').attributes('aria-label')).toBe('Goal of deliverable #12');
   });
 
   it('a Visitor\'s picker is disabled', async () => {

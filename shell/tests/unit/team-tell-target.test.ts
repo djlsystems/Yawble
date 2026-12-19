@@ -37,11 +37,19 @@ describe('Tell Manager Add to select', () => {
     const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
     await flushPromises();
     const opts = w.findAll('[data-test=tell-target] option').map((o) => o.text());
-    expect(opts).toEqual(['A new deliverable', '#ENG-D5 Five', '#ENG-D7 Seven']);
+    expect(opts).toEqual(['A new deliverable', 'ENG-D5 Five', 'ENG-D7 Seven']);
     await w.get('[data-test=tell-target]').setValue((w.get('[data-test=tell-target]').findAll('option')[2]!.element as HTMLOptionElement).value);
     await tellWith(w, 'hi');
     expect(calls.find((c) => c.method === 'bus.tellManager')!.params).toEqual({ teamId: 'tm-3', text: 'hi', deliverableId: 'ENG-D7' });
     expect(w.text()).toContain('Added to the Manager · deliverable ENG-D7');
+    w.unmount();
+  });
+
+  it('an old integer id reads "#12" in the option', async () => {
+    const { api } = fakeApi({ ...base, 'bus.deliverables': () => [{ id: 12, title: 'Twelve', state: 'open' }], 'bus.tellManager': () => ({}) });
+    const w = mount(TeamView, { props: { team, api, pollMs: 60_000 }, attachTo: document.body });
+    await flushPromises();
+    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', '#12 Twelve']);
     w.unmount();
   });
 
@@ -77,8 +85,8 @@ describe('Tell Manager Add to select', () => {
     await tellWith(w, 'hi');
     expect(calls.filter((c) => c.method === 'bus.deliverables').length).toBeGreaterThan(before);
     expect(w.text()).toContain(words);
-    expect(w.text()).toContain('#ENG-D7');
-    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', '#ENG-D5 Five']);
+    expect(w.text()).toContain('ENG-D7');
+    expect(w.findAll('[data-test=tell-target] option').map((o) => o.text())).toEqual(['A new deliverable', 'ENG-D5 Five']);
     expect((w.get('[data-test=tell-target]').element as HTMLSelectElement).value).toBe('');
     w.unmount();
   });

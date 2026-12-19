@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 // One goal for several deliverables at once: says how many are selected, offers every goal and Unassigned, and sends
 // goals.assign for each deliverable in turn. When all are changed it says `done`; when some are refused it stays open,
 // lists them with the core's reason, and Assign tries those again. `changed` is said after every run that changed any,
@@ -62,7 +63,7 @@ function close() { if (!busy.value) emit('close'); }
       <div v-if="failed.length" class="failed" role="alert" data-test="assign-goal-failed">
         <p class="error">{{ many(failed.length) }} could not be changed:</p>
         <ul>
-          <li v-for="f in failed" :key="f.id"><span class="mono">#{{ f.id }}</span> {{ f.title }}: {{ f.why }}</li>
+          <li v-for="f in failed" :key="f.id"><span class="mono">{{ deliverableIdLabel(f.id) }}</span> {{ f.title }}: {{ f.why }}</li>
         </ul>
       </div>
       <div class="buttons">

@@ -49,6 +49,20 @@ describe('Needs you entries', () => {
     w.unmount();
   });
 
+  it('names an identifier deliverable "ENG-D14" and an old integer one "#12"', async () => {
+    const a = mountIt(fake([blocked]).api);
+    await flushPromises();
+    expect(a.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D14 Export: Manager is blocked on you');
+    expect(a.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open ENG-D14');
+    a.unmount();
+    const b = mountIt(fake([{ ...blocked, deliverable: 12 as never }]).api);
+    await flushPromises();
+    expect(b.get('[data-test=needs-you-entry-title]').text()).toBe('#12 Export: Manager is blocked on you');
+    expect(b.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open #12');
+    expect(b.get('[data-test=needs-you-entry-open]').text()).toContain('#12 Export');
+    b.unmount();
+  });
+
   it('a stalled entry that never expires says so, and one already nudged says when', async () => {
     const f = fake([{ ...stalled, expiresAt: null, nudgedAt: hours(-0.5) }]);
     const w = mountIt(f.api);
@@ -104,7 +118,7 @@ describe('Needs you entries', () => {
     await flushPromises();
     await w.get('[data-test=needs-you-extend]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-error]').text()).toContain('#ENG-D12 has already ended');
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toContain('ENG-D12 has already ended');
     w.unmount();
   });
 
@@ -156,7 +170,7 @@ describe('Needs you entries', () => {
     const f = fake([blocked]);
     const w = mountIt(f.api);
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('#ENG-D14 Export: Manager is blocked on you');
+    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D14 Export: Manager is blocked on you');
     expect(w.get('[data-test=needs-you-ask]').text()).toBe(blocked.ask);
     const link = w.get('[data-test=needs-you-link]');
     expect(link.attributes('href')).toBe('https://example.com/spec');
@@ -190,7 +204,7 @@ describe('Needs you entries', () => {
     await w.get('[data-test=needs-you-reply]').setValue('go ahead');
     await w.get('[data-test=needs-you-reply-send]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-error]').text()).toBe('#ENG-D14 is no longer waiting on you.');
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toBe('ENG-D14 is no longer waiting on you.');
     expect((w.get('[data-test=needs-you-reply]').element as HTMLTextAreaElement).value).toBe('go ahead');
     w.unmount();
   });

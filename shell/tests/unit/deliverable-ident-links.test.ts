@@ -49,13 +49,35 @@ describe('the Monitor hover panel\'s backlog item', () => {
     hovered.value = { id: 'ENG-D12' };
     await flushPromises();
     expect(hoverItem.value?.label).toBe('ENG-B7');
-    expect(asked.filter((a) => a.method === 'deliverables.list').map((a) => a.p.q)).toEqual(['#ENG-D12']);
+    expect(asked.filter((a) => a.method === 'deliverables.list').map((a) => a.p.q)).toEqual(['ENG-D12']);
     hovered.value = { id: 'ENG-D13' };
     await flushPromises();
     expect(hoverItem.value).toBeNull();
     hovered.value = { id: 'ENG-D12' };
     await flushPromises();
     expect(hoverItem.value?.label).toBe('ENG-B7');
-    expect(asked.filter((a) => a.method === 'deliverables.list' && a.p.q === '#ENG-D12')).toHaveLength(1);
+    expect(asked.filter((a) => a.method === 'deliverables.list' && a.p.q === 'ENG-D12')).toHaveLength(1);
+  });
+
+  it('looks an old integer id up as "#12"', async () => {
+    const asked: { method: string; p: any }[] = [];
+    const hovered = ref<{ id: string | number } | null>(null);
+    useHoverItem(fakeApi(asked), hovered as never);
+    hovered.value = { id: 12 };
+    await flushPromises();
+    expect(asked.filter((a) => a.method === 'deliverables.list').map((a) => a.p.q)).toEqual(['#12']);
+  });
+});
+
+describe('a team tile\'s deliverables, with an old integer id', () => {
+  it('shows "#12" on the row', async () => {
+    const api = {
+      call: async (method: string) => (method === 'bus.deliverables' ? [summary('12')] : method === 'deliverables.list' ? { deliverables: [], counts: { all: 1, open: 1 }, truncated: false, backlog: false, now: '' } : []),
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    const w = mount(TeamDeliverables, { props: { teamId: 'tmeng01', api, pollMs: 60_000 } });
+    for (let i = 0; i < 4; i++) await flushPromises();
+    expect(w.get('[data-test=team-deliverable] .twf-id').text()).toBe('#12');
+    w.unmount();
   });
 });

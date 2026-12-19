@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed, onMounted, ref } from 'vue';
 import { usePoll } from '../usePoll';
 import {
@@ -121,7 +122,7 @@ const showAll = (goal: GoalFilter) => openDeliverablesPage({ goal });
               <button v-for="w in rows.get(g.id) ?? []" :key="w.id" type="button" class="drow" :data-id="w.id" data-test="goal-deliverable" @click="openDeliverable(w)">
                 <DeliverableStatusIcon :deliverable="w" :size="14" />
                 <span class="dstatus small" data-test="goal-deliverable-status">{{ statusLook(w).label }}</span>
-                <span class="dtitle"><span class="mono muted">#{{ w.id }}</span> {{ w.title }}</span>
+                <span class="dtitle"><span class="mono muted">{{ deliverableIdLabel(w.id) }}</span> {{ w.title }}</span>
                 <span class="dteam muted small">{{ w.team }}</span>
                 <OverallTime v-if="hasTime(w.time)" :time="w.time" :target="{ kind: 'deliverable', id: w.id, title: w.title, team: w.team }" />
               </button>
@@ -147,7 +148,7 @@ const showAll = (goal: GoalFilter) => openDeliverablesPage({ goal });
               <button v-for="w in rows.get('none') ?? []" :key="w.id" type="button" class="drow" :data-id="w.id" data-test="goal-deliverable" @click="openDeliverable(w)">
                 <DeliverableStatusIcon :deliverable="w" :size="14" />
                 <span class="dstatus small" data-test="goal-deliverable-status">{{ statusLook(w).label }}</span>
-                <span class="dtitle"><span class="mono muted">#{{ w.id }}</span> {{ w.title }}</span>
+                <span class="dtitle"><span class="mono muted">{{ deliverableIdLabel(w.id) }}</span> {{ w.title }}</span>
                 <span class="dteam muted small">{{ w.team }}</span>
                 <OverallTime v-if="hasTime(w.time)" :time="w.time" :target="{ kind: 'deliverable', id: w.id, title: w.title, team: w.team }" />
               </button>

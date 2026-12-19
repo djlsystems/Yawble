@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 // An opened backlog item: its type (saved when picked), its toolbar (Read / Edit the spec; mark ready, dispatch, mark implemented, archive; or
 // restore and delete when archived), the dispatch form, the title and spec with Save and Discard, its attachments (the
 // page's slot: the same files code serves the new item's form), and the teams it went to.
@@ -150,7 +151,7 @@ const teamLinks = computed(() => {
       <button class="link" @click="emit('openTeam', t.teamId)">Open team</button>
       <button class="link" @click="emit('board', t.teamId)">Its board</button>
       <button class="link" data-test="backlog-team-deliverable" :title="`${t.team}'s latest deliverable for ${item.label}, on the Deliverables page`"
-        @click="openDeliverablesPage({ teamId: t.teamId, deliverable: t.deliverable })">deliverable #{{ t.deliverable }}</button>
+        @click="openDeliverablesPage({ teamId: t.teamId, deliverable: t.deliverable })">deliverable {{ deliverableIdLabel(t.deliverable) }}</button>
     </div>
   </section>
 </template>

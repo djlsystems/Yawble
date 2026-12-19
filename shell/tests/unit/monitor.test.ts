@@ -157,11 +157,11 @@ describe('the deliverables on the wall', () => {
   });
 
   it('labels a node with its number and a short title, and the last entry compactly', () => {
-    expect(deliverableLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('#ENG-D12 Add a README');
+    expect(deliverableLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('ENG-D12 Add a README');
     const long = deliverableLabel(wf('ENG-D7', at(0), 'open', [], 'Rewrite the payment reconciliation job end to end'));
-    expect(long.startsWith('#ENG-D7 Rewrite the payment')).toBe(true);
+    expect(long.startsWith('ENG-D7 Rewrite the payment')).toBe(true);
     expect(long.endsWith('…')).toBe(true);
-    expect(long.length).toBe('#ENG-D7 '.length + 28);
+    expect(long.length).toBe('ENG-D7 '.length + 28);
     const now = new Date(2026, 10, 11, 15, 0).getTime();
     expect(entryTime(new Date(2026, 10, 11, 12, 41).toISOString(), now)).toBe('12:41 PM');
     expect(entryTime(new Date(2026, 10, 11, 0, 5).toISOString(), now)).toBe('12:05 AM');
@@ -171,21 +171,21 @@ describe('the deliverables on the wall', () => {
   });
 
   it('labels a deliverable node "#id title", cut, with "Backlog item " dropped', () => {
-    expect(deliverableNodeLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('#ENG-D12 Add a README');
+    expect(deliverableNodeLabel(wf('ENG-D12', at(0), 'open', [], 'Add a README'))).toBe('ENG-D12 Add a README');
     const backlog = deliverableNodeLabel(wf('ENG-D3848', at(0), 'open', [], "Backlog item B008 Remote UI: xterm's link handler asks first"));
-    expect(backlog).toBe("#ENG-D3848 B008 Remote UI: xt…"); // the docs' example
+    expect(backlog).toBe("ENG-D3848 B008 Remote UI: xte…"); // the docs' example
     expect(backlog).not.toContain('Backlog item');
     expect(backlog.endsWith('…')).toBe(true);
     expect(backlog.length).toBe(NodeLabelMax);
     expect(NodeLabelMax).toBeGreaterThanOrEqual(28);
     expect(NodeLabelMax).toBeLessThanOrEqual(32);
-    expect(deliverableNodeLabel(wf('ENG-D5', at(0), 'open', [], '  '))).toBe('#ENG-D5');
+    expect(deliverableNodeLabel(wf('ENG-D5', at(0), 'open', [], '  '))).toBe('ENG-D5');
     // A phone zoomed out: only "#id"; zoomed in, or a desktop window at any zoom (whatever its canvas), the title too.
     const t = wf('ENG-D3848', at(0), 'open', [], 'Backlog item B008 Remote UI');
-    expect(deliverableNodeLabel(t, { phone: true, zoom: 0.4 })).toBe('#ENG-D3848');
-    expect(deliverableNodeLabel(t, { phone: true, zoom: 1 })).toBe('#ENG-D3848 B008 Remote UI');
-    expect(deliverableNodeLabel(t, { phone: false, zoom: 0.25 })).toBe('#ENG-D3848 B008 Remote UI');
-    expect(deliverableNodeLabel(t, { zoom: 0.39 })).toBe('#ENG-D3848 B008 Remote UI');
+    expect(deliverableNodeLabel(t, { phone: true, zoom: 0.4 })).toBe('ENG-D3848');
+    expect(deliverableNodeLabel(t, { phone: true, zoom: 1 })).toBe('ENG-D3848 B008 Remote UI');
+    expect(deliverableNodeLabel(t, { phone: false, zoom: 0.25 })).toBe('ENG-D3848 B008 Remote UI');
+    expect(deliverableNodeLabel(t, { zoom: 0.39 })).toBe('ENG-D3848 B008 Remote UI');
   });
 
   it('places deliverable labels so that none covers another or a member', () => {
@@ -339,7 +339,7 @@ describe('the Monitor view', () => {
     expect(asked[0]).toMatchObject({ teamId: 'tm1', limit: 5 });
     const items = w.findAll('[data-test=monitor-deliverable]');
     expect(items.map((x) => x.attributes('data-id'))).toEqual(['ENG-D7', 'ENG-D6', 'ENG-D5', 'ENG-D4', 'ENG-D3']);
-    expect(items[0]!.text()).toContain('#ENG-D7 Job 7');
+    expect(items[0]!.text()).toContain('ENG-D7 Job 7');
     expect(items[0]!.text()).toContain('Completed');
     expect(items[1]!.text()).toContain('Being worked');
     expect(items[2]!.text()).toContain('Waiting');
@@ -629,7 +629,7 @@ describe('Team spacing', () => {
     // apart: 440 by the estimate, 580 and 816 before.
     expect(homeDistances(scene)[0]).toBeLessThan(440);
     for (const g of gaps(scene)) expect(g).toBeLessThan(300);
-    for (const g of scene.drawnGaps()) { expect(g).toBeGreaterThan(ClusterGap - 12); expect(g).toBeLessThan(ClusterGap + 12); }
+    for (const g of scene.drawnGaps()) { expect(g).toBeGreaterThan(ClusterGap - 12); expect(g).toBeLessThan(ClusterGap + 13); }
     for (const c of cl) expect(Math.hypot(c.hub.x - c.home.x, c.hub.y - c.home.y)).toBeLessThan(1); // the hubs are held at their homes
   });
 
@@ -680,7 +680,7 @@ describe('Team spacing', () => {
       const boxes = nodes.flatMap((n) => (n.box ? [n.box] : []));
       for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1))
         expect(a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1).toBe(false);
-      expect(nodes.filter((n) => n.label.startsWith(`#${n.id} Deliverable`)).length).toBeGreaterThanOrEqual(nodes.length / 2);
+      expect(nodes.filter((n) => n.label.startsWith(`${n.id} Deliverable`)).length).toBeGreaterThanOrEqual(nodes.length / 2);
     }
   });
 

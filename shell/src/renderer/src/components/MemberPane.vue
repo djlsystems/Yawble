@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue';
 import { PaneHeaderKey } from '../terminalPane';
 import RunningOutline from './RunningOutline.vue';
@@ -214,8 +215,8 @@ defineExpose({ el: () => root.value });
         <span class="chip" :class="`cli-${m.cli}`" data-test="agent-cli" :title="agentPillTitle(m.cli, card.agentModel)">{{ agentPillText(m.cli, card.agentModel) }}</span>
         <span class="label" data-test="agent-face-state">{{ stateLabel }}</span>
         <span v-if="runDeliverables.length" class="runs" data-test="agent-run-deliverables"><template v-for="(n, i) in runDeliverables" :key="n"><template v-if="i">, </template><a
-          href="#" class="run-link" data-test="agent-run-deliverable" :data-id="n" :title="`Open deliverable #${n} on the Deliverables page`"
-          @click.prevent="openRunDeliverable(n)">#{{ n }}</a></template></span>
+          href="#" class="run-link" data-test="agent-run-deliverable" :data-id="n" :title="`Open deliverable ${deliverableIdLabel(n)} on the Deliverables page`"
+          @click.prevent="openRunDeliverable(n)">{{ deliverableIdLabel(n) }}</a></template></span>
         <span v-if="moreWaiting" class="more" data-test="agent-more-waiting" :title="moreWaitingTitle">· {{ moreWaiting }} more waiting</span>
       </span>
       <span ref="menuWrap" class="menu-wrap">

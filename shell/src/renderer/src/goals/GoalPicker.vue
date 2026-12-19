@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { deliverableIdLabel } from '../../../shared/deliverableLabel';
 // A deliverable's goal: a select with every goal, Unassigned, and "New goal…" (the goal dialog, then the new goal is
 // assigned). A change sends goals.assign and says `changed`; a refusal shows under it and the select goes back to the
 // deliverable's goal. The goals come from the page (`goals`, one goals.list for every row) or, without it, are read
@@ -70,7 +71,7 @@ async function created(g: Goal) {
 
 <template>
   <span class="goal-picker" :class="{ compact }" data-test="goal-picker" @click.stop @keydown.stop>
-    <select v-change :value="value" :disabled="busy" :aria-label="`Goal of deliverable #${deliverable}`" title="Goal" data-test="goal-picker-select"
+    <select v-change :value="value" :disabled="busy" :aria-label="`Goal of deliverable ${deliverableIdLabel(deliverable)}`" title="Goal" data-test="goal-picker-select"
       @change="onChange(($event.target as HTMLSelectElement).value)">
       <option value="" data-test="goal-picker-unassigned">Unassigned</option>
       <option v-for="g in options" :key="g.id" :value="String(g.id)">{{ g.name }}</option>

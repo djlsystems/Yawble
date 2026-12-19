@@ -154,7 +154,7 @@ describe('Monitor focus zoom with a uid team', () => {
   });
 });
 
-describe('member card: "#ENG-D12" links from identifier runDeliverables', () => {
+describe('member card: "ENG-D12" links from identifier runDeliverables', () => {
   const member = { id: 'm7', teamId: UID, team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
   const card = (over: Record<string, unknown> = {}): AgentCard => ({
     member: { ...member }, state: 'running', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: 'ENG-S7',
@@ -167,7 +167,7 @@ describe('member card: "#ENG-D12" links from identifier runDeliverables', () => 
   it('shows one link per identifier, and a click opens it for the member\'s team uid', async () => {
     const w = pane(card());
     const links = w.findAll('[data-test=agent-run-deliverable]');
-    expect(links.map((l) => l.text())).toEqual(['#ENG-D12', '#ENG-D15']);
+    expect(links.map((l) => l.text())).toEqual(['ENG-D12', 'ENG-D15']);
     expect(links.map((l) => l.attributes('data-id'))).toEqual(['ENG-D12', 'ENG-D15']);
     await links[1].trigger('click');
     expect(deliverablesRequest.value).toMatchObject({ teamId: UID, deliverable: 'ENG-D15' });
@@ -175,7 +175,7 @@ describe('member card: "#ENG-D12" links from identifier runDeliverables', () => 
 
   it('drops anything that is not a deliverable identifier, and repeats', () => {
     const w = pane(card({ runDeliverables: ['eng-d12', 'ENG-D12', 'ENG-3', 'ENG-S7', 12, 0, '', null] }));
-    expect(w.findAll('[data-test=agent-run-deliverable]').map((l) => l.text())).toEqual(['#ENG-D12']);
+    expect(w.findAll('[data-test=agent-run-deliverable]').map((l) => l.text())).toEqual(['ENG-D12']);
   });
 
   it('shows none while the member is not running', () => {
