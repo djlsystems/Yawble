@@ -78,7 +78,9 @@ public class RemoteIdCallsTests
         public async Task<JsonObject> Unsigned(string method, JsonObject p) =>
             await Send(new JsonObject { ["type"] = "call", ["session"] = "v1", ["id"] = 1, ["method"] = method, ["params"] = p, ["user"] = Ada, ["access"] = "full" });
 
-        public async Task<JsonObject> Signed(string method, JsonObject p)
+        public async Task<JsonObject> Signed(string method, JsonObject p) => await Send(SignedCall(method, p));
+
+        public JsonObject SignedCall(string method, JsonObject p)
         {
             var text = p.ToJsonString();
             var nonce = DeviceKeys.ToBase64Url(RandomNumberGenerator.GetBytes(16));
@@ -86,10 +88,10 @@ public class RemoteIdCallsTests
             var s = _key.SignData(DeviceKeys.SignedText(Computer, method, text, nonce, ts), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             var sig = new JsonObject { ["v"] = 1, ["kid"] = DeviceKeys.KidOf(_key.ExportSubjectPublicKeyInfo()), ["nonce"] = nonce, ["ts"] = ts, ["p"] = text, ["s"] = DeviceKeys.ToBase64Url(s) };
             var call = new JsonObject { ["type"] = "call", ["session"] = "v1", ["id"] = 1, ["method"] = method, ["user"] = Ada, ["access"] = "full", ["sig"] = sig };
-            return await Send(JsonNode.Parse(call.ToJsonString())!.AsObject());
+            return JsonNode.Parse(call.ToJsonString())!.AsObject();
         }
 
-        private async Task<JsonObject> Send(JsonObject call)
+        public async Task<JsonObject> Send(JsonObject call)
         {
             JsonObject? sent = null;
             await Link.AnswerAsync(call, m => { sent = m; return Task.CompletedTask; }, Ct);
@@ -260,6 +262,44 @@ public class RemoteIdCallsTests
             "tasks.run absent: bad_params | runId is required", "tasks.run null: bad_params | runId is required",
         ], lines.Where(l => l.StartsWith("unsigned ")).Select(l => l["unsigned ".Length..]));
         Assert.Equal(lines.Where(l => l.StartsWith("unsigned ")).Select(l => l["unsigned ".Length..]), lines.Where(l => l.StartsWith("signed ")).Select(l => l["signed ".Length..]));
+    }
+
+    /// <summary>An enrolled browser signs every call and sends no outer params: with signing off the parameters in sig.p still run.</summary>
+    [Theory]
+    [InlineData("teams.agents")]
+    [InlineData("teams.resume")]
+    [InlineData("bus.deliverables")]
+    [InlineData("tasks.run")]
+    public async Task ASignedCall_WithSigningOff_RunsWithTheParametersItSigned(string method)
+    {
+        await using var rig = await Rig.CreateAsync();
+        rig.Link.Devices.SetSigning(new JsonObject { ["mode"] = "off" });
+        Assert.Equal(DeviceKeys.Off, rig.Link.Devices.Signing);
+        var p = method == "tasks.run" ? new JsonObject { ["runId"] = rig.Key + "-T220" } : new JsonObject { ["teamId"] = rig.Uid };
+        var reply = await rig.Signed(method, p);
+        Assert.True(IdFault(reply) is null, $"{method}: {IdFault(reply)}");
+    }
+
+    [Fact]
+    public async Task ASignedCall_WithSigningOff_AndOuterParams_RunsWithTheOuterParams()
+    {
+        await using var rig = await Rig.CreateAsync();
+        rig.Link.Devices.SetSigning(new JsonObject { ["mode"] = "off" });
+        var call = rig.SignedCall("teams.agents", new JsonObject { ["teamId"] = "nobody-here" });
+        call["params"] = new JsonObject { ["teamId"] = rig.Uid };
+        var reply = await rig.Send(call);
+        Assert.True(IdFault(reply) is null, IdFault(reply));
+    }
+
+    [Fact]
+    public async Task ASignedCall_WithSigningOff_IsStillHeldToTheAccessRefusals()
+    {
+        await using var rig = await Rig.CreateAsync();
+        rig.Link.Devices.SetSigning(new JsonObject { ["mode"] = "off" });
+        var call = rig.SignedCall("teams.delete", new JsonObject { ["teamId"] = rig.Uid, ["confirm"] = "Photos" });
+        call["access"] = "read";
+        var reply = await rig.Send(call);
+        Assert.Equal("remote_refused", reply["error"]?["code"]?.GetValue<string>());
     }
 
     [Fact]

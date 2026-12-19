@@ -1247,6 +1247,10 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         else
         {
             parameters = call["params"] as JsonObject;
+            // Signing off: a browser that signs every call sends its parameters only in sig.p. Outer params win; the
+            // signature itself is not checked, and the call runs at the cloud's access.
+            if (signing == DeviceKeys.Off && parameters is null && call["sig"] is JsonObject offSig && SignedParameters(offSig) is { } signedParams)
+                parameters = signedParams;
             if (signing != DeviceKeys.Off && !DeviceKeys.AlwaysUnsigned(method, session, cloudAccess))
             {
                 if (signing == DeviceKeys.Required)
@@ -1308,6 +1312,14 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         }
         Audit(user, method, refusal);
         try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    /// <summary>The parameters a sig carries in p (a JSON text of an object), or null when p is missing or not an object.</summary>
+    private static JsonObject? SignedParameters(JsonObject sig)
+    {
+        if (sig["p"] is not JsonValue v || !v.TryGetValue<string>(out var text)) return null;
+        try { return JsonNode.Parse(text) as JsonObject; }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>A browser's enrolment calls, answered here: they need the call's user and the cloud's access, which the dispatcher does not see.</summary>
