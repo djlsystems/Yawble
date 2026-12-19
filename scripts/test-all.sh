@@ -25,6 +25,7 @@ node --test scripts/tests/agent-checksums-sign.test.mjs
 node --test scripts/tests/test-run-folder.test.mjs
 node --test scripts/tests/test-run-parse.test.mjs
 node --test scripts/tests/test-run-cli.test.mjs
+node --test scripts/tests/test-run-reporters.test.mjs
 # The Windows installer's NSIS hooks (the uninstaller removes the data), in a fake NSIS (no makensis, no installer).
 node --test packaging/tests/nsis-include.test.mjs
 # Where the Windows signing hook finds its tools (empty files in a temp folder stand in for them; nothing is signed).
