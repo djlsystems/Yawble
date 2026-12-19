@@ -184,6 +184,84 @@ public class RemoteIdCallsTests
             }
     }
 
+    /// <summary>
+    /// Every route that reads teamId as a number (Long or OptLong, directly or through the team helper), but git's, which start
+    /// git, and the one that tells the Manager.
+    /// </summary>
+    public static TheoryData<string> TeamIdRoutes() => new(
+    [
+        "backlog.dispatch", "folder.asks", "network.asks", "tools.asks",
+        "integrations.apiEnable", "integrations.emailEnable", "integrations.emailPolicy", "integrations.emailPolicySet",
+        "integrations.mcpEnable", "integrations.mcpSaveRule", "integrations.watches", "integrations.saveWatch",
+        "integrations.enable", "integrations.saveRule", "integrations.asks", "integrations.taskRuns",
+        "tasks.list", "tasks.preview", "tasks.save", "tasks.delete", "tasks.revoke", "tasks.alwaysAllow", "tasks.runNow", "tasks.runs", "tasks.asks",
+        "bus.decisions", "bus.answer", "bus.oldDecisions", "bus.closeObsolete",
+        "bus.deliverables", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "deliverables.list",
+        "docs.list", "docs.read", "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog", "docs.folder",
+        "members.add", "bus.replyBlocked",
+        "policy.teamHosts", "policy.removeTeamHost", "policy.addTeamHost", "policy.teamFolders", "policy.addTeamFolder", "policy.removeTeamFolder",
+        "teams.releaseChecklists", "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",
+        "teams.syncToBase", "teams.push", "teams.repos", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
+        "teams.makeMainPreview", "teams.makeMain", "skills.versions", "teams.lessons", "triggers.list",
+        "scripts.list", "scripts.duplicate", "scripts.enable", "scripts.disable", "scripts.runs",
+        "teams.agents", "teams.bottleneck", "teams.get", "teams.resume", "teams.quiet", "teams.drainStatus", "teams.readWebSites", "teams.env",
+        "teams.secretsManifest", "teams.approvals", "teams.exportEstimate", "teams.hireList", "teams.rename", "teams.setKey", "teams.releaseKey",
+        "teams.setEnv", "teams.addApproval", "teams.removeApproval", "teams.delete",
+    ]);
+
+    [Theory]
+    [MemberData(nameof(TeamIdRoutes))]
+    public async Task ATeamUid_IsNeverRefusedAsNotANumber_ByTheDispatcher(string method)
+    {
+        await using var rig = await Rig.CreateAsync();
+        foreach (var form in new[] { rig.Uid, rig.Uid.ToUpperInvariant(), "#" + rig.Uid })
+        {
+            var p = new JsonObject { ["teamId"] = form };
+            string? refused = null;
+            try { await rig.Core.Dispatcher.DispatchAsAsync(Actor.Window, method, p, Ct); }
+            catch (RpcException e) { refused = e.Message; }
+            catch (Exception) { /* another fault than the id's: the route went on past it */ }
+            Assert.True(refused is null || !(refused.Contains("teamId", StringComparison.Ordinal) && refused.Contains("must be a number", StringComparison.Ordinal)),
+                $"{method} with {form}: {refused}");
+        }
+    }
+
+    /// <summary>What a missing teamId or runId answers, signed and unsigned.</summary>
+    [Fact]
+    public async Task AMissingId_IsAnsweredTheSameSignedAndUnsigned()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var lines = new List<string>();
+        foreach (var signed in new[] { false, true })
+        {
+            foreach (var method in new[] { "teams.agents", "bus.deliverables", "teams.resume" })
+                foreach (var shape in new[] { "absent", "null", "empty" })
+                {
+                    var p = new JsonObject();
+                    if (shape == "null") p["teamId"] = null;
+                    if (shape == "empty") p["teamId"] = "";
+                    var reply = signed ? await rig.Signed(method, p) : await rig.Unsigned(method, p);
+                    lines.Add($"{(signed ? "signed" : "unsigned")} {method} {shape}: {reply["error"]?["code"]} | {reply["error"]?["message"]}");
+                }
+            foreach (var shape in new[] { "absent", "null" })
+            {
+                var p = new JsonObject();
+                if (shape == "null") p["runId"] = null;
+                var reply = signed ? await rig.Signed("tasks.run", p) : await rig.Unsigned("tasks.run", p);
+                lines.Add($"{(signed ? "signed" : "unsigned")} tasks.run {shape}: {reply["error"]?["code"]} | {reply["error"]?["message"]}");
+            }
+        }
+        // A call that arrives with no teamId at all (absent or null) is answered "teamId must be a number"; so is "" on bus.deliverables, while teams.agents and teams.resume say no_such_team for "".
+        Assert.Equal(
+        [
+            "teams.agents absent: bad_params | teamId must be a number", "teams.agents null: bad_params | teamId must be a number", "teams.agents empty: no_such_team | there is no team ",
+            "bus.deliverables absent: bad_params | teamId must be a number", "bus.deliverables null: bad_params | teamId must be a number", "bus.deliverables empty: bad_params | teamId must be a number",
+            "teams.resume absent: bad_params | teamId must be a number", "teams.resume null: bad_params | teamId must be a number", "teams.resume empty: no_such_team | there is no team ",
+            "tasks.run absent: bad_params | runId is required", "tasks.run null: bad_params | runId is required",
+        ], lines.Where(l => l.StartsWith("unsigned ")).Select(l => l["unsigned ".Length..]));
+        Assert.Equal(lines.Where(l => l.StartsWith("unsigned ")).Select(l => l["unsigned ".Length..]), lines.Where(l => l.StartsWith("signed ")).Select(l => l["signed ".Length..]));
+    }
+
     [Fact]
     public async Task TeamsDelete_ByUid_RunsRemotely()
     {
