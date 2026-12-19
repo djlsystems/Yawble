@@ -58,8 +58,8 @@ public class TeamDataRegistryTests : IDisposable
         Assert.Equal(18, N(TeamDataGroup.Parent));
         Assert.Equal(4, N(TeamDataGroup.Bus));
         Assert.Equal(15, N(TeamDataGroup.Shared));
-        Assert.Equal(13, N(TeamDataGroup.Computer));
-        Assert.Equal(110,TeamDataRegistry.Tables.Count);
+        Assert.Equal(14, N(TeamDataGroup.Computer));
+        Assert.Equal(111,TeamDataRegistry.Tables.Count);
     }
 
     [Fact]

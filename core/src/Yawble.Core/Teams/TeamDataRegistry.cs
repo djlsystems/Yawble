@@ -277,6 +277,7 @@ public static class TeamDataRegistry
         R("credential_settings", H, "", TeamRowKey.None),
         R("policy_global", H, "", TeamRowKey.None),
         R("board_cursor", H, "", TeamRowKey.None),
+        R("kill_switch_hold", H, "", TeamRowKey.None),
         R("schema_migrations", H, "", TeamRowKey.None),
     ];
 }
