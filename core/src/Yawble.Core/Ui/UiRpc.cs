@@ -121,12 +121,22 @@ public sealed class UiRpc
     {
         if (o is null) return;
         var uid = o["teamId"] is JsonValue t && t.TryGetValue<string>(out var s) && !long.TryParse(s, out _) ? s.Trim() : null;
+        // A "#"-prefixed number is the number.
+        if (uid is not null && uid.StartsWith('#') && long.TryParse(uid.AsSpan(1).Trim(), out var hashed)) { o["teamId"] = hashed; uid = null; }
         var deliverable = o["deliverable"] is JsonValue d && d.TryGetValue<string>(out var text) && Teams.Ident.Read(text) is { Kind: null or Teams.IdentKind.Deliverable } read ? read.Number : (long?)null;
         if (uid is not null)
         {
-            var row = (await _bus.TeamKeysForScreenAsync(ct)).FirstOrDefault(k => string.Equals(k.Uid, uid, StringComparison.OrdinalIgnoreCase));
+            var rows = await _bus.TeamKeysForScreenAsync(ct);
+            var named = uid.TrimStart('#').Trim();
+            var isGuid = Guid.TryParse(named, out var guid);
+            // The uid however it is written (dashes, braces, none, any case); then the team's key or an old key, then its name when only one team has it.
+            var row = rows.FirstOrDefault(k => string.Equals(k.Uid, named, StringComparison.OrdinalIgnoreCase))
+                ?? (isGuid ? rows.FirstOrDefault(k => Guid.TryParse(k.Uid, out var g) && g == guid) : null)
+                ?? (isGuid ? null : rows.FirstOrDefault(k => k.Key.Length > 0 && string.Equals(k.Key, named, StringComparison.OrdinalIgnoreCase))
+                    ?? rows.FirstOrDefault(k => k.Aliases.Any(a => string.Equals(a, named, StringComparison.OrdinalIgnoreCase)))
+                    ?? (rows.Count(k => string.Equals(k.Name, named, StringComparison.OrdinalIgnoreCase)) == 1 ? rows.First(k => string.Equals(k.Name, named, StringComparison.OrdinalIgnoreCase)) : null));
             if (row is not null) o["teamId"] = row.TeamId;
-            else if (Guid.TryParse(uid, out _)) throw new RpcException("no_such_team", $"there is no team {uid}");
+            else if (isGuid) throw new RpcException("no_such_team", $"there is no team {uid}");
         }
         if (deliverable is { } n) o["deliverable"] = n;
         if (o["deliverableId"] is JsonValue di && di.TryGetValue<string>(out var dText) && Teams.Ident.Read(dText) is { Kind: null or Teams.IdentKind.Deliverable } dRead) o["deliverableId"] = dRead.Number;

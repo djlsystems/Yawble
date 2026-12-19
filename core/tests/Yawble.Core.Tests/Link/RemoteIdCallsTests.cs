@@ -1,0 +1,194 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Bus;
+using Yawble.Core.Connections;
+using Yawble.Core.Credentials;
+using Yawble.Core.Hosting;
+using Yawble.Core.Ipc;
+using Yawble.Core.Link;
+using Yawble.Core.Logs;
+using Yawble.Core.Provenance;
+using Yawble.Core.Storage;
+using Yawble.Core.Tests.Agents;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Ui;
+using Xunit;
+
+namespace Yawble.Core.Tests.Link;
+
+/// <summary>
+/// The remote view's calls that name a team by its uid and a run by its identifier, sent into CloudLink.AnswerAsync
+/// unsigned and signed, over the dispatcher CoreServices composes (not a hand-built one).
+/// </summary>
+public class RemoteIdCallsTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private const string Computer = "computer-a";
+    private const string Ada = "ada@example.com";
+
+    private sealed class Rig : IAsyncDisposable
+    {
+        private readonly string _root = Directory.CreateTempSubdirectory("yawble-remote-ids-").FullName;
+        private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public CoreServices Core { get; private set; } = null!;
+        public CloudLink Link { get; private set; } = null!;
+        public string Uid { get; private set; } = "";
+        public string Key { get; private set; } = "";
+
+        public static async Task<Rig> CreateAsync()
+        {
+            var rig = new Rig();
+            var dataDir = Path.Combine(rig._root, "data");
+            Directory.CreateDirectory(dataDir);
+            var dbPath = CoreHost.DatabasePath(dataDir);
+            TemplateDb.CopyTo(dbPath);
+            var backups = new BackupService(dataDir, connections: () => BackupConnections.FromDatabase($"Data Source={dbPath};Pooling=False"), log: _ => { });
+            rig.Core = await CoreServices.ComposeAsync(new CoreHost
+            {
+                DataDir = dataDir,
+                AppliedMigrations = SchemaMigrator.Migrate($"Data Source={dbPath}", backups.BeforeMigration),
+                Backups = backups,
+                ConnectionsForBackups = new Late<ConnectionService>("BackupService's Connections", "BindConnectionsToBackups"),
+                Diagnostics = new DiagnosticLog(dataDir, "core"),
+                Clis = new FakeCliDetector(),
+                HostChecks = [],
+                Log = _ => { },
+                Env = _ => null,
+                EnsureGitOnPath = () => { },
+                CredentialsWithoutLauncher = CredentialService.FileFallback,
+                PeriodicDoctor = false,
+                KernelPool = Yawble.Core.Ops.NotApplicableKernelPoolSource.Instance,
+            });
+            await rig.Core.Bus.CreateTeamAsync("Photos", ct: Ct);
+            var row = (await rig.Core.Bus.TeamKeysForScreenAsync(Ct)).Single();
+            (rig.Uid, rig.Key) = (row.Uid, row.Key);
+            var linkDir = Path.Combine(rig._root, "link");
+            Directory.CreateDirectory(linkDir);
+            File.WriteAllText(Path.Combine(linkDir, "cloud-link.json"),
+                JsonSerializer.Serialize(new LinkSettings("https://cloud.example.com/", Computer, "fake-secret", "Desk", "Org", "Group"), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            rig.Link = new CloudLink(linkDir, (m, p, ct) => rig.Core.Dispatcher.DispatchAsAsync(Actor.Current ?? Actor.Window, m, p, ct), new AppEvents());
+            var spki = rig._key.ExportSubjectPublicKeyInfo();
+            rig.Link.Devices.Enroll(Ada, "full", new JsonObject { ["deviceName"] = "test", ["publicKey"] = DeviceKeys.ToBase64Url(spki) });
+            rig.Link.Devices.Approve(new JsonObject { ["kid"] = DeviceKeys.KidOf(spki), ["access"] = "full" });
+            return rig;
+        }
+
+        public async Task<JsonObject> Unsigned(string method, JsonObject p) =>
+            await Send(new JsonObject { ["type"] = "call", ["session"] = "v1", ["id"] = 1, ["method"] = method, ["params"] = p, ["user"] = Ada, ["access"] = "full" });
+
+        public async Task<JsonObject> Signed(string method, JsonObject p)
+        {
+            var text = p.ToJsonString();
+            var nonce = DeviceKeys.ToBase64Url(RandomNumberGenerator.GetBytes(16));
+            var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var s = _key.SignData(DeviceKeys.SignedText(Computer, method, text, nonce, ts), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            var sig = new JsonObject { ["v"] = 1, ["kid"] = DeviceKeys.KidOf(_key.ExportSubjectPublicKeyInfo()), ["nonce"] = nonce, ["ts"] = ts, ["p"] = text, ["s"] = DeviceKeys.ToBase64Url(s) };
+            var call = new JsonObject { ["type"] = "call", ["session"] = "v1", ["id"] = 1, ["method"] = method, ["user"] = Ada, ["access"] = "full", ["sig"] = sig };
+            return await Send(JsonNode.Parse(call.ToJsonString())!.AsObject());
+        }
+
+        private async Task<JsonObject> Send(JsonObject call)
+        {
+            JsonObject? sent = null;
+            await Link.AnswerAsync(call, m => { sent = m; return Task.CompletedTask; }, Ct);
+            return sent!;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Link.DisposeAsync();
+            await Core.DisposeAsync();
+            _key.Dispose();
+            SqliteConnection.ClearAllPools();
+            try { TestFiles.DeleteTree(_root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The refusals that mean an id was lost or misread on the way.</summary>
+    private static string? IdFault(JsonObject reply)
+    {
+        var message = reply["error"]?["message"]?.GetValue<string>();
+        var code = reply["error"]?["code"]?.GetValue<string>();
+        return message is not null && (message.Contains("must be a number", StringComparison.Ordinal) || message.Contains("is required", StringComparison.Ordinal)
+            || code is "no_such_team")
+            ? $"{code}: {message}" : null;
+    }
+
+    public static TheoryData<string, bool> Reads() => new()
+    {
+        { "bus.deliverables", false }, { "teams.agents", false }, { "bus.decisions", false }, { "bus.oldDecisions", false },
+        { "integrations.asks", false }, { "teams.bottleneck", false }, { "tasks.list", false }, { "tasks.runs", false },
+        { "tasks.asks", false }, { "deliverables.list", false }, { "teams.resume", false }, { "teams.get", false },
+    };
+
+    [Theory]
+    [MemberData(nameof(Reads))]
+    public async Task ATeamUid_IsReadByEveryRoute_UnsignedAndSigned(string method, bool _)
+    {
+        await using var rig = await Rig.CreateAsync();
+        foreach (var signed in new[] { false, true })
+        {
+            var p = new JsonObject { ["teamId"] = rig.Uid };
+            var reply = signed ? await rig.Signed(method, p) : await rig.Unsigned(method, p);
+            Assert.True(IdFault(reply) is null, $"{(signed ? "signed" : "unsigned")} {method}: {IdFault(reply)}");
+        }
+    }
+
+    [Theory]
+    [InlineData("KEY-T220")]
+    [InlineData("#KEY-T220")]
+    [InlineData("220")]
+    public async Task AHostRun_NamedByIdentifier_IsReadByTasksRun_UnsignedAndSigned(string runId)
+    {
+        await using var rig = await Rig.CreateAsync();
+        var id = runId.Replace("KEY", rig.Key);
+        foreach (var signed in new[] { false, true })
+        {
+            var p = new JsonObject { ["runId"] = id };
+            var reply = signed ? await rig.Signed("tasks.run", p) : await rig.Unsigned("tasks.run", p);
+            Assert.True(IdFault(reply) is null, $"{(signed ? "signed" : "unsigned")} tasks.run {id}: {IdFault(reply)}");
+        }
+    }
+
+    /// <summary>A team named in teamId however the remote screen holds it: the uid in any spelling, its key, its name.</summary>
+    [Theory]
+    [InlineData("upper")]
+    [InlineData("N")]
+    [InlineData("braces")]
+    [InlineData("hash")]
+    [InlineData("key")]
+    [InlineData("keyLower")]
+    [InlineData("name")]
+    public async Task ATeamNamedInAnotherSpelling_IsReadByTheRoutes_UnsignedAndSigned(string form)
+    {
+        await using var rig = await Rig.CreateAsync();
+        var g = Guid.Parse(rig.Uid);
+        var id = form switch
+        {
+            "upper" => rig.Uid.ToUpperInvariant(),
+            "N" => g.ToString("N"),
+            "braces" => g.ToString("B"),
+            "hash" => "#" + rig.Uid,
+            "key" => rig.Key,
+            "keyLower" => rig.Key.ToLowerInvariant(),
+            _ => "Photos",
+        };
+        foreach (var method in new[] { "bus.deliverables", "teams.agents", "tasks.list", "teams.resume" })
+            foreach (var signed in new[] { false, true })
+            {
+                var p = new JsonObject { ["teamId"] = id };
+                var reply = signed ? await rig.Signed(method, p) : await rig.Unsigned(method, p);
+                Assert.True(IdFault(reply) is null, $"{(signed ? "signed" : "unsigned")} {method} with {id}: {IdFault(reply)}");
+            }
+    }
+
+    [Fact]
+    public async Task TeamsDelete_ByUid_RunsRemotely()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var reply = await rig.Unsigned("teams.delete", new JsonObject { ["teamId"] = rig.Uid, ["confirm"] = "Photos" });
+        Assert.True(IdFault(reply) is null, IdFault(reply));
+    }
+}
