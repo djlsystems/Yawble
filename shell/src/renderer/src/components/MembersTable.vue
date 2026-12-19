@@ -126,12 +126,33 @@ async function toggleMenu(id: number, e: Event) {
 }
 function pickMenu(c: AgentCard, f: () => void) { closeMenu(); f(); }
 async function openInteractive(c: AgentCard) {
-  if (opening.value != null || !canOpen(c)) return;
+  if (!canOpen(c)) return;
+  await openTerminalOf(c);
+}
+/**
+ * The member's terminal window (this computer only): while it runs or waits, the run's screen live with input off
+ * (Watch terminal); when idle, the last transcript, with the window's own Open interactive CLI.
+ */
+const canWatch = computed(() => {
+  const api = resolveApi(props.api) as YawbleApi | undefined; // a table drawn without a window (a test) has no api
+  return !!api && !api.remote && typeof api.openTerminal === 'function';
+});
+async function openTerminalOf(c: AgentCard) {
+  if (opening.value != null || !canWatch.value) return;
   rowError.value = null;
   opening.value = c.member.id;
   try { await resolveApi(props.api).openTerminal(c.member.id); }
   catch (e) { rowError.value = { id: c.member.id, text: errorText(e) }; }
   finally { if (opening.value === c.member.id) opening.value = null; }
+}
+/** A click on a member's row (not on its checkbox, menu or a button) opens its terminal window; Enter on the row too. */
+const rowOpens = (c: AgentCard) => c.kind !== 'script' && canWatch.value;
+function rowClick(c: AgentCard, e: Event) {
+  if (!rowOpens(c)) return;
+  const t = e.target as Element | null;
+  if (t?.closest?.('button, a, input, select, textarea, label, [role="menu"]')) return;
+  if (e.type === 'click' && window.getSelection?.()?.toString()) return; // selecting a cell's text is not a click on the row
+  void openTerminalOf(c);
 }
 
 /** A script member's only action: open its script. Nothing happens when this team has no script for the member. */
@@ -172,8 +193,10 @@ function exactTime(c: AgentCard): string | undefined {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="c in rows" :key="c.member.id" :class="[{ picked: picked.has(c.member.id) }, `is-${memberStateOf(c)}`]"
-          :data-member="c.member.name" data-test="members-row">
+        <tr v-for="c in rows" :key="c.member.id" :class="[{ picked: picked.has(c.member.id), opens: rowOpens(c) }, `is-${memberStateOf(c)}`]"
+          :data-member="c.member.name" data-test="members-row" :tabindex="rowOpens(c) ? 0 : undefined"
+          :aria-label="rowOpens(c) ? `${displayName(c.member.name)}: open its terminal` : undefined"
+          @click="rowClick(c, $event)" @keydown.enter.self="rowClick(c, $event)">
           <td class="pk"><label class="pkhit"><input type="checkbox" :checked="picked.has(c.member.id)" :aria-label="`Select ${displayName(c.member.name)}`"
             data-test="members-pick" @click="pick(c.member.id, $event)" /></label></td>
           <td class="nm" data-test="members-name" :title="c.member.name">{{ displayName(c.member.name) }}</td>
@@ -190,6 +213,8 @@ function exactTime(c: AgentCard): string | undefined {
               <Teleport to="body"><span v-if="openMenu === c.member.id" :ref="setMenuEl" class="menu" :class="{ phone }" :style="menuStyle" role="menu" data-test="member-more-menu" :data-side="menuAt?.side">
                 <button v-if="!remote" type="button" role="menuitem" data-test="open-interactive-cli" :disabled="!canOpen(c) || opening === c.member.id" :aria-busy="opening === c.member.id"
                   title="Opens this agent's terminal window, where the interactive CLI runs" @click="pickMenu(c, () => openInteractive(c))"><span class="mi">&gt;_</span> Open interactive CLI</button>
+                <button v-if="canWatch && !canOpen(c)" type="button" role="menuitem" data-test="watch-terminal" :disabled="opening === c.member.id" :aria-busy="opening === c.member.id"
+                  title="Opens this agent's terminal window to watch what it is doing; input stays off while it runs" @click="pickMenu(c, () => openTerminalOf(c))"><span class="mi"><Icon name="eye" :size="14" /></span> Watch terminal (read-only)</button>
                 <button v-if="c.hasClone" type="button" role="menuitem" data-test="open-code" @click="pickMenu(c, () => emit('code', c))"><span class="mi mono">&lt;/&gt;</span> Code</button>
                 <button type="button" role="menuitem" data-test="open-settings" @click="pickMenu(c, () => emit('settings', c))"><span class="mi">⚙</span> Settings</button>
                 <button type="button" role="menuitem" data-test="open-logs" @click="pickMenu(c, () => emit('logs', c))"><span class="mi"><Icon name="logs" :size="14" /></span> Logs: all of this agent's activity</button>
@@ -220,6 +245,7 @@ function exactTime(c: AgentCard): string | undefined {
 .nowrap { white-space: nowrap; }
 .muted { color: var(--muted); }
 .pk { width: 22px; padding-right: 0; }
+tbody tr.opens { cursor: pointer; }
 .pkhit { display: inline-grid; place-items: center; cursor: pointer; }
 .pk input { margin: 0; cursor: pointer; }
 .nm { font-weight: 600; color: var(--ink); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
