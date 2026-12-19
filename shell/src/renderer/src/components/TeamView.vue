@@ -491,6 +491,7 @@ defineExpose({ refresh, openDocuments });
       <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}.</span></p>
     <p v-else-if="team.paused" class="paused" data-test="team-paused">
       This team is paused: what it is told waits and runs when you resume it.
+      <span v-if="team.killHeld" data-test="team-kill-held">The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud.</span>
       <button class="primary" v-change data-test="team-resume-banner" :disabled="busy.is('resume')" :aria-busy="busy.is('resume')" @click="resume"><BusyLabel :busy="busy.is('resume')" text="Resuming…">Resume</BusyLabel></button>
     </p>
     <UsageWaitNotice v-if="teamHolds.length && !team.archived" :api="api" :holds="teamHolds" :cards="cards" @switch="switchAgents" @changed="usageChanged" />
