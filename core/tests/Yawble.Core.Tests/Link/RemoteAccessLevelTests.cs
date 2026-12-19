@@ -227,6 +227,34 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task TheKillSwitchOn_RunsOnlyOnTheKillSwitchSession_AndUnsignedUnderRequiredSigning()
+    {
+        await using var fx = new Fixture();
+        var ok = await fx.CallAsync("kill-switch", 1, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Null(ok["error"]);
+        Assert.Equal(["computer.killSwitchOn"], fx.Calls);
+
+        var other = await fx.CallAsync("v2", 2, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Equal("remote_refused", other["error"]!["code"]!.GetValue<string>());
+        Assert.Equal(CloudLink.KillSwitchRefusal, other["error"]!["message"]!.GetValue<string>());
+
+        var visitor = await fx.CallAsync("kill-switch", 3, "computer.killSwitchOn", new JsonObject(), "read");
+        Assert.Equal(Visitor, visitor["error"]!["message"]!.GetValue<string>());
+        Assert.Equal(["computer.killSwitchOn"], fx.Calls);
+
+        Assert.True(RemoteAccess.OnAllowList("computer.killSwitchOn"));
+        Assert.Equal("killHold", CloudLink.KillHoldCap);
+        Assert.True(DeviceKeys.AlwaysUnsigned("computer.killSwitchOn", CloudLink.KillSwitchSession, RemoteAccess.Full));
+        Assert.False(DeviceKeys.AlwaysUnsigned("computer.killSwitchOn", "v2", RemoteAccess.Full));
+
+        fx.Link.Devices.SetSigning(new JsonObject { ["mode"] = DeviceKeys.Required });
+        var unsigned = await fx.CallAsync("kill-switch", 4, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Null(unsigned["error"]);
+        var otherUnsigned = await fx.CallAsync("v2", 5, "computer.killSwitchOn", new JsonObject(), "full");
+        Assert.Equal(DeviceKeys.UnsignedCode, otherUnsigned["error"]!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task UnderRequiredSigning_TheKillSwitchSessionsKill_RunsUnsigned_AndNothingElseDoes()
     {
         await using var fx = new Fixture();
@@ -305,7 +333,7 @@ public class RemoteAccessLevelTests
     {
         var hello = CloudLink.Hello();
         Assert.Equal("hello", hello["type"]!.GetValue<string>());
-        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal(["access", "summary", "logsTail", "actions", "killSwitch", "killHold"], hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()));
         Assert.NotNull(hello["name"]);
         Assert.NotNull(hello["os"]);
         Assert.NotNull(hello["version"]);

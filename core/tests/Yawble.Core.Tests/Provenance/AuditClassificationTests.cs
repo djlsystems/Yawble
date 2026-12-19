@@ -29,6 +29,7 @@ public class AuditClassificationTests
         "alerts.dismiss",
         // The Kill Switch: every team paused and every run stopped.
         "computer.killSwitch",
+        "computer.killSwitchOn",
         "backlog.add",
         "backlog.archive",
         "backlog.attach",
