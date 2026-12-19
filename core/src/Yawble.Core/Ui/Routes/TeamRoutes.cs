@@ -77,7 +77,17 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.resume", async (p, ct) => await Then(bus.ResumeTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         // The Kill Switch: {} -> {teamsPaused, runsStopped, failed: [{kind, team, id, reason}]}. Pauses every team and stops every agent run,
         // terminal session, host task run and script run in one step; nothing resumes by itself, and a second call stops nothing more.
-        routes.Change("computer.killSwitch", async (p, ct) => KillSwitchJson(await bus.KillSwitchAsync(ct)));
+        // From the cloud, params {hold: true} also sets the hold (no team can be resumed until computer.killSwitchOn); the result then adds held: true.
+        // The window's own call sends none. computer.killSwitchOn: {} -> {held: false}; clears the hold, resumes nothing, and the link takes it only in the Kill Switch session.
+        routes.Change("computer.killSwitch", async (p, ct) =>
+        {
+            var hold = Provenance.Actor.Current is { Via: Provenance.Actor.Cloud, Session: Link.CloudLink.KillSwitchSession }
+                && p.Object?["hold"] is JsonValue h && h.TryGetValue<bool>(out var on) && on;
+            var json = KillSwitchJson(await bus.KillSwitchAsync(ct, hold));
+            if (hold) json["held"] = true;
+            return json;
+        });
+        routes.Change("computer.killSwitchOn", async (p, ct) => { await bus.KillSwitchOnAsync(ct); return new JsonObject { ["held"] = false }; });
         // "Pause and let current work finish": { teamId } -> { team, state: none|draining|drained, prior, waiting[] }. drainStatus reads;
         // stopDrainWork stops what the drain waits for and answers { stopped }.
         routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
@@ -216,10 +226,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         var keys = (await bus.TeamKeysAsync(ct)).ToDictionary(k => k.TeamId);
         var rows = new JsonArray();
         var moved = bus.MovedAway?.Invoke();
+        var killHeld = await bus.KillHeldAsync(ct);
         foreach (var t in teams)
         {
             var row = (JsonObject)S(t)!;
             row.Remove("id");
+            row["killHeld"] = killHeld;
             var found = keys.GetValueOrDefault(t.Id);
             row["uid"] = found?.Uid;
             row["key"] = found?.Key;

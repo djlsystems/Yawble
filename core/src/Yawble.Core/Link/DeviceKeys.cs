@@ -393,7 +393,7 @@ public sealed class DeviceKeys
     public static bool AlwaysUnsigned(string method, string? session, string cloudAccess) =>
         method is EnrollMethod or StatusMethod or RemoveMethod
         || session == CloudLink.HubSession && cloudAccess == RemoteAccess.Read && SiteReads.Contains(method)
-        || session == CloudLink.KillSwitchSession && method == "computer.killSwitch";
+        || session == CloudLink.KillSwitchSession && method is "computer.killSwitch" or "computer.killSwitchOn";
 
     /// <summary>Warn mode: one Diagnostics line per (user, method) per 10 minutes, saying how many were skipped. Never the params.</summary>
     public void NoteUnsigned(string user, string method)

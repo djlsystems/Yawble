@@ -89,6 +89,7 @@ public sealed partial class BusEngine
             if (drain is null) throw new BusRefusal("not_draining", $"'{team}' is not being paused");
             if (drain.Value.State != Draining)
                 throw new BusRefusal("drained", $"'{team}' has finished pausing; it stays paused until it is resumed");
+            if (drain.Value.Prior == "running" && _store.KillHeld()) throw new BusRefusal(KillHeldCode, KillHeldText);
             RestoreLocked(row, drain.Value.Prior);
             return StatusOf(row.Id, row.Name);
         }, ct);
@@ -215,7 +216,7 @@ public sealed partial class BusEngine
         _store.InTransaction(() =>
         {
             _store.SetDrain(row.Id, null);
-            if (prior == "running") _store.SetPaused(row.Id, false);
+            if (prior == "running" && !_store.KillHeld()) _store.SetPaused(row.Id, false);
         });
         Log($"team {row.Name}: back as it was ({prior})");
         DrainProgress?.Invoke(new DrainStatus(row.Name, "none", null, []));

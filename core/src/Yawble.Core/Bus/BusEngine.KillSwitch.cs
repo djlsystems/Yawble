@@ -6,7 +6,7 @@ namespace Yawble.Core.Bus;
 public sealed record KillFailure(string Kind, string Team, string Id, string Reason);
 
 /// <summary>What the Kill Switch did: the teams paused after it, the runs it stopped and what failed.</summary>
-public sealed record KillSwitchResult(int TeamsPaused, int RunsStopped, IReadOnlyList<KillFailure> Failed);
+public sealed record KillSwitchResult(int TeamsPaused, int RunsStopped, IReadOnlyList<KillFailure> Failed, bool Held = false);
 
 /// <summary>
 /// The Kill Switch: every team is paused and every agent run, interactive terminal session, host task run and script run
@@ -20,7 +20,25 @@ public sealed partial class BusEngine
     /// <summary>Stops one going script run by its id.</summary>
     public Func<long, bool>? StopScriptRun { get; set; }
 
-    public async Task<KillSwitchResult> KillSwitchAsync(CancellationToken ct = default)
+    /// <summary>The code a refused resume carries while the organization's Kill Switch holds the teams.</summary>
+    public const string KillHeldCode = "kill_switch_held";
+
+    public const string KillHeldText = "The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud.";
+
+    /// <summary>Whether the hold is set: every team stays paused until the cloud's ON clears it.</summary>
+    public Task<bool> KillHeldAsync(CancellationToken ct = default) => WithGate(() => _store.KillHeld(), ct);
+
+    /// <summary>The cloud's ON: clears the hold and resumes nothing. Clearing it again changes nothing.</summary>
+    public Task KillSwitchOnAsync(CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            if (_store.KillHeld()) Log("Kill Switch: the hold is cleared; teams stay paused until resumed by hand");
+            _store.SetKillHeld(false);
+            return true;
+        }, ct);
+
+    /// <summary>Throws the Kill Switch; with <paramref name="hold"/> the hold is stored first (it outlives a restart), so no team can be resumed until ON.</summary>
+    public async Task<KillSwitchResult> KillSwitchAsync(CancellationToken ct = default, bool hold = false)
     {
         var failed = new List<KillFailure>();
         var stopped = 0;
@@ -28,6 +46,7 @@ public sealed partial class BusEngine
         var teamsPaused = await WithGate(() =>
         {
             var paused = 0;
+            if (hold) _store.SetKillHeld(true);
             foreach (var row in _store.Teams())
             {
                 try
@@ -123,6 +142,6 @@ public sealed partial class BusEngine
                 }
             }
         Log($"Kill Switch: {teamsPaused} team(s) paused, {stopped} run(s) stopped, {failed.Count} failed");
-        return new KillSwitchResult(teamsPaused, stopped, failed);
+        return new KillSwitchResult(teamsPaused, stopped, failed, hold);
     }
 }
