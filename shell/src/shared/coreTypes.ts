@@ -385,7 +385,8 @@ export interface AgentTestSession { cli: string; agent: string; kind: 'terminal'
 export const AGENT_TEST_CHANGED = 'agents.testChanged';
 
 export interface TeamSummary {
-  id: TeamUid; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
+  /** The team's uid. A teams.list row has no `id`: read it through withTeamId (teamRows.ts), which fills it from `uid`. */
+  id: TeamUid; uid?: TeamUid; name: string; repoPath: string | null; members: number; running: number; queued: number; paused?: boolean; archived?: boolean;
   /** The computer an archived team moved to (a finished team move); absent otherwise. */
   movedTo?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */

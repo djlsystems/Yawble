@@ -7,6 +7,7 @@ import {
   YuriRequestDialog, OrgActionPrompt,
 } from './lazy';
 import { skillLink } from './skillLink';
+import { withTeamId } from './teamRows';
 import { archivedTeams as archivedOf, unarchivedTeams } from './archivedTeams';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { loadTeamAgents, loadUsageHolds } from './usageHolds';
@@ -129,7 +130,7 @@ async function dismissLinkEnded() {
   try { link.value = await api.call('link.dismissEnded'); } catch { /* the notice stays; the dialog offers it again */ }
 }
 
-const allTeams = computed(() => overview.value?.teams ?? []);
+const allTeams = computed(() => withTeamId(overview.value?.teams ?? []));
 /** Archived teams are put away: not in the sidebar, the grid or the Monitor, only under "Show archived". */
 const teams = computed(() => unarchivedTeams(allTeams.value));
 const archivedTeams = computed(() => archivedOf(allTeams.value));

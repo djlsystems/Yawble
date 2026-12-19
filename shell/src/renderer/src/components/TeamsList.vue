@@ -25,6 +25,7 @@ import TeamsToolbar from './TeamsToolbar.vue';
 import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode } from '../teamsViewMode';
 import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
+import { withTeamId } from '../teamRows';
 import { safePart } from '../exportTeams';
 import ExportTeamsDialog from './ExportTeamsDialog.vue';
 
@@ -37,6 +38,9 @@ import ExportTeamsDialog from './ExportTeamsDialog.vue';
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
 const emit = defineEmits<{ open: [teamId: TeamUid, panel?: 'deliverables', deliverable?: Ident]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
 
+// A row names its team by uid (teamRows.ts): every id below is the uid, whichever of id and uid the answer carries.
+const teamRows = computed(() => withTeamId(props.teams));
+const archivedRows = computed(() => withTeamId(props.archived));
 const cards = useBusy();
 const cardBusy = computed(() => cards.any());
 const cardDoing = (method: string, teamId: TeamUid) => cards.is('card', `${method}:${teamId}`);
@@ -76,7 +80,7 @@ function exportTeam(t: { id: TeamUid; name: string }) {
 const exportMenu = ref(false);
 const exportIds = ref<TeamUid[] | null>(null);
 function openExport(ids: TeamUid[]) { exportMenu.value = false; exportIds.value = ids; }
-const exportable = computed(() => [...props.teams, ...props.archived]);
+const exportable = computed(() => [...teamRows.value, ...archivedRows.value]);
 const deleteTeam = (t: { id: TeamUid; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
@@ -111,7 +115,7 @@ onMounted(() => {
 onBeforeUnmount(() => { observer?.disconnect(); availableWidth.value = Infinity; });
 // What changes the buttons' widths: the size, which teams are paused (Resume is wider than Pause), the archived list
 // shown, and an action in progress ("Pausing…").
-watch([renderedWidth, () => props.teams.map((t) => `${t.id}:${t.paused}`).join(), showArchived, cardBusy, () => props.archived.length], () => void fit());
+watch([renderedWidth, () => teamRows.value.map((t) => `${t.id}:${t.paused}`).join(), showArchived, cardBusy, () => archivedRows.value.length], () => void fit());
 const gridStyle = computed(() => ({ '--tile-w': `${renderedWidth.value}px`, '--tile-h': `${tileSize.value.h}px` }));
 const lab = (method: string, id: TeamUid, idle: string, busy: string) => (cardDoing(method, id) ? busy : idle);
 // A phone: one tile per row, the full width, as tall as its content (the @media rules); no size grips (a drag handle in a 14 px
@@ -131,15 +135,15 @@ watch(teamsViewMode, () => void fit());
 // shown; the tiles follow it with the table's comparers (teamsOrder.ts). No sort: the order given.
 onMounted(() => { void syncTeamsSort(props.api); });
 watch(() => props.api, (api) => void syncTeamsSort(api));
-const tiles = computed(() => orderTeams(props.teams, teamsSort.value));
-const archivedTiles = computed(() => orderTeams(props.archived, teamsSort.value));
+const tiles = computed(() => orderTeams(teamRows.value, teamsSort.value));
+const archivedTiles = computed(() => orderTeams(archivedRows.value, teamsSort.value));
 // The Details view's selection: the ids ticked in one table, the active teams' or the archived teams'. Ticking in one
 // table clears the other; a team that leaves its list (archived, deleted) leaves the selection.
 const selection = ref<{ archived: boolean; ids: TeamUid[] }>({ archived: false, ids: [] });
 const selectedIn = (archived: boolean) => (selection.value.archived === archived ? selection.value.ids : []);
 function select(archived: boolean, ids: TeamUid[]) { selection.value = { archived, ids }; }
-watch([() => props.teams, () => props.archived], () => {
-  const shown = new Set((selection.value.archived ? props.archived : props.teams).map((t) => t.id));
+watch([teamRows, archivedRows], () => {
+  const shown = new Set((selection.value.archived ? archivedRows.value : teamRows.value).map((t) => t.id));
   const ids = selection.value.ids.filter((id) => shown.has(id));
   if (ids.length !== selection.value.ids.length) selection.value = { ...selection.value, ids };
 });
@@ -148,7 +152,7 @@ watch([() => props.teams, () => props.archived], () => {
 watch(teamsViewMode, (mode) => { if (mode !== 'details') clearSelection(); });
 const selectedTeams = computed<TeamSummary[]>(() => {
   if (teamsViewMode.value !== 'details') return [];
-  const byId = new Map((selection.value.archived ? props.archived : props.teams).map((t) => [t.id, t]));
+  const byId = new Map((selection.value.archived ? archivedRows.value : teamRows.value).map((t) => [t.id, t]));
   return selection.value.ids.flatMap((id) => byId.get(id) ?? []);
 });
 function clearSelection() { selection.value = { archived: false, ids: [] }; }
@@ -169,7 +173,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
         <span v-if="exportMenu" class="split-menu" role="menu" data-test="teams-export-menu-list">
           <button type="button" role="menuitem" data-test="teams-export-selected" :disabled="!selectedTeams.length" @click="openExport(selectedTeams.map((t) => t.id))">Export selected teams…</button>
           <button type="button" role="menuitem" data-test="teams-export-pick" @click="openExport([])">Choose teams to export…</button>
-          <button type="button" role="menuitem" data-test="teams-export-all" @click="openExport(teams.map((t) => t.id))">Export all teams…</button>
+          <button type="button" role="menuitem" data-test="teams-export-all" @click="openExport(teamRows.map((t) => t.id))">Export all teams…</button>
         </span>
       </span>
       <button type="button" class="head-btn" data-test="teams-new-team" title="New team" aria-label="New team"
@@ -189,12 +193,12 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <ExportTeamsDialog v-if="exportIds" :teams="exportable" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
-      <TeamsTable :teams="teams" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
+      <TeamsTable :teams="teamRows" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
         @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)" @export="exportTeam"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
-      <template v-if="archived.length">
-        <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
-        <TeamsTable v-if="showArchived" :teams="archived" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
+      <template v-if="archivedRows.length">
+        <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archivedRows.length }})</button>
+        <TeamsTable v-if="showArchived" :teams="archivedRows" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
           @update:selected="select(true, $event)" @open="emit('open', $event)" @export="exportTeam" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       </template>
     </template>
@@ -235,8 +239,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
       <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
       </div>
     </div>
-    <template v-if="archived.length">
-      <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archived.length }})</button>
+    <template v-if="archivedRows.length">
+      <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archivedRows.length }})</button>
       <div v-if="showArchived" class="team-grid" :class="{ 'icons-only': iconsOnly }" :style="gridStyle" data-test="archived-grid">
         <div v-for="t in archivedTiles" :key="t.id" class="tile-cell">
         <div class="team-card archived" data-test="archived-team-card">
@@ -262,7 +266,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
       </div>
     </template>
     </template>
-    <p v-if="!teams.length" class="muted" data-test="no-teams">No teams yet. Install and sign in to your agent CLIs in your own terminal (Settings → Agents), then create a team with a Manager.</p>
+    <p v-if="!teamRows.length" class="muted" data-test="no-teams">No teams yet. Install and sign in to your agent CLIs in your own terminal (Settings → Agents), then create a team with a Manager.</p>
   </div>
 </template>
 
