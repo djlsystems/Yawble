@@ -184,6 +184,23 @@ recorded in a run folder under `~/yawble-runs/test-runs` (or `YAWBLE_TEST_RUNS`)
 `<UTC yyyyMMdd-HHmmss>-desktop-<short commit>`: `run.json`, `events.jsonl` (one line per test as it ends),
 `summary.json`, `failed.json` and the .NET TRX files in `trx/`. A package without `node_modules` gets `npm ci` first.
 
+`scripts/test-ref.ps1` runs a commit's own `scripts/test.ps1` on this machine, outside any sandbox, in a temporary
+detached worktree under `%TEMP%\ytr-<8 hex>` that is always removed afterwards:
+
+```powershell
+pwsh scripts/test-ref.ps1 -Ref <commit> -Only core,typecheck,shell
+pwsh scripts/test-ref.ps1 -Ref <commit> -Only core -Filter 'Ns.Class.TestA|Ns.Class.TestB'
+```
+
+`-Only` and `-Filter` go to that `test.ps1`; the exit code is its exit code, and its last line is the summary. A commit
+with no `scripts/test.ps1` gets one line and exit code 2. When a chosen step needs `node_modules` (`shell`,
+`typecheck`, `lint`, `shell-build`, `fuses`, `e2e`, or every step), `npm ci` runs first in the worktree's `shell\` and
+is recorded as its own step `npm ci` of the same run. As a host task (`YAWBLE_HOST_TASK`) the run's starter is
+`host-task:<task> (<team>)`. To offer it to teams as a host program, register `desktop-test-ref` with program
+`powershell`, arguments `-NoProfile -ExecutionPolicy Bypass -File scripts\test-ref.ps1 -Ref {commit} -Only {steps}`,
+parameter `commit` (kind commit) and parameter `steps` (kind choice of `core`, `shell`, `typecheck,shell`,
+`build,core,typecheck,shell`, `e2e`).
+
 Pieces on their own:
 
 ```bash

@@ -31,7 +31,7 @@ function Get-TestSteps {
     $posh = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
     $poshExe = Join-Path $PSHOME "$posh.exe"
     if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = $posh }
-    $psTests = @('release-functions.tests.ps1', 'test-steps.tests.ps1') | ForEach-Object {
+    $psTests = @('release-functions.tests.ps1', 'test-steps.tests.ps1', 'test-ref.tests.ps1') | ForEach-Object {
         "`$global:LASTEXITCODE = 0; & '$((Join-Path $Root "scripts/tests/$_").Replace("'", "''"))'; if (`$LASTEXITCODE -ne 0) { `$failed = `$LASTEXITCODE }"
     }
     $psCommand = (@('$failed = 0') + $psTests + @('exit $failed')) -join '; '

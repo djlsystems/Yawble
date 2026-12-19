@@ -19,6 +19,10 @@ else echo "skipped scripts/tests/release-functions.tests.ps1: no PowerShell on P
 if command -v pwsh >/dev/null 2>&1; then pwsh -NoProfile -File scripts/tests/test-steps.tests.ps1
 elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -File scripts/tests/test-steps.tests.ps1
 else echo "skipped scripts/tests/test-steps.tests.ps1: no PowerShell on PATH"; fi
+# test-ref.ps1 (the desktop suites of a commit in a temporary worktree), against throwaway repositories with a fake test.ps1.
+if command -v pwsh >/dev/null 2>&1; then pwsh -NoProfile -File scripts/tests/test-ref.tests.ps1
+elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -File scripts/tests/test-ref.tests.ps1
+else echo "skipped scripts/tests/test-ref.tests.ps1: no PowerShell on PATH"; fi
 # The version packaging/build.mjs stamps into installed files (pure; no installer is built).
 node --test scripts/tests/build-version-stamp.test.mjs
 # One platform's release (scripts/release-platform.mjs) against a fake gh, git and build (nothing real runs).

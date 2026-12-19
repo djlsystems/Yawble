@@ -36,7 +36,7 @@ Check 'script-tests runs every node --test file of test-all.sh' (@($nodeFiles | 
 Check 'script-tests runs the files one at a time, as test-all.sh does' ($scriptTests -contains '--test-concurrency=1') 'True'
 $psFiles = @($allSh | ForEach-Object { if ($_ -match '-File (scripts/tests/\S+\.ps1)') { $Matches[1] } } | Select-Object -Unique)
 $releaseFunctions = (Find-Step $steps 'release-functions').Command -join ' '
-Check 'test-all.sh names the PowerShell test files' ($psFiles -join ',') 'scripts/tests/release-functions.tests.ps1,scripts/tests/test-steps.tests.ps1'
+Check 'test-all.sh names the PowerShell test files' ($psFiles -join ',') 'scripts/tests/release-functions.tests.ps1,scripts/tests/test-steps.tests.ps1,scripts/tests/test-ref.tests.ps1'
 Check 'release-functions runs every PowerShell test file of test-all.sh' (@($psFiles | Where-Object { -not $releaseFunctions.Contains((Join-Path $root $_)) }) -join ',') ''
 
 $core = Find-Step $steps 'core'
