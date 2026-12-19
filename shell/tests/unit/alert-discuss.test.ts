@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it } from 'vitest';
 import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
 import AlertMark from '../../src/renderer/src/components/AlertMark.vue';
-import { discussRequest } from '../../src/renderer/src/conciergeDiscuss';
+import { alertPrompt, alertsPrompt, discussRequest } from '../../src/renderer/src/conciergeDiscuss';
 import { shownAlerts } from '../../src/renderer/src/teamAlerts';
 import type { TeamAlert } from '../../src/shared/coreTypes';
 
@@ -14,6 +14,35 @@ const alert = (kind: string, id: number, teamId: string | null = 'tm-3'): TeamAl
   ({ kind, id, title: `Title of ${kind} ${id}`, team: teamId == null ? null : 'Acme', teamId, at: null });
 
 beforeEach(() => { discussRequest.value = null; shownAlerts.value = []; });
+
+describe('how an id reads in a draft', () => {
+  const row = (kind: string, id?: string | number): TeamAlert => ({ kind, id, title: 'T', team: 'Acme', teamId: 'tm-3', at: null });
+  const kindOf = (k: string) => k;
+  const cases: [string, string | number | undefined, string | null][] = [
+    ['stalled', 'tm-3/ENG-D12', 'id ENG-D12'],
+    ['card', 'Acme/ENG-D12', 'id ENG-D12'],
+    ['stalled', 'tm-3/12', 'id #12'],
+    ['host', 42, 'id #42'],
+    ['question', '7', 'id #7'],
+    ['release', 'tm-3/windows', 'id tm-3/windows'],
+    ['host', undefined, null],
+    ['host', '', null],
+  ];
+  it.each(cases)('%s id %s', (kind, id, text) => {
+    const one = alertPrompt(row(kind, id), kind);
+    const two = alertsPrompt([row(kind, id), row('tool', 1)], kindOf);
+    const firstLine = two.split('\n').find((l) => l.startsWith('1. ')) ?? '';
+    if (text === null) {
+      expect(one).not.toContain(', id');
+      expect(firstLine).not.toContain(', id');
+      expect(firstLine).toContain(`kind "${kind}"):`);
+    } else {
+      expect(one).toContain(text);
+      expect(firstLine).toContain(text);
+    }
+    expect(one + two).not.toContain('#ENG-D12');
+  });
+});
 
 describe('bell rows', () => {
   it.each(KINDS)('a %s row drafts its kind, id, team and title, and asks why it needs me', async (kind) => {

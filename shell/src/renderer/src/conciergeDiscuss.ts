@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { BoardCardDetail, NetworkAsk, TeamAlert, TeamUid, ToolAsk } from '../../shared/coreTypes';
+import { deliverableIdLabel } from '../../shared/deliverableLabel';
 import { displayName } from './faces/faces';
 
 /**
@@ -61,11 +62,31 @@ export function cardPrompt(c: BoardCardDetail, laneLabel: string, statusLabel: s
   ].join('\n\n');
 }
 
+/**
+ * How a notification's id reads in a draft; '' when it has none. A stalled or card alert's id is "<team>/<deliverable>":
+ * the deliverable part reads as on screen ("ENG-D12", an old 12 as "#12"). Any other id keeps its own form, with "#" only
+ * on a plain integer (a question or request row number).
+ */
+export function alertIdText(a: Pick<TeamAlert, 'kind' | 'id'>): string {
+  if (a.id === undefined || a.id === null) return '';
+  const id = String(a.id).trim();
+  if (id === '') return '';
+  if (a.kind === 'stalled' || a.kind === 'card') {
+    const cut = id.lastIndexOf('/');
+    return deliverableIdLabel(cut >= 0 ? id.slice(cut + 1) : id);
+  }
+  return deliverableIdLabel(id);
+}
+
+const alertIdPart = (a: TeamAlert): string => {
+  const id = alertIdText(a);
+  return id ? `, id ${id}` : '';
+};
+
 /** One notification (a bell row or an item behind a team's alert mark), named exactly: kind, id, team and title. */
 export function alertPrompt(a: TeamAlert, kindLabel: string): string {
-  const ref = a.id !== undefined && a.id !== null && a.id !== '' ? ` #${a.id}` : '';
   return [
-    `A notification needs me: ${kindLabel} (kind "${a.kind}"${ref ? `, id${ref}` : ''}), team ${a.team ?? 'none'}${a.teamId != null ? ` (team id ${a.teamId})` : ''}${a.at ? `, raised ${a.at}` : ''}.`,
+    `A notification needs me: ${kindLabel} (kind "${a.kind}"${alertIdPart(a)}), team ${a.team ?? 'none'}${a.teamId != null ? ` (team id ${a.teamId})` : ''}${a.at ? `, raised ${a.at}` : ''}.`,
     `Its title, exactly:\n\n${quoted(a.title)}`,
     'Explain why this needs me and what I should do.',
   ].join('\n\n');
@@ -76,7 +97,7 @@ export function alertsPrompt(list: TeamAlert[], kindLabel: (kind: string) => str
   if (list.length === 1) return alertPrompt(list[0], kindLabel(list[0].kind));
   return [
     `${list.length} notifications need me${list[0]?.team ? ` in team ${list[0].team}` : ''}:`,
-    list.map((a, i) => `${i + 1}. ${kindLabel(a.kind)} (kind "${a.kind}"${a.id !== undefined && a.id !== '' ? `, id #${a.id}` : ''}): ${a.title.replace(/\s+/g, ' ')}`).join('\n'),
+    list.map((a, i) => `${i + 1}. ${kindLabel(a.kind)} (kind "${a.kind}"${alertIdPart(a)}): ${a.title.replace(/\s+/g, ' ')}`).join('\n'),
     'Explain why each needs me and what I should do.',
   ].join('\n\n');
 }
