@@ -6,12 +6,13 @@
 //
 //   test-run.mjs start --repo <r> --suites <a,b> [--commit <sha>] [--ref <ref>] [--pid <n>]   prints the run folder
 //     (run.json's pid is --pid, else the calling process)
-//   test-run.mjs suite <name> --parse mtp|none [--total <n>] -- <command> [args...]
+//   test-run.mjs suite <name> --parse mtp|vstest|none [--total <n>] -- <command> [args...]
 //   test-run.mjs end --exit <n>
 //   test-run.mjs failed --suite <name>                                            one failed test per line
 //
 // YAWBLE_TEST_RUN_DIR is the current run folder; without it `suite` only runs the command.
-// `--parse mtp` reads `dotnet test --output detailed` result lines from the command's stdout. `--parse none` reads
+// `--parse mtp` reads `dotnet test --output detailed` result lines from the command's stdout; `--parse vstest` (the
+// cloud repository's) reads `dotnet test --logger "console;verbosity=normal"` result lines. `--parse none` reads
 // nothing: the suite's own reporter writes its test events.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,10 +20,10 @@ import { constants } from 'node:os';
 import { delimiter, dirname, extname, join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
-import { createMtpParser } from './parse-lines.mjs';
+import { createMtpParser, createVstestParser } from './parse-lines.mjs';
 import { appendEvent, defaultRoot, endRun, failedTests, previousTotal, readEvents, startRun } from './runfolder.mjs';
 
-const PARSERS = { mtp: createMtpParser, none: null };
+const PARSERS = { mtp: createMtpParser, vstest: createVstestParser, none: null };
 
 let stopped = false;
 function stop(err) {

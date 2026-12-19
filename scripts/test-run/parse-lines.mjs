@@ -63,3 +63,113 @@ export function createMtpParser() {
     flush: finish,
   };
 }
+
+// The cloud repository's addition (its tests use VSTest, not the Microsoft Testing Platform): the per-test result
+// lines of `dotnet test --logger "console;verbosity=normal"` with xUnit v2.
+//
+// Shape of the output (checked with dotnet 10.0.405, Microsoft.NET.Test.Sdk 18.0.1, xunit.runner.visualstudio 3.1.5):
+//   "  Passed <full name> [<duration>]"   two spaces, then the outcome; durations [< 1 ms], [67 ms], [1 s],
+//   "  Skipped <full name> [<duration>]"  [2 m 3 s], [1 h 2 m] (no ms once there are seconds)
+//   "  Failed <full name> [<duration>]", then sections, each a header line and its text:
+//     "  Error Message:"            the first line indented three spaces, later lines of a multi-line message at
+//                                   column 0, blank lines included
+//     "  Stack Trace:"              "     at ..." then "   at ..." lines
+//     "  Standard Output Messages:" (and other "  ... Messages:" headers) the test's output, first line indented
+//   A failure with a stack trace and no output is followed directly by the next result line; otherwise a blank line
+//   comes first. "[xUnit.net hh:mm:ss.ff] ..." lines come between: status lines ("  Finished: ...") and a failure's
+//   details (message, stack trace, output; indented six spaces or more), where a multi-line message goes on at column 0
+//   on the lines after it. Other lines come between too, such as the blame collector's "Data collector ..." line.
+// Message and output text can hold a line shaped like a result line, so inside a failure's message or output, or
+// in the column-0 lines after an xUnit failure detail line, a result-shaped line counts only after a blank line.
+// Once a failure's message or output section has had a blank line, the block may be over: from then on a
+// result-shaped line counts whatever comes between, and an xUnit line ends the failure.
+const VS_RESULT = /^ {2}(Passed|Failed|Skipped) ([^\n]+) \[(< 1 ms|\d+ (?:ms|s|m|h)(?: \d+ (?:ms|s|m|h))*)\]$/;
+const VS_SECTION = /^ {2}(Error Message|Stack Trace|Standard Output Messages|Standard Error Messages|Debug Traces Messages|Additional Information Messages):$/;
+const VS_RUN_END = /^(?:Test Run (?:Successful|Failed|Aborted)\.|Total tests: )/;
+const XUNIT_LINE = /^\[xUnit\.net /;
+const XUNIT_DETAIL = /^\[xUnit\.net [^\]]*\] {6}/;
+
+// "< 1 ms" -> 0, "2 m 3 s" -> 123000. Units: h, m, s, ms.
+export function parseVstestDuration(text) {
+  if (text.trim().startsWith('<')) return 0;
+  const unit = { h: 3600000, m: 60000, s: 1000, ms: 1 };
+  let ms = 0;
+  for (const [, n, u] of text.matchAll(/(\d+) (ms|s|m|h)\b/g)) ms += Number(n) * unit[u];
+  return ms;
+}
+
+export function createVstestParser() {
+  let failure = null; // { event, lines, section: head | message | stack | output, blank: a blank line in this section }
+  let afterBlank = false; // the line before was blank
+  let xunit = null; // null, 'line' (the line before was an xUnit failure detail line) or 'text' (its continuation)
+
+  const finish = () => {
+    if (!failure) return [];
+    const done = failure;
+    failure = null;
+    while (done.lines.length > 0 && done.lines[done.lines.length - 1].trim() === '') done.lines.pop();
+    done.event.message = done.lines.join('\n');
+    return [done.event];
+  };
+
+  const keep = (line) => {
+    if (failure && failure.lines.length < MAX_MESSAGE_LINES) failure.lines.push(line.replace(/^ {2}/, ''));
+  };
+
+  // A line that is part of a failure block (or other text): kept in the failure's message when there is one.
+  const text = (line) => {
+    keep(line);
+    if (xunit) xunit = 'text';
+    afterBlank = false;
+    return [];
+  };
+
+  return {
+    push(raw) {
+      const line = raw.replace(/\r$/, '');
+      if (line.trim() === '') {
+        xunit = null;
+        afterBlank = true;
+        // A stack trace holds no blank line: one ends the failure (as does a failure with no section yet).
+        if (failure && (failure.section === 'stack' || failure.section === 'head')) return finish();
+        if (failure) failure.blank = true;
+        keep('');
+        return [];
+      }
+      if (XUNIT_LINE.test(line)) {
+        const out = failure?.blank ? finish() : [];
+        xunit = XUNIT_DETAIL.test(line) ? 'line' : null;
+        afterBlank = false;
+        return out;
+      }
+      const m = VS_RESULT.exec(line);
+      if (m) {
+        const inFailureText = failure && !failure.blank && (failure.section === 'message' || failure.section === 'output');
+        const inText = xunit === 'text' || inFailureText;
+        if (inText && !afterBlank) return text(line);
+        const out = finish();
+        const [, outcome, name, duration] = m;
+        const event = { class: classOf(name), name, ms: parseVstestDuration(duration), outcome: outcome.toLowerCase() };
+        if (event.outcome === 'failed') failure = { event, lines: [], section: 'head', blank: false };
+        else out.push(event);
+        xunit = null;
+        afterBlank = false;
+        return out;
+      }
+      if (VS_RUN_END.test(line)) {
+        xunit = null;
+        afterBlank = false;
+        return finish();
+      }
+      const section = VS_SECTION.exec(line);
+      if (failure && section) {
+        const kind = { 'Error Message': 'message', 'Stack Trace': 'stack' }[section[1]] ?? 'output';
+        failure.section = kind;
+        failure.blank = false;
+        xunit = null;
+      }
+      return text(line);
+    },
+    flush: finish,
+  };
+}

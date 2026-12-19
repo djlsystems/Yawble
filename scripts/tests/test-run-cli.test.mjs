@@ -152,6 +152,42 @@ test('suite writes failed.json and failed prints the names', () => {
   assert.equal(run(['failed', '--suite', 'shell'], { YAWBLE_TEST_RUN_DIR: dir }).out, '');
 });
 
+test('suite records the result lines of a VSTest console logger with --parse vstest', () => {
+  const lines = [
+    'A total of 1 test files matched the specified pattern.',
+    '  Passed A.B.FirstTests.One(line: "x") [11 ms]',
+    '  Failed A.B.SecondTests.Two [67 ms]',
+    '  Error Message:',
+    '   Assert.Equal() Failure: Values differ',
+    'Expected: 1',
+    '  Stack Trace:',
+    '     at A.B.SecondTests.Two()',
+    '  Skipped A.B.FirstTests.Later [1 ms]',
+    '',
+    'Test Run Failed.',
+    'Total tests: 3',
+  ];
+  const script = standIn('vstest.mjs', `process.stdout.write(${JSON.stringify(lines.join('\r\n') + '\r\n')});
+process.exitCode = 1;
+`);
+  const dir = startIn(newRoot(), 'server');
+  const r = run(['suite', 'server', '--parse', 'vstest', '--', process.execPath, script], { YAWBLE_TEST_RUN_DIR: dir });
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.out, /Total tests: 3/);
+  const ev = events(dir);
+  assert.deepEqual(
+    ev.filter((e) => e.type === 'test-end').map((e) => [e.class, e.name, e.ms, e.outcome]),
+    [
+      ['A.B.FirstTests', 'A.B.FirstTests.One(line: "x")', 11, 'passed'],
+      ['A.B.SecondTests', 'A.B.SecondTests.Two', 67, 'failed'],
+      ['A.B.FirstTests', 'A.B.FirstTests.Later', 1, 'skipped'],
+    ],
+  );
+  const end = ev.at(-1);
+  assert.deepEqual([end.type, end.exitCode, end.passed, end.failed, end.skipped], ['suite-end', 1, 1, 1, 1]);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'failed.json'), 'utf8')), { server: ['A.B.SecondTests.Two'] });
+});
+
 test('suite with --parse none counts the reporter test-end events in suite-end', () => {
   const dir = startIn(newRoot());
   const reporter = standIn(
@@ -240,9 +276,9 @@ test('no run folder: suite only runs the command', () => {
 test('suite refuses an unknown --parse value without running the command', () => {
   const marker = path.join(tmp, 'ran.txt');
   const script = standIn('marker.mjs', `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'x');`);
-  const r = run(['suite', 'core', '--parse', 'vstest', '--', process.execPath, script]);
+  const r = run(['suite', 'core', '--parse', 'trx', '--', process.execPath, script]);
   assert.equal(r.code, 2);
-  assert.match(r.err, /--parse vstest/);
+  assert.match(r.err, /--parse trx/);
   assert.throws(() => readFileSync(marker));
 });
 
