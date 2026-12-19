@@ -309,7 +309,8 @@ export function createDeviceSigning(opts: DeviceSigningOptions): DeviceSigning {
   };
 
   const signer: CallSigner = {
-    active: (method) => view.phase === 'enrolled' && !!key && !UNSIGNED_METHODS.has(method),
+    // Off: the computer ignores a sig and reads the outer params, so a signed call would arrive without them.
+    active: (method) => view.phase === 'enrolled' && view.signing !== 'off' && !!key && !UNSIGNED_METHODS.has(method),
     sign: (method, params): Promise<CallSig | null> => (key ? key.sign(method, params) : Promise.resolve(null)),
     refused: (code, message) => {
       if (code === 'remote_bad_signature' && /stale/i.test(message)) {

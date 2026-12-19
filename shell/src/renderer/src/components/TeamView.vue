@@ -140,9 +140,19 @@ function refreshOldIfDue(id: TeamUid) {
 const oldAnswered = () => act(() => Promise.resolve());
 /** Closed as obsolete: off the list at once; the "changed" that follows reads it again (act). */
 function oldClosed(seq: string) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
+const UID_SHAPE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+let warnedId: unknown;
+/** Remote view only: one console.warn when the team's id is not a uid (the kind and shape, never more), so a call the core refuses can be traced. */
+function warnIfNotUid(id: unknown) {
+  if (!api.remote || (typeof id === 'string' && UID_SHAPE.test(id)) || warnedId === id) return;
+  warnedId = id;
+  const shape = typeof id === 'string' ? (/^\d+$/.test(id) ? 'digits' : /^[A-Za-z0-9]{1,10}$/.test(id) ? 'short key or name' : `string of ${id.length} characters`) : 'not a string';
+  console.warn(`TeamView: team.id is not a uid (kind ${typeof id}, shape ${shape})`);
+}
 /** Reads the cards, questions and asks; with `withBottleneck` (the default) the banner's line too, beside them. */
 async function refresh(withBottleneck = true) {
   const id = props.team.id;
+  warnIfNotUid(id);
   if (withBottleneck) void refreshBottleneck(id);
   refreshOldIfDue(id);
   try {
