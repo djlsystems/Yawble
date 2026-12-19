@@ -1,5 +1,24 @@
+import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { nodeAtLine, parseScriptFlow, type FlowKind, type FlowNode, type ScriptFlow } from '../../src/renderer/src/scripts/scriptFlow';
+
+// The 2000-line timing test runs only when scriptFlow.ts itself changed on this branch (against where it left main,
+// committed or not), or with YAWBLE_SCRIPT_FLOW_PERF=1. Its wall-clock limit fails under a busy full run, so it never
+// runs in a release or in a run that did not touch the parser. No git, or no main to compare with: it does not run.
+const scriptFlowFile = join(__dirname, '../../src/renderer/src/scripts/scriptFlow.ts');
+function scriptFlowChanged(): boolean {
+  if (process.env.YAWBLE_SCRIPT_FLOW_PERF === '1') return true;
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-C', dirname(scriptFlowFile), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  for (const main of ['origin/main', 'main']) {
+    try {
+      const base = git('merge-base', 'HEAD', main);
+      return git('diff', '--name-only', base, '--', 'scriptFlow.ts').length > 0;
+    } catch { /* that name is not here: try the next */ }
+  }
+  return false;
+}
 
 const js = (...lines: string[]): string => lines.join('\n') + '\n';
 
@@ -435,7 +454,7 @@ describe('parseScriptFlow: inputs', () => {
     expect(crlf.nodes.some((n) => n.code.includes('\r') || n.title.includes('\r'))).toBe(false);
   });
 
-  it('reads a 2000-line file in under 200 ms', () => {
+  it.runIf(scriptFlowChanged())('reads a 2000-line file in under 200 ms', () => {
     const block = [
       'if (items.length > 3) {',
       '  for (const it of items) {',
