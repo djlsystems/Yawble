@@ -213,6 +213,22 @@ test('start prints the folder and run.json carries repo, commit, ref, suites, by
   );
 });
 
+test('start records its caller\'s pid', () => {
+  const dir = startIn(newRoot());
+  const meta = JSON.parse(readFileSync(path.join(dir, 'run.json'), 'utf8'));
+  assert.equal(meta.pid, process.pid);
+});
+
+test('start --pid overrides it', () => {
+  const root = newRoot();
+  const r = run(['start', '--repo', 'desktop', '--suites', 'core', '--commit', SHA, '--ref', 'main', '--pid', '4242'], {
+    YAWBLE_TEST_RUNS: root,
+  });
+  assert.equal(r.code, 0, r.err);
+  const meta = JSON.parse(readFileSync(path.join(r.out.trim(), 'run.json'), 'utf8'));
+  assert.equal(meta.pid, 4242);
+});
+
 test('no run folder: suite only runs the command', () => {
   const script = standIn('env.mjs', "process.stdout.write(String(process.env.YAWBLE_TEST_RUN_SUITE)); process.exitCode = 2;");
   const r = run(['suite', 'core', '--parse', 'mtp', '--', process.execPath, script]);

@@ -11,14 +11,16 @@ export function defaultRoot() {
 const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').replace('T', '-');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-// Creates the run folder, writes run.json and returns the folder path.
-export function startRun({ root = defaultRoot(), repo, commit, ref = null, by = 'manual', suites, now = new Date() }) {
+// Creates the run folder, writes run.json and returns the folder path. pid is the process that owns the run.
+export function startRun({
+  root = defaultRoot(), repo, commit, ref = null, by = 'manual', suites, pid = process.pid, now = new Date(),
+}) {
   const base = `${stamp(now)}-${repo}-${commit.slice(0, 8)}`;
   let dir = join(root, base);
   for (let n = 2; existsSync(dir); n++) dir = join(root, `${base}-${n}`);
   mkdirSync(dir, { recursive: true });
   const run = {
-    schema: 1, repo, commit, ref, by, pid: process.pid, suites,
+    schema: 1, repo, commit, ref, by, pid, suites,
     startedAt: now.toISOString(), endedAt: null, exitCode: null,
   };
   writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 2));
