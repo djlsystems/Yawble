@@ -120,7 +120,10 @@ public sealed class UiRpc
     public async Task ResolveNamesAsync(JsonObject? o, CancellationToken ct)
     {
         if (o is null) return;
-        var uid = o["teamId"] is JsonValue t && t.TryGetValue<string>(out var s) && !long.TryParse(s, out _) ? s.Trim() : null;
+        // A number sent as text ("12", from a query string or a form) is the number.
+        if (o["teamId"] is JsonValue digits && digits.TryGetValue<string>(out var asText)
+            && long.TryParse(asText.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var whole)) o["teamId"] = whole;
+        var uid = o["teamId"] is JsonValue t && t.TryGetValue<string>(out var s) ? s.Trim() : null;
         // A "#"-prefixed number is the number.
         if (uid is not null && uid.StartsWith('#') && long.TryParse(uid.AsSpan(1).Trim(), out var hashed)) { o["teamId"] = hashed; uid = null; }
         var deliverable = o["deliverable"] is JsonValue d && d.TryGetValue<string>(out var text) && Teams.Ident.Read(text) is { Kind: null or Teams.IdentKind.Deliverable } read ? read.Number : (long?)null;

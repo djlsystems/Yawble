@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
@@ -1225,6 +1225,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         var signing = Devices.Signing;
         JsonObject? parameters;
         var access = cloudAccess;
+        var fromSigP = false;
         if (signing != DeviceKeys.Off && call["sig"] is { } sig)
         {
             // A Yuri call may carry its browser's key: a key not approved yet makes a request the window answers, and
@@ -1243,6 +1244,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             }
             access = verdict.Access!;
             parameters = verdict.Parameters;
+            fromSigP = true;
         }
         else
         {
@@ -1250,7 +1252,10 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // Signing off: a browser that signs every call sends its parameters only in sig.p. Outer params win; the
             // signature itself is not checked, and the call runs at the cloud's access.
             if (signing == DeviceKeys.Off && parameters is null && call["sig"] is JsonObject offSig && SignedParameters(offSig) is { } signedParams)
+            {
                 parameters = signedParams;
+                fromSigP = true;
+            }
             if (signing != DeviceKeys.Off && !DeviceKeys.AlwaysUnsigned(method, session, cloudAccess))
             {
                 if (signing == DeviceKeys.Required)
@@ -1304,6 +1309,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             catch (RpcException e)
             {
                 reply["error"] = new JsonObject { ["code"] = e.Code, ["message"] = e.Message };
+                NoteUnresolvedTeam(method, parameters, call["sig"] is not null, fromSigP);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -1312,6 +1318,28 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         }
         Audit(user, method, refusal);
         try { await send(reply).ConfigureAwait(false); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// A failed call whose teamId is still not a whole number after the names were resolved: one line in the core's log with the
+    /// method, whether the call was signed, where the teamId came from (params or sig.p), its JSON kind and its shape. A uid or
+    /// digits are shown by shape only; other text is shown as sent (a team name), cut at 60 characters.
+    /// </summary>
+    private void NoteUnresolvedTeam(string method, JsonObject? parameters, bool signed, bool fromSigP)
+    {
+        if (_log is null || parameters?["teamId"] is not { } node) return;
+        if (node is JsonValue whole && Ipc.RpcArgs.WholeNumber(whole, out _)) return;
+        var kind = node.GetValueKind();
+        string shape;
+        if (node is JsonValue v && v.TryGetValue<string>(out var text))
+        {
+            var t = text.Trim();
+            shape = Guid.TryParse(t, out _) ? "uid-like"
+                : t.Length > 0 && t.All(char.IsAsciiDigit) ? $"digits(len {t.Length})"
+                : $"text(len {text.Length}) \"{(t.Length > 60 ? t[..60] : t)}\"";
+        }
+        else shape = kind is JsonValueKind.Object or JsonValueKind.Array ? kind.ToString().ToLowerInvariant() : node.ToJsonString();
+        _log($"Cloud Link: teamId not resolved: method={method} signed={(signed ? "yes" : "no")} from={(fromSigP ? "sig.p" : "params")} kind={kind} shape={shape}");
     }
 
     /// <summary>The parameters a sig carries in p (a JSON text of an object), or null when p is missing or not an object.</summary>

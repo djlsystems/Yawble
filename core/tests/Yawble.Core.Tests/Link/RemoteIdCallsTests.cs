@@ -36,6 +36,8 @@ public class RemoteIdCallsTests
         public CloudLink Link { get; private set; } = null!;
         public string Uid { get; private set; } = "";
         public string Key { get; private set; } = "";
+        public long TeamNumber { get; private set; }
+        public List<string> Lines { get; } = [];
 
         public static async Task<Rig> CreateAsync()
         {
@@ -68,7 +70,8 @@ public class RemoteIdCallsTests
             Directory.CreateDirectory(linkDir);
             File.WriteAllText(Path.Combine(linkDir, "cloud-link.json"),
                 JsonSerializer.Serialize(new LinkSettings("https://cloud.example.com/", Computer, "fake-secret", "Desk", "Org", "Group"), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-            rig.Link = new CloudLink(linkDir, (m, p, ct) => rig.Core.Dispatcher.DispatchAsAsync(Actor.Current ?? Actor.Window, m, p, ct), new AppEvents());
+            rig.TeamNumber = row.TeamId;
+            rig.Link = new CloudLink(linkDir, (m, p, ct) => rig.Core.Dispatcher.DispatchAsAsync(Actor.Current ?? Actor.Window, m, p, ct), new AppEvents(), rig.Lines.Add);
             var spki = rig._key.ExportSubjectPublicKeyInfo();
             rig.Link.Devices.Enroll(Ada, "full", new JsonObject { ["deviceName"] = "test", ["publicKey"] = DeviceKeys.ToBase64Url(spki) });
             rig.Link.Devices.Approve(new JsonObject { ["kid"] = DeviceKeys.KidOf(spki), ["access"] = "full" });
@@ -300,6 +303,41 @@ public class RemoteIdCallsTests
         call["access"] = "read";
         var reply = await rig.Send(call);
         Assert.Equal("remote_refused", reply["error"]?["code"]?.GetValue<string>());
+    }
+
+    /// <summary>The team's number sent as text ("12", from a query string or a form) is read as the number by every route, signed and unsigned.</summary>
+    [Theory]
+    [InlineData("{n}")]
+    [InlineData(" {n} ")]
+    public async Task ATeamNumberSentAsText_IsReadByTheRoutes_UnsignedAndSigned(string form)
+    {
+        await using var rig = await Rig.CreateAsync();
+        var text = form.Replace("{n}", rig.TeamNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var method in new[] { "teams.agents", "bus.decisions", "integrations.asks" })
+            foreach (var signed in new[] { false, true })
+            {
+                var p = new JsonObject { ["teamId"] = text };
+                var reply = signed ? await rig.Signed(method, p) : await rig.Unsigned(method, p);
+                Assert.True(reply["error"] is null, $"{(signed ? "signed" : "unsigned")} {method} with \"{text}\": {reply["error"]}");
+            }
+        Assert.DoesNotContain(rig.Lines, l => l.Contains("teamId not resolved", StringComparison.Ordinal));
+    }
+
+    /// <summary>A teamId that names no team is refused, and the link's log says how it arrived.</summary>
+    [Theory]
+    [InlineData(false, "params")]
+    [InlineData(true, "sig.p")]
+    public async Task ATeamIdThatStaysUnresolved_IsLoggedWithItsMethodSourceAndShape(bool signed, string from)
+    {
+        await using var rig = await Rig.CreateAsync();
+        var p = new JsonObject { ["teamId"] = "No Such Team" };
+        var agents = signed ? await rig.Signed("teams.agents", p) : await rig.Unsigned("teams.agents", p);
+        var asks = signed ? await rig.Signed("integrations.asks", p.DeepClone().AsObject()) : await rig.Unsigned("integrations.asks", p.DeepClone().AsObject());
+        Assert.Equal("teamId must be a number", agents["error"]?["message"]?.GetValue<string>());
+        Assert.Contains("names no team", asks["error"]?["message"]?.GetValue<string>());
+        var s = signed ? "yes" : "no";
+        Assert.Contains($"Cloud Link: teamId not resolved: method=teams.agents signed={s} from={from} kind=String shape=text(len 12) \"No Such Team\"", rig.Lines);
+        Assert.Contains($"Cloud Link: teamId not resolved: method=integrations.asks signed={s} from={from} kind=String shape=text(len 12) \"No Such Team\"", rig.Lines);
     }
 
     [Fact]
