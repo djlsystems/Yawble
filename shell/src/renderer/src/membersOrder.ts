@@ -1,6 +1,6 @@
 import type { AgentCard } from '../../shared/coreTypes';
 import { hireRoleOf } from './agentModels';
-import { displayName, MemberStateLabel, memberStateLabel } from './faces/faces';
+import { displayName, type MemberState, MemberStateLabel, memberStateLabel, memberStateOf } from './faces/faces';
 import { runStatusText } from './scripts/scripts';
 import type { ScriptUses } from './scripts/scriptUses';
 import { agentPillText } from './memberModel';
@@ -26,6 +26,18 @@ export function statusOf(c: AgentCard, uses?: ScriptUses | null): string {
   if (!uses) return '—';
   const run = uses.get(c.member.id)?.lastRun;
   return run ? runStatusText[run.status] : 'No runs yet';
+}
+
+/**
+ * The state ring / row colour a member shows. An agent's is its card's state; a script member's is its script's last
+ * run: "decision" while it has an open question, "failed" after a failed or timed-out run, "running" while one runs,
+ * otherwise "idle" (skipped, succeeded, no runs, not loaded yet), never its old agent run.
+ */
+export function stateOfMember(c: AgentCard, uses?: ScriptUses | null): MemberState {
+  if (c.kind !== 'script') return memberStateOf(c);
+  if (c.attention === 'decision' || c.decisionId != null) return 'decision';
+  const status = uses?.get(c.member.id)?.lastRun?.status;
+  return status === 'failed' || status === 'timed_out' ? 'failed' : status === 'running' ? 'running' : 'idle';
 }
 
 /** The last report line the row shows; empty when the member has not said one. A script's is its last run's reason, else its newest report. */

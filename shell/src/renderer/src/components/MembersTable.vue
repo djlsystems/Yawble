@@ -4,9 +4,9 @@ import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ago } from '../board/cards';
-import { displayName, memberStateOf } from '../faces/faces';
+import { displayName } from '../faces/faces';
 import { agentPillText, agentPillTitle } from '../memberModel';
-import { newestAt, nextMembersSort, orderMembers, reportOf, shownRole, statusOf } from '../membersOrder';
+import { newestAt, nextMembersSort, orderMembers, reportOf, shownRole, stateOfMember, statusOf } from '../membersOrder';
 import type { ScriptUses } from '../scripts/scriptUses';
 import { placePopover, type PopoverPlacement } from '../popoverPlacement';
 import { membersSort, setMembersSort, type MembersSortKey } from '../membersSort';
@@ -196,7 +196,7 @@ function exactTime(c: AgentCard): string | undefined {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="c in rows" :key="c.member.id" :class="[{ picked: picked.has(c.member.id), opens: rowOpens(c) }, `is-${memberStateOf(c)}`]"
+        <tr v-for="c in rows" :key="c.member.id" :class="[{ picked: picked.has(c.member.id), opens: rowOpens(c) }, `is-${stateOfMember(c, scriptUses)}`]"
           :data-member="c.member.name" data-test="members-row" :tabindex="rowOpens(c) ? 0 : undefined"
           :aria-label="rowOpens(c) ? `${displayName(c.member.name)}: open its terminal` : undefined"
           @click="rowClick(c, $event)" @keydown.enter.self="rowClick(c, $event)">
