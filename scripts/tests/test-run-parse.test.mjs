@@ -101,3 +101,55 @@ test('from lines and other output are ignored', () => {
   ]);
   assert.deepEqual(out, []);
 });
+
+// Raw output of xUnit v3 theories whose arguments hold U+2028, U+2029 and U+0085 (checked with dotnet test
+// --output detailed --no-ansi --no-progress): the separator splits the physical line. Line splitters such as
+// readline cut at U+2028/U+2029, so the name arrives in two pieces.
+test('a name split by a raw line separator is joined into one result', () => {
+  const out = feed([
+    'passed Sample.Tests.ThTests.T(name: "a',
+    '") (0ms)',
+    '  from C:\\x.dll (net10.0|x64)',
+    'passed Sample.Tests.ThTests.T(name: "',
+    'notes") (3ms)',
+    '  from C:\\x.dll (net10.0|x64)',
+    'passed Sample.Tests.ThTests.T(name: "x',
+    '  y',
+    '") (1s 2ms)',
+    'passed A.BTests.After (1ms)',
+  ]);
+  assert.equal(out.length, 4);
+  assert.equal(out[0].name, 'Sample.Tests.ThTests.T(name: "a\n")');
+  assert.equal(out[0].class, 'Sample.Tests.ThTests');
+  assert.equal(out[0].ms, 0);
+  assert.equal(out[1].name, 'Sample.Tests.ThTests.T(name: "\nnotes")');
+  assert.equal(out[1].ms, 3);
+  assert.equal(out[2].name, 'Sample.Tests.ThTests.T(name: "x\n  y\n")');
+  assert.equal(out[2].ms, 1002);
+  assert.equal(out[3].name, 'A.BTests.After');
+});
+
+test('a split failed line still collects its message', () => {
+  const out = feed(['failed A.BTests.T(name: "a', '") (4ms)', '  from C:\\x.dll (net10.0|x64)', '  Expected: 1']);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].outcome, 'failed');
+  assert.equal(out[0].message, 'Expected: 1');
+});
+
+test('a join that never closes gives up and does not swallow later results', () => {
+  const out = feed([
+    'passed A.BTests.T(name: "never closed',
+    'a', 'b',
+    'passed A.BTests.Next (2ms)',
+    'passed A.BTests.Last (3ms)',
+  ]);
+  assert.deepEqual(out.map((e) => e.name), ['A.BTests.T(name: "never closed', 'A.BTests.Next', 'A.BTests.Last']);
+  const long = feed(['passed A.BTests.T(name: "x', '1', '2', '3', '4', '5', 'passed A.BTests.Z (1ms)']);
+  assert.deepEqual(long.map((e) => e.name), ['A.BTests.T(name: "x', 'A.BTests.Z']);
+});
+
+test('parentheses inside quotes and escaped quotes do not unbalance a line', () => {
+  const [e] = feed(['passed A.BTests.T(s: "a(b\\"c)") (2ms)']);
+  assert.equal(e.name, 'A.BTests.T(s: "a(b\\"c)")');
+  assert.equal(e.ms, 2);
+});
