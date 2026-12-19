@@ -115,6 +115,38 @@ for (const mode of ['unsigned', 'signed'] as const) {
       seen(w);
     });
 
+    it('an overview row that names the team by uid reaches the relay with the uid, whatever its id and key say', async () => {
+      const team = withTeamId([row({ id: 'ALP' })])[0];
+      expect(team.id).toBe(UID);
+      const w = mount(TeamView, { props: { team, api: api(), pollMs: 60_000 }, attachTo: document.body });
+      await vi.waitFor(() => expect(sentTo('teams.agents')).toEqual([{ teamId: UID }]));
+      await flushPromises();
+      for (const m of ['bus.decisions', 'integrations.asks']) expect(sentTo(m)).toEqual([{ teamId: UID }]);
+      seen(w);
+    });
+
+    it('a team row with no uid sends its id as it is, and the remote view warns once with the id kind and shape', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const team = withTeamId([row({ uid: undefined, id: 'ALP' })])[0];
+      const w = mount(TeamView, { props: { team, api: api(), pollMs: 60_000 }, attachTo: document.body });
+      await vi.waitFor(() => expect(sentTo('teams.agents')).toEqual([{ teamId: 'ALP' }]));
+      await flushPromises();
+      for (const m of ['bus.decisions', 'integrations.asks']) expect(sentTo(m)).toEqual([{ teamId: 'ALP' }]);
+      const warned = warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes('not a uid'));
+      expect(warned).toEqual(['TeamView: team.id is not a uid (kind string, shape short key or name)']);
+      seen(w);
+      warn.mockRestore();
+    });
+
+    it('a uid team page does not warn', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const w = mount(TeamView, { props: { team: withTeamId([row()])[0], api: api(), pollMs: 60_000 }, attachTo: document.body });
+      await vi.waitFor(() => expect(sentTo('teams.agents').length).toBe(1));
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('not a uid'))).toEqual([]);
+      seen(w);
+      warn.mockRestore();
+    });
+
     it('a click on the host-run badge opens the run by its string id, with no # in runId', async () => {
       const run = { runId: RUN, task: 'test-ref', teamId: UID, team: 'Alpha', startedAt: '2026-12-19T10:00:00Z', state: 'running', member: 'Manager' } as unknown as HostTask;
       const badge = mount(HostRunChips, { props: { runs: [run] }, attachTo: document.body });
