@@ -6,6 +6,9 @@ import HostRunDialog from '../../src/renderer/src/components/HostRunDialog.vue';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { createRemoteApi, type CallSigner } from '../../src/renderer/src/remoteApi';
+import { createDeviceSigning } from '../../src/renderer/src/deviceEnrol';
+import { loadDeviceKey, type DeviceKey } from '../../src/renderer/src/deviceKey';
+import { FakeIndexedDB } from './fake-indexeddb';
 import type { CallSig } from '../../src/renderer/src/deviceKey';
 import { closeHostRun, openRunId } from '../../src/renderer/src/hostRuns';
 import { withTeamId } from '../../src/renderer/src/teamRows';
@@ -46,9 +49,11 @@ function answerOf(method: string): unknown {
     case 'deliverables.list': return { deliverables: [], backlog: true };
     case 'teams.bottleneck': return { bottleneck: null };
     case 'bus.deliverables': case 'teams.agents': case 'bus.decisions': case 'bus.oldDecisions': case 'integrations.asks': return [];
+    case 'device.status': return { state: 'enrolled', signing: signingMode };
     default: return { ok: true };
   }
 }
+let signingMode: 'off' | 'warn' | 'required' = 'off';
 
 /** A signer that signs every call the way deviceKey.ts lays it out: the params as the JSON text in sig.p. */
 const signer = (): CallSigner => ({
@@ -122,3 +127,59 @@ for (const mode of ['unsigned', 'signed'] as const) {
     });
   });
 }
+
+// The real device signer, enrolled on a computer whose signing mode device.status reports. Off ignores sig and reads the
+// outer params, so an Off computer must get every call unsigned with its params; Warn and Required get signed calls.
+describe('remote view through the relay, enrolled, by the computer\'s signing mode', () => {
+  let key: DeviceKey;
+  beforeEach(async () => { key ??= await loadDeviceKey(new FakeIndexedDB().asFactory(), globalThis.crypto.subtle); });
+  afterEach(() => { signingMode = 'off'; });
+
+  async function enrolledApi(mode: 'off' | 'warn' | 'required') {
+    signingMode = mode;
+    const device = createDeviceSigning({ instanceId: 'inst-7', loadKey: async () => key, subtle: globalThis.crypto.subtle });
+    const api = createRemoteApi('ws://example.invalid/rpc', undefined, device.signer);
+    device.attach(api.call);
+    await device.check();
+    expect(device.view.phase).toBe('enrolled');
+    expect(device.view.signing).toBe(mode);
+    return api;
+  }
+  const calls = () => relay().received.filter((m) => m.method !== 'device.status');
+
+  it('Off: Resume, the team page, the host run and the deliverables read go out unsigned with teamId and runId in params', async () => {
+    const api = await enrolledApi('off');
+    const list = mount(TeamsList, { props: { teams: [row()], archived: [], api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
+    await vi.waitFor(() => expect(sentTo('bus.deliverables').length).toBeGreaterThan(0));
+    await list.get('[data-test=card-resume]').trigger('click');
+    await vi.waitFor(() => expect(sentTo('teams.resume')).toEqual([{ teamId: UID }]));
+    list.unmount();
+
+    const page = mount(TeamView, { props: { team: withTeamId([row()])[0], api, pollMs: 60_000 }, attachTo: document.body });
+    await vi.waitFor(() => expect(sentTo('teams.agents').length).toBeGreaterThan(0));
+    for (const p of sentTo('teams.agents')) expect(p).toEqual({ teamId: UID });
+    await flushPromises();
+    page.unmount();
+
+    const dialog = mount(HostRunDialog, { props: { api, runId: RUN }, attachTo: document.body });
+    await vi.waitFor(() => expect(sentTo('tasks.run')).toEqual([{ runId: RUN }]));
+    dialog.unmount();
+
+    expect(calls().length).toBeGreaterThan(4);
+    for (const m of calls()) { expect(m.sig).toBeUndefined(); expect(m.params).toBeDefined(); }
+    for (const m of ['bus.deliverables', 'bus.decisions', 'integrations.asks']) for (const p of sentTo(m)) expect(p.teamId).toBe(UID);
+    expect(relay().received.some((m) => m.method === 'device.status')).toBe(true);
+  });
+
+  for (const mode of ['warn', 'required'] as const) {
+    it(`${mode}: the same calls stay signed, the params inside sig.p`, async () => {
+      const api = await enrolledApi(mode);
+      const dialog = mount(HostRunDialog, { props: { api, runId: RUN }, attachTo: document.body });
+      await vi.waitFor(() => expect(sentTo('tasks.run')).toEqual([{ runId: RUN }]));
+      dialog.unmount();
+      const run = relay().received.filter((m) => m.method === 'tasks.run');
+      expect(run.length).toBeGreaterThan(0);
+      for (const m of run) { expect(m.sig).toBeDefined(); expect(m.params).toBeUndefined(); }
+    });
+  }
+});
