@@ -137,6 +137,29 @@ public class OverviewReadCountTests
     }
 
     [Fact]
+    public async Task Overview_TeamRowId_IsTheUid_ForAKeyedTeam_AndTheWholeNumber_ForAKeylessOne()
+    {
+        await using var rig = await Rig.CreateAsync(2);
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection(rig.Db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE teams SET uid = NULL WHERE name = 'Team1';";
+            cmd.ExecuteNonQuery();
+        }
+
+        var overview = await rig.Rpc.DispatchAsync("app.overview", null, Ct);
+
+        var rows = overview!["teams"]!.AsArray().ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!);
+        var keyed = rows["Team0"];
+        Assert.False(string.IsNullOrEmpty(keyed["uid"]!.GetValue<string>()));
+        Assert.Equal(keyed["uid"]!.GetValue<string>(), keyed["id"]!.GetValue<string>());
+        var keyless = rows["Team1"];
+        Assert.NotNull(keyless["id"]);
+        Assert.Equal(rig.Teams[1].Id, keyless["id"]!.GetValue<long>());
+    }
+
+    [Fact]
     public async Task Overview_CountsWhatThePerTeamReadsCount()
     {
         await using var rig = await Rig.CreateAsync(4);

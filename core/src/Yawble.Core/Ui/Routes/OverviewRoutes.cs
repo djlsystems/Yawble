@@ -278,7 +278,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 row["waitingOnYou"] = blocked.Any(b => b.TeamId == teamId) || stalls.Any(s => s.TeamId == teamId)
                     || (row["name"] is JsonValue nm && nm.TryGetValue<string>(out var teamName) && openByTeam.TryGetValue(teamName, out var qs) && qs.Count > 0);
             }
-            row["id"] = row["uid"]?.DeepClone(); // the uid is the id a call names the team by
+            // The uid is the id a call names the team by; a team without one keeps its whole number, which a call still accepts.
+            if (row["uid"] is JsonValue uidValue && uidValue.TryGetValue<string>(out var uidText) && uidText.Length > 0) row["id"] = uidValue.DeepClone();
         }
         // What waits for the person and what runs names its team by uid and its deliverable, card and run by identifier.
         var wire = await Wire.ReadAsync(bus, ct);
