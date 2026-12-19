@@ -342,6 +342,40 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task KillSwitchOnRoute_RefusesTheWindowAndOtherSessions_AndClearsTheHoldOnlyInTheKillSwitchSession()
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner());
+        var routes = new RouteTable();
+        new TeamRoutes(bus, null!, null!).Register(routes);
+        var on = routes.Find("computer.killSwitchOn")!;
+        await bus.KillSwitchAsync(Ct, true);
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (a) no actor: the window's own route table.
+        var local = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct));
+        Assert.Equal("remote_refused", local.Code);
+        Assert.Equal(CloudLink.KillSwitchRefusal, local.Message);
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (b) a cloud actor in another session.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("v", "full", "v2")))
+        {
+            var other = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct));
+            Assert.Equal("remote_refused", other.Code);
+        }
+        Assert.True(await bus.KillHeldAsync(Ct));
+
+        // (c) the kill-switch session.
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("v", "full", CloudLink.KillSwitchSession)))
+        {
+            var ok = (await on.Handler(new Yawble.Core.Ipc.RpcArgs(new JsonObject()), Ct))!.AsObject();
+            Assert.False(ok["held"]!.GetValue<bool>());
+        }
+        Assert.False(await bus.KillHeldAsync(Ct));
+    }
+
+    [Fact]
     public void RenamingATeam_IsAFullViewersChange()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.rename"));

@@ -87,7 +87,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             if (hold) json["held"] = true;
             return json;
         });
-        routes.Change("computer.killSwitchOn", async (p, ct) => { await bus.KillSwitchOnAsync(ct); return new JsonObject { ["held"] = false }; });
+        // Only the cloud's Kill Switch session may clear the hold; any other caller (the window, another cloud session) is refused and the hold stays.
+        routes.Change("computer.killSwitchOn", async (p, ct) =>
+        {
+            if (Provenance.Actor.Current is not { Via: Provenance.Actor.Cloud, Session: Link.CloudLink.KillSwitchSession })
+                throw new RpcException("remote_refused", Link.CloudLink.KillSwitchRefusal);
+            await bus.KillSwitchOnAsync(ct);
+            return new JsonObject { ["held"] = false };
+        });
         // "Pause and let current work finish": { teamId } -> { team, state: none|draining|drained, prior, waiting[] }. drainStatus reads;
         // stopDrainWork stops what the drain waits for and answers { stopped }.
         routes.Change("teams.drain", async (p, ct) => DrainJson(await bus.DrainTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));

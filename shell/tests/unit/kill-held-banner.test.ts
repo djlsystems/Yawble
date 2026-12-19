@@ -12,12 +12,12 @@ function setup(team: Record<string, unknown>, resume: () => unknown) {
   const api: YawbleApi = {
     getInfo: async () => { throw new Error('no'); },
     getAvailableBackends: async () => [],
-    call: async (method: string) => {
+    call: (async (method: string) => {
       calls.push(method);
       if (method === 'teams.resume') return resume() as any;
       if (method === 'teams.agents' || method === 'bus.decisions' || method === 'integrations.asks') return [] as any;
       throw new Error(`unexpected ${method}`);
-    },
+    }) as YawbleApi['call'],
     onEvent: () => () => {},
     openTerminal: async () => {},
     pickFolder: async () => null,
