@@ -24,6 +24,7 @@ import ScriptMemberPane from './ScriptMemberPane.vue';
 import { membersViewMode, setMembersViewMode, syncMembersViewMode, type MembersViewMode } from '../membersViewMode';
 import { membersSort, syncMembersSort } from '../membersSort';
 import { orderMembers } from '../membersOrder';
+import { useScriptUses } from '../scripts/scriptUses';
 import { useTeamActivity } from '../monitor/teamActivity';
 import { LogsDialog, TriggersDialog, GitDialog, TeamManageDialog, DocumentsDialog, CodeDialog } from '../lazy';
 import TileGrip from './TileGrip.vue';
@@ -77,7 +78,8 @@ const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 const cards = ref<Card[]>([]);
 // The tiles follow the sort chosen in Details (membersSort.ts) with the table's comparers; no sort: the order given.
 // The Manager is ordered with the others; New member stays in the page head, as New team does on the Teams page.
-const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name)));
+const scriptUses = useScriptUses(api, () => props.team.id, () => cards.value.some((c) => c.kind === 'script'));
+const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name), scriptUses.value));
 const decisions = ref<Decision[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
 const declineNote = ref<Record<string, string>>({});
@@ -610,7 +612,7 @@ defineExpose({ refresh, openDocuments });
     </div>
     <template v-if="membersViewMode === 'details'">
       <MembersToolbar v-if="memberSelection.length" @change-agent="openAgentChange" @delete="openDelete" />
-      <MembersTable :cards="cards" :selected="memberSelection" :api="api" :pending="memberPending" :activity-of="activity.of"
+      <MembersTable :cards="cards" :selected="memberSelection" :api="api" :pending="memberPending" :activity-of="activity.of" :script-uses="scriptUses"
         @update:selected="memberSelection = $event" @code="openCode($event.member.team, $event.member.name)" @settings="emit('settings', $event.member.id)"
         @logs="logsFor = `${$event.member.team}/${$event.member.name}`" @stop="stop($event)" @remove="remove($event)" />
     </template>

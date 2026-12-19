@@ -4,9 +4,10 @@ import type { AgentCard } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ago } from '../board/cards';
-import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
+import { displayName, memberStateOf } from '../faces/faces';
 import { agentPillText, agentPillTitle } from '../memberModel';
-import { newestAt, nextMembersSort, orderMembers, reportOf, shownRole } from '../membersOrder';
+import { newestAt, nextMembersSort, orderMembers, reportOf, shownRole, statusOf } from '../membersOrder';
+import type { ScriptUses } from '../scripts/scriptUses';
 import { placePopover, type PopoverPlacement } from '../popoverPlacement';
 import { membersSort, setMembersSort, type MembersSortKey } from '../membersSort';
 import { usePhone } from '../phone';
@@ -28,6 +29,8 @@ const props = defineProps<{
   pending?: (id: number) => 'stop' | 'remove' | null;
   /** That member's Monitor lines (the feed the tile's Activity tab uses). */
   activityOf?: (name: string) => readonly { at: string }[];
+  /** The team's script uses (scripts.list, loaded once by the page): a script member's Status and Last report come from its own last run. */
+  scriptUses?: ScriptUses | null;
 }>();
 const emit = defineEmits<{
   'update:selected': [ids: number[]];
@@ -40,7 +43,7 @@ const emit = defineEmits<{
 
 const phone = usePhone();
 const linesOf = (name: string) => props.activityOf?.(name) ?? [];
-const rows = computed(() => orderMembers(props.cards, membersSort.value, linesOf));
+const rows = computed(() => orderMembers(props.cards, membersSort.value, linesOf, props.scriptUses));
 function sortBy(key: MembersSortKey) { setMembersSort(nextMembersSort(membersSort.value, key)); }
 const ariaSort = (key: MembersSortKey) => (membersSort.value?.key === key ? (membersSort.value.dir === 'desc' ? 'descending' : 'ascending') : 'none');
 const arrow = (key: MembersSortKey) => (membersSort.value?.key === key ? (membersSort.value.dir === 'desc' ? ' ▾' : ' ▴') : '');
@@ -201,9 +204,9 @@ function exactTime(c: AgentCard): string | undefined {
             data-test="members-pick" @click="pick(c.member.id, $event)" /></label></td>
           <td class="nm" data-test="members-name" :title="c.member.name">{{ displayName(c.member.name) }}</td>
           <td data-test="members-role">{{ shownRole(c) }}</td>
-          <td class="report" data-test="members-report" :title="reportOf(c) || undefined">{{ reportOf(c) || '—' }}</td>
+          <td class="report" data-test="members-report" :title="reportOf(c, scriptUses) || undefined">{{ reportOf(c, scriptUses) || '—' }}</td>
           <td class="nowrap" data-test="members-agent" :title="agentPillTitle(c.member.cli, c.agentModel)">{{ agentPillText(c.member.cli, c.agentModel) }}</td>
-          <td class="st" data-test="members-status">{{ memberStateLabel(c) }}</td>
+          <td class="st" data-test="members-status">{{ statusOf(c, scriptUses) }}</td>
           <td class="nowrap muted" data-test="members-activity" :title="exactTime(c)">{{ activityLabel(c) }}</td>
           <td class="act" data-test="members-actions">
             <button v-if="c.kind === 'script'" type="button" class="row-btn" data-test="script-member-open" @click="openMemberScript(c)">Open script</button>

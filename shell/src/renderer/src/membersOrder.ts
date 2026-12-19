@@ -1,6 +1,8 @@
 import type { AgentCard } from '../../shared/coreTypes';
 import { hireRoleOf } from './agentModels';
-import { displayName, memberStateLabel } from './faces/faces';
+import { displayName, MemberStateLabel, memberStateLabel } from './faces/faces';
+import { runStatusText } from './scripts/scripts';
+import type { ScriptUses } from './scripts/scriptUses';
 import { agentPillText } from './memberModel';
 import type { MembersSort, MembersSortKey } from './membersSort';
 
@@ -14,9 +16,23 @@ export function shownRole(c: AgentCard): string {
   return hireRoleOf(c.member) ?? c.member.role;
 }
 
-/** The last report line the row shows; empty when the member has not said one. */
-export function reportOf(c: AgentCard): string {
-  return (c.statusLine ?? '').trim();
+/**
+ * What the Status column says. A script member's status is its script's own last run (the tile's words), or "Needs you"
+ * while it has an open question; never its old agent run. Script uses not loaded yet read "—".
+ */
+export function statusOf(c: AgentCard, uses?: ScriptUses | null): string {
+  if (c.kind !== 'script') return memberStateLabel(c);
+  if (c.attention === 'decision' || c.decisionId != null) return MemberStateLabel.decision;
+  if (!uses) return '—';
+  const run = uses.get(c.member.id)?.lastRun;
+  return run ? runStatusText[run.status] : 'No runs yet';
+}
+
+/** The last report line the row shows; empty when the member has not said one. A script's is its last run's reason, else its newest report. */
+export function reportOf(c: AgentCard, uses?: ScriptUses | null): string {
+  if (c.kind !== 'script') return (c.statusLine ?? '').trim();
+  const use = uses?.get(c.member.id);
+  return (use?.lastRun?.reason ?? '').trim() || (use?.reports?.[0]?.text ?? '').trim();
 }
 
 /** The newest line's time, or null when none of the times parse. A later time wins, whatever the list's order. */
@@ -49,15 +65,16 @@ export function orderMembers(
   cards: AgentCard[],
   sort: MembersSort,
   activityOf: (name: string) => readonly { at: string }[] = () => [],
+  uses?: ScriptUses | null,
 ): AgentCard[] {
   if (!sort) return cards;
   const name = (a: AgentCard, b: AgentCard) => text(displayName(a.member.name), displayName(b.member.name));
   const by: Record<MembersSortKey, (a: AgentCard, b: AgentCard) => number> = {
     name,
     role: (a, b) => text(shownRole(a), shownRole(b)),
-    report: (a, b) => text(reportOf(a), reportOf(b)),
+    report: (a, b) => text(reportOf(a, uses), reportOf(b, uses)),
     agent: (a, b) => text(agentPillText(a.member.cli, a.agentModel), agentPillText(b.member.cli, b.agentModel)),
-    status: (a, b) => text(memberStateLabel(a), memberStateLabel(b)),
+    status: (a, b) => text(statusOf(a, uses), statusOf(b, uses)),
     activity: (a, b) => newestMs(activityOf(a.member.name)) - newestMs(activityOf(b.member.name)),
   };
   const cmp = by[sort.key];
