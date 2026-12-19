@@ -10,7 +10,8 @@
 # Every chosen step runs, whatever an earlier one returned. The exit code is the first failing step's, 0 when all pass.
 # Run folders go to $env:YAWBLE_TEST_RUNS (default ~/yawble-runs/test-runs). When YAWBLE_TEST_RUN_DIR names a run that
 # has not ended (a caller such as release.ps1 started it), the steps are recorded into it and the caller ends it.
-# When the recorder cannot start a run, the steps still run, unrecorded.
+# run.json records -Filter as the run's filter and the -Only steps as only. When the recorder cannot start a run, the
+# steps still run, unrecorded. The last line is the steps' exit codes, after the run folder.
 # A step whose package has no node_modules gets `npm ci --no-audit --no-fund` there first; if that fails, so does the
 # step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
@@ -62,10 +63,18 @@ if ($previousRunDir) {
     }
 }
 $runDir = $null
+# run.json records -Filter as the run's filter and -Only as the steps chosen (only), so a partial run is known as one.
+$startArgs = @('start', '--repo', 'desktop', '--suites', ($suiteNames -join ','), '--pid', $PID)
+if ($Filter) { $startArgs += @('--filter', $Filter) }
+if ($Only) { $startArgs += @('--only', ($chosenNames -join ',')) }
+# In the repository root, so the run is at this checkout's commit wherever the script was started from.
+Push-Location -LiteralPath $root
 try {
-    $runDir = @(& node $recorder start --repo desktop --suites ($suiteNames -join ',') --pid $PID | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+    $runDir = @(& node $recorder @startArgs | Where-Object { "$_".Trim() }) | Select-Object -Last 1
 } catch {
     Write-Host "test-run: recording stopped: $($_.Exception.Message)"
+} finally {
+    Pop-Location
 }
 if ($runDir) { $runDir = "$runDir".Trim() } else { $joined = $false }
 $env:YAWBLE_TEST_RUN_DIR = $runDir
@@ -132,6 +141,6 @@ try {
 }
 
 Write-Host ''
-Write-Host "Steps (exit codes): $($results -join ', ')"
 if ($runDir) { Write-Host "Run folder: $runDir" }
+Write-Host "Steps (exit codes): $($results -join ', ')"
 exit $exitCode

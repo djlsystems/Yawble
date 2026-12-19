@@ -1,6 +1,7 @@
 # Runs the desktop suites of any commit on this machine without touching this checkout: adds a detached git worktree
 # at -Ref in a fresh folder under $env:TEMP (ytr-<8 hex>), runs that worktree's own scripts\test.ps1 (so the commit's
-# own steps are what run), passes its exit code through, and always removes the worktree afterwards.
+# own steps are what run), passes its exit code through, and always removes the worktree afterwards (when git cannot,
+# the folder is deleted with a few retries; a warning names it only when it is still there).
 # Never changes this checkout's working tree or current branch, never commits, never pushes.
 #
 #   scripts\test-ref.ps1 -Ref 1a2b3c4d                           every step
@@ -10,9 +11,9 @@
 # A commit with no scripts\test.ps1 is refused in one line with exit code 2. When a chosen step needs node_modules
 # (shell, typecheck, lint, shell-build, fuses, e2e, or every step), `npm ci --no-audit --no-fund` runs first in the
 # worktree's shell\ folder. The run is recorded when the commit has scripts\test-run\test-run.mjs: this script starts
-# the run, records npm ci as its own step, lets the commit's test.ps1 join it and ends it with the exit code; a commit
-# without the recorder runs unrecorded and says so. Run as a host task (YAWBLE_HOST_TASK set, with YAWBLE_TEAM when the
-# task belongs to a team), the run's starter (YAWBLE_TEST_RUN_BY) is host-task:<task> (<team>), or host-task:<task>
+# the run (with -Filter as its filter and -Only as the steps chosen), records npm ci as its own step, lets the commit's
+# test.ps1 join it and ends it with the exit code; a commit without the recorder runs unrecorded and says so. Run as a
+# host task (YAWBLE_HOST_TASK set, with YAWBLE_TEAM when the task belongs to a team), the run's starter (YAWBLE_TEST_RUN_BY) is host-task:<task> (<team>), or host-task:<task>
 # without a team; otherwise it is left as it is. The last line is the one test.ps1 prints last.
 # YAWBLE_TEST_REF_NPM_CI (for scripts/tests/test-ref.tests.ps1 only): a node script that runs in place of npm ci.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
@@ -70,9 +71,13 @@ try {
                     # The suites are the steps test.ps1 records as it runs.
                 }
             }
+            # The run carries -Filter as its filter and -Only as the steps chosen (test.ps1 joins it as it is).
+            $startArgs = @('start', '--repo', 'desktop', '--suites', ($suites -join ','), '--commit', $commit, '--ref', $Ref, '--pid', $PID)
+            if ($Filter) { $startArgs += @('--filter', $Filter) }
+            if ($onlyNames.Count -gt 0) { $startArgs += @('--only', ($onlyNames -join ',')) }
             Push-Location -LiteralPath $tree
             try {
-                $runDir = @(& node $recorder start --repo desktop --suites ($suites -join ',') --commit $commit --ref $Ref --pid $PID | Where-Object { "$_".Trim() }) | Select-Object -Last 1
+                $runDir = @(& node $recorder @startArgs | Where-Object { "$_".Trim() }) | Select-Object -Last 1
             } catch {
                 Write-Host "test-run: recording stopped: $($_.Exception.Message)"
             } finally {
@@ -127,7 +132,16 @@ try {
     $env:YAWBLE_TEST_RUN_BY = $savedBy
     $env:YAWBLE_TEST_RUN_DIR = $savedRunDir
     git -C $root worktree remove --force -- $tree
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the worktree $tree; run: git worktree remove --force `"$tree`"" }
+    # A file still held open (a test process not yet gone, a virus scanner) can make git give up: the folder is then
+    # deleted here, retrying for about ten seconds, and git forgets the worktree.
+    for ($try = 1; $try -le 5 -and (Test-Path -LiteralPath $tree); $try++) {
+        try {
+            Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction Stop
+        } catch {
+            if ($try -lt 5) { Start-Sleep -Seconds 2 }
+        }
+    }
     git -C $root worktree prune
+    if (Test-Path -LiteralPath $tree) { Write-Warning "Could not remove the worktree $tree; delete the folder, then run: git worktree prune" }
 }
 exit $code

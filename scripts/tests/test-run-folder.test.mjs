@@ -2,7 +2,7 @@
 // Pure file work in a temp folder; no test suite, no dotnet, no real run folder.
 // Run: node --test scripts/tests/test-run-folder.test.mjs
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -42,6 +42,15 @@ test('run.json has schema 1, by defaults to manual, pid is process.pid', () => {
   assert.equal(run.startedAt, '2026-12-19T12:01:00.000Z');
   assert.equal(run.endedAt, null);
   assert.equal(run.exitCode, null);
+  assert.equal(run.filter, null);
+  assert.equal(run.only, null);
+});
+
+test('run.json carries the filter and the chosen steps when given', () => {
+  const dir = startRun({ root, repo: 'desktop', commit: SHA, suites: ['core'], filter: 'A.B|C.D', only: ['core'], now: at('2026-12-19T12:01:30Z') });
+  const run = read(dir, 'run.json');
+  assert.equal(run.filter, 'A.B|C.D');
+  assert.deepEqual(run.only, ['core']);
 });
 
 test('summarize totals per suite and per class', () => {
@@ -130,6 +139,30 @@ test('previousTotal reads the newest finished run of the same repo', () => {
     assert.equal(previousTotal(own, 'desktop', 'core'), 3);
     assert.equal(previousTotal(own, 'desktop', 'shell'), null);
     assert.equal(previousTotal(path.join(own, 'missing'), 'desktop', 'core'), null);
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
+});
+
+test('previousTotal reads only finished runs with the same filter (none equals none)', () => {
+  const own = mkdtempSync(path.join(tmpdir(), 'yawble-run-prev-filter-'));
+  try {
+    const mk = (iso, n, filter, finish = true) => {
+      const dir = startRun({ root: own, repo: 'desktop', commit: SHA, suites: ['core'], filter, now: at(iso) });
+      for (let i = 0; i < n; i++) appendEvent(dir, 'core', testEnd('A', `A.t${i}`, 'passed'));
+      if (finish) endRun(dir, 0, at(iso));
+      return dir;
+    };
+    mk('2026-12-19T10:00:00Z', 50, undefined);
+    mk('2026-12-19T11:00:00Z', 2, 'A.B|C.D');
+    mk('2026-12-19T11:30:00Z', 1, 'X.Y');
+    // an unfinished run with a summary.json (written by hand) is still not finished
+    const open = mk('2026-12-19T12:00:00Z', 7, undefined, false);
+    writeFileSync(path.join(open, 'summary.json'), JSON.stringify({ suites: { core: { total: 7 } } }));
+    assert.equal(previousTotal(own, 'desktop', 'core'), 50);
+    assert.equal(previousTotal(own, 'desktop', 'core', null), 50);
+    assert.equal(previousTotal(own, 'desktop', 'core', 'A.B|C.D'), 2);
+    assert.equal(previousTotal(own, 'desktop', 'core', 'nothing like it'), null);
   } finally {
     rmSync(own, { recursive: true, force: true });
   }

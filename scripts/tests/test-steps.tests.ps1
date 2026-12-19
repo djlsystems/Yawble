@@ -164,6 +164,32 @@ try {
     Check '-Only with an unknown name: says which' ($r.Out -match 'Unknown step: nope') 'True'
     $r = Invoke-TestPs1 @('-Only', 'nope')
     Check '-Only with an unknown name: no run folder started' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 1
+    $run = Get-Content -Raw -LiteralPath (Join-Path @(Get-RunFolders $env:YAWBLE_TEST_RUNS)[0] 'run.json') | ConvertFrom-Json
+    Check 'run.json: -Only is recorded as only (table order), no -Filter as filter null' "$($run.only -join ',')|$($null -eq $run.filter)" 'one,four|True'
+
+    # -Filter is recorded as the run's filter; the summary is the last line, after the run folder.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-filter'
+    $r = Invoke-TestPs1 @('-Only', 'one', '-Filter', 'A.B.C|D.E.F')
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    $run = if ($runs.Count -eq 1) { Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json } else { $null }
+    Check 'run.json: -Filter is recorded as filter' "$($run.filter)|$($run.only -join ',')" 'A.B.C|D.E.F|one'
+    $lines = @($r.Out -split "`n" | Where-Object { $_.Trim() })
+    Check 'the summary is the last line' $lines[-1] 'Steps (exit codes): one 0'
+    Check 'the run folder is printed just before it' ($lines[-2] -like 'Run folder: *') 'True'
+    $r = Invoke-TestPs1 @()
+    $run = Get-Content -Raw -LiteralPath (Join-Path @(Get-RunFolders $env:YAWBLE_TEST_RUNS | Sort-Object)[-1] 'run.json') | ConvertFrom-Json
+    Check 'run.json: every step, no filter: only and filter are null' "$($null -eq $run.only) $($null -eq $run.filter)" 'True True'
+
+    # Started from a folder outside any git checkout: the run is still at the repository's commit.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-elsewhere'
+    $outside = Join-Path $tmp 'outside'
+    New-Item -ItemType Directory -Path $outside | Out-Null
+    Push-Location -LiteralPath $outside
+    try { $r = Invoke-TestPs1 @('-Only', 'one') } finally { Pop-Location }
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    $head = (& git -C (Split-Path -Parent $scripts) rev-parse HEAD).Trim()
+    $commit = if ($runs.Count -eq 1) { (Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json).commit } else { "no run folder: $($r.Out)" }
+    Check 'started outside the repository: recorded at its HEAD' $commit $head
 
     # A run a caller started (release.ps1): joined, recorded into, not ended.
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-join'

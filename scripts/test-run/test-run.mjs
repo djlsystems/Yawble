@@ -4,8 +4,11 @@
 // arrives, its exit code is this process's exit code, and a recorder error prints one
 // `test-run: recording stopped: <message>` line and the step goes on unrecorded.
 //
-//   test-run.mjs start --repo <r> --suites <a,b> [--commit <sha>] [--ref <ref>] [--pid <n>]   prints the run folder
-//     (run.json's pid is --pid, else the calling process)
+//   test-run.mjs start --repo <r> --suites <a,b> [--commit <sha>] [--ref <ref>] [--pid <n>] [--filter <text>]
+//                      [--only <a,b>]                                             prints the run folder
+//     (run.json's pid is --pid, else the calling process; filter is the test filter the run ran with, only the steps
+//     chosen by name; both null when not given. A suite's estimated total comes from the newest finished run with the
+//     same filter.)
 //   test-run.mjs suite <name> --parse mtp|vstest|none [--total <n>] -- <command> [args...]
 //   test-run.mjs end --exit <n>
 //   test-run.mjs failed --suite <name>                                            one failed test per line
@@ -82,6 +85,8 @@ function start(args) {
       ref: opts.ref ?? git(['branch', '--show-current']),
       by: process.env.YAWBLE_TEST_RUN_BY || 'manual',
       suites: opts.suites.split(',').map((s) => s.trim()).filter(Boolean),
+      filter: opts.filter || null,
+      only: opts.only ? opts.only.split(',').map((s) => s.trim()).filter(Boolean) : null,
       // the run belongs to the caller (test.ps1, release.ps1), not to this short-lived process
       pid: Number(opts.pid ?? process.ppid),
     });
@@ -175,8 +180,8 @@ function createRecorder(dir, suite, parse, total) {
   guard(() => {
     let estimate = null;
     if (total == null) {
-      const repo = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')).repo;
-      estimate = previousTotal(dirname(dir), repo, suite);
+      const run = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8'));
+      estimate = previousTotal(dirname(dir), run.repo, suite, run.filter ?? null);
     }
     appendEvent(rec, suite, { type: 'suite-start', total: total ?? estimate, totalIsEstimate: total == null });
   });

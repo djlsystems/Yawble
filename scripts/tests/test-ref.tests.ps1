@@ -26,7 +26,7 @@ $poshExe = Join-Path $PSHOME "$posh.exe"
 if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = (Get-Command $posh -ErrorAction Stop).Source }
 
 $names = 'YAWBLE_HOST_TASK', 'YAWBLE_TEAM', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUNS',
-    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK'
+    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK', 'FAKE_LOCK_MARK'
 $saved = @{}
 foreach ($name in $names) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -37,6 +37,14 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 
 $fakeTestPs1 = @'
 param([string[]]$Only, [string]$Filter, [string]$StepName)
+if ($env:FAKE_LOCK_MARK) {
+    # Names the worktree to the test's file locker, then waits until it holds a file there.
+    $treeRoot = Split-Path -Parent $PSScriptRoot
+    Set-Content -LiteralPath "$($env:FAKE_LOCK_MARK).tmp" -Value $treeRoot -Encoding ASCII
+    Move-Item -LiteralPath "$($env:FAKE_LOCK_MARK).tmp" -Destination $env:FAKE_LOCK_MARK
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Test-Path -LiteralPath "$($env:FAKE_LOCK_MARK).locked") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+}
 Write-Host "FAKE only=[$($Only -join ',')] filter=[$Filter]"
 Write-Host "FAKE tree=$PSScriptRoot"
 Write-Host "FAKE by=[$env:YAWBLE_TEST_RUN_BY] dir=[$env:YAWBLE_TEST_RUN_DIR]"
@@ -187,7 +195,51 @@ process.exit(Number(process.env.FAKE_CI_EXIT || 0));
     $run = Get-Content -Raw -LiteralPath (Join-Path $runDir 'run.json') | ConvertFrom-Json
     Check 'recorded core-only: the run lists only core' ($run.suites -join ',') 'core'
     Check 'recorded core-only: the run ended' ($null -ne $run.endedAt) 'True'
+    Check 'recorded core-only: no filter, only core' "$($null -eq $run.filter) $($run.only -join ',')" 'True core'
     $env:YAWBLE_TEST_RUN_DIR = $null
+
+    # --- recorded with -Filter: the run test-ref.ps1 starts carries it ---------------------------------------------
+    $r = Invoke-TestRef $rec @('-Ref', $rec.New, '-Only', 'core', '-Filter', 'A.B.C|D.E.F')
+    foreach ($line in $r.Lines) { if ($line -match '^FAKE by=\[.*\] dir=\[(.+)\]$') { $runDir = $Matches[1] } }
+    $run = Get-Content -Raw -LiteralPath (Join-Path $runDir 'run.json') | ConvertFrom-Json
+    Check 'recorded with -Filter: run.json carries the filter and the chosen steps' "$($run.filter) $($run.only -join ',')" 'A.B.C|D.E.F core'
+    $env:YAWBLE_TEST_RUN_DIR = $null
+
+    # --- a file in the worktree is held open when git removes it: the folder is removed on a retry ------------------
+    # This test process holds shell\keep.txt open with no sharing (as a virus scanner or an editor would) from the
+    # moment the fake test.ps1 names its worktree until 3 s later, so git worktree remove fails while the retries
+    # (every 2 s) outlast the lock.
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Threading;
+public static class TreeLocker {
+    public static void Start(string mark, int holdMs) {
+        Thread t = new Thread(delegate () {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(120);
+            while (!File.Exists(mark) && DateTime.UtcNow < deadline) Thread.Sleep(50);
+            if (!File.Exists(mark)) return;
+            string tree = File.ReadAllText(mark).Trim();
+            using (FileStream fs = new FileStream(Path.Combine(Path.Combine(tree, "shell"), "keep.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                File.WriteAllText(mark + ".locked", "x");
+                Thread.Sleep(holdMs);
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+}
+'@
+    $lockMark = Join-Path $tmp 'lock-mark.txt'
+    $env:FAKE_LOCK_MARK = $lockMark
+    [TreeLocker]::Start($lockMark, 3000)
+    $r = Invoke-TestRef $plain @('-Ref', $plain.New, '-Only', 'core')
+    $env:FAKE_LOCK_MARK = $null
+    Check 'locked file: the file was held while test.ps1 ran' (Test-Path -LiteralPath "$lockMark.locked") 'True'
+    Check 'locked file: the worktree is removed on a retry' "$($r.Tree -ne '') $(Test-Path -LiteralPath $r.Tree) $($r.Worktrees)" 'True False 1'
+    Check 'locked file: no warning' ($r.Out -match 'Could not remove') 'False'
+    Check 'locked file: exit code 0 passes through' $r.Code 0
+    if ($r.Tree -and (Test-Path -LiteralPath $r.Tree)) { Start-Sleep -Seconds 3; Remove-Item -LiteralPath $r.Tree -Recurse -Force -ErrorAction SilentlyContinue }
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

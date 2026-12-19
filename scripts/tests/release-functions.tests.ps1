@@ -209,3 +209,4 @@ try {
 Write-Host ''
 Write-Host "$passed passed, $failures failed"
 if ($failures -gt 0) { exit 1 }
+exit 0

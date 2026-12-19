@@ -32,8 +32,8 @@ function run(args, env = {}) {
   return { code: r.status, stdout: r.stdout, out: r.stdout.toString('utf8'), err: r.stderr.toString('utf8') };
 }
 
-function startIn(root, suites = 'core') {
-  const r = run(['start', '--repo', 'desktop', '--suites', suites, '--commit', SHA, '--ref', 'main'], {
+function startIn(root, suites = 'core', extra = []) {
+  const r = run(['start', '--repo', 'desktop', '--suites', suites, '--commit', SHA, '--ref', 'main', ...extra], {
     YAWBLE_TEST_RUNS: root,
   });
   assert.equal(r.code, 0, r.err);
@@ -139,6 +139,34 @@ test('suite-start total falls back to the previous run as an estimate', () => {
   assert.deepEqual(ev.map((e) => e.type), ['suite-start', 'suite-end']);
   assert.equal(ev[0].total, 4);
   assert.equal(ev[0].totalIsEstimate, true);
+});
+
+test('a filtered run estimates from the previous run with the same filter, a full run from a full one', () => {
+  const root = newRoot();
+  const full = startIn(root);
+  run(['suite', 'core', '--parse', 'mtp', '--', process.execPath, MTP], { YAWBLE_TEST_RUN_DIR: full });
+  run(['end', '--exit', '1'], { YAWBLE_TEST_RUN_DIR: full });
+  const one = standIn('one.mjs', "process.stdout.write('passed A.B.FirstTests.One (1ms)\\r\\n');");
+  const filtered = startIn(root, 'core', ['--filter', 'A.B.FirstTests.One', '--only', 'core']);
+  run(['suite', 'core', '--parse', 'mtp', '--', process.execPath, one], { YAWBLE_TEST_RUN_DIR: filtered });
+  assert.equal(events(filtered)[0].total, null, 'no earlier run with this filter');
+  run(['end', '--exit', '0'], { YAWBLE_TEST_RUN_DIR: filtered });
+  const again = startIn(root, 'core', ['--filter', 'A.B.FirstTests.One']);
+  run(['suite', 'core', '--parse', 'none', '--', process.execPath, '-e', ''], { YAWBLE_TEST_RUN_DIR: again });
+  assert.equal(events(again)[0].total, 1);
+  const unfinished = startIn(root);
+  run(['suite', 'core', '--parse', 'none', '--', process.execPath, '-e', ''], { YAWBLE_TEST_RUN_DIR: unfinished });
+  assert.equal(events(unfinished)[0].total, 4, 'the full run, not the filtered ones');
+});
+
+test('start records --filter and --only in run.json, null without them', () => {
+  const root = newRoot();
+  const meta = (dir) => JSON.parse(readFileSync(path.join(dir, 'run.json'), 'utf8'));
+  const plain = meta(startIn(root));
+  assert.deepEqual([plain.filter, plain.only], [null, null]);
+  const chosen = meta(startIn(root, 'build,core', ['--filter', 'A.B|C.D', '--only', 'build, core']));
+  assert.equal(chosen.filter, 'A.B|C.D');
+  assert.deepEqual(chosen.only, ['build', 'core']);
 });
 
 test('suite writes failed.json and failed prints the names', () => {

@@ -11,16 +11,18 @@ export function defaultRoot() {
 const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '').replace('T', '-');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-// Creates the run folder, writes run.json and returns the folder path. pid is the process that owns the run.
+// Creates the run folder, writes run.json and returns the folder path. pid is the process that owns the run. filter:
+// the run ran only the tests it names (null: every test of its suites); only: the steps chosen by name (null: all).
 export function startRun({
-  root = defaultRoot(), repo, commit, ref = null, by = 'manual', suites, pid = process.pid, now = new Date(),
+  root = defaultRoot(), repo, commit, ref = null, by = 'manual', suites, pid = process.pid, filter = null, only = null,
+  now = new Date(),
 }) {
   const base = `${stamp(now)}-${repo}-${commit.slice(0, 8)}`;
   let dir = join(root, base);
   for (let n = 2; existsSync(dir); n++) dir = join(root, `${base}-${n}`);
   mkdirSync(dir, { recursive: true });
   const run = {
-    schema: 1, repo, commit, ref, by, pid, suites,
+    schema: 1, repo, commit, ref, by, pid, suites, filter: filter ?? null, only: only ?? null,
     startedAt: now.toISOString(), endedAt: null, exitCode: null,
   };
   writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 2));
@@ -115,13 +117,15 @@ export function failedTests(dir, suite) {
   }
 }
 
-// The suite total of the newest finished run of this repo, or null.
-export function previousTotal(root, repo, suite) {
+// The suite total of the newest finished run (endedAt set) of this repo with the same filter (none equals none), or
+// null.
+export function previousTotal(root, repo, suite, filter = null) {
   if (!existsSync(root)) return null;
   const names = readdirSync(root).sort().reverse();
   for (const name of names) {
     try {
-      if (readJson(join(root, name, 'run.json')).repo !== repo) continue;
+      const run = readJson(join(root, name, 'run.json'));
+      if (run.repo !== repo || run.endedAt == null || (run.filter ?? null) !== (filter ?? null)) continue;
       const total = readJson(join(root, name, 'summary.json')).suites?.[suite]?.total;
       if (typeof total === 'number') return total;
     } catch {
