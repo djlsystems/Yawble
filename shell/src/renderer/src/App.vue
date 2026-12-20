@@ -4,7 +4,7 @@
 import {
   BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, ImportTeamDialog, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
-  YuriRequestDialog, OrgActionPrompt,
+  YuriRequestDialog, OrgActionPrompt, TeamKeyClashDialog, TeamKeyNotice,
 } from './lazy';
 import { skillLink } from './skillLink';
 import { withTeamId } from './teamRows';
@@ -31,8 +31,6 @@ import Sidebar from './components/Sidebar.vue';
 import Icon from './components/Icon.vue';
 import LoadingNote from './components/LoadingNote.vue';
 import GitBanner from './components/GitBanner.vue';
-import TeamKeyNotice from './components/TeamKeyNotice.vue';
-import TeamKeyClashDialog from './components/TeamKeyClashDialog.vue';
 import UpdateBanner from './components/UpdateBanner.vue';
 import PolicyBanner from './components/PolicyBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
