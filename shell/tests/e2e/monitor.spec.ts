@@ -44,7 +44,7 @@ const FILE_COLORS = [C.read, C.edit, C.create];
 // ---------------------------------------------------------------------------------------------------------------------
 // The feed behind the fake core.
 
-type Row = { seq: number; kind: string; team: string; member: string | null; from: string; text: string | null; deliverable: number; at: string };
+type Row = { seq: number; kind: string; team: string; member: string | null; from: string; text: string | null; deliverable: string; at: string };
 type Step = { id: number; at: string; team: string; member: string; run: number; kind: string; tool: string; target: string | null; exit?: number | null };
 type Ev = { id: number; kind: string; team: string; member: string | null; branch: string; sha: string; message: string; files: { path: string; status: string }[]; at: string; recordedAt: string; deliverableId: number | null };
 type Wf = { id: string; title: string; owner: string; state: 'open' | 'completed' | 'closed'; undeclared: boolean; busy: string[]; ending: null; startedAt: string; lastAt: string; messages: number };
@@ -70,7 +70,7 @@ class Feed {
   }
   iso(msAgo = 0) { return new Date(Date.now() - msAgo).toISOString(); }
   row(kind: string, member: string | null, from: string, deliverable = 10, msAgo = 0, text: string | null = null, team = TEAM) {
-    this.rows.push({ seq: ++this.seq, kind, team, member, from, text, deliverable, at: this.iso(msAgo) });
+    this.rows.push({ seq: ++this.seq, kind, team, member, from, text, deliverable: dv(deliverable), at: this.iso(msAgo) });
   }
   step(member: string, kind: string, target: string | null, msAgo = 0, team = TEAM, exit?: number | null) {
     const tool = kind === 'read' ? 'Read' : kind === 'edit' ? 'Edit' : kind === 'create' ? 'Write' : kind === 'think' ? 'thinking' : 'Bash';
@@ -1221,7 +1221,10 @@ test('4 cards: an instruction carries "#card", the hand-back comes home with a c
   feed.row('instruction', ADA, 'Manager', 10, 0, 'Card 4376: more');
   await label('#4376');
   await landed('#4376');
-  feed.row('blocked', ADA, ADA, 10, 0, 'Blocked on a host');
+  // Not on a deliverable node of the wall (10 to 12): this test is about the comet's cross, and a blocked node changes the wall's look.
+  // The frames kept so far are dropped first, as before the other comets, so each poll below reads only the frames since the row.
+  await page.evaluate(() => { (window as any).__frames = []; });
+  feed.row('blocked', ADA, ADA, 13, 0, 'Blocked on a host');
   const blk = await label('#4376 ✗');
   r.blocked = blk && { style: blk.style };
   expect(blk?.style, 'a blocked run: a cross in the blocked colour').toBe(C.blocked);

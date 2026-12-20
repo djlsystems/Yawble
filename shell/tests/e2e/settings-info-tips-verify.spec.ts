@@ -19,6 +19,11 @@ const shots = process.env.YAWBLE_TEAM_DOCS ? path.join(process.env.YAWBLE_TEAM_D
 test.beforeAll(async () => { test.setTimeout(600_000); if (shots) ensureDir(shots); await buildRenderer(); });
 
 const extra: Record<string, unknown> = {
+  // The System panel shows its three (i)s only once the core's info (with the sandbox's facts) has loaded.
+  'core.getInfo': {
+    product: 'Yawble', version: '0.0.0+dev.fake', platform: 'win32', os: 'Windows (fake)', dotnet: '10', pid: 1, schema: [], hostChecks: [],
+    sandbox: { sdkVersion: '1.0.0', nativeVersion: '1.0.0', requestContract: 'v1', telemetryEnabled: false },
+  },
   'scripts.appSettings': { tellOtherTeams: true, runLimit: 4 },
   'network.certCheckHosts': { port: 80, methods: ['GET', 'POST'], hosts: [{ pattern: '*.digicert.com', authority: 'DigiCert', pathPrefix: '/pki/' }] },
   'updates.status': { state: 'upToDate', current: '1.0.0', latest: '1.0.0', auto: true, managed: false, canInstall: true, available: false, notesUrl: '', checkedAt: null },
@@ -98,8 +103,8 @@ async function measurePop(page: Page, popSel: string) {
 
 const TABS: [string, string, number][] = [
   ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 1],
-  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
-  ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 2], ['Health', 'open-health', 1], ['System', 'open-system', 1],
+  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Integrations', 'open-integrations', 1],
+  ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 2], ['Health', 'open-health', 1], ['System', 'open-system', 3],
 ];
 
 for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 740, 'light']] as const) {
@@ -116,16 +121,28 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
       } else if (atLeast) {
         await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(atLeast);
       }
-      // Guardrails opens on Check (one (i)); Limits carries the rest of the first sub-tab's (i)s.
+      // Guardrails opens on Check (one (i)); Limits and Network (the certificate checks live there now) carry the rest.
       const ids = await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!));
-      if (name === 'Guardrails') {
-        await page.locator('[data-test=guardrails-tab-limits]').click();
-        await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(4);
-        ids.push(...await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!)));
+      // General opens on Updates; Backups (and Running, which has none) are the other sub-tabs.
+      const subOf = new Map<string, string>(ids.map((id) => [id, name === 'General' ? 'updates' : 'check']));
+      const subs: Record<string, { prefix: string; list: readonly (readonly [string, number])[] }> = {
+        Guardrails: { prefix: 'guardrails-tab-', list: [['limits', 4], ['network', 2]] },
+        General: { prefix: 'general-tab-', list: [['running', 0], ['backups', 1]] },
+      };
+      const subTabs = subs[name];
+      if (subTabs) {
+        for (const [sub, atLeastSub] of subTabs.list) {
+          await page.locator(`[data-test=${subTabs.prefix}${sub}]`).click();
+          await expect.poll(() => page.locator('.infotip-btn:visible').count(), `${name} ${sub}`).toBeGreaterThanOrEqual(atLeastSub);
+          for (const id of await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!))) {
+            ids.push(id);
+            subOf.set(id, sub);
+          }
+        }
       }
       for (const id of ids) {
-        // Each Guardrails (i) sits on its own sub-tab: Check's is only shown on Check.
-        if (name === 'Guardrails') await page.locator(`[data-test=guardrails-tab-${id === 'tip-guardrails-check' ? 'check' : 'limits'}]`).click();
+        // Each (i) of Guardrails and General sits on its own sub-tab.
+        if (subTabs) await page.locator(`[data-test=${subTabs.prefix}${subOf.get(id)}]`).click();
         const btn = page.locator(`[data-test=${id}]`);
         await expect(btn).toHaveAttribute('aria-label', /^About \S/);
         await btn.scrollIntoViewIfNeeded();
@@ -152,7 +169,8 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
     }
     // Every listed (i) was opened somewhere.
     for (const id of ['tip-general-updates-auto', 'tip-general-keep-daily', 'tip-agents-duplicate', 'tip-guardrails-heavy-work', 'tip-guardrails-check',
-      'tip-skills-roles', 'tip-network-hosts', 'tip-scripts-run-limit', 'tip-link-signing', 'tip-health-run', 'tip-system-backends']) {
+      'tip-skills-roles', 'tip-network-hosts', 'tip-scripts-run-limit', 'tip-link-signing', 'tip-health-run',
+      'tip-system-sandbox-sdk', 'tip-system-request-contract', 'tip-system-schema']) {
       expect(seen, id).toContain(id);
     }
     expect(writes, 'no (i) click saved anything').toEqual([]);
