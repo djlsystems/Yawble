@@ -15,7 +15,7 @@ const E2E_DIR = path.join(__dirname, 'tests', 'e2e');
 const PHONE_SPECS = specMatcher(phoneSpecs(E2E_DIR));
 const problems = checkPhoneSpecs(E2E_DIR, PHONE_SPECS);
 if (problems.length) throw new Error(`playwright.config.ts: phone specs:\n  ${problems.join('\n  ')}`);
-const PHONE_WORKERS = Number(process.env.E2E_PHONE_WORKERS) || 3;
+const PHONE_WORKERS = Number(process.env.E2E_PHONE_WORKERS) || 2;
 
 export default defineConfig({
   testDir: 'tests/e2e',
