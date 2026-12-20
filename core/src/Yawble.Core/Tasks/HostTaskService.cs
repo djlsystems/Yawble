@@ -108,6 +108,12 @@ public sealed class HostTaskService
     public HostTaskStore Store => _store;
 
     /// <summary>
+    /// Whether a request is answered with an earlier run that passed on identical inputs instead of starting a run. On by default;
+    /// a test of the approval and queue flows turns it off so that asking again means a run again.
+    /// </summary>
+    public bool ReuseEarlierPasses { get; set; } = true;
+
+    /// <summary>
     /// Where the person's own entry runs when it names neither a repository nor a folder ("No repository", no folder
     /// chosen): the team's documents folder. Any other entry is returned as it is.
     /// </summary>
@@ -284,9 +290,11 @@ public sealed class HostTaskService
     /// <param name="values">The values for the task's parameters, by name. A missing, extra or failing value is refused in one
     /// sentence before anything is asked or run (<see cref="TaskParams.FillAsync"/>).</param>
     /// <param name="runAnyway">True: the run never joins a run of the same task and values, nor folds into a run of a newer commit
-    /// (the caller checks that only the person or a Manager asks for it).</param>
+    /// (the caller checks that only the person or a Manager asks for it). It also starts a real run when an earlier run passed on identical inputs.</param>
+    /// <param name="reuse">False for a caller that needs the run itself (a script waiting for its output, the release check): an earlier
+    /// pass on identical inputs is not answered for it.</param>
     public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default,
-        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null, bool runAnyway = false)
+        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null, bool runAnyway = false, bool reuse = true)
     {
         var task = _store.Task(teamId, name?.Trim() ?? "");
         if (task is null)
@@ -327,6 +335,14 @@ public sealed class HostTaskService
             return new TaskRequestResult(RequestKind.AlreadyWaiting, $"asked: task {task.Def.Name} already waits for the person (request {waiting.Id}). Do not ask again.", waiting.Id);
 
         if (BindingRefusal(eval!, null, member, deliverable, Actor.Current, fill) is { } unbound) return Refused(task, 9, unbound);
+
+        // A run of this program passed on the same files, command and values: nothing starts and the person is not asked.
+        if (reuse && ReuseEarlierPasses && !runAnyway && await ReusableAsync(eval!, fill!, ct) is { } passed)
+        {
+            var text = ReusedText(passed);
+            _store.Call(task, member, deliverable, "allow", $"reused run {passed.Id}", null, Actor.Current);
+            return new TaskRequestResult(RequestKind.Reused, text, RunId: passed.Id) { Message = text };
+        }
 
         var approval = _store.Approval(task.Id);
         if (eval!.Covers(approval))
@@ -537,7 +553,7 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params],
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs],
         };
     }
 
@@ -1777,6 +1793,9 @@ public sealed class HostTaskService
                 Settle(runId);
                 return null;
             }
+            // What the result will depend on, kept with the run so a later request can find a pass on the same inputs.
+            var (inputHash, testedCommit) = await InputHashOfAsync(eval, fill, ct);
+            _store.SetRunInput(runId, inputHash, testedCommit);
             // Only a warning: the run starts whatever it says.
             behind = await BehindOriginAsync(eval, ct);
             var (env, missing, secrets) = TaskProcess.BuildEnvironment(task.Def.EnvNames, _readEnv);
@@ -1812,6 +1831,44 @@ public sealed class HostTaskService
             throw;
         }
         return behind;
+    }
+
+    /// <summary>The latest passed run of the task on the same input hash as a run of <paramref name="eval"/> would have; null when none passed or nothing can be compared.</summary>
+    private async Task<TaskRunRow?> ReusableAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
+    {
+        var (hash, _) = await InputHashOfAsync(eval, fill, ct);
+        return hash is null ? null : _store.PassedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
+    }
+
+    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
+    private string ReusedText(TaskRunRow passed)
+    {
+        var shown = ShownRun(passed.TeamId, passed.Id);
+        if (!shown.Contains('T')) shown = "T" + shown;
+        return $"reused: passed on {TaskPinning.Short(passed.RecordCommit ?? "")} in run {shown}, inputs identical. Nothing ran and nothing was asked of the person; "
+            + "set runAnyway to run it again.";
+    }
+
+    /// <summary>
+    /// The input hash of a run of <paramref name="eval"/> with <paramref name="fill"/>'s values, and the commit whose tree it covers:
+    /// a commit parameter's value (the first one), else the commit the run starts on. The commit parameters' values are not part of
+    /// the hash (the tree already is that commit); the other values are. (null, null) for a program that runs outside a repository
+    /// or when the tree cannot be read: such a run is never reused.
+    /// </summary>
+    internal static async Task<(string? Hash, string? Commit)> InputHashOfAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
+    {
+        if (!eval.InRepo) return (null, null);
+        var def = eval.Task.Def;
+        var commitParams = CommitParams(def);
+        var commit = fill.Passed.FirstOrDefault(p => commitParams.Contains(p.Name)).Value is { Length: > 0 } c ? c : eval.Commit;
+        try
+        {
+            var tree = await TrackedTree.ReadAsync(eval.Git, commit, ct);
+            var values = fill.Passed.Where(p => !commitParams.Contains(p.Name)).ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+            var effective = def.ForOs(HostOs.Current) ?? def;
+            return (HostTaskInputs.Hash(def.Inputs, tree, def.Name, HostTaskRpc.CommandLine(effective), values), commit);
+        }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException) { return (null, null); }
     }
 
     /// <summary>A run's full log file name: the run's identifier (<c>deploy-ENG-T31-...log</c>) when the team has a key, else the number it always had.
