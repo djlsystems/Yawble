@@ -165,7 +165,7 @@ describe('overall time: the fake cores carry the contract', () => {
     const list = await callFake('board.list');
     for (const c of list.cards) expect(c.time.breakdown.reduce((a: number, b: any) => a + b.ms, 0)).toBe(c.time.overallMs);
     const wfs = await callFake('bus.deliverables', { teamId: 'tm1' });
-    const w = wfs.find((x: any) => x.id === 10);
+    const w = wfs.find((x: any) => x.id === 'ENG-D10');
     expect(w.time.breakdown.reduce((a: number, b: any) => a + b.ms, 0)).toBe(w.time.overallMs);
     const tl = await callFake('timeline.get', { deliverable: 10 });
     expect(tl.rows).toHaveLength(6);
@@ -287,12 +287,12 @@ describe('overall time: the deliverable rows', () => {
     const api = fakeApi();
     const tile = mount(TeamDeliverables, { props: { teamId: 'tm1', api } });
     await flushPromises();
-    const row = tile.get('[data-test="team-deliverable"][data-id="10"]');
+    const row = tile.get('[data-test="team-deliverable"][data-id="ENG-D10"]');
     expect(row.get('[data-test="overall-time-value"]').text()).toBe('2h 00m 00s');
     await row.get('[data-test="overall-time"]').trigger('click');
     expect(tile.emitted('open')).toBeUndefined();
     const { timelineTarget } = await import('../../src/renderer/src/timeline/time');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: '10' });
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D10' });
     closeTimeline();
 
     const wf = (await api.call('deliverables.list', { teamId: 'tm1', state: 'all' })).deliverables.find((w) => String(w.id).replace(/\D/g, '') === '10')!; // the fake core's rows may still carry the bare number
@@ -304,7 +304,7 @@ describe('overall time: the deliverable rows', () => {
     await flushPromises();
     expect(time.get('[data-test="overall-time-value"]').text()).toBe('2h 00m 01s');
     await time.get('[data-test="overall-time"]').trigger('click');
-    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 10 });
+    expect(timelineTarget.value).toMatchObject({ kind: 'deliverable', id: 'ENG-D10' });
   });
 });
 
