@@ -1536,7 +1536,7 @@ function liveLoad(feed: Feed) {
 }
 
 for (const theme of ['light', 'dark'] as const)
-  for (const w of [375]) {
+  for (const w of [1280, 375]) {
     test(`9 screens ${theme} ${w}: focus off and on, each density${theme === 'dark' ? ', reduced motion' : ''}`, async ({ browser }) => {
       test.setTimeout(180_000);
       const feed = busyFeed();
