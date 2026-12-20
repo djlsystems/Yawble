@@ -58,6 +58,7 @@ function Get-TestSteps {
                 'scripts/tests/test-run-cli.test.mjs',
                 'scripts/tests/test-coverage-map.test.mjs',
                 'scripts/tests/test-coverage-select.test.mjs',
+                'scripts/tests/test-coverage-cli.test.mjs',
                 'scripts/tests/test-run-reporters.test.mjs',
                 'packaging/tests/nsis-include.test.mjs',
                 'packaging/tests/windows-signing.test.mjs') },
