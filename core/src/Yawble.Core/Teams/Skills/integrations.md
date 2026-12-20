@@ -7,6 +7,8 @@ roles: [manager, member]
 
 Integrations are the person's own tools, offered to your team and reached as tools on the app's MCP: `gh`, `az`,
 `<server>__<tool>` for an MCP server's tools, `api_<name>` for each of the person's APIs, `web_<name>` for each of their websites, plus `pr_open`, `pr_status`, `cli_help` and `cli_commands`.
+Programs the person lets your team run on their computer (`task_list`, `task_run`, and for the Manager
+`program_request`) come with them: see the Manager's role text.
 
 ## How to use them
 

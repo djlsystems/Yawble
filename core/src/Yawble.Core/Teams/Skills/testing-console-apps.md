@@ -28,7 +28,8 @@ $out; "exit code: $code"
 ```
 
 Also test with no input at all (`$null | & $exe`), which must still end rather than hang. Put a time limit on any
-run that might wait, e.g. `Start-Process -NoNewWindow -Wait` with a timeout via `Wait-Process -Timeout 20`.
+run that might wait, e.g. `$p = Start-Process -FilePath $exe -NoNewWindow -PassThru; if (-not $p.WaitForExit(20000))
+{ Stop-Process -Id $p.Id; 'timed out' }`.
 
 ## What to report
 
@@ -39,9 +40,10 @@ run that might wait, e.g. `Start-Process -NoNewWindow -Wait` with a timeout via 
 
 ## Unit tests
 
-Prefer a small test project (`dotnet new xunit`) for logic, and keep the console entry point thin. `dotnet test`
-runs offline only if the test packages are already in your NuGet folder; if a restore is refused, test the
-program end to end as above and say why.
+Prefer a small test project for logic, on xUnit v3 / Microsoft.Testing.Platform, and keep the console entry point
+thin. Build it, then run its built test program as the `dev-tools` skill says (Windows: `dotnet exec <dll>`; macOS:
+the built executable), never classic VSTest `dotnet test`. If a package restore is refused, test the program end
+to end as above and say why.
 
 Before running the repository's full test suite, a full build, an image build or anything else you know is heavy,
 take the heavy-work lease with `lease` (action acquire, what = the step); release it as soon as that command

@@ -108,6 +108,12 @@ public sealed class HostTaskService
     public HostTaskStore Store => _store;
 
     /// <summary>
+    /// Whether a request is answered with an earlier run that passed on identical inputs instead of starting a run. On by default;
+    /// a test of the approval and queue flows turns it off so that asking again means a run again.
+    /// </summary>
+    public bool ReuseEarlierPasses { get; set; } = true;
+
+    /// <summary>
     /// Where the person's own entry runs when it names neither a repository nor a folder ("No repository", no folder
     /// chosen): the team's documents folder. Any other entry is returned as it is.
     /// </summary>
@@ -284,9 +290,11 @@ public sealed class HostTaskService
     /// <param name="values">The values for the task's parameters, by name. A missing, extra or failing value is refused in one
     /// sentence before anything is asked or run (<see cref="TaskParams.FillAsync"/>).</param>
     /// <param name="runAnyway">True: the run never joins a run of the same task and values, nor folds into a run of a newer commit
-    /// (the caller checks that only the person or a Manager asks for it).</param>
+    /// (the caller checks that only the person or a Manager asks for it). It also starts a real run when an earlier run passed on identical inputs.</param>
+    /// <param name="reuse">False for a caller that needs the run itself (a script waiting for its output, the release check): an earlier
+    /// pass on identical inputs is not answered for it.</param>
     public async Task<TaskRequestResult> RequestAsync(long teamId, string name, string reason, string member, long deliverable, long causationSeq, CancellationToken ct = default,
-        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null, bool runAnyway = false)
+        bool mayAsk = true, string? askerKind = null, IReadOnlyDictionary<string, string>? values = null, bool runAnyway = false, bool reuse = true)
     {
         var task = _store.Task(teamId, name?.Trim() ?? "");
         if (task is null)
@@ -328,6 +336,30 @@ public sealed class HostTaskService
 
         if (BindingRefusal(eval!, null, member, deliverable, Actor.Current, fill) is { } unbound) return Refused(task, 9, unbound);
 
+        // A run of this program passed on the same files, command and values: nothing starts and the person is not asked.
+        if (reuse && ReuseEarlierPasses && !runAnyway && await ReusableAsync(eval!, fill!, ct) is { } passed)
+        {
+            var text = ReusedText(passed);
+            _store.Call(task, member, deliverable, "allow", $"reused run {passed.Id}", null, Actor.Current);
+            // The request leaves its own row (reused, nothing ran); the answer still names the run that really passed.
+            _store.InsertReused(task, passed, member, deliverable > 0 ? deliverable : null, causationSeq > 0 ? causationSeq : null, Actor.Current);
+            return new TaskRequestResult(RequestKind.Reused, text, RunId: passed.Id) { Message = text };
+        }
+
+        // A deliverable that already had the program run as often as its cap allows: only the person's yes starts another run.
+        if (CapReached(task, deliverable) is { } capNote)
+        {
+            if (!mayAsk)
+            {
+                _store.Call(task, member, deliverable, "deny", "run cap", null, Actor.Current);
+                return Refused(task, 0, $"{capNote} {MemberMayNotAsk}");
+            }
+            var capAsk = await CreateAskAsync(task, eval!, fill!, _store.Approval(task.Id), member, $"{reason} ({capNote})", deliverable, causationSeq, ct, askerKind, runAnyway, capNote);
+            _store.Call(task, member, deliverable, "asked", "run cap", null, Actor.Current);
+            return new TaskRequestResult(RequestKind.Asked,
+                $"asked: {capNote} The person decides (request {capAsk}); only their yes starts another run, runAnyway does not. You will be woken with the answer in this deliverable. Do other work or end your turn; do not ask again.", capAsk);
+        }
+
         var approval = _store.Approval(task.Id);
         if (eval!.Covers(approval))
         {
@@ -367,6 +399,19 @@ public sealed class HostTaskService
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
             $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+    }
+
+    /// <summary>
+    /// "program X already ran N times in this deliverable (the cap is N)" when the program has a cap and the deliverable has executed that
+    /// many runs of it already (reused rows, refused and not-run requests are not counted); null: no cap, none reached, or no deliverable.
+    /// </summary>
+    private string? CapReached(HostTask task, long deliverable)
+    {
+        if (task.Def.MaxRunsPerDeliverable is not { } cap || deliverable <= 0) return null;
+        var count = _store.ExecutedRuns(task.TeamId, task.Def.Name, deliverable);
+        return count >= cap
+            ? $"program {task.Def.Name} already ran {count} time{(count == 1 ? "" : "s")} in this deliverable and its cap is {cap} run{(cap == 1 ? "" : "s")} per deliverable."
+            : null;
     }
 
     /// <summary>Where the person can add a program themselves, as the refusal says it.</summary>
@@ -537,7 +582,7 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params],
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf], MaxRunsPerDeliverable = r.MaxRunsPerDeliverable,
         };
     }
 
@@ -586,10 +631,12 @@ public sealed class HostTaskService
     /// <c>params</c>), <c>params</c> and the <c>values</c> passed, which an approval runs with.
     /// </summary>
     private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
-        CancellationToken ct, string? askerKind = null, bool runAnyway = false)
+        CancellationToken ct, string? askerKind = null, bool runAnyway = false, string? capNote = null)
     {
         var detail = new JsonObject
         {
+            // The run cap this request waits on (only the person's yes starts the run).
+            ["cap"] = capNote,
             // Run anyway: once allowed, the run joins no other run and folds into none.
             ["runAnyway"] = runAnyway ? true : null,
             ["commit"] = eval.Commit, ["program"] = eval.ProgramResolved, ["workdir"] = eval.WorkdirPath, ["args"] = new JsonArray(fill.Args.Select(a => (JsonNode?)a).ToArray()),
@@ -671,7 +718,7 @@ public sealed class HostTaskService
         {
             _store.CloseAsk(askId, "declined", ReplacedNote, who);
             var fresh = await CreateAskAsync(task, eval, fill!, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask),
-                RunAnywayOf(ask));
+                RunAnywayOf(ask), CapNoteOf(ask));
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
             return new TaskRequestResult(RequestKind.Asked,
@@ -713,6 +760,14 @@ public sealed class HostTaskService
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{fill!.Shown}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
     }
 
+    /// <summary>The run cap a waiting request waits on (its detail's "cap"); null when it is not a cap request.</summary>
+    private static string? CapNoteOf(TaskAskRow ask)
+    {
+        if (ask.DetailJson is null) return null;
+        try { return JsonNode.Parse(ask.DetailJson)?["cap"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null; }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>Whether a waiting request asked to run anyway (its detail's "runAnyway").</summary>
     private static bool RunAnywayOf(TaskAskRow ask)
     {
@@ -740,7 +795,7 @@ public sealed class HostTaskService
             _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
             DropIfNeverAllowed(task.Id); // a request the person does not allow leaves nothing allowed and nothing listed
         }
-        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, $"The person declined your request to run task {ask.TaskName} (request {askId})"
+        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, (CapNoteOf(ask) is { } cap ? $"The person declined to run task {ask.TaskName} again (request {askId}): {cap} Nothing ran." : $"The person declined your request to run task {ask.TaskName} (request {askId})")
             + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.") { Declined = true });
     }
 
@@ -1777,6 +1832,9 @@ public sealed class HostTaskService
                 Settle(runId);
                 return null;
             }
+            // What the result will depend on, kept with the run so a later request can find a pass on the same inputs.
+            var (inputHash, testedCommit) = await InputHashOfAsync(eval, fill, ct);
+            _store.SetRunInput(runId, inputHash, testedCommit);
             // Only a warning: the run starts whatever it says.
             behind = await BehindOriginAsync(eval, ct);
             var (env, missing, secrets) = TaskProcess.BuildEnvironment(task.Def.EnvNames, _readEnv);
@@ -1790,7 +1848,11 @@ public sealed class HostTaskService
             env["YAWBLE_HOST_TASK"] = task.Def.Name;
             if (TeamNameOrNull(task.TeamId) is { Length: > 0 } teamName) env["YAWBLE_TEAM"] = teamName;
             if (missing.Count > 0) _store.SetMissingEnv(runId, string.Join(",", missing));
-            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", LogFileName(task.Def.Name, task.TeamId, runId));
+            var logName = LogFileName(task.Def.Name, task.TeamId, runId);
+            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", logName);
+            if (task.Def.ReusePassedOf.Count > 0)
+                if (await WritePassedRunsAsync(task, eval, testedCommit, runId, Path.Combine(Path.GetDirectoryName(logPath)!, Path.GetFileNameWithoutExtension(logName) + ".passed-runs.json"), ct) is { } passedRuns)
+                    env["YAWBLE_PASSED_RUNS"] = passedRuns;
             var options = new TaskProcessOptions
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
@@ -1812,6 +1874,90 @@ public sealed class HostTaskService
             throw;
         }
         return behind;
+    }
+
+    /// <summary>The latest passed run of the task on the same input hash as a run of <paramref name="eval"/> would have; null when none passed or nothing can be compared.</summary>
+    private async Task<TaskRunRow?> ReusableAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
+    {
+        var (hash, _) = await InputHashOfAsync(eval, fill, ct);
+        return hash is null ? null : _store.PassedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
+    }
+
+    /// <summary>
+    /// Writes the passes a run of <paramref name="task"/> may skip to <paramref name="file"/> as UTF-8 JSON
+    /// <c>[{"program","commit","run","inputHash","result":"passed"}]</c>: for each program named in its ReusePassedOf, the latest
+    /// passed run of the team on the input hash that program has at <paramref name="testedCommit"/>. No match writes <c>[]</c>;
+    /// a lookup or write error is logged once and leaves the file out (null is returned), and the run starts anyway.
+    /// </summary>
+    private async Task<string?> WritePassedRunsAsync(HostTask task, TaskEvaluation eval, string? testedCommit, long runId, string file, CancellationToken ct)
+    {
+        var records = new System.Text.Json.Nodes.JsonArray();
+        try
+        {
+            if (eval.InRepo && testedCommit is not null)
+            {
+                var tree = await TrackedTree.ReadAsync(eval.Git, testedCommit, ct);
+                foreach (var name in task.Def.ReusePassedOf)
+                {
+                    if (_store.Task(task.TeamId, name) is not { } other) continue;
+                    var effective = other.Def.ForOs(HostOs.Current) ?? other.Def;
+                    var hash = HostTaskInputs.Hash(other.Def.Inputs, tree, other.Def.Name, HostTaskRpc.CommandLine(effective), new Dictionary<string, string>());
+                    if (_store.PassedRun(task.TeamId, other.Def.Name, hash) is not { } passed) continue;
+                    var shown = ShownRun(passed.TeamId, passed.Id);
+                    records.Add(new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["program"] = other.Def.Name, ["commit"] = passed.RecordCommit, ["run"] = shown.Contains('T') ? shown : "T" + shown,
+                        ["inputHash"] = hash, ["result"] = "passed",
+                    });
+                }
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, records.ToJsonString(), new UTF8Encoding(false), ct);
+            _log?.Invoke($"task {task.Def.Name} run {runId}: {records.Count} earlier pass(es) of {string.Join(", ", task.Def.ReusePassedOf)} listed in {file}");
+            return file;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
+        {
+            _log?.Invoke($"task {task.Def.Name} run {runId}: earlier passes could not be looked up ({e.Message}); the run starts with none");
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                await File.WriteAllTextAsync(file, "[]", new UTF8Encoding(false), ct);
+                return file;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
+    private string ReusedText(TaskRunRow passed)
+    {
+        var shown = ShownRun(passed.TeamId, passed.Id);
+        if (!shown.Contains('T')) shown = "T" + shown;
+        return $"reused: passed on {TaskPinning.Short(passed.RecordCommit ?? "")} in run {shown}, inputs identical. Nothing ran and nothing was asked of the person; "
+            + "set runAnyway to run it again.";
+    }
+
+    /// <summary>
+    /// The input hash of a run of <paramref name="eval"/> with <paramref name="fill"/>'s values, and the commit whose tree it covers:
+    /// a commit parameter's value (the first one), else the commit the run starts on. The commit parameters' values are not part of
+    /// the hash (the tree already is that commit); the other values are. (null, null) for a program that runs outside a repository
+    /// or when the tree cannot be read: such a run is never reused.
+    /// </summary>
+    internal static async Task<(string? Hash, string? Commit)> InputHashOfAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
+    {
+        if (!eval.InRepo) return (null, null);
+        var def = eval.Task.Def;
+        var commitParams = CommitParams(def);
+        var commit = fill.Passed.FirstOrDefault(p => commitParams.Contains(p.Name)).Value is { Length: > 0 } c ? c : eval.Commit;
+        try
+        {
+            var tree = await TrackedTree.ReadAsync(eval.Git, commit, ct);
+            var values = fill.Passed.Where(p => !commitParams.Contains(p.Name)).ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+            var effective = def.ForOs(HostOs.Current) ?? def;
+            return (HostTaskInputs.Hash(def.Inputs, tree, def.Name, HostTaskRpc.CommandLine(effective), values), commit);
+        }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException) { return (null, null); }
     }
 
     /// <summary>A run's full log file name: the run's identifier (<c>deploy-ENG-T31-...log</c>) when the team has a key, else the number it always had.

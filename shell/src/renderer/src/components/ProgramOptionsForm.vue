@@ -29,6 +29,8 @@ interface Form {
   name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string; description: string;
   /** How many of its runs may start together: 1 to 16 (the number box may hold anything while typed). */
   runsAtOnce: number | string;
+  /** The cap on runs one deliverable may execute: 1 to 100, empty for no cap (the number box may hold anything while typed). */
+  maxRuns: number | string | null;
 }
 const NO_REPO = '';
 /** Ties each label to its field. */
@@ -44,6 +46,7 @@ const tips = {
   args: 'What follows the program on its command line, one per line, e.g. run and then test for npm run test.',
   timeout: 'How long it may run before it is stopped, in seconds (10 to 7200), e.g. 600 for ten minutes.',
   osCommands: 'A program or arguments of its own on Windows, Linux or macOS, e.g. a .cmd script on Windows and a .sh script elsewhere. A system left empty runs the main command.',
+  maxRuns: 'The most runs of it one deliverable may execute, e.g. 3. Past that the next request is not started: you are asked, and only your yes runs it. Answers that reuse an earlier pass do not count. Empty: no cap.',
   atOnce: 'How many of its runs may start together, e.g. 2 to test two commits side by side. 1 runs them one at a time, the others waiting their turn.',
   secret: 'A secret it needs, read from one of your Connections when it starts and given to it in a variable, e.g. DEPLOY_TOKEN from the Azure connection. The value is never shown and never reaches an agent.',
   description: 'What this program is for, in a sentence, e.g. Deploys the site to staging. It is shown in the list. Left empty, the list shows the reason of the request that made it.',
@@ -90,12 +93,21 @@ function connectionIdOf(v: number | string | null | undefined): number | null {
 const kept = props.entry?.def ?? null;
 /** The entry's runs at once as the core sent it (in the definition, else beside it); undefined from an older core. */
 const keptRunsAtOnce = runsAtOnceOf(kept?.runsAtOnce ?? props.entry?.runsAtOnce);
+
+/** The most runs of one program one deliverable may be capped at. */
+const MAX_RUNS_CAP = 100;
+/** A cap value: undefined for none (empty), null for a value the core refuses, else the whole number from 1 to MAX_RUNS_CAP. */
+function maxRunsOf(v: unknown): number | null | undefined {
+  if (v === null || v === undefined || (typeof v === 'string' && !v.trim())) return undefined;
+  const n = typeof v === 'string' ? Number(v) : v;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_RUNS_CAP ? n : null;
+}
 const form = ref<Form>(kept
   ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
     timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
     bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '', description: kept.description ?? '',
-    runsAtOnce: keptRunsAtOnce ?? 1 }
-  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', description: '', runsAtOnce: 1 });
+    runsAtOnce: keptRunsAtOnce ?? 1, maxRuns: kept.maxRunsPerDeliverable ?? null }
+  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', description: '', runsAtOnce: 1, maxRuns: null });
 /** The program's own command on some systems (windows, linux, macos), edited in the "Different command on…" dialog. */
 const osCommands = ref<Record<string, OsCommand>>(Object.fromEntries(Object.entries(kept?.osCommands ?? {}).map(([k, c]) => [k, { program: c.program, args: [...c.args] }])));
 const osDialog = ref(false);
@@ -144,12 +156,16 @@ function defOf(f: Form): HostTaskDef {
     ...(description ? { description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
     // Sent when it is not the default, or to change an entry's back to 1.
     ...(runsAtOnce !== 1 || keptRunsAtOnce !== undefined ? { runsAtOnce } : {}),
+    // What the form does not offer is kept; the cap is sent when set (left empty it is cleared by leaving it out).
+    ...(kept?.inputs?.length ? { inputs: kept.inputs } : {}), ...(kept?.reusePassedOf?.length ? { reusePassedOf: kept.reusePassedOf } : {}),
+    ...(typeof maxRunsOf(f.maxRuns) === 'number' ? { maxRunsPerDeliverable: maxRunsOf(f.maxRuns) as number } : {}),
     // Sent when there are some, or to clear an entry's.
     ...(hasOsCommands.value || Object.keys(kept?.osCommands ?? {}).length > 0 ? { osCommands: osCommands.value } : {}),
   };
 }
 
 /** What is wrong with Runs at once, or null. */
+const maxRunsProblem = computed(() => (maxRunsOf(form.value.maxRuns) === null ? `The cap is a whole number from 1 to ${MAX_RUNS_CAP}, or empty for no cap.` : null));
 const runsAtOnceProblem = computed(() => (runsAtOnceOf(form.value.runsAtOnce) === undefined ? `Runs at once is a whole number from 1 to ${MAX_RUNS_AT_ONCE}.` : null));
 
 /** The computer's own pickers: absent in a remote view (a browser cannot browse the computer), where the path is typed. */
@@ -279,6 +295,12 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
       <p :id="`${uid}-at-once-help`" class="muted small" data-test="task-runs-at-once-help">Raise it only when the task's runs are independent of each other.</p>
       <p v-if="runsAtOnceProblem" class="error small" data-test="task-runs-at-once-problem">{{ runsAtOnceProblem }}</p>
     </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-max-runs`">Runs per deliverable (cap)</label><InfoTip :text="tips.maxRuns" label="Runs per deliverable" test="tip-max-runs" /></span>
+      <input :id="`${uid}-max-runs`" v-model.number="form.maxRuns" type="number" min="1" :max="MAX_RUNS_CAP" step="1" class="narrow" placeholder="No cap" data-test="task-max-runs"
+        :aria-invalid="!!maxRunsProblem" />
+      <p v-if="maxRunsProblem" class="error small" data-test="task-max-runs-problem">{{ maxRunsProblem }}</p>
+    </div>
     <div class="block bindings" data-test="task-bindings">
       <span class="head"><span class="label">Secret from a Connection</span><InfoTip :text="tips.secret" label="Secret from a Connection" test="tip-secret" /></span>
       <p class="muted small">The program gets it in a variable when it starts. The value is never shown, is hidden in the log, and never reaches an agent.</p>
@@ -335,7 +357,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
     <div class="row foot">
-      <button class="primary" v-change :disabled="!maySave || busy || (!form.program.trim() && !hasOsCommands) || bindingsProblem || !!runsAtOnceProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
+      <button class="primary" v-change :disabled="!maySave || busy || (!form.program.trim() && !hasOsCommands) || bindingsProblem || !!runsAtOnceProblem || !!maxRunsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>
     </div>

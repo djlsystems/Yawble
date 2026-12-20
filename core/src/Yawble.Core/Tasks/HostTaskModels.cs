@@ -56,6 +56,28 @@ public sealed record HostTaskDef(
     public int RunsAtOnce { get; init; } = 1;
 
     /// <summary>
+    /// The files of the repository the result depends on (JSON inputs): globs such as <c>shell/**</c> or <c>core/src/**</c>, a leading
+    /// '!' excluding (<c>!**/*.md</c>). Empty by default: the whole tree. A run that passed on identical inputs is reused
+    /// (<see cref="HostTaskInputs"/>). Not pinned: it decides only whether an earlier result still holds, never what runs.
+    /// </summary>
+    public IReadOnlyList<string> Inputs { get; init; } = [];
+
+    /// <summary>
+    /// The programs (by name) whose pass on the same inputs this program may skip (JSON reusePassedOf), such as a release program
+    /// that need not run the test suite again. When a run starts, the core looks up each one's passed run at the run's tested commit
+    /// and gives the matches to the process in a file named by YAWBLE_PASSED_RUNS. Empty by default. Not pinned: it names which
+    /// earlier results are shown to the program, never what runs.
+    /// </summary>
+    public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
+
+    /// <summary>
+    /// The most runs of this program one deliverable may execute before the person is asked (JSON maxRunsPerDeliverable, 1 to
+    /// <see cref="HostTaskRules.MaxRunsPerDeliverableLimit"/>); null: no cap. Answers by reuse are not counted. Not pinned: it
+    /// decides whether to ask, never what runs.
+    /// </summary>
+    public int? MaxRunsPerDeliverable { get; init; }
+
+    /// <summary>
     /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
     /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
     /// definition hash, so changing any system's command asks again.
@@ -193,6 +215,15 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
     /// <summary>The program's checked parameters (each has its place in <see cref="Args"/> as "{name}").</summary>
     public IReadOnlyList<TaskParam> Params { get; init; } = [];
 
+    /// <summary>The repository globs the program's result depends on (see <see cref="HostTaskDef.Inputs"/>); empty: the whole tree.</summary>
+    public IReadOnlyList<string> Inputs { get; init; } = [];
+
+    /// <summary>The programs whose pass the program may skip (see <see cref="HostTaskDef.ReusePassedOf"/>).</summary>
+    public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
+
+    /// <summary>The cap on executed runs per deliverable (see <see cref="HostTaskDef.MaxRunsPerDeliverable"/>); null: none.</summary>
+    public int? MaxRunsPerDeliverable { get; init; }
+
     /// <summary>The values for this run, by parameter name (null: none given).</summary>
     public IReadOnlyDictionary<string, string>? Values { get; init; }
 }
@@ -233,7 +264,44 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
 
     /// <summary>A request that was covered and runs on its own after all: "run 12 failed, so 1a2b3c4 runs on its own as run 10". Null otherwise.</summary>
     public string? CoverNote { get; init; }
+
+    // The record a run that ended leaves (HostTaskStore.PassedRun and HostTaskStore.RunRecords read it).
+
+    /// <summary>What the result depends on (<see cref="HostTaskInputs.Hash"/>); null when the run had no repository tree.</summary>
+    public string? InputHash { get; init; }
+
+    /// <summary>The commit whose tree <see cref="InputHash"/> covers: a commit parameter's value, else the commit the run started on.</summary>
+    public string? TestedCommit { get; init; }
+
+    /// <summary>"passed", "failed" or "stopped" (<see cref="RunResults"/>) once the run ended; null for a run that never ran or has not ended.</summary>
+    public string? Result { get; init; }
+
+    public long? DurationMs { get; init; }
+
+    /// <summary>Counts and the failing test names, filled in later from a results file; null until then.</summary>
+    public int? TestsPassed { get; init; }
+    public int? TestsFailed { get; init; }
+    public string? FailingTests { get; init; }
+
+    /// <summary>True for a row written for a request answered with an earlier pass: nothing ran.</summary>
+    public bool Reused { get; init; }
+
+    /// <summary>For a reused row: the run whose pass it reused.</summary>
+    public long? ReusedFrom { get; init; }
+
+    /// <summary>The commit the record is about: the tested one, else the one the run started on.</summary>
+    public string? RecordCommit => TestedCommit ?? CommitSha;
 }
+
+/// <summary>The result of a run that ended, as its record says it.</summary>
+public static class RunResults
+{
+    public const string Passed = "passed", Failed = "failed", Stopped = "stopped";
+}
+
+/// <summary>Which run records <see cref="HostTaskStore.RunRecords"/> lists; every filter left null is not applied.</summary>
+public sealed record RunRecordFilter(string? Program = null, long? TeamId = null, long? Deliverable = null, string? Commit = null, string? InputHash = null,
+    DateTimeOffset? Since = null, string? Result = null);
 
 /// <summary>Why a request waits on another run: <see cref="Same"/> task and values, or its commit is an <see cref="Ancestor"/> of that run's.</summary>
 public static class CoverRelations
@@ -390,7 +458,7 @@ public sealed record TaskRefusal(int Precondition, string Message);
 /// What a request, an approval or a Run now came to. <see cref="Queued"/>: allowed, and waiting for the run ahead of it
 /// on the same task or checkout to end; it starts by itself (<see cref="TaskRequestResult.RunId"/> is the queued run).
 /// </summary>
-public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued }
+public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued, Reused }
 
 public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskId = null, long? RunId = null, int? Precondition = null)
 {
@@ -502,6 +570,43 @@ public static partial class HostTaskRules
             catch (ArgumentException e) { throw new ArgumentException($"on {HostOs.Label(os)}: {e.Message}"); }
         }
         if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
+        ValidateInputs(d.Inputs);
+        ValidateReusePassedOf(d.ReusePassedOf, d.Name);
+        if (d.MaxRunsPerDeliverable is < 1 or > MaxRunsPerDeliverableLimit) throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {MaxRunsPerDeliverableLimit} (leave it out for no cap)");
+    }
+
+    public const int MaxRunsPerDeliverableLimit = 100;
+
+    public const int MaxReusePassedOf = 10;
+
+    /// <summary>The programs a run may skip are named like programs, at most <see cref="MaxReusePassedOf"/>, each once, never the program itself.</summary>
+    public static void ValidateReusePassedOf(IReadOnlyList<string> names, string self)
+    {
+        if (names.Count > MaxReusePassedOf) throw new ArgumentException($"reusePassedOf names at most {MaxReusePassedOf} programs");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var n in names)
+        {
+            if (!NameShape().IsMatch(n)) throw new ArgumentException($"reusePassedOf '{n}' is not a program name (1-40 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit)");
+            if (n == self) throw new ArgumentException("a program cannot skip its own earlier pass: reusePassedOf names other programs");
+            if (!seen.Add(n)) throw new ArgumentException($"reusePassedOf names '{n}' twice");
+        }
+    }
+
+    public const int MaxInputs = 50, MaxInputLength = 200;
+
+    /// <summary>The inputs are repository-relative globs, each at most <see cref="MaxInputLength"/> characters, at most <see cref="MaxInputs"/> of them.</summary>
+    public static void ValidateInputs(IReadOnlyList<string> inputs)
+    {
+        if (inputs.Count > MaxInputs) throw new ArgumentException($"inputs are at most {MaxInputs} globs");
+        foreach (var raw in inputs)
+        {
+            var g = raw.StartsWith('!') ? raw[1..] : raw;
+            if (g.Trim().Length == 0) throw new ArgumentException("an input is a glob of repository files such as shell/** (a leading ! excludes)");
+            if (raw.Length > MaxInputLength) throw new ArgumentException($"an input is at most {MaxInputLength} characters");
+            if (g.Contains('\0') || g.Contains('\n') || g.Contains('\r') || g.Contains('\\')) throw new ArgumentException($"input '{raw}' holds a backslash, a line break or a NUL: use '/' between folders");
+            if (g.StartsWith('/') || (g.Length > 1 && g[1] == ':') || g.Split('/').Contains(".."))
+                throw new ArgumentException($"input '{raw}' must be relative and inside the repository");
+        }
     }
 
     /// <summary>The checks of one command (a program and its arguments) of the definition: lines, shells, parameter places.</summary>

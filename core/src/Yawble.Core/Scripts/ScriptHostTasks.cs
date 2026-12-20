@@ -75,7 +75,7 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
         var requester = Requester(script);
         var why = string.IsNullOrWhiteSpace(reason) ? $"The script {script.Name} runs it (script run {run.RunId})." : $"{reason.Trim()} (the script {script.Name}, script run {run.RunId})";
         TaskRequestResult asked;
-        try { asked = await tasks.RequestAsync(script.TeamId, name, why, requester, 0, 0, ct); }
+        try { asked = await tasks.RequestAsync(script.TeamId, name, why, requester, 0, 0, ct, reuse: false); }
         catch (ArgumentException e) { throw new ScriptRefusal(e.Message); }
         switch (asked.Kind)
         {

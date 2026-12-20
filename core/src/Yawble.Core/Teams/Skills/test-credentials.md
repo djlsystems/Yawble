@@ -6,7 +6,7 @@ roles: [manager, member]
 # Test credentials
 
 The person gives the team test accounts and keys as team environment variables (in the app: the team's
-Manage, then Environment). They reach every member's run as ordinary environment variables. They are test
+Settings, Environment). They reach every member's run as ordinary environment variables. They are test
 values only, and they are the only credentials you use.
 
 ## Find what you have
@@ -37,7 +37,7 @@ Look before you conclude something is missing. The card, or your Manager, should
 ## If a credential is missing
 
 Call `needs_decision` naming exactly what is needed, for example: "Add a team environment variable
-`TEST_SHOP_PASSWORD` (a test account's password for the staging shop) under the team's Manage, then
+`TEST_SHOP_PASSWORD` (a test account's password for the staging shop) under the team's Settings,
 Environment." Then carry on with any work that does not need it, or end your turn. Never ask for the value
 itself.
 

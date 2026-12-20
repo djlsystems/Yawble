@@ -16,7 +16,7 @@ them with the `board` tool.
   unassigned.
 - `board` `action: edit` (`card`, `title`, `body`): retitle or rescope a card when the work turns out different.
 - `board` `action: move` (`card`, `lane`, `note`): place a card. It stays where you put it until a member
-  fails or is blocked on it.
+  fails or is blocked on it. `lane`: `todo`, `in-progress`, `blocked` (Needs You) or `done`.
 - `board` `action: comment` (`card`, `text`): add a line to a card's trail.
 
 ## Plan before you tell
@@ -26,6 +26,8 @@ them with the `board` tool.
 - One card per member piece. Three cards a person can read beat nine that restate a spec's headings.
 - A title says what will exist when it is done ("CSV export of the order list"), not who does it. The body is
   the card itself: what to build or change, which files, how to check it, and to commit on the member's branch.
+  It also names any contract shared with a parallel card, the tests that assert behaviour it changes, and a checklist
+  of what the spec asks for (the Manager's "Split the work").
 - A backlog item dispatched to your team is a spec: read it with `backlog` (`item: B007`), then plan its
   pieces with `item: B007`.
 
@@ -35,7 +37,8 @@ them with the `board` tool.
   are leaving undone on purpose, a card you are holding back. Give a `note` saying why.
 - Comment rather than move silently. A decision, a changed plan, a fault the tester found and who is fixing it:
   one line in the card's trail saves the person reading the whole thread.
-- Before `deliverable_complete`, every card is Done or carries a comment saying why it is not.
+- Before `deliverable_complete`, every card is Done. Move a card you settled to Done with a `note`; for work really
+  left undone, declare with "Partially done:" (see the Manager's Finish).
 
 ## Verify cards go to the tester
 
@@ -47,6 +50,9 @@ them with the `board` tool.
   `action: move`, for example "no tester on this team" or "the person asked to skip testing". The app refuses the
   move without a `note`, and records the reason as a comment on the card.
 - On a team with no tester, you check the work yourself and the app does not ask for a reason.
+- Plan a verify card up front and tell the tester WITH that card's id; a tell without it makes a second verify card.
+- A re-verify after a FAIL goes on the FAILed card itself (`card: <its id>`), to the tester who failed it, never on a
+  new card.
 
 ## When the person touches a card
 

@@ -878,6 +878,12 @@ export interface HostTaskDef {
   runsAtOnce?: number;
   /** A different command on some systems (keys windows, linux, macos). Omitted or empty: the one command runs everywhere; with no program, only these systems are set up. */
   osCommands?: Record<string, OsCommand> | null;
+  /** The repository globs its result depends on (tasks.list); omitted or empty: the whole tree. Kept as it is when the form saves. */
+  inputs?: string[];
+  /** Programs whose pass on identical inputs it may skip. Kept as it is when the form saves. */
+  reusePassedOf?: string[];
+  /** The most runs of it one deliverable may execute before the person is asked (1 to 100); null or omitted: no cap. */
+  maxRunsPerDeliverable?: number | null;
 }
 /** One system's own command of a program. */
 export interface OsCommand { program: string; args: string[] }
@@ -929,6 +935,18 @@ export interface TaskRun {
   values?: Record<string, string> | null;
   /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
   coveredBy?: CoveredBy | null;
+}
+/**
+ * One row of tasks.testRuns: the record of a host run that ended (a TaskRun plus what its result depends on). run: the run as
+ * shown ("ENG-T197"); deliverable: the one it was asked in, as shown, or null; reused: true when the run was answered
+ * with an earlier pass (absent from a core that does not say).
+ */
+export interface TestRunRow extends TaskRun {
+  run: string; deliverable: string | number | null; inputHash: string | null; testedCommit: string | null;
+  result: 'passed' | 'failed' | 'stopped' | null; durationMs: number | null; testsPassed: number | null; testsFailed: number | null;
+  reused?: boolean;
+  /** For a reused row: the run whose pass it reused, as shown ("ENG-T197"). */
+  reusedFrom?: string | null;
 }
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;

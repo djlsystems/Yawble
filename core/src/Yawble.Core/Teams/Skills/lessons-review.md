@@ -36,10 +36,10 @@ Skills shows "person" as its writer): reword only what is plainly wrong, and say
 
 ## 3. Arrange the lessons
 
-- team_retros (in every prompt, at most 4,000 characters): the lessons most runs act on, under a few headings. Aim
+- team_retros (in every prompt, at most 8,000 characters): the lessons most runs act on, under a few headings. Aim
   well under the cap, so the next retrospectives have room.
 - Topics (`team_lessons_topic_write`): lessons for one area, e.g. `lessons-git`, `lessons-e2e-tests`,
-  `lessons-release`. A few broad topics, at most 8; each needs `about`, one line on what it covers - that line is
+  `lessons-release`. A few broad topics, at most 16; each needs `about`, one line on what it covers - that line is
   all a run sees before it decides to load the topic. Merge thin topics; an empty text removes one.
 - Same line layout everywhere: `- <lesson> (<date>, deliverable <id>)`.
 
