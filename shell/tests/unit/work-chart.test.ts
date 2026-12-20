@@ -88,7 +88,7 @@ describe('the chart', () => {
     const dashes = ['agent', 'busy', 'script'].map((id) => line(id).find('.wc-line').attributes('stroke-dasharray'));
     expect(new Set(dashes).size).toBe(3);
     const labels = w.findAll('.wc-key').map((k) => k.text());
-    expect(labels).toEqual(['Deliverables', 'Agent hours (all agents added up)', 'Busy hours', 'Script run time']);
+    expect(labels).toEqual(['Deliverables', 'Agent hours (all agents added up)', 'Busy hours', 'Script run time', 'Host run time']);
     expect(w.text()).not.toContain('Agent work');
     // Every line has a point per period, the empty one at 0 (on the base line).
     expect(line('deliverables').find('.wc-line').attributes('d')!.split(/[ML]/).filter(Boolean)).toHaveLength(4);
@@ -111,6 +111,7 @@ describe('the chart', () => {
     await busy.trigger('click');
     expect(busy.attributes('aria-pressed')).toBe('false');
     expect(w.find('[data-test=work-chart-line-busy]').exists()).toBe(false);
+    await w.find('[data-test=work-chart-legend-host]').trigger('click');
     expect(w.find('[data-test=work-chart-axis-right]').exists()).toBe(false); // no hours line: no hours axis
     await w.find('[data-test=work-chart-legend-deliverables]').trigger('click');
     expect(w.find('[data-test=work-chart-axis-left]').exists()).toBe(false);
@@ -125,12 +126,12 @@ describe('the chart', () => {
     expect(w.find('[data-test=work-chart-svg]').exists()).toBe(false);
     const rows = w.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
     expect(w.findAll('[data-test=work-chart-table] thead th').map((c) => c.text())).toEqual(
-      ['Period', 'Deliverables', 'Completed', 'Open', 'Closed', 'Agent hours', 'Busy hours', 'Agents', 'Peak', 'Script run time']);
+      ['Period', 'Deliverables', 'Completed', 'Open', 'Closed', 'Agent hours', 'Busy hours', 'Agents', 'Peak', 'Script run time', 'Host run time']);
     expect(rows).toEqual([
-      [periodTitle(day(0), 'day'), '3', '1', '2', '0', '3 h', '2 h', '3', '2', '0.5 h'],
-      [periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '4.6 h', '8', '7', '0 h'],
-      [periodTitle(day(2), 'day'), '0', '0', '0', '0', '0 h', '0 h', '0', '0', '0 h'],
-      [periodTitle(day(3), 'day'), '5', '4', '1', '0', '1.5 h', '1.5 h', '1', '1', '2 h'],
+      [periodTitle(day(0), 'day'), '3', '1', '2', '0', '3 h', '2 h', '3', '2', '0.5 h', '—'],
+      [periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '4.6 h', '8', '7', '0 h', '—'],
+      [periodTitle(day(2), 'day'), '0', '0', '0', '0', '0 h', '0 h', '0', '0', '0 h', '—'],
+      [periodTitle(day(3), 'day'), '5', '4', '1', '0', '1.5 h', '1.5 h', '1', '1', '2 h', '—'],
     ]);
     await w.find('[data-test=work-chart-table-toggle]').trigger('click');
     expect(w.find('[data-test=work-chart-svg]').exists()).toBe(true);
@@ -182,7 +183,7 @@ describe('the chart', () => {
     expect(tip.text()).not.toContain('no agent ran');
     await w.find('[data-test=work-chart-table-toggle]').trigger('click');
     const rows = w.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
-    expect(rows[1]).toEqual([periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '—', '—', '—', '0 h']);
+    expect(rows[1]).toEqual([periodTitle(day(1), 'day'), '4', '0', '3', '1', '12 h', '—', '—', '—', '0 h', '—']);
     expect(rows[2].slice(6, 9)).toEqual(['—', '—', '—']);
   });
 
@@ -193,6 +194,91 @@ describe('the chart', () => {
     const d = busy.find('.wc-line').attributes('d')!;
     expect(d.match(/M/g)).toHaveLength(2);
     expect(d.match(/L/g)).toHaveLength(1);
+  });
+
+  describe('Host run time', () => {
+    const withHost = buckets.map((bk, i) => ({ ...bk, hostMs: [2, 0, 0, 5.5][i] * H }));
+    const hostLine = (w: ReturnType<typeof chart>) => w.find('[data-test=work-chart-line-host]');
+
+    it('is drawn on the right axis with its own dash and marker when the buckets carry hostMs', () => {
+      const w = chart({ buckets: withHost });
+      const line = hostLine(w);
+      expect(line.exists()).toBe(true);
+      expect(line.find('.wc-line').attributes('stroke-dasharray')).toBe('1 3 6 3');
+      expect(line.findAll('[data-marker=cross]')).toHaveLength(4);
+      const dashes = ['agent', 'busy', 'script', 'host'].map((id) => w.find(`[data-test=work-chart-line-${id}]`).find('.wc-line').attributes('stroke-dasharray'));
+      expect(new Set(dashes).size).toBe(4);
+      expect(line.find('.wc-line').attributes('d')!.split(/[ML]/).filter(Boolean)).toHaveLength(4);
+      expect(w.findAll('.wc-key').map((k) => k.text())).toEqual(['Deliverables', 'Agent hours (all agents added up)', 'Busy hours', 'Script run time', 'Host run time']);
+      expect(w.find('[data-test=work-chart-legend-host]').attributes('title')).toContain('two runs for an hour are 2 h');
+      // The right axis reaches the largest hours value, Host's 5.5 h included (not the agent line's 12 h alone: the axis is shared).
+      expect(w.find('[data-test=work-chart-axis-right]').text()).toContain('h');
+    });
+
+    it('the legend button hides and shows it; the others stay', async () => {
+      const w = chart({ buckets: withHost });
+      const key = w.find('[data-test=work-chart-legend-host]');
+      expect(key.attributes('aria-pressed')).toBe('true');
+      await key.trigger('click');
+      expect(key.attributes('aria-pressed')).toBe('false');
+      expect(hostLine(w).exists()).toBe(false);
+      for (const id of ['deliverables', 'agent', 'busy', 'script']) expect(w.find(`[data-test=work-chart-line-${id}]`).exists()).toBe(true);
+      await key.trigger('click');
+      expect(key.attributes('aria-pressed')).toBe('true');
+      expect(hostLine(w).findAll('[data-marker=cross]')).toHaveLength(4);
+    });
+
+    it('the table has a Host run time column with the hours, a dash for a period without hostMs', async () => {
+      const mixed = [withHost[0], older[1], withHost[2], withHost[3]];
+      const w = chart({ buckets: mixed });
+      await w.find('[data-test=work-chart-table-toggle]').trigger('click');
+      const heads = w.findAll('[data-test=work-chart-table] thead th').map((c) => c.text());
+      expect(heads[heads.length - 1]).toBe('Host run time');
+      const rows = w.findAll('[data-test=work-chart-table-row]').map((r) => r.findAll('th,td').map((c) => c.text()));
+      expect(rows.map((r) => r[r.length - 1])).toEqual(['2 h', '—', '0 h', '5.5 h']);
+      expect(rows.every((r) => r.length === heads.length)).toBe(true);
+    });
+
+    it('the tooltip has a Host run time row; it is not added into Agent, Busy or Script', async () => {
+      const w = chart({ buckets: withHost });
+      const svg = w.find('[data-test=work-chart-svg]');
+      await svg.trigger('keydown', { key: 'Home' });
+      const tip = w.find('[data-test=work-chart-tooltip]');
+      expect(tip.find('[data-test=work-chart-tooltip-host]').text()).toBe('Host run time: 2 h');
+      expect(tip.text()).toContain('Agent hours (all agents added up): 3 h');
+      expect(tip.find('[data-test=work-chart-tooltip-busy]').text()).toBe('Busy hours: 2 h');
+      expect(tip.text()).toContain('Script run time: 0.5 h');
+      await w.find('[data-test=work-chart-legend-host]').trigger('click');
+      expect(w.find('[data-test=work-chart-tooltip-host]').exists()).toBe(false);
+    });
+
+    it('absent hostMs (an older core): no Host points, no tooltip row, no crash, never 0; the other lines are unchanged', async () => {
+      for (const set of [buckets, older]) {
+        const w = chart({ buckets: set });
+        expect(w.find('[data-test=work-chart-legend-host]').exists()).toBe(true);
+        expect(hostLine(w).findAll('[data-marker=cross]')).toHaveLength(0);
+        expect(hostLine(w).find('.wc-line').attributes('d') ?? '').toBe('');
+        expect(w.find('[data-test=work-chart-line-agent]').findAll('[data-marker=square]')).toHaveLength(4);
+        expect(w.find('[data-test=work-chart-line-script]').findAll('[data-marker=triangle]')).toHaveLength(4);
+        await w.find('[data-test=work-chart-svg]').trigger('keydown', { key: 'Home' });
+        expect(w.find('[data-test=work-chart-tooltip]').text()).not.toContain('Host run time');
+      }
+    });
+
+    it('a period without hostMs is a gap in the Host line, not a drop to 0', () => {
+      const w = chart({ buckets: [withHost[0], older[1], withHost[2], withHost[3]] });
+      const line = hostLine(w);
+      expect(line.findAll('[data-marker=cross]')).toHaveLength(3);
+      const d = line.find('.wc-line').attributes('d')!;
+      expect(d.match(/M/g)).toHaveLength(2);
+      expect(d.match(/L/g)).toHaveLength(1);
+    });
+
+    it('a negative or non-numeric hostMs is not drawn either', () => {
+      const bad = [{ ...withHost[0], hostMs: -1 }, { ...withHost[1], hostMs: Number.NaN }, { ...withHost[2], hostMs: '3' as unknown as number }, withHost[3]];
+      const w = chart({ buckets: bad });
+      expect(hostLine(w).findAll('[data-marker=cross]')).toHaveLength(1);
+    });
   });
 
   it('the agent line: agents, peak and the average while busy, each part only when given', () => {

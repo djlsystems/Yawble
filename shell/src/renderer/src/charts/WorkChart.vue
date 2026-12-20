@@ -1,14 +1,14 @@
 <script setup lang="ts">
 // The work-over-time chart: deliverables per period on the left axis; agent hours (every agent's time added up), busy
-// hours (clock time with any agent running) and script run time on a shared right axis (hours). The tooltip adds the
-// period's agent counts. A core that gives no busy hours gets no Busy line points and no agent counts. One component
+// hours (clock time with any agent running), script run time and host run time (every host run added up) on a shared right axis (hours). The tooltip adds the
+// period's agent counts. A core that gives no busy hours (or host time) gets no Busy (or Host) line points and no agent counts. One component
 // for the desktop (the Deliverables page) and the cloud (the <yawble-work-chart> widget, widget.ts). It draws what it is given; the host asks stats.workSeries and passes `buckets` and `bucket`.
 // Lines differ by dash and marker as well as colour; the legend's buttons hide and show them; "Show as table" gives
 // the values. The period buttons emit bucket-change (and remember the choice under `storageKey`).
 // Styles: workChart.css (global in the window, inside the shadow root in the widget); colours from the theme's variables.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WorkBreakdown, WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
-import { agentLine, BucketLabels, busyText, countText, deliverablesIn, given, hoursOf, hoursText, niceScale, periodLabel, periodTitle, rememberBucket, rememberedBucket, WORK_BUCKET_SIZES } from './workChart';
+import { agentLine, BucketLabels, busyText, countText, hostText, deliverablesIn, given, hoursOf, hoursText, niceScale, periodLabel, periodTitle, rememberBucket, rememberedBucket, WORK_BUCKET_SIZES } from './workChart';
 
 const props = withDefaults(defineProps<{
   buckets: WorkBucket[];
@@ -19,13 +19,14 @@ const props = withDefaults(defineProps<{
 }>(), { breakdowns: () => [], footnote: '', storageKey: '' });
 const emit = defineEmits<{ 'bucket-change': [bucket: WorkBucketSize] }>();
 
-type LineId = 'deliverables' | 'agent' | 'busy' | 'script';
-type Marker = 'circle' | 'square' | 'diamond' | 'triangle';
-const Lines: { id: LineId; label: string; axis: 'left' | 'right'; dash: string; marker: Marker }[] = [
+type LineId = 'deliverables' | 'agent' | 'busy' | 'script' | 'host';
+type Marker = 'circle' | 'square' | 'diamond' | 'triangle' | 'cross';
+const Lines: { id: LineId; label: string; axis: 'left' | 'right'; dash: string; marker: Marker; hint?: string }[] = [
   { id: 'deliverables', label: 'Deliverables', axis: 'left', dash: '', marker: 'circle' },
   { id: 'agent', label: 'Agent hours (all agents added up)', axis: 'right', dash: '6 4', marker: 'square' },
   { id: 'busy', label: 'Busy hours', axis: 'right', dash: '10 3 2 3', marker: 'diamond' },
   { id: 'script', label: 'Script run time', axis: 'right', dash: '2 3', marker: 'triangle' },
+  { id: 'host', label: 'Host run time', axis: 'right', dash: '1 3 6 3', marker: 'cross', hint: 'Parallel host runs add up: two runs for an hour are 2 h' },
 ];
 
 // ---- the period: chosen by the person, remembered per page ----
@@ -77,6 +78,7 @@ const values = computed((): Record<LineId, (number | null)[]> => ({
   agent: props.buckets.map((b) => hoursOf(b.agentMs)),
   busy: props.buckets.map((b) => { const ms = given(b.busyMs); return ms === null ? null : hoursOf(ms); }),
   script: props.buckets.map((b) => hoursOf(b.scriptMs)),
+  host: props.buckets.map((b) => { const ms = given(b.hostMs); return ms === null ? null : hoursOf(ms); }),
 }));
 const present = (vs: (number | null)[]) => vs.filter((v): v is number => v !== null);
 const left = computed(() => niceScale(Math.max(0, ...present(values.value.deliverables)), true));
@@ -115,6 +117,7 @@ const markersAll = computed(() => n.value <= Math.max(2, Math.floor(plotW.value 
 function markerPath(kind: Marker, cx: number, cy: number): string {
   if (kind === 'square') return `M${cx - 3.5},${cy - 3.5}h7v7h-7z`;
   if (kind === 'diamond') return `M${cx},${cy - 4.5}L${cx + 4.5},${cy}L${cx},${cy + 4.5}L${cx - 4.5},${cy}z`;
+  if (kind === 'cross') return `M${cx - 1.8},${cy - 4.5}h3.6v2.7h2.7v3.6h-2.7v2.7h-3.6v-2.7h-2.7v-3.6h2.7z`;
   if (kind === 'triangle') return `M${cx},${cy - 4.5}L${cx + 4.5},${cy + 3.5}L${cx - 4.5},${cy + 3.5}z`;
   return `M${cx - 4},${cy}a4,4 0 1,0 8,0a4,4 0 1,0 -8,0`;
 }
@@ -161,7 +164,7 @@ const says = computed(() => {
     <div class="wc-bar">
       <div class="wc-legend" role="group" aria-label="Lines">
         <button v-for="l in Lines" :key="l.id" type="button" class="wc-key" :class="[`wc-${l.id}`, { 'wc-off': !shown(l.id) }]" :aria-pressed="shown(l.id)"
-          :title="shown(l.id) ? `Hide ${l.label}` : `Show ${l.label}`" :data-test="`work-chart-legend-${l.id}`" @click="toggle(l.id)">
+          :title="(shown(l.id) ? `Hide ${l.label}` : `Show ${l.label}`) + (l.hint ? `. ${l.hint}` : '')" :data-test="`work-chart-legend-${l.id}`" @click="toggle(l.id)">
           <svg class="wc-swatch" viewBox="0 0 26 10" aria-hidden="true">
             <path class="wc-line" d="M1,5H25" :stroke-dasharray="l.dash || undefined" /><path class="wc-mark" :d="markerPath(l.marker, 13, 5)" />
           </svg>{{ l.label }}
@@ -207,6 +210,7 @@ const says = computed(() => {
         <div v-if="shown('busy') && given(tip.b.busyMs) !== null" class="wc-tip-row" data-test="work-chart-tooltip-busy"><span class="wc-dot wc-busy" />Busy hours: {{ busyText(tip.b) }}</div>
         <div v-if="tip.agents" class="wc-tip-row wc-tip-agents" data-test="work-chart-tooltip-agents">{{ tip.agents }}</div>
         <div v-if="shown('script')" class="wc-tip-row"><span class="wc-dot wc-script" />Script run time: {{ hoursText(tip.b.scriptMs) }}</div>
+        <div v-if="shown('host') && given(tip.b.hostMs) !== null" class="wc-tip-row" data-test="work-chart-tooltip-host"><span class="wc-dot wc-host" />Host run time: {{ hostText(tip.b) }}</div>
         <ul v-if="tip.parts.length" class="wc-tip-parts" data-test="work-chart-tooltip-breakdown">
           <li v-for="s in tip.parts" :key="s.label"><span class="wc-part">{{ s.label }}:</span> {{ s.b ? `${deliverablesIn(s.b)} deliverables, ${hoursText(s.b.agentMs)} agent, ${hoursText(s.b.scriptMs)} script` : 'no data' }}</li>
         </ul>
@@ -217,14 +221,14 @@ const says = computed(() => {
       <table class="wc-table" data-test="work-chart-table">
         <caption class="wc-sr">Work over time by {{ BucketLabels[bucket].toLowerCase() }}</caption>
         <thead><tr><th scope="col">Period</th><th scope="col">Deliverables</th><th scope="col">Completed</th><th scope="col">Open</th><th scope="col">Closed</th>
-          <th scope="col">Agent hours</th><th scope="col">Busy hours</th><th scope="col">Agents</th><th scope="col">Peak</th><th scope="col">Script run time</th></tr></thead>
+          <th scope="col">Agent hours</th><th scope="col">Busy hours</th><th scope="col">Agents</th><th scope="col">Peak</th><th scope="col">Script run time</th><th scope="col">Host run time</th></tr></thead>
         <tbody>
           <tr v-for="b in buckets" :key="b.start" data-test="work-chart-table-row">
             <th scope="row">{{ periodTitle(b.start, bucket) }}</th><td>{{ deliverablesIn(b) }}</td><td>{{ b.deliverables.completed }}</td><td>{{ b.deliverables.open }}</td>
             <td>{{ b.deliverables.closed }}</td><td>{{ hoursText(b.agentMs) }}</td><td>{{ busyText(b) }}</td><td>{{ countText(b.agents) }}</td>
-            <td>{{ countText(b.peakAgents) }}</td><td>{{ hoursText(b.scriptMs) }}</td>
+            <td>{{ countText(b.peakAgents) }}</td><td>{{ hoursText(b.scriptMs) }}</td><td>{{ hostText(b) }}</td>
           </tr>
-          <tr v-if="!buckets.length"><td colspan="10">No periods in this range.</td></tr>
+          <tr v-if="!buckets.length"><td colspan="11">No periods in this range.</td></tr>
         </tbody>
       </table>
     </div>
