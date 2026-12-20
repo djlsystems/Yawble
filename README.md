@@ -177,6 +177,30 @@ pwsh scripts/test.ps1 -Only build,core         # the named steps, in run order
 pwsh scripts/test.ps1 -Only build,core -Filter 'Ns.Class.TestA|Ns.Class.TestB'   # only those core tests
 ```
 
+`-Changed` runs only the tests the change can affect, from the coverage map `core/tests/coverage-map.json`
+(which core test classes cover which source files):
+
+```powershell
+pwsh scripts/test.ps1 -Changed                  # base: the merge-base of HEAD and origin/main
+pwsh scripts/test.ps1 -Changed -Base <ref>      # the same against another base
+```
+
+The change is the base to the working tree, uncommitted and untracked files included; a rename selects the classes of
+both paths. The `core` step runs the selected classes plus an always-run set (`NameLeakTests`, `UiRouteTests`,
+`HeavyLeaseTests`, `RemoteAccessLevelTests`); a docs-only change runs only that set. The `shell` step runs the vitest
+tests related to the changed shell files, and is skipped when none changed. When the map is missing or unreadable, or a
+changed core file is unknown to it and no test folder of the same name covers it, every core test runs and the run
+says why. The selection is printed and written to the
+run folder as `selection.json`; the run is recorded with the filter `changed:<base8>`. `-Changed` is not combined
+with `-Filter`; `-Only` narrows the steps. The run prints `coverage map is stale` when the base is more than 200
+commits after the map's commit, or its date is more than 14 days after the map's commit date.
+
+`scripts/test-coverage-map.ps1` rebuilds the map: it builds `core/tests/Yawble.Core.Tests` once, runs each test class
+alone under coverage (`-Parallel <n>` classes at once, default 4; `-Classes` for some classes only; `-Out` for another
+file) and writes `core/tests/coverage-map.json`. A class that fails or times out alone goes to the map's always-run set.
+It is a heavy run, taken under the heavy-work lease on a computer that is otherwise idle. The full suite runs at
+release.
+
 It runs the same steps as `scripts/test-all.sh` (`build`, `core`, `bridge`, `codebrowser-dotnet`, `sandbox-gate`,
 `release-functions`, `script-tests`, `code-browser`, `fuses`, `typecheck`, `lint`, `shell-build`, `shell`, `e2e`;
 the table is `scripts/test-steps.ps1`). Every chosen step runs; the exit code is the first failing step's. Each run is
