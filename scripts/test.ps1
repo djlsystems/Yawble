@@ -16,10 +16,24 @@
 # step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
+#   scripts\test.ps1 -Changed                         only the tests the change can affect (base: merge-base of HEAD and origin/main)
+#   scripts\test.ps1 -Changed -Base <ref>             the same against another base; -Only narrows the chosen steps
+#
+# -Changed asks scripts/test-coverage/cli.mjs which core test classes the change (base to working tree) can affect, from
+# the coverage map core/tests/coverage-map.json: the core step runs those classes, the shell step runs vitest related
+# the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
+# (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
+# The selection is printed, written to the run folder
+# as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
+# so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
+# YAWBLE_TEST_SELECTION_FILE (for scripts/tests/test-steps.tests.ps1 only): a file that replaces the CLI call, holding
+# the CLI's JSON, or { "exitCode": n, "stdout": "..." } for a failed call.
 param(
     [string[]]$Only,
     [string]$Filter,
-    [string]$StepName
+    [string]$StepName,
+    [switch]$Changed,
+    [string]$Base
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test-steps.ps1')
@@ -27,15 +41,105 @@ $root = Split-Path -Parent $PSScriptRoot
 $recorder = Join-Path $PSScriptRoot 'test-run/test-run.mjs'
 
 function Get-StepTable {
-    param([string]$RunDir, [bool]$NoBuild)
+    param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles)
     if ($env:YAWBLE_TEST_STEPS_FILE) {
         $list = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_STEPS_FILE | ConvertFrom-Json
         return @($list | ForEach-Object {
                 $dir = if ([IO.Path]::IsPathRooted("$($_.Dir)")) { "$($_.Dir)" } else { Join-Path $root "$($_.Dir)" }
-                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = @($_.Command | ForEach-Object { "$_" }); Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
+                $command = @($_.Command | ForEach-Object { "$_" })
+                # The fake table has no classes or related files of its own: the selection is appended as arguments.
+                if ("$($_.Name)" -eq 'core') { foreach ($c in @($Classes | Where-Object { $_ })) { $command += @('--filter-class', $c) } }
+                if ("$($_.Name)" -eq 'shell' -and @($ShellFiles | Where-Object { $_ }).Count -gt 0) { $command += @('related') + @($ShellFiles) }
+                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
             })
     }
-    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild)
+    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles)
+}
+
+if ($Changed -and $Filter) {
+    Write-Host 'test.ps1: -Changed and -Filter are separate: choose one.'
+    exit 2
+}
+
+# -Changed: the selection, before anything runs.
+$selection = $null
+$selectionJson = $null
+$selectedClasses = @()
+$shellFiles = @()
+$shellAll = $false
+$recordFilter = $Filter
+if ($Changed) {
+    $cliOut = ''
+    $cliCode = 0
+    if ($env:YAWBLE_TEST_SELECTION_FILE) {
+        # The CLI's result in a file: its JSON, or { "exitCode": n, "stdout": "..." } for a failed call.
+        $fake = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_SELECTION_FILE
+        $fakeResult = $fake | ConvertFrom-Json
+        if ($null -ne $fakeResult.PSObject.Properties['exitCode']) {
+            $cliCode = [int]$fakeResult.exitCode
+            $cliOut = "$($fakeResult.stdout)"
+        } else {
+            $cliOut = $fake
+        }
+    } else {
+        $cliArgs = @('scripts/test-coverage/cli.mjs', 'select')
+        if ($PSBoundParameters.ContainsKey('Base') -and $Base) { $cliArgs += @('--base', $Base) }
+        $cliArgs += '--json'
+        $cliCode = 1
+        Push-Location -LiteralPath $root
+        $ErrorActionPreference = 'Continue'
+        try {
+            $cliOut = (@(& node @cliArgs | ForEach-Object { "$_" }) -join "`n")
+            $cliCode = $LASTEXITCODE
+        } catch {
+            $cliOut = $_.Exception.Message
+        } finally {
+            $ErrorActionPreference = 'Stop'
+            Pop-Location
+        }
+    }
+    if ($cliCode -ne 0) {
+        Write-Host "test.ps1: $($cliOut.Trim())"
+        exit 2
+    }
+    $selectionJson = $cliOut
+    try {
+        $selection = $selectionJson | ConvertFrom-Json
+    } catch {
+        Write-Host "test.ps1: the selection could not be read: $($_.Exception.Message)"
+        exit 2
+    }
+    $base8 = "$($selection.base)"
+    if ($base8.Length -gt 8) { $base8 = $base8.Substring(0, 8) }
+    $recordFilter = "changed:$base8"
+    if ($selection.all) {
+        $recordFilter = "$recordFilter (all)"
+    } else {
+        $selectedClasses = @($selection.classes | ForEach-Object { "$($_.cls)" })
+        $listedShellFiles = @($selection.shellFiles | Where-Object { $_ } | ForEach-Object { "$_" })
+        $shellFiles = @($listedShellFiles | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf })
+        $shellAll = [bool]$selection.shellAll
+        if ($shellFiles.Count -lt $listedShellFiles.Count) {
+            $shellAll = $true
+            Write-Host 'shell: a changed shell file is not on disk; the whole shell step runs'
+        }
+        foreach ($w in @($selection.shellWhy | Where-Object { $_ })) { Write-Host "shell all  $w" }
+        if ($shellAll) { $shellFiles = @() }
+    }
+
+    # The summary: how many classes of the map's total, and why each.
+    $commit8 = "$($selection.mapCommit)"
+    if ($commit8.Length -gt 8) { $commit8 = $commit8.Substring(0, 8) }
+    $mapText = if ($selection.mapCommit) { "(map $commit8 from $($selection.mapDate))" } else { '(map missing)' }
+    if ($selection.all) {
+        Write-Host "selected all core tests $mapText"
+        foreach ($w in @($selection.why)) { Write-Host "all  $w" }
+    } else {
+        $of = if ($selection.mapCommit) { " of $($selection.mapClasses)" } else { '' }
+        Write-Host "selected $($selectedClasses.Count) classes$of $mapText"
+        foreach ($c in @($selection.classes)) { Write-Host "$($c.cls)  $($c.why)" }
+    }
+    if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
 }
 
 # The names first: an unknown -Only name is refused before anything runs.
@@ -44,6 +148,10 @@ try {
 } catch {
     Write-Host "test.ps1: $($_.Exception.Message)"
     exit 2
+}
+if ($Changed -and -not $selection.all -and -not $shellAll -and $shellFiles.Count -eq 0) {
+    if ($chosenNames -contains 'shell') { Write-Host 'shell: no changed shell files' }
+    $chosenNames = @($chosenNames | Where-Object { $_ -ne 'shell' })
 }
 if ($StepName -and $chosenNames.Count -ne 1) {
     Write-Host 'test.ps1: -StepName names one step; choose exactly one with -Only.'
@@ -65,7 +173,7 @@ if ($previousRunDir) {
 $runDir = $null
 # run.json records -Filter as the run's filter and -Only as the steps chosen (only), so a partial run is known as one.
 $startArgs = @('start', '--repo', 'desktop', '--suites', ($suiteNames -join ','), '--pid', $PID)
-if ($Filter) { $startArgs += @('--filter', $Filter) }
+if ($recordFilter) { $startArgs += @('--filter', $recordFilter) }
 if ($Only) { $startArgs += @('--only', ($chosenNames -join ',')) }
 # In the repository root, so the run is at this checkout's commit wherever the script was started from.
 Push-Location -LiteralPath $root
@@ -79,8 +187,15 @@ try {
 if ($runDir) { $runDir = "$runDir".Trim() } else { $joined = $false }
 $env:YAWBLE_TEST_RUN_DIR = $runDir
 if ($runDir) { Write-Host "Run folder: $runDir" }
+if ($runDir -and $selectionJson) {
+    try {
+        [IO.File]::WriteAllText((Join-Path $runDir 'selection.json'), $selectionJson, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Write-Host "test-run: selection.json not written: $($_.Exception.Message)"
+    }
+}
 
-$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') | Where-Object { $chosenNames -contains $_.Name })
+$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles | Where-Object { $chosenNames -contains $_.Name })
 $exitCode = 0
 $results = @()
 $finished = $false
