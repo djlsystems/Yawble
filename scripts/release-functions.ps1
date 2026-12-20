@@ -115,13 +115,44 @@ function Find-ReusableCoreRun {
     }
     return @{ Reason = ''; Note = "core suite runs: no passed run on identical inputs (last: $last)" }
 }
+# The coverage-map step that follows the suites (it never commits). Prints one "Coverage map: ..." line saying what
+# happened. -NoMapRefresh wins over everything. Core skipped (by -SkipCore or by a passed run) leaves the map as it is,
+# unless -Force (-RefreshMap) asks for the rebuild. Otherwise the map is rebuilt when -Force or when it is due: 14 days
+# or 100 commits old, whichever comes first (scripts/test-coverage/map.mjs, mapDue). -IsDue returns the due check's
+# object (due, reason, text); -Rebuild runs the rebuild and returns its exit code. Both are scriptblocks so a test passes
+# stand-ins. A rebuild that fails is a warning: the release goes on with the map as it was. Prints that line and returns nothing.
+function Invoke-MapRefreshStep {
+    param([bool]$CoreSkipped, [bool]$Force, [bool]$Skip, [scriptblock]$IsDue, [scriptblock]$Rebuild)
+    if ($Skip) { Write-Host 'Coverage map: skipped by -NoMapRefresh; the map stays as it is.'; return }
+    if ($CoreSkipped -and -not $Force) { Write-Host 'Coverage map: skipped because the core suite was skipped; the map stays as it is.'; return }
+    $why = 'forced by -RefreshMap'
+    if (-not $Force) {
+        $d = & $IsDue
+        if (-not $d.due) { Write-Host "Coverage map: not due ($($d.text); due at 14 days or 100 commits)."; return }
+        $why = "due: $($d.text)"
+    }
+    Write-Host "== Coverage map ($why) =="
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $code = & $Rebuild
+    $watch.Stop()
+    $minutes = '{0:N1}' -f $watch.Elapsed.TotalMinutes
+    if ($code -ne 0) {
+        Write-Warning "Coverage map: the rebuild failed (exit code $code) after $minutes min; the map stays as it was and the release goes on."
+        return
+    }
+    Write-Host "Coverage map: refreshed in $minutes min (core/tests/coverage-map.json written, not committed): commit it on main right after the release."
+}
+
 function Invoke-ReleaseSuites {
     # -SkipCore <reason>: the team's word that the full core suite already passed on this commit (who, which commit);
     # core is then not run, and the log says why. Given with no reason, it is refused before anything runs.
     # -CoreProgram <name> with -RunCore not given: the file named by -PassedRunsFile (else by YAWBLE_PASSED_RUNS) is
     # searched for a passed run of that program with identical inputs; one found skips core. -RunCore forces core.
     # -SkipCore wins over both.
-    param([string]$Root, [string]$Commit, [string]$SkipCore, [string]$CoreProgram, [switch]$RunCore, [string]$PassedRunsFile)
+    # -RefreshMap / -NoMapRefresh: the coverage-map step after the suites (Invoke-MapRefreshStep); -NoMapRefresh wins.
+    # -MapDue / -MapRebuild are stand-ins for the due check and the rebuild, for the offline tests only.
+    param([string]$Root, [string]$Commit, [string]$SkipCore, [string]$CoreProgram, [switch]$RunCore, [string]$PassedRunsFile,
+          [switch]$RefreshMap, [switch]$NoMapRefresh, [scriptblock]$MapDue, [scriptblock]$MapRebuild)
     $skip = $PSBoundParameters.ContainsKey('SkipCore')
     if ($skip -and -not "$SkipCore".Trim()) { throw '-SkipCore needs the reason: who ran the full core suite, on which commit.' }
     $coreNote = ''
@@ -227,4 +258,16 @@ function Invoke-ReleaseSuites {
         $env:YAWBLE_TEST_RUN_DIR = $savedDir
         $env:YAWBLE_TEST_RUN_BY = $savedBy
     }
+
+    # Every suite passed (a failure threw above). The run folder is closed; the map step has its own time line.
+    if (-not $MapDue) {
+        $MapDue = { (@(& node (Join-Path $Root 'scripts/test-coverage/cli.mjs') due) -join '') | ConvertFrom-Json }.GetNewClosure()
+    }
+    if (-not $MapRebuild) {
+        $MapRebuild = {
+            & $poshExe -NoProfile -File (Join-Path $Root 'scripts/test-coverage-map.ps1') | ForEach-Object { Write-Host "$_" }
+            return [int]$LASTEXITCODE
+        }.GetNewClosure()
+    }
+    Invoke-MapRefreshStep -CoreSkipped $skip -Force ([bool]$RefreshMap) -Skip ([bool]$NoMapRefresh) -IsDue $MapDue -Rebuild $MapRebuild
 }

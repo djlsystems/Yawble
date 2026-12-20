@@ -230,7 +230,7 @@ coverage map: built on 465f42a0, 2026-12-19 (1 day old)
 
 It also prints `coverage map is stale` when the base is more than 200 commits after the map's commit, or its date is
 more than 14 days after the map's commit date, or either date cannot be read; that is a warning only, it does not
-widen the selection. Rebuild the map with `scripts\test-coverage-map.ps1`.
+widen the selection. The release refreshes the map when it is due (the paragraph on the coverage map below, after the passed-runs routes); nobody rebuilds it by hand.
 
 The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (`selection.json` field `e2e` with
 `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
@@ -250,7 +250,7 @@ The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (
 
 In this repository, developers and testers run `scripts\test.ps1 -Changed`; the full suite runs at release.
 
-`scripts/test-coverage-map.ps1` rebuilds the map: it builds `core/tests/Yawble.Core.Tests` once, runs each test class
+`scripts/test-coverage-map.ps1` rebuilds the map (the release runs it when the map is due; by hand only in an emergency): it builds `core/tests/Yawble.Core.Tests` once, runs each test class
 alone under coverage (`-Parallel <n>` classes at once, default 4; `-Classes` for some classes only; `-Out` for another
 file) and writes `core/tests/coverage-map.json`. A class that fails or times out alone goes to the map's always-run set.
 Uncommitted changes to tracked files refuse the build, because the map names the commit it was built on; `-Force`
@@ -322,6 +322,19 @@ Two routes give the file:
 - Outside the app:
   `yawble-companion test-runs --team <team> --program desktop-core-ref --commit <sha> --passed --json > passed.json`, then
   `scripts\release.ps1 -CoreProgram desktop-core-ref -PassedRunsFile passed.json`.
+
+The coverage map (`core/tests/coverage-map.json`, read by `-Changed`) is refreshed by the release, as a separate step
+after the suites, with its own time line. It is due when the map is 14 days old or 100 commits behind HEAD, whichever
+comes first (`node scripts/test-coverage/cli.mjs due` prints the check; a map with no commit, or a commit git does not
+know, is due). When it is due and core ran, the release runs `scripts\test-coverage-map.ps1` (about 35 minutes) and logs
+`Coverage map: refreshed in <n> min (core/tests/coverage-map.json written, not committed): commit it on main right after
+the release.` The release never commits the file: the person commits it on main right after. The other lines are
+`Coverage map: not due (built on <commit>, <n> days old, <k> commits behind; due at 14 days or 100 commits).`,
+`Coverage map: skipped because the core suite was skipped; the map stays as it is.` (`-SkipCore`, or core reused from a
+passed run) and `Coverage map: skipped by -NoMapRefresh; the map stays as it is.` A rebuild that fails is a warning; the
+release goes on with the old map. `-RefreshMap` rebuilds whether or not it is due (also when core was skipped);
+`-NoMapRefresh` never rebuilds and wins over `-RefreshMap`. Do not rebuild the map by hand in the routine; the script
+stays for an emergency (a `-Changed` run saying the map is stale and no release near).
 
 The full core run is recorded through the host program `desktop-core-ref`: `scripts\test-ref.ps1 -Ref {commit} -Only core`
 (inputs `core/**`, `bridge/**`, `scripts/test.ps1`, `scripts/test-steps.ps1`, `scripts/test-ref.ps1`,

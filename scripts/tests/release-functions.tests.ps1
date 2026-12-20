@@ -114,6 +114,9 @@ function Invoke-Suites([string]$Runs, [object]$SkipCore = $null, [hashtable]$Ext
     try {
         $more = @{}
         if ($null -ne $SkipCore) { $more.SkipCore = $SkipCore }
+        # The coverage-map step never reaches the real due check or rebuild: stand-ins that say "not due" and refuse a rebuild.
+        $more.MapDue = { [pscustomobject]@{ due = $false; reason = ''; text = 'built on 11111111, 1 day old, 1 commit behind' } }
+        $more.MapRebuild = { throw 'a real map rebuild: refused in the tests' }
         foreach ($k in $Extra.Keys) { $more[$k] = $Extra[$k] }
         $env:YAWBLE_PASSED_RUNS = $PassedFile
         Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) @more 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
@@ -294,6 +297,65 @@ try {
     Check 'recorder names none: nothing thrown' $r.Thrown ''
     Check 'recorder names none: the names come from the output' (@($r.Out | Where-Object { $_ -like 'Rerunning alone*' }) -join '') 'Rerunning alone, once: Y.D.W, Y.D.X'
     Check 'recorder names none: the rerun is recorded in the run' "$($r.Folders) $($r.Run.exitCode) | $($r.Suites)" '1 0 | build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
+
+    # The coverage-map step after the suites: stand-ins for the due check and the rebuild (no real coverage run).
+    $mapLines = { param($r) (@($r.Out | Where-Object { $_ -like 'Coverage map: *' -or $_ -like '== Coverage map*' }) -join ' / ') }
+    $script:rebuilds = 0
+    $script:rebuildCode = 0
+    $rebuild = { $script:rebuilds++; return $script:rebuildCode }
+    $dueNow = { [pscustomobject]@{ due = $true; reason = '14 days or more'; text = 'built on 22222222, 15 days old, 40 commits behind' } }
+    $notDue = { [pscustomobject]@{ due = $false; reason = ''; text = 'built on 22222222, 3 days old, 7 commits behind' } }
+    $script:dueChecks = 0
+    $countedDue = { $script:dueChecks++; & $dueNow }
+    Set-ReleaseTable @{}
+
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-due') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map due: rebuilt once, nothing thrown' "$($r.Thrown)|$($script:rebuilds)" '|1'
+    Check 'map due: the header and the refreshed line (time, reminder to commit)' (& $mapLines $r) ('== Coverage map (due: built on 22222222, 15 days old, 40 commits behind) == / ' + 'Coverage map: refreshed in 0.0 min (core/tests/coverage-map.json written, not committed): commit it on main right after the release.')
+    $mapAt = @($r.Out | ForEach-Object { $_ }).IndexOf(($r.Out | Where-Object { $_ -like '== Coverage map*' } | Select-Object -First 1))
+    Check 'map due: the step comes after the shell suite, and the run folder is already ended' "$($mapAt -gt [array]::IndexOf($r.Out, '== Shell suite ==')) $($r.Run.exitCode) $($null -ne $r.Run.endedAt)" 'True 0 True'
+    Check 'map due: the suites ran as before' $r.Ran 'build;release-functions;core;typecheck;shell'
+
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-notdue') $null @{ MapDue = $notDue; MapRebuild = $rebuild }
+    Check 'map not due: no rebuild' "$($r.Thrown)|$($script:rebuilds)" '|0'
+    Check 'map not due: one line with the age and the commits' (& $mapLines $r) 'Coverage map: not due (built on 22222222, 3 days old, 7 commits behind; due at 14 days or 100 commits).'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-reuse') $null @{ CoreProgram = 'core'; MapDue = $countedDue; MapRebuild = $rebuild } (New-PassedFile 'maphit' "[$hit]")
+    Check 'map skipped by reuse: core skipped, no check, no rebuild' "$($r.Ran) | $($script:dueChecks) | $($script:rebuilds)" 'build;release-functions;typecheck;shell | 0 | 0'
+    Check 'map skipped by reuse: one line says why' (& $mapLines $r) 'Coverage map: skipped because the core suite was skipped; the map stays as it is.'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-skipcore') 'TesterWren: full suite passed on abc1234' @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map skipped by -SkipCore: due, but no rebuild' "$($script:rebuilds) | $(& $mapLines $r)" '0 | Coverage map: skipped because the core suite was skipped; the map stays as it is.'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-force') $null @{ RefreshMap = $true; MapDue = $countedDue; MapRebuild = $rebuild }
+    Check 'map -RefreshMap: rebuilt without asking if it is due' "$($script:rebuilds) | $($script:dueChecks)" '1 | 0'
+    Check 'map -RefreshMap: the header says forced' ((& $mapLines $r) -like '== Coverage map (forced by -RefreshMap) == / Coverage map: refreshed in *') 'True'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-force-reuse') $null @{ CoreProgram = 'core'; RefreshMap = $true; MapDue = $notDue; MapRebuild = $rebuild } (New-PassedFile 'maphit2' "[$hit]")
+    Check 'map -RefreshMap: also rebuilds when core was skipped by reuse' "$($r.Ran) | $($script:rebuilds)" 'build;release-functions;typecheck;shell | 1'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-no') $null @{ NoMapRefresh = $true; MapDue = $countedDue; MapRebuild = $rebuild }
+    Check 'map -NoMapRefresh: due, but nothing runs' "$($script:rebuilds) | $($script:dueChecks)" '0 | 0'
+    Check 'map -NoMapRefresh: one line says so' (& $mapLines $r) 'Coverage map: skipped by -NoMapRefresh; the map stays as it is.'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-no-force') $null @{ NoMapRefresh = $true; RefreshMap = $true; MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map -NoMapRefresh wins over -RefreshMap' "$($script:rebuilds) | $(& $mapLines $r)" '0 | Coverage map: skipped by -NoMapRefresh; the map stays as it is.'
+
+    $script:rebuilds = 0; $script:rebuildCode = 5
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-fail') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    $script:rebuildCode = 0
+    Check 'map rebuild fails: a warning, the release goes on' "$($r.Thrown)|$($script:rebuilds)|$(@($r.Out | Where-Object { $_ -like '*the rebuild failed (exit code 5)*' }).Count)" '|1|1'
+
+    $script:rebuilds = 0
+    Set-ReleaseTable @{ shell = 7 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-suitefail') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'a failed suite: no map step' "$($r.Thrown)|$($script:rebuilds)" 'The shell unit tests failed (exit code 7).|0'
+    Set-ReleaseTable @{}
 
     # No run folder (the recorder cannot start one: its root is a file): the suites still run, and the failed names
     # come from the core output.
