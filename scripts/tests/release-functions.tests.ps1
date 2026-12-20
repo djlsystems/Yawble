@@ -179,6 +179,12 @@ try {
     Check 'reuse: a passed entry skips core' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
     Check 'reuse: the reason names the commit and run' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') $reuseLine
 
+    foreach ($case in @(@('team', '"ENG-T31"', 'ENG-T31'), @('bare T', '"T31"', 'T31'), @('number', '31', 'T31'))) {
+        Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+        $caseHit = $hit.Replace('"run":57', '"run":' + $case[1])
+        $r = Invoke-Suites (Join-Path $tmp ('runs-shown-' + $case[0].Replace(' ', ''))) $null @{ CoreProgram = 'core' } (New-PassedFile ('shown' + $case[0].Replace(' ', '')) "[$caseHit]")
+        Check ('reuse: run ' + $case[0] + ' prints as given') (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') ('Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run ' + $case[2] + ', inputs identical')
+    }
     Set-ReleaseTable @{}
     $r = Invoke-Suites (Join-Path $tmp 'runs-other') $null @{ CoreProgram = 'core' } (New-PassedFile 'other' ('[' + $hit.Replace('"core"', '"shell"') + ']'))
     Check 'reuse: another program''s entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'

@@ -99,7 +99,9 @@ function Find-ReusableCoreRun {
     }
     $hit = @($records | Where-Object { $_.program -eq $Program -and $_.result -eq 'passed' -and $_.commit -and "$($_.run)" } | Select-Object -First 1)
     if ($hit.Count -eq 0) { return @{ Reason = ''; Note = "Core suite runs: no passed run of $Program with identical inputs." } }
-    return @{ Reason = "reused: passed on $($hit[0].commit) in run T$($hit[0].run), inputs identical"; Note = '' }
+    $shown = "$($hit[0].run)"
+    if ($shown -match '^\d+$') { $shown = "T$shown" }
+    return @{ Reason = "reused: passed on $($hit[0].commit) in run $shown, inputs identical"; Note = '' }
 }
 function Invoke-ReleaseSuites {
     # -SkipCore <reason>: the team's word that the full core suite already passed on this commit (who, which commit);

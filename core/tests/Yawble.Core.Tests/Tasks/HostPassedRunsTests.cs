@@ -57,6 +57,8 @@ public class HostPassedRunsTests
         Assert.Equal("suite", row["program"]!.GetValue<string>());
         Assert.Equal(f.G("rev-parse", "HEAD").Trim(), row["commit"]!.GetValue<string>());
         Assert.StartsWith("T", row["run"]!.GetValue<string>().Split('-')[^1]);
+        var shownRun = f.Svc.ShownRun(f.TeamId, suite.Id);
+        Assert.Equal(shownRun.Contains('T') ? shownRun : "T" + shownRun, row["run"]!.GetValue<string>());
         Assert.Equal(suite.InputHash, row["inputHash"]!.GetValue<string>());
         Assert.Equal("passed", row["result"]!.GetValue<string>());
     }
