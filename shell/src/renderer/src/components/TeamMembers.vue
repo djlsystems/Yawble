@@ -7,6 +7,8 @@ import MemberAvatar from '../faces/MemberAvatar.vue';
 import { displayName, memberStateLabel, memberStateOf } from '../faces/faces';
 import { cardState, holdText, waitSays } from '../waiting';
 import { hireRoleOf } from '../agentModels';
+import { stateOfMember, statusOf } from '../membersOrder';
+import { useScriptUses } from '../scripts/scriptUses';
 import { hostWaitLine, hostWaitOf } from '../hostRuns';
 import { WaitingOnYouText } from '../teamAlerts';
 
@@ -15,9 +17,11 @@ import { WaitingOnYouText } from '../teamAlerts';
 // waitingOn: the members whose blocked report waits on the person (app.overview blocked); one with an open question waits too.
 const props = defineProps<{ teamId: TeamUid; api: YawbleApi; pollMs?: number; fallback: string; waitingOn?: string[] }>();
 
-const waits = (card: AgentCard): boolean => memberStateOf(card) === 'decision' || !!props.waitingOn?.includes(card.member.name);
-
 const cards = ref<AgentCard[] | null>(null);
+// A script member's ring and words come from its script's last run, so the list loads once per team (and only with a script member).
+const scriptUses = useScriptUses(props.api, () => props.teamId, () => !!cards.value?.some((c) => c.kind === 'script'));
+const ringOf = (card: AgentCard) => stateOfMember(card, scriptUses.value);
+const waits = (card: AgentCard): boolean => ringOf(card) === 'decision' || !!props.waitingOn?.includes(card.member.name);
 
 async function load() {
   try {
@@ -38,8 +42,10 @@ function tip(card: AgentCard): string {
   const kind = c.member.role === 'manager' ? 'manager' : 'member';
   // Idle while its host run goes: says the run instead ("waiting on host run 59 (test-ref, 6m)").
   const wait = hostWaitOf(card);
-  const state = waits(card) ? WaitingOnYouText : wait && memberStateOf(c) === 'idle' ? hostWaitLine(wait, Date.now()) : memberStateLabel(c);
-  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${state}${queued}${line}`;
+  // A script member says its script's last run, never its old agent run, its queue or its host wait.
+  const isScript = card.kind === 'script';
+  const state = waits(card) ? WaitingOnYouText : isScript ? statusOf(card, scriptUses.value) : wait && memberStateOf(c) === 'idle' ? hostWaitLine(wait, Date.now()) : memberStateLabel(c);
+  return `${displayName(c.member.name)} · ${kind}${role ? ` · ${role}` : ''}\n${state}${isScript ? '' : `${queued}${line}`}`;
 }
 
 usePoll(load, Math.max(5000, props.pollMs ?? 5000));
@@ -49,7 +55,7 @@ usePoll(load, Math.max(5000, props.pollMs ?? 5000));
   <span class="tm" data-test="team-members">
     <span v-if="!cards || !cards.length" class="muted small tm-text" data-test="team-members-text">{{ fallback }}</span>
     <MemberAvatar v-for="c in cards ?? []" :key="c.member.id" class="tm-face" :team="c.member.team" :member="c.member.name"
-      :state="memberStateOf(c)" :size="24" :title="tip(c)" :data-state="memberStateOf(c)" :data-waiting-on-you="waits(c) || undefined" :data-role="hireRoleOf(c.member) ?? undefined" data-test="team-member" />
+      :state="ringOf(c)" :size="24" :title="tip(c)" :data-state="ringOf(c)" :data-waiting-on-you="waits(c) || undefined" :data-role="hireRoleOf(c.member) ?? undefined" data-test="team-member" />
   </span>
 </template>
 

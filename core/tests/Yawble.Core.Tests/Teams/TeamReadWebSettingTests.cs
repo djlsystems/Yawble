@@ -150,8 +150,9 @@ public class TeamReadWebSettingTests
     {
         await using var rig = await Rig.StartAsync();
         Assert.Equal("bad_params", (await rig.Refused("teams.readWeb", new { on = true })).Code);
-        // A string is a team uid now: a number written as text names no team.
-        Assert.Equal("no_such_team", (await rig.Refused("teams.readWeb", new { teamId = rig.Alpha.ToString(System.Globalization.CultureInfo.InvariantCulture), on = true })).Code);
+        // A number written as text is read as the number: an unknown one names no team, and neither does an unknown uid string.
+        Assert.Equal("no_such_team", (await rig.Refused("teams.readWeb", new { teamId = "999999", on = true })).Code);
+        Assert.Equal("no_such_team", (await rig.Refused("teams.readWeb", new { teamId = "0194c1a0-0000-7000-8000-00000000dead", on = true })).Code);
         Assert.Equal("bad_params", (await rig.Refused("teams.readWeb", new { teamId = 1.5, on = true })).Code);
         Assert.Equal("no_such_team", (await rig.Refused("teams.readWeb", new { teamId = 999_999, on = true })).Code);
         Assert.Equal("no_such_team", (await rig.Refused("teams.addReadWebPassthrough", new { teamId = 999_999, host = "pinned.example.com" })).Code);
