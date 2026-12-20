@@ -46,6 +46,10 @@ an idle developer work that overlaps no one's files and needs no verify. Never h
    what = the step); release it as soon as that command finishes.
    A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
    the commit under test (on a team with no tester, the Manager's, once over the merged work).
+   Before you ask for any full run on the person's computer (`task_run`, `program_request`), or tell a member to, check
+   `test_runs` (filter by program, commit, inputHash or result) for a run that passed on the same commit or on identical
+   inputs: it already answers the question. A hand-back or a card comment says "reused" (an earlier run, by its T number)
+   or "ran" (a new run, by its T number).
 2. Work that depends on other work waits for it: give a tester its card when the developer hands back, and name
    the developer's branch in the card (`members/<team>/<name>`); the tester fetches it (see `team-git`).
    A card whose purpose is verification or testing goes to the team's tester when the team has one, never to a

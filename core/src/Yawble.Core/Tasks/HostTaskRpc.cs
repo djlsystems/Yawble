@@ -424,7 +424,61 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
 
     public const string RunTool = "task_run", ListTool = "task_list", RequestTool = "program_request";
 
-    public static bool IsTool(string name) => name is RunTool or ListTool or RequestTool;
+    public const string TestRunsTool = "test_runs";
+
+    public static bool IsTool(string name) => name is RunTool or ListTool or RequestTool or TestRunsTool;
+
+    /// <summary>The most rows <c>test_runs</c> answers, and how many it answers when <c>limit</c> is left out.</summary>
+    public const int TestRunsMax = 100, TestRunsDefault = 20;
+
+    /// <summary>The definition of <c>test_runs</c>: for a team's agents (their own team only) or, with <c>team</c>, for the Concierge and companions.</summary>
+    public static JsonObject TestRunsDefinition(bool withTeam)
+    {
+        var parameters = new List<ToolParam>();
+        if (withTeam) parameters.Add(("team", "string", "The team's name; left out: every team.", false));
+        parameters.Add(("program", "string", "Only runs of this program (its name on the list).", false));
+        parameters.Add(("deliverable", "integer", "Only runs asked in this deliverable.", false));
+        parameters.Add(("commit", "string", "Only runs on this commit: a full sha or a prefix of 7 or more characters.", false));
+        parameters.Add(("inputHash", "string", "Only runs whose inputs hash to this (the inputHash of an earlier row).", false));
+        parameters.Add(("since", "string", "Only runs that ended at or after this time (ISO 8601, e.g. 2026-12-20T09:00:00Z).", false));
+        parameters.Add(("result", "string", "Only runs with this result: passed, failed or stopped.", false));
+        parameters.Add(("limit", "integer", $"At most this many rows ({TestRunsDefault} when left out, {TestRunsMax} at most).", false));
+        return Tool(TestRunsTool,
+            "The records of host program runs that ended (tests run on the person's computer), newest first: run (T number), program, commit, inputHash, result (passed, failed, stopped), " +
+            "duration, test counts and failing tests, log path. Read this BEFORE asking for any full run: a run that passed on the same commit or the same inputs already answers it. Nothing runs.",
+            [.. parameters]);
+    }
+
+    /// <summary>
+    /// Answers <c>test_runs</c>: the run records that match, as JSON rows (<see cref="RunJson"/> plus <c>run</c>, the run as shown, "ENG-T197").
+    /// <paramref name="teamId"/> is the one team whose runs are read; null reads every team.
+    /// </summary>
+    public static string TestRuns(HostTaskService service, long? teamId, JsonObject args)
+    {
+        var allowed = new[] { "team", "program", "deliverable", "commit", "inputHash", "since", "result", "limit" };
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => !allowed.Contains(k)) is { } extra)
+            throw new ArgumentException($"{TestRunsTool} has no '{extra}': it takes {string.Join(", ", allowed)}");
+        string? Text(string name) => args[name] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+        var result = Text("result")?.ToLowerInvariant();
+        if (result is not null && result is not (RunResults.Passed or RunResults.Failed or RunResults.Stopped))
+            throw new ArgumentException("'result' is passed, failed or stopped");
+        var commit = Text("commit");
+        if (commit is { Length: < 7 }) throw new ArgumentException("'commit' is a full sha or a prefix of 7 or more characters");
+        DateTimeOffset? since = null;
+        if (Text("since") is { } sinceText)
+            since = DateTimeOffset.TryParse(sinceText, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+                ? at : throw new ArgumentException("'since' is a time such as 2026-12-20T09:00:00Z");
+        var limit = (int)Math.Clamp(Opt(args, "limit") ?? TestRunsDefault, 1, TestRunsMax);
+        var rows = service.Store.RunRecords(new RunRecordFilter(Text("program"), teamId, Opt(args, "deliverable"), commit, Text("inputHash"), since, result), limit);
+        return rows.Count == 0
+            ? "No run record matches."
+            : new JsonArray(rows.Select(r =>
+            {
+                var json = RunJson(r);
+                json["run"] = service.ShownRun(r.TeamId, r.Id);
+                return (JsonNode?)json;
+            }).ToArray()).ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
 
     /// <summary>
     /// <c>program_request</c> for every team; <c>task_list</c> and <c>task_run</c> when the team's list holds at least one
@@ -433,9 +487,11 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public IReadOnlyList<JsonObject> ToolsFor(long teamId)
     {
         var request = RequestToolDefinition(RequestTool, forConcierge: false);
-        if (tasks.Store.Tasks(teamId).Count == 0) return [request];
+        var records = TestRunsDefinition(withTeam: false);
+        if (tasks.Store.Tasks(teamId).Count == 0) return [request, records];
         return
         [
+            records,
             Tool(ListTool, "The programs the person lets your team run on their computer: name, command line, whether it is always allowed or asks each time, state and the last run. Nothing runs."),
             Tool(RunTool, "Run one of the programs on your team's list (task_list) on the person's computer, by its name. You give the name, a reason and, for a program with parameters, " +
                           "a value for each (values); you cannot give other arguments or environment. " +
@@ -584,6 +640,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         var teamId = run.Member.TeamId;
         var manager = run.Member.Role == MemberRole.Manager;
+        // A team's agent reads its own team's records only: a 'team' argument is not part of its tool.
+        if (tool == TestRunsTool) return args.ContainsKey("team") ? throw new ArgumentException($"{TestRunsTool} reads your own team's runs: it has no 'team'") : TestRuns(tasks, teamId, args);
         if (tool == ListTool) return TaskList(teamId, await ListStatesAsync(teamId, ct));
         if (tool == RequestTool)
         {

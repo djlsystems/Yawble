@@ -53,6 +53,10 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   the commit under test (on a team with no tester, the Manager's, once over the merged work). When the lease is busy
   you are queued in order: call `lease` with action wait and repeat it until you hold the lease; never end your turn,
   start a timer or sleep to wait for it.
+- Before you ask for a full test run on the person's computer (`task_run`) or run a full suite yourself, read the team's
+  earlier runs with `test_runs` (filter by program, commit, inputHash or result): a run that passed on the same commit,
+  or on identical inputs, already answers it. Say in your hand-back whether the result was reused (an earlier run, named
+  by its T number) or ran (a new run, named by its T number).
 - Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch and
   merge `origin/<base>` so you number after what is already there, and say the number in your hand-back: another
   member may be adding one at the same time.

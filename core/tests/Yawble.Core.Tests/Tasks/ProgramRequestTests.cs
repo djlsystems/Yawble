@@ -384,9 +384,9 @@ public class ProgramRequestTests
         await engine.AddMemberAsync("Beta", "Ada", ct: Ct);
 
         // Every team is offered the request; the tools that run an entry by its name come with the first entry.
-        Assert.Equal(["program_request"], integrations.ToolsFor(team).Select(t => t["name"]!.GetValue<string>()).ToArray());
+        Assert.Equal(["program_request", "test_runs"], integrations.ToolsFor(team).Select(t => t["name"]!.GetValue<string>()).ToArray());
         await tasks.SaveAsync(team, f.Def(script: "other.txt"), Ct);
-        Assert.Equal(["program_request", "task_list", "task_run"], integrations.ToolsFor(team).Select(t => t["name"]!.GetValue<string>()).Order().ToArray());
+        Assert.Equal(["program_request", "task_list", "task_run", "test_runs"], integrations.ToolsFor(team).Select(t => t["name"]!.GetValue<string>()).Order().ToArray());
 
         await engine.StartAsync(Ct);
         await engine.PersonTellAsync("Beta", "Ada", "publish it", ct: Ct);
