@@ -98,7 +98,7 @@ async function measurePop(page: Page, popSel: string) {
 
 const TABS: [string, string, number][] = [
   ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 1],
-  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
+  ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Integrations', 'open-integrations', 1],
   ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 2], ['Health', 'open-health', 1], ['System', 'open-system', 1],
 ];
 
@@ -116,16 +116,22 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
       } else if (atLeast) {
         await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(atLeast);
       }
-      // Guardrails opens on Check (one (i)); Limits carries the rest of the first sub-tab's (i)s.
+      // Guardrails opens on Check (one (i)); Limits and Network (the certificate checks live there now) carry the rest.
       const ids = await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!));
+      const subOf = new Map<string, string>(ids.map((id) => [id, 'check']));
       if (name === 'Guardrails') {
-        await page.locator('[data-test=guardrails-tab-limits]').click();
-        await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(4);
-        ids.push(...await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!)));
+        for (const [sub, atLeastSub] of [['limits', 4], ['network', 2]] as const) {
+          await page.locator(`[data-test=guardrails-tab-${sub}]`).click();
+          await expect.poll(() => page.locator('.infotip-btn:visible').count(), `${name} ${sub}`).toBeGreaterThanOrEqual(atLeastSub);
+          for (const id of await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!))) {
+            ids.push(id);
+            subOf.set(id, sub);
+          }
+        }
       }
       for (const id of ids) {
-        // Each Guardrails (i) sits on its own sub-tab: Check's is only shown on Check.
-        if (name === 'Guardrails') await page.locator(`[data-test=guardrails-tab-${id === 'tip-guardrails-check' ? 'check' : 'limits'}]`).click();
+        // Each Guardrails (i) sits on its own sub-tab.
+        if (name === 'Guardrails') await page.locator(`[data-test=guardrails-tab-${subOf.get(id)}]`).click();
         const btn = page.locator(`[data-test=${id}]`);
         await expect(btn).toHaveAttribute('aria-label', /^About \S/);
         await btn.scrollIntoViewIfNeeded();
