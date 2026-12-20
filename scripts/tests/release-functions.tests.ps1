@@ -173,7 +173,7 @@ try {
     }
     $coreMarkers = '^(Core suite skipped: .*|Core suite runs: .*)$'
     $hit = '{"program":"core","commit":"' + ('c' * 40) + '","run":57,"inputHash":"ab12","result":"passed"}'
-    $reuseLine = 'Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run T57, inputs identical'
+    $reuseLine = 'core suite skipped: passed in run T57 on ' + ('c' * 40) + ', inputs identical'
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
     $r = Invoke-Suites (Join-Path $tmp 'runs-reuse') $null @{ CoreProgram = 'core' } (New-PassedFile 'hit' "[$hit]")
     Check 'reuse: a passed entry skips core' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
@@ -183,25 +183,62 @@ try {
         Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
         $caseHit = $hit.Replace('"run":57', '"run":' + $case[1])
         $r = Invoke-Suites (Join-Path $tmp ('runs-shown-' + $case[0].Replace(' ', ''))) $null @{ CoreProgram = 'core' } (New-PassedFile ('shown' + $case[0].Replace(' ', '')) "[$caseHit]")
-        Check ('reuse: run ' + $case[0] + ' prints as given') (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') ('Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run ' + $case[2] + ', inputs identical')
+        Check ('reuse: run ' + $case[0] + ' prints as given') (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') ('core suite skipped: passed in run ' + $case[2] + ' on ' + ('c' * 40) + ', inputs identical')
     }
     Set-ReleaseTable @{}
     $r = Invoke-Suites (Join-Path $tmp 'runs-other') $null @{ CoreProgram = 'core' } (New-PassedFile 'other' ('[' + $hit.Replace('"core"', '"shell"') + ']'))
     Check 'reuse: another program''s entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-failed') $null @{ CoreProgram = 'core' } (New-PassedFile 'failed' ('[' + $hit.Replace('"passed"', '"failed"') + ']'))
     Check 'reuse: a failed entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
-    Check 'reuse: no match says why' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') 'Core suite runs: no passed run of core with identical inputs.'
+    Check 'reuse: no match says why' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') 'core suite runs: no passed run on identical inputs (last: none, no run recorded)'
     $r = Invoke-Suites (Join-Path $tmp 'runs-bad') $null @{ CoreProgram = 'core' } (New-PassedFile 'bad' '{not json')
     Check 'reuse: a malformed file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
-    Check 'reuse: a malformed file says why' ((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') -like 'Core suite runs: the passed-runs file * is not valid JSON.') 'True'
+    Check 'reuse: a malformed file says why' ((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') -like 'core suite runs: the passed-runs file * is not valid JSON.') 'True'
     $r = Invoke-Suites (Join-Path $tmp 'runs-notarray') $null @{ CoreProgram = 'core' } (New-PassedFile 'notarray' '[1, 2]')
     Check 'reuse: entries that are not objects run core' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-missing') $null @{ CoreProgram = 'core' } (Join-Path $tmp 'no-such-file.json')
     Check 'reuse: a missing file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-novar') $null @{ CoreProgram = 'core' }
-    Check 'reuse: no variable runs core, one line says why' "$($r.Ran) | $((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / '))" 'build;release-functions;core;typecheck;shell | Core suite runs: YAWBLE_PASSED_RUNS is not set.'
+    Check 'reuse: no variable runs core, one line says why' "$($r.Ran) | $((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / '))" 'build;release-functions;core;typecheck;shell | core suite runs: no passed-runs file given (-PassedRunsFile or YAWBLE_PASSED_RUNS).'
     $r = Invoke-Suites (Join-Path $tmp 'runs-noprog') $null @{} (New-PassedFile 'hit2' "[$hit]")
     Check 'reuse: no -CoreProgram means no lookup' "$($r.Ran) | $(@($r.Out | Where-Object { $_ -match $coreMarkers }).Count)" 'build;release-functions;core;typecheck;shell | 0'
+
+    # -PassedRunsFile: a match skips core, a "none" entry says the last run, it wins over the variable.
+    $runsLine = { param($r) (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') }
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-hit') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfhit' "[$hit]") }
+    Check '-PassedRunsFile match: core skipped, T and commit in the line' "$($r.Thrown)|$($r.Ran)|$(& $runsLine $r)" ('|build;release-functions;typecheck;shell|' + $reuseLine)
+    Set-ReleaseTable @{}
+    $noneHash = '"inputHash":"ab12","result":"none","why":"last run failed"'
+    $noneLast = '{"program":"core","commit":"' + ('d' * 40) + '",' + $noneHash + ',"last":{"run":"T9","commit":"' + ('e' * 40) + '","inputHash":"zz","result":"failed"}}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-none') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnone' "[$noneLast]") }
+    Check '-PassedRunsFile none with last: core runs, line has last T, commit, why' "$($r.Ran) | $(& $runsLine $r)" ('build;release-functions;core;typecheck;shell | core suite runs: no passed run on identical inputs (last: T9 on ' + ('e' * 40) + ', last run failed)')
+    $noneNull = '{"program":"core","commit":"' + ('d' * 40) + '","inputHash":"ab12","result":"none","why":"no run recorded","last":null}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-nonenull') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnonenull' "[$noneNull]") }
+    Check '-PassedRunsFile none with last null: last: none' (& $runsLine $r) 'core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $noneNoLast = '{"program":"core","commit":"' + ('d' * 40) + '","inputHash":"ab12","result":"none","why":"inputs differ"}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-nonenolast') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnonenolast' "[$noneNoLast]") }
+    Check '-PassedRunsFile none without last: no crash, plain line' "$($r.Thrown)|$(& $runsLine $r)" '|core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-unknown') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfunknown' ('[' + $hit.Replace('"passed"', '"weird"') + ']')) }
+    Check '-PassedRunsFile unknown result: no crash, core runs, plain line' "$($r.Thrown)|$($r.Ran)|$(& $runsLine $r)" '|build;release-functions;core;typecheck;shell|core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-other') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfother' ('[' + $noneLast.Replace('"core"', '"shell"') + ',' + $hit.Replace('"core"', '"shell"') + ']')) }
+    Check '-PassedRunsFile entries of another program: ignored' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;core;typecheck;shell | core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-bad') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfbad' '{not json') }
+    Check '-PassedRunsFile malformed: core runs, one line' "$($r.Ran) | $((& $runsLine $r) -like 'core suite runs: the passed-runs file * is not valid JSON.')" 'build;release-functions;core;typecheck;shell | True'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-missing') $null @{ CoreProgram = 'core'; PassedRunsFile = (Join-Path $tmp 'nope.json') }
+    Check '-PassedRunsFile missing: core runs, one line' "$($r.Ran) | $((& $runsLine $r) -like 'core suite runs: the passed-runs file * does not exist.')" 'build;release-functions;core;typecheck;shell | True'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-noprog') $null @{ PassedRunsFile = (New-PassedFile 'pfnoprog' "[$hit]") }
+    Check '-PassedRunsFile without -CoreProgram: no lookup, one line says so' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;core;typecheck;shell | core suite runs: -PassedRunsFile needs -CoreProgram; there is no lookup without it.'
+    # The file wins over the variable: variable holds a pass, the file none (core runs); and the other way round.
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-wins1') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfw1' "[$noneNull]") } (New-PassedFile 'varw1' "[$hit]")
+    Check '-PassedRunsFile wins over the variable (file none, variable pass): core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-wins2') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfw2' "[$hit]") } (New-PassedFile 'varw2' "[$noneNull]")
+    Check '-PassedRunsFile wins over the variable (file pass, variable none): core skipped' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-runcore') $null @{ CoreProgram = 'core'; RunCore = $true; PassedRunsFile = (New-PassedFile 'pfrc' "[$hit]") }
+    Check '-RunCore wins over a -PassedRunsFile match' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;core;core (rerun);typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-skipwins') 'the team ran it' @{ CoreProgram = 'core'; RunCore = $true; PassedRunsFile = (New-PassedFile 'pfsw' "[$hit]") }
+    Check '-SkipCore wins over -RunCore and a -PassedRunsFile match' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;typecheck;shell | Core suite skipped: the team ran it'
 
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
     $r = Invoke-Suites (Join-Path $tmp 'runs-skipwins') 'the team ran it' @{ CoreProgram = 'core'; RunCore = $true } (New-PassedFile 'hit3' "[$hit]")

@@ -87,40 +87,57 @@ function Get-FailedTestNames {
 # core runs (no file, unreadable, malformed). A record that did not pass, or of another program, is ignored.
 function Find-ReusableCoreRun {
     param([string]$Program, [string]$File)
-    if (-not $File) { return @{ Reason = ''; Note = 'Core suite runs: YAWBLE_PASSED_RUNS is not set.' } }
-    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Reason = ''; Note = "Core suite runs: the passed-runs file $File does not exist." } }
+    if (-not $File) { return @{ Reason = ''; Note = 'core suite runs: no passed-runs file given (-PassedRunsFile or YAWBLE_PASSED_RUNS).' } }
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Reason = ''; Note = "core suite runs: the passed-runs file $File does not exist." } }
     try {
         $records = @(Get-Content -Raw -Encoding UTF8 -LiteralPath $File | ConvertFrom-Json)
     } catch {
-        return @{ Reason = ''; Note = "Core suite runs: the passed-runs file $File is not valid JSON." }
+        return @{ Reason = ''; Note = "core suite runs: the passed-runs file $File is not valid JSON." }
     }
     foreach ($r in $records) {
-        if ($r -isnot [pscustomobject]) { return @{ Reason = ''; Note = "Core suite runs: the passed-runs file $File is malformed." } }
+        if ($r -isnot [pscustomobject]) { return @{ Reason = ''; Note = "core suite runs: the passed-runs file $File is malformed." } }
     }
+    $showRun = { param($v) $s = "$v"; if ($s -match '^\d+$') { $s = "T$s" }; $s }
     $hit = @($records | Where-Object { $_.program -eq $Program -and $_.result -eq 'passed' -and $_.commit -and "$($_.run)" } | Select-Object -First 1)
-    if ($hit.Count -eq 0) { return @{ Reason = ''; Note = "Core suite runs: no passed run of $Program with identical inputs." } }
-    $shown = "$($hit[0].run)"
-    if ($shown -match '^\d+$') { $shown = "T$shown" }
-    return @{ Reason = "reused: passed on $($hit[0].commit) in run $shown, inputs identical"; Note = '' }
+    if ($hit.Count -gt 0) {
+        return @{ Reason = "passed in run $(& $showRun $hit[0].run) on $($hit[0].commit), inputs identical"; Note = '' }
+    }
+    # No pass: a "none" entry of the program says which run came last and why it does not count. An unknown result, or a
+    # missing last or why, gives the plain line.
+    $last = 'none, no run recorded'
+    $none = @($records | Where-Object { $_.program -eq $Program -and $_.result -eq 'none' } | Select-Object -First 1)
+    if ($none.Count -gt 0) {
+        $l = $none[0].last
+        if ($l -is [pscustomobject] -and "$($l.run)" -and "$($l.commit)") {
+            $why = if ("$($none[0].why)".Trim()) { "$($none[0].why)".Trim() } else { 'no passed run' }
+            $last = "$(& $showRun $l.run) on $($l.commit), $why"
+        }
+    }
+    return @{ Reason = ''; Note = "core suite runs: no passed run on identical inputs (last: $last)" }
 }
 function Invoke-ReleaseSuites {
     # -SkipCore <reason>: the team's word that the full core suite already passed on this commit (who, which commit);
     # core is then not run, and the log says why. Given with no reason, it is refused before anything runs.
-    # -CoreProgram <name> with -RunCore not given: the file named by YAWBLE_PASSED_RUNS is searched for a passed run of
-    # that program with identical inputs; one found skips core ("reused"). -RunCore forces core. -SkipCore wins over both.
-    param([string]$Root, [string]$Commit, [string]$SkipCore, [string]$CoreProgram, [switch]$RunCore)
+    # -CoreProgram <name> with -RunCore not given: the file named by -PassedRunsFile (else by YAWBLE_PASSED_RUNS) is
+    # searched for a passed run of that program with identical inputs; one found skips core. -RunCore forces core.
+    # -SkipCore wins over both.
+    param([string]$Root, [string]$Commit, [string]$SkipCore, [string]$CoreProgram, [switch]$RunCore, [string]$PassedRunsFile)
     $skip = $PSBoundParameters.ContainsKey('SkipCore')
     if ($skip -and -not "$SkipCore".Trim()) { throw '-SkipCore needs the reason: who ran the full core suite, on which commit.' }
     $coreNote = ''
+    $skipLine = ''
     if ($skip) {
-        $skipReason = "$SkipCore".Trim()
-    } elseif ($RunCore -or -not "$CoreProgram".Trim()) {
-        $skipReason = ''
+        $skipLine = "Core suite skipped: $("$SkipCore".Trim())"
+    } elseif ($RunCore) {
+        # core runs, no lookup
+    } elseif (-not "$CoreProgram".Trim()) {
+        if ("$PassedRunsFile".Trim()) { $coreNote = 'core suite runs: -PassedRunsFile needs -CoreProgram; there is no lookup without it.' }
     } else {
-        $found = Find-ReusableCoreRun -Program "$CoreProgram".Trim() -File $env:YAWBLE_PASSED_RUNS
-        $skipReason = $found.Reason
+        $file = if ("$PassedRunsFile".Trim()) { "$PassedRunsFile".Trim() } else { $env:YAWBLE_PASSED_RUNS }
+        $found = Find-ReusableCoreRun -Program "$CoreProgram".Trim() -File $file
+        if ($found.Reason) { $skipLine = "core suite skipped: $($found.Reason)" }
         $coreNote = $found.Note
-        $skip = [bool]$skipReason
+        $skip = [bool]$skipLine
     }
     $suiteList = if ($skip) { 'build,release-functions,typecheck,shell' } else { 'build,release-functions,core,typecheck,shell' }
     $testPs1 = Join-Path $Root 'scripts/test.ps1'
@@ -175,7 +192,7 @@ function Invoke-ReleaseSuites {
         Write-Host '== Core suite =='
         if ($coreNote) { Write-Host $coreNote }
         $code = 0
-        if ($skip) { Write-Host "Core suite skipped: $skipReason" } else { $code = & $runSteps 'core' }
+        if ($skip) { Write-Host $skipLine } else { $code = & $runSteps 'core' }
         if ($code -ne 0) {
             $exitCode = $code
             # From the run folder; when it names none (unrecorded, or the recorder stopped part way), from the output.

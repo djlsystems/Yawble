@@ -273,13 +273,31 @@ Every class in the `RealSandboxCollection` and `RealSandboxGuardrailCollection` 
 `CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. `scripts/release.ps1` runs the plain full
 command, so the release check includes them.
 
-Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the file named
-by the `YAWBLE_PASSED_RUNS` environment variable (UTF-8 JSON, an array of
-`{"program","commit","run","inputHash","result":"passed"}`, holding only records whose inputs match this commit). A passed
-entry for `<name>` skips core and the log says `Core suite skipped: reused: passed on <commit> in run T<run>, inputs
-identical`. The order is: `-SkipCore "<reason>"` wins, then `-RunCore` (core runs), then a matching entry, else core
-runs. With no variable, or a missing or malformed file, core runs and one line says why. Without `-CoreProgram` there is no
-lookup.
+Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the passed-runs
+file named by `-PassedRunsFile <path>`, else by the `YAWBLE_PASSED_RUNS` environment variable (`-PassedRunsFile` wins).
+The file is UTF-8 JSON, an array of entries:
+
+- a pass: `{"program","commit","run":"T<n>","inputHash","result":"passed"}`;
+- no pass: `{"program","commit","inputHash","result":"none","why":"no run recorded|last run failed|inputs differ|last run stopped","last":{"run","commit","inputHash","result"} or null}`.
+
+Only a `passed` entry for `<name>` skips core, and the log says `core suite skipped: passed in run T<n> on <commit>,
+inputs identical`. Otherwise core runs and the log says `core suite runs: no passed run on identical inputs (last: T<n>
+on <commit>, <why>)`, or `(last: none, no run recorded)` when there is no last run. A missing, unreadable or malformed
+file, or an unknown result, also runs core, with one line saying why. The order is: `-SkipCore "<reason>"` wins, then
+`-RunCore` (core runs), then a matching entry, else core runs. Without `-CoreProgram` there is no lookup (given
+`-PassedRunsFile` alone, one line says so).
+
+Two routes give the file:
+
+- Inside the app: a host program with `reusePassedOf: ["desktop-core-ref"]` gets `YAWBLE_PASSED_RUNS`; pass
+  `-CoreProgram desktop-core-ref`.
+- Outside the app:
+  `yawble-companion test-runs --team <team> --program desktop-core-ref --commit <sha> --passed --json > passed.json`, then
+  `scripts\release.ps1 -CoreProgram desktop-core-ref -PassedRunsFile passed.json`.
+
+The full core run is recorded through the host program `desktop-core-ref`: `scripts\test-ref.ps1 -Ref {commit} -Only core`
+(inputs `core/**`, `bridge/**`, `scripts/test.ps1`, `scripts/test-steps.ps1`, `scripts/test-ref.ps1`,
+`scripts/test-run/**`).
 
 To see where a core test run spends its time, write a TRX result file (it holds each test's duration) and print the
 slowest tests and the total per class from it. Keep result files outside the repository:
