@@ -104,18 +104,23 @@ function Set-ReleaseTable([hashtable]$Codes, [string[]]$CoreFailed = @(), [int]$
     ConvertTo-Json -InputObject @($steps) -Depth 5 | Set-Content -LiteralPath $file -Encoding ASCII
     $env:YAWBLE_TEST_STEPS_FILE = $file
 }
-function Invoke-Suites([string]$Runs, [object]$SkipCore = $null) {
+function Invoke-Suites([string]$Runs, [object]$SkipCore = $null, [hashtable]$Extra = @{}, [string]$PassedFile = $null) {
     if (-not $env:YAWBLE_TEST_STEPS_FILE) { throw 'No fake step table: refusing to run the real suites.' }
     $env:YAWBLE_TEST_RUNS = $Runs
     $env:FAKE_MARK = Join-Path $tmp ("mark-" + [guid]::NewGuid().ToString('N') + '.txt')
     $lines = New-Object System.Collections.Generic.List[string]
     $thrown = ''
+    $savedPassed = $env:YAWBLE_PASSED_RUNS
     try {
         $more = @{}
         if ($null -ne $SkipCore) { $more.SkipCore = $SkipCore }
+        foreach ($k in $Extra.Keys) { $more[$k] = $Extra[$k] }
+        $env:YAWBLE_PASSED_RUNS = $PassedFile
         Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) @more 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
     } catch {
         $thrown = $_.Exception.Message
+    } finally {
+        $env:YAWBLE_PASSED_RUNS = $savedPassed
     }
     $ran = if (Test-Path -LiteralPath $env:FAKE_MARK) { (Get-Content -Raw -LiteralPath $env:FAKE_MARK).TrimEnd(';') } else { '' }
     $folders = @(if (Test-Path -LiteralPath $Runs -PathType Container) { Get-ChildItem -LiteralPath $Runs -Directory | ForEach-Object { $_.FullName } })
@@ -159,6 +164,45 @@ try {
     Check 'skip core: core never runs' $r.Ran 'build;release-functions;typecheck;shell'
     Check 'skip core: the markers say why' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / Core suite skipped: TesterWren: full suite passed on abc1234 (card 2700) / == Shell suite =='
     Check 'skip core: the run lists no core suite' "$($r.Run.suites -join ',') | $($r.Run.exitCode)" 'build,release-functions,typecheck,shell | 0'
+
+    # The passed-runs file: a matching passed entry skips core and says which run; the rest runs core.
+    function New-PassedFile([string]$Name, [string]$Json) {
+        $p = Join-Path $tmp "passed-$Name.json"
+        [IO.File]::WriteAllText($p, $Json, (New-Object Text.UTF8Encoding($false)))
+        return $p
+    }
+    $coreMarkers = '^(Core suite skipped: .*|Core suite runs: .*)$'
+    $hit = '{"program":"core","commit":"' + ('c' * 40) + '","run":57,"inputHash":"ab12","result":"passed"}'
+    $reuseLine = 'Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run T57, inputs identical'
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-reuse') $null @{ CoreProgram = 'core' } (New-PassedFile 'hit' "[$hit]")
+    Check 'reuse: a passed entry skips core' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
+    Check 'reuse: the reason names the commit and run' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') $reuseLine
+
+    Set-ReleaseTable @{}
+    $r = Invoke-Suites (Join-Path $tmp 'runs-other') $null @{ CoreProgram = 'core' } (New-PassedFile 'other' ('[' + $hit.Replace('"core"', '"shell"') + ']'))
+    Check 'reuse: another program''s entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-failed') $null @{ CoreProgram = 'core' } (New-PassedFile 'failed' ('[' + $hit.Replace('"passed"', '"failed"') + ']'))
+    Check 'reuse: a failed entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
+    Check 'reuse: no match says why' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') 'Core suite runs: no passed run of core with identical inputs.'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-bad') $null @{ CoreProgram = 'core' } (New-PassedFile 'bad' '{not json')
+    Check 'reuse: a malformed file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
+    Check 'reuse: a malformed file says why' ((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') -like 'Core suite runs: the passed-runs file * is not valid JSON.') 'True'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-notarray') $null @{ CoreProgram = 'core' } (New-PassedFile 'notarray' '[1, 2]')
+    Check 'reuse: entries that are not objects run core' $r.Ran 'build;release-functions;core;typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-missing') $null @{ CoreProgram = 'core' } (Join-Path $tmp 'no-such-file.json')
+    Check 'reuse: a missing file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-novar') $null @{ CoreProgram = 'core' }
+    Check 'reuse: no variable runs core, one line says why' "$($r.Ran) | $((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / '))" 'build;release-functions;core;typecheck;shell | Core suite runs: YAWBLE_PASSED_RUNS is not set.'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-noprog') $null @{} (New-PassedFile 'hit2' "[$hit]")
+    Check 'reuse: no -CoreProgram means no lookup' "$($r.Ran) | $(@($r.Out | Where-Object { $_ -match $coreMarkers }).Count)" 'build;release-functions;core;typecheck;shell | 0'
+
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-skipwins') 'the team ran it' @{ CoreProgram = 'core'; RunCore = $true } (New-PassedFile 'hit3' "[$hit]")
+    Check '-SkipCore wins over -RunCore and a match' "$($r.Ran) | $(@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ')" 'build;release-functions;typecheck;shell | Core suite skipped: the team ran it'
+    Set-ReleaseTable @{}
+    $r = Invoke-Suites (Join-Path $tmp 'runs-runcore') $null @{ CoreProgram = 'core'; RunCore = $true } (New-PassedFile 'hit4' "[$hit]")
+    Check '-RunCore wins over a match' "$($r.Ran) | $(@($r.Out | Where-Object { $_ -match $coreMarkers }).Count)" 'build;release-functions;core;typecheck;shell | 0'
 
     # -SkipCore with no reason: refused before anything runs.
     Set-ReleaseTable @{}

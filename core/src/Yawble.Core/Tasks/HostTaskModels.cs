@@ -63,6 +63,14 @@ public sealed record HostTaskDef(
     public IReadOnlyList<string> Inputs { get; init; } = [];
 
     /// <summary>
+    /// The programs (by name) whose pass on the same inputs this program may skip (JSON reusePassedOf), such as a release program
+    /// that need not run the test suite again. When a run starts, the core looks up each one's passed run at the run's tested commit
+    /// and gives the matches to the process in a file named by YAWBLE_PASSED_RUNS. Empty by default. Not pinned: it names which
+    /// earlier results are shown to the program, never what runs.
+    /// </summary>
+    public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
+
+    /// <summary>
     /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
     /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
     /// definition hash, so changing any system's command asks again.
@@ -202,6 +210,9 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
 
     /// <summary>The repository globs the program's result depends on (see <see cref="HostTaskDef.Inputs"/>); empty: the whole tree.</summary>
     public IReadOnlyList<string> Inputs { get; init; } = [];
+
+    /// <summary>The programs whose pass the program may skip (see <see cref="HostTaskDef.ReusePassedOf"/>).</summary>
+    public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
 
     /// <summary>The values for this run, by parameter name (null: none given).</summary>
     public IReadOnlyDictionary<string, string>? Values { get; init; }
@@ -544,6 +555,22 @@ public static partial class HostTaskRules
         }
         if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
         ValidateInputs(d.Inputs);
+        ValidateReusePassedOf(d.ReusePassedOf, d.Name);
+    }
+
+    public const int MaxReusePassedOf = 10;
+
+    /// <summary>The programs a run may skip are named like programs, at most <see cref="MaxReusePassedOf"/>, each once, never the program itself.</summary>
+    public static void ValidateReusePassedOf(IReadOnlyList<string> names, string self)
+    {
+        if (names.Count > MaxReusePassedOf) throw new ArgumentException($"reusePassedOf names at most {MaxReusePassedOf} programs");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var n in names)
+        {
+            if (!NameShape().IsMatch(n)) throw new ArgumentException($"reusePassedOf '{n}' is not a program name (1-40 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit)");
+            if (n == self) throw new ArgumentException("a program cannot skip its own earlier pass: reusePassedOf names other programs");
+            if (!seen.Add(n)) throw new ArgumentException($"reusePassedOf names '{n}' twice");
+        }
     }
 
     public const int MaxInputs = 50, MaxInputLength = 200;

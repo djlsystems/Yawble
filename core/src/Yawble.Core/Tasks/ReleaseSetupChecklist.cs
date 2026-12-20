@@ -395,6 +395,7 @@ public sealed class HostTaskReleaseCheckHost(HostTaskService tasks, HostGit git,
 
     public async Task<ReleaseCheckRun> RunAsync(long teamId, string task, string requester, string reason, CancellationToken ct)
     {
+        // Always a real run: these programs check the machine's state now (sign-in, tools), which no earlier pass on the same files can vouch for.
         var asked = await tasks.RequestAsync(teamId, task, reason, requester, 0, 0, ct, reuse: false);
         switch (asked.Kind)
         {

@@ -6,6 +6,14 @@
 #   scripts\release.ps1 -TagOnly         # tag and push the tag; no installer, no GitHub release
 #   scripts\release.ps1 -SkipCore "<who ran the full core suite, on which commit>"
 #                                        # any of the above without the core suite: the team already ran it
+#   scripts\release.ps1 -CoreProgram <name>
+#                                        # skip core when the file named by YAWBLE_PASSED_RUNS (a JSON array of
+#                                        # {program, commit, run, inputHash, result}) holds a passed record of <name>;
+#                                        # no variable, no file or a malformed one: core runs, one line says why
+#                                        # -CoreProgram defaults to the YAWBLE_CORE_PROGRAM variable when that is set (a
+#                                        # release program's definition supplies it); a manual run without either is unchanged
+#   scripts\release.ps1 -CoreProgram <name> -RunCore
+#                                        # run core regardless (-SkipCore wins over both)
 #
 # The suites run through scripts/test.ps1 (build, release-functions, core, typecheck, shell) and are recorded in one
 # run folder with by: release, which ends before anything is tagged.
@@ -20,7 +28,12 @@ param(
     [switch]$TagOnly,
     # The team's word that the full core suite passed on the commit being released (who, which commit): core is not
     # run again. Without it, core runs.
-    [string]$SkipCore
+    [string]$SkipCore,
+    # The program name the core suite is recorded under in the passed-runs file (YAWBLE_PASSED_RUNS). Given, a passed
+    # record there for it skips core. Empty: no lookup.
+    [string]$CoreProgram = '',
+    # Run core even when a passed record would let it be skipped (-SkipCore still wins).
+    [switch]$RunCore
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-functions.ps1')
@@ -46,8 +59,11 @@ Write-Host "Releasing $head (origin/main)."
 # 2. The suites, through scripts/test.ps1 and recorded in one run folder (by: release): the build, these scripts' own
 # offline tests, the core suite, the shell's typecheck and unit tests (Invoke-ReleaseSuites in release-functions.ps1).
 # Up to 3 failed core tests are rerun once alone, by name; the release goes on only if they then pass.
+if (-not $CoreProgram -and $env:YAWBLE_CORE_PROGRAM) { $CoreProgram = $env:YAWBLE_CORE_PROGRAM.Trim() }
 $suiteArgs = @{ Root = $root; Commit = $head }
 if ($PSBoundParameters.ContainsKey('SkipCore')) { $suiteArgs.SkipCore = $SkipCore }
+if ($CoreProgram) { $suiteArgs.CoreProgram = $CoreProgram }
+if ($RunCore) { $suiteArgs.RunCore = $true }
 Invoke-ReleaseSuites @suiteArgs
 
 # 3. The next number, from origin's tags.
