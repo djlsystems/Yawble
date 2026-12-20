@@ -949,14 +949,27 @@ public sealed partial class TeamRepos
             var sha = listed.Stdout.Split('\t', 2)[0].Trim();
             if (sha.Length == 0) return null;
             var current = await RevAsync(repoPath, refName, ct);
-            if (current == sha) return null;
+            if (current == sha)
+            {
+                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                return null;
+            }
             var staging = FetchStagingPrefix + baseBranch;
             var fetched = await Git.FetchLocalAsync(repoPath,
                 ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+{refName}:{staging}"], ct);
             if (fetched.ExitCode != 0) return "could not fetch the clone's " + baseBranch + ": " + fetched.Stderr;
             var (error, parked) = await LandBaseAsync(member, repoPath, baseBranch, sha, ct);
-            if (error is null) return null;
-            if (parked) AddSyncNote(member.TeamId, error);
+            if (error is null)
+            {
+                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                return null;
+            }
+            if (parked)
+            {
+                // The diverged base replaces any earlier line for the same base (its sha may differ); other parked texts are added once.
+                if (IsBaseNotLandedLine(error, baseBranch)) SetBaseNotLanded(member.TeamId, baseBranch, error);
+                else AddSyncNote(member.TeamId, error);
+            }
             Logs.Diag.Warning("teams", $"{member.Qualified}: {error}", ("team", member.Team), ("member", member.Qualified), ("branch", baseBranch), ("repo", repoPath));
             return parked ? null : error;
         }
@@ -978,8 +991,7 @@ public sealed partial class TeamRepos
         if (current == sha) return (null, false);
         if (current is not null && await IsAncestorAsync(repoPath, sha, current, ct)) return (null, false);
         if (current is not null && !await IsAncestorAsync(repoPath, current, sha, ct))
-            return ($"The Manager's {baseBranch} is not a fast-forward of the team repository's {baseBranch}, so {baseBranch} was left as it was; "
-                + $"the Manager's {baseBranch} is parked at {FetchStagingPrefix}{baseBranch}.", true);
+            return (BaseNotLandedText(baseBranch, current), true);
         if (current is not null && await CheckedOutAnywhereAsync(repoPath, baseBranch, ct) is { } where)
             return ($"{baseBranch} is checked out in {where}, so the app did not update it; the Manager's {baseBranch} is at {FetchStagingPrefix}{baseBranch}", true);
         var newCommits = await Git.RunAsync(repoPath, ct, "log", CommitAttribution.LogFormat, sha, "--not", "--branches", "--");
