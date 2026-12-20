@@ -55,7 +55,7 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   suite, a full build, an image build or anything else you know is heavy, take the heavy-work lease with `lease`
   (action acquire, what = the step); release it as soon as that command finishes.
   A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
-  the commit under test (on a team with no tester, the Manager's, once over the merged work). When the lease is busy
+  the commit under test (on a team with no tester, the Manager's, once over the merged work). (skills_get testing-strategy) When the lease is busy
   you are queued in order: call `lease` with action wait and repeat it until you hold the lease; never end your turn,
   start a timer or sleep to wait for it.
 - Before you ask for a full test run on the person's computer (`task_run`) or run a full suite yourself, read the team's

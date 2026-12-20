@@ -199,6 +199,20 @@ describe('Team settings: the "Lessons" line and link', () => {
     w.unmount();
   });
 
+  it('shows when the test health review last ran, or never', async () => {
+    const ran: TeamLessons = { count: 0, version: 0, updatedAt: null, writer: null, deliverable: null, skillId: null, testHealthReviewAt: '2026-12-15T09:00:00Z' };
+    let w = mount(TeamManageDialog, { props: { team, api: fakeApi({ ...others, 'teams.lessons': () => ran }).api }, attachTo: document.body });
+    await flushPromises();
+    expect(w.get('[data-test=team-test-health-line]').text()).toBe(`Test health review: last ran ${new Date('2026-12-15T09:00:00Z').toLocaleDateString()}`);
+    w.unmount();
+
+    const never: TeamLessons = { ...ran, testHealthReviewAt: null };
+    w = mount(TeamManageDialog, { props: { team, api: fakeApi({ ...others, 'teams.lessons': () => never }).api }, attachTo: document.body });
+    await flushPromises();
+    expect(w.get('[data-test=team-test-health-line]').text()).toBe('Test health review: never');
+    w.unmount();
+  });
+
   it('says "by you" after the person\'s edit, "none yet" before any, and nothing on an older core', async () => {
     const mine: TeamLessons = { count: 3, version: 3, updatedAt: '2026-11-18T10:00:00Z', writer: 'person', deliverable: null, skillId: 31 };
     let w = mount(TeamManageDialog, { props: { team, api: fakeApi({ ...others, 'teams.lessons': () => mine }).api }, attachTo: document.body });

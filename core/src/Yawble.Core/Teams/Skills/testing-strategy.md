@@ -1,0 +1,57 @@
+---
+name: testing-strategy
+description: Use when planning, running or reporting tests - which level to run, how to pick tests by what changed, how to avoid rerunning what already passed, and what to do with a flaky test.
+roles: [manager, member]
+---
+# Testing strategy
+
+Run the smallest test that answers the question, once, and say what you ran. Assumes the project has a test
+command; the heavy-work lease rules in your role text still apply to anything heavy.
+
+## Levels
+
+1. While working: only the tests your change touches (a file, a class, a single test).
+2. Before hand-back: a changed-test selection, the tests the change can affect, if the project has one (see below).
+3. At the end of the work: the full suite once per tested commit, by the member the Manager named for it.
+4. Release: the release run is its own step; nobody repeats the full suite by hand for it.
+
+## Never rerun what passed
+
+Before any full or long run, read `test_runs` (filter by program, commit, inputHash, result):
+- a run that passed on the same commit, or on identical inputs (same inputHash), already answers it: reuse it;
+- ask for a run with `runAnyway` only for a real reason (a suspected flake, an environment change) and say the reason;
+- a hand-back or card comment names the run: `full suite passed on <commit>`, `reused run T<n>` or `ran T<n>`.
+
+## Choose tests by what changed
+
+Use the project's own tool when it has one:
+- JavaScript/TypeScript: `jest --findRelatedTests <files>`, `vitest related <files>`;
+- Python: pytest with `pytest-testmon`, or `pytest <paths>`;
+- Go: `go test ./<changed packages>/...`;
+- .NET: `dotnet test --filter` (or the project's runner with a class or method filter);
+- monorepos: Nx or Turborepo "affected" commands.
+
+When none fits, build a small selector: a list that maps source folders or files to their test files, run the mapped
+tests for the changed files (from `git diff --name-only <base>`), and run everything when a changed file is not in the
+map, is a build or test-runner file, or you are unsure. Keep the map in the repository and say when it is stale.
+
+## Flaky tests
+
+- A test that fails once: run that test alone, once. If it then passes, report it as flaky and file a backlog item
+  naming the test, the first failure and what you saw.
+- Never loop retries, and never rerun the whole suite to check one test.
+- Do not hide a failure by adding a retry or a longer sleep; fix the cause or file it.
+
+## Tests that report well
+
+- Write a results file the tools can read (JUnit XML, TRX, Playwright JSON) and name its path in the hand-back.
+- Wait for a real state (a port answers, an element shows, a file exists), never a fixed sleep.
+- Use fakes for time, network, mail and the file system; never run real system programs or touch real settings.
+- Keep logs outside the repository folder (the team's documents folder) so they are never committed.
+
+## Caps and wording
+
+- A deliverable may carry a run cap (`maxRunsPerDeliverable`): when it is reached the person is asked; do not run past
+  it without a yes from the person.
+- One full run per deliverable unless the person asks for more, never one per card.
+- Hand back with the commit, the command, the counts, and whether the result was reused (T number) or ran (T number).

@@ -197,6 +197,7 @@ const lessonsText = computed(() => {
   const by = l.writer === PERSON_WRITER ? 'by you' : l.deliverable !== null ? `by the retro of deliverable ${l.deliverable}` : l.writer ? `by ${l.writer}` : '';
   return `Lessons: ${l.count}` + (l.updatedAt ? `, last updated ${day(l.updatedAt)}${by ? ' ' + by : ''}` : '');
 });
+const testHealthText = computed(() => `Test health review: ${lessons.value?.testHealthReviewAt ? 'last ran ' + day(lessons.value.testHealthReviewAt) : 'never'}`);
 function showLessons() { openSkill(props.team.id, TEAM_RETROS); emit('close'); }
 
 // ---- standing approvals ("Always approve for this team" on a question)
@@ -289,6 +290,7 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
         <p class="small"><span data-test="team-lessons-line">{{ lessonsText }}</span>
           <template v-if="lessons.skillId !== null"> · <a href="#" data-test="team-lessons-link" @click.prevent="showLessons">Read or edit them in Settings &gt; Skills</a></template></p>
         <p class="muted small">Every run of the team gets its lessons (the team_retros skill) in its prompt, at once.</p>
+        <p class="small" data-test="team-test-health-line">{{ testHealthText }}</p>
       </div>
       <div v-if="!ready.expiry || expiry !== null" class="block" data-test="team-deliverable-expiry">
         <h4>Idle deliverables</h4>

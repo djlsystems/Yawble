@@ -147,7 +147,7 @@ function defOf(f: Form): HostTaskDef {
   const outside = f.repo === NO_REPO;
   const folder = f.folder.trim();
   const runsAtOnce = runsAtOnceOf(f.runsAtOnce) ?? 1;
-  return {
+  return plainDef({
     name: f.name.trim() || (f.program.trim() ? programNameFor(f.program, args) : programNameFor(Object.values(osCommands.value)[0]?.program ?? '', Object.values(osCommands.value)[0]?.args ?? [])), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
     timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
     commandLineOnly: kept?.commandLineOnly ?? false,
@@ -161,7 +161,13 @@ function defOf(f: Form): HostTaskDef {
     ...(typeof maxRunsOf(f.maxRuns) === 'number' ? { maxRunsPerDeliverable: maxRunsOf(f.maxRuns) as number } : {}),
     // Sent when there are some, or to clear an entry's.
     ...(hasOsCommands.value || Object.keys(kept?.osCommands ?? {}).length > 0 ? { osCommands: osCommands.value } : {}),
-  };
+  });
+}
+
+/** A plain copy of the definition: kept parts (params, inputs, osCommands) are Vue proxies, which the bridge to the
+ * core cannot clone ("An object could not be cloned"). */
+function plainDef(d: HostTaskDef): HostTaskDef {
+  return JSON.parse(JSON.stringify(d)) as HostTaskDef;
 }
 
 /** What is wrong with Runs at once, or null. */
