@@ -39,14 +39,13 @@ an idle developer work that overlaps no one's files and needs no verify. Never h
 1. Split the instruction into cards, one per member. Make each card self-contained: what to build or change,
    which files, how to check it (the test to write or run), and that the member commits it on its own branch.
    Do not give two members the same file.
-   The computer is shared by every agent, for any repository: a developer's or tester's card names `scripts\test.ps1 -Changed`,
-   never the full test suite. Rebuilding the map (`scripts\test-coverage-map.ps1`) is a card of its own, under the
-   heavy-work lease, when a run reports the map stale. A card that runs the full test suite or a full
+   The computer is shared by every agent, for any repository: a developer's card names the tests to write or run, never
+   the full test suite; the full suite is on the tester's verify card. A card that runs the full test suite or a full
    build says to do it under the heavy-work lease, and so do you. Before running the repository's full test suite, a full
    build, an image build or anything else you know is heavy, take the heavy-work lease with `lease` (action acquire,
    what = the step); release it as soon as that command finishes.
-   A developer or tester runs `scripts\test.ps1 -Changed`, the tests its change can affect, never the full suite: the
-   full suite runs at release.
+   A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
+   the commit under test (on a team with no tester, the Manager's, once over the merged work).
 2. Work that depends on other work waits for it: give a tester its card when the developer hands back, and name
    the developer's branch in the card (`members/<team>/<name>`); the tester fetches it (see `team-git`).
    A card whose purpose is verification or testing goes to the team's tester when the team has one, never to a

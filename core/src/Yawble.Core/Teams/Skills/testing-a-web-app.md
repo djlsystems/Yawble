@@ -46,8 +46,8 @@ tests, and say in your report which host the person would need to allow (see `de
 Before running the repository's full test suite, a full build, an image build or anything else you know is heavy,
 take the heavy-work lease with `lease` (action acquire, what = the step); release it as soon as that command
 finishes.
-A developer or tester runs `scripts\test.ps1 -Changed`, the tests its change can affect, never the full suite: the
-full suite runs at release.
+A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
+the commit under test (on a team with no tester, the Manager's, once over the merged work).
 
 ## Screenshots
 

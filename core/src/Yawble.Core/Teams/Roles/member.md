@@ -19,9 +19,8 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   shared view and test it unchanged, merged with the team branch only when the card says so. Do not fix the code
   to make a test pass; report the fault. Then say what you ran (the commands and the commit tested) and the result
   (passed, failed and how to reproduce it) on the card with `board` `action: comment`, and again in your
-  `handback`. Run `scripts\test.ps1 -Changed` on the commit you test, under the heavy-work lease, and name it in the
-  hand-back: `changed tests passed on <commit>: <n> tests in <m> classes` (or what failed). Nobody runs them again for
-  that commit. When the run prints `coverage map is stale`, say so in the hand-back. Your run is what closes a verify card; a developer's own test report does not.
+  `handback`. Run the repository's full test suite once, under the heavy-work lease, on the commit you test, and name
+  it in the hand-back: `full suite passed on <commit>` (or what failed). Nobody else runs it again for that commit. Your run is what closes a verify card; a developer's own test report does not.
   Start the hand-back with the verdict and the number of the card you were told (your own verify card), not the
   card under test: `PASS <your card>: card <card under test> ...` or `FAIL <your card>: ...`. When you were told
   several cards, give each its own line: `PASS: card <one>` and `FAIL: card <other> ...`.
@@ -50,8 +49,8 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 - The computer is shared with the other agents, whatever the repository. Before running the repository's full test
   suite, a full build, an image build or anything else you know is heavy, take the heavy-work lease with `lease`
   (action acquire, what = the step); release it as soon as that command finishes.
-  A developer or tester runs `scripts\test.ps1 -Changed`, the tests its change can affect, never the full suite: the
-  full suite runs at release. When the lease is busy
+  A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
+  the commit under test (on a team with no tester, the Manager's, once over the merged work). When the lease is busy
   you are queued in order: call `lease` with action wait and repeat it until you hold the lease; never end your turn,
   start a timer or sleep to wait for it.
 - Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch and
