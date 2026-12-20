@@ -82,6 +82,27 @@ Check 'filter: VSTest filter operators in a name are escaped' $odd.Command[-1] '
 Check 'filter: other steps are unchanged' ((Find-Step $filtered 'bridge').Command -join ' ') ((Find-Step $steps 'bridge').Command -join ' ')
 Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -Root $root -Filter ' A.B | |C.D ') 'core').Command[-1]) 'FullyQualifiedName=A.B|FullyQualifiedName=C.D'
 
+# -Classes: one --filter-class per class on the core command; -ShellFiles: the shell step as vitest related.
+$classed = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Classes @('A.B.C', 'D.E.F'))
+Check '-Classes: one --filter-class per class on the core command' ((Find-Step $classed 'core').Command[-4..-1] -join ' ') '--filter-class A.B.C --filter-class D.E.F'
+Check '-Classes: no --filter on core' (@((Find-Step $classed 'core').Command | Where-Object { $_ -eq '--filter' }).Count) 0
+Check '-Classes: other steps are unchanged' ((@($classed | Where-Object { $_.Name -ne 'core' }) | ForEach-Object { "$($_.Name): $($_.Command -join ' ')" }) -join "`n") ((@($steps | Where-Object { $_.Name -ne 'core' }) | ForEach-Object { "$($_.Name): $($_.Command -join ' ')" }) -join "`n")
+$both = ''
+try { Get-TestSteps -Root $root -Filter 'A.B.C' -Classes @('D.E.F') | Out-Null } catch { $both = $_.Exception.Message }
+Check '-Classes with -Filter throws' $both '-Filter and -Classes are separate: choose one.'
+# The selector (scripts/test-coverage/select.mjs) runs every core class once the classes need more than
+# CLASS_ARGS_BUDGET characters; the rest of the core step's command line (the recorder call included, under a long run
+# folder) must fit in what is left of Windows' 32,767.
+$budgetMatch = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $root 'scripts/test-coverage/select.mjs')), 'CLASS_ARGS_BUDGET = (\d+)')
+$longRunDir = Join-Path $root ('runs\' + ('r' * 120))
+$coreNoClasses = (Find-Step @(Get-TestSteps -Root $root -RunDir $longRunDir -NoBuild $false) 'core').Command
+$coreLine = (@('node', (Join-Path $root 'scripts/test-run/test-run.mjs'), 'suite', 'core', '--parse', 'mtp', '--') + $coreNoClasses) -join ' '
+Check '-Classes: the core step without classes fits beside the selector budget' ($budgetMatch.Success -and ($coreLine.Length + [int]$budgetMatch.Groups[1].Value) -lt 32767) 'True'
+$related = @(Get-TestSteps -Root $root -ShellFiles @('src/a.ts', 'src/b.tsx'))
+Check '-ShellFiles: the shell step is vitest related with the files and the same reporters' ((Find-Step $related 'shell').Command -join ' ') "npx vitest related --run src/a.ts src/b.tsx --reporter=default --reporter=$vitestReporter"
+Check '-ShellFiles: code-browser keeps plain vitest run' ((Find-Step $related 'code-browser').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
+Check '-ShellFiles: the core step is unchanged' ((Find-Step $related 'core').Command -join ' ') ((Find-Step (Get-TestSteps -Root $root) 'core').Command -join ' ')
+
 # -Only
 Check '-Only picks steps and keeps order' ((Select-TestSteps -Steps $steps -Only @('shell', 'build', 'core') | ForEach-Object { $_.Name }) -join ',') 'build,core,shell'
 Check '-Only takes comma-separated names (as -File passes them)' ((Select-TestSteps -Steps $steps -Only @('core,build') | ForEach-Object { $_.Name }) -join ',') 'build,core'
@@ -105,7 +126,7 @@ $testPs1 = Join-Path $scripts 'test.ps1'
 $recorder = Join-Path $scripts 'test-run/test-run.mjs'
 
 $saved = @{}
-foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'FAKE_MARK') {
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -218,6 +239,94 @@ try {
     Check '-StepName: the step heading uses that name' ($r.Out -match '== two \(again\) ==') 'True'
     $r = Invoke-TestPs1 @('-Only', 'one,two', '-StepName', 'x')
     Check '-StepName with two steps: refused, nothing runs' "$($r.Code) $($r.Ran)" '2 '
+
+    # -Changed: the selection (a fake one in $env:YAWBLE_TEST_SELECTION_FILE) picks the classes and the shell files.
+    # The fake core step prints its arguments; the fake shell step is named shell and prints its own.
+    function New-ArgStep([string]$Name) {
+        return @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', "require('fs').appendFileSync(process.env.FAKE_MARK, '$Name,'); console.log('args ${Name}:' + process.argv.slice(1).join(' ')); process.exit(0)", '--') }
+    }
+    function Set-FakeSelection($Selection) {
+        $file = Join-Path $tmp 'selection.json'
+        ConvertTo-Json -InputObject $Selection -Depth 6 | Set-Content -LiteralPath $file -Encoding ASCII
+        $env:YAWBLE_TEST_SELECTION_FILE = $file
+    }
+    Set-FakeTable @((New-ArgStep 'core'), (New-ArgStep 'shell'), (New-FakeStep 'lint' 0))
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed'
+    $r = Invoke-TestPs1 @('-Changed', '-Filter', 'A.B')
+    Check '-Changed with -Filter: exit 2, nothing runs' "$($r.Code) [$($r.Ran)]" '2 []'
+    Check '-Changed with -Filter: says why' ($r.Out -match [regex]::Escape('test.ps1: -Changed and -Filter are separate: choose one.')) 'True'
+    Check '-Changed with -Filter: no run folder' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 0
+
+    $sel = @{ base = 'abcdef0123456789'; mapCommit = '1234567890abcdef'; mapClasses = 700; mapDate = '2026-12-01'; all = $false
+        why = @(); classes = @(@{ cls = 'Y.A.OneTests'; why = 'Src/One.cs' }, @{ cls = 'Y.A.TwoTests'; why = 'always' })
+        stale = $true; staleText = 'The map is old: rebuild it.'; unknown = @(); shellFiles = @('package.json') }
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check '-Changed: the core step gets the classes, the shell step the existing files' ($r.Out -match 'args core:--filter-class Y.A.OneTests --filter-class Y.A.TwoTests' -and $r.Out -match 'args shell:related package.json') 'True'
+    Check '-Changed: every other step still runs' $r.Ran 'core,shell,lint'
+    Check '-Changed: the summary line and each why' ($r.Out -match 'selected 2 classes of 700 \(map 12345678 from 2026-12-01\)' -and $r.Out -match 'Y.A.OneTests  Src/One.cs') 'True'
+    Check '-Changed: a stale map prints its staleText' ($r.Out -match 'The map is old: rebuild it\.') 'True'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    Check '-Changed: one run folder' $runs.Count 1
+    if ($runs.Count -eq 1) {
+        $run = Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json
+        Check '-Changed: run.json filter is changed:<base8>' $run.filter 'changed:abcdef01'
+        $written = Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'selection.json') | ConvertFrom-Json
+        Check '-Changed: selection.json is in the run folder' "$($written.base)|$(@($written.classes).Count)" 'abcdef0123456789|2'
+    }
+
+    # -Changed -Only applies the selection to the chosen steps.
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    Check '-Changed with -Only: only that step runs, with the classes' "$($r.Ran) $($r.Out -match 'args core:--filter-class Y.A.OneTests')" 'core True'
+
+    # No changed shell files: the shell step is left out and the summary says so.
+    $sel.shellFiles = @()
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'no changed shell files: the shell step is left out' $r.Ran 'core,lint'
+    Check 'no changed shell files: the summary says so' ($r.Out -match 'shell: no changed shell files') 'True'
+
+    # A listed shell file that is not on disk: the whole shell step runs (vitest related cannot follow it).
+    $sel.shellFiles = @('src/deleted-file.ts')
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'a listed shell file not on disk: the whole shell step runs' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args shell:\s*\r?\n') 'True'
+    Check 'a listed shell file not on disk: says so' ($r.Out -match 'shell: a changed shell file is not on disk; the whole shell step runs') 'True'
+
+    # shellAll (a shell configuration change): the whole shell step runs and the reason prints.
+    $sel.shellFiles = @()
+    $sel.shellAll = $true
+    $sel.shellWhy = @('shell configuration changed: shell/vite.config.mts')
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'shellAll: the whole shell step runs' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args shell:\s*\r?\n' -and $r.Out -notmatch 'args shell:related') 'True'
+    Check 'shellAll: the reason prints' ($r.Out -match 'shell all  shell configuration changed: shell/vite\.config\.mts') 'True'
+    $sel.shellAll = $false
+    $sel.shellWhy = @()
+
+    # all: true runs every step unfiltered and records (all).
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-all'
+    Set-FakeSelection @{ base = 'abcdef0123456789'; mapCommit = $null; all = $true; why = @('map missing'); classes = @(); stale = $false; staleText = ''; unknown = @(); shellFiles = @() }
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'all: every step runs, none filtered' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args core:\s' -and $r.Out -match 'args shell:\s') 'True'
+    Check 'all: the why lines print' ($r.Out -match 'all  map missing') 'True'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    $run = if ($runs.Count -eq 1) { Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json } else { $null }
+    Check 'all: run.json filter records (all)' $run.filter 'changed:abcdef01 (all)'
+    Check 'all, no map: the summary says map missing' ($r.Out -match 'selected all core tests \(map missing\)') 'True'
+    Set-FakeSelection @{ base = 'abcdef0123456789'; mapCommit = $null; all = $false; why = @(); classes = @(@{ cls = 'Y.A.OneTests'; why = 'x' }); stale = $false; staleText = ''; unknown = @(); shellFiles = @() }
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    Check 'no map: the summary is "selected N classes (map missing)"' ($r.Out -match 'selected 1 classes \(map missing\)') 'True'
+
+    # The CLI fails (git exit 3): a fake result stands in for it; exit 2, nothing runs.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-fail'
+    Set-FakeSelection @{ exitCode = 3; stdout = "git failed: fatal: bad revision`n" }
+    $r = Invoke-TestPs1 @('-Changed', '-Base', 'no-such-ref-for-test')
+    Check 'a CLI failure: exit 2 and nothing runs' "$($r.Code) [$($r.Ran)]" '2 []'
+    Check 'a CLI failure: the message is printed' ($r.Out -match 'test\.ps1: git failed: fatal: bad revision') 'True'
+    $env:YAWBLE_TEST_SELECTION_FILE = $null
+    Check 'a CLI failure: no run folder' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 0
+    Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 
     # The recorder cannot start a run (its root is a file): the steps still run, unrecorded, with their exit codes.
     $blocker = Join-Path $tmp 'runs-blocked'
