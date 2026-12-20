@@ -1950,8 +1950,10 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   "The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud." Pausing stays allowed.
 - `computer.killSwitchOn` (params `{}`, session `kill-switch` only, accepted unsigned under required signing, a change)
   clears the hold, resumes nothing (people resume teams by hand) and answers `{"held": false}`; sending it again is
-  harmless. The hello lists `killHold` in its caps for this. `teams.list` rows carry `killHeld`, and a paused team's page
-  shows the refusal text in its paused banner while the hold is on.
+  harmless. The hello lists `killHold` in its caps for this. `teams.list` rows and `app.overview` team rows (the rows the
+  team page reads) carry `killHeld`, and a paused team's page shows the refusal text in its paused banner while the hold
+  is on. Setting and clearing the hold raise `teams.changed` (clearing it again raises nothing); a refused resume's error
+  line goes when the hold clears or the team runs.
 
 ## Settings
 

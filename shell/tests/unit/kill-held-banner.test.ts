@@ -49,4 +49,28 @@ describe('a team held paused by the Kill Switch', () => {
     expect(calls).toContain('teams.resume');
     expect(w.text()).toContain(TEXT);
   });
+
+  it('drops the held line and a kept refusal when the hold clears, without a reload', async () => {
+    const { w } = setup({ paused: true, killHeld: true }, () => { throw new Error(TEXT); });
+    await flushPromises();
+    await w.get('[data-test="team-resume-banner"]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test="team-error"]').exists()).toBe(true);
+
+    await w.setProps({ team: { ...(w.props('team') as object), paused: true, killHeld: false } as any });
+    await flushPromises();
+    expect(w.find('[data-test="team-kill-held"]').exists()).toBe(false);
+    expect(w.find('[data-test="team-error"]').exists()).toBe(false);
+    expect(w.text()).not.toContain(TEXT);
+  });
+
+  it('drops a kept refusal when the team runs again', async () => {
+    const { w } = setup({ paused: true, killHeld: true }, () => { throw new Error(TEXT); });
+    await flushPromises();
+    await w.get('[data-test="team-resume-banner"]').trigger('click');
+    await flushPromises();
+    await w.setProps({ team: { ...(w.props('team') as object), paused: false, killHeld: false } as any });
+    await flushPromises();
+    expect(w.text()).not.toContain(TEXT);
+  });
 });

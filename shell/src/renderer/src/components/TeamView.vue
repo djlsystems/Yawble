@@ -201,6 +201,11 @@ async function act(work: () => Promise<unknown>) {
   }
 }
 
+// A resume the Kill Switch's hold refused leaves its words in `error`; once the hold is cleared or the team is no longer paused they are stale, so they go without a reload.
+watch(() => [props.team.paused, props.team.killHeld], ([paused, killHeld]) => {
+  if ((!paused || !killHeld) && error.value?.includes('Kill Switch is on')) error.value = null;
+});
+
 const tellImages = useImageAttachments();
 const tellPicker = ref<HTMLInputElement | null>(null);
 /** The team's open deliverables a tell can be added to; tellTarget 0 starts a new deliverable. */
