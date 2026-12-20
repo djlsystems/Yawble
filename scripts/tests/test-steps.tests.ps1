@@ -287,13 +287,18 @@ try {
     $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
     $run = if ($runs.Count -eq 1) { Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json } else { $null }
     Check 'all: run.json filter records (all)' $run.filter 'changed:abcdef01 (all)'
-    $env:YAWBLE_TEST_SELECTION_FILE = $null
+    Check 'all, no map: the summary says map missing' ($r.Out -match 'selected all core tests \(map missing\)') 'True'
+    Set-FakeSelection @{ base = 'abcdef0123456789'; mapCommit = $null; all = $false; why = @(); classes = @(@{ cls = 'Y.A.OneTests'; why = 'x' }); stale = $false; staleText = ''; unknown = @(); shellFiles = @() }
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    Check 'no map: the summary is "selected N classes (map missing)"' ($r.Out -match 'selected 1 classes \(map missing\)') 'True'
 
-    # The CLI fails (git exit 3): exit 2, nothing runs. A real CLI call in a folder with no git fails the same way.
+    # The CLI fails (git exit 3): a fake result stands in for it; exit 2, nothing runs.
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-fail'
+    Set-FakeSelection @{ exitCode = 3; stdout = "git failed: fatal: bad revision`n" }
     $r = Invoke-TestPs1 @('-Changed', '-Base', 'no-such-ref-for-test')
     Check 'a CLI failure: exit 2 and nothing runs' "$($r.Code) [$($r.Ran)]" '2 []'
-    Check 'a CLI failure: the message is printed' ($r.Out -match 'test\.ps1: git failed') 'True'
+    Check 'a CLI failure: the message is printed' ($r.Out -match 'test\.ps1: git failed: fatal: bad revision') 'True'
+    $env:YAWBLE_TEST_SELECTION_FILE = $null
     Check 'a CLI failure: no run folder' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 0
     Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 

@@ -24,7 +24,8 @@
 # the changed shell files (no changed shell files: no shell step). The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
-# YAWBLE_TEST_SELECTION_FILE (for scripts/tests/test-changed.tests.ps1 only): a JSON file that replaces the CLI call.
+# YAWBLE_TEST_SELECTION_FILE (for scripts/tests/test-steps.tests.ps1 only): a file that replaces the CLI call, holding
+# the CLI's JSON, or { "exitCode": n, "stdout": "..." } for a failed call.
 param(
     [string[]]$Only,
     [string]$Filter,
@@ -65,13 +66,22 @@ $selectedClasses = @()
 $shellFiles = @()
 $recordFilter = $Filter
 if ($Changed) {
+    $cliOut = ''
+    $cliCode = 0
     if ($env:YAWBLE_TEST_SELECTION_FILE) {
-        $selectionJson = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_SELECTION_FILE
+        # The CLI's result in a file: its JSON, or { "exitCode": n, "stdout": "..." } for a failed call.
+        $fake = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_SELECTION_FILE
+        $fakeResult = $fake | ConvertFrom-Json
+        if ($null -ne $fakeResult.PSObject.Properties['exitCode']) {
+            $cliCode = [int]$fakeResult.exitCode
+            $cliOut = "$($fakeResult.stdout)"
+        } else {
+            $cliOut = $fake
+        }
     } else {
         $cliArgs = @('scripts/test-coverage/cli.mjs', 'select')
         if ($PSBoundParameters.ContainsKey('Base') -and $Base) { $cliArgs += @('--base', $Base) }
         $cliArgs += '--json'
-        $cliOut = ''
         $cliCode = 1
         Push-Location -LiteralPath $root
         $ErrorActionPreference = 'Continue'
@@ -84,12 +94,12 @@ if ($Changed) {
             $ErrorActionPreference = 'Stop'
             Pop-Location
         }
-        if ($cliCode -ne 0) {
-            Write-Host "test.ps1: $($cliOut.Trim())"
-            exit 2
-        }
-        $selectionJson = $cliOut
     }
+    if ($cliCode -ne 0) {
+        Write-Host "test.ps1: $($cliOut.Trim())"
+        exit 2
+    }
+    $selectionJson = $cliOut
     try {
         $selection = $selectionJson | ConvertFrom-Json
     } catch {
@@ -107,26 +117,15 @@ if ($Changed) {
     }
 
     # The summary: how many classes of the map's total, and why each.
-    $mapText = 'map missing'
-    if ($selection.mapCommit) {
-        $total = "$($selection.mapClasses)"
-        $mapDate = "$($selection.mapDate)"
-        try {
-            $map = Get-Content -Raw -LiteralPath (Join-Path $root 'core/tests/coverage-map.json') | ConvertFrom-Json
-            $total = "$($map.classes)"
-            $mapDate = "$($map.date)"
-        } catch {
-            # The selection's own fields (or blanks) stand.
-        }
-        $commit8 = "$($selection.mapCommit)"
-        if ($commit8.Length -gt 8) { $commit8 = $commit8.Substring(0, 8) }
-        $mapText = "of $total (map $commit8 from $mapDate)"
-    }
+    $commit8 = "$($selection.mapCommit)"
+    if ($commit8.Length -gt 8) { $commit8 = $commit8.Substring(0, 8) }
+    $mapText = if ($selection.mapCommit) { "(map $commit8 from $($selection.mapDate))" } else { '(map missing)' }
     if ($selection.all) {
-        Write-Host "selected all core tests ($mapText)"
+        Write-Host "selected all core tests $mapText"
         foreach ($w in @($selection.why)) { Write-Host "all  $w" }
     } else {
-        Write-Host "selected $($selectedClasses.Count) classes $mapText"
+        $of = if ($selection.mapCommit) { " of $($selection.mapClasses)" } else { '' }
+        Write-Host "selected $($selectedClasses.Count) classes$of $mapText"
         foreach ($c in @($selection.classes)) { Write-Host "$($c.cls)  $($c.why)" }
     }
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }

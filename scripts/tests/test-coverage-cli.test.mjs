@@ -107,6 +107,14 @@ test('a missing map runs everything and is not an error', () => {
   const out = JSON.parse(r.stdout);
   assert.equal(out.all, true);
   assert.equal(out.mapCommit, null);
+  assert.equal(out.mapClasses, null);
+  assert.equal(out.mapDate, null);
+});
+
+test('--json carries the map classes count and date', () => {
+  const out = JSON.parse(main(['select', '--json'], deps(fakeGit({ diff: 'M\0docs/x.md\0' }))).stdout);
+  assert.equal(out.mapClasses, 1);
+  assert.equal(out.mapDate, '2026-12-18T10:00:00+00:00');
 });
 
 test("a git failure exits 3 with git's message", () => {

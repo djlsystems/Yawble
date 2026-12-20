@@ -98,6 +98,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
       const result = {
         base,
         mapCommit: map ? map.commit : null,
+        mapClasses: map && Number.isFinite(map.classes) ? map.classes : null,
+        mapDate: map && map.date ? map.date : null,
         all: sel.all,
         why: sel.why,
         classes: sel.classes,
