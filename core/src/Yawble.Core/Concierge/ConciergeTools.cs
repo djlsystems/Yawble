@@ -235,6 +235,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.ListTool => await HostTaskListAsync(a, ct),
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(a, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
+                ConciergeHostTasks.TestRunsTool => await TestRunsAsync(args, ct),
                 ConciergeHostTasks.RequestTool => await ProgramRequestAsync(a, ct),
                 ConciergeReleaseSetup.Tool => await ReleaseSetupAsync(a, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),
@@ -328,6 +329,13 @@ public sealed class ConciergeTools(
         var tasks = HostTasks();
         var teams = await bus.TeamsAsync(ct);
         return tasks.Status(args, name => TeamNames.Find(teams, t => t.Name, name)?.Id);
+    }
+
+    private async Task<string> TestRunsAsync(JsonObject args, CancellationToken ct)
+    {
+        var tasks = HostTasks();
+        var teams = await bus.TeamsAsync(ct);
+        return tasks.TestRuns(args, name => TeamNames.Find(teams, t => t.Name, name)?.Id);
     }
 
     private async Task<string> UiText(string method, TeamSummary team, JsonObject p, string done, CancellationToken ct)

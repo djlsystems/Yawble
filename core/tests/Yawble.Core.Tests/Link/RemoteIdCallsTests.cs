@@ -199,7 +199,7 @@ public class RemoteIdCallsTests
         "integrations.apiEnable", "integrations.emailEnable", "integrations.emailPolicy", "integrations.emailPolicySet",
         "integrations.mcpEnable", "integrations.mcpSaveRule", "integrations.watches", "integrations.saveWatch",
         "integrations.enable", "integrations.saveRule", "integrations.asks", "integrations.taskRuns",
-        "tasks.list", "tasks.preview", "tasks.save", "tasks.delete", "tasks.revoke", "tasks.alwaysAllow", "tasks.runNow", "tasks.runs", "tasks.asks",
+        "tasks.list", "tasks.preview", "tasks.save", "tasks.delete", "tasks.revoke", "tasks.alwaysAllow", "tasks.runNow", "tasks.runs", "tasks.testRuns", "tasks.asks",
         "bus.decisions", "bus.answer", "bus.oldDecisions", "bus.closeObsolete",
         "bus.deliverables", "bus.closeDeliverable", "bus.stopDeliverable", "bus.nudgeDeliverable", "deliverables.list",
         "docs.list", "docs.read", "docs.write", "docs.upload", "docs.mkdir", "docs.rename", "docs.delete", "docs.moveToBacklog", "docs.folder",

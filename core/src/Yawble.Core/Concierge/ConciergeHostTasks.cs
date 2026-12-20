@@ -20,9 +20,9 @@ namespace Yawble.Core.Concierge;
 /// </summary>
 public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 {
-    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool;
+    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool, TestRunsTool = HostTaskRpc.TestRunsTool;
 
-    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool, ConciergeReleaseSetup.Tool];
+    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool, TestRunsTool, ConciergeReleaseSetup.Tool];
 
     /// <summary>How many lines of output an Update and host_task_status show (the full log is named with them).</summary>
     public const int TailLines = 30;
@@ -140,6 +140,15 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             : $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");
     }
 
+    /// <summary>test_runs: the run records of one team (<c>team</c>) or, with no team, of every team.</summary>
+    public string TestRuns(JsonObject args, Func<string, long?> teamIdOf)
+    {
+        long? teamId = null;
+        if (args["team"] is JsonValue v && v.TryGetValue<string>(out var team) && !string.IsNullOrWhiteSpace(team))
+            teamId = teamIdOf(team) ?? throw new ArgumentException($"there is no team '{team}'");
+        return HostTaskRpc.TestRuns(Service, teamId, args);
+    }
+
     /// <summary>Where a run stands: its state, exit code, duration and the end of its log (live while it runs).</summary>
     public string Status(JsonObject args, Func<string, long?> teamIdOf)
     {
@@ -230,6 +239,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("run", "integer", "The run's number (from host_task_run or host_task_list).", false),
             ("team", "string", "The team's name (with task).", false),
             ("task", "string", "The task's name (with team).", false));
+        yield return HostTaskRpc.TestRunsDefinition(withTeam: true);
         yield return ConciergeReleaseSetup.Definition();
     }
 

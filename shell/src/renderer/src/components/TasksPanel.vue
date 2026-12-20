@@ -15,6 +15,7 @@ import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
 import ProgramOptionsForm from './ProgramOptionsForm.vue';
 import TaskAskCard from './TaskAskCard.vue';
+import TestRunsList from './TestRunsList.vue';
 
 /**
  * Programs agents may run: per team, what the person allowed to run on this computer, outside the sandbox. Each entry
@@ -294,6 +295,8 @@ onMounted(load);
         </div>
       </div>
     </div>
+
+    <TestRunsList v-if="loaded && teamId !== null" :key="`${teamId}:${runs.length}:${runs[0]?.id ?? ''}`" :api="api" :team-id="teamId" />
 
     <h4>Recent runs</h4>
     <p v-if="!runs.length" class="muted small">No runs yet.</p>

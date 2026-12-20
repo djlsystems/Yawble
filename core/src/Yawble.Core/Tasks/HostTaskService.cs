@@ -341,7 +341,23 @@ public sealed class HostTaskService
         {
             var text = ReusedText(passed);
             _store.Call(task, member, deliverable, "allow", $"reused run {passed.Id}", null, Actor.Current);
+            // The request leaves its own row (reused, nothing ran); the answer still names the run that really passed.
+            _store.InsertReused(task, passed, member, deliverable > 0 ? deliverable : null, causationSeq > 0 ? causationSeq : null, Actor.Current);
             return new TaskRequestResult(RequestKind.Reused, text, RunId: passed.Id) { Message = text };
+        }
+
+        // A deliverable that already had the program run as often as its cap allows: only the person's yes starts another run.
+        if (CapReached(task, deliverable) is { } capNote)
+        {
+            if (!mayAsk)
+            {
+                _store.Call(task, member, deliverable, "deny", "run cap", null, Actor.Current);
+                return Refused(task, 0, $"{capNote} {MemberMayNotAsk}");
+            }
+            var capAsk = await CreateAskAsync(task, eval!, fill!, _store.Approval(task.Id), member, $"{reason} ({capNote})", deliverable, causationSeq, ct, askerKind, runAnyway, capNote);
+            _store.Call(task, member, deliverable, "asked", "run cap", null, Actor.Current);
+            return new TaskRequestResult(RequestKind.Asked,
+                $"asked: {capNote} The person decides (request {capAsk}); only their yes starts another run, runAnyway does not. You will be woken with the answer in this deliverable. Do other work or end your turn; do not ask again.", capAsk);
         }
 
         var approval = _store.Approval(task.Id);
@@ -383,6 +399,19 @@ public sealed class HostTaskService
         _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
             $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+    }
+
+    /// <summary>
+    /// "program X already ran N times in this deliverable (the cap is N)" when the program has a cap and the deliverable has executed that
+    /// many runs of it already (reused rows, refused and not-run requests are not counted); null: no cap, none reached, or no deliverable.
+    /// </summary>
+    private string? CapReached(HostTask task, long deliverable)
+    {
+        if (task.Def.MaxRunsPerDeliverable is not { } cap || deliverable <= 0) return null;
+        var count = _store.ExecutedRuns(task.TeamId, task.Def.Name, deliverable);
+        return count >= cap
+            ? $"program {task.Def.Name} already ran {count} time{(count == 1 ? "" : "s")} in this deliverable and its cap is {cap} run{(cap == 1 ? "" : "s")} per deliverable."
+            : null;
     }
 
     /// <summary>Where the person can add a program themselves, as the refusal says it.</summary>
@@ -553,7 +582,7 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf],
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf], MaxRunsPerDeliverable = r.MaxRunsPerDeliverable,
         };
     }
 
@@ -602,10 +631,12 @@ public sealed class HostTaskService
     /// <c>params</c>), <c>params</c> and the <c>values</c> passed, which an approval runs with.
     /// </summary>
     private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
-        CancellationToken ct, string? askerKind = null, bool runAnyway = false)
+        CancellationToken ct, string? askerKind = null, bool runAnyway = false, string? capNote = null)
     {
         var detail = new JsonObject
         {
+            // The run cap this request waits on (only the person's yes starts the run).
+            ["cap"] = capNote,
             // Run anyway: once allowed, the run joins no other run and folds into none.
             ["runAnyway"] = runAnyway ? true : null,
             ["commit"] = eval.Commit, ["program"] = eval.ProgramResolved, ["workdir"] = eval.WorkdirPath, ["args"] = new JsonArray(fill.Args.Select(a => (JsonNode?)a).ToArray()),
@@ -687,7 +718,7 @@ public sealed class HostTaskService
         {
             _store.CloseAsk(askId, "declined", ReplacedNote, who);
             var fresh = await CreateAskAsync(task, eval, fill!, _store.Approval(task.Id), ask.Member, ask.Reason, ask.Deliverable, ask.CausationSeq, ct, AskerKindOf(ask),
-                RunAnywayOf(ask));
+                RunAnywayOf(ask), CapNoteOf(ask));
             await WakeAsync(ask, $"Request {askId} for task {task.Def.Name} went stale (the base branch or the task changed before the person decided), so nothing ran. "
                 + $"A fresh request {fresh}, showing what changed, waits for the person.");
             return new TaskRequestResult(RequestKind.Asked,
@@ -729,6 +760,14 @@ public sealed class HostTaskService
         return new TaskRequestResult(RequestKind.Started, $"started: run {runId} of task {task.Def.Name}{fill!.Shown}{(always ? " (Always for this team stored)" : "")}{Line(behind)}", askId, runId);
     }
 
+    /// <summary>The run cap a waiting request waits on (its detail's "cap"); null when it is not a cap request.</summary>
+    private static string? CapNoteOf(TaskAskRow ask)
+    {
+        if (ask.DetailJson is null) return null;
+        try { return JsonNode.Parse(ask.DetailJson)?["cap"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null; }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     /// <summary>Whether a waiting request asked to run anyway (its detail's "runAnyway").</summary>
     private static bool RunAnywayOf(TaskAskRow ask)
     {
@@ -756,7 +795,7 @@ public sealed class HostTaskService
             _store.Call(task, ask.Member, ask.Deliverable, "declined", null, null, who);
             DropIfNeverAllowed(task.Id); // a request the person does not allow leaves nothing allowed and nothing listed
         }
-        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, $"The person declined your request to run task {ask.TaskName} (request {askId})"
+        await WakeAsync(new TaskWake(ask.TeamId, ask.Member, ask.Deliverable, ask.CausationSeq, (CapNoteOf(ask) is { } cap ? $"The person declined to run task {ask.TaskName} again (request {askId}): {cap} Nothing ran." : $"The person declined your request to run task {ask.TaskName} (request {askId})")
             + (string.IsNullOrWhiteSpace(note) ? "." : $": {note.Trim()}") + " Do not try another way; carry on without it or say what you need.") { Declined = true });
     }
 
