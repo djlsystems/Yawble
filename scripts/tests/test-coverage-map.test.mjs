@@ -88,3 +88,35 @@ test('writeMap output is stable', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { runAll } from '../test-coverage/build-map.mjs';
+
+test('runAll runs at most n at once and records failures and timeouts as alwaysRun', async () => {
+  let active = 0;
+  let peak = 0;
+  const files = new Map([['core/src/A.cs', new Set([1])]]);
+  const run = async (cls) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 5));
+    active--;
+    if (cls === 'T.Bad') return { code: 1, timedOut: false, files: null };
+    if (cls === 'T.Slow') return { code: null, timedOut: true, files: null };
+    return { code: 0, timedOut: false, files };
+  };
+  const classes = ['T.A', 'T.Bad', 'T.B', 'T.Slow', 'T.C', 'T.D', 'T.E'];
+  const got = await runAll(classes, 3, run);
+  assert.equal(peak, 3);
+  assert.deepEqual(got.map((g) => g.cls), classes);
+  assert.equal(got[0].files, files);
+  assert.deepEqual(got[1], { cls: 'T.Bad', files: null, error: 'failed alone: exit 1' });
+  assert.deepEqual(got[3], { cls: 'T.Slow', files: null, error: 'timed out alone' });
+  const { map } = buildMap({ commit: 'c', date: 'd', perClass: got });
+  assert.deepEqual(map.alwaysRun.map((a) => [a.class, a.reason]), [['T.Bad', 'failed alone: exit 1'], ['T.Slow', 'timed out alone']]);
+});
+
+test('coveredOnly drops files with no covered line and generated obj files', async () => {
+  const { coveredOnly } = await import('../test-coverage/build-map.mjs');
+  const got = coveredOnly(new Map([['a.cs', new Set([1])], ['b.cs', new Set()], ['x/obj/Debug/g.cs', new Set([2])]]));
+  assert.deepEqual([...got.keys()], ['a.cs']);
+});
