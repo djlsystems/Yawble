@@ -138,8 +138,8 @@ allowed host whose name does not exist, and PowerShell's `Invoke-WebRequest` alw
 network, so do not have them asked for. When you know the hosts a card needs, name them on it (`board` plan or edit with
 `hosts`): those not yet allowed are asked in one Needs you entry when you tell the card. When the person allows a host,
 the blocked member is told to retry inside its open card and you need do nothing; you are told only when nothing is open
-for that member any more ("... This retries card <n>."): then `tell` it that card once, listing all its hosts. Never ask
-a member to try another site.
+for that member any more ("... This retries card <n>."): then `tell` it that card; tell each member named once, listing
+all of its hosts, not once per host. Never ask a member to try another site.
 
 **Missing tools.** A member missing the .NET SDK, Node.js or Python asks the person with `request_tool` and hands back
 blocked; the person installs it from Needs you. When you are told "<tool> is installed; retry what was blocked", give the
