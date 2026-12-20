@@ -273,6 +273,14 @@ Every class in the `RealSandboxCollection` and `RealSandboxGuardrailCollection` 
 `CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. `scripts/release.ps1` runs the plain full
 command, so the release check includes them.
 
+Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the file named
+by the `YAWBLE_PASSED_RUNS` environment variable (UTF-8 JSON, an array of
+`{"program","commit","run","inputHash","result":"passed"}`, holding only records whose inputs match this commit). A passed
+entry for `<name>` skips core and the log says `Core suite skipped: reused: passed on <commit> in run T<run>, inputs
+identical`. The order is: `-SkipCore "<reason>"` wins, then `-RunCore` (core runs), then a matching entry, else core
+runs. With no variable, or a missing or malformed file, core runs and one line says why. Without `-CoreProgram` there is no
+lookup.
+
 To see where a core test run spends its time, write a TRX result file (it holds each test's duration) and print the
 slowest tests and the total per class from it. Keep result files outside the repository:
 
