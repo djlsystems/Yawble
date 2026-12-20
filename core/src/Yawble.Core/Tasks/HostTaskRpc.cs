@@ -48,6 +48,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),
+                "tasks.testRuns" => TestRunsRpc(p),
                 "tasks.runs" => Runs(Opt(p, "teamId"), (int)(Opt(p, "limit") ?? 50)),
                 _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
             };
@@ -455,6 +456,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     /// </summary>
     public static string TestRuns(HostTaskService service, long? teamId, JsonObject args)
     {
+        var rows = TestRunRows(service, teamId, args);
+        return rows.Count == 0 ? "No run record matches." : rows.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>The rows <c>test_runs</c> answers, as an array (empty when none match): what <c>tasks.testRuns</c> gives the window.</summary>
+    public static JsonArray TestRunRows(HostTaskService service, long? teamId, JsonObject args)
+    {
         var allowed = new[] { "team", "program", "deliverable", "commit", "inputHash", "since", "result", "limit" };
         if (args.Select(kv => kv.Key).FirstOrDefault(k => !allowed.Contains(k)) is { } extra)
             throw new ArgumentException($"{TestRunsTool} has no '{extra}': it takes {string.Join(", ", allowed)}");
@@ -470,14 +478,21 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ? at : throw new ArgumentException("'since' is a time such as 2026-12-20T09:00:00Z");
         var limit = (int)Math.Clamp(Opt(args, "limit") ?? TestRunsDefault, 1, TestRunsMax);
         var rows = service.Store.RunRecords(new RunRecordFilter(Text("program"), teamId, Opt(args, "deliverable"), commit, Text("inputHash"), since, result), limit);
-        return rows.Count == 0
-            ? "No run record matches."
-            : new JsonArray(rows.Select(r =>
-            {
-                var json = RunJson(r);
-                json["run"] = service.ShownRun(r.TeamId, r.Id);
-                return (JsonNode?)json;
-            }).ToArray()).ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return new JsonArray(rows.Select(r =>
+        {
+            var json = RunJson(r);
+            json["run"] = service.ShownRun(r.TeamId, r.Id);
+            json["deliverable"] = r.Deliverable is > 0 ? r.Deliverable : null;
+            return (JsonNode?)json;
+        }).ToArray());
+    }
+
+    /// <summary>tasks.testRuns: teamId (optional) plus the <c>test_runs</c> filters; an array of rows, newest first.</summary>
+    private JsonNode TestRunsRpc(JsonObject? p)
+    {
+        var args = new JsonObject();
+        foreach (var kv in p ?? []) if (kv.Key != "teamId") args[kv.Key] = kv.Value?.DeepClone();
+        return TestRunRows(tasks, Opt(p, "teamId"), args);
     }
 
     /// <summary>

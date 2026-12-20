@@ -59,6 +59,29 @@ public class TestRunsToolTests
     }
 
     [Fact]
+    public async Task TheWindowsRpc_AnswersAnArrayOfRowsForATeam_AndRefusesAnAgent()
+    {
+        using var f = new TaskFixture();
+        var (_, bad) = await TwoRuns(f);
+        var rpc = new HostTaskRpc(f.Svc, _ => ["main"]);
+
+        using (Actor.Use(Actor.Window))
+        {
+            var rows = (await rpc.DispatchAsync("tasks.testRuns", new JsonObject { ["teamId"] = f.TeamId }, Ct))!.AsArray();
+            Assert.Equal(["bad", "build"], Runs(rows));
+            Assert.Equal(f.Svc.ShownRun(f.TeamId, bad.Id), rows[0]!["run"]!.GetValue<string>());
+            Assert.True(rows[0]!.AsObject().ContainsKey("deliverable"));
+            var failed = (await rpc.DispatchAsync("tasks.testRuns", new JsonObject { ["teamId"] = f.TeamId, ["result"] = "failed", ["limit"] = 1 }, Ct))!.AsArray();
+            Assert.Equal(["bad"], Runs(failed));
+            Assert.Empty((await rpc.DispatchAsync("tasks.testRuns", new JsonObject { ["teamId"] = f.TeamId + 1 }, Ct))!.AsArray());
+            var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.testRuns", new JsonObject { ["result"] = "green" }, Ct));
+            Assert.Equal("bad_params", ex.Code);
+        }
+        using (Actor.Use(new Actor(Actor.Agent, null)))
+            await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("tasks.testRuns", new JsonObject(), Ct));
+    }
+
+    [Fact]
     public async Task BadArguments_AreRefused()
     {
         using var f = new TaskFixture();

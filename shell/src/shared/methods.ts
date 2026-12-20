@@ -19,7 +19,7 @@ import type {
   GitStatus, GlobalPolicyDoc, Goal, GoalAssignAnswer, GoalDeleteAnswer, GoalsListAnswer, GuardrailState, HostProblem,
   HostTaskInfo, IntegrationAsk, LinkStatus, LogPage, LogPrunePreview, LogSourceInfo, LogWho,
   ComputerPolicyDoc, McpServerInfo, MemberPolicyView, MemberRow, MergePreview, NetworkAnswer, NetworkAsk, OAuthDiscoverResult, OldDecision,
-  OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun,
+  OAuthSignInResult, Overview, RestoreStatus, RoleRow, Skill, SkillVersion, TaskPreview, TaskRun, TestRunRow,
   TeamDefaults, TeamDefaultsSaved, TeamFolders, TeamGitResult, TeamGitStatus, TeamHireRow, TeamHosts, TeamLessons, TeamQuiet,
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
@@ -612,6 +612,8 @@ export const CORE_METHODS = {
   'tasks.runNow': m<{ teamId: TeamUid; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: HostRunId }, HostRunView>(),
   'tasks.runs': m<{ teamId?: TeamUid; limit?: number }, TaskRun[]>(),
+  // The records of runs that ended, newest first; same filters as the test_runs tool.
+  'tasks.testRuns': m<{ teamId?: TeamUid; program?: string; deliverable?: number; commit?: string; inputHash?: string; since?: string; result?: 'passed' | 'failed' | 'stopped'; limit?: number }, TestRunRow[]>(),
   'tasks.save': m<{ teamId: TeamUid; def: TaskDefInput }, { ok: true; id: number }>(),
   'tasks.stop': m<{ runId: HostRunId }, TaskStopAnswer>(),
 

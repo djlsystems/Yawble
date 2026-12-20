@@ -53,7 +53,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
             : method == "runs.processes" ? IdentKind.BusRun
             : method.StartsWith("teams.release", StringComparison.Ordinal) ? IdentKind.HostTaskRun
             : null;
-        IdentKind? own = method is "tasks.runs" or "tasks.run" or "integrations.taskRuns" ? IdentKind.HostTaskRun
+        IdentKind? own = method is "tasks.runs" or "tasks.testRuns" or "tasks.run" or "integrations.taskRuns" ? IdentKind.HostTaskRun
             : method is "scripts.runs" or "scripts.runGet" ? IdentKind.ScriptRun
             : method is "board.card" or "board.move" or "board.edit" or "board.comment" ? IdentKind.Card
             : method is "bus.deliverables" or "bus.closeDeliverable" or "bus.nudgeDeliverable" or "bus.deliverableExtend" or "deliverableExtend" ? IdentKind.Deliverable

@@ -930,6 +930,16 @@ export interface TaskRun {
   /** Folded into another run, whose result it gets; null otherwise, absent from an older core. */
   coveredBy?: CoveredBy | null;
 }
+/**
+ * One row of tasks.testRuns: the record of a host run that ended (a TaskRun plus what its result depends on). run: the run as
+ * shown ("ENG-T197"); deliverable: the one it was asked in, as shown, or null; reused: true when the run was answered
+ * with an earlier pass (absent from a core that does not say).
+ */
+export interface TestRunRow extends TaskRun {
+  run: string; deliverable: string | number | null; inputHash: string | null; testedCommit: string | null;
+  result: 'passed' | 'failed' | 'stopped' | null; durationMs: number | null; testsPassed: number | null; testsFailed: number | null;
+  reused?: boolean;
+}
 export interface HostTaskInfo {
   id: number; def: HostTaskDef; commandLine: string; approval: 'asks' | 'always' | 'always-but-changed'; approvedAt: string | null; approvedCommit: string | null;
   approvedBy: string | null; programResolved: string | null; commit: string | null; pinned: string[]; warnings: string[]; problem: string | null;

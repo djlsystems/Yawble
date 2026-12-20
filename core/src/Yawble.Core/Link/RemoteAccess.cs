@@ -158,7 +158,7 @@ public static class RemoteAccess
             "integrations.list", "integrations.asks", "integrations.calls", "integrations.checklist", "integrations.connectionAttention",
             "integrations.connections", "integrations.discoverStatus", "integrations.mcpList", "integrations.apiList", "integrations.watches",
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
-            "tasks.list", "tasks.asks", "tasks.runs",
+            "tasks.list", "tasks.asks", "tasks.runs", "tasks.testRuns",
             // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
             "tasks.run",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
