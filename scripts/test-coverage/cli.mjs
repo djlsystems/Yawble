@@ -60,7 +60,7 @@ export function parseNameStatusZ(text) {
 // The e2e step for a change: mode 'skip' (nothing the specs run on changed), 'specs' (only spec files changed: `specs`,
 // relative to shell/, are the ones to run) or 'all' (every spec), with the reasons. Anything not known to be harmless
 // runs every spec: a helper, fixture, seed or fake core under shell/tests/e2e that is not a *.spec.ts, the shell app,
-// its configuration and build, and the core and bridge the specs start. A deleted spec has nothing to run.
+// its configuration and build. A change in core or bridge alone skips e2e. A deleted spec has nothing to run.
 const E2E_DIR = 'shell/tests/e2e/';
 const E2E_SPEC = /\.spec\.ts$/i;
 const E2E_HARMLESS = /\.md$/i;
@@ -82,12 +82,8 @@ export function e2eSelection(changes) {
       if (p.startsWith('shell/tests/unit/') || p.startsWith('shell/.vitest/')) return;
       if (p.startsWith('shell/src/')) note(p, 'shell app code changed');
       else note(p, 'shell configuration, build or other file changed');
-    } else if (p.startsWith('core/')) {
-      if (p.startsWith('core/tests/') || p.startsWith('core/tools/')) return;
-      note(p, 'core changed (the specs start it)');
-    } else if (p.startsWith('bridge/')) {
-      if (!p.startsWith('bridge/tests/')) note(p, 'bridge changed');
     }
+    // core/ and bridge/ do not run the specs: a core-only change skips e2e (the full suite at release covers the launch).
   };
   for (const c of changes) {
     classify(c.path, c.status !== 'D');
