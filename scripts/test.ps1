@@ -223,6 +223,20 @@ try {
                 break
             }
         }
+        if ($code -eq 0 -and $step.Prepare) {
+            Write-Host "Preparing the $label step: $($step.Prepare -join ' ')"
+            Push-Location -LiteralPath $root
+            try {
+                & $step.Prepare[0] @($step.Prepare | Select-Object -Skip 1)
+                $code = $LASTEXITCODE
+            } catch {
+                Write-Host "The $label preparation could not start: $($_.Exception.Message)"
+                $code = 1
+            } finally {
+                Pop-Location
+            }
+            if ($code -ne 0) { Write-Host "The core build failed (exit code $code); the $label step fails with it, no spec ran." }
+        }
         if ($code -eq 0) {
             $program = $step.Command[0]
             $arguments = @($step.Command | Select-Object -Skip 1)
