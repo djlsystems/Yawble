@@ -158,8 +158,8 @@ if (mail.messages.length) await saved.set('lastId', mail.messages.at(-1).id);
 throws naming the address, and with none allowed nothing can be sent. Give each address as its own string (`to:
 ['a@example.com', 'b@example.com']`), bare: no display name, no list in one string, no line break in it or in the
 subject. `attach` takes full paths of files in the team's documents or a folder granted to the script, within the
-mailbox's size cap; a link is not followed. A team sends at most the daily cap (50 by default) through a mailbox in 24
-hours, and one run at most the run cap (10); past either the call throws. Where the person chose "ask first", the send
+mailbox's size cap; a link is not followed. A team sends at most the daily cap (100 by default) through a mailbox in 24
+hours, and one run at most the run cap (20 by default); past either the call throws. Where the person chose "ask first", the send
 waits for their approval in Needs you; declined, it throws with their note. A Test run sends nothing and logs
 `[test run] would send to <recipients>: <subject>`.
 
@@ -208,8 +208,9 @@ A run is one process. When the app restarts, a run a trigger, a tell or an agent
 - A host task is not either: a run that starts again starts the task again. Set a `saved` value when it is done.
 - One run of a script goes at a time. A trigger that fires while it runs is skipped; a folder trigger's changes are
   kept and arrive together in the next run.
-- A few script runs go at once on the computer (four unless the person set another number in Settings > Scripts); a
-  run over the number waits its turn, and its output starts with "waiting for a script slot".
+- A few script runs go at once on the computer (eight unless the person set another number in Settings > Scripts); a
+  run over the number waits its turn, and its output starts with "waiting for a script slot". A run may also wait for
+  memory; its output then starts with "waiting for memory".
 - Poll with an every or cron trigger and a short run, not with a loop that sleeps: a loop holds a run slot and starts
   over after a restart.
 - A run has no timeout unless the person sets one; the time it waits on an agent, on the person's approval, on a

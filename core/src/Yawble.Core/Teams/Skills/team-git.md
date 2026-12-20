@@ -12,8 +12,7 @@ roles: [manager, member]
 ```
 
 `<team>` in a branch name is the team's slug, the same in `team/<team>` and `members/<team>/<you>`, so two teams on one
-repository never share a member branch. A clone still on an older `members/<you>` branch is moved to the new name by the
-app at the member's next start, with its commits.
+repository never share a member branch.
 
 - You commit on your own branch only. When your run ends, the app fetches your branch into the team's
   repository and the shared view, and pushes it to the team repository's origin if there is one (never main,
@@ -32,6 +31,13 @@ git fetch "$env:YAWBLE_TEAM_BUNDLE" members/<team>/developerpriya # FETCH_HEAD =
 git log --oneline -5 FETCH_HEAD                     # what you got
 git merge --no-edit FETCH_HEAD                      # bring it into your branch (a tester usually does this)
 ```
+
+Fetch by the full ref name and check what you got: `git fetch "$env:YAWBLE_TEAM_BUNDLE" refs/heads/<branch>`, then
+`git rev-parse FETCH_HEAD` must be the commit you were told (a short name can resolve to another, older ref). Your clone
+has no local copy of the base branch: fetch it from the bundle the same way and use FETCH_HEAD.
+Before testing a teammate's commit, list what it changes against the base (`git diff --name-status <base>..<sha>`):
+every added or deleted file belongs to the cards under test. An older commit carried along is reported, not tested
+around.
 
 To list every branch in the shared view: `git bundle list-heads "$env:YAWBLE_TEAM_BUNDLE"`.
 To look at history without fetching: `git --git-dir="$env:YAWBLE_TEAM_REPO" log --oneline -5 members/<team>/developerpriya`.
@@ -64,3 +70,11 @@ say so with `blocked` (or tell your Manager) rather than guessing.
   (`git commit --amend` for the last one; for older ones `git reset --soft <the commit before them>` and commit again,
   the one reset allowed), then hand back again.
 - Keep build output (bin/, obj/, node_modules/) out of commits with a .gitignore.
+- Never reset or rebase your member branch, and never amend a commit an earlier run delivered: the app brings your
+  branch in only if its new tip merges cleanly with the copy it already has. Merge instead. To drop an old tip whose
+  commits are already on the target (`git cherry -v HEAD <old tip>` shows each as `-`), record it with
+  `git merge -s ours --no-edit <old tip>`.
+- Before you hand back, fetch your own branch from the bundle again and merge it if the app synced the base into it
+  meanwhile; otherwise the app cannot bring your work in.
+- Resolve a "take their side" conflict with `git checkout <sha> -- <file>`, then compare `git diff --stat` with and
+  without `--ignore-cr-at-eol`: a hand-made resolve can rewrite every line ending.

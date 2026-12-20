@@ -9,13 +9,16 @@ A skill is a procedure an agent loads when it needs it (`skills_list`, then `ski
 their own in the app under Settings, then Skills. A good skill captures something reusable, not the story of
 one run.
 
+A skill may be the person's for every team or for one team only. A team's own lessons (`team_retros`,
+`lessons-<topic>`) are written by its Manager's retrospectives, not by hand here.
+
 ## Shape
 
 ```
 ---
 name: <kebab-case-name>
 description: <one line: when to load it>
-roles: [manager] | [member] | [manager, member]
+roles: [manager] | [member] | [manager, member] | [any]
 ---
 # Title
 ```

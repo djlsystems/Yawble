@@ -8,8 +8,8 @@ roles: [any]
 You run in a sandbox on the person's own computer. The tools the person installed are on your PATH, read-only:
 
 - **git**, always.
-- **.NET SDK** (`dotnet`) when installed: `dotnet new console -o <name>`, `dotnet build`, `dotnet test`,
-  `dotnet run`. NuGet's package folder is in your home. Building a project that uses no NuGet packages works
+- **.NET SDK** (`dotnet`) when installed: `dotnet new console -o <name>`, `dotnet build`, `dotnet run`;
+  for tests, see Windows and macOS below. NuGet's package folder is in your home. Building a project that uses no NuGet packages works
   offline; a package download works only if the person allowed `api.nuget.org` in the agent's network policy.
 - **Node.js** (`node`, `npm`) and **Python** (`python`) when installed. Package downloads need the registry host
   allowed by the person, like NuGet.
@@ -33,6 +33,9 @@ as soon as that command finishes.
 A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
 the commit under test (on a team with no tester, the Manager's, once over the merged work). This holds for any
 repository and toolchain (`dotnet test`, `npm test`, `docker build`, ...).
+The lease passes to the next in line after 30 minutes: run a longer suite in parts that each finish well inside that.
+A run that ends while queued leaves the queue, so commit first and wait with `lease` action wait, never by ending
+your turn.
 
 ## Windows
 
@@ -51,6 +54,12 @@ repository and toolchain (`dotnet test`, `npm test`, `docker build`, ...).
   runner and testhost talk over one. Do not wait it out or retry. Use xUnit v3 / Microsoft.Testing.Platform: build
   (`dotnet build <test project>`), then `dotnet exec bin\Debug\<tfm>\<Project>.dll` with the runner's own options
   (`-class`, `-method`, `-namespace`).
+- Git's own bundled Unix tools (`grep.exe`, `sed.exe` and the like in Git's `usr\bin`) die at start in the sandbox like
+  Git Bash: search with `git grep` or `Select-String` instead.
+- A shell tool may report a non-zero exit code for a command that worked (a native program writing to stderr). Read
+  the output before running it again; check git results with `git rev-parse HEAD` or `git log -1`, not the exit code.
+- Read a large log with `Select-String -Path <log> -Pattern ...` or `Get-Content <log> -Tail 100`, never the whole
+  file; keep logs in your temp folder or the team's documents, not in your clone.
 
 ## macOS
 
@@ -97,6 +106,8 @@ When your work needs a host that is refused (NuGet's `api.nuget.org` for `dotnet
    "registry.npmjs.org"]`) and one line on what they are for ("restore NuGet and npm packages for the tests"). They
    are one Needs you entry the person answers with one click; one call per host makes them answer again and again.
    The refusal itself already put the host in the person's Needs you; your reason tells them why.
+   Before you ask, find the final hosts: `curl.exe -sI <url>` shows a redirect (a bare domain to www), and a page may
+   load its data from another host. Ask for all of them in that one call.
 2. Then hand back as `blocked` on those hosts, saying what is waiting for them. A host the person allows is reachable
    from your next run, not the one that was refused; when it is allowed you are told to retry, in the same card (the
    Manager is told instead once that card is done or its deliverable has ended).

@@ -23,6 +23,9 @@ offer, within what the person's network policy allows. Say plainly what you coul
 3. Wait until it answers before you test, and give up after a minute with the log's tail:
    `Invoke-WebRequest http://127.0.0.1:3100/ -UseBasicParsing` in a short loop.
 
+On macOS your run can open a local port only when the team setting "Allow localhost (macOS)" is on (Team settings >
+Network); if starting the app fails with a permission error, tell your Manager in one line rather than work around it.
+
 On macOS and Linux your shell is sh, not PowerShell: start it with
 `nohup npm run dev -- --port 3100 > app.log 2> app.err & echo $! > app.pid`, find a free port with `lsof -iTCP -sTCP:LISTEN`,
 check with `curl -fsS http://127.0.0.1:3100/`, and stop it with `kill "$(cat app.pid)"`.
@@ -31,13 +34,16 @@ check with `curl -fsS http://127.0.0.1:3100/`, and stop it with `kill "$(cat app
 
 In this order, and go as far as you can:
 
-- **The project's own tests** (`dotnet test`, `npm test`), including any integration tests that start the app.
+- **The project's own tests**, with the command the repository documents (for .NET, the route in the `dev-tools`
+  skill, not plain `dotnet test`), including any integration tests that start the app.
 - **HTTP checks** with `Invoke-WebRequest` or `curl.exe`: status codes, redirects, that a page contains the
   text a person should see, that an API returns the JSON you expect. Save what you fetched when it helps.
 - **A browser**, only if the project has one set up, e.g. Playwright in its `package.json`. Use the project's
   Playwright tests when they exist; otherwise a short script: open the page, act, assert what a person would
   see. Run headless. Set the viewport for layout checks (390 wide for a phone). A single-page app is blank at
-  first load: wait for an element you expect before you assert or screenshot.
+  first load: wait for an element you expect before you assert or screenshot. A browser may not start in the
+  sandbox at all: if it fails to launch, do not retry or look for another browser; report that browser checks and
+  screenshots need the person's own computer.
 
 Installing Playwright or its browser needs the npm registry and the browser download hosts allowed in the
 network policy. If a download is refused, do not try another source: test with HTTP checks and the project's

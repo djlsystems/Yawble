@@ -14,8 +14,8 @@ Work in your own clone, on your branch `team/<team>`. Quote every path.
 
 1. `status`: nobody is still running or queued on this deliverable. If someone is, end your turn; you will be
    woken when that run ends.
-2. `board` with `action: show`: every card of this deliverable is Done, or you are leaving it undone on purpose
-   and will say why. A card in Needs You means the person still owes an answer: do not declare over it.
+2. `board` with `action: show`: every card of this deliverable is Done; a card in Needs You means the person still
+   owes an answer: do not declare over it.
    On a team with a tester, every verify card was run by the tester; a developer's report does not close one.
    If you move one to Done that the tester did not run, give the reason in `note` on `board` `action: move`
    ("no tester on this team", "the person asked to skip testing"). The app refuses the move without a `note`,
@@ -34,9 +34,11 @@ Work in your own clone, on your branch `team/<team>`. Quote every path.
 
 ## Verify
 
-Build and run the tests on your merged branch (`dotnet test`, `npm test`, whatever the repository uses).
-Members tested their own branches, not the merge. If the tests fail, the work is not finished: tell the
-member whose change broke it what failed and how to reproduce it.
+When your branch is exactly a commit the tester passed (a fast-forward to it), it is checked: do not run it again.
+When merging made a new commit (several members' work together, or a conflict you sent back and they resolved), that
+commit is unchecked: give the tester one verify card for it, or on a team with no tester run the repository's tests on
+it once yourself, under the heavy-work lease, with the test command the repository documents. If they fail, the work
+is not finished: tell the member whose change broke it what failed and how to reproduce it.
 
 ## Report
 
@@ -44,10 +46,16 @@ When the work is more than a line or two, write a short report into `YAWBLE_TEAM
 asked, what was delivered, how it was checked, what was left out and why. The folder is not
 in your clone, so nothing there is committed.
 
+When the brief lists documents to deliver, check each file exists in `YAWBLE_TEAM_DOCS` and that every link between
+them resolves, and name each one in the report.
+
 ## Declare
 
 Call `deliverable_complete` with:
 
+- a text that lists nothing as open ("not run", "remaining", "still open", "needs a host run" are refused for a
+  backlog item's deliverable): file follow-ups with `backlog` `action: add` first and name them as filed; when asked
+  work is really missing, start with "Partially done:" and what is missing;
 - your branch `team/<team>` and its commit (`git rev-parse HEAD`), and each member branch it includes;
 - how it was checked (the test command and its result);
 - the FULL PATH of anything the person can run or open, and of the report;
