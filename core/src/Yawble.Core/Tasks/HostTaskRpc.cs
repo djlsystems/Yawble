@@ -219,7 +219,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
-        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce,
+        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce, ["inputs"] = Arr(d.Inputs),
         ["osCommands"] = JsonNode.Parse(HostTaskStore.OsCommandsJson(d)),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
@@ -326,6 +326,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             Description = OptText(d, "description"), CheckAfter = OptText(d, "checkAfter"), Folder = OptText(d, "folder"),
             Params = TaskParams.Parse(d["params"]),
             OsCommands = OsCommandsOf(d["osCommands"]),
+            Inputs = d["inputs"] switch
+            {
+                null => [],
+                JsonArray ia => [.. ia.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : throw new ArgumentException("inputs is a list of globs"))],
+                _ => throw new ArgumentException("inputs is a list of globs of repository files, such as [\"shell/**\", \"!**/*.md\"]"),
+            },
             RunsAtOnce = d["runsAtOnce"] switch
             {
                 null => 1,
@@ -501,6 +507,12 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             },
         }, false));
         parameters.Add(ValuesParam());
+        parameters.Add(new ToolParam("inputs", new JsonObject
+        {
+            ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
+            ["description"] = "The repository files the result depends on, as globs such as \"shell/**\" or \"core/src/**\"; a leading ! excludes (\"!**/*.md\"). " +
+                              "A later request that finds a run of this program that passed on identical inputs is answered with that run instead of running again. Left out: the whole tree. Optional.",
+        }, false));
         return Tool(name,
             forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
@@ -521,10 +533,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
-                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params and values");
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values and inputs");
         if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
         var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
@@ -542,6 +554,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         {
             Name = a.OptText("name"), TimeoutSeconds = Opt(args, "timeout_s") is { } t ? (int)Math.Clamp(t, int.MinValue, int.MaxValue) : null, Secret = secret,
             Params = TaskParams.Parse(args["params"]), Values = TaskParams.ParseValues(args["values"]),
+            Inputs = a.Strings("inputs", "'inputs' is a list of globs of repository files, one per item").Select(s => s.Trim()).ToArray(),
         };
     }
 

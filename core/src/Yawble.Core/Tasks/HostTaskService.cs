@@ -537,7 +537,7 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params],
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs],
         };
     }
 

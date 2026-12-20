@@ -30,7 +30,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands";
+    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs";
 
     private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
@@ -41,6 +41,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
             Params = TaskParams.Parse(System.Text.Json.Nodes.JsonNode.Parse(r.GetString(23))),
             RunsAtOnce = r.GetInt32(24),
             OsCommands = ReadOsCommands(r.GetString(25)),
+            Inputs = JsonSerializer.Deserialize<string[]>(r.GetString(26)) ?? [],
         },
         r.GetString(12), r.StringOrNull(13))
     {
@@ -92,27 +93,28 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         var watch = JsonSerializer.Serialize(d.Watch);
         var bindings = JsonSerializer.Serialize(d.EnvFromConnections, BindingJson);
         var parameters = TaskParams.Json(d.Params).ToJsonString();
+        var inputs = JsonSerializer.Serialize(d.Inputs);
         if (existing is null)
         {
             Exec("""
                 INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by,
-                    folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands)
-                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params, $rao, $os);
+                    folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs)
+                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params, $rao, $os, $in);
                 """, ("$t", teamId), ("$n", d.Name), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env),
                 ("$wa", watch), ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
                 ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder),
                 ("$origin", request is null ? TaskOrigins.Person : TaskOrigins.Request), ("$asked", request?.AskedBy), ("$reason", request is null ? null : Clip(request.Value.Reason, 500)),
-                ("$allowed", request is null ? 1 : 0), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)));
+                ("$allowed", request is null ? 1 : 0), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs));
         }
         else
         {
             Exec("""
                 UPDATE host_tasks SET repo = $repo, program = $p, args = $a, workdir = $w, timeout_s = $s, env_names = $e, watch = $wa, pin_mode = $m,
                     command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by, folder = $folder,
-                    allowed = 1, confirmed = 1, params = $params, runs_at_once = $rao, os_commands = $os WHERE id = $id;
+                    allowed = 1, confirmed = 1, params = $params, runs_at_once = $rao, os_commands = $os, inputs = $in WHERE id = $id;
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs));
             // Changing only how many runs start together, or only the description (text shown to people), changes nothing that runs: the standing approval stays.
             if (!(existing.Allowed && (existing.Def with { Description = null }).SameApartFromRunsAtOnce(d with { Description = null, CheckAfter = HostTaskRules.Text(d.CheckAfter) })))
                 RevokeApproval(existing.Id);
