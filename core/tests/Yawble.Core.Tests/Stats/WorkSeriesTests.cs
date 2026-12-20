@@ -296,6 +296,12 @@ public class WorkSeriesTests
                 VALUES ($u, $b, $s, $t, $a, $e);
                 """, ("$u", use), ("$b", startedBy), ("$s", status ?? (end is null ? "running" : "succeeded")), ("$t", test ? 1 : 0), ("$a", T(start)), ("$e", T(end)));
 
+        public void HostRun(string team, string state, DateTimeOffset start, DateTimeOffset? end, long? deliverable = null) =>
+            Sql("""
+                INSERT INTO host_task_runs (team_id, task_name, repo_path, started_at, ended_at, state, deliverable)
+                VALUES ($t, 'build', 'repo', $a, $e, $s, $d);
+                """, ("$t", Teams[team]), ("$a", T(start)), ("$e", T(end)), ("$s", state), ("$d", deliverable));
+
         public async Task<JsonObject> Call(string method, object? args = null) =>
             (await Rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct))!.AsObject();
 
@@ -368,7 +374,7 @@ public class WorkSeriesTests
         Assert.Equal([0, 1, 2, 0], Counts(series, "agents"));
         Assert.Equal([0, 1, 2, 0], Counts(series, "peakAgents"));
         Assert.All(series["buckets"]!.AsArray(), b => Assert.Equal(
-            ["start", "deliverables", "agentMs", "scriptMs", "busyMs", "agents", "peakAgents"], b!.AsObject().Select(kv => kv.Key)));
+            ["start", "deliverables", "agentMs", "scriptMs", "hostMs", "busyMs", "agents", "peakAgents"], b!.AsObject().Select(kv => kv.Key)));
     }
 
     [Fact]
@@ -415,6 +421,62 @@ public class WorkSeriesTests
         var open = await rig.Series(new { filter = new { state = "open", teamId = rig.Teams["Alpha"] }, range.from, range.to, range.tz, range.bucket });
         Assert.Equal([(1, 0, 0), (1, 0, 0)], States(open));
         Assert.Equal([Min(10), Min(30)], Ms(open, "scriptMs"));
+    }
+
+    [Fact]
+    public async Task HostMs_CountsRunningTimeOnly_AttributedByDeliverableOrTeam_AndNeverChangesAgentTime()
+    {
+        var (rig, open, done, _, _) = await SeededAsync();
+        await using var _r = rig;
+        var range = new { from = "2026-11-18", to = "2026-11-19", tz = "UTC", bucket = "day" };
+        var before = await rig.Series(new { filter = new { }, range.from, range.to, range.tz, range.bucket });
+        Assert.Equal([0L, 0L], Ms(before, "hostMs")); // no host runs: every bucket carries 0
+
+        rig.HostRun("Alpha", "done", U("2026-11-18T14:00:00Z"), U("2026-11-18T14:10:00Z"), deliverable: done);   // tied to the notes
+        rig.HostRun("Alpha", "done", U("2026-11-18T15:00:00Z"), U("2026-11-18T15:05:00Z"));                      // tied to none: Alpha's
+        rig.HostRun("Alpha", "done", U("2026-11-18T16:00:00Z"), U("2026-11-18T16:20:00Z"), deliverable: open);   // parallel with the next
+        rig.HostRun("Alpha", "stopped", U("2026-11-18T16:10:00Z"), U("2026-11-18T16:30:00Z"), deliverable: open);
+        rig.HostRun("Alpha", "done", U("2026-11-18T23:50:00Z"), U("2026-11-19T00:10:00Z"));                      // across midnight
+        rig.HostRun("Alpha", "refused", U("2026-11-18T17:00:00Z"), U("2026-11-18T17:30:00Z"));
+        rig.HostRun("Alpha", "not-run", U("2026-11-18T17:00:00Z"), U("2026-11-18T17:30:00Z"));
+        rig.HostRun("Alpha", "queued", U("2026-11-18T17:00:00Z"), null);
+        rig.HostRun("Alpha", "running", U("2026-11-19T09:40:00Z"), null);                                        // up to now (10:00)
+        rig.HostRun("Alpha", "interrupted", U("2026-11-19T08:00:00Z"), U("2026-11-19T08:15:00Z"));               // the app's exit is its ended_at
+        rig.HostRun("Alpha", "interrupted", U("2026-11-19T07:00:00Z"), null);                                    // no known end: nothing, never up to now
+
+        var all = await rig.Series(new { filter = new { }, range.from, range.to, range.tz, range.bucket });
+        Assert.Equal([Min(10 + 5 + 20 + 20 + 10), Min(10 + 20 + 15)], Ms(all, "hostMs"));
+        Assert.Equal(Ms(before, "agentMs"), Ms(all, "agentMs"));
+        Assert.Equal(Ms(before, "busyMs"), Ms(all, "busyMs"));
+        Assert.Equal(Counts(before, "agents"), Counts(all, "agents"));
+        Assert.Equal(Counts(before, "peakAgents"), Counts(all, "peakAgents"));
+
+        // The notes only: its own run, and the team-tied ones while the filter keeps the team; not the open deliverable's.
+        var notes = await rig.Series(new { filter = new { q = "notes" }, range.from, range.to, range.tz, range.bucket });
+        Assert.Equal([Min(10 + 5 + 10), Min(10 + 20 + 15)], Ms(notes, "hostMs"));
+
+        // Beta's filter keeps none of Alpha's runs.
+        var beta = await rig.Series(new { filter = new { teamId = rig.Teams["Beta"] }, range.from, range.to, range.tz, range.bucket });
+        Assert.Equal([0L, 0L], Ms(beta, "hostMs"));
+    }
+
+    [Fact]
+    public void HostRuns_SplitAtBucketBoundaries_AddUpInParallel_AndLeaveAgentAndBusyTimeAlone()
+    {
+        var bounds = WorkSeries.Boundaries(U("2026-11-18T00:00:00Z"), U("2026-11-19T12:00:00Z"), WorkSeries.Day, TimeZoneInfo.Utc);
+        var now = U("2026-11-19T12:00:00Z");
+        var host = new[]
+        {
+            new SeriesSpan(U("2026-11-18T23:00:00Z"), U("2026-11-19T01:00:00Z")),
+            new SeriesSpan(U("2026-11-18T23:30:00Z"), U("2026-11-19T00:30:00Z")),
+            new SeriesSpan(U("2026-11-19T11:00:00Z"), null),
+        };
+        var agents = new[] { new SeriesSpan(U("2026-11-18T10:00:00Z"), U("2026-11-18T11:00:00Z"), 1) };
+        var with = WorkSeries.Sum(bounds, [], agents, [], now, host);
+        var without = WorkSeries.Sum(bounds, [], agents, [], now);
+        Assert.Equal([Min(60 + 30), Min(60 + 30 + 60)], with.Select(b => b.HostMs));
+        Assert.Equal([0L, 0L], without.Select(b => b.HostMs));
+        Assert.Equal(without.Select(b => (b.AgentMs, b.BusyMs, b.Agents, b.PeakAgents, b.ScriptMs)), with.Select(b => (b.AgentMs, b.BusyMs, b.Agents, b.PeakAgents, b.ScriptMs)));
     }
 
     /// <summary>The filters deliverables.list takes, each as its own case: the series counts exactly the rows the list shows.</summary>

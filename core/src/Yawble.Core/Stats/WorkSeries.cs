@@ -21,7 +21,7 @@ public sealed record SeriesSpan(DateTimeOffset Start, DateTimeOffset? End, long?
 /// moment (<paramref name="PeakAgents"/>).
 /// </summary>
 public sealed record SeriesBucket(DateTimeOffset Start, DateTimeOffset End, int Open, int Completed, int Closed, long AgentMs, long ScriptMs,
-    long BusyMs = 0, int Agents = 0, int PeakAgents = 0);
+    long BusyMs = 0, int Agents = 0, int PeakAgents = 0, long HostMs = 0);
 
 /// <summary>
 /// stats.workSeries' periods and sums. Buckets start at local midnight in the zone (a week on Monday, a month on its 1st, a
@@ -155,7 +155,7 @@ public static class WorkSeries
     /// the busy time, the distinct members and the most going at once (<see cref="Concurrency"/>).
     /// </summary>
     public static IReadOnlyList<SeriesBucket> Sum(IReadOnlyList<DateTimeOffset> bounds, IEnumerable<SeriesDeliverable> deliverables,
-        IEnumerable<SeriesSpan> agentRuns, IEnumerable<SeriesSpan> scriptRuns, DateTimeOffset now)
+        IEnumerable<SeriesSpan> agentRuns, IEnumerable<SeriesSpan> scriptRuns, DateTimeOffset now, IEnumerable<SeriesSpan>? hostRuns = null)
     {
         var n = bounds.Count - 1;
         var open = new int[n];
@@ -180,11 +180,14 @@ public static class WorkSeries
         var agentList = agentRuns as IReadOnlyCollection<SeriesSpan> ?? [.. agentRuns];
         Spread(agentList, agent);
         Spread(scriptRuns, script);
+        // Host task runs add up as they are (parallel runs sum) and never touch the agents' lines.
+        var host = new long[n];
+        if (hostRuns is not null) Spread(hostRuns, host);
         return [.. Enumerable.Range(0, n).Select(i =>
         {
             var (busy, agents, peak) = Concurrency(agentList, bounds[i], bounds[i + 1], now);
             // Each span's time is rounded down on its own, so the union is held to the sum as well.
-            return new SeriesBucket(bounds[i], bounds[i + 1], open[i], completed[i], closed[i], agent[i], script[i], Math.Min(busy, agent[i]), agents, peak);
+            return new SeriesBucket(bounds[i], bounds[i + 1], open[i], completed[i], closed[i], agent[i], script[i], Math.Min(busy, agent[i]), agents, peak, host[i]);
         })];
 
         void Spread(IEnumerable<SeriesSpan> spans, long[] into)

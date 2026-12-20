@@ -11,6 +11,9 @@ public sealed record DeliverableRunSpan(long Deliverable, DateTimeOffset Start, 
 /// </summary>
 public sealed record ScriptRunSpan(long Id, long TeamId, long? Deliverable, DateTimeOffset Start, DateTimeOffset? End);
 
+/// <summary>A host task run's running time for a team: from its start to its end (null while it runs), and the deliverable it is tied to (null: none).</summary>
+public sealed record HostRunSeriesSpan(long TeamId, long? Deliverable, DateTimeOffset Start, DateTimeOffset? End);
+
 /// <summary>stats.workSeries' reads: the agents' runs of deliverables and the scripts' runs, each in one statement.</summary>
 public sealed partial class BusStore
 {
@@ -75,6 +78,37 @@ public sealed partial class BusStore
                 list.Add(new ScriptRunSpan(r.GetInt64(0), r.GetInt64(1), deliverable, start, r.IsDBNull(5) ? null : Instant(r.GetString(5)) ?? start));
             }
         }
+        return list;
+    }
+
+    /// <summary>
+    /// The running time of host task runs (host_task_runs, 0027/0086/0088/0106) of a team, started_at to ended_at. Queued,
+    /// refused and not-run runs never ran and are left out. A run still 'running' has no end (counted up to now). Any other
+    /// run with no ended_at is an interrupted run (or a damaged row) whose end the store does not know: the app's exit is
+    /// recorded as its ended_at when the app marks it interrupted, so with none recorded it counts for nothing, never up to now.
+    /// </summary>
+    public IReadOnlyList<HostRunSeriesSpan> HostRunSeriesSpans()
+    {
+        var list = new List<HostRunSeriesSpan>();
+        try
+        {
+            using var cmd = Command(
+                """
+                SELECT team_id, deliverable, started_at, ended_at, state FROM host_task_runs
+                WHERE state IN ('running', 'done', 'stopped', 'interrupted');
+                """);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (Instant(r.GetString(2)) is not { } start) continue;
+                DateTimeOffset? end = null;
+                if (!r.IsDBNull(3)) end = Instant(r.GetString(3)) ?? start;
+                else if (r.GetString(4) != "running") continue;
+                list.Add(new HostRunSeriesSpan(r.GetInt64(0), r.IsDBNull(1) || r.GetInt64(1) <= 0 ? null : r.GetInt64(1), start, end));
+            }
+        }
+        // A database without host tasks (a store opened on an older schema) has none.
+        catch (Microsoft.Data.Sqlite.SqliteException e) when (e.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase)) { }
         return list;
     }
 

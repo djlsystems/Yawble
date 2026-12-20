@@ -36,7 +36,11 @@ public sealed partial class BusScreens
             var scripts = store.ScriptRunSpans()
                 .Where(s => s.Deliverable is { } d ? ids.Contains(d) : teams.Contains(s.TeamId))
                 .Select(s => new SeriesSpan(s.Start, s.End));
-            return new WorkSeriesPage(WorkSeries.Sum(bounds, [.. deliverables], [.. agent], [.. scripts], now), used, now);
+            // Host task runs are attributed the same way as script runs.
+            var hosts = store.HostRunSeriesSpans()
+                .Where(h => h.Deliverable is { } d ? ids.Contains(d) : teams.Contains(h.TeamId))
+                .Select(h => new SeriesSpan(h.Start, h.End));
+            return new WorkSeriesPage(WorkSeries.Sum(bounds, [.. deliverables], [.. agent], [.. scripts], now, [.. hosts]), used, now);
         }, ct);
     }
 }
