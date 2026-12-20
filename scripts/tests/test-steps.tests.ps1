@@ -327,6 +327,50 @@ try {
     $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
     Check 'no map: the summary is "selected N classes (map missing)"' ($r.Out -match 'selected 1 classes \(map missing\)') 'True'
 
+    # The e2e step under -Changed: the selection's e2e part skips it, narrows it to the changed specs, or leaves it whole.
+    Set-FakeTable @((New-ArgStep 'core'), (New-ArgStep 'e2e'), (New-FakeStep 'lint' 0))
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-e2e'
+    $e2eBase = @{ base = 'abcdef0123456789'; mapCommit = $null; all = $false; why = @(); classes = @(@{ cls = 'Y.A.OneTests'; why = 'x' }); stale = $false; staleText = ''; unknown = @(); shellFiles = @() }
+    function Get-LastSelectionJson { $f = @(Get-RunFolders $env:YAWBLE_TEST_RUNS | Sort-Object { (Get-Item $_).CreationTime })[-1]; Get-Content -Raw -LiteralPath (Join-Path $f 'selection.json') | ConvertFrom-Json }
+
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'skip'; specs = @(); why = @('no changed file the e2e specs depend on') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e skip: the step is left out' $r.Ran 'core,lint'
+    Check 'e2e skip: the log says why' ($r.Out -match 'e2e skip  no changed file the e2e specs depend on' -and $r.Out -match 'e2e: skipped') 'True'
+    Check 'e2e skip: selection.json carries the reason' (Get-LastSelectionJson).e2e.why[0] 'no changed file the e2e specs depend on'
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'e2e')
+    Check 'e2e skip with -Only e2e: nothing runs' "$($r.Code) [$($r.Ran)]" '0 []'
+
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'specs'; specs = @('package.json', 'package-lock.json'); why = @('only e2e spec files changed: 2 spec(s)') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e specs: the step runs with just those specs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:package.json package-lock.json') 'True'
+    Check 'e2e specs: the log says what and why' ($r.Out -match 'e2e specs  only e2e spec files changed' -and $r.Out -match 'e2e spec  package.json') 'True'
+
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'specs'; specs = @('tests/e2e/not-on-disk.spec.ts'); why = @('only e2e spec files changed: 1 spec(s)') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e spec not on disk: every spec runs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:\s*\r?\n' -and $r.Out -match 'e2e all  a changed e2e spec is not on disk') 'True'
+    Check 'e2e spec not on disk: selection.json says all' (Get-LastSelectionJson).e2e.mode 'all'
+
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'all'; specs = @(); why = @('shell app code changed: shell/src/a.ts') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e all: every spec runs, with the reason' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:\s*\r?\n' -and $r.Out -match 'e2e all  shell app code changed: shell/src/a\.ts') 'True'
+
+    Set-FakeSelection $e2eBase
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'no e2e part in the selection: every spec runs (more, never less)' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'e2e all  the selection has no e2e part') 'True'
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'maybe'; specs = @('package.json'); why = @() } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'an unknown e2e mode: every spec runs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -notmatch 'args e2e:package.json') 'True'
+
+    # Without -Changed the e2e step is untouched, whatever a selection file holds.
+    $r = Invoke-TestPs1 @('-Only', 'e2e')
+    Check 'no -Changed, -Only e2e: the step runs whole' ($r.Ran -eq 'e2e' -and $r.Out -match 'args e2e:\s*\r?\n') 'True'
+    $env:YAWBLE_TEST_SELECTION_FILE = $null
+    Set-FakeTable @((New-ArgStep 'core'), (New-ArgStep 'e2e'), (New-FakeStep 'lint' 0))
+    $r = Invoke-TestPs1 @()
+    Check 'a full run: e2e runs whole' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:\s*\r?\n') 'True'
+    Set-FakeTable @((New-ArgStep 'core'), (New-ArgStep 'shell'), (New-FakeStep 'lint' 0))
+
     # The CLI fails (git exit 3): a fake result stands in for it; exit 2, nothing runs.
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-fail'
     Set-FakeSelection @{ exitCode = 3; stdout = "git failed: fatal: bad revision`n" }
