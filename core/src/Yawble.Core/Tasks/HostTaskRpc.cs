@@ -243,7 +243,17 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["coveredBy"] = CoveredByJson(r),
         // A request that was covered and then runs on its own: why ("run 12 failed, so 1a2b3c4 runs on its own as run 10").
         ["coverNote"] = r.CoverNote,
+        // The record of a run that ended: what its result depends on, the result and what a results file found.
+        ["inputHash"] = r.InputHash, ["testedCommit"] = r.TestedCommit, ["result"] = r.Result, ["durationMs"] = r.DurationMs,
+        ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["failingTests"] = FailingNode(r.FailingTests),
     };
+
+    private static JsonNode? FailingNode(string? json)
+    {
+        if (json is null) return null;
+        try { return JsonNode.Parse(json) as JsonArray; }
+        catch (JsonException) { return null; }
+    }
 
     /// <summary>{runId, relation: "same" | "ancestor", commit, coveringCommit}, or null for a run no other run covers.</summary>
     public static JsonObject? CoveredByJson(TaskRunRow r) => CoveredByJson(r.CoveredByRunId, r.CoveredRelation, r.CoveredCommit, r.CoveringCommit);

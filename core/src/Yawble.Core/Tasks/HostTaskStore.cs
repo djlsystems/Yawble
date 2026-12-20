@@ -247,7 +247,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     private const string RunColumns = "id, task_id, team_id, task_name, state, started_at, ended_at, commit_sha, head_after, definition_hash, files_hash, program_resolved, exit_code, " +
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
         "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values, " +
-        "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note";
+        "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note, " +
+        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
@@ -257,6 +258,8 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         ParamValues = r.StringOrNull(28),
         CoveredByRunId = r.LongOrNull(29), CoveredRelation = r.StringOrNull(30), CoveredCommit = r.StringOrNull(31), CoveringCommit = r.StringOrNull(32),
         CoverNote = r.StringOrNull(33),
+        InputHash = r.StringOrNull(34), TestedCommit = r.StringOrNull(35), Result = r.StringOrNull(36), DurationMs = r.LongOrNull(37),
+        TestsPassed = r.LongOrNull(38) is { } tp ? (int)tp : null, TestsFailed = r.LongOrNull(39) is { } tf ? (int)tf : null, FailingTests = r.StringOrNull(40),
     };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).Select(Whole).FirstOrDefault();
@@ -423,18 +426,78 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     {
         if (logPath is not null && appDataRoot is not null && Query("SELECT team_id FROM host_task_runs WHERE id = $i;", r => r.GetInt64(0), ("$i", id)) is [var teamId])
             logPath = Stored(teamId, logPath);
+        var now = Now();
+        // The record: a run that ran passed (exit 0 within its time), failed, or was stopped; a run refused before it started has no result.
+        var result = state switch
+        {
+            "stopped" => RunResults.Stopped,
+            "done" => exitCode == 0 && !timedOut && killedBy is null ? RunResults.Passed : RunResults.Failed,
+            _ => null,
+        };
         Exec("""
             UPDATE host_task_runs SET state = $s, ended_at = $now, exit_code = $x, timed_out = $to, killed_by = $kb, output_bytes = $b, truncated = $tr, log_path = $lp,
-                log_sha256 = $ls, head_after = $h, dirty_after = $d, waits_for_run_id = NULL, not_run_reason = coalesce($nr, not_run_reason) WHERE id = $id;
-            """, ("$id", id), ("$s", state), ("$now", Now()), ("$x", exitCode), ("$to", timedOut ? 1 : 0), ("$kb", killedBy), ("$b", bytes), ("$tr", truncated ? 1 : 0),
-            ("$lp", logPath), ("$ls", logSha), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0), ("$nr", notRunReason));
+                log_sha256 = $ls, head_after = $h, dirty_after = $d, waits_for_run_id = NULL, not_run_reason = coalesce($nr, not_run_reason),
+                result = $res, duration_ms = $ms WHERE id = $id;
+            """, ("$id", id), ("$s", state), ("$now", now), ("$x", exitCode), ("$to", timedOut ? 1 : 0), ("$kb", killedBy), ("$b", bytes), ("$tr", truncated ? 1 : 0),
+            ("$lp", logPath), ("$ls", logSha), ("$h", headAfter), ("$d", dirtyAfter is null ? null : dirtyAfter.Value ? 1 : 0), ("$nr", notRunReason),
+            ("$res", result), ("$ms", result is null ? null : MillisecondsSinceStart(id, now)));
         RunsChanged?.Invoke();
+    }
+
+    private long? MillisecondsSinceStart(long id, string endedAt)
+    {
+        var started = Query("SELECT started_at FROM host_task_runs WHERE id = $i;", r => r.GetString(0), ("$i", id)).FirstOrDefault();
+        return started is not null && DateTimeOffset.TryParse(started, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var s)
+            && DateTimeOffset.TryParse(endedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var e)
+            ? Math.Max(0, (long)(e - s).TotalMilliseconds) : null;
+    }
+
+    /// <summary>What a run's result depends on, set when it starts: the hash of its inputs and the commit whose tree it covers.</summary>
+    public void SetRunInput(long id, string? inputHash, string? testedCommit) =>
+        Exec("UPDATE host_task_runs SET input_hash = $h, tested_commit = $c WHERE id = $id;", ("$id", id), ("$h", inputHash), ("$c", testedCommit));
+
+    /// <summary>The counts and failing test names a results file gave for a run that ended (null leaves a value as it is).</summary>
+    public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing) =>
+        Exec("UPDATE host_task_runs SET tests_passed = coalesce($p, tests_passed), tests_failed = coalesce($f, tests_failed), failing_tests = coalesce($t, failing_tests) WHERE id = $id;",
+            ("$id", id), ("$p", passed), ("$f", failed), ("$t", failing is null ? null : JsonSerializer.Serialize(failing)));
+
+    /// <summary>
+    /// The latest run of <paramref name="program"/> (the task's name) of the team that passed on exactly these inputs
+    /// (<see cref="HostTaskInputs.Hash"/>), or null. A run that failed or was stopped is never returned.
+    /// </summary>
+    public TaskRunRow? PassedRun(long teamId, string program, string inputHash) =>
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE team_id = $t AND task_name = $n AND input_hash = $h AND result = 'passed' ORDER BY id DESC LIMIT 1;",
+            ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
+
+    /// <summary>
+    /// The records of runs that ended (a result is set), newest first, narrowed by <paramref name="filter"/>: program (the task's
+    /// name), team, deliverable, commit (the tested commit, else the starting one; a full sha or a prefix of 7 or more), input hash,
+    /// result, and runs ended at or after <see cref="RunRecordFilter.Since"/>.
+    /// </summary>
+    public IReadOnlyList<TaskRunRow> RunRecords(RunRecordFilter filter, int limit = 50)
+    {
+        var where = new List<string> { "result IS NOT NULL" };
+        var args = new List<(string, object?)>();
+        void Add(string clause, string name, object? value) { where.Add(clause); args.Add((name, value)); }
+        if (filter.Program is { Length: > 0 } p) Add("task_name = $p", "$p", p);
+        if (filter.TeamId is { } t) Add("team_id = $t", "$t", t);
+        if (filter.Deliverable is { } d) Add("deliverable = $d", "$d", d);
+        if (filter.Commit is { Length: > 0 } c)
+        {
+            var escaped = c.ToLowerInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+            Add("(lower(coalesce(tested_commit, commit_sha)) LIKE $c || '%' ESCAPE '\\')", "$c", escaped);
+        }
+        if (filter.InputHash is { Length: > 0 } h) Add("input_hash = $h", "$h", h);
+        if (filter.Result is { Length: > 0 } r) Add("result = $r", "$r", r);
+        if (filter.Since is { } since) Add("ended_at >= $s", "$s", since.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+        args.Add(("$n", Math.Clamp(limit, 1, 500)));
+        return Query($"SELECT {RunColumns} FROM host_task_runs WHERE {string.Join(" AND ", where)} ORDER BY id DESC LIMIT $n;", ReadRun, [.. args]).Select(Whole).ToList();
     }
 
     /// <summary>On app start: a run left 'running' means the app died (the job object killed the process).</summary>
     public int MarkInterrupted()
     {
-        var marked = Count("UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit', not_run_reason = $why WHERE state = 'running';",
+        var marked = Count("UPDATE host_task_runs SET state = 'interrupted', ended_at = $now, killed_by = 'app-exit', not_run_reason = $why, result = 'stopped' WHERE state = 'running';",
             ("$now", Now()), ("$why", HostTaskRunText.Interrupted));
         if (marked > 0) RunsChanged?.Invoke();
         return marked;

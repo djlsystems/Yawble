@@ -52,7 +52,11 @@ internal sealed class TaskFixture : IDisposable
         Write("other.txt", "unpinned");
         Commit("first");
         Svc = new HostTaskService(Db.ConnectionString, Git, (_, name) => name == "main" ? new TaskRepoInfo(Repo, BaseBranch) : null, _ => Docs,
-            w => { lock (Wakes) Wakes.Add(w); return System.Threading.Tasks.Task.CompletedTask; }, connections: Conns, teamKeyOf: _ => Key);
+            w => { lock (Wakes) Wakes.Add(w); return System.Threading.Tasks.Task.CompletedTask; }, connections: Conns, teamKeyOf: _ => Key)
+        {
+            // Asking again means a run again in the approval and queue tests; the reuse tests turn it on.
+            ReuseEarlierPasses = false,
+        };
     }
 
     /// <summary>The team's key, which names a run's log file; null (the team has none) until a test sets it.</summary>

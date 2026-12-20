@@ -243,7 +243,38 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
 
     /// <summary>A request that was covered and runs on its own after all: "run 12 failed, so 1a2b3c4 runs on its own as run 10". Null otherwise.</summary>
     public string? CoverNote { get; init; }
+
+    // The record a run that ended leaves (HostTaskStore.PassedRun and HostTaskStore.RunRecords read it).
+
+    /// <summary>What the result depends on (<see cref="HostTaskInputs.Hash"/>); null when the run had no repository tree.</summary>
+    public string? InputHash { get; init; }
+
+    /// <summary>The commit whose tree <see cref="InputHash"/> covers: a commit parameter's value, else the commit the run started on.</summary>
+    public string? TestedCommit { get; init; }
+
+    /// <summary>"passed", "failed" or "stopped" (<see cref="RunResults"/>) once the run ended; null for a run that never ran or has not ended.</summary>
+    public string? Result { get; init; }
+
+    public long? DurationMs { get; init; }
+
+    /// <summary>Counts and the failing test names, filled in later from a results file; null until then.</summary>
+    public int? TestsPassed { get; init; }
+    public int? TestsFailed { get; init; }
+    public string? FailingTests { get; init; }
+
+    /// <summary>The commit the record is about: the tested one, else the one the run started on.</summary>
+    public string? RecordCommit => TestedCommit ?? CommitSha;
 }
+
+/// <summary>The result of a run that ended, as its record says it.</summary>
+public static class RunResults
+{
+    public const string Passed = "passed", Failed = "failed", Stopped = "stopped";
+}
+
+/// <summary>Which run records <see cref="HostTaskStore.RunRecords"/> lists; every filter left null is not applied.</summary>
+public sealed record RunRecordFilter(string? Program = null, long? TeamId = null, long? Deliverable = null, string? Commit = null, string? InputHash = null,
+    DateTimeOffset? Since = null, string? Result = null);
 
 /// <summary>Why a request waits on another run: <see cref="Same"/> task and values, or its commit is an <see cref="Ancestor"/> of that run's.</summary>
 public static class CoverRelations
@@ -400,7 +431,7 @@ public sealed record TaskRefusal(int Precondition, string Message);
 /// What a request, an approval or a Run now came to. <see cref="Queued"/>: allowed, and waiting for the run ahead of it
 /// on the same task or checkout to end; it starts by itself (<see cref="TaskRequestResult.RunId"/> is the queued run).
 /// </summary>
-public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued }
+public enum RequestKind { Refused, Asked, AlreadyWaiting, Started, Queued, Reused }
 
 public sealed record TaskRequestResult(RequestKind Kind, string Text, long? AskId = null, long? RunId = null, int? Precondition = null)
 {
