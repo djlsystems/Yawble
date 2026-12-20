@@ -59,10 +59,10 @@ describe('the fake core answers the Deliverables page as the core does', () => {
 
   it('a deliverable asked for by id (#deliverable=N) opens its pane from the fake\'s answer', async () => {
     const { api } = core();
-    const w = await page(api, { request: { deliverable: 10, seq: 1 } });
+    const w = await page(api, { request: { deliverable: 'ENG-D10', seq: 1 } });
     await flushPromises();
     const pane = w.get('[data-test=deliverable-pane]');
-    expect(pane.attributes('data-id')).toBe('10');
+    expect(pane.attributes('data-id')).toBe('ENG-D10');
     expect(pane.get('[data-test=deliverable-pane-title]').text()).toBe('Partial refunds');
   });
 
@@ -70,8 +70,8 @@ describe('the fake core answers the Deliverables page as the core does', () => {
     const { api } = core();
     const w = await page(api);
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
-    await w.get('[data-test=deliverables-row][data-wf="10"]').trigger('click');
+    await w.get('[data-test=deliverables-row][data-wf="ENG-D10"]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('10');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D10');
   });
 });
