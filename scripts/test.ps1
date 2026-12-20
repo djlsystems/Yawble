@@ -23,6 +23,8 @@
 # the coverage map core/tests/coverage-map.json: the core step runs those classes, the shell step runs vitest related
 # the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
 # (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
+# The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): skipped when nothing the specs depend on changed,
+# only the changed spec files when nothing but *.spec.ts under shell/tests/e2e changed, else every spec; see README "Tests".
 # The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
@@ -41,7 +43,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $recorder = Join-Path $PSScriptRoot 'test-run/test-run.mjs'
 
 function Get-StepTable {
-    param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true)
+    param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true, [string[]]$E2eSpecs)
     if ($env:YAWBLE_TEST_STEPS_FILE) {
         $list = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_STEPS_FILE | ConvertFrom-Json
         return @($list | ForEach-Object {
@@ -50,10 +52,11 @@ function Get-StepTable {
                 # The fake table has no classes or related files of its own: the selection is appended as arguments.
                 if ("$($_.Name)" -eq 'core') { foreach ($c in @($Classes | Where-Object { $_ })) { $command += @('--filter-class', $c) } }
                 if ("$($_.Name)" -eq 'shell' -and @($ShellFiles | Where-Object { $_ }).Count -gt 0) { $command += @('related') + @($ShellFiles) }
+                if ("$($_.Name)" -eq 'e2e') { $command += @($E2eSpecs | Where-Object { $_ }) }
                 [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
             })
     }
-    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles -ShellBuilt $ShellBuilt)
+    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles -ShellBuilt $ShellBuilt -E2eSpecs $E2eSpecs)
 }
 
 if ($Changed -and $Filter) {
@@ -67,6 +70,8 @@ $selectionJson = $null
 $selectedClasses = @()
 $shellFiles = @()
 $shellAll = $false
+$e2eMode = 'all'
+$e2eSpecs = @()
 $recordFilter = $Filter
 if ($Changed) {
     $cliOut = ''
@@ -140,6 +145,30 @@ if ($Changed) {
         foreach ($c in @($selection.classes)) { Write-Host "$($c.cls)  $($c.why)" }
     }
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
+
+    # The e2e step: skipped, narrowed to the changed specs, or whole. A selection without an e2e field runs it whole.
+    $e2eProp = $selection.PSObject.Properties['e2e']
+    $e2eValue = if ($e2eProp) { $e2eProp.Value } else { $null }
+    $e2eMode = 'all'
+    $e2eWhy = @('the selection has no e2e part')
+    if ($e2eValue -and "$($e2eValue.mode)" -in @('skip', 'specs', 'all')) {
+        $e2eMode = "$($e2eValue.mode)"
+        $e2eWhy = @($e2eValue.why | Where-Object { $_ } | ForEach-Object { "$_" })
+    }
+    if ($e2eMode -eq 'specs') {
+        $e2eSpecs = @($e2eValue.specs | Where-Object { $_ } | ForEach-Object { "$_" })
+        $missing = @($e2eSpecs | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf) })
+        if ($e2eSpecs.Count -eq 0 -or $missing.Count -gt 0) {
+            $e2eMode = 'all'
+            $e2eSpecs = @()
+            $e2eWhy = @('a changed e2e spec is not on disk')
+            # selection.json says what ran.
+            $selection | Add-Member -NotePropertyName e2e -NotePropertyValue ([pscustomobject]@{ mode = 'all'; specs = @(); why = $e2eWhy }) -Force
+            $selectionJson = $selection | ConvertTo-Json -Depth 8
+        }
+    }
+    Write-Host "e2e $e2eMode  $($e2eWhy -join '; ')"
+    if ($e2eMode -eq 'specs') { foreach ($s in $e2eSpecs) { Write-Host "e2e spec  $s" } }
 }
 
 # The names first: an unknown -Only name is refused before anything runs.
@@ -152,6 +181,10 @@ try {
 if ($Changed -and -not $selection.all -and -not $shellAll -and $shellFiles.Count -eq 0) {
     if ($chosenNames -contains 'shell') { Write-Host 'shell: no changed shell files' }
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'shell' })
+}
+if ($Changed -and $e2eMode -eq 'skip') {
+    if ($chosenNames -contains 'e2e') { Write-Host 'e2e: skipped, nothing the specs depend on changed' }
+    $chosenNames = @($chosenNames | Where-Object { $_ -ne 'e2e' })
 }
 if ($StepName -and $chosenNames.Count -ne 1) {
     Write-Host 'test.ps1: -StepName names one step; choose exactly one with -Only.'
@@ -195,7 +228,7 @@ if ($runDir -and $selectionJson) {
     }
 }
 
-$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles -ShellBuilt ($chosenNames -contains 'shell-build') | Where-Object { $chosenNames -contains $_.Name })
+$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles -ShellBuilt ($chosenNames -contains 'shell-build') -E2eSpecs $e2eSpecs | Where-Object { $chosenNames -contains $_.Name })
 $exitCode = 0
 $results = @()
 $finished = $false

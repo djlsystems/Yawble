@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNameStatusZ, main, shellSelection } from '../test-coverage/cli.mjs';
+import { parseNameStatusZ, main, shellSelection, e2eSelection } from '../test-coverage/cli.mjs';
 
 const BASE = 'b'.repeat(40);
 const MAP_COMMIT = 'a'.repeat(40);
@@ -170,4 +170,62 @@ test("a git failure exits 3 with git's message", () => {
   const r = main(['select'], deps(fakeGit({ fail: 'fatal: not a git repository' })));
   assert.equal(r.exitCode, 3);
   assert.match(r.stdout, /fatal: not a git repository/);
+});
+
+test('e2eSelection: nothing the specs depend on changed skips e2e and says why', () => {
+  const none = e2eSelection([]);
+  assert.equal(none.mode, 'skip');
+  assert.deepEqual(none.specs, []);
+  const other = e2eSelection([
+    { status: 'M', path: 'docs/a.md' }, { status: 'M', path: 'README.md' }, { status: 'M', path: 'shell/README.md' },
+    { status: 'M', path: 'scripts/test.ps1' }, { status: 'M', path: 'core/tests/Yawble.Core.Tests/A.cs' },
+    { status: 'M', path: 'shell/tests/unit/a.test.ts' }, { status: 'M', path: 'packaging/x.nsi' },
+  ]);
+  assert.equal(other.mode, 'skip');
+  assert.match(other.why.join(), /no changed file the e2e specs depend on/);
+});
+
+test('e2eSelection: only spec files changed runs just those specs, relative to shell/', () => {
+  const s = e2eSelection([
+    { status: 'M', path: 'shell/tests/e2e/b.spec.ts' }, { status: 'A', path: 'shell/tests/e2e/phone/a.spec.ts' },
+    { status: 'M', path: 'shell/tests/unit/x.test.ts' }, { status: 'M', path: 'docs/a.md' },
+  ]);
+  assert.equal(s.mode, 'specs');
+  assert.deepEqual(s.specs, ['tests/e2e/b.spec.ts', 'tests/e2e/phone/a.spec.ts']);
+});
+
+test('e2eSelection: shell app code, config, build, fake core, core or bridge runs every spec', () => {
+  for (const p of [
+    'shell/src/main/a.ts', 'shell/src/renderer/A.vue', 'shell/playwright.config.ts', 'shell/package.json', 'shell/package-lock.json',
+    'shell/electron.vite.config.ts', 'shell/tsconfig.json', 'shell/vite.config.mts', 'shell/resources/icon.png',
+    'shell/tests/e2e/phone/fake-core.ts', 'shell/tests/e2e/settle.ts', 'shell/tests/e2e/global-setup.ts',
+    'shell/tests/e2e/phone/summary.mjs', 'shell/tests/e2e/seed.json', 'core/src/Yawble.Core/A.cs', 'bridge/src/A.cs',
+  ]) {
+    const s = e2eSelection([{ status: 'M', path: 'shell/tests/e2e/a.spec.ts' }, { status: 'M', path: p }]);
+    assert.equal(s.mode, 'all', p);
+    assert.deepEqual(s.specs, [], p);
+    assert.match(s.why.join(), new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), p);
+  }
+});
+
+test('e2eSelection: a deleted spec has nothing to run; a renamed spec runs under its new name', () => {
+  const del = e2eSelection([{ status: 'D', path: 'shell/tests/e2e/gone.spec.ts' }]);
+  assert.equal(del.mode, 'skip');
+  assert.match(del.why.join(), /e2e spec removed or renamed: shell\/tests\/e2e\/gone\.spec\.ts/);
+  const ren = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]);
+  assert.equal(ren.mode, 'specs');
+  assert.deepEqual(ren.specs, ['tests/e2e/new.spec.ts']);
+  // A spec renamed into a helper, or a helper renamed away, is not a spec change.
+  assert.equal(e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]).mode, 'all');
+  assert.equal(e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.ts' }]).mode, 'all');
+  // A deleted spec beside a changed one: the changed one runs.
+  assert.deepEqual(e2eSelection([{ status: 'D', path: 'shell/tests/e2e/gone.spec.ts' }, { status: 'M', path: 'shell/tests/e2e/b.spec.ts' }]).specs, ['tests/e2e/b.spec.ts']);
+});
+
+test('--json carries the e2e part', () => {
+  const diff = ['M', 'shell/tests/e2e/b.spec.ts', ''].join('\0');
+  const out = JSON.parse(main(['select', '--json'], deps(fakeGit({ diff }))).stdout);
+  assert.deepEqual(out.e2e.mode, 'specs');
+  assert.deepEqual(out.e2e.specs, ['tests/e2e/b.spec.ts']);
+  assert.match(main(['select'], deps(fakeGit({ diff }))).stdout, /e2e specs: only e2e spec files changed/);
 });
