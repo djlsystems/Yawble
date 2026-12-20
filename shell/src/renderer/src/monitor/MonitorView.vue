@@ -154,9 +154,10 @@ function onWallUp(e: PointerEvent): void {
     return;
   }
   youOpen.value = false;
-  // A click on a commit dot opens its Commit view.
+  // A click on a commit dot opens its Commit view, unless the scene took a pick from this press (a hub or member under
+  // the dot): one click does one thing.
   const h = hover.value;
-  if (h?.kind === 'commit' && h.sha && h.team) { openCommit(h.team, h.sha); return; }
+  if (h?.kind === 'commit' && h.sha && h.team && p.seq === pickSeq) { openCommit(h.team, h.sha); return; }
   if (p.seq === pickSeq) leaveFocus();
 }
 function onWallCancel(): void { pointersDown = Math.max(0, pointersDown - 1); press = null; }
