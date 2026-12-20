@@ -16,6 +16,9 @@ import path from 'node:path';
 // open a window, the core did not answer, the quit did not finish) instead of ending on the test's bare 90 s timeout.
 // What the app printed on stdout/stderr (the core's start-up failure shows there) is added to the failure.
 test('window shows core version and sandbox facts over IPC', async () => {
+  // The first Electron cold start can take 60 s on a busy host; the step limits add up to more than Playwright's
+  // default 90 s, so the test gets room for a slow launch plus the steps that follow it.
+  test.setTimeout(180_000);
   const dataDir = mkdtempSync(path.join(os.tmpdir(), 'yawble-e2e-'));
   const shellDir = path.resolve(__dirname, '..', '..');
   // Test-harness switch only: Chromium's own sandbox needs user namespaces that containers and
@@ -26,6 +29,7 @@ test('window shows core version and sandbox facts over IPC', async () => {
   const note = (chunk: unknown) => { output = (output + String(chunk)).slice(-4000); };
   const step = async <T>(name: string, ms: number, run: () => Promise<T>): Promise<T> => {
     currentStep = name;
+    const launching = name === 'launch the Electron app';
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`step "${name}" did not finish within ${ms / 1000} s`)), ms);
@@ -34,17 +38,19 @@ test('window shows core version and sandbox facts over IPC', async () => {
       return await Promise.race([run(), late]);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      throw new Error(`${why}${output ? `\n--- the app's last output ---\n${output}` : '\n(the app printed nothing)'}`);
+      // The listeners attach once launch returns, so a launch failure cannot say what the app printed.
+      const none = launching ? '\n(output is captured only after launch)' : '\n(the app printed nothing)';
+      throw new Error(`${why}${output ? `\n--- the app's last output ---\n${output}` : none}`);
     } finally {
       clearTimeout(timer);
     }
   };
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
   try {
-    app = await step('launch the Electron app', 30_000, () => electron.launch({
+    app = await step('launch the Electron app', 65_000, () => electron.launch({
       args: [...extra, `--user-data-dir=${path.join(path.dirname(dataDir), 'userdata')}`, shellDir],
       env: { ...process.env, ...companionHome(), YAWBLE_DATA_DIR: dataDir } as Record<string, string>,
-      timeout: 25_000,
+      timeout: 60_000,
     }));
     const proc = app.process();
     proc.stdout?.on('data', note);
