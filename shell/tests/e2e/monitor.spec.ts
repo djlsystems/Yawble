@@ -1222,6 +1222,8 @@ test('4 cards: an instruction carries "#card", the hand-back comes home with a c
   await label('#4376');
   await landed('#4376');
   // Not on a deliverable node of the wall (10 to 12): this test is about the comet's cross, and a blocked node changes the wall's look.
+  // The frames kept so far are dropped first, as before the other comets, so each poll below reads only the frames since the row.
+  await page.evaluate(() => { (window as any).__frames = []; });
   feed.row('blocked', ADA, ADA, 13, 0, 'Blocked on a host');
   const blk = await label('#4376 ✗');
   r.blocked = blk && { style: blk.style };
