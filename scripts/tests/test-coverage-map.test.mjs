@@ -120,3 +120,17 @@ test('coveredOnly drops files with no covered line and generated obj files', asy
   const got = coveredOnly(new Map([['a.cs', new Set([1])], ['b.cs', new Set()], ['x/obj/Debug/g.cs', new Set([2])]]));
   assert.deepEqual([...got.keys()], ['a.cs']);
 });
+
+test('runAll puts a class with no Cobertura file or no covered source file in alwaysRun with a reason', async () => {
+  const ok = new Map([['core/src/A.cs', new Set([1])]]);
+  const run = async (cls) => {
+    if (cls === 'T.NoFile') return { code: 0, timedOut: false, files: null, reason: 'no coverage output' };
+    if (cls === 'T.Empty') return { code: 0, timedOut: false, files: new Map() };
+    return { code: 0, timedOut: false, files: ok };
+  };
+  const got = await runAll(['T.NoFile', 'T.Empty', 'T.Ok'], 2, run);
+  assert.deepEqual(got[0], { cls: 'T.NoFile', files: null, error: 'no coverage output' });
+  assert.deepEqual(got[1], { cls: 'T.Empty', files: null, error: 'no covered source files' });
+  const { map } = buildMap({ commit: 'c', date: 'd', perClass: got });
+  assert.deepEqual(map.alwaysRun.map((x) => [x.class, x.reason]), [['T.NoFile', 'no coverage output'], ['T.Empty', 'no covered source files']]);
+});

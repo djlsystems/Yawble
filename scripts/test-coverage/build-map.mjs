@@ -46,6 +46,8 @@ export async function runAll(classes, parallel, run) {
       }
       if (r.timedOut) results[i] = { cls, files: null, error: 'timed out alone' };
       else if (r.code !== 0) results[i] = { cls, files: null, error: `failed alone: exit ${r.code}` };
+      else if (!r.files) results[i] = { cls, files: null, error: r.reason ?? 'no coverage output' };
+      else if (r.files.size === 0) results[i] = { cls, files: null, error: 'no covered source files' };
       else results[i] = { cls, files: r.files };
     }
   };
@@ -129,7 +131,7 @@ async function main() {
       '--coverage', '--coverage-output-format', 'cobertura', '--coverage-output', file];
     const r = await runProcess('dotnet', args, root, o.timeoutMin * 60 * 1000);
     if (r.timedOut || r.code !== 0) return { ...r, files: null };
-    if (!fs.existsSync(file)) return { code: 0, timedOut: false, files: new Map() };
+    if (!fs.existsSync(file)) return { code: 0, timedOut: false, files: null, reason: 'no coverage output' };
     return { ...r, files: coveredOnly(readCobertura(fs.readFileSync(file, 'utf8'), root)) };
   };
   const perClass = await runAll(classes, o.parallel, run);
