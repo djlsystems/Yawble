@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Ipc;
+using Yawble.Core.Provenance;
 using Yawble.Core.Tasks;
 using Xunit;
 

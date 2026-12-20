@@ -908,7 +908,7 @@ public sealed class HostTaskService
             if (start > 0 && all.Length > 1) all = all[1..]; // the first line was cut by the byte limit
             return string.Join('\n', all.Reverse().SkipWhile(l => l.Length == 0).Take(lines).Reverse());
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     // ------------------------------------------------------------------ evaluation: the preconditions, then the hashes
