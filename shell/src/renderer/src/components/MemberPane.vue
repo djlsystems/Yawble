@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { deliverableIdLabel } from '../../../shared/deliverableLabel';
-import { computed, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, useId, watch } from 'vue';
 import { PaneHeaderKey } from '../terminalPane';
 import RunningOutline from './RunningOutline.vue';
 import { isStoppedRun, type AgentCard } from '../../../shared/coreTypes';
@@ -177,9 +177,20 @@ const menuOpen = ref(false);
 const menuWrap = ref<HTMLElement | null>(null);
 function onDocDown(e: Event) { if (menuWrap.value && !menuWrap.value.contains(e.target as Node)) menuOpen.value = false; }
 function onKey(e: KeyboardEvent) { if (e.key === 'Escape') menuOpen.value = false; }
-watch(menuOpen, (open) => {
-  if (open) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey); }
-  else { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
+/** The menu opens upward when it would run past the bottom of the window and there is room above the button. */
+const menuUp = ref(false);
+const menuEl = ref<HTMLElement | null>(null);
+watch(menuOpen, async (open) => {
+  if (open) {
+    document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onKey);
+    menuUp.value = false;
+    await nextTick();
+    const menu = menuEl.value; const btn = menuBtn.value;
+    if (menu && btn) {
+      const r = menu.getBoundingClientRect(); const b = btn.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 4 && b.top - 2 - r.height >= 4) menuUp.value = true;
+    }
+  } else { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); }
 });
 onBeforeUnmount(() => { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey); });
 const menuBtn = ref<HTMLButtonElement | null>(null);
@@ -222,7 +233,7 @@ defineExpose({ el: () => root.value });
       <span ref="menuWrap" class="menu-wrap">
         <button ref="menuBtn" class="icon menu-button" :class="{ on: menuOpen }" title="Actions" :aria-label="`${displayName(m.name)}: actions`" aria-haspopup="menu" :aria-expanded="menuOpen"
           data-test="member-more" @click="menuOpen = !menuOpen"><Icon name="menu" :size="16" /></button>
-        <span v-if="menuOpen" class="menu" role="menu" data-test="member-more-menu">
+        <span v-if="menuOpen" ref="menuEl" class="menu" :class="{ up: menuUp }" role="menu" data-test="member-more-menu">
           <button v-if="!remote" role="menuitem" data-test="open-interactive-cli" :disabled="!canOpen || opening" :aria-busy="opening"
             title="Opens this agent's terminal window, where the interactive CLI runs" @click="pick(openInteractive)"><span class="mi">&gt;_</span> Open interactive CLI</button>
           <!-- The read-only Code browser of the member's clone: only when the member has one. -->
@@ -320,6 +331,7 @@ defineExpose({ el: () => root.value });
 .menu-button.on { background: var(--chip); }
 .menu { position: absolute; right: 0; top: calc(100% + 2px); z-index: 5; display: flex; flex-direction: column; min-width: 240px; padding: 4px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px var(--shadow); }
+.menu.up { top: auto; bottom: calc(100% + 2px); }
 .menu button { display: flex; align-items: center; gap: 8px; justify-content: flex-start; text-align: left; border: 0; background: transparent;
   padding: 0 10px; min-height: 32px; font-size: 13px; white-space: nowrap; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
