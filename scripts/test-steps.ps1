@@ -78,11 +78,15 @@ function Get-TestSteps {
         @{ Name = 'lint'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'lint'); Needs = @($shell) },
         @{ Name = 'shell-build'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'build'); Needs = @($shell) },
         @{ Name = 'shell'; Dir = $shell; Parse = 'vitest'; Command = $shellVitest; Needs = @($shell) },
-        @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell); Command = @('npx', 'playwright', 'test',
-                "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
+        # The specs start the core from core/src/Yawble.Core/bin/Debug. A run without the build step (a fresh worktree
+        # of test-ref.ps1 -Only e2e) has none, so the step builds it first (Prepare); with the build step it is built.
+        @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell)
+            Prepare = $(if ($NoBuild) { $null } else { @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') })
+            Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
     )
     foreach ($s in $table) {
         if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }
+        if (-not $s.ContainsKey('Prepare')) { $s.Prepare = $null }
         [pscustomobject]$s
     }
 }
