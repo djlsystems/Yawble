@@ -130,6 +130,26 @@ describe('focus on a team', () => {
     expect(w.find('[data-test=monitor-focus]').exists()).toBe(false);
   });
 
+  it('one click does one thing: a commit dot over a hub focuses the team and does not also open the Commit view', async () => {
+    const cm = await import('../../src/renderer/src/commitView');
+    cm.closeCommit();
+    const { scene, cv } = await view();
+    const hover = () => (scene as unknown as { onHover: (h: unknown) => void }).onHover({ key: 't:alpha', kind: 'commit', team: 'alpha', name: 'ines', x: 100, y: 100, sha: 'abcdef1' });
+    // The hover names a commit, and the same press picks the hub under it.
+    hover();
+    scene.nextPick = 't:alpha';
+    click(cv, 100, 100);
+    await settle(2);
+    expect(scene.focus).toEqual(['tm2']);
+    expect(cm.commitTarget.value).toBeNull();
+    // A click on the commit dot where nothing is picked still opens it.
+    hover();
+    click(cv, 100, 100);
+    await settle(2);
+    expect(cm.commitTarget.value?.sha).toBe('abcdef1');
+    cm.closeCommit();
+  });
+
   it("the chip's x leaves; a focused team that is gone leaves too", async () => {
     const { w, scene } = await view();
     scene.onPick!('t:alpha');
