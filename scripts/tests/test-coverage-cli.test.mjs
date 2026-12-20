@@ -180,6 +180,7 @@ test('e2eSelection: nothing the specs depend on changed skips e2e and says why',
     { status: 'M', path: 'docs/a.md' }, { status: 'M', path: 'README.md' }, { status: 'M', path: 'shell/README.md' },
     { status: 'M', path: 'scripts/test.ps1' }, { status: 'M', path: 'core/tests/Yawble.Core.Tests/A.cs' },
     { status: 'M', path: 'shell/tests/unit/a.test.ts' }, { status: 'M', path: 'packaging/x.nsi' },
+    { status: 'M', path: 'core/src/Yawble.Core/A.cs' }, { status: 'M', path: 'bridge/src/A.cs' },
   ]);
   assert.equal(other.mode, 'skip');
   assert.match(other.why.join(), /no changed file the e2e specs depend on/);
@@ -194,12 +195,12 @@ test('e2eSelection: only spec files changed runs just those specs, relative to s
   assert.deepEqual(s.specs, ['tests/e2e/b.spec.ts', 'tests/e2e/phone/a.spec.ts']);
 });
 
-test('e2eSelection: shell app code, config, build, fake core, core or bridge runs every spec', () => {
+test('e2eSelection: shell app code, config, build or fake core runs every spec', () => {
   for (const p of [
     'shell/src/main/a.ts', 'shell/src/renderer/A.vue', 'shell/playwright.config.ts', 'shell/package.json', 'shell/package-lock.json',
     'shell/electron.vite.config.ts', 'shell/tsconfig.json', 'shell/vite.config.mts', 'shell/resources/icon.png',
     'shell/tests/e2e/phone/fake-core.ts', 'shell/tests/e2e/settle.ts', 'shell/tests/e2e/global-setup.ts',
-    'shell/tests/e2e/phone/summary.mjs', 'shell/tests/e2e/seed.json', 'core/src/Yawble.Core/A.cs', 'bridge/src/A.cs',
+    'shell/tests/e2e/phone/summary.mjs', 'shell/tests/e2e/seed.json',
   ]) {
     const s = e2eSelection([{ status: 'M', path: 'shell/tests/e2e/a.spec.ts' }, { status: 'M', path: p }]);
     assert.equal(s.mode, 'all', p);
