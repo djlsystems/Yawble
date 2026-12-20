@@ -137,7 +137,10 @@ public static class TeamPackageImport
             using (var cmd = c.Command("SELECT name FROM teams;"))
             using (var r = cmd.ExecuteReader())
                 while (r.Read()) names.Add(r.GetString(0));
-            var uidHere = Guid.TryParse(team.Uid, out var uid)
+            var uidValid = Guid.TryParse(team.Uid, out var uid);
+            if (!uidValid)
+                issues.Add(new PackageIssue("bad_file", "This team file does not name its team's id; it cannot be imported.", true));
+            var uidHere = uidValid
                 && c.ScalarLong("SELECT count(*) FROM teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0;
             if (uidHere)
                 issues.Add(new PackageIssue("already_here", "This team is already on this computer.", true));
@@ -184,7 +187,7 @@ public static class TeamPackageImport
     private static long Rows(JsonObject m, string table) =>
         (m["tables"] as JsonArray ?? []).FirstOrDefault(t => t?["name"]?.GetValue<string>() == table)?["rows"]?.GetValue<long>() ?? 0;
 
-    private static string? Str(JsonObject m, string a, string b) => m[a]?[b]?.GetValue<string>();
+    private static string? Str(JsonObject m, string a, string b) => m[a]?[b] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// <summary>The blocking issue a name has on this computer, or null when it is free.</summary>
     internal static PackageIssue? NameIssue(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)

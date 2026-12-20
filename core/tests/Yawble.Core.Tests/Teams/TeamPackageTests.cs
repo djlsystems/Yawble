@@ -511,6 +511,62 @@ public class TeamPackageTests : IDisposable
         AssertNothingLeft(target, temp, rowsBefore);
     }
 
+    /// <summary>Copies the package and sets the manifest's team uid to <paramref name="uid"/> (null: the property is removed).</summary>
+    private string WithUid(string file, JsonNode? uid, string name)
+    {
+        var copy = Path.Combine(_dir, name + ".yawble-team");
+        File.Copy(file, copy);
+        using var zip = ZipFile.Open(copy, ZipArchiveMode.Update);
+        JsonNode manifest;
+        using (var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open())) manifest = JsonNode.Parse(reader.ReadToEnd())!;
+        var team = (JsonObject)manifest["team"]!;
+        team.Remove("uid");
+        if (uid is not null) team["uid"] = uid;
+        zip.GetEntry("manifest.json")!.Delete();
+        using var w = new StreamWriter(zip.CreateEntry("manifest.json").Open());
+        w.Write(manifest.ToJsonString());
+        return copy;
+    }
+
+    public static TheoryData<string> BadUids => new() { "absent", "empty", "malformed", "number", "object" };
+
+    private string BadUidFile(string file, string kind) => WithUid(file, kind switch
+    {
+        "absent" => null,
+        "empty" => JsonValue.Create(""),
+        "malformed" => JsonValue.Create("not-a-guid"),
+        "number" => JsonValue.Create(42),
+        _ => new JsonObject { ["x"] = 1 },
+    }, "baduid-" + kind);
+
+    [Theory]
+    [MemberData(nameof(BadUids))]
+    public async Task APackageWithoutAUsableTeamUid_IsBlockedAsBadFile_ByThePreview(string kind)
+    {
+        var (file, target, _) = await ImportSetup();
+        var bad = BadUidFile(file, kind);
+
+        var preview = await target.Engine.ImportPreviewAsync(bad, null, Ct);
+
+        Assert.False(preview.CanImport);
+        var issue = Assert.Single(preview.Issues, i => i.Blocking);
+        Assert.Equal("bad_file", issue.Code);
+    }
+
+    [Theory]
+    [MemberData(nameof(BadUids))]
+    public async Task APackageWithoutAUsableTeamUid_IsRefusedByApply_BeforeAnythingIsStaged(string kind)
+    {
+        var (file, target, temp) = await ImportSetup();
+        var rowsBefore = target.Scalar(Rows);
+        var bad = BadUidFile(file, kind);
+
+        var refusal = Assert.Throws<PackageRefusal>(() => TeamPackageImport.Apply(bad, target.Db.ConnectionString, null, ContextOf(target, temp, null)));
+
+        Assert.Equal("bad_file", refusal.Code);
+        AssertNothingLeft(target, temp, rowsBefore);
+    }
+
     [Fact]
     public async Task AFailedImport_KeepsWhatWasAlreadyInATranscriptsFolderOfTheSameName()
     {
