@@ -31,7 +31,7 @@ Other agents share this computer. Before running the repository's full test suit
 anything else you know is heavy, take the heavy-work lease with `lease` (action acquire, what = the step); release it
 as soon as that command finishes.
 A developer runs only the tests its change touches, never the full suite: the full suite is the tester's, run once on
-the commit under test (on a team with no tester, the Manager's, once over the merged work). This holds for any
+the commit under test (on a team with no tester, the Manager's, once over the merged work). (skills_get testing-strategy) This holds for any
 repository and toolchain (`dotnet test`, `npm test`, `docker build`, ...).
 The lease passes to the next in line after 30 minutes: run a longer suite in parts that each finish well inside that.
 A run that ends while queued leaves the queue, so commit first and wait with `lease` action wait, never by ending
