@@ -18,7 +18,7 @@
 //
 //   npx playwright test monitor --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 // The results go to $YAWBLE_TEAM_DOCS/monitor (else test-results/monitor).
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, dv, expect, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
@@ -47,11 +47,14 @@ const FILE_COLORS = [C.read, C.edit, C.create];
 type Row = { seq: number; kind: string; team: string; member: string | null; from: string; text: string | null; deliverable: number; at: string };
 type Step = { id: number; at: string; team: string; member: string; run: number; kind: string; tool: string; target: string | null; exit?: number | null };
 type Ev = { id: number; kind: string; team: string; member: string | null; branch: string; sha: string; message: string; files: { path: string; status: string }[]; at: string; recordedAt: string; deliverableId: number | null };
-type Wf = { id: number; title: string; owner: string; state: 'open' | 'completed' | 'closed'; undeclared: boolean; busy: string[]; ending: null; startedAt: string; lastAt: string; messages: number };
+type Wf = { id: string; title: string; owner: string; state: 'open' | 'completed' | 'closed'; undeclared: boolean; busy: string[]; ending: null; startedAt: string; lastAt: string; messages: number };
+
+/** The number in a fake team's uid ("tm2" is 2): the feed keys its deliverables and attention by it. */
+const teamNumber = (uid: unknown): number => Number(String(uid ?? '').replace(/\D/g, '')) || 0;
 
 class Feed {
   rows: Row[] = []; steps: Step[] = []; events: Ev[] = [];
-  /** Each team's deliverables (bus.deliverables), by team id. */
+  /** Each team's deliverables (bus.deliverables), by the team's number (the fake teams are tm1, tm2, ...). */
   wfs = new Map<number, Wf[]>();
   /** A member's attention (teams.agents), by "teamId/name". */
   attn = new Map<string, string>();
@@ -81,8 +84,8 @@ class Feed {
   }
   wf(teamId: number, id: number, state: Wf['state'], busy: string[], title = `Deliverable ${id}`) {
     const list = this.wfs.get(teamId) ?? [];
-    const old = list.find((w) => w.id === id);
-    const w: Wf = { id, title, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: this.iso(600_000), lastAt: this.iso(0), messages: 3 };
+    const old = list.find((w) => w.id === dv(id));
+    const w: Wf = { id: dv(id), title, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: this.iso(600_000), lastAt: this.iso(0), messages: 3 };
     if (old) Object.assign(old, w); else list.push(w);
     this.wfs.set(teamId, list);
   }
@@ -100,7 +103,7 @@ class Feed {
       const since = p?.since ? Date.parse(p.since) : -Infinity;
       return this.events.filter((e) => Date.parse(e.at) >= since && (!p?.team || e.team.toLowerCase() === String(p.team).toLowerCase()));
     }
-    if (method === 'bus.deliverables') return JSON.parse(JSON.stringify(this.wfs.get(p?.teamId) ?? []));
+    if (method === 'bus.deliverables') return JSON.parse(JSON.stringify(this.wfs.get(teamNumber(p?.teamId)) ?? []));
     // The waiting network and tool asks, when the test sets them (else the fake core answers).
     if (method === 'network.asks' && this.netAsks) return JSON.parse(JSON.stringify(this.netAsks));
     if (method === 'tools.asks' && this.toolAsks) return JSON.parse(JSON.stringify(this.toolAsks));
@@ -233,8 +236,8 @@ function wfBoxes(f: Frame) {
  * the label's place missed about half the runs of 1b.
  */
 function wfNode(f: Frame, id: number) {
-  // The label is "#id title" (or "#id" on a phone's wall zoomed out).
-  const at = f.ops.findIndex((o) => o.op === 'text' && (o.text === `#${id}` || o.text!.startsWith(`#${id} `)) && (o.style === C.inkDim || o.style === C.blocked));
+  // The label is "ENG-D<id> title" (or the identifier alone on a phone's wall zoomed out).
+  const at = f.ops.findIndex((o) => o.op === 'text' && (o.text === dv(id) || o.text!.startsWith(` `)) && (o.style === C.inkDim || o.style === C.blocked));
   if (at < 0) return null;
   const box = wfBoxes(f).filter((b) => b.at < at).at(-1);
   return box ? { ...box, label: f.ops[at]!.style, op: f.ops[at]! } : null;
@@ -406,7 +409,7 @@ async function open(browser: Browser, o: OpenOpts = {}) {
   core.setFolderAsks(false);
   core.setExpiry(false);
   core.setAccess(o.access ?? 'full');
-  const extra = Array.from({ length: o.extraTeams ?? 0 }, (_, i) => ({ id: 3 + i, name: `team-${3 + i}`, repoPath: `C:/repos/t${3 + i}`, members: 2, running: 1, queued: 0 }));
+  const extra = Array.from({ length: o.extraTeams ?? 0 }, (_, i) => ({ id: `tm${3 + i}`, uid: `tm${3 + i}`, name: `team-${3 + i}`, repoPath: `C:/repos/t${3 + i}`, members: 2, running: 1, queued: 0 }));
   const phone = (o.w ?? 1280) < 700;
   const ctx = await browser.newContext({ viewport: { width: o.w ?? 1280, height: o.h ?? (phone ? 812 : 800) }, reducedMotion: o.reduced ? 'reduce' : 'no-preference', colorScheme: o.theme ?? 'dark', hasTouch: phone, isMobile: false });
   await ctx.addInitScript((a: { theme: string; density: string | null; sound: boolean | null }) => {
@@ -437,14 +440,14 @@ async function open(browser: Browser, o: OpenOpts = {}) {
           const base = JSON.parse(core.answer(String(m))!).result;
           return ws.send(JSON.stringify({ id: msg.id, result: { ...base, teams: [...base.teams, ...extra] } }));
         }
-        if (msg.method === 'teams.agents' && (msg.params?.teamId ?? 0) >= 3) {
+        if (msg.method === 'teams.agents' && teamNumber(msg.params?.teamId) >= 3) {
           const t = extra.find((x) => x.id === msg.params.teamId)!;
           const card = (id: number, name: string, role: string) => ({ member: { id, teamId: t.id, team: t.name, name, role, cli: 'claude', instructions: '', model: '', credential: 'default' }, state: 'running', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: 1, runStartedAt: feed.iso(60_000), lastRunState: 'completed', lastRunReason: null, attention: null, net: 'allowlist', wallTimeout: '2h', loosened: [], policyProblems: [], hasClone: true });
-          return ws.send(JSON.stringify({ id: msg.id, result: [card(100 + t.id * 2, 'Manager', 'manager'), card(101 + t.id * 2, 'DeveloperZed', 'member')] }));
+          return ws.send(JSON.stringify({ id: msg.id, result: [card(100 + teamNumber(t.id) * 2, 'Manager', 'manager'), card(101 + teamNumber(t.id) * 2, 'DeveloperZed', 'member')] }));
         }
         if (msg.method === 'teams.agents') {
           const base = JSON.parse(core.answer(String(m))!);
-          for (const c of base.result ?? []) { const a = feed.attn.get(`${msg.params.teamId}/${c.member.name}`); if (a) c.attention = a; }
+          for (const c of base.result ?? []) { const a = feed.attn.get(`${teamNumber(msg.params.teamId)}/${c.member.name}`); if (a) c.attention = a; }
           return ws.send(JSON.stringify(base));
         }
         const got = feed.answer(msg.method, msg.params);
@@ -500,8 +503,8 @@ function seed(feed: Feed) {
 // 1. Deliverable nodes
 
 /** A deliverable node click opens the Deliverables page (no dialog): the page shown, filtered to the team, the deliverable's pane open. */
-const wfPaneOpen = (page: Page, id: number) => page.locator(`[data-test=deliverables-view] [data-test=deliverable-pane][data-id="${id}"]`);
-async function expectDeliverablesPage(page: Page, id: number, team = '1') {
+const wfPaneOpen = (page: Page, id: number) => page.locator(`[data-test=deliverables-view] [data-test=deliverable-pane][data-id="${dv(id)}"]`);
+async function expectDeliverablesPage(page: Page, id: number, team = TEAM1_UID) {
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
   await expect(wfPaneOpen(page, id)).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue(team);

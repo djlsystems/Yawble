@@ -7,7 +7,7 @@
 // theme switch. No cloud, no real core, no agent. Screenshots go to $YAWBLE_TEAM_DOCS/embed-mode/.
 //
 //   npx playwright test embed-mode --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type FrameLocator, type Page } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser, type FrameLocator, type Page } from './phone/fixtures';
 import path from 'node:path';
 import { ORIGIN, buildRenderer, ensureDir, fakeRemote } from './phone/server';
 
@@ -148,9 +148,9 @@ test('embedded: the screens follow the parent\'s navigate messages, as the sideb
   await send(page, { type: 'yawble.navigate', to: { kind: 'place', id: 'monitor' } });
   await expect(frame.locator('[data-test=monitor]')).toBeVisible();
 
-  await send(page, { type: 'yawble.navigate', to: { kind: 'team', id: 1 } });
+  await send(page, { type: 'yawble.navigate', to: { kind: 'team', id: TEAM1_UID } });
   await expect(frame.locator('section.team[data-commit-team="payments"]')).toBeVisible();
-  await expect.poll(async () => (await lastNav(page)).teams.find((t: any) => t.id === 1)?.active).toBe(true);
+  await expect.poll(async () => (await lastNav(page)).teams.find((t: any) => t.id === TEAM1_UID)?.active).toBe(true);
 
   await send(page, { type: 'yawble.navigate', to: { kind: 'place', id: 'teams' } });
   await expect(frame.locator('.teams-list')).toBeVisible();
@@ -170,7 +170,7 @@ test('embedded: the screens follow the parent\'s navigate messages, as the sideb
   expect((await lastNav(page)).chats.some((c: any) => c.id === 'c1')).toBe(true);
 
   // A target not in the nav, or a malformed message: nothing happens.
-  await send(page, { type: 'yawble.navigate', to: { kind: 'team', id: 999 } });
+  await send(page, { type: 'yawble.navigate', to: { kind: 'team', id: 'tm999' } });
   await send(page, { type: 'yawble.navigate', to: { kind: 'place', id: 'settings' } });
   await expect(frame.locator('[data-test=concierge-hero]')).toBeVisible();
   expect(errors).toEqual([]);

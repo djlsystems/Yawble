@@ -1,5 +1,5 @@
 // A read-only Visitor's Deliverables page in a real browser (headless Chrome), against the FAKE core of
-// phone-remote.spec.ts (remote.html, canned answers). Opened at #deliverable=10: the Deliverables page with that deliverable's
+// phone-remote.spec.ts (remote.html, canned answers). Opened at #deliverable=ENG-D10: the Deliverables page with that deliverable's
 // pane open. For a Visitor the pane has no Nudge, Stop or Close (nothing to tap, nothing called), and a call forced past
 // the screen (bus.nudgeDeliverable, bus.closeDeliverable, bus.stopDeliverable on the page's own socket) is refused by the fake,
 // as core's RemoteAccess refuses it. With full access the running one's Stop and Close are there and asked first.
@@ -23,13 +23,13 @@ async function open(browser: Browser, access: Access, w = 1280, h = 800) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#deliverable=10`);
-  await expect(page.locator('[data-test=deliverable-pane][data-id="10"]')).toBeVisible({ timeout: 30_000 });
+  await page.goto(`${s.url}#deliverable=ENG-D10`);
+  await expect(page.locator('[data-test=deliverable-pane][data-id="ENG-D10"]')).toBeVisible({ timeout: 30_000 });
   return { s, page, ctx, errors };
 }
 
 for (const [w, h] of [[1280, 800], [375, 667]] as const) {
-  test(`Visitor at ${w}x${h}, #deliverable=10: the pane has no Nudge, Stop or Close, and nothing is called`, async ({ browser }) => {
+  test(`Visitor at ${w}x${h}, #deliverable=ENG-D10: the pane has no Nudge, Stop or Close, and nothing is called`, async ({ browser }) => {
     const { s, page, ctx, errors } = await open(browser, 'read', w, h);
     const pane = page.locator('[data-test=deliverable-pane]');
     await expect(page.locator('[data-test=remote-access-chip]')).toBeVisible();
@@ -65,7 +65,7 @@ test('Visitor: a nudge or close forced on the page\'s socket is refused by the f
   await ctx.close();
 });
 
-test('full access, #deliverable=10: the running one has Stop and Close, and Stop asks first (declined: nothing sent)', async ({ browser }) => {
+test('full access, #deliverable=ENG-D10: the running one has Stop and Close, and Stop asks first (declined: nothing sent)', async ({ browser }) => {
   const { s, page, ctx, errors } = await open(browser, 'full');
   const pane = page.locator('[data-test=deliverable-pane]');
   await expect(page.locator('[data-test=remote-access-chip]')).toHaveCount(0);
@@ -73,7 +73,7 @@ test('full access, #deliverable=10: the running one has Stop and Close, and Stop
   await expect(pane.locator('[data-test=deliverable-pane-close-wf]')).toBeEnabled();
   await expect(pane.locator('[data-test=deliverable-pane-nudge]')).toHaveCount(0); // a run is on it
   await pane.locator('[data-test=deliverable-pane-stop]').click();
-  await expect(page.locator('[data-test=confirm-message]')).toHaveText('Stop what runs in #10 now? The deliverable stays open.');
+  await expect(page.locator('[data-test=confirm-message]')).toHaveText('Stop what runs in ENG-D10 now? The deliverable stays open.');
   await expect(page.locator('[data-test=confirm-ok]')).toBeEnabled();
   await page.locator('[data-test=confirm-cancel]').click();
   await expect(page.locator('[data-test=confirm-dialog]')).toHaveCount(0);

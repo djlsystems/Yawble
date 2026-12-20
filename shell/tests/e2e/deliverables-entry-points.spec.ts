@@ -7,7 +7,7 @@
 // nothing. #12's expiry on the page (setExpiry) and the Needs you warning after Extend.
 //
 //   npx playwright test deliverables-entry-points --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, dv, expect, test, type Browser, type Page } from './phone/fixtures';
 import path from 'node:path';
 import { answers } from './phone/fake-core';
 import { ORIGIN, buildRenderer, ensureDir, fakeRemote } from './phone/server';
@@ -41,13 +41,13 @@ async function open(browser: Browser, w: number, h: number, opts: { hash?: strin
 
 const view = (p: Page) => p.locator('[data-test=deliverables-view]');
 const pane = (p: Page) => p.locator('[data-test=deliverable-pane]');
-async function onPage(p: Page, team: string, wf: number | null) {
+async function onPage(p: Page, team: string, wf: string | null) {
   await expect(view(p)).toBeVisible({ timeout: 15_000 });
   await expect(p.locator('[data-test=deliverables-team-filter]')).toHaveValue(team);
   await expect(p.locator('[role=dialog]')).toHaveCount(0);
   if (wf === null) await expect(pane(p)).toHaveCount(0);
   else {
-    await expect(pane(p)).toHaveAttribute('data-id', String(wf), { timeout: 15_000 });
+    await expect(pane(p)).toHaveAttribute('data-id', wf, { timeout: 15_000 });
     await expect(p.locator(`[data-test=deliverables-row][data-wf="${wf}"]`).first()).toBeAttached();
   }
 }
@@ -61,8 +61,8 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
   test(`${w}: Teams-list chip opens the page at that deliverable, team 1, pane open; Esc (or Back on a phone) closes the pane`, async ({ browser }) => {
     const { page, ctx, errors } = await open(browser, w, h);
     await navTo(page, 'teams');
-    await page.locator('[data-test=team-deliverable][data-id="10"]').first().click();
-    await onPage(page, '1', 10);
+    await page.locator('[data-test=team-deliverable][data-id="ENG-D10"]').first().click();
+    await onPage(page, TEAM1_UID, dv(10));
     await shot(page, `teams-chip-${w}`);
     if (w < 760) await pane(page).locator('[data-test=deliverable-pane-back]').click();
     else await page.keyboard.press('Escape');
@@ -77,7 +77,7 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await navTo(page, 'teams');
     await page.locator('[data-test=team-open-checkout-web-with-a-rather-long-team-name], [data-test=team-open-payments]').last().click();
     const title = await page.locator('[data-test=team-title]').first().textContent();
-    const want = /checkout/.test(title ?? '') ? '2' : '1';
+    const want = /checkout/.test(title ?? '') ? 'tm2' : TEAM1_UID;
     if (w < 760) {
       await page.locator('[data-test=team-more]').click();
       await page.locator('[data-test=team-more-menu] [data-test=open-deliverables-menu]').click();
@@ -91,23 +91,23 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await ctx.close();
   });
 
-  test(`${w}: #deliverable=16 opens team 2's #16 (team from the core); #deliverable=8 outside the loaded rows opens; #deliverable=999 is not found, no pane`, async ({ browser }) => {
-    const { page, ctx, errors } = await open(browser, w, h, { hash: '#deliverable=16' });
-    await onPage(page, '2', 16);
+  test(`${w}: #deliverable=ENG-D16 opens team 2's ENG-D16 (team from the core); #deliverable=ENG-D8 outside the loaded rows opens; #deliverable=ENG-D999 is not found, no pane`, async ({ browser }) => {
+    const { page, ctx, errors } = await open(browser, w, h, { hash: '#deliverable=ENG-D16' });
+    await onPage(page, 'tm2', dv(16));
     await shot(page, `hash-16-${w}`);
     await ctx.close();
     // #8 (closed) is left out of every deliverables.list answer: only deliverables.get knows it.
     const list = answers['deliverables.list'];
-    answers['deliverables.list'] = (p, a) => { const r = list(p, a) as any; return { ...r, deliverables: r.deliverables.filter((x: any) => x.id !== 8) }; };
-    const b = await open(browser, w, h, { hash: '#deliverable=8' });
-    await expect(pane(b.page)).toHaveAttribute('data-id', '8', { timeout: 15_000 });
+    answers['deliverables.list'] = (p, a) => { const r = list(p, a) as any; return { ...r, deliverables: r.deliverables.filter((x: any) => x.id !== dv(8)) }; };
+    const b = await open(browser, w, h, { hash: '#deliverable=ENG-D8' });
+    await expect(pane(b.page)).toHaveAttribute('data-id', 'ENG-D8', { timeout: 15_000 });
     await expect(pane(b.page).locator('[data-test=deliverable-pane-title]')).toHaveText('Try a new payment provider');
-    await expect(b.page.locator('[data-test=deliverables-team-filter]')).toHaveValue('2');
+    await expect(b.page.locator('[data-test=deliverables-team-filter]')).toHaveValue('tm2');
     await expect(b.page.locator('[role=dialog]')).toHaveCount(0);
     await shot(b.page, `hash-8-old-${w}`);
     await b.ctx.close();
-    const c = await open(browser, w, h, { hash: '#deliverable=999' });
-    await expect(c.page.locator('[data-test=deliverables-not-found]')).toContainText('Deliverable #999 was not found', { timeout: 15_000 });
+    const c = await open(browser, w, h, { hash: '#deliverable=ENG-D999' });
+    await expect(c.page.locator('[data-test=deliverables-not-found]')).toContainText('Deliverable ENG-D999 was not found', { timeout: 15_000 });
     await expect(pane(c.page)).toHaveCount(0);
     await expect(c.page.locator('[role=dialog]')).toHaveCount(0);
     await shot(c.page, `hash-999-${w}`);
@@ -120,8 +120,8 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await navTo(page, 'monitor');
     const item = page.locator('[data-test=monitor-deliverable]').first();
     await expect(item).toBeAttached({ timeout: 20_000 });
-    const id = Number(await item.getAttribute('data-id'));
-    const team = id === 15 || id === 16 || id === 8 ? '2' : '1';
+    const id = (await item.getAttribute('data-id')) ?? '';
+    const team = [dv(15), dv(16), dv(8)].includes(id) ? 'tm2' : TEAM1_UID;
     await item.evaluate((el) => (el as HTMLElement).click());
     await onPage(page, team, id);
     await expect(page.locator('[data-test=monitor-view], .monitor')).toHaveCount(0);
@@ -130,7 +130,7 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await expect(hdr).toBeAttached({ timeout: 20_000 });
     const name = (await hdr.textContent()) ?? '';
     await hdr.evaluate((el) => (el as HTMLElement).click());
-    await onPage(page, /^\s*payments/.test(name) ? '1' : '2', null);
+    await onPage(page, /^\s*payments/.test(name) ? TEAM1_UID : 'tm2', null);
     expect(errors).toEqual([]);
     await ctx.close();
   });
@@ -143,16 +143,16 @@ test('375: the phone drawer\'s Deliverables item (a team page open) opens the pa
   await expect(page.locator('[data-test=team-title]').first()).toBeVisible();
   await page.locator('[data-test=drawer-toggle]').click();
   await page.locator('[data-test=drawer-team-deliverables]').click();
-  await onPage(page, '1', null);
+  await onPage(page, TEAM1_UID, null);
   await shot(page, 'drawer-375');
   expect(errors).toEqual([]);
   await ctx.close();
 });
 
-for (const [kind, wf, btn] of [['Nudge', 12, 'deliverable-pane-nudge'], ['Stop', 10, 'deliverable-pane-stop'], ['Close', 10, 'deliverable-pane-close-wf'], ['Extend', 16, 'deliverable-pane-extend']] as const) {
+for (const [kind, wf, btn] of [['Nudge', dv(12), 'deliverable-pane-nudge'], ['Stop', dv(10), 'deliverable-pane-stop'], ['Close', dv(10), 'deliverable-pane-close-wf'], ['Extend', dv(16), 'deliverable-pane-extend']] as const) {
   test(`a Visitor switch while the ${kind} confirm is open closes it and sends nothing`, async ({ browser }) => {
     const { s, page, ctx, errors } = await open(browser, 1280, 800, { hash: `#deliverable=${wf}` });
-    await expect(pane(page)).toHaveAttribute('data-id', String(wf), { timeout: 15_000 });
+    await expect(pane(page)).toHaveAttribute('data-id', wf, { timeout: 15_000 });
     const b = pane(page).locator(`[data-test=${btn}]`);
     await expect(b, `${kind} offered`).toBeVisible();
     await b.click();
@@ -173,12 +173,12 @@ for (const [kind, wf, btn] of [['Nudge', 12, 'deliverable-pane-nudge'], ['Stop',
 }
 
 test("#12's expiry on the page (setExpiry): its pane offers Extend; after Extend the Kanban board's warning is gone", async ({ browser }) => {
-  const { s, page, ctx, errors } = await open(browser, 1280, 800, { hash: '#deliverable=12', expiry: true });
-  await expect(pane(page)).toHaveAttribute('data-id', '12', { timeout: 15_000 });
-  const row = page.locator('[data-test=deliverables-row][data-wf="12"]');
+  const { s, page, ctx, errors } = await open(browser, 1280, 800, { hash: '#deliverable=ENG-D12', expiry: true });
+  await expect(pane(page)).toHaveAttribute('data-id', dv(12), { timeout: 15_000 });
+  const row = page.locator('[data-test=deliverables-row][data-wf="ENG-D12"]');
   const paneText = (await pane(page).innerText()).replace(/\s+/g, ' ');
   const rowText = (await row.innerText()).replace(/\s+/g, ' ');
-  const tips = await page.locator('[data-test=deliverables-row][data-wf="12"] [title], [data-test=deliverable-pane] [title]').evaluateAll((els) => els.map((e) => e.getAttribute('title')));
+  const tips = await page.locator('[data-test=deliverables-row][data-wf="ENG-D12"] [title], [data-test=deliverable-pane] [title]').evaluateAll((els) => els.map((e) => e.getAttribute('title')));
   console.log(`#12 PANE: ${paneText.slice(0, 400)}`);
   console.log(`#12 ROW: ${rowText}`);
   console.log(`#12 says expiry: ${/expire/i.test(paneText + rowText + tips.join(' '))} tips=${JSON.stringify(tips.filter((t) => /xpir/i.test(t ?? '')))}`);
@@ -216,15 +216,15 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
     await expect.poll(async () => (await lastNav())?.teams?.length ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
     await page.evaluate(() => (window as any).send({ type: 'yawble.navigate', to: { kind: 'place', id: 'teams' } }));
     await expect(frame.locator('[data-test=team-open-payments]')).toBeVisible({ timeout: 15_000 });
-    const chip = frame.locator('[data-test=team-deliverable][data-id="10"]').first();
+    const chip = frame.locator('[data-test=team-deliverable][data-id="ENG-D10"]').first();
     await expect(chip).toBeAttached({ timeout: 15_000 });
     await chip.click();
     await expect(frame.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 }).catch(() => { /* logged below, then asserted */ });
     const f = page.frames().find((x) => x.url().includes('remote.html'));
     console.log(`EMBED ${w} after chip: frame url=${f?.url()} app=${await frame.locator('.app').count()} view=${await frame.locator('[data-test=deliverables-view]').count()} errors=${JSON.stringify(errors)}`);
     await expect(frame.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
-    await expect(frame.locator('[data-test=deliverables-team-filter]')).toHaveValue('1');
-    await expect(frame.locator('[data-test=deliverable-pane]')).toHaveAttribute('data-id', '10');
+    await expect(frame.locator('[data-test=deliverables-team-filter]')).toHaveValue(TEAM1_UID);
+    await expect(frame.locator('[data-test=deliverable-pane]')).toHaveAttribute('data-id', 'ENG-D10');
     await expect(frame.locator('[role=dialog]')).toHaveCount(0);
     await expect.poll(async () => (await lastNav())?.places?.find((p: any) => p.active)?.id, { timeout: 10_000 }).toBe('deliverables');
     if (shots) await page.screenshot({ path: path.join(shots, `embed-${w}.png`) });

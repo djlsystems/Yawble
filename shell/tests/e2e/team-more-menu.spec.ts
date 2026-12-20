@@ -6,7 +6,7 @@
 //  - each item closes the menu; Deliverables opens the Deliverables page filtered to the team, the others their dialog.
 //  - 1280 x 900: no ⋯; the header's five buttons.
 //   npx playwright test team-more-menu     (measurements: test-results/team-more-menu-*.json)
-import { expect, teamHash, test, type Browser } from './phone/fixtures';
+import { TEAM1_UID, expect, teamHash, test, type Browser } from './phone/fixtures';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildRenderer, fakeRemote } from './phone/server';
@@ -130,7 +130,7 @@ test('375 x 812: the ⋯ Deliverables item closes the menu and opens the Deliver
   await item.click();
   await expect(page.locator('[data-test=team-more-menu]')).toHaveCount(0);
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('1');
+  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue(TEAM1_UID);
   await expect(page.locator('[data-test=team-title]')).toHaveCount(0);
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
   expect(errors).toEqual([]);

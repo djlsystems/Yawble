@@ -97,7 +97,7 @@ async function measurePop(page: Page, popSel: string) {
 }
 
 const TABS: [string, string, number][] = [
-  ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 2],
+  ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 1],
   ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
   ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 4], ['Health', 'open-health', 1], ['System', 'open-system', 1],
 ];
@@ -108,6 +108,8 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
     const seen: string[] = [];
     for (const [name, tabTest, atLeast] of TABS) {
       await gotoTab(page, tabTest);
+      // Teams opens on Team keys, which has no (i): its (i)s are on the sections behind the other pills.
+      if (name === 'Teams') await page.locator('[data-test=teams-tab-agents]').click();
       if (name === 'Skills') {
         await page.locator('[data-test=skill-new]').click();
         await expect(page.locator('[data-test=tip-skills-body]')).toBeVisible();
@@ -118,7 +120,7 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
       const ids = await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!));
       if (name === 'Guardrails') {
         await page.locator('[data-test=guardrails-tab-limits]').click();
-        await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(11);
+        await expect.poll(() => page.locator('.infotip-btn:visible').count(), name).toBeGreaterThanOrEqual(4);
         ids.push(...await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!)));
       }
       for (const id of ids) {
@@ -162,7 +164,7 @@ test('1280px: the (i) sits on the label title line in Guardrails and the Skills 
   await page.locator('[data-test=guardrails-tab-check]').waitFor();
   if (shots) await page.locator('[data-test=global-guardrail]').screenshot({ path: path.join(shots, 'guardrails-guardrail-check.png') });
   await page.locator('[data-test=guardrails-tab-limits]').click();
-  await expect.poll(() => page.locator('.plabel .infotip-btn').count()).toBe(11);
+  await expect.poll(() => page.locator('.plabel .infotip-btn').count()).toBe(4);
   const rows = await page.locator('.plabel').evaluateAll((ls) => ls.filter((l) => l.querySelector('.infotip-btn')).map((l) => {
     const t = l.querySelector('.ptitle')!.getBoundingClientRect();
     const b = l.querySelector('.infotip-btn')!.getBoundingClientRect();

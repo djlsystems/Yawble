@@ -33,7 +33,7 @@ const ROTATIONS = [
 const PLACES = [
   { place: 'home', hash: '', ready: '.app' },
   { place: 'team page', hash: teamHash(), ready: '[data-test=agent-DeveloperAda]' },
-  { place: 'deliverable', hash: '#deliverable=10', ready: '[data-test=deliverable-pane][data-id="10"]' },
+  { place: 'deliverable', hash: '#deliverable=ENG-D10', ready: '[data-test=deliverable-pane][data-id="ENG-D10"]' },
 ] as const;
 
 async function measure(page: Page) {

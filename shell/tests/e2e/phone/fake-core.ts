@@ -10,6 +10,8 @@ const later = (mins: number) => new Date(now + mins * 60_000).toISOString();
 
 /** The uid of the fake core's first team ("payments"): what a link into the remote view carries (#team=<uid>). */
 export const TEAM1_UID = 'tm1';
+/** A deliverable's identifier as the core sends it: the team's key, "-D", the number (the fake teams share the key ENG). */
+export const dv = (n: number): string => `ENG-D${n}`;
 const teamRows = [
   { id: TEAM1_UID, uid: TEAM1_UID, name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 1 },
   { id: 'tm2', uid: 'tm2', name: 'checkout-web-with-a-rather-long-team-name', repoPath: 'C:/repos/checkout', members: 2, running: 0, queued: 0 },
@@ -190,16 +192,16 @@ const logSources = [{
 }];
 const logRows = Array.from({ length: 12 }, (_, i) => ({ _id: String(i + 1), at: iso(i * 7), member: i % 2 ? 'payments/DeveloperAda' : 'payments/Manager', event: `run ${40 - i}`, details: i === 0 ? 'a-very-long-unbroken-detail-string-'.repeat(4) : 'completed in 2m' }));
 
-const deliverables = [{ id: 10, title: 'Partial refunds', owner: 'Manager', state: 'open', undeclared: false, busy: ['DeveloperAda'], ending: null, startedAt: iso(120), lastAt: iso(2), messages: 14, endedAt: null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: timeline.deliverable.time }];
+const deliverables = [{ id: dv(10), title: 'Partial refunds', owner: 'Manager', state: 'open', undeclared: false, busy: ['DeveloperAda'], ending: null, startedAt: iso(120), lastAt: iso(2), messages: 14, endedAt: null, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, time: timeline.deliverable.time }];
 /** Shown with setExpiry(true): an open deliverable waiting on question 3 that expires in 20 h (Needs you,
  *  Extend), and one the app closed as expired (endedAt: its last activity, 3 days before expiredAt). */
 const expiryDeliverables = () => [
-  { id: 12, title: 'Refund limits per country', owner: 'Manager', state: 'open', undeclared: true, busy: [], ending: null, startedAt: iso(4000), lastAt: iso(2 * 1440 + 240), messages: 6,
-    endedAt: null, expiredAt: null, expiresAt: expiry.extended.get(12) ?? later(20 * 60),
+  { id: dv(12), title: 'Refund limits per country', owner: 'Manager', state: 'open', undeclared: true, busy: [], ending: null, startedAt: iso(4000), lastAt: iso(2 * 1440 + 240), messages: 6,
+    endedAt: null, expiredAt: null, expiresAt: expiry.extended.get(dv(12)) ?? later(20 * 60),
     // Like the core: the warning text while the deliverable is warned (it waits on a question and expires within a day), else null.
-    expiryWarning: expiry.extended.has(12) ? null : warningText(12, 3), question: 3, time: idleTime(4000, null, null) },
+    expiryWarning: expiry.extended.has(dv(12)) ? null : warningText(dv(12), 3), question: 3, time: idleTime(4000, null, null) },
   // The core's ending for an expired deliverable is the detail only; the dialog adds "Expired: " itself.
-  { id: 9, title: 'Old refund export', owner: 'Manager', state: 'expired', undeclared: false, busy: [], ending: 'no activity for 3 days', startedAt: iso(9000), lastAt: iso(4 * 1440), messages: 4,
+  { id: dv(9), title: 'Old refund export', owner: 'Manager', state: 'expired', undeclared: false, busy: [], ending: 'no activity for 3 days', startedAt: iso(9000), lastAt: iso(4 * 1440), messages: 4,
     endedAt: iso(4 * 1440), expiredAt: iso(1440), expiresAt: null, expiryWarning: null, question: null, time: idleTime(9000, 4 * 1440, 'expired') },
 ];
 /** A quiet deliverable's time: 40 minutes worked after its first message, then idle to its end (or now, open). */
@@ -215,9 +217,9 @@ function quietTimeline(time: ReturnType<typeof idleTime>) {
   return { time, rows: [], summary, markers: [{ kind: 'planned', at: time.createdAt }, ...(time.endedHow === 'expired' ? [{ kind: 'expired', at: time.endedAt! }] : [])] };
 }
 /** The core's DeliverableIdleness.WarningText. */
-const warningText = (deliverable: number, question: number) => `#${deliverable} will expire tomorrow; it waits on your answer to question ${question}`;
+const warningText = (deliverable: string, question: number) => `#${deliverable.replace(/\D/g, '')} will expire tomorrow; it waits on your answer to question ${question}`;
 /** The expiry fixtures on or off, the deliverables extended (id -> their new expiresAt), and each team's deliverableExpiryDays. */
-const expiry = { on: false, extended: new Map<number, string>(), days: new Map<string, number>() };
+const expiry = { on: false, extended: new Map<string, string>(), days: new Map<string, number>() };
 const expiryDays = (teamId: string) => expiry.days.get(teamId) ?? 3;
 /** The teams whose "Allow localhost (macOS)" is on (off by default; a new fake core starts with none). */
 const localhostOn = new Set<string>();
@@ -236,30 +238,30 @@ function deliverableRows() {
     expiryWarning: null as string | null, question: null as number | null, waitingFor: null as string | null, working: false, item: null as unknown, members: [] as unknown[], ownerId: 1 };
   const t1 = { team: 'payments', teamId: 'tm1' }, t2 = { team: teamRows[1].name, teamId: 'tm2' };
   return followExpiry([
-    { ...base, ...t1, id: 10, title: 'Partial refunds', owner: 'Manager', state: 'open', status: 'running', working: true, busy: ['DeveloperAda is running'], startedAt: iso(120), lastAt: iso(1), messages: 14,
+    { ...base, ...t1, id: dv(10), title: 'Partial refunds', owner: 'Manager', state: 'open', status: 'running', working: true, busy: ['DeveloperAda is running'], startedAt: iso(120), lastAt: iso(1), messages: 14,
       item: { label: 'B011', title: 'Partial refunds', archived: false }, members: [{ id: 2, name: 'DeveloperAda', state: 'running' }, { id: 3, name: 'TesterBen', state: 'queued' }], time: timeline.deliverable.time },
-    { ...base, ...t1, id: 12, title: 'Refund limits per merchant', owner: 'Manager', state: 'open', status: 'needs-you', question: 3, startedAt: iso(400), lastAt: iso(30), messages: 6,
+    { ...base, ...t1, id: dv(12), title: 'Refund limits per merchant', owner: 'Manager', state: 'open', status: 'needs-you', question: 3, startedAt: iso(400), lastAt: iso(30), messages: 6,
       item: { label: 'B012', title: 'Refund limits per merchant, set by the Owner in Settings', archived: false }, time: wfTime(400, null, null, [['not-started', 5], ['agent-working', 60], ['waiting-on-you', 300]]) },
-    { ...base, ...t2, id: 15, title: 'Checkout button states', owner: 'Manager', state: 'open', status: 'waiting', waitingFor: 'lease', working: true, startedAt: iso(90), lastAt: iso(4), messages: 9,
+    { ...base, ...t2, id: dv(15), title: 'Checkout button states', owner: 'Manager', state: 'open', status: 'waiting', waitingFor: 'lease', working: true, startedAt: iso(90), lastAt: iso(4), messages: 9,
       members: [{ id: 5, name: 'DeveloperCleo', state: 'lease' }], time: wfTime(90, null, null, [['not-started', 4], ['agent-working', 50], ['waiting-for-slot', 30]]) },
-    { ...base, ...t2, id: 16, title: 'Tidy the checkout styles', owner: 'Manager', state: 'open', status: 'idle', undeclared: true, startedAt: iso(2000), lastAt: iso(1500), messages: 3,
+    { ...base, ...t2, id: dv(16), title: 'Tidy the checkout styles', owner: 'Manager', state: 'open', status: 'idle', undeclared: true, startedAt: iso(2000), lastAt: iso(1500), messages: 3,
       expiresAt: later(20 * 60), time: wfTime(2000, null, null, [['not-started', 5], ['agent-working', 40]]) },
-    { ...base, ...t1, id: 14, title: 'Refund report', owner: 'Manager', state: 'completed', status: 'completed', ending: 'Delivered the report', startedAt: iso(300), lastAt: iso(20), endedAt: iso(20), messages: 11,
+    { ...base, ...t1, id: dv(14), title: 'Refund report', owner: 'Manager', state: 'completed', status: 'completed', ending: 'Delivered the report', startedAt: iso(300), lastAt: iso(20), endedAt: iso(20), messages: 11,
       item: { label: 'B013', title: 'Refund report', archived: true }, time: wfTime(300, 20, 'completed', [['not-started', 10], ['agent-working', 200], ['waiting-on-teammate', 40], ['stalled', 30]]) },
-    { ...base, ...t1, id: 9, title: 'Old refund export', owner: 'Manager', state: 'expired', status: 'expired', ending: 'no activity for 3 days', startedAt: iso(9000), lastAt: iso(4 * 1440), endedAt: iso(4 * 1440), expiredAt: iso(1440), messages: 4,
+    { ...base, ...t1, id: dv(9), title: 'Old refund export', owner: 'Manager', state: 'expired', status: 'expired', ending: 'no activity for 3 days', startedAt: iso(9000), lastAt: iso(4 * 1440), endedAt: iso(4 * 1440), expiredAt: iso(1440), messages: 4,
       time: wfTime(9000, 4 * 1440, 'expired', [['not-started', 5], ['agent-working', 40]]) },
-    { ...base, ...t2, id: 8, title: 'Try a new payment provider', owner: 'Manager', state: 'closed', status: 'closed', ending: 'Not now', startedAt: iso(6000), lastAt: iso(3000), endedAt: iso(3000), messages: 2,
+    { ...base, ...t2, id: dv(8), title: 'Try a new payment provider', owner: 'Manager', state: 'closed', status: 'closed', ending: 'Not now', startedAt: iso(6000), lastAt: iso(3000), endedAt: iso(3000), messages: 2,
       time: wfTime(6000, 3000, 'closed', [['not-started', 5], ['agent-working', 15]]) },
   ]);
 }
 /** The page rows follow the expiry fixtures as bus.deliverables does: with setExpiry(true) #12 expires in 20 h and is warned (it waits on
  *  question 3), and an Extend (bus.deliverableExtend, on or off) sets the row's new expiresAt and drops its warning. */
-function followExpiry<T extends { id: number; state: string; question: number | null; expiresAt: string | null; expiryWarning: string | null }>(rows: T[]): T[] {
+function followExpiry<T extends { id: string; state: string; question: number | null; expiresAt: string | null; expiryWarning: string | null }>(rows: T[]): T[] {
   return rows.map((w) => {
     if (w.state !== 'open') return w;
     const extended = expiry.extended.get(w.id);
     if (extended) return { ...w, expiresAt: extended, expiryWarning: null };
-    if (expiry.on && w.id === 12) return { ...w, expiresAt: later(20 * 60), expiryWarning: warningText(w.id, w.question ?? 3) };
+    if (expiry.on && w.id === dv(12)) return { ...w, expiresAt: later(20 * 60), expiryWarning: warningText(w.id, w.question ?? 3) };
     return w;
   });
 }
@@ -281,7 +283,7 @@ function deliverablesList(p: any) {
     rows = rows.filter((w) => w.teamId === String(p.teamId));
   }
   const words = String(p?.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  rows = rows.filter((w) => words.every((x) => [`#${w.id}`, String(w.id), w.title, (w.item as any)?.label ?? '', (w.item as any)?.title ?? '', w.team, w.owner, ...w.members.map((m: any) => m.name)]
+  rows = rows.filter((w) => words.every((x) => [w.id, `#${w.id.replace(/\D/g, '')}`, w.title, (w.item as any)?.label ?? '', (w.item as any)?.title ?? '', w.team, w.owner, ...w.members.map((m: any) => m.name)]
     .some((f) => f.toLowerCase().includes(x))));
   const n = (f: (s: string) => boolean) => rows.filter((w) => f(w.status)).length;
   const counts = { all: rows.length, open: n(deliverableChip.open), needsYou: n(deliverableChip['needs-you']), done: n(deliverableChip.done), closed: n(deliverableChip.closed),
@@ -295,9 +297,9 @@ function deliverablesList(p: any) {
   return { deliverables: shown, counts, truncated: shown.length < matching.length, backlog: true, now: new Date().toISOString() };
 }
 function deliverablesGet(p: any) {
-  const w = deliverableRows().find((x) => x.id === Number(p?.deliverable));
+  const w = deliverableRows().find((x) => x.id === String(p?.deliverable));
   if (!w) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
-  const own = w.id === 10 ? cards : [];
+  const own = w.id === dv(10) ? cards : [];
   return {
     deliverable: w,
     cards: own.map((c) => ({ id: c.id, title: c.title, lane: c.lane, member: c.member, status: c.status, time: c.time, waiting: null })),
@@ -351,9 +353,9 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   // Extend resets the deliverable's clock to now + the team's deliverableExpiryDays (its warning goes); teams.deliverableExpiry
   // reads, or sets with days. Like the core: returns the updated list item; an ended deliverable is refused with already_ended.
   'bus.deliverableExtend': (p) => {
-    const id = Number(p?.deliverable);
+    const id = String(p?.deliverable);
     const w = [...deliverables, ...(expiry.on ? expiryDeliverables() : [])].find((x) => x.id === id) ?? deliverableRows().find((x) => x.id === id);
-    if (w && w.state !== 'open') throw Object.assign(new Error(`deliverable #${id} has already ended`), { code: 'already_ended' });
+    if (w && w.state !== 'open') throw Object.assign(new Error(`deliverable ${id} has already ended`), { code: 'already_ended' });
     const expiresAt = new Date(Date.now() + expiryDays(String(p?.teamId ?? 'tm1')) * 86400_000).toISOString();
     expiry.extended.set(id, expiresAt);
     return { ...(w ?? { id }), expiresAt, expiryWarning: null };
@@ -395,7 +397,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'timeline.get': (p) => {
     // An id is a number or an identifier ('ENG-D10', 'ENG-5'): its digits are the number.
     const num = (v: unknown) => Number(String(v).replace(/\D/g, ''));
-    if (p?.deliverable != null) { const quiet = (expiry.on ? expiryDeliverables() : []).find((w) => w.id === num(p.deliverable));
+    if (p?.deliverable != null) { const quiet = (expiry.on ? expiryDeliverables() : []).find((w) => num(w.id) === num(p.deliverable));
       if (quiet) return quietTimeline(quiet.time);
       if (num(p.deliverable) !== 10) throw Object.assign(new Error('no such deliverable'), { code: 'not_found' }); return timeline.deliverable; }
     const c = timeline.cards[num(p?.card)];

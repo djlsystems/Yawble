@@ -10,7 +10,7 @@
 //  - Settings: detected GitLab shown; Provider none + a link pattern saved through teams.setRepo; the Git dialog then
 //    says "Open in the browser" and uses the pattern's urls; "As detected" + blank clears (provider null, linkPattern null).
 //   npx playwright test provider-links     (PROVIDER_LINKS_SKIP_BUILD=1 reuses out/provider-links/renderer)
-import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import path from 'node:path';
 import { answers } from './phone/fake-core';
 import { buildRenderer, fakeRemote } from './phone/server';
@@ -156,7 +156,7 @@ test('Git dialog: GitLab links for what is on origin, none for the unpushed comm
   const linkCalls = state.calls.filter((c) => c.method === 'git.webLink');
   expect(linkCalls.length).toBeGreaterThan(0);
   for (const c of linkCalls) {
-    expect(c.params.teamId).toBe(1);
+    expect(c.params.teamId).toBe(TEAM1_UID);
     expect(typeof c.params.team).toBe('string');
     expect(['commit', 'branch', 'file', 'compare', 'pr']).toContain(c.params.kind);
     expect('repo' in c.params).toBe(false);
@@ -190,7 +190,7 @@ test('Settings > Repositories: the override and link pattern save through teams.
   await page.locator('[data-test=repo-main-link-pattern]').fill(pattern);
   await page.locator('[data-test=repo-main-provider-save]').click();
   await expect.poll(() => state.calls.filter((c) => c.method === 'teams.setRepo').length).toBe(1);
-  expect(state.calls.find((c) => c.method === 'teams.setRepo')!.params).toEqual({ teamId: 1, provider: 'none', linkPattern: pattern });
+  expect(state.calls.find((c) => c.method === 'teams.setRepo')!.params).toEqual({ teamId: TEAM1_UID, provider: 'none', linkPattern: pattern });
   // Read back: the fields show what was saved.
   await expect(page.locator('[data-test=repo-main-provider-select]')).toHaveValue('none');
   await expect(page.locator('[data-test=repo-main-link-pattern]')).toHaveValue(pattern);
@@ -213,12 +213,12 @@ test('Settings > Repositories: the override and link pattern save through teams.
   await page.locator('[data-test=repo-main-link-pattern]').fill('');
   await page.locator('[data-test=repo-main-provider-save]').click();
   await expect.poll(() => state.calls.filter((c) => c.method === 'teams.setRepo').length).toBe(2);
-  expect(state.calls.filter((c) => c.method === 'teams.setRepo')[1].params).toEqual({ teamId: 1, provider: null, linkPattern: null });
+  expect(state.calls.filter((c) => c.method === 'teams.setRepo')[1].params).toEqual({ teamId: TEAM1_UID, provider: null, linkPattern: null });
   // The extra saves with its name.
   await page.locator('[data-test=repo-tools-provider-select]').selectOption('gitea');
   await page.locator('[data-test=repo-tools-provider-save]').click();
   await expect.poll(() => state.calls.filter((c) => c.method === 'teams.setRepo').length).toBe(3);
-  expect(state.calls.filter((c) => c.method === 'teams.setRepo')[2].params).toEqual({ teamId: 1, name: 'tools', provider: 'gitea', linkPattern: null });
+  expect(state.calls.filter((c) => c.method === 'teams.setRepo')[2].params).toEqual({ teamId: TEAM1_UID, name: 'tools', provider: 'gitea', linkPattern: null });
   expect(errors).toEqual([]);
   await ctx.close();
 });

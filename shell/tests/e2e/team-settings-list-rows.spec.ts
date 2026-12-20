@@ -1,6 +1,6 @@
 // Team Settings on a phone (a list of sections, one section under a sticky
 // Back + title) and the phone sheet's Close, in headless Chrome against the FAKE core of phone-remote.spec.ts.
-//  - 360x740 and 390x844: the list's ten rows are one line, >= 44 px, full width, label not cut; every section opens
+//  - 360x740 and 390x844: the list's twelve rows are one line, >= 44 px, full width, label not cut; every section opens
 //    alone under the head with its title; in the list and in every section nothing in the dialog is wider than the
 //    screen, neither the page nor the sheet's body scrolls sideways (long env names/values, long repository paths).
 //  - Back returns to the list from every section and from General's Repositories link; the head stays at the top of the
@@ -10,7 +10,7 @@
 //    18 px glyph inside its box, the title is not clipped, and Close closes the sheet.
 //
 //   npx playwright test team-settings-list-rows   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -18,8 +18,8 @@ import { settled } from './settle';
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(120_000);
 
-const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders', 'integrations', 'scripts', 'reset', 'delete'];
-const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Folders', 'Integrations', 'Scripts', 'Reset', 'Delete'];
+const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders', 'integrations', 'scripts', 'programs', 'reset', 'delete'];
+const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Folders', 'Integrations', 'Scripts', 'Programs', 'Reset', 'Delete'];
 const PANES: Record<string, string> = {
   general: '[data-test=team-general]', hiring: '[data-test=team-hiring]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
   network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
@@ -36,7 +36,7 @@ const OVERRIDES: Record<string, (p?: any) => unknown> = {
     main: { name: 'payments', path: LONG, baseBranch: 'main', origin: 'https://git.example.com/some-organisation/payments-service-backend-with-a-long-name.git', managed: false },
     extras: [{ name: 'docs-site', path: `${LONG}-docs-site-reference`, baseBranch: 'main', writable: false, source: 'https://git.example.com/some-organisation/docs-site.git' }],
   }),
-  'policy.teamFolders': () => ({ teamId: 1, folders: [{ path: `${LONG}-shared-data`, access: 'read', addedBy: 'someone-with-a-long-name@example.com', addedVia: 'cloud', addedAt: '2026-11-27T10:00:00Z' }] }),
+  'policy.teamFolders': () => ({ teamId: TEAM1_UID, folders: [{ path: `${LONG}-shared-data`, access: 'read', addedBy: 'someone-with-a-long-name@example.com', addedVia: 'cloud', addedAt: '2026-11-27T10:00:00Z' }] }),
   'integrations.list': () => ({ integrations: [] }),
   'integrations.mcpList': () => [],
   'integrations.apiList': () => [],
