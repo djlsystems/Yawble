@@ -188,6 +188,21 @@ public class TestHealthReviewTests
     }
 
     [Fact]
+    public async Task TeamSettingsLine_HasNoDateBeforeTheFirstReview_AndThenWhenItWasQueued()
+    {
+        await using var kit = new Kit();
+        await kit.StartAsync();
+        var skills = new Yawble.Core.Skills.SkillCatalog(kit.Db.ConnectionString);
+        Assert.Null(skills.Lessons(kit.Alpha).TestHealthReviewAt);
+        kit.Complete(10);
+        await kit.Check();
+        var at = skills.Lessons(kit.Alpha).TestHealthReviewAt;
+        Assert.NotNull(at);
+        using var store = kit.Db.OpenStore();
+        Assert.Equal(store.LastTestHealthReview(kit.Alpha), DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
     public async Task TheSettingChangesHowManyDeliverablesBringAReview()
     {
         await using var kit = new Kit();

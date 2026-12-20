@@ -1,18 +1,31 @@
 using System.Globalization;
+using Microsoft.Data.Sqlite;
 
 namespace Yawble.Core.Bus;
 
 /// <summary>The reads behind the test-health review item.</summary>
 public sealed partial class BusStore
 {
+    private const string LastTestHealthReviewSql =
+        "SELECT seq, occurred_at FROM messages WHERE type LIKE 'agent.instruction.%' AND instr(payload, '\"testHealthReview\"') > 0 " +
+        "AND json_valid(payload) AND json_extract(payload, '$.testHealthReview') = $t ORDER BY seq DESC LIMIT 1;";
+
     /// <summary>The newest test-health review item queued for this team: its seq and when it was queued; null before the first.</summary>
     public (long Seq, DateTimeOffset At)? LastTestHealthReviewItem(long teamId)
     {
-        using var cmd = Command(
-            "SELECT seq, occurred_at FROM messages WHERE type LIKE 'agent.instruction.%' AND instr(payload, '\"testHealthReview\"') > 0 " +
-            "AND json_valid(payload) AND json_extract(payload, '$.testHealthReview') = $t ORDER BY seq DESC LIMIT 1;", ("$t", teamId));
+        using var cmd = Command(LastTestHealthReviewSql, ("$t", teamId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? (r.GetInt64(0), DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)) : null;
+    }
+
+    /// <summary>When the last test-health review was queued for this team, as stored (ISO 8601); null before the first. Read on the caller's connection (Team settings' line).</summary>
+    public static string? LastTestHealthReviewAt(SqliteConnection connection, long teamId)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = LastTestHealthReviewSql;
+        cmd.Parameters.AddWithValue("$t", teamId);
+        using var r = cmd.ExecuteReader();
+        return r.Read() ? r.GetString(1) : null;
     }
 
     /// <summary>When the last test-health review was queued for this team; null before the first.</summary>

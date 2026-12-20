@@ -34,8 +34,8 @@ public static class TeamRetros
 /// <summary>One kept write of a versioned skill (a team's team_retros, or the Concierge's concierge_retros with no team): who (a member, "concierge" or "person"), in which deliverable, when.</summary>
 public sealed record SkillVersion(long Id, long? TeamId, string Name, int Version, string Body, string Writer, long? Deliverable, long? RestoredFrom, string WrittenAt);
 
-/// <summary>Team settings' line: how many lessons, and the last write.</summary>
-public sealed record TeamLessons(int Count, int Version, string? UpdatedAt, string? Writer, long? Deliverable, long? SkillId);
+/// <summary>Team settings' line: how many lessons, and the last write; and (a team's, not the Concierge's) when the last test-health review was queued, null before the first.</summary>
+public sealed record TeamLessons(int Count, int Version, string? UpdatedAt, string? Writer, long? Deliverable, long? SkillId, string? TestHealthReviewAt = null);
 
 /// <summary>The current team_retros of a team as a run reads it: its text (null when there is none) and its version.</summary>
 public sealed record TeamRetrosState(string? Body, int Version);
@@ -123,8 +123,10 @@ public sealed partial class SkillCatalog
     {
         var skill = TeamRetrosSkill(teamId);
         var last = Versions(teamId, TeamRetros.Name, 1).FirstOrDefault();
+        string? review;
+        using (var c = Open()) review = Bus.BusStore.LastTestHealthReviewAt(c, teamId);
         return new TeamLessons(TeamRetros.CountLessons(skill?.Body), last?.Version ?? 0, last?.WrittenAt ?? skill?.UpdatedAt,
-            last?.Writer, last?.Deliverable, skill?.Id);
+            last?.Writer, last?.Deliverable, skill?.Id, review);
     }
 
     private int CurrentVersion(long? teamId, string name)
