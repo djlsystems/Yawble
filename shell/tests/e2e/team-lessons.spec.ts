@@ -4,7 +4,7 @@
 // and lists its versions newest first; Restore on version 1 (after the confirm) sends skills.restore { id: 1 }.
 //
 //   npx playwright test team-lessons      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser } from './phone/fixtures';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { answers, createFakeCore } from './phone/fake-core';
@@ -17,16 +17,16 @@ test.setTimeout(90_000);
 const BODY = '## Building and testing\n- Run `npm run build` in shell before any e2e spec: specs load shell/out (2026-11-18, deliverable 12)\n' +
   '## Git\n- Fetch the team branch before merging a member\'s branch (2026-11-17, deliverable 9)\n\n```sh\nnpm run build\n```\nSee [the docs](https://example.com/docs).';
 const retros = { name: 'team_retros', description: 'Lessons from this team\'s earlier work, kept by the Manager\'s retrospectives.', roles: ['any'], body: BODY,
-  kind: 'custom', teamId: 1, team: 'payments', id: 31, updatedAt: '2026-11-18T09:00:00Z' };
+  kind: 'custom', teamId: TEAM1_UID, team: 'payments', id: 31, updatedAt: '2026-11-18T09:00:00Z' };
 const version = (n: number, body: string, deliverable: number, at: string) =>
-  ({ id: n, teamId: 1, name: 'team_retros', version: n, body, writer: 'Manager', deliverable, restoredFrom: null, writtenAt: at });
+  ({ id: n, teamId: TEAM1_UID, name: 'team_retros', version: n, body, writer: 'Manager', deliverable, restoredFrom: null, writtenAt: at });
 const VERSIONS = [version(2, BODY, 12, '2026-11-18T09:00:00Z'), version(1, '- Fetch the team branch before merging a member\'s branch (2026-11-17, deliverable 9)', 9, '2026-11-17T09:00:00Z')];
 
 const OVERRIDES: Record<string, (p?: any) => unknown> = {
-  'teams.lessons': (p) => p?.teamId === 1
+  'teams.lessons': (p) => p?.teamId === TEAM1_UID
     ? { count: 2, version: 2, updatedAt: '2026-11-18T09:00:00Z', writer: 'Manager', deliverable: 12, skillId: 31 }
     : { count: 0, version: 0, updatedAt: null, writer: null, deliverable: null, skillId: null },
-  'skills.versions': (p) => (p?.teamId === 1 && p?.name === 'team_retros' ? VERSIONS : []),
+  'skills.versions': (p) => (p?.teamId === TEAM1_UID && p?.name === 'team_retros' ? VERSIONS : []),
   'skills.restore': () => ({ ...retros, body: VERSIONS[1]!.body }),
 };
 const saved: Record<string, unknown> = {};
@@ -77,7 +77,7 @@ test('Team settings reads the Lessons line; its link opens Settings > Skills at 
 
   const line = page.locator('[data-test=team-lessons-line]');
   await expect(line).toHaveText(/^Lessons: 2, last updated .+ by the retro of deliverable 12$/);
-  expect(sent.find((s) => s.method === 'teams.lessons')!.params).toEqual({ teamId: 1 });
+  expect(sent.find((s) => s.method === 'teams.lessons')!.params).toEqual({ teamId: TEAM1_UID });
   await page.locator('[data-test=team-lessons]').scrollIntoViewIfNeeded();
 
   await page.locator('[data-test=team-lessons-link]').click();

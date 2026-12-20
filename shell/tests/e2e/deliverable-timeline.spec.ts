@@ -27,10 +27,10 @@ async function open(browser: Browser, access: Access, w: number, h: number, them
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#deliverable=10`);
+  await page.goto(`${s.url}#deliverable=ENG-D10`);
   // #deliverable=10 opens the Deliverables page with #10's pane (no dialog)
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('[data-test=deliverable-pane]')).toHaveAttribute('data-id', '10', { timeout: 15_000 });
+  await expect(page.locator('[data-test=deliverable-pane]')).toHaveAttribute('data-id', 'ENG-D10', { timeout: 15_000 });
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
   return { s, page, ctx, errors };
 }

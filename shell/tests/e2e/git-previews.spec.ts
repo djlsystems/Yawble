@@ -7,7 +7,7 @@
 //    Bring main current list what came in.
 //  - 390 x 844 (a phone): the counts' list and the merge preview do not scroll sideways.
 //   npx playwright test git-previews      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
@@ -31,7 +31,7 @@ async function open(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   if (await page.locator('[data-test=team-more]').count()) {
     await page.locator('[data-test=team-more]').click();
@@ -156,7 +156,7 @@ test('1280 x 800: the team page "1 commit behind main" opens its commits; Sync n
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   const count = page.locator('[data-test=team-behind-count]');
   await expect(count).toHaveText('1 commit behind main', { timeout: 30_000 });
   await count.click();

@@ -35,6 +35,8 @@ test.beforeAll(async () => {
 const INK = '#e2e8f0', INK_DIM = '#94a3b8', DONE = '#34d399';
 const FILE_COLORS = ['#7dd3fc', '#a3e635', '#2dd4bf'];
 const TEAMS = ['alpha', 'bravo', 'charlie'];
+/** The number in a fake team's uid ("tm2" is 2): the feed keys its deliverables by it. */
+const teamNumber = (uid: unknown): number => Number(String(uid ?? '').replace(/\D/g, '')) || 0;
 const MEMBERS: Record<string, string[]> = {
   alpha: ['Manager', 'DeveloperAmy', 'TesterAbe', 'ReviewerAva'],
   bravo: ['Manager', 'DeveloperBea', 'TesterBo', 'ReviewerBix'],
@@ -70,7 +72,7 @@ function expectLabel(id: number, zoom: number, windowPx: number): string {
 // ---------------------------------------------------------------------------------------------------------------------
 // The feed.
 
-type Wf = { id: number; title: string; owner: string; state: 'open' | 'completed' | 'closed'; undeclared: boolean; busy: string[]; ending: null; startedAt: string; lastAt: string; messages: number };
+type Wf = { id: string; title: string; owner: string; state: 'open' | 'completed' | 'closed'; undeclared: boolean; busy: string[]; ending: null; startedAt: string; lastAt: string; messages: number };
 class Feed {
   rows: any[] = []; events: any[] = []; wfs = new Map<number, Wf[]>();
   private seq = 100; private eid = 1;
@@ -80,8 +82,8 @@ class Feed {
   }
   wf(teamId: number, id: number, state: Wf['state'], busy: string[], title: string) {
     const list = this.wfs.get(teamId) ?? [];
-    const old = list.find((w) => w.id === id);
-    const w: Wf = { id, title, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: this.iso(600_000), lastAt: this.iso(0), messages: 3 };
+    const old = list.find((w) => w.id === String(id));
+    const w: Wf = { id: String(id), title, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: this.iso(600_000), lastAt: this.iso(0), messages: 3 };
     if (old) Object.assign(old, w); else list.push(w);
     this.wfs.set(teamId, list);
   }
@@ -95,17 +97,17 @@ class Feed {
       const since = p?.since ? Date.parse(p.since) : -Infinity;
       return this.events.filter((e) => Date.parse(e.at) >= since && (!p?.team || e.team.toLowerCase() === String(p.team).toLowerCase()));
     }
-    if (method === 'bus.deliverables') return JSON.parse(JSON.stringify(this.wfs.get(p?.teamId) ?? []));
+    if (method === 'bus.deliverables') return JSON.parse(JSON.stringify(this.wfs.get(teamNumber(p?.teamId)) ?? []));
     // The Deliverables page (a node click opens it) reads this wall's deliverables, not the phone fake core's.
     if (method === 'deliverables.list') {
-      const rows = this.pageRows().filter((w) => p?.teamId == null || w.teamId === Number(p.teamId));
+      const rows = this.pageRows().filter((w) => p?.teamId == null || w.teamId === String(p.teamId));
       const n = (f: (s: string) => boolean) => rows.filter((w) => f(w.status)).length;
       const counts = { all: rows.length, open: n((s) => s === 'running' || s === 'idle'), needsYou: 0, done: n((s) => s === 'completed'), closed: n((s) => s === 'closed'),
         running: n((s) => s === 'running'), waiting: 0, idle: n((s) => s === 'idle'), stopped: 0, completed: n((s) => s === 'completed'), expired: 0, completedToday: n((s) => s === 'completed') };
       return { deliverables: rows, counts, truncated: false, backlog: true, now: this.iso(0) };
     }
     if (method === 'deliverables.get') {
-      const w = this.pageRows().find((x) => x.id === Number(p?.deliverable));
+      const w = this.pageRows().find((x) => x.id === String(p?.deliverable));
       if (!w) throw Object.assign(new Error('no such deliverable'), { code: 'no_such_deliverable' });
       return { deliverable: w, cards: [], messages: [], spec: null, backlog: true };
     }
@@ -117,7 +119,7 @@ class Feed {
     return [...this.wfs].flatMap(([teamId, list]) => list.map((w) => {
       const open = w.state === 'open';
       const overallMs = Date.parse(open ? this.iso(0) : w.lastAt) - Date.parse(w.startedAt);
-      return { ...w, teamId, team: TEAMS[teamId - 1] ?? `team-${teamId}`, ownerId: teamId * 10, status: open ? (w.busy.length ? 'running' : 'idle') : w.state,
+      return { ...w, teamId: `tm${teamId}`, team: TEAMS[teamId - 1] ?? `team-${teamId}`, ownerId: teamId * 10, status: open ? (w.busy.length ? 'running' : 'idle') : w.state,
         working: w.busy.length > 0, endedAt: open ? null : w.lastAt, expiredAt: null, expiresAt: null, expiryWarning: null, question: null, waitingFor: null, item: null, members: [],
         time: { createdAt: w.startedAt, startedAt: w.startedAt, endedAt: open ? null : w.lastAt, endedHow: open ? null : w.state, open, overallMs, rebuilt: false, breakdown: [{ category: 'agent-working', ms: overallMs }] } };
     }));
@@ -421,7 +423,7 @@ async function open(browser: Browser, o: OpenOpts = {}) {
   core.setAccess('full');
   const w = o.w ?? 1280;
   const phone = w < 700;
-  const teams = TEAMS.slice(0, n).map((name, i) => ({ id: i + 1, name, repoPath: `C:/repos/${name}`, members: 4, running: 3, queued: 0 }));
+  const teams = TEAMS.slice(0, n).map((name, i) => ({ id: `tm${i + 1}`, uid: `tm${i + 1}`, name, repoPath: `C:/repos/${name}`, members: 4, running: 3, queued: 0 }));
   const ctx = await browser.newContext({ viewport: { width: w, height: phone ? 812 : 800 }, reducedMotion: o.reduced ? 'reduce' : 'no-preference', colorScheme: o.theme ?? 'dark', hasTouch: phone, isMobile: false });
   await ctx.addInitScript((a: { theme: string; layout: string | null; activity: string }) => {
     try {
@@ -449,10 +451,10 @@ async function open(browser: Browser, o: OpenOpts = {}) {
           return ws.send(JSON.stringify({ id: msg.id, result: { ...base, teams, needsYou: 0, networkAsks: 0, toolAsks: 0 } }));
         }
         if (msg.method === 'teams.agents') {
-          const t = teams.find((x) => x.id === (msg.params?.teamId ?? msg.params?.id ?? 1));
+          const t = teams.find((x) => x.id === (msg.params?.teamId ?? msg.params?.id ?? 'tm1'));
           if (!t) return ws.send(JSON.stringify({ id: msg.id, result: [] }));
           const card = (id: number, name: string, role: string) => ({ member: { id, teamId: t.id, team: t.name, name, role, cli: 'claude', instructions: '', model: '', credential: 'default' }, state: 'running', queuePosition: null, queueLength: 0, queuedInstructions: 0, statusLine: null, runId: 1, runStartedAt: feed.iso(60_000), lastRunState: 'completed', lastRunReason: null, attention: null, net: 'allowlist', wallTimeout: '2h', loosened: [], policyProblems: [], hasClone: true });
-          return ws.send(JSON.stringify({ id: msg.id, result: MEMBERS[t.name]!.map((nm, k) => card(t.id * 10 + k, nm, k === 0 ? 'manager' : 'member')) }));
+          return ws.send(JSON.stringify({ id: msg.id, result: MEMBERS[t.name]!.map((nm, k) => card(teamNumber(t.id) * 10 + k, nm, k === 0 ? 'manager' : 'member')) }));
         }
         const got = feed.answer(msg.method, msg.params);
         if (got !== undefined) return ws.send(JSON.stringify({ id: msg.id, result: got }));
@@ -845,7 +847,7 @@ for (const [theme, w, activity] of [['dark', 1280, 'open'], ['light', 1280, 'ope
     // On the Deliverables page (no dialog), filtered to bravo (team 2), with the deliverable's pane open.
     await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
     await expect(wfOpened(page, target)).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('2');
+    await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('tm2');
     await expect(page.locator('[role=dialog]')).toHaveCount(0);
     await atRest(page);
     console.log(`nodes ${tag}:`, JSON.stringify(r));

@@ -6,7 +6,7 @@
 //  - A folder typed with ".." is listed once; Remove takes it out (stored loosen back to empty).
 //
 //   npx playwright test folder-access-round-trip --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { answers, createFakeCore } from './phone/fake-core';
@@ -93,7 +93,7 @@ async function open(browser: Browser, size: { width: number; height: number }, t
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${ORIGIN}/remote.html#team=1`);
+  await page.goto(`${ORIGIN}/remote.html${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   return { page, ctx, errors, sent, state };
 }

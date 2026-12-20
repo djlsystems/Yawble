@@ -12,7 +12,7 @@
 // The page never scrolls sideways. Screenshots go to $YAWBLE_TEAM_DOCS/program-asks/.
 //
 //   npx playwright test tests/e2e/program-asks.spec.ts --project=phone      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser } from './phone/fixtures';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { type Access } from './phone/fake-core';
@@ -28,7 +28,7 @@ test.afterEach(() => { const { core } = fakeRemote(builtDir); core.setProgramAsk
 const shots = process.env.YAWBLE_TEAM_DOCS ? path.join(process.env.YAWBLE_TEAM_DOCS, 'program-asks') : null;
 if (shots) mkdirSync(shots, { recursive: true });
 
-const ALERT = { kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1 -Target production', team: 'payments', teamId: 1, at: new Date(Date.now() - 180_000).toISOString() };
+const ALERT = { kind: 'program', title: 'pwsh.exe -File scripts/deploy.ps1 -Target production', team: 'payments', teamId: TEAM1_UID, at: new Date(Date.now() - 180_000).toISOString() };
 
 async function open(browser: Browser, access: Access, w: number, h: number, theme: 'light' | 'dark') {
   const s = fakeRemote(builtDir);

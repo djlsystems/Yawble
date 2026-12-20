@@ -7,7 +7,7 @@
 //
 //   npx playwright test rotate-with-dialogs      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 // Needs Playwright's WebKit browser on the computer: npx playwright install webkit
-import { devices, expect, test, type Page } from './fixtures';
+import { devices, expect, teamHash, test, type Page } from './fixtures';
 import { PHONE_BREAKPOINT } from '../../../src/renderer/src/phone';
 import { buildRenderer, builtDir, fakeRemote } from './server';
 import { resized, settled } from '../settle';
@@ -71,7 +71,7 @@ const turn = (v: Size): Size => ({ width: v.height, height: v.width });
 
 for (const device of ['iPhone 13', 'iPhone 14 Pro Max', 'iPad Mini'] as const) {
   test(`${device}: back and forth twice on a team page, fits after every turn`, async ({ browser }) => {
-    const { ctx, page, errors } = await open(browser, device, '#team=1', '[data-test=agent-DeveloperAda]');
+    const { ctx, page, errors } = await open(browser, device, teamHash(), '[data-test=agent-DeveloperAda]');
     const portrait = devices[device].viewport;
     await fits(page, portrait, 'start');
     let v = portrait;
@@ -88,7 +88,7 @@ for (const device of ['iPhone 13', 'iPhone 14 Pro Max', 'iPad Mini'] as const) {
 
 for (const device of ['iPhone 13', 'iPhone 14 Pro Max', 'iPad Pro 11'] as const) {
   test(`${device}: rotation with a team's Settings dialog (modal / phone sheet) open`, async ({ browser }) => {
-    const { ctx, page, errors } = await open(browser, device, '#team=1', '[data-test=agent-DeveloperAda]');
+    const { ctx, page, errors } = await open(browser, device, teamHash(), '[data-test=agent-DeveloperAda]');
     // Settings is a button in the team's header at a desktop width and in its More menu on a phone.
     const manage = page.locator('[data-test=open-manage]').first();
     if (!(await manage.isVisible())) await page.locator('[data-test=team-more]').click();
@@ -145,7 +145,7 @@ for (const device of ['iPhone 13', 'iPhone SE'] as const) {
 }
 
 test('1280 x 800 desktop: unchanged layout (268 px sidebar, main the rest, root 800 tall), and a resize to 1280 x 600 and back', async ({ browser }) => {
-  const { ctx, page, errors } = await open(browser, 'Desktop Safari', '#team=1', '[data-test=agent-DeveloperAda]');
+  const { ctx, page, errors } = await open(browser, 'Desktop Safari', teamHash(), '[data-test=agent-DeveloperAda]');
   for (const v of [{ width: 1280, height: 800 }, { width: 1280, height: 600 }, { width: 1280, height: 800 }]) {
     await rotate(page, v);
     await fits(page, v, 'desktop');
