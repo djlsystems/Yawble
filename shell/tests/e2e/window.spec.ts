@@ -40,7 +40,7 @@ test('window shows core version and sandbox facts over IPC', async () => {
       const why = e instanceof Error ? e.message : String(e);
       // The listeners attach once launch returns, so a launch failure cannot say what the app printed.
       const none = launching ? '\n(output is captured only after launch)' : '\n(the app printed nothing)';
-      throw new Error(`${why}${output ? `\n--- the app's last output ---\n${output}` : none}`);
+      throw new Error(`${why}${output ? `\n--- the app's last output ---\n${output}` : none}`, { cause: e });
     } finally {
       clearTimeout(timer);
     }
@@ -86,7 +86,7 @@ test('window shows core version and sandbox facts over IPC', async () => {
     }).toPass({ intervals: [250, 500, 1_000], timeout: 15_000 }));
     console.log(`screenshot: ${shot}`);
   } catch (e) {
-    throw new Error(`window.spec failed at "${currentStep}": ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`window.spec failed at "${currentStep}": ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   } finally {
     // closeApp answers the app's quit question and kills a main process that does not close within its grace.
     if (app) await closeApp(app, 10_000).catch(() => undefined);
