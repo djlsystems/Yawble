@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { select } from './select.mjs';
+import { mapDue } from './map.mjs';
 
 const MAP_PATH = 'core/tests/coverage-map.json';
 // Shell files vitest related can follow (module types vitest resolves), the shell's configuration and manifests (a
@@ -105,7 +106,29 @@ function parseArgs(argv) {
   return opts;
 }
 
+// `cli.mjs due`: one JSON line {due, reason, text, days, commits} saying whether the map is due for a rebuild (map.mjs,
+// mapDue), counted against HEAD and the current time. A map that cannot be read is due.
+function dueVerb({ git, readFile, now }) {
+  let map = null;
+  try {
+    map = JSON.parse(readFile(MAP_PATH));
+  } catch {
+    map = null;
+  }
+  let commitsBehind = null;
+  if (map && map.commit) {
+    try {
+      commitsBehind = Number.parseInt(git(['rev-list', '--count', `${map.commit}..HEAD`]).trim(), 10);
+    } catch {
+      commitsBehind = null;
+    }
+  }
+  const r = mapDue({ map, commitsBehind: Number.isFinite(commitsBehind) ? commitsBehind : null, now: now().toISOString() });
+  return { exitCode: 0, stdout: `${JSON.stringify(r)}\n` };
+}
+
 export function main(argv, { git, readFile, listFiles, now = () => new Date() }) {
+  if (argv[0] === 'due' && argv.length === 1) return dueVerb({ git, readFile, now });
   let opts;
   try {
     opts = parseArgs(argv);
