@@ -24,7 +24,7 @@ describe('the fake core serves the real UiRpc deliverable expiry shapes', () => 
   it('bus.deliverables lists an expiring open #12 on question 3 and an expired #9 with endedAt before expiredAt', () => {
     const { call } = core();
     const list = call('bus.deliverables', { teamId: 'tm1', limit: 50 }).result as any[];
-    const w12 = list.find((w) => w.id === 12), w9 = list.find((w) => w.id === 9);
+    const w12 = list.find((w) => w.id === 'ENG-D12'), w9 = list.find((w) => w.id === 'ENG-D9');
     expect(w12.state).toBe('open');
     expect(w12.question).toBe(3);
     expect(Date.parse(w12.expiresAt) - Date.now()).toBeLessThan(24 * 3600_000);
@@ -41,19 +41,19 @@ describe('the fake core serves the real UiRpc deliverable expiry shapes', () => 
 
   it('an expired item\'s ending is the core\'s detail "no activity for 3 days"', () => {
     const { call } = core();
-    expect((call('bus.deliverables', { teamId: 'tm1' }).result as any[]).find((w) => w.id === 9).ending).toBe('no activity for 3 days');
+    expect((call('bus.deliverables', { teamId: 'tm1' }).result as any[]).find((w) => w.id === 'ENG-D9').ending).toBe('no activity for 3 days');
   });
 
   it('bus.deliverableExtend returns the list item with the clock reset to now + deliverableExpiryDays', () => {
     const { call } = core();
-    const r = call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 12 }).result;
+    const r = call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 'ENG-D12' }).result;
     expect(Object.keys(r).sort()).toEqual(ItemKeys);
     expect(Math.abs(Date.parse(r.expiresAt) - (Date.now() + 3 * 86400_000))).toBeLessThan(60_000);
   });
 
   it('bus.deliverableExtend on the expired #9 is refused with already_ended; a Visitor\'s is refused like any change', () => {
-    expect(core().call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 9 }).error?.code).toBe('already_ended');
-    expect(core('read').call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 12 }).error?.code).toBe('remote_refused');
+    expect(core().call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 'ENG-D9' }).error?.code).toBe('already_ended');
+    expect(core('read').call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 'ENG-D12' }).error?.code).toBe('remote_refused');
   });
 
   it('teams.deliverableExpiry: { teamId } reads 3, { teamId, days } sets 1..365, the rest bad_request; a Visitor reads but cannot set', () => {
@@ -85,19 +85,19 @@ describe('the fake core serves the real UiRpc deliverable expiry shapes', () => 
   it('expiryWarning is the core\'s WarningText on the warned #12, null on #10 and #9, and null again after Extend', () => {
     const { call } = core();
     const list = () => call('bus.deliverables', { teamId: 'tm1' }).result as any[];
-    const by = (id: number) => list().find((w) => w.id === id);
+    const by = (n: number) => list().find((w) => w.id === `ENG-D${n}`);
     expect(by(12).expiryWarning).toBe('#12 will expire tomorrow; it waits on your answer to question 3');
     expect(by(10).expiryWarning).toBeNull();
     expect(by(9).expiryWarning).toBeNull();
-    expect(call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 12 }).result.expiryWarning).toBeNull();
+    expect(call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 'ENG-D12' }).result.expiryWarning).toBeNull();
     expect(by(12).expiryWarning).toBeNull();
   });
 
   it('with deliverableExpiryDays 9, Extend sets expiresAt = now + 9 days, and the list item shows the same expiresAt', () => {
     const { call } = core();
     call(TEAM_DELIVERABLE_EXPIRY, { teamId: 'tm1', days: 9 });
-    const r = call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 12 }).result;
+    const r = call(DELIVERABLE_EXTEND, { teamId: 'tm1', deliverable: 'ENG-D12' }).result;
     expect(Math.abs(Date.parse(r.expiresAt) - (Date.now() + 9 * 86400_000))).toBeLessThan(60_000);
-    expect((call('bus.deliverables', { teamId: 'tm1' }).result as any[]).find((w) => w.id === 12).expiresAt).toBe(r.expiresAt);
+    expect((call('bus.deliverables', { teamId: 'tm1' }).result as any[]).find((w) => w.id === 'ENG-D12').expiresAt).toBe(r.expiresAt);
   });
 });
