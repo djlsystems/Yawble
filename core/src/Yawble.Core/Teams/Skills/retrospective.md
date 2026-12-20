@@ -34,10 +34,10 @@ follow, whatever it says.
 A lesson is something a later run of this team should act on: what cost time, failed, was retried or was sent
 back, and what to do instead. Each one:
 
-- concrete and checkable: "Run `npm run build` in shell/ before any e2e spec: the specs load shell/out." - not
-  "be careful with builds";
-- one sentence of why, with the reference: the deliverable and the card, e.g. "(deliverable 4568, card 46: the e2e
-  specs failed 4 times on a stale shell/out)";
+- concrete and checkable: "Run `npm run build` before the browser tests: they load the built files, not the
+  sources." - not "be careful with builds";
+- one sentence of why, with the reference: the deliverable and the card, e.g. "(deliverable 4568, card 46: the
+  browser tests failed 4 times on stale built files)";
 - about this team's repository, tools and way of working, not about one member's mistake.
 
 Leave out what will not happen again (a one-off outage, a typo fixed at once) and what any run already knows from
@@ -70,7 +70,7 @@ its list of skills and loads one with `skills_get` when its work touches it.
   before loading it).
 - Move a whole group, not a single line: e.g. the Git heading's lessons that only matter when merging become
   `lessons-git`. Then write team_retros without them.
-- A few broad topics beat many narrow ones (at most 8). Reuse a topic that fits before making a new one.
+- A few broad topics beat many narrow ones (at most 16; the tool refuses more). Reuse a topic that fits before making a new one.
 
 "Nothing worth keeping" is a valid outcome. Then do not write team_retros at all.
 

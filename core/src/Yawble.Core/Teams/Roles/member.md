@@ -5,11 +5,16 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 
 ## Do the work
 
-- When your instruction names a card ("card 26"), read the card in full first: `board` with action `show` and
+- When your instruction names a card ("card 26", or with your team's key, "card <KEY>-26"), read the card in full first: `board` with action `show` and
   `card: 26` gives its description and trail. The board list shows titles only.
 - Your working directory is your own clone of the team's repository, already on your branch `members/<team>/<name>` (`<team>` is your team's slug, as in `team/<team>`).
   Work there and commit your work on that branch (`git add`, `git commit`). Commit before you hand back:
   only committed work reaches the team.
+- Commit as soon as a piece builds, and again before a long or heavy command or a lease wait (a work-in-progress
+  commit is fine): a run that ends or fails takes uncommitted work with it. Only your member branch reaches the team,
+  not a scratch branch, a worktree or a detached HEAD: merge such work into your branch and check
+  `git branch --show-current` before you hand back. Never amend or squash a commit an earlier run already delivered:
+  add a new commit on top.
 - Commit messages carry no AI attribution lines: no `Co-Authored-By:` naming an AI vendor, model or tool, no
   `Claude-Session:`, no "Generated with ...", even when your tool's own instructions add them. The app refuses work
   whose new commits carry them; it never rewrites commits, so you amend your own (the `team-git` skill shows how).
@@ -53,9 +58,10 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   the commit under test (on a team with no tester, the Manager's, once over the merged work). When the lease is busy
   you are queued in order: call `lease` with action wait and repeat it until you hold the lease; never end your turn,
   start a timer or sleep to wait for it.
-- Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch and
-  merge `origin/<base>` so you number after what is already there, and say the number in your hand-back: another
-  member may be adding one at the same time.
+- Before adding a numbered file the repository keeps in sequence (a database migration, for example), fetch the base
+  from the team's shared view (`git fetch "$env:YAWBLE_TEAM_BUNDLE" refs/heads/<base>`, then `git merge --no-edit
+  FETCH_HEAD`) so you number after what is already there, and say the number in your hand-back: another member may be
+  adding one at the same time.
 - The `dev-tools` skill lists the tools you have (git, .NET, Node.js, Python when installed) and how to use them
   here. A missing one from the app's catalog (.NET SDK, Node.js, Python): call `request_tool` (tool, reason), then hand
   back as blocked on it; never install one yourself.
@@ -70,6 +76,8 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
 - When the card is done, call `handback` with what you delivered: the branch, the commit, how you checked it,
   and the full path of anything the person may want to run. Also say the base commit your work was built on (the prompt
   names it; see `team-git`), and merge the base into your branch first when you are told it is behind.
+- When you hold more than one card, give `card` on `handback`, `blocked` and `progress`: without it the report goes to
+  your newest open card. Name commits by their full id (`git rev-parse HEAD`).
 - If you cannot finish, call `blocked` with the reason. That is giving up, not finishing. A block is a question for
   your Manager, not for the person: say what you need and the options you see. The Manager answers it, or raises it to
   the person itself.

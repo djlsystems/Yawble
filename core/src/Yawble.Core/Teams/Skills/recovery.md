@@ -31,6 +31,9 @@ Work stopped part-way. Your job is to resume it, not to start it again.
 - **Needs decision**: the step is not done. Once the person has answered, the step runs again with the answer.
 - **Failed or interrupted**: no verdict. Pick up from the last finished step, not from the start. If a tester's
   run failed, the work it was checking is unchecked, not accepted.
+- **Ended while queued for the lease**: the place in the queue is gone; acquire again. Only committed work survived.
+- **A `wake_me` whose reason is already settled** (the result it waited for is in your hand-back): end the run with no
+  new hand-back.
 
 ## Decide, then act once
 

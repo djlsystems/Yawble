@@ -23,7 +23,7 @@ A lesson is something you should act on in a later conversation: what cost time 
 
 - concrete and checkable: "Before a deploy from a Windows checkout, check the image does not depend on file modes
   or line endings: `az acr build` packs the files as they are on disk." - not "be careful with deploys";
-- one sentence of why, with where it comes from: "(2026-11-29, DJL Websites System: the container failed to start
+- one sentence of why, with where it comes from: "(2026-11-29, Website team: the container failed to start
   on `start.sh: permission denied`)";
 - about how to get a kind of work done (a deploy, a release, a branch tidy, setting up a team), or about one team's
   environment, not about one person's mistake.
