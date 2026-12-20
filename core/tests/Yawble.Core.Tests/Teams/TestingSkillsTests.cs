@@ -1,0 +1,83 @@
+using System.Text.RegularExpressions;
+using Yawble.Core.Skills;
+using Xunit;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>The built-in testing-strategy, host-programs and test-health-review skills: who sees them, what they say, and that they stay repository-neutral.</summary>
+public class TestingSkillsTests
+{
+    private static string Body(string name) =>
+        string.Join(' ', SkillCatalog.BuiltIns.Single(s => s.Name == name).Body.Split((char[])['\n', ' '], StringSplitOptions.RemoveEmptyEntries));
+
+    [Fact]
+    public void TheSkillsAreOfferedToTheRightRoles()
+    {
+        var strategy = SkillCatalog.BuiltIns.Single(s => s.Name == "testing-strategy");
+        Assert.True(strategy.OfferedTo("manager"));
+        Assert.True(strategy.OfferedTo("member"));
+        foreach (var name in new[] { "host-programs", "test-health-review" })
+        {
+            var skill = SkillCatalog.BuiltIns.Single(s => s.Name == name);
+            Assert.True(skill.OfferedTo("manager"));
+            Assert.False(skill.OfferedTo("member"));
+        }
+    }
+
+    [Fact]
+    public void TestingStrategy_NamesTheLevelsReuseSelectionFlakesReportingAndCaps()
+    {
+        var body = Body("testing-strategy");
+        foreach (var point in new[]
+                 {
+                     "## Levels", "changed-test selection", "full suite once per tested commit", "release run",
+                     "test_runs", "inputHash", "runAnyway", "reused run T<n>", "ran T<n>", "full suite passed on <commit>",
+                     "jest --findRelatedTests", "vitest related", "pytest-testmon", "go test", "dotnet test --filter", "Nx or Turborepo",
+                     "build a small selector", "run everything",
+                     "run that test alone, once", "Never loop retries", "never rerun the whole suite to check one test",
+                     "results file", "JUnit XML", "TRX", "Playwright JSON", "never a fixed sleep", "never run real system programs",
+                     "maxRunsPerDeliverable", "One full run per deliverable", "never one per card",
+                 })
+            Assert.Contains(point, body);
+    }
+
+    [Fact]
+    public void HostPrograms_NamesTheRequestFieldsTheComingFieldsAndTheRules()
+    {
+        var body = Body("host-programs");
+        foreach (var point in new[]
+                 {
+                     "browsers", "SQL", "signing", "Not worth it", "commit", "`inputs`", "`reusePassedOf`", "`maxRunsPerDeliverable`",
+                     "coming with the host-run reporting feature", "usual duration", "results file", "progress lines", "exit-code",
+                     "join it", "One run per deliverable", "never a run per card", "temporary files", "real system settings",
+                 })
+            Assert.Contains(point, body);
+    }
+
+    [Fact]
+    public void TestHealthReview_ReadsTheRunsWritesTheReportAndChangesNoCode()
+    {
+        var body = Body("test-health-review");
+        foreach (var point in new[]
+                 {
+                     "test_runs", "slowest", "runs per deliverable", "reused", "flaky", "total test time over time",
+                     "test-health-<date>.md", "backlog item", "Change no code", "without telling members",
+                     "split a long suite", "inputs", "quarantine",
+                 })
+            Assert.Contains(point, body);
+    }
+
+    [Fact]
+    public void TheSkillsAreRepositoryNeutral_AndTheRoleTextsPointToTestingStrategy()
+    {
+        foreach (var name in new[] { "testing-strategy", "host-programs", "test-health-review" })
+        {
+            var text = SkillCatalog.BuiltIns.Single(s => s.Name == name).Body;
+            foreach (var banned in new[] { "Yawble", "yawble", "scripts\\", "test.ps1", "desktop-e2e", "Engineering Team", "YAWBLE" })
+                Assert.DoesNotContain(banned, text);
+            Assert.False(Regex.IsMatch(text, @"\bB\d{3}\b"), name + " names a B-number");
+        }
+        foreach (var name in new[] { "member", "manager", "dev-tools", "testing-a-web-app", "testing-console-apps" })
+            Assert.Contains("(skills_get testing-strategy)", Body(name));
+    }
+}

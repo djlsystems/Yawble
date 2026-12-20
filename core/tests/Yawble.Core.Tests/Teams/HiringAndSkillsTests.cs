@@ -146,8 +146,16 @@ public class HiringAndSkillsTests
     {
         using var db = new TempDb();
         var skills = new SkillCatalog(db.ConnectionString);
-        Assert.Equal(["manager", "member", "board", "concierge-compaction", "concierge-retrospective", "dev-tools", "hiring", "integrations", "lessons-review", "recovery", "retrospective", "scripts", "team-git", "test-credentials", "testing-a-web-app", "testing-console-apps", "wrap-up", "writing-skills"],
+        Assert.Equal(["manager", "member", "board", "concierge-compaction", "concierge-retrospective", "dev-tools", "hiring", "host-programs", "integrations", "lessons-review", "recovery", "retrospective", "scripts", "team-git", "test-credentials", "test-health-review", "testing-a-web-app", "testing-console-apps", "testing-strategy", "wrap-up", "writing-skills"],
             SkillCatalog.BuiltIns.Select(s => s.Name));
+        var memberSees = skills.Offered("member", 1).Select(s => s.Name).ToList();
+        Assert.Contains("testing-strategy", memberSees);
+        Assert.DoesNotContain("host-programs", memberSees);
+        Assert.DoesNotContain("test-health-review", memberSees);
+        var managerSees = skills.Offered("manager", 1).Select(s => s.Name).ToList();
+        Assert.Contains("testing-strategy", managerSees);
+        Assert.Contains("host-programs", managerSees);
+        Assert.Contains("test-health-review", managerSees);
         Assert.Contains("integrations", skills.Offered("manager", 1).Select(s => s.Name));
         Assert.Contains("integrations", skills.Offered("member", 1).Select(s => s.Name));
         Assert.Contains("action list", SkillCatalog.BuiltIns.Single(s => s.Name == "integrations").Body);
