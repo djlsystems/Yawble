@@ -204,6 +204,22 @@ with `-Filter`; `-Only` narrows the steps. The run prints `coverage map is stale
 commits after the map's commit, or its date is more than 14 days after the map's commit date, or either date cannot be
 read.
 
+The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (`selection.json` field `e2e` with
+`mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
+
+- **skip**: no changed file the specs depend on (docs, `shell/tests/unit`, `core`, `bridge`, `scripts`, ...), or only
+  removed spec files. The step does not run and the log says so. A core-only change skips e2e; the full suite at
+  release still runs every spec.
+- **specs**: only `*.spec.ts` files under `shell/tests/e2e` were added, changed or renamed (and nothing in the next
+  rule): `playwright test` runs just those specs.
+- **all**: anything else that may reach a spec runs every spec: `shell/src`, `shell/playwright.config.ts`, the shell's
+  package, lock, vite and tsconfig files and any other file under `shell/` outside `tests/unit`, a file under
+  `shell/tests/e2e` that is not a `*.spec.ts` (helper, fixture, seed, the fake core under `phone/`). When unsure, more
+  runs, never fewer: a selection without an `e2e`
+  part, or a changed spec not on disk, runs every spec.
+
+`-Only e2e` and runs without `-Changed` are unchanged: every spec runs.
+
 In this repository, developers and testers run `scripts\test.ps1 -Changed`; the full suite runs at release.
 
 `scripts/test-coverage-map.ps1` rebuilds the map: it builds `core/tests/Yawble.Core.Tests` once, runs each test class

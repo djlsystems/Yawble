@@ -13,8 +13,10 @@
 # -ShellBuilt $false: the shell-build step is not in the run, so the e2e step builds the shell first.
 # -Classes: full class names; the core step runs those classes (one --filter-class each); not with -Filter.
 # -ShellFiles: paths relative to shell/; the shell step runs the tests related to them (vitest related --run).
+# -E2eSpecs: spec paths relative to shell/; the e2e step runs only those (playwright test <paths>).
 function Get-TestSteps {
-    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true)
+    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true, [string[]]$E2eSpecs)
+    $e2eSpecList = @($E2eSpecs | Where-Object { $_ })
     $classNames = @($Classes | Where-Object { $_ })
     $shellFileList = @($ShellFiles | Where-Object { $_ })
     if ($classNames.Count -gt 0 -and $Filter) { throw '-Filter and -Classes are separate: choose one.' }
@@ -88,7 +90,7 @@ function Get-TestSteps {
                 $(if (-not $NoBuild) { @{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') } })
                 $(if (-not $ShellBuilt) { @{ Label = 'shell'; Dir = $shell; Command = @('npm', 'run', 'build') } })
             ) | Where-Object { $_ }
-            Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
+            Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") + $e2eSpecList }
     )
     foreach ($s in $table) {
         if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }

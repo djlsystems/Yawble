@@ -57,6 +57,43 @@ export function parseNameStatusZ(text) {
   return changes;
 }
 
+// The e2e step for a change: mode 'skip' (nothing the specs run on changed), 'specs' (only spec files changed: `specs`,
+// relative to shell/, are the ones to run) or 'all' (every spec), with the reasons. Anything not known to be harmless
+// runs every spec: a helper, fixture, seed or fake core under shell/tests/e2e that is not a *.spec.ts, the shell app,
+// its configuration and build. A change in core or bridge alone skips e2e. A deleted spec has nothing to run.
+const E2E_DIR = 'shell/tests/e2e/';
+const E2E_SPEC = /\.spec\.ts$/i;
+const E2E_HARMLESS = /\.md$/i;
+export function e2eSelection(changes) {
+  const specs = [];
+  const why = [];
+  const allWhy = [];
+  const note = (p, reason) => allWhy.push(`${reason}: ${p}`);
+  const sorted = (list) => [...new Set(list)].sort();
+  const classify = (p, live) => {
+    // live: the file exists after the change.
+    if (E2E_HARMLESS.test(p)) return;
+    if (p.startsWith(E2E_DIR)) {
+      if (E2E_SPEC.test(p)) {
+        if (live) specs.push(p.slice('shell/'.length));
+        else why.push(`e2e spec removed or renamed: ${p}`);
+      } else note(p, 'e2e helper, fixture or seed changed');
+    } else if (p.startsWith('shell/')) {
+      if (p.startsWith('shell/tests/unit/') || p.startsWith('shell/.vitest/')) return;
+      if (p.startsWith('shell/src/')) note(p, 'shell app code changed');
+      else note(p, 'shell configuration, build or other file changed');
+    }
+    // core/ and bridge/ do not run the specs: a core-only change skips e2e (the full suite at release covers the launch).
+  };
+  for (const c of changes) {
+    classify(c.path, c.status !== 'D');
+    if (c.oldPath) classify(c.oldPath, false);
+  }
+  if (allWhy.length > 0) return { mode: 'all', specs: [], why: sorted(allWhy) };
+  if (specs.length > 0) return { mode: 'specs', specs: sorted(specs), why: [`only e2e spec files changed: ${sorted(specs).length} spec(s)`] };
+  return { mode: 'skip', specs: [], why: sorted(why).concat(['no changed file the e2e specs depend on']) };
+}
+
 function parseArgs(argv) {
   const opts = { cmd: argv[0], base: null, json: false };
   for (let i = 1; i < argv.length; i++) {
@@ -130,6 +167,7 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
         shellFiles,
         shellAll: shell.all,
         shellWhy: shell.why,
+        e2e: e2eSelection(changes),
       };
       return { exitCode: 0, stdout: `${JSON.stringify(result, null, 2)}\n` };
     }
@@ -146,6 +184,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
     for (const u of sel.unknown) lines.push(`not in the map: ${u}`);
     for (const w of shell.why) lines.push(`shell all  ${w}`);
     if (!shell.all) for (const f of shellFiles) lines.push(`shell related  ${f}`);
+    const e2e = e2eSelection(changes);
+    lines.push(`e2e ${e2e.mode}: ${e2e.why.join('; ')}`);
     return { exitCode: 0, stdout: `${lines.join('\n')}\n` };
   } catch (e) {
     const msg = String(e?.stderr ?? '').trim() || e.message;
