@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALWAYS_RUN, RUN_ALL_RULES, testClassesIn, select } from '../test-coverage/select.mjs';
+import { ALWAYS_RUN, RUN_ALL_RULES, FOLDER_READERS, CLASS_ARGS_BUDGET, testClassesIn, typesIn, select } from '../test-coverage/select.mjs';
 
 const T = 'core/tests/Yawble.Core.Tests';
 const S = 'core/src/Yawble.Core';
@@ -10,7 +10,7 @@ const mkMap = (files = {}, alwaysRun = []) => ({
   schema: 1,
   commit: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
   date: '2026-12-18T10:00:00+00:00',
-  classes: 3,
+  classes: 650,
   files,
   alwaysRun,
 });
@@ -27,12 +27,19 @@ const run = ({ changes, map = mkMap(), texts = {}, b = base }) =>
   });
 const names = (r) => r.classes.map((c) => c.cls);
 
-test('the always-run set is exactly the four classes', () => {
+test('the always-run set is exactly the four guards and the seven core/src text readers', () => {
   assert.deepEqual(ALWAYS_RUN, [
     'Yawble.Core.Tests.NameLeakTests',
     'Yawble.Core.Tests.Ui.UiRouteTests',
     'Yawble.Core.Tests.Bus.HeavyLeaseTests',
     'Yawble.Core.Tests.Link.RemoteAccessLevelTests',
+    'Yawble.Core.Tests.Ui.WindowMethodMapTests',
+    'Yawble.Core.Tests.Provenance.AuditClassificationTests',
+    'Yawble.Core.Tests.Link.PushAccessTests',
+    'Yawble.Core.Tests.Agents.CatalogOrderTests',
+    'Yawble.Core.Tests.Storage.DbTests',
+    'Yawble.Core.Tests.Credentials.MacHostCredentialReaderTests',
+    'Yawble.Core.Tests.Companion.CompanionRpcTests',
   ]);
   assert.ok(RUN_ALL_RULES.length >= 4);
 });
@@ -292,4 +299,119 @@ test('when everything runs, classes is empty even beside a mapped change', () =>
     assert.equal(r.all, true);
     assert.deepEqual(r.classes, []);
   }
+});
+
+test('a source change the map ties to one class still runs the core/src text readers', () => {
+  const f = `${S}/Email/EmailRpc.cs`;
+  const r = run({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: ['Yawble.Core.Tests.Email.EmailRpcTests'] }) });
+  assert.equal(r.all, false);
+  for (const guard of [
+    'Yawble.Core.Tests.Provenance.AuditClassificationTests',
+    'Yawble.Core.Tests.Link.PushAccessTests',
+    'Yawble.Core.Tests.Ui.WindowMethodMapTests',
+    'Yawble.Core.Tests.Agents.CatalogOrderTests',
+    'Yawble.Core.Tests.Storage.DbTests',
+    'Yawble.Core.Tests.Credentials.MacHostCredentialReaderTests',
+    'Yawble.Core.Tests.Companion.CompanionRpcTests',
+  ]) {
+    assert.deepEqual(r.classes.find((c) => c.cls === guard), { cls: guard, why: 'always run' }, guard);
+  }
+});
+
+test('typesIn lists top-level classes, records, structs, interfaces and enums, not nested ones', () => {
+  const text =
+    'namespace A;\npublic class LauncherTests { class Inner {} [Fact] void X() {} }\n' +
+    'internal sealed class LaunchKit { }\npublic record struct Pair(int A);\npublic interface IThing {}\n' +
+    'enum Mode { A }\n// class Commented\nstatic class Ext { static void M<T>() where T : class {} }\n';
+  assert.deepEqual(typesIn(text), ['LauncherTests', 'LaunchKit', 'Pair', 'IThing', 'Mode', 'Ext']);
+  assert.deepEqual(typesIn('namespace A\n{\n  class H {}\n  class J { class K {} }\n}\n'), ['H', 'J']);
+});
+
+test('a changed test file that also declares a shared helper selects the helper users too', () => {
+  const kit = `${T}/Launch/LauncherTests.cs`;
+  const texts = {
+    [kit]: fileText('Yawble.Core.Tests.Launch', 'LauncherTests') + 'internal sealed class LaunchKit { }\n',
+    [`${T}/Agents/ATests.cs`]: fileText('Yawble.Core.Tests.Agents', 'ATests', 'var k = new LaunchKit(); [Fact] public void A() {}'),
+    [`${T}/Agents/BTests.cs`]: fileText('Yawble.Core.Tests.Agents', 'BTests', 'var k = new LaunchKitOther(); [Fact] public void A() {}'),
+  };
+  const r = run({ changes: [{ status: 'M', path: kit }], texts });
+  assert.equal(r.all, false);
+  assert.equal(r.classes[0].cls, 'Yawble.Core.Tests.Launch.LauncherTests');
+  assert.deepEqual(r.classes.find((c) => c.cls === 'Yawble.Core.Tests.Agents.ATests'), {
+    cls: 'Yawble.Core.Tests.Agents.ATests',
+    why: 'uses LaunchKit',
+  });
+  // a whole-word match: LaunchKitOther is not LaunchKit
+  assert.ok(!names(r).includes('Yawble.Core.Tests.Agents.BTests'));
+});
+
+test('a helper file selects the users of every type it declares, not only its file name', () => {
+  const h = `${T}/Email/FakeMailServer.cs`;
+  const texts = {
+    [h]: 'namespace Yawble.Core.Tests.Email;\npublic class FakeMailServer { }\npublic class FakeLineServer { }\n',
+    [`${T}/Net/LineTests.cs`]: fileText('Yawble.Core.Tests.Net', 'LineTests', 'var s = new FakeLineServer(); [Fact] public void A() {}'),
+  };
+  const r = run({ changes: [{ status: 'M', path: h }], texts });
+  assert.equal(r.all, false);
+  assert.equal(r.classes.find((c) => c.cls === 'Yawble.Core.Tests.Net.LineTests').why, 'uses FakeLineServer');
+});
+
+test('a rename outside core selects the readers of the old name and of the new one', () => {
+  const texts = {
+    [`${T}/Docs/OldTests.cs`]: fileText('Yawble.Core.Tests.Docs', 'OldTests', 'string s = "features.md"; [Fact] public void A() {}'),
+    [`${T}/Docs/NewTests.cs`]: fileText('Yawble.Core.Tests.Docs', 'NewTests', 'string s = "feature-list.md"; [Fact] public void A() {}'),
+  };
+  const r = run({ changes: [{ status: 'R', path: 'docs/feature-list.md', oldPath: 'docs/features.md' }], texts });
+  assert.equal(r.all, false);
+  assert.equal(r.classes.find((c) => c.cls === 'Yawble.Core.Tests.Docs.OldTests').why, 'mentions features.md');
+  assert.equal(r.classes.find((c) => c.cls === 'Yawble.Core.Tests.Docs.NewTests').why, 'mentions feature-list.md');
+});
+
+test('folder readers: a shell script under scripts/ or packaging/ and any packaging/linux file select their readers', () => {
+  const sh = 'Yawble.Core.Tests.Updates.ShellScriptPortabilityTests';
+  const linux = 'Yawble.Core.Tests.Updates.LinuxPackagingTextTests';
+  assert.equal(FOLDER_READERS.length, 2);
+  const pick = (p, extra = {}) => names(run({ changes: [{ status: 'M', path: p, ...extra }] }));
+  assert.ok(pick('scripts/foo.sh').includes(sh));
+  assert.ok(pick('packaging/mac/apply-update.sh').includes(sh));
+  assert.ok(!pick('scripts/foo.sh').includes(linux));
+  assert.ok(pick('packaging/linux/install.sh').includes(linux));
+  assert.ok(pick('packaging/linux/install.sh').includes(sh));
+  assert.ok(pick('packaging/linux/yawble.desktop').includes(linux));
+  assert.ok(!pick('packaging/linux/yawble.desktop').includes(sh));
+  assert.ok(!pick('docs/a.sh').includes(sh));
+  // a rename takes the old path into account too
+  assert.ok(pick('docs/install.txt', { status: 'R', oldPath: 'packaging/linux/install.txt' }).includes(linux));
+  const r = run({ changes: [{ status: 'M', path: 'scripts/foo.sh' }] });
+  assert.equal(r.classes.find((c) => c.cls === sh).why, 'reads packaging/**/*.sh and scripts/**/*.sh');
+});
+
+test('more than 60% of the map classes runs the whole core suite, and says why', () => {
+  const f = `${S}/Ui/UiRpc.cs`;
+  const many = Array.from({ length: 400 }, (_, i) => `Yawble.Core.Tests.C${i}`);
+  const r = run({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: many }) });
+  assert.equal(r.all, true);
+  assert.deepEqual(r.classes, []);
+  assert.deepEqual(r.why, [`${400 + ALWAYS_RUN.length} of 650 classes selected (over 60%)`]);
+  const few = run({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: many.slice(0, 300) }) });
+  assert.equal(few.all, false);
+  assert.equal(few.classes.length, 300 + ALWAYS_RUN.length);
+});
+
+test('a class list too long for one command line runs the whole core suite, and says why', () => {
+  const f = `${S}/Ui/UiRpc.cs`;
+  const long = Array.from({ length: 300 }, (_, i) => `Yawble.Core.Tests.${'X'.repeat(100)}${i}`);
+  const r = run({ changes: [{ status: 'M', path: f }], map: { ...mkMap({ [f]: long }), classes: 100000 } });
+  assert.equal(r.all, true);
+  assert.deepEqual(r.classes, []);
+  assert.match(r.why[0], new RegExp(`^${300 + ALWAYS_RUN.length} classes take \\d+ characters of the core step's command line \\(limit ${CLASS_ARGS_BUDGET}\\)$`));
+});
+
+test('an unparsable map date or base date counts as stale', () => {
+  const ch = [{ status: 'M', path: 'docs/a.md' }];
+  const badMap = run({ changes: ch, map: { ...mkMap(), date: 'not a date' } });
+  assert.equal(badMap.stale, true);
+  assert.match(badMap.staleText, /^coverage map is stale \(the map date "not a date" or the base date ".*" is not a date\)$/);
+  const badBase = run({ changes: ch, b: { ...base, date: '' } });
+  assert.equal(badBase.stale, true);
 });

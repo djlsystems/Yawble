@@ -8,7 +8,30 @@ import path from 'node:path';
 import { select } from './select.mjs';
 
 const MAP_PATH = 'core/tests/coverage-map.json';
-const SHELL_EXT = /\.(ts|vue|js|mjs)$/;
+// Shell files vitest related can follow (module types vitest resolves), the shell's configuration and manifests (a
+// change runs the whole shell unit suite), and docs (no tests read them).
+const SHELL_RELATED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|json|css)$/i;
+const SHELL_CONFIG = /^(package\.json|package-lock\.json|\.npmrc|tsconfig[^/]*\.json|(vite|vitest)[^/]*\.config\.[^/]+|eslint\.config\.[^/]+)$/i;
+const SHELL_DOCS = /\.md$/i;
+
+// The shell step for a change: `files` (relative to shell/) for vitest related, or `all` with the reasons when related
+// cannot follow the change: configuration, a removed or renamed file, or a file type vitest does not import.
+export function shellSelection(changes) {
+  const files = [];
+  const why = [];
+  for (const c of changes) {
+    const all = c.oldPath ? [c.path, c.oldPath] : [c.path];
+    for (const p of all) {
+      if (!p.startsWith('shell/')) continue;
+      const name = p.slice(p.lastIndexOf('/') + 1);
+      if (SHELL_CONFIG.test(name)) why.push(`shell configuration changed: ${p}`);
+      else if (c.status === 'D' || p !== c.path) why.push(`shell file removed or renamed: ${p}`);
+      else if (SHELL_RELATED.test(p)) files.push(p.slice('shell/'.length));
+      else if (!SHELL_DOCS.test(p)) why.push(`shell file vitest related cannot follow: ${p}`);
+    }
+  }
+  return why.length > 0 ? { all: true, why, files: [] } : { all: false, why, files };
+}
 
 // Parses `git diff --name-status -z` output. R and C records carry two paths; C becomes A of the new path.
 export function parseNameStatusZ(text) {
@@ -89,10 +112,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
       base: { commit: base, date: baseDate, commitsSinceMap },
     });
 
-    const shellFiles = changes
-      .map((c) => c.path)
-      .filter((p) => p.startsWith('shell/') && SHELL_EXT.test(p))
-      .map((p) => p.slice('shell/'.length));
+    const shell = shellSelection(changes);
+    const shellFiles = shell.files;
 
     if (opts.json) {
       const result = {
@@ -107,6 +128,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
         staleText: sel.staleText,
         unknown: sel.unknown,
         shellFiles,
+        shellAll: shell.all,
+        shellWhy: shell.why,
       };
       return { exitCode: 0, stdout: `${JSON.stringify(result, null, 2)}\n` };
     }
@@ -121,6 +144,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
     }
     if (sel.stale) lines.push(sel.staleText);
     for (const u of sel.unknown) lines.push(`not in the map: ${u}`);
+    for (const w of shell.why) lines.push(`shell all  ${w}`);
+    if (!shell.all) for (const f of shellFiles) lines.push(`shell related  ${f}`);
     return { exitCode: 0, stdout: `${lines.join('\n')}\n` };
   } catch (e) {
     const msg = String(e?.stderr ?? '').trim() || e.message;

@@ -90,6 +90,14 @@ Check '-Classes: other steps are unchanged' ((@($classed | Where-Object { $_.Nam
 $both = ''
 try { Get-TestSteps -Root $root -Filter 'A.B.C' -Classes @('D.E.F') | Out-Null } catch { $both = $_.Exception.Message }
 Check '-Classes with -Filter throws' $both '-Filter and -Classes are separate: choose one.'
+# The selector (scripts/test-coverage/select.mjs) runs every core class once the classes need more than
+# CLASS_ARGS_BUDGET characters; the rest of the core step's command line (the recorder call included, under a long run
+# folder) must fit in what is left of Windows' 32,767.
+$budgetMatch = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $root 'scripts/test-coverage/select.mjs')), 'CLASS_ARGS_BUDGET = (\d+)')
+$longRunDir = Join-Path $root ('runs\' + ('r' * 120))
+$coreNoClasses = (Find-Step @(Get-TestSteps -Root $root -RunDir $longRunDir -NoBuild $false) 'core').Command
+$coreLine = (@('node', (Join-Path $root 'scripts/test-run/test-run.mjs'), 'suite', 'core', '--parse', 'mtp', '--') + $coreNoClasses) -join ' '
+Check '-Classes: the core step without classes fits beside the selector budget' ($budgetMatch.Success -and ($coreLine.Length + [int]$budgetMatch.Groups[1].Value) -lt 32767) 'True'
 $related = @(Get-TestSteps -Root $root -ShellFiles @('src/a.ts', 'src/b.tsx'))
 Check '-ShellFiles: the shell step is vitest related with the files and the same reporters' ((Find-Step $related 'shell').Command -join ' ') "npx vitest related --run src/a.ts src/b.tsx --reporter=default --reporter=$vitestReporter"
 Check '-ShellFiles: code-browser keeps plain vitest run' ((Find-Step $related 'code-browser').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
@@ -271,12 +279,30 @@ try {
     $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
     Check '-Changed with -Only: only that step runs, with the classes' "$($r.Ran) $($r.Out -match 'args core:--filter-class Y.A.OneTests')" 'core True'
 
-    # No changed shell files (or only deleted ones): the shell step is left out and the summary says so.
-    $sel.shellFiles = @('src/deleted-file.ts')
+    # No changed shell files: the shell step is left out and the summary says so.
+    $sel.shellFiles = @()
     Set-FakeSelection $sel
     $r = Invoke-TestPs1 @('-Changed')
     Check 'no changed shell files: the shell step is left out' $r.Ran 'core,lint'
     Check 'no changed shell files: the summary says so' ($r.Out -match 'shell: no changed shell files') 'True'
+
+    # A listed shell file that is not on disk: the whole shell step runs (vitest related cannot follow it).
+    $sel.shellFiles = @('src/deleted-file.ts')
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'a listed shell file not on disk: the whole shell step runs' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args shell:\s*\r?\n') 'True'
+    Check 'a listed shell file not on disk: says so' ($r.Out -match 'shell: a changed shell file is not on disk; the whole shell step runs') 'True'
+
+    # shellAll (a shell configuration change): the whole shell step runs and the reason prints.
+    $sel.shellFiles = @()
+    $sel.shellAll = $true
+    $sel.shellWhy = @('shell configuration changed: shell/vite.config.mts')
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'shellAll: the whole shell step runs' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args shell:\s*\r?\n' -and $r.Out -notmatch 'args shell:related') 'True'
+    Check 'shellAll: the reason prints' ($r.Out -match 'shell all  shell configuration changed: shell/vite\.config\.mts') 'True'
+    $sel.shellAll = $false
+    $sel.shellWhy = @()
 
     # all: true runs every step unfiltered and records (all).
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-all'

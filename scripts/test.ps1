@@ -21,7 +21,9 @@
 #
 # -Changed asks scripts/test-coverage/cli.mjs which core test classes the change (base to working tree) can affect, from
 # the coverage map core/tests/coverage-map.json: the core step runs those classes, the shell step runs vitest related
-# the changed shell files (no changed shell files: no shell step). The selection is printed, written to the run folder
+# the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
+# (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
+# The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
 # YAWBLE_TEST_SELECTION_FILE (for scripts/tests/test-steps.tests.ps1 only): a file that replaces the CLI call, holding
@@ -64,6 +66,7 @@ $selection = $null
 $selectionJson = $null
 $selectedClasses = @()
 $shellFiles = @()
+$shellAll = $false
 $recordFilter = $Filter
 if ($Changed) {
     $cliOut = ''
@@ -113,7 +116,15 @@ if ($Changed) {
         $recordFilter = "$recordFilter (all)"
     } else {
         $selectedClasses = @($selection.classes | ForEach-Object { "$($_.cls)" })
-        $shellFiles = @($selection.shellFiles | Where-Object { $_ } | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') "$_") -PathType Leaf } | ForEach-Object { "$_" })
+        $listedShellFiles = @($selection.shellFiles | Where-Object { $_ } | ForEach-Object { "$_" })
+        $shellFiles = @($listedShellFiles | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf })
+        $shellAll = [bool]$selection.shellAll
+        if ($shellFiles.Count -lt $listedShellFiles.Count) {
+            $shellAll = $true
+            Write-Host 'shell: a changed shell file is not on disk; the whole shell step runs'
+        }
+        foreach ($w in @($selection.shellWhy | Where-Object { $_ })) { Write-Host "shell all  $w" }
+        if ($shellAll) { $shellFiles = @() }
     }
 
     # The summary: how many classes of the map's total, and why each.
@@ -138,7 +149,7 @@ try {
     Write-Host "test.ps1: $($_.Exception.Message)"
     exit 2
 }
-if ($Changed -and -not $selection.all -and $shellFiles.Count -eq 0) {
+if ($Changed -and -not $selection.all -and -not $shellAll -and $shellFiles.Count -eq 0) {
     if ($chosenNames -contains 'shell') { Write-Host 'shell: no changed shell files' }
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'shell' })
 }

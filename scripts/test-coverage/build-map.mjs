@@ -1,7 +1,9 @@
 // Builds core/tests/coverage-map.json: runs each core test class alone under MTP coverage and maps source files to classes.
 //
-//   node scripts/test-coverage/build-map.mjs [--parallel <n>] [--classes <a,b,...>] [--out <map.json>] [--timeout-min <n>]
+//   node scripts/test-coverage/build-map.mjs [--parallel <n>] [--classes <a,b,...>] [--out <map.json>] [--timeout-min <n>] [--force]
 //
+// Uncommitted changes to tracked files (the map itself aside) refuse the build; --force builds anyway. --check-clean
+// makes only that check (exit 1 when it refuses).
 // The test project must be built (Debug). Without --classes every class from `--list-tests` is run. With --classes only
 // those run and the map goes to <run folder>/map-partial.json unless --out is given. Cobertura files and lines.json go to
 // ~/yawble-runs/coverage/<commit8>/, never into the repository.
@@ -63,6 +65,20 @@ export function coveredOnly(files) {
   return out;
 }
 
+// The map names the commit it was built on, so uncommitted changes to tracked files (other than the map itself) refuse
+// the build. `porcelain` is `git status --porcelain --untracked-files=no`; gives the refusal, or null when clean.
+export function dirtyRefusal(porcelain) {
+  const dirty = porcelain
+    .split(/\r?\n/)
+    .filter((l) => l.trim())
+    .map((l) => l.slice(3))
+    .filter((p) => p !== MAP_PATH);
+  if (dirty.length === 0) return null;
+  const shown = dirty.slice(0, 5).join(', ') + (dirty.length > 5 ? `, and ${dirty.length - 5} more` : '');
+  return `the working tree has uncommitted changes (${shown}): the map would name a commit it was not built on. ` +
+    'Commit or stash them, or pass --force (test-coverage-map.ps1 -Force).';
+}
+
 function runProcess(cmd, args, cwd, timeoutMs) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, stdio: 'ignore', windowsHide: true });
@@ -88,10 +104,12 @@ function runProcess(cmd, args, cwd, timeoutMs) {
 }
 
 function parseArgs(argv) {
-  const o = { parallel: 4, classes: null, out: null, timeoutMin: TIMEOUT_MIN };
+  const o = { parallel: 4, classes: null, out: null, timeoutMin: TIMEOUT_MIN, force: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--parallel') o.parallel = Number(argv[++i]);
+    if (a === '--force') o.force = true;
+    else if (a === '--check-clean') o.checkClean = true;
+    else if (a === '--parallel') o.parallel = Number(argv[++i]);
     else if (a === '--classes') o.classes = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--out') o.out = argv[++i];
     else if (a === '--timeout-min') o.timeoutMin = Number(argv[++i]);
@@ -106,6 +124,12 @@ const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  if (!o.force) {
+    const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root, encoding: 'utf8' });
+    const refusal = dirtyRefusal(status);
+    if (refusal) throw new Error(`build-map: ${refusal}`);
+  }
+  if (o.checkClean) return;
   const commit = git(root, 'rev-parse', 'HEAD');
   const date = git(root, 'log', '-1', '--format=%cI');
   const runDir = path.join(os.homedir(), 'yawble-runs', 'coverage', commit.slice(0, 8));

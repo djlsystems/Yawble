@@ -1,11 +1,40 @@
 // Decides which core test classes a change can affect, from the coverage map.
 
+// The cross-cutting guards, plus the classes that read every core/src *.cs file as text: coverage sees code run, not
+// files read, so the map cannot list them under the files they check.
 export const ALWAYS_RUN = [
   'Yawble.Core.Tests.NameLeakTests',
   'Yawble.Core.Tests.Ui.UiRouteTests',
   'Yawble.Core.Tests.Bus.HeavyLeaseTests',
   'Yawble.Core.Tests.Link.RemoteAccessLevelTests',
+  'Yawble.Core.Tests.Ui.WindowMethodMapTests',
+  'Yawble.Core.Tests.Provenance.AuditClassificationTests',
+  'Yawble.Core.Tests.Link.PushAccessTests',
+  'Yawble.Core.Tests.Agents.CatalogOrderTests',
+  'Yawble.Core.Tests.Storage.DbTests',
+  'Yawble.Core.Tests.Credentials.MacHostCredentialReaderTests',
+  'Yawble.Core.Tests.Companion.CompanionRpcTests',
 ];
+
+// Classes that read a folder outside core by pattern and name none of its files: a changed path that matches selects them.
+export const FOLDER_READERS = [
+  {
+    test: (p) => /^(packaging|scripts)\/.*\.sh$/.test(p),
+    classes: ['Yawble.Core.Tests.Updates.ShellScriptPortabilityTests'],
+    why: 'reads packaging/**/*.sh and scripts/**/*.sh',
+  },
+  {
+    test: (p) => p.startsWith('packaging/linux/'),
+    classes: ['Yawble.Core.Tests.Updates.LinuxPackagingTextTests'],
+    why: 'reads packaging/linux/**',
+  },
+];
+
+// The core step passes one `--filter-class <name>` per class on one command line (Windows caps it at 32,767 characters;
+// the step's other arguments take about 350). Past either limit the whole core suite runs instead.
+export const CLASS_ARGS_BUDGET = 30000;
+export const CLASS_ARG_OVERHEAD = ' --filter-class '.length + 2;
+export const MAX_SHARE = 0.6;
 
 const SRC = 'core/src/Yawble.Core/';
 const TESTS = 'core/tests/';
@@ -117,6 +146,27 @@ export function testClassesIn(text, known = new Set()) {
   return result;
 }
 
+// Names of every top-level type (class, record, struct, interface, enum) declared in a C# file.
+export function typesIn(text) {
+  const clean = blank(text);
+  const block = /\bnamespace\s+[\w.]+\s*\{/.test(clean) && !/\bnamespace\s+[\w.]+\s*;/.test(clean);
+  const baseDepth = block ? 1 : 0;
+  const names = [];
+  let d = 0;
+  let last = 0;
+  const re = /\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Za-z_]\w*)/g;
+  for (const m of clean.matchAll(re)) {
+    for (; last < m.index; last++) {
+      if (clean[last] === '{') d++;
+      else if (clean[last] === '}') d--;
+    }
+    if (d === baseDepth && !names.includes(m[1])) names.push(m[1]);
+  }
+  return names;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const DAY = 86400000;
 
 export function select({ changes, map, testFiles, readTestFile, base }) {
@@ -185,6 +235,20 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
     out.why.push(`not in the map: ${primary}`);
   };
 
+  // Test classes in files other than `self` whose text names the type as a whole word.
+  const usersOf = (type, self) => {
+    const re = new RegExp(`\\b${escapeRe(type)}\\b`);
+    const users = [];
+    for (const f of testFiles) if (f !== self && re.test(text(f))) users.push(...classesOfFile(f));
+    return users;
+  };
+
+  for (const c of changes) {
+    for (const r of FOLDER_READERS) {
+      if (paths(c).some(r.test)) for (const cls of r.classes) add(cls, r.why);
+    }
+  }
+
   for (const c of changes) {
     const p = c.path;
     if (p.startsWith(TESTS)) {
@@ -195,26 +259,31 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
         out.why.push(`test support file changed: ${p}`);
       } else {
         const declared = c.status === 'D' ? [] : classesOfFile(p);
-        if (declared.length > 0) {
-          for (const cls of declared) add(cls, `changed test file ${p}`);
-        } else {
-          const name = baseName(p).replace(/\.cs$/, '');
-          const users = [];
-          for (const f of testFiles) if (f !== p && text(f).includes(name)) users.push(...classesOfFile(f));
-          if (users.length > 0) for (const cls of users) add(cls, `uses ${name}`);
-          else if (c.status !== 'D') {
-            out.all = true;
-            out.why.push(`test helper with no users found: ${p}`);
-          }
+        const shortNames = new Set(declared.map((cls) => cls.slice(cls.lastIndexOf('.') + 1)));
+        // a deleted file cannot be read: its file name stands for the type it declared
+        const types = c.status === 'D' ? [baseName(p).replace(/\.cs$/, '')] : typesIn(text(p));
+        const helpers = types.filter((t) => !shortNames.has(t));
+        for (const cls of declared) add(cls, `changed test file ${p}`);
+        let used = false;
+        for (const t of helpers) {
+          const users = usersOf(t, p);
+          if (users.length > 0) used = true;
+          for (const cls of users) add(cls, `uses ${t}`);
+        }
+        if (declared.length === 0 && !used && c.status !== 'D') {
+          out.all = true;
+          out.why.push(`test helper with no users found: ${p}`);
         }
       }
     } else if (isCore(p)) {
       coreRule(p, paths(c).filter(isCore));
       continue;
     } else {
-      const name = baseName(p);
-      for (const f of testFiles) {
-        if (text(f).includes(name)) for (const cls of classesOfFile(f)) add(cls, `mentions ${name}`);
+      // outside core: tests that read the file by name, under its new name or (renamed) its old one
+      for (const name of new Set(paths(c).filter((q) => !isCore(q)).map(baseName))) {
+        for (const f of testFiles) {
+          if (text(f).includes(name)) for (const cls of classesOfFile(f)) add(cls, `mentions ${name}`);
+        }
       }
     }
     // a rename out of the source tree still owes the old path's classes
@@ -224,13 +293,27 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
 }
 
 function finish(out, map, base, add) {
-  if (out.all) out.classes = [];
-  else {
+  if (!out.all) {
     for (const cls of ALWAYS_RUN) add(cls, 'always run');
     for (const a of map.alwaysRun ?? []) add(a.class, `failed alone under coverage: ${a.reason}`);
+    const n = out.classes.length;
+    const chars = out.classes.reduce((sum, c) => sum + c.cls.length + CLASS_ARG_OVERHEAD, 0);
+    if (chars > CLASS_ARGS_BUDGET) {
+      out.all = true;
+      out.why.push(`${n} classes take ${chars} characters of the core step's command line (limit ${CLASS_ARGS_BUDGET})`);
+    } else if (Number.isFinite(map.classes) && map.classes > 0 && n > MAX_SHARE * map.classes) {
+      out.all = true;
+      out.why.push(`${n} of ${map.classes} classes selected (over ${Math.round(MAX_SHARE * 100)}%)`);
+    }
   }
+  if (out.all) out.classes = [];
   const days = (Date.parse(base.date) - Date.parse(map.date)) / DAY;
-  if (base.commitsSinceMap > 200 || days > 14) {
+  if (Number.isNaN(days)) {
+    out.stale = true;
+    out.staleText =
+      `coverage map is stale (the map date ${JSON.stringify(map.date)} or the base date ${JSON.stringify(base.date)} ` +
+      'is not a date)';
+  } else if (base.commitsSinceMap > 200 || days > 14) {
     const d = Math.max(0, Math.floor(days));
     out.stale = true;
     out.staleText =

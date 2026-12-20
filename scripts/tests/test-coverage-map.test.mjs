@@ -89,7 +89,7 @@ test('writeMap output is stable', () => {
   }
 });
 
-import { runAll } from '../test-coverage/build-map.mjs';
+import { runAll, dirtyRefusal } from '../test-coverage/build-map.mjs';
 
 test('runAll runs at most n at once and records failures and timeouts as alwaysRun', async () => {
   let active = 0;
@@ -133,4 +133,14 @@ test('runAll puts a class with no Cobertura file or no covered source file in al
   assert.deepEqual(got[1], { cls: 'T.Empty', files: null, error: 'no covered source files' });
   const { map } = buildMap({ commit: 'c', date: 'd', perClass: got });
   assert.deepEqual(map.alwaysRun.map((x) => [x.class, x.reason]), [['T.NoFile', 'no coverage output'], ['T.Empty', 'no covered source files']]);
+});
+
+test('dirtyRefusal refuses uncommitted tracked changes, except to the map itself', () => {
+  assert.equal(dirtyRefusal(''), null);
+  assert.equal(dirtyRefusal(' M core/tests/coverage-map.json\n'), null);
+  const msg = dirtyRefusal(' M core/src/Yawble.Core/A.cs\nM  scripts/b.mjs\n M core/tests/coverage-map.json\n');
+  assert.match(msg, /^the working tree has uncommitted changes \(core\/src\/Yawble\.Core\/A\.cs, scripts\/b\.mjs\)/);
+  assert.match(msg, /--force \(test-coverage-map\.ps1 -Force\)\.$/);
+  const many = Array.from({ length: 7 }, (_, i) => ` M f${i}.cs`).join('\r\n');
+  assert.match(dirtyRefusal(many), /\(f0\.cs, f1\.cs, f2\.cs, f3\.cs, f4\.cs, and 2 more\)/);
 });

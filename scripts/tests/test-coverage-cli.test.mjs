@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseNameStatusZ, main } from '../test-coverage/cli.mjs';
+import { parseNameStatusZ, main, shellSelection } from '../test-coverage/cli.mjs';
 
 const BASE = 'b'.repeat(40);
 const MAP_COMMIT = 'a'.repeat(40);
@@ -8,7 +8,7 @@ const map = {
   schema: 1,
   commit: MAP_COMMIT,
   date: '2026-12-18T10:00:00+00:00',
-  classes: 1,
+  classes: 650,
   files: { 'core/src/Yawble.Core/Foo/Bar.cs': ['Yawble.Core.Tests.FooTests'] },
   alwaysRun: [],
 };
@@ -76,10 +76,59 @@ test('--json prints the selection with base, mapCommit and shellFiles', () => {
   assert.equal(out.mapCommit, MAP_COMMIT);
   assert.equal(out.all, false);
   assert.deepEqual(out.shellFiles, ['src/app.vue']);
+  assert.equal(out.shellAll, false);
+  assert.deepEqual(out.shellWhy, []);
   assert.equal(out.stale, false);
   for (const k of ['why', 'classes', 'staleText', 'unknown']) assert.ok(k in out);
   const text = main(['select'], deps(git));
   assert.match(text.stdout, /Yawble\.Core\.Tests\.NameLeakTests {2}always run/);
+});
+
+test('shellSelection: every module type vitest imports goes to related', () => {
+  const ch = ['a.ts', 'b.tsx', 'c.mts', 'd.cts', 'e.js', 'f.jsx', 'g.mjs', 'h.cjs', 'i.vue', 'src/strings.json', 'j.css'].map(
+    (p) => ({ status: 'M', path: `shell/src/${p}` }),
+  );
+  const s = shellSelection(ch);
+  assert.equal(s.all, false);
+  assert.equal(s.files.length, ch.length);
+  assert.ok(s.files.includes('src/src/strings.json'));
+});
+
+test('shellSelection: configuration, manifests, removed or renamed files and other file types run the whole shell step', () => {
+  for (const p of [
+    'shell/package.json',
+    'shell/package-lock.json',
+    'shell/tsconfig.json',
+    'shell/tsconfig.node.json',
+    'shell/vite.config.mts',
+    'shell/vitest.config.ts',
+    'shell/eslint.config.js',
+    'shell/src/icon.svg',
+  ]) {
+    const s = shellSelection([{ status: 'M', path: p }, { status: 'M', path: 'shell/src/a.ts' }]);
+    assert.equal(s.all, true, p);
+    assert.deepEqual(s.files, [], p);
+    assert.equal(s.why.length, 1, p);
+    assert.ok(s.why[0].endsWith(p), p);
+  }
+  assert.deepEqual(shellSelection([{ status: 'D', path: 'shell/src/gone.ts' }]).why, ['shell file removed or renamed: shell/src/gone.ts']);
+  const renamed = shellSelection([{ status: 'R', path: 'shell/src/new.ts', oldPath: 'shell/src/old.ts' }]);
+  assert.equal(renamed.all, true);
+  assert.deepEqual(renamed.why, ['shell file removed or renamed: shell/src/old.ts']);
+  // docs only, or no shell change: no shell step
+  assert.deepEqual(shellSelection([{ status: 'M', path: 'shell/README.md' }, { status: 'M', path: 'docs/a.md' }]), {
+    all: false,
+    why: [],
+    files: [],
+  });
+});
+
+test('--json carries shellAll and shellWhy for a shell configuration change', () => {
+  const git = fakeGit({ diff: 'M\0shell/vite.config.mts\0M\0shell/src/app.vue\0' });
+  const out = JSON.parse(main(['select', '--json'], deps(git)).stdout);
+  assert.equal(out.shellAll, true);
+  assert.deepEqual(out.shellFiles, []);
+  assert.deepEqual(out.shellWhy, ['shell configuration changed: shell/vite.config.mts']);
 });
 
 test('--base overrides the merge-base', () => {
@@ -113,7 +162,7 @@ test('a missing map runs everything and is not an error', () => {
 
 test('--json carries the map classes count and date', () => {
   const out = JSON.parse(main(['select', '--json'], deps(fakeGit({ diff: 'M\0docs/x.md\0' }))).stdout);
-  assert.equal(out.mapClasses, 1);
+  assert.equal(out.mapClasses, 650);
   assert.equal(out.mapDate, '2026-12-18T10:00:00+00:00');
 });
 

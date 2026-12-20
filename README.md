@@ -186,20 +186,31 @@ pwsh scripts/test.ps1 -Changed -Base <ref>      # the same against another base
 ```
 
 The change is the base to the working tree, uncommitted and untracked files included; a rename selects the classes of
-both paths. The `core` step runs the selected classes plus an always-run set (`NameLeakTests`, `UiRouteTests`,
-`HeavyLeaseTests`, `RemoteAccessLevelTests`); a docs-only change runs only that set. The `shell` step runs the vitest
-tests related to the changed shell files, and is skipped when none changed. When the map is missing or unreadable, or a
-changed core file is unknown to it and no test folder of the same name covers it, every core test runs and the run
-says why. The selection is printed and written to the
+both paths. The `core` step runs the selected classes plus an always-run set: the guards `NameLeakTests`,
+`UiRouteTests`, `HeavyLeaseTests` and `RemoteAccessLevelTests`, and the classes that read every `core/src` `.cs` file as
+text (`WindowMethodMapTests`, `AuditClassificationTests`, `PushAccessTests`, `CatalogOrderTests`, `DbTests`,
+`MacHostCredentialReaderTests`, `CompanionRpcTests`), which coverage cannot tie to the files they read. A docs-only
+change runs only that set. A changed file outside core selects the test classes that name it (its old name too, on a
+rename); a `.sh` file under `packaging/` or `scripts/` selects `ShellScriptPortabilityTests`, and a file under
+`packaging/linux/` selects `LinuxPackagingTextTests`. A changed test file selects its own test classes and the classes
+that use any other type it declares. The `shell` step runs the vitest tests related to the changed shell files, and is
+skipped when none changed; it runs whole when a shell configuration file or manifest changes (`package.json`,
+`tsconfig*.json`, `vite*.config.*`, `eslint.config.*`), when a shell file is removed or renamed, or when a changed file
+other than a `.md` file is of a type vitest does not import. When the map is missing or unreadable, or a changed core file is unknown to it and
+no test folder of the same name covers it, or the selection is more than 60% of the map's classes or too long for one
+command line, every core test runs and the run says why. The selection is printed and written to the
 run folder as `selection.json`; the run is recorded with the filter `changed:<base8>`. `-Changed` is not combined
 with `-Filter`; `-Only` narrows the steps. The run prints `coverage map is stale` when the base is more than 200
-commits after the map's commit, or its date is more than 14 days after the map's commit date.
+commits after the map's commit, or its date is more than 14 days after the map's commit date, or either date cannot be
+read.
+
+In this repository, developers and testers run `scripts\test.ps1 -Changed`; the full suite runs at release.
 
 `scripts/test-coverage-map.ps1` rebuilds the map: it builds `core/tests/Yawble.Core.Tests` once, runs each test class
 alone under coverage (`-Parallel <n>` classes at once, default 4; `-Classes` for some classes only; `-Out` for another
 file) and writes `core/tests/coverage-map.json`. A class that fails or times out alone goes to the map's always-run set.
-It is a heavy run, taken under the heavy-work lease on a computer that is otherwise idle. The full suite runs at
-release.
+Uncommitted changes to tracked files refuse the build, because the map names the commit it was built on; `-Force`
+builds anyway. It is a heavy run: take the heavy-work lease before running it, on a computer that is otherwise idle.
 
 It runs the same steps as `scripts/test-all.sh` (`build`, `core`, `bridge`, `codebrowser-dotnet`, `sandbox-gate`,
 `release-functions`, `script-tests`, `code-browser`, `fuses`, `typecheck`, `lint`, `shell-build`, `shell`, `e2e`;
