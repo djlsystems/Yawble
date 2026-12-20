@@ -82,6 +82,19 @@ Check 'filter: VSTest filter operators in a name are escaped' $odd.Command[-1] '
 Check 'filter: other steps are unchanged' ((Find-Step $filtered 'bridge').Command -join ' ') ((Find-Step $steps 'bridge').Command -join ' ')
 Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -Root $root -Filter ' A.B | |C.D ') 'core').Command[-1]) 'FullyQualifiedName=A.B|FullyQualifiedName=C.D'
 
+# -Classes: one --filter-class per class on the core command; -ShellFiles: the shell step as vitest related.
+$classed = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Classes @('A.B.C', 'D.E.F'))
+Check '-Classes: one --filter-class per class on the core command' ((Find-Step $classed 'core').Command[-4..-1] -join ' ') '--filter-class A.B.C --filter-class D.E.F'
+Check '-Classes: no --filter on core' (@((Find-Step $classed 'core').Command | Where-Object { $_ -eq '--filter' }).Count) 0
+Check '-Classes: other steps are unchanged' ((@($classed | Where-Object { $_.Name -ne 'core' }) | ForEach-Object { "$($_.Name): $($_.Command -join ' ')" }) -join "`n") ((@($steps | Where-Object { $_.Name -ne 'core' }) | ForEach-Object { "$($_.Name): $($_.Command -join ' ')" }) -join "`n")
+$both = ''
+try { Get-TestSteps -Root $root -Filter 'A.B.C' -Classes @('D.E.F') | Out-Null } catch { $both = $_.Exception.Message }
+Check '-Classes with -Filter throws' $both '-Filter and -Classes are separate: choose one.'
+$related = @(Get-TestSteps -Root $root -ShellFiles @('src/a.ts', 'src/b.tsx'))
+Check '-ShellFiles: the shell step is vitest related with the files and the same reporters' ((Find-Step $related 'shell').Command -join ' ') "npx vitest related --run src/a.ts src/b.tsx --reporter=default --reporter=$vitestReporter"
+Check '-ShellFiles: code-browser keeps plain vitest run' ((Find-Step $related 'code-browser').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
+Check '-ShellFiles: the core step is unchanged' ((Find-Step $related 'core').Command -join ' ') ((Find-Step (Get-TestSteps -Root $root) 'core').Command -join ' ')
+
 # -Only
 Check '-Only picks steps and keeps order' ((Select-TestSteps -Steps $steps -Only @('shell', 'build', 'core') | ForEach-Object { $_.Name }) -join ',') 'build,core,shell'
 Check '-Only takes comma-separated names (as -File passes them)' ((Select-TestSteps -Steps $steps -Only @('core,build') | ForEach-Object { $_.Name }) -join ',') 'build,core'

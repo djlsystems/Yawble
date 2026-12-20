@@ -10,8 +10,13 @@
 # The steps, in run order. -RunDir: the run folder (the .NET test steps write TRX files to <RunDir>\trx; without one
 # they write none). -NoBuild $false: the build step is not in the run, so the .NET steps build for themselves.
 # -Filter: full test names separated by |, for the core step only.
+# -Classes: full class names; the core step runs those classes (one --filter-class each); not with -Filter.
+# -ShellFiles: paths relative to shell/; the shell step runs the tests related to them (vitest related --run).
 function Get-TestSteps {
-    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true)
+    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles)
+    $classNames = @($Classes | Where-Object { $_ })
+    $shellFileList = @($ShellFiles | Where-Object { $_ })
+    if ($classNames.Count -gt 0 -and $Filter) { throw '-Filter and -Classes are separate: choose one.' }
     $noBuildFlag = if ($NoBuild) { @('--no-build') } else { @() }
     $trx = if ($RunDir) { @('--report-trx', '--results-directory', (Join-Path $RunDir 'trx')) } else { @() }
     $dotnetTest = {
@@ -24,6 +29,7 @@ function Get-TestSteps {
     if ($names.Count -gt 0) {
         $coreCommand += @('--filter', (ConvertTo-TestFilter $names))
     }
+    foreach ($class in $classNames) { $coreCommand += @('--filter-class', $class) }
     $gate = @('dotnet', 'run', '--project', 'core/tools/Yawble.SandboxCheck') + $noBuildFlag
     if ($env:YAWBLE_GATE_ARGS) { $gate += @('--') + @($env:YAWBLE_GATE_ARGS.Trim() -split '\s+') }
 
@@ -37,6 +43,9 @@ function Get-TestSteps {
     $psCommand = (@('$failed = 0') + $psTests + @('exit $failed')) -join '; '
 
     $vitest = @('npx', 'vitest', 'run', '--reporter=default', "--reporter=$(Join-Path $Root 'scripts/test-run/vitest-reporter.mjs')")
+    $shellVitest = if ($shellFileList.Count -gt 0) {
+        @('npx', 'vitest', 'related', '--run') + $shellFileList + $vitest[3..($vitest.Count - 1)]
+    } else { $vitest }
     $shell = Join-Path $Root 'shell'
     $codeBrowser = Join-Path $Root 'code-browser'
     $packaging = Join-Path $Root 'packaging'
@@ -68,7 +77,7 @@ function Get-TestSteps {
         @{ Name = 'typecheck'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'typecheck'); Needs = @($shell) },
         @{ Name = 'lint'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'lint'); Needs = @($shell) },
         @{ Name = 'shell-build'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'build'); Needs = @($shell) },
-        @{ Name = 'shell'; Dir = $shell; Parse = 'vitest'; Command = $vitest; Needs = @($shell) },
+        @{ Name = 'shell'; Dir = $shell; Parse = 'vitest'; Command = $shellVitest; Needs = @($shell) },
         @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell); Command = @('npx', 'playwright', 'test',
                 "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
     )
