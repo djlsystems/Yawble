@@ -39,6 +39,8 @@ internal static class Commands
           team delete <name>                                                  (approved in the window)
           backup list
           backup restore <name>                                               (approved in the window)
+          {{TestRunsUsage}}
+                                                   prints only the JSON array of passes (or "none" entries) on stdout, as the app puts in YAWBLE_PASSED_RUNS
           call <tool> [--arg k=v]... [--args-json '{...}']   any companion tool by name
 
         Free text (the instruction, answer, comment or title) is sent exactly as typed: an option-looking word or a `--`
@@ -135,6 +137,18 @@ internal static class Commands
                 p.Need(1, 1, "backup restore <name>");
                 return ("backup_restore", new JsonObject { ["backup"] = p.Pos[0] });
             }
+            case "test-runs":
+            {
+                var p = Parse(g, args, 1, ["--team", "--program", "--commit"], ["--passed"]);
+                p.Need(0, 0, TestRunsUsage);
+                if (!p.Flags.Contains("--passed") || !p.Values.ContainsKey("--team") || !p.Values.ContainsKey("--program") || !p.Values.ContainsKey("--commit"))
+                    throw new UsageException("usage: yawble-companion " + TestRunsUsage);
+                var o = new JsonObject();
+                p.Copy(o, "--team", "team");
+                p.Copy(o, "--program", "program");
+                p.Copy(o, "--commit", "commit");
+                return ("host_task_passed_runs", o);
+            }
             case "call": return Call(args, g);
             default: throw new UsageException($"'{args[0]}' is not a yawble command (yawble help lists them)");
         }
@@ -207,6 +221,8 @@ internal static class Commands
                 throw new UsageException($"'backlog {sub}' is not a command: list, show, add, edit, ready, dispatch, archive or restore");
         }
     }
+
+    internal const string TestRunsUsage = "test-runs --team <team> --program <name>[,<name>...] --commit <sha|ref> --passed [--json]";
 
     private const string BacklogAdd = "backlog add --type T [--body T] [--team T] <title>";
     private const string BacklogEdit = "backlog edit <B> [--title T] [--body T] [--team T] [--type T]";

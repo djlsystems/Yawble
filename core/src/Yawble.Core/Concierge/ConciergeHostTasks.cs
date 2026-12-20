@@ -20,9 +20,25 @@ namespace Yawble.Core.Concierge;
 /// </summary>
 public sealed class ConciergeHostTasks(HostTaskRpc rpc)
 {
-    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool, TestRunsTool = HostTaskRpc.TestRunsTool;
+    public const string ListTool = "host_task_list", RunTool = "host_task_run", StatusTool = "host_task_status", RequestTool = HostTaskRpc.RequestTool, TestRunsTool = HostTaskRpc.TestRunsTool,
+        PassedRunsTool = "host_task_passed_runs";
 
-    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool, TestRunsTool, ConciergeReleaseSetup.Tool];
+    public static readonly IReadOnlyList<string> Names = [ListTool, RunTool, StatusTool, RequestTool, TestRunsTool, PassedRunsTool, ConciergeReleaseSetup.Tool];
+
+    /// <summary>
+    /// host_task_passed_runs: for each named program, the team's latest pass on the program's input hash at the commit (the entries
+    /// YAWBLE_PASSED_RUNS holds), or a "none" entry saying why; one compact JSON array. Nothing runs.
+    /// </summary>
+    public async Task<string> PassedRunsAsync(long teamId, JsonObject args, CancellationToken ct)
+    {
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "commit")) is { } extra)
+            throw new ArgumentException($"{PassedRunsTool} takes only 'team', 'program' and 'commit', not '{extra}'");
+        var programs = (args["program"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "")
+            .Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var commit = args["commit"] is JsonValue c && c.TryGetValue<string>(out var sha) ? sha : "";
+        var rows = await Service.PassedRunsAsync(teamId, programs, commit, ct);
+        return rows.ToJsonString();
+    }
 
     /// <summary>How many lines of output an Update and host_task_status show (the full log is named with them).</summary>
     public const int TailLines = 30;
@@ -240,6 +256,11 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             ("team", "string", "The team's name (with task).", false),
             ("task", "string", "The task's name (with team).", false));
         yield return HostTaskRpc.TestRunsDefinition(withTeam: true);
+        yield return Tool(PassedRunsTool, "For each named program of a team, whether a run already passed on the same inputs at a commit of its repository: the entries the app puts in a program's YAWBLE_PASSED_RUNS file. " +
+                                          "One JSON array: a program with a pass gives {program, commit, run, inputHash, result \"passed\"}; one without gives {program, commit (the asked one, in full), inputHash, result \"none\", why, last (the latest ended run or null)}. Nothing runs.",
+            ("team", "string", "The team's name.", true),
+            ("program", "string", "The program's name on the list; several separated by commas.", true),
+            ("commit", "string", "A commit sha or ref of the program's repository.", true));
         yield return ConciergeReleaseSetup.Definition();
     }
 

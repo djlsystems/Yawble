@@ -64,7 +64,7 @@ public class HostPassedRunsTests
     }
 
     [Fact]
-    public async Task AChangedInput_AfterThePass_GivesNoMatch_AndAnEmptyList()
+    public async Task AChangedInput_AfterThePass_GivesNoMatch_AndANoneEntry()
     {
         using var f = Reusing();
         await f.SaveAsync(f.Def("suite"));
@@ -75,7 +75,10 @@ public class HostPassedRunsTests
 
         var (_, text) = await RunRelease(f);
 
-        Assert.Equal("[]", text);
+        var row = Assert.Single(JsonNode.Parse(text!)!.AsArray())!;
+        Assert.Equal("none", row["result"]!.GetValue<string>());
+        Assert.Equal("inputs differ", row["why"]!.GetValue<string>());
+        Assert.Equal("suite", row["program"]!.GetValue<string>());
     }
 
     [Fact]
@@ -94,7 +97,7 @@ public class HostPassedRunsTests
     }
 
     [Fact]
-    public async Task NoPassAtAll_AFailedPass_OrAnUnknownProgram_GiveAnEmptyList_AndTheRunStillStarts()
+    public async Task NoPassAtAll_AFailedPass_OrAnUnknownProgram_GiveNoneEntries_AndTheRunStillStarts()
     {
         using var f = Reusing();
         await f.SaveAsync(f.Def("bad", script: "scripts/fail.task"));
@@ -105,7 +108,9 @@ public class HostPassedRunsTests
         var (path, text) = await RunRelease(f);
 
         Assert.NotNull(path);
-        Assert.Equal("[]", text);
+        var rows = JsonNode.Parse(text!)!.AsArray();
+        Assert.Equal(["suite", "bad"], rows.Select(r => r!["program"]!.GetValue<string>())); // never-saved is left out
+        Assert.All(rows, r => Assert.Equal("none", r!["result"]!.GetValue<string>()));
     }
 
     [Fact]

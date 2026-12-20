@@ -259,4 +259,47 @@ public class KillSwitchTests
         }
         finally { await engine.DisposeAsync(); }
     }
+
+    [Fact]
+    public async Task TheScreensAreTold_WhenTheHoldIsSet_AndWhenItIsCleared_ButNotOnASecondClear()
+    {
+        var (_, engine) = await Two(new ScriptedRunner());
+        try
+        {
+            var told = 0;
+            engine.ScreensChanged = () => Interlocked.Increment(ref told);
+
+            await engine.KillSwitchAsync(Ct, hold: true);
+            Assert.True(Volatile.Read(ref told) >= 1);
+
+            var afterSet = Volatile.Read(ref told);
+            await engine.KillSwitchOnAsync(Ct);
+            Assert.Equal(afterSet + 1, Volatile.Read(ref told));
+
+            await engine.KillSwitchOnAsync(Ct);
+            Assert.Equal(afterSet + 1, Volatile.Read(ref told));
+        }
+        finally { await engine.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task TheLog_CountsTeamsAlreadyPausedApart()
+    {
+        var lines = new List<string>();
+        using var db = new TempDb();
+        var engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = l => { lock (lines) lines.Add(l); } });
+        try
+        {
+            await engine.CreateTeamAsync("Alpha", ct: Ct);
+            await engine.CreateTeamAsync("Beta", ct: Ct);
+            await engine.StartAsync(Ct);
+            await engine.PauseTeamAsync("Alpha", Ct);
+
+            var result = await engine.KillSwitchAsync(Ct);
+
+            Assert.Equal(2, result.TeamsPaused);
+            lock (lines) Assert.Contains("Kill Switch: 2 team(s) paused (1 already paused), 0 run(s) stopped, 0 failed", lines);
+        }
+        finally { await engine.DisposeAsync(); }
+    }
 }
