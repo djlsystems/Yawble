@@ -7,9 +7,10 @@
 #   scripts\release.ps1 -SkipCore "<who ran the full core suite, on which commit>"
 #                                        # any of the above without the core suite: the team already ran it
 #   scripts\release.ps1 -CoreProgram <name>
-#                                        # skip core when the file named by YAWBLE_PASSED_RUNS (a JSON array of
-#                                        # {program, commit, run, inputHash, result}) holds a passed record of <name>;
-#                                        # no variable, no file or a malformed one: core runs, one line says why
+#                                        # skip core when the file named by -PassedRunsFile (else by YAWBLE_PASSED_RUNS; a
+#                                        # JSON array of {program, commit, run, inputHash, result}) holds a passed record of
+#                                        # <name>; no file, or a missing or malformed one: core runs, one line says why
+#   scripts\release.ps1 -CoreProgram <name> -PassedRunsFile passed.json
 #                                        # -CoreProgram defaults to the YAWBLE_CORE_PROGRAM variable when that is set (a
 #                                        # release program's definition supplies it); a manual run without either is unchanged
 #   scripts\release.ps1 -CoreProgram <name> -RunCore
@@ -33,7 +34,10 @@ param(
     # record there for it skips core. Empty: no lookup.
     [string]$CoreProgram = '',
     # Run core even when a passed record would let it be skipped (-SkipCore still wins).
-    [switch]$RunCore
+    [switch]$RunCore,
+    # The passed-runs file (a JSON array, see README, Release): wins over the YAWBLE_PASSED_RUNS variable. Needs
+    # -CoreProgram to have any effect.
+    [string]$PassedRunsFile = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-functions.ps1')
@@ -64,6 +68,7 @@ $suiteArgs = @{ Root = $root; Commit = $head }
 if ($PSBoundParameters.ContainsKey('SkipCore')) { $suiteArgs.SkipCore = $SkipCore }
 if ($CoreProgram) { $suiteArgs.CoreProgram = $CoreProgram }
 if ($RunCore) { $suiteArgs.RunCore = $true }
+if ($PassedRunsFile) { $suiteArgs.PassedRunsFile = $PassedRunsFile }
 Invoke-ReleaseSuites @suiteArgs
 
 # 3. The next number, from origin's tags.
