@@ -25,10 +25,13 @@ test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); })
  * The growth is needed on the first screen: the device key and call signing run before the first call (about 10 KB
  * of the viewer's start), and the bars and the sidebar shown at once grew with the app (the update banner, keyboard
  * shortcuts, navigation, the cloud's allowances). The Enrol banner and the window's device approval dialog are
- * fetched only when shown.
+ * fetched only when shown. Set again at about 438 KB (161 KB gzipped), the window-only team key notice and clash
+ * dialog now fetched when the window mounts them: the rest of the growth is on the first screen itself (the bars and
+ * the sidebar, the Needs you banners and ask cards polled at once, the host runs and background operations
+ * indicators, the Concierge's agent picker, and markdown-it with its parts for the first chat message shown).
  */
-const SCRIPT_BUDGET = 415_000;
-const SCRIPT_GZIP_BUDGET = 156_000;
+const SCRIPT_BUDGET = 445_000;
+const SCRIPT_GZIP_BUDGET = 166_000;
 
 /** Opens the remote view and returns its page with the built files it has asked for so far (paths under the build). */
 async function openRemote(browser: Browser, fail?: (rel: string) => boolean) {
