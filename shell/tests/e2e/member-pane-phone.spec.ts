@@ -9,7 +9,7 @@
 // back to the Report.
 //
 //   npx playwright test member-pane-phone      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser } from './phone/fixtures';
+import { expect, teamHash, test, type Browser } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -38,7 +38,7 @@ async function open(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   const pane = page.locator('[data-test=agent-DeveloperAda]');
   if (mobile) {
     // A phone opens the team page with every member on the Report: the pane's Terminal tab opens the terminal.

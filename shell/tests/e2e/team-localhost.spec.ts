@@ -3,7 +3,7 @@
 // toggle is disabled and nothing is sent). Headless Chrome against the phone-remote fake core (remote.html, tests/e2e/phone).
 //
 //   $env:PW_CHANNEL='chrome'; npx playwright test team-localhost      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
@@ -94,7 +94,7 @@ test('a Visitor sees it read-only: disabled, the warning shown, nothing sent', a
 test('on a phone (375): the toggle and the whole warning fit the sheet', async ({ browser }) => {
   const { page, ctx, errors } = await open(browser, 'full', 375);
   // The phone shell: the team's page, its Settings (through the ⋯ menu when not in the header), then the Network section.
-  await page.goto(`${ORIGIN}/remote.html#team=1`);
+  await page.goto(`${ORIGIN}/remote.html${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   const opener = page.locator('[data-test=open-manage]').first();
   if (!(await opener.isVisible().catch(() => false))) await page.locator('[data-test=team-more]').click();

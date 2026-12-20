@@ -10,7 +10,7 @@
 //  - Settings: detected GitLab shown; Provider none + a link pattern saved through teams.setRepo; the Git dialog then
 //    says "Open in the browser" and uses the pattern's urls; "As detected" + blank clears (provider null, linkPattern null).
 //   npx playwright test provider-links     (PROVIDER_LINKS_SKIP_BUILD=1 reuses out/provider-links/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import path from 'node:path';
 import { answers } from './phone/fake-core';
 import { buildRenderer, fakeRemote } from './phone/server';
@@ -115,7 +115,7 @@ async function openTeam(browser: Browser) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   return { page, ctx, errors };
 }

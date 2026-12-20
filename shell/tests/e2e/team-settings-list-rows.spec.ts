@@ -10,7 +10,7 @@
 //    18 px glyph inside its box, the title is not clipped, and Close closes the sheet.
 //
 //   npx playwright test team-settings-list-rows   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -59,7 +59,7 @@ async function openTeam(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   return { page, ctx, errors };
 }
@@ -215,7 +215,7 @@ for (const [w, h] of [[360, 740], [390, 844]] as const) {
       const seen: Record<string, unknown> = {};
       for (const id of ['open-manage', 'open-triggers', 'open-git', 'drawer-team-documents', 'drawer-team-deliverables']) { // Logs is a page, not a sheet
         if (id.startsWith('drawer-') || id.startsWith('nav-')) {
-          await page.goto(page.url().replace(/#.*/, '#team=1'));
+          await page.goto(page.url().replace(/#.*/, teamHash()));
           await expect(page.locator('[data-test=team-title]')).toBeVisible();
           await page.locator('[data-test=drawer-toggle]').click();
           await expect(page.locator('[data-test=sidebar]')).toHaveAttribute('data-drawer', 'open');

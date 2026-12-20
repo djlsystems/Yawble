@@ -5,7 +5,7 @@
 // The sheet's Close keeps its 44 px tap target. At 1280x800 it is one row of tabs, one line each.
 //
 //   npx playwright test team-settings-phone      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -41,7 +41,7 @@ async function openSettings(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   // On a phone Settings is in the team page's ⋯ menu.
   const manage = page.locator('[data-test=open-manage]').first();

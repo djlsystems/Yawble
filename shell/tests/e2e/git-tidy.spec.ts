@@ -5,7 +5,7 @@
 //    is refused (she is running) with the reason; Realign on TesterBen's shows old -> new, one yes, done.
 //  - 360 x 740 and 390 x 844 (through the team page's ⋯ menu), and 1280 x 800: nothing in the dialog scrolls sideways.
 //   npx playwright test git-tidy      (measurements: test-results/git-tidy-*.json)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildRenderer, fakeRemote } from './phone/server';
@@ -35,7 +35,7 @@ async function gitDialog(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   if (await page.locator('[data-test=team-more]').count()) {
     await page.locator('[data-test=team-more]').click();

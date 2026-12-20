@@ -7,7 +7,7 @@
 //  - No browser dialog (page 'dialog' event) at any point.
 //
 //   npx playwright test confirm-dialog   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, fakeRemote } from './phone/server';
 
@@ -51,7 +51,7 @@ async function openTeam(browser: Browser, w: number, h: number) {
   const dialogs: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('dialog', (d) => { dialogs.push(`${d.type()}: ${d.message()}`); void d.dismiss(); });
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   return { page, ctx, errors, dialogs, calls: s.core.calls };
 }

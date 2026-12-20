@@ -8,9 +8,11 @@ const now = Date.now();
 const iso = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
 const later = (mins: number) => new Date(now + mins * 60_000).toISOString();
 
+/** The uid of the fake core's first team ("payments"): what a link into the remote view carries (#team=<uid>). */
+export const TEAM1_UID = 'tm1';
 const teamRows = [
-  { id: 'tm1', name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 1 },
-  { id: 'tm2', name: 'checkout-web-with-a-rather-long-team-name', repoPath: 'C:/repos/checkout', members: 2, running: 0, queued: 0 },
+  { id: TEAM1_UID, uid: TEAM1_UID, name: 'payments', repoPath: 'C:/repos/payments', members: 3, running: 1, queued: 1 },
+  { id: 'tm2', uid: 'tm2', name: 'checkout-web-with-a-rather-long-team-name', repoPath: 'C:/repos/checkout', members: 2, running: 0, queued: 0 },
 ];
 /** Like the core's TeamsAsync (teams.list and app.overview): each team with its deliverableExpiryDays (default 3). */
 const teamList = () => teamRows.map((t) => ({ ...t, deliverableExpiryDays: expiryDays(t.id) }));

@@ -9,7 +9,7 @@
 // DeveloperAda's pane is on Terminal and its session is interactive (so the pane shows the xterm, not the transcript).
 //
 //   npx playwright test terminal-links   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -67,7 +67,7 @@ async function open(browser: Browser, w: number, h: number) {
   const dialogs: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('dialog', (d) => { dialogs.push(`${d.type()}: ${d.message()}`); void d.dismiss(); });
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   const pane = page.locator('[data-test=agent-DeveloperAda]');
   if (mobile) {
     await expect(pane.locator('[data-test=member-view-report]')).toHaveAttribute('aria-selected', 'true', { timeout: 30_000 });
