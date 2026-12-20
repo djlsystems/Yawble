@@ -7,7 +7,7 @@
 // A phone (375 px): one full-width tile per row, no handles, and the header targets are 44 px.
 //
 //   npx playwright test team-grid      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
@@ -290,7 +290,7 @@ test('1280: New member opens its dialog; validation, Adding…, a refused add ke
   release();
   await expect(form).toHaveCount(0);
   expect(adds.length).toBe(2);
-  expect(adds[1]).toMatchObject({ teamId: 1, name: 'Developer Priya' });
+  expect(adds[1]).toMatchObject({ teamId: TEAM1_UID, name: 'Developer Priya' });
   expect(errors).toEqual([]);
   await ctx.close();
 });

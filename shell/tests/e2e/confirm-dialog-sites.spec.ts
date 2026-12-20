@@ -17,7 +17,7 @@
 // "Also delete the connection" follow-up), MCP server remove (+ follow-up), connection remove, Discover scope switch with unsaved changes, IntegrationDialog Close with unsaved changes.
 //
 //   npx playwright test confirm-dialog-sites   (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Locator, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Locator, type Page } from './phone/fixtures';
 import { answers } from './phone/fake-core';
 import { buildRenderer, fakeRemote } from './phone/server';
 import { settled } from './settle';
@@ -120,7 +120,7 @@ async function open(browser: Browser, s: Size, hash = '') {
 }
 
 async function openTeam(page: Page) {
-  // The remote view opens #team=1 by itself; the desktop renderer has no hash link: open it from Teams.
+  // The remote view opens a team from a #team=<uid> link; the desktop renderer has no hash link: open it from Teams.
   const title = page.locator('[data-test=team-title]');
   await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
   if (!(await page.evaluate(() => !!(window as any).yawble?.remote))) {
@@ -360,7 +360,7 @@ for (const s of SIZES) {
   test.describe(s.label, () => {
     for (const site of SITES) {
       test(`${site.id}: Escape, Cancel and the backdrop keep it (no call), OK does it; focus, Tab, fit; no browser dialog`, async ({ browser }) => {
-        const { page, ctx, errors, dialogs } = await open(browser, s, site.id.startsWith('trigger') || site.id.startsWith('member') ? '#team=1' : '');
+        const { page, ctx, errors, dialogs } = await open(browser, s, site.id.startsWith('trigger') || site.id.startsWith('member') ? teamHash() : '');
         await site.setup(page);
         const opener = site.opener(page);
         await expect(opener).toBeVisible();

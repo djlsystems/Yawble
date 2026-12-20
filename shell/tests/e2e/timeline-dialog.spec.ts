@@ -10,7 +10,7 @@
 // - no tokens or cost anywhere in the dialog.
 //
 //   npx playwright test timeline-dialog      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { dv, expect, test, type Browser, type Page } from './phone/fixtures';
 import { type Access } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 
@@ -42,10 +42,10 @@ async function open(browser: Browser, o: { access?: Access; w?: number; h?: numb
 
 /** The Deliverables page at #deliverable=N: the page shows, deliverable N's pane is open; returns the pane's overall time.
  * (On a phone the page's rows hide while a pane is open, so the pane's Time block is the overall time at every width.) */
-async function paneTime(page: Page, id: number) {
+async function paneTime(page: Page, id: string) {
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 30_000 });
   const pane = page.locator('[data-test=deliverable-pane]');
-  await expect(pane).toHaveAttribute('data-id', String(id), { timeout: 15_000 });
+  await expect(pane).toHaveAttribute('data-id', id, { timeout: 15_000 });
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
   return pane.locator('[data-test=deliverable-pane-time] [data-test=overall-time]');
 }
@@ -138,8 +138,8 @@ for (const [w, h] of [[1280, 800], [375, 667]] as const) {
     });
 
     test(`a deliverable's overall time opens its timeline at ${w} (${theme})`, async ({ browser }) => {
-      const { s, page, ctx, errors } = await open(browser, { w, h, theme, hash: '#deliverable=10' });
-      const time = await paneTime(page, 10);
+      const { s, page, ctx, errors } = await open(browser, { w, h, theme, hash: '#deliverable=ENG-D10' });
+      const time = await paneTime(page, dv(10));
       await expect(time).toHaveText(/\dh \d\dm \d\ds/);
       await time.click();
       const dlg = page.locator('[data-test=timeline-dialog]');
@@ -166,8 +166,8 @@ for (const [w, h] of [[1280, 800], [375, 667]] as const) {
 
 for (const [w, h, theme] of [[1280, 800, 'light'], [375, 667, 'dark']] as const) {
   test(`a long quiet gap is compressed behind a break mark at ${w} (${theme})`, async ({ browser }) => {
-    const { page, ctx, errors } = await open(browser, { w, h, theme, expiry: true, hash: '#deliverable=12' });
-    await (await paneTime(page, 12)).click();
+    const { page, ctx, errors } = await open(browser, { w, h, theme, expiry: true, hash: '#deliverable=ENG-D12' });
+    await (await paneTime(page, dv(12))).click();
     const dlg = page.locator('[data-test=timeline-dialog]');
     await expect(dlg).toBeVisible();
     await expect(dlg.locator('[data-test=timeline-break]').first()).toBeAttached();
@@ -184,8 +184,8 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [375, 667, 'dark']] as const)
 // turned 45 deg (62 x 62 px on screen) and a band 44 px tall in a 26 px track, covering the bands and the start tick:
 // TimelineDialog.vue opts its .band / .mk out of the 44 px minimum.
 test('at 375 the bands stay inside their track and the markers keep their size', async ({ browser }) => {
-  const { page, ctx } = await open(browser, { w: 375, h: 667, hash: '#deliverable=10' });
-  await (await paneTime(page, 10)).click();
+  const { page, ctx } = await open(browser, { w: 375, h: 667, hash: '#deliverable=ENG-D10' });
+  await (await paneTime(page, dv(10))).click();
   await expect(page.locator('[data-test=timeline-band]').first()).toBeVisible();
   const m = await page.evaluate(() => {
     const box = (e: Element) => e.getBoundingClientRect();
@@ -203,8 +203,8 @@ test('at 375 the bands stay inside their track and the markers keep their size',
 // labels ("now"), or hides if there is no room.
 for (const [w, h] of [[1280, 800], [375, 667]] as const) {
   test(`a break label near the axis end never meets the start / end labels at ${w}`, async ({ browser }) => {
-    const { page, ctx, errors } = await open(browser, { w, h, expiry: true, hash: '#deliverable=12' });
-    await (await paneTime(page, 12)).click();
+    const { page, ctx, errors } = await open(browser, { w, h, expiry: true, hash: '#deliverable=ENG-D12' });
+    await (await paneTime(page, dv(12))).click();
     const dlg = page.locator('[data-test=timeline-dialog]');
     await expect(dlg.locator('[data-test=timeline-break-label]').first()).toBeAttached();
     await expect.poll(async () => page.evaluate(() => {

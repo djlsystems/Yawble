@@ -6,7 +6,7 @@
 //  - each item closes the menu; Deliverables opens the Deliverables page filtered to the team, the others their dialog.
 //  - 1280 x 900: no ⋯; the header's five buttons.
 //   npx playwright test team-more-menu     (measurements: test-results/team-more-menu-*.json)
-import { expect, test, type Browser } from './phone/fixtures';
+import { TEAM1_UID, expect, teamHash, test, type Browser } from './phone/fixtures';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildRenderer, fakeRemote } from './phone/server';
@@ -39,7 +39,7 @@ async function teamPage(browser: Browser, w: number, h: number) {
   const page = await ctx.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${s.url}#team=1`);
+  await page.goto(`${s.url}${teamHash()}`);
   await expect(page.locator('[data-test=team-title]')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-test^=agent-]').first()).toBeVisible({ timeout: 30_000 });
   await settled(page);
@@ -130,7 +130,7 @@ test('375 x 812: the ⋯ Deliverables item closes the menu and opens the Deliver
   await item.click();
   await expect(page.locator('[data-test=team-more-menu]')).toHaveCount(0);
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('1');
+  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue(TEAM1_UID);
   await expect(page.locator('[data-test=team-title]')).toHaveCount(0);
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
   expect(errors).toEqual([]);

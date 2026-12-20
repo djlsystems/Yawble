@@ -13,6 +13,15 @@ import { test as base } from '@playwright/test';
 
 export * from '@playwright/test';
 
+import { TEAM1_UID, dv } from './fake-core';
+
+export { TEAM1_UID, dv };
+
+/** The hash of a link that opens a team in the remote view: `#team=<uid>` (a bare integer opens nothing). Defaults to the fake core's first team. */
+export function teamHash(uid: string = TEAM1_UID): string {
+  return `#team=${uid}`;
+}
+
 export const test = base.extend<{ _closeLeftContexts: void }>({
   _closeLeftContexts: [async ({ browser }, use, testInfo) => {
     const before = new Set(browser.contexts());

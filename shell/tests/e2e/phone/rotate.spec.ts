@@ -1,6 +1,6 @@
 // The remote view (remote.html, the fake core of phone-remote.spec.ts) follows a rotation in WebKit with the
 // iPad and iPhone device descriptors: iPad landscape -> portrait, phone portrait -> landscape, rotated mid-test by
-// setViewportSize, on the home page, a team page (#team=1) and a deliverable (#deliverable=10: the Deliverables page with its pane open). After the rotation: no
+// setViewportSize, on the home page, a team page (#team=<uid>) and a deliverable (#deliverable=10: the Deliverables page with its pane open). After the rotation: no
 // horizontal overflow, the app root is exactly as tall as the visible viewport (no gap, nothing cut off at the bottom),
 // and the layout (the phone's drawer below 760 px, the desktop sidebar from 760 px) is the one for the new width.
 //
@@ -11,7 +11,7 @@
 //
 //   npx playwright test rotate      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
 // Needs Playwright's WebKit browser on the computer: npx playwright install webkit
-import { devices, expect, test, type Page } from './fixtures';
+import { devices, expect, teamHash, test, type Page } from './fixtures';
 import { PHONE_BREAKPOINT } from '../../../src/renderer/src/phone';
 import { buildRenderer, builtDir, fakeRemote } from './server';
 import { resized, settled } from '../settle';
@@ -32,8 +32,8 @@ const ROTATIONS = [
 
 const PLACES = [
   { place: 'home', hash: '', ready: '.app' },
-  { place: 'team page', hash: '#team=1', ready: '[data-test=agent-DeveloperAda]' },
-  { place: 'deliverable', hash: '#deliverable=10', ready: '[data-test=deliverable-pane][data-id="10"]' },
+  { place: 'team page', hash: teamHash(), ready: '[data-test=agent-DeveloperAda]' },
+  { place: 'deliverable', hash: '#deliverable=ENG-D10', ready: '[data-test=deliverable-pane][data-id="ENG-D10"]' },
 ] as const;
 
 async function measure(page: Page) {

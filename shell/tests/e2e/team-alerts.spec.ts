@@ -7,7 +7,7 @@
 // Screenshots go to $YAWBLE_TEAM_DOCS/team-alerts/.
 //
 //   npx playwright test team-alerts      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser } from './phone/fixtures';
 import path from 'node:path';
 import { buildRenderer, builtDir, ensureDir, fakeRemote } from './phone/server';
 
@@ -19,9 +19,9 @@ test.beforeAll(async () => { test.setTimeout(600_000); if (shots) ensureDir(shot
 
 const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const ALERTS = [
-  { kind: 'question', title: 'Refund the whole order or only the damaged item?', team: 'payments', teamId: 1, at: at(2) },
-  { kind: 'folder', title: 'D:/work/fixtures', team: 'checkout-web-with-a-rather-long-team-name', teamId: 2, at: at(9) },
-  { kind: 'host', title: 'api.example.invalid', team: 'payments', teamId: 1, at: at(70) },
+  { kind: 'question', title: 'Refund the whole order or only the damaged item?', team: 'payments', teamId: TEAM1_UID, at: at(2) },
+  { kind: 'folder', title: 'D:/work/fixtures', team: 'checkout-web-with-a-rather-long-team-name', teamId: 'tm2', at: at(9) },
+  { kind: 'host', title: 'api.example.invalid', team: 'payments', teamId: TEAM1_UID, at: at(70) },
 ];
 
 async function open(browser: Browser, w: number, h: number, theme: 'light' | 'dark', alerts: unknown[] | null) {

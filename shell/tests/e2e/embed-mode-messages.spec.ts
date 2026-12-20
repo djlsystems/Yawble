@@ -11,7 +11,7 @@
 //  - File > Settings (the menu entry) opens Settings, plain and embedded, and an embedded phone offers no drawer menu.
 //
 //   npx playwright test embed-mode-messages --workers=1      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, expect, test, type Browser, type Page } from './phone/fixtures';
 import path from 'node:path';
 import { answers } from './phone/fake-core';
 import { ORIGIN, buildRenderer, ensureDir, fakeRemote } from './phone/server';
@@ -104,7 +104,7 @@ test('embedded: yawble.nav is posted again after a change: a new chat, a team\'s
   const { page, push } = await openEmbedded(browser, 1280, 800);
   await navReady(page);
   const first = await lastNav(page);
-  const pay = first.teams.find((t: any) => t.id === 1);
+  const pay = first.teams.find((t: any) => t.id === TEAM1_UID);
   expect(pay).toMatchObject({ name: 'payments', dot: 'running', badge: 1 });
   expect(first.places.find((p: any) => p.id === 'teams').badge).toBe(2);
   expect(first.canNewTeam).toBe(true);
@@ -122,11 +122,11 @@ test('embedded: yawble.nav is posted again after a change: a new chat, a team\'s
   await expect.poll(async () => (await lastNav(page)).chats.map((c: any) => c.id), { timeout: 15_000 }).toContain('c9');
 
   // The payments team stops running: its dot goes idle and its badge goes.
-  const idle = (rows: any[]) => rows.map((t) => (t.id === 1 ? { ...t, running: 0, queued: 0 } : t));
+  const idle = (rows: any[]) => rows.map((t) => (t.id === TEAM1_UID ? { ...t, running: 0, queued: 0 } : t));
   const tl = saved['teams.list']; const ov = saved['app.overview'];
   answers['teams.list'] = (p, a) => idle(tl(p, a) as any[]);
   answers['app.overview'] = (p, a) => { const o = ov(p, a) as any; return { ...o, teams: idle(o.teams) }; };
-  await expect.poll(async () => (await lastNav(page)).teams.find((t: any) => t.id === 1), { timeout: 15_000 })
+  await expect.poll(async () => (await lastNav(page)).teams.find((t: any) => t.id === TEAM1_UID), { timeout: 15_000 })
     .toMatchObject({ dot: 'idle', badge: null });
   expect((await navs(page)).length).toBeGreaterThanOrEqual(count + 2);
   // Nothing posted twice in a row unchanged.

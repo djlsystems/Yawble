@@ -46,7 +46,13 @@ function defaultsState(opts: { generate?: 'ok' | 'fail' } = {}) {
   };
   const read = () => ({ manager: state.manager, members: state.members, memberNames: state.memberNames, country: state.country, countries: COUNTRIES,
     usedCount: state.memberNames.filter((n) => ['Ada', 'Wren'].includes(n)).length });
-  answers['concierge.defaults'] = () => ({ defaultAgent: state.defaultAgent });
+  // Like the core: the saved agent, and the agent the Concierge really starts on (the saved one when it is signed in, else the first ready one).
+  answers['concierge.defaults'] = (p: any, a: any) => {
+    const ready = ((answers['agents.detect']!(p, a) as any[]) ?? []).filter((x) => x.found && x.signIn?.status === 'signed-in').map((x) => x.cliId as string);
+    const saved = state.defaultAgent;
+    const effective = saved && ready.includes(saved) ? saved : (ready[0] ?? 'claude');
+    return { defaultAgent: saved, savedAgent: saved, savedModel: null, effectiveAgent: effective, effectiveModel: null, fallbackReason: saved && saved !== effective ? 'the saved agent is not ready' : null };
+  };
   answers['concierge.setDefaults'] = (p: any) => { state.defaultAgent = p?.defaultAgent ?? null; return { defaultAgent: state.defaultAgent }; };
   answers['teams.defaults'] = () => read();
   answers['teams.setDefaults'] = (p: any) => {
@@ -299,7 +305,7 @@ test.describe('a new chat starts on the saved Concierge default', () => {
     await expect.poll(() => answered.filter((m) => m === 'concierge.defaults').length, { message: 'the default read again' }).toBeGreaterThan(reads);
     await expect(composerAgent(page)).toBeVisible();
   }
-  const composerAgent = (page: Page) => page.locator('[data-test=composer-agent]').first();
+  const composerAgent = (page: Page) => page.locator('[data-test=concierge-agent-picker]').first();
   async function sendHello(page: Page, sent: { method: string; params: any }[]) {
     const before = sent.filter((s) => s.method === 'concierge.send').length;
     await page.locator('[data-test=composer-text]').first().fill('hello');
@@ -314,25 +320,26 @@ test.describe('a new chat starts on the saved Concierge default', () => {
     state.defaultAgent = 'grok';
     await reload(page, answered);
     await newChat(page, answered);
-    await expect(composerAgent(page)).toHaveValue('grok');
-    expect((await sendHello(page, sent)).cli).toBe('grok');
+    await expect(composerAgent(page)).toContainText('Grok');
+    // The send names no agent: the core starts the chat on the saved default (the picker above shows it).
+    expect((await sendHello(page, sent)).cli).toBeUndefined();
 
     // Change the default in Settings > Concierge, then New chat: no reload.
     await openTab(page, 'open-concierge');
     await page.locator('[data-test=concierge-default-agent]').selectOption('claude');
     await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
     await newChat(page, answered);
-    await expect(composerAgent(page)).toHaveValue('claude');
+    await expect(composerAgent(page)).toContainText('Claude Code');
     await openTab(page, 'open-concierge');
     await page.locator('[data-test=concierge-default-agent]').selectOption('grok');
     await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
     await newChat(page, answered);
-    await expect(composerAgent(page)).toHaveValue('grok');
+    await expect(composerAgent(page)).toContainText('Grok');
 
     // An existing chat (c2, on claude) keeps its agent.
     await page.locator('[data-test=sidebar] [data-test=chat-item]').filter({ hasText: 'A long chat title' }).first().click();
     // The chat opens on its own agent (the composer was on grok before the click).
-    await expect(composerAgent(page)).toHaveValue('claude');
+    await expect(composerAgent(page)).toContainText('Claude Code');
     expect(errors).toEqual([]);
     await ctx.close();
   });
@@ -344,8 +351,8 @@ test.describe('a new chat starts on the saved Concierge default', () => {
       state.defaultAgent = saved;
       await reload(page, answered);
       await newChat(page, answered);
-      await expect(composerAgent(page)).toHaveValue('claude');
-      expect((await sendHello(page, sent)).cli).toBe('claude');
+      await expect(composerAgent(page)).toContainText('Claude Code');
+      expect((await sendHello(page, sent)).cli).toBeUndefined();
       expect(errors).toEqual([]);
       await ctx.close();
     });

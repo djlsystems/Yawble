@@ -7,7 +7,7 @@
 //  - 390 x 844 (a phone): the same view as a sheet, nothing scrolls sideways but the diff itself; with members' code
 //    hidden from cloud viewers the files are listed and no diff opens.
 //   npx playwright test commit-view      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { expect, teamHash, test, type Browser, type Page } from './phone/fixtures';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
@@ -17,7 +17,7 @@ const ADA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345';
 
 test.beforeAll(async () => { test.setTimeout(600_000); await buildRenderer(); });
 
-async function open(browser: Browser, w: number, h: number, hash = '#team=1') {
+async function open(browser: Browser, w: number, h: number, hash = teamHash()) {
   const s = fakeRemote(builtDir);
   s.core.setAccess('full');
   s.core.setAsks(false);

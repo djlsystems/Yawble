@@ -7,7 +7,7 @@
 // teams.deliverableExpiry { teamId, days: 5 }. A Visitor's pane has no Extend.
 //
 //   npx playwright test deliverable-expiry      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
-import { expect, test, type Browser, type Page } from './phone/fixtures';
+import { TEAM1_UID, dv, expect, test, type Browser, type Page } from './phone/fixtures';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { createFakeCore, type Access } from './phone/fake-core';
@@ -59,7 +59,7 @@ async function teams(page: Page) {
 test('the Teams list tile rows read expired for #9, with its last activity as the time', async ({ browser }) => {
   const { page, ctx, errors } = await open(browser);
   await teams(page);
-  const row = page.locator('[data-test=team-deliverable][data-id="9"]').first();
+  const row = page.locator('[data-test=team-deliverable][data-id="ENG-D9"]').first();
   await expect(row).toBeVisible();
   await expect(row.locator('[data-test=team-deliverable-expired]')).toHaveText(/expired/);
   await expect(row).toHaveAttribute('data-status', 'expired');
@@ -73,7 +73,7 @@ async function deliverablesPage(page: Page) {
   await page.locator('[data-test=team-open-payments]').click();
   await page.locator('[data-test=open-deliverables]').first().click();
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('1');
+  await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue(TEAM1_UID);
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
   await page.locator('[data-test=deliverables-chip-all]').click();
 }
@@ -81,21 +81,21 @@ async function deliverablesPage(page: Page) {
 test("the Deliverables page's pane: #9 Expired with no Extend; an expiring one says when, and Extend (confirmed) sends bus.deliverableExtend", async ({ browser }) => {
   const { page, ctx, errors, sent } = await open(browser);
   await deliverablesPage(page);
-  await page.locator('[data-test=deliverables-row][data-wf="9"]').click();
+  await page.locator('[data-test=deliverables-row][data-wf="ENG-D9"]').click();
   const pane = page.locator('[data-test=deliverable-pane]');
-  await expect(pane).toHaveAttribute('data-id', '9');
+  await expect(pane).toHaveAttribute('data-id', 'ENG-D9');
   await expect(pane.locator('[data-test=deliverable-pane-status]')).toHaveText('Expired');
   await expect(pane.locator('[data-test=deliverable-pane-extend]')).toHaveCount(0); // an ended one has no Extend
   await expect(pane.locator('[data-test=deliverable-pane-actions]')).toHaveCount(0);
   // The page's idle one with an expiry is in the other team (#16, expires in 20 h).
-  await page.locator('[data-test=deliverables-team-filter]').selectOption('2');
-  await page.locator('[data-test=deliverables-row][data-wf="16"]').click();
-  await expect(pane).toHaveAttribute('data-id', '16');
+  await page.locator('[data-test=deliverables-team-filter]').selectOption('tm2');
+  await page.locator('[data-test=deliverables-row][data-wf="ENG-D16"]').click();
+  await expect(pane).toHaveAttribute('data-id', 'ENG-D16');
   await expect(pane.locator('[data-test=deliverable-pane-status]')).toHaveAttribute('title', /Expires in (19|20)h/);
   await pane.locator('[data-test=deliverable-pane-extend]').click();
-  await expect(page.locator('[data-test=confirm-message]')).toHaveText('Extend #16? Its expiry clock starts again.');
+  await expect(page.locator('[data-test=confirm-message]')).toHaveText('Extend ENG-D16? Its expiry clock starts again.');
   await page.locator('[data-test=confirm-ok]').click();
-  await expect.poll(() => sent.filter((s) => s.method === 'bus.deliverableExtend').map((s) => s.params)).toEqual([{ teamId: 2, deliverable: 16 }]);
+  await expect.poll(() => sent.filter((s) => s.method === 'bus.deliverableExtend').map((s) => s.params)).toEqual([{ teamId: 'tm2', deliverable: dv(16) }]);
   expect(errors).toEqual([]);
   await ctx.close();
 });
@@ -104,10 +104,10 @@ test('Needs you on the Kanban board: #12 will expire tomorrow on question 3, wit
   await page.locator('[data-test=sidebar] [data-test=nav-board]').first().click();
   const asks = page.locator('[data-test=deliverable-expiry-asks]');
   await expect(asks).toBeVisible({ timeout: 15_000 });
-  await expect(asks.locator('[data-test=deliverable-expiry-text]')).toHaveText('#12 will expire tomorrow; it waits on your answer to question 3');
+  await expect(asks.locator('[data-test=deliverable-expiry-text]')).toHaveText(`${dv(12)} will expire tomorrow; it waits on your answer to question 3`);
   await asks.scrollIntoViewIfNeeded();
   await asks.getByRole('button', { name: /Extend/ }).click();
-  await expect.poll(() => sent.filter((s) => s.method === 'bus.deliverableExtend').map((s) => s.params)).toEqual([{ teamId: 1, deliverable: 12 }]);
+  await expect.poll(() => sent.filter((s) => s.method === 'bus.deliverableExtend').map((s) => s.params)).toEqual([{ teamId: TEAM1_UID, deliverable: dv(12) }]);
   await expect(asks.locator('[data-test=deliverable-expiry-text]')).toHaveCount(0);
   expect(errors).toEqual([]);
   await ctx.close();
@@ -123,7 +123,7 @@ test('Team settings: Expire idle deliverables after 3 days; saving 5 sends teams
   await days.fill('5');
   await page.locator('[data-test=team-deliverable-expiry-save]').click();
   await expect(page.locator('[data-test=team-deliverable-expiry-saved]')).toBeVisible();
-  expect(sent.filter((s) => s.method === 'teams.deliverableExpiry').at(-1)!.params).toEqual({ teamId: 1, days: 5 });
+  expect(sent.filter((s) => s.method === 'teams.deliverableExpiry').at(-1)!.params).toEqual({ teamId: TEAM1_UID, days: 5 });
   await page.locator('[data-test=team-deliverable-expiry]').scrollIntoViewIfNeeded();
   expect(errors).toEqual([]);
   await ctx.close();
@@ -132,10 +132,10 @@ test('Team settings: Expire idle deliverables after 3 days; saving 5 sends teams
 test("a Visitor: the Deliverables page's pane has no Extend (nor any action)", async ({ browser }) => {
   const { page, ctx, sent } = await open(browser, 'read');
   await deliverablesPage(page);
-  await page.locator('[data-test=deliverables-team-filter]').selectOption('2');
-  await page.locator('[data-test=deliverables-row][data-wf="16"]').click();
+  await page.locator('[data-test=deliverables-team-filter]').selectOption('tm2');
+  await page.locator('[data-test=deliverables-row][data-wf="ENG-D16"]').click();
   const pane = page.locator('[data-test=deliverable-pane]');
-  await expect(pane).toHaveAttribute('data-id', '16');
+  await expect(pane).toHaveAttribute('data-id', 'ENG-D16');
   await expect(pane.locator('[data-test=deliverable-pane-status]')).toHaveText('Idle');
   await expect(pane.locator('[data-test=deliverable-pane-extend]')).toHaveCount(0);
   await expect(pane.locator('[data-test=deliverable-pane-actions]')).toHaveCount(0);

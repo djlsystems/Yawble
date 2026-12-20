@@ -43,7 +43,7 @@ for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280
     const tag = `${access === 'read' ? 'visitor' : 'full'}-${w}-${theme}`;
     // Open (the default chip): needs you first, then running, then the other open ones
     await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(4);
-    await expect(page.locator('[data-test=deliverables-row]').first()).toHaveAttribute('data-wf', '12');
+    await expect(page.locator('[data-test=deliverables-row]').first()).toHaveAttribute('data-wf', 'ENG-D12');
     await expect(page.locator('[data-test=deliverables-chip-open]')).toContainText('4');
     await expect(page.locator('[data-test=deliverables-summary]')).toContainText('4 open · 1 needs you · 1 completed today');
     await expect(page.locator('[data-test=nav-deliverables]')).toHaveCount(1);
@@ -58,7 +58,7 @@ for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280
     if (shots && w === 1280) await page.screenshot({ path: path.join(shots, `all-${tag}.png`) });
 
     // A row's pane: spec, cards, activity, time; actions for full access only
-    await page.locator('[data-test=deliverables-row][data-wf="10"]').click();
+    await page.locator('[data-test=deliverables-row][data-wf="ENG-D10"]').click();
     const pane = page.locator('[data-test=deliverable-pane]');
     await expect(pane).toBeVisible();
     await expect(pane.locator('[data-test=deliverable-pane-title]')).toHaveText('Partial refunds');
@@ -79,7 +79,7 @@ for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280
       await expect(page.locator('[data-test=deliverables-listwrap]')).toBeVisible();
     } else {
       // The elapsed time opens the Timeline dialog
-      await page.locator('[data-test=deliverables-row][data-wf="10"] [data-test=deliverables-timeline]').click();
+      await page.locator('[data-test=deliverables-row][data-wf="ENG-D10"] [data-test=deliverables-timeline]').click();
       await expect(page.locator('[data-test=timeline-dialog]')).toBeVisible();
       if (shots && access === 'full') await page.screenshot({ path: path.join(shots, `timeline-${tag}.png`) });
     }
@@ -94,7 +94,7 @@ test('the item link opens the Backlog at that item; the filters live in the addr
   await expect(page.locator('[data-test=deliverables-search]')).toHaveValue('refund');
   await expect(page.locator('[data-test=deliverables-hit]').first()).toBeVisible();
   if (shots) await page.screenshot({ path: path.join(shots, 'filtered-full-1280-light.png') });
-  await page.locator('[data-test=deliverables-row][data-wf="12"] [data-test=deliverable-item-link]').click();
+  await page.locator('[data-test=deliverables-row][data-wf="ENG-D12"] [data-test=deliverable-item-link]').click();
   await expect(page.locator('[data-test=backlog-view]')).toBeVisible();
   await expect(page.locator('[data-test=backlog-item] .mono').first()).toHaveText('B012');
   expect(errors).toEqual([]);
