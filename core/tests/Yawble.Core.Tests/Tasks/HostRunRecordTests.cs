@@ -110,7 +110,10 @@ public class HostRunRecordTests
         Assert.StartsWith($"reused: passed on {TaskPinning.Short(Head(f))} in run ", again.Text);
         Assert.Contains(", inputs identical", again.Text);
         Assert.Equal(first.Id, again.RunId);
-        Assert.Equal(runsBefore, f.Svc.Store.RecentRuns(f.TeamId, 50).Count);
+        var rows = f.Svc.Store.RecentRuns(f.TeamId, 50);
+        Assert.Equal(runsBefore + 1, rows.Count);
+        Assert.True(rows[0].Reused);
+        Assert.Equal(first.Id, rows[0].ReusedFrom);
         Assert.Null(f.Svc.Store.PendingAsk(first.TaskId!.Value));
     }
 
