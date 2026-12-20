@@ -244,7 +244,8 @@ export function select({ changes, map, testFiles, readTestFile, readSource, base
   //              That folder is how the test namespaces are laid out (Yawble.Core.Tests.Bus).
   //   name       for a file that is not C# (a skill .md, a script): every test class whose file mentions the file name,
   //              or its name without the extension as a quoted string. HiringAndSkillsTests and the other tests reach
-  //              the embedded skills by their name ("testing-strategy"), not by the type of a file.
+  //              the embedded skills by their name ("testing-strategy"), not by the type of a file. For such a file the
+  //              namespace rule applies only when no test names it (a folder like Teams holds about a hundred classes).
   // Only when all three find nothing does the whole core suite run, with `no related tests for <path>`.
   const unmappedRule = (primary, fromBase) => {
     const entry = { path: primary, type: [], namespace: [], name: [], how: 'all' };
@@ -265,14 +266,6 @@ export function select({ changes, map, testFiles, readTestFile, readSource, base
         if (users.length > 0) entry.type.push({ name: t, classes: users.length });
       }
     }
-    const folder = primary.startsWith(SRC) ? /^([^/]+)\//.exec(primary.slice(SRC.length)) : null;
-    if (folder) {
-      const prefix = `${TEST_PROJECT}${folder[1]}/`;
-      const found = new Set();
-      for (const f of testFiles) if (f.startsWith(prefix)) for (const cls of classesOfFile(f)) found.add(cls);
-      for (const cls of found) add(cls, `namespace: ${folder[1]}`);
-      if (found.size > 0) entry.namespace.push({ name: folder[1], classes: found.size });
-    }
     if (!isCs) {
       const stem = file.includes('.') ? file.slice(0, file.lastIndexOf('.')) : file;
       const found = new Set();
@@ -282,6 +275,16 @@ export function select({ changes, map, testFiles, readTestFile, readSource, base
       }
       for (const cls of found) add(cls, `name: ${file}`);
       if (found.size > 0) entry.name.push({ name: file, classes: found.size });
+    }
+    // a non-C# file is first reached by name; its whole folder (every class of a broad folder such as Teams) only when no
+    // test names it
+    const folder = primary.startsWith(SRC) ? /^([^/]+)\//.exec(primary.slice(SRC.length)) : null;
+    if (folder && (isCs || entry.name.length === 0)) {
+      const prefix = `${TEST_PROJECT}${folder[1]}/`;
+      const found = new Set();
+      for (const f of testFiles) if (f.startsWith(prefix)) for (const cls of classesOfFile(f)) found.add(cls);
+      for (const cls of found) add(cls, `namespace: ${folder[1]}`);
+      if (found.size > 0) entry.namespace.push({ name: folder[1], classes: found.size });
     }
     if (entry.type.length > 0) entry.how = 'type';
     else if (entry.namespace.length > 0) entry.how = 'namespace';

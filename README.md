@@ -196,13 +196,41 @@ rename); a `.sh` file under `packaging/` or `scripts/` selects `ShellScriptPorta
 that use any other type it declares. The `shell` step runs the vitest tests related to the changed shell files, and is
 skipped when none changed; it runs whole when a shell configuration file or manifest changes (`package.json`,
 `tsconfig*.json`, `vite*.config.*`, `eslint.config.*`), when a shell file is removed or renamed, or when a changed file
-other than a `.md` file is of a type vitest does not import. When the map is missing or unreadable, or a changed core file is unknown to it and
-no test folder of the same name covers it, or the selection is more than 60% of the map's classes or too long for one
-command line, every core test runs and the run says why. The selection is printed and written to the
-run folder as `selection.json`; the run is recorded with the filter `changed:<base8>`. `-Changed` is not combined
-with `-Filter`; `-Only` narrows the steps. The run prints `coverage map is stale` when the base is more than 200
-commits after the map's commit, or its date is more than 14 days after the map's commit date, or either date cannot be
-read.
+other than a `.md` file is of a type vitest does not import. When the map is missing or unreadable, or the selection is
+more than 60% of the map's classes or too long for one command line, every core test runs and the run says why.
+The selection is printed and written to the run folder as `selection.json`; the run is recorded with the filter
+`changed:<base8>`. `-Changed` is not combined with `-Filter`; `-Only` narrows the steps.
+
+A changed `core/` or `bridge/` file the map does not know (new since the map was built) no longer runs everything.
+It selects related tests by these rules, added together:
+
+- **type**: the public type names the file declares (class, record, struct, interface, enum; a partial class counts, so
+  `BusEngine.Retro.cs` declares `BusEngine`) select every `core/tests` class whose file mentions one as a whole word.
+  A deleted file, or the old path of a rename, is read from the base commit (`git show <base>:<old path>`).
+- **namespace**: every test class under the tests folder named like the file's first folder below
+  `core/src/Yawble.Core/` (`Bus/X.cs` selects `core/tests/Yawble.Core.Tests/Bus/**`).
+- **name** (a file that is not C#, such as an embedded skill `.md`): every test class whose file mentions the file name
+  or its name without the extension as a quoted string (`"testing-strategy"`, how `HiringAndSkillsTests` reaches the
+  skills). Only when no test names the file does the namespace rule add its whole folder.
+
+Only when these find nothing do all core tests run, with `no related tests for <path>`. The 60% and command-line limits
+above still apply, so a very widely used type such as `BusEngine` can still widen to everything. In `selection.json`
+each class's `why` is the rule that picked it: `covers <file>` (the map), `type: <Type> in <path>`,
+`namespace: <folder>`, `name: <file>`, `mentions <file>`, `always run`, ...
+
+`-Changed` always prints the map's age and which unmapped files it resolved and how (`selection.json` fields
+`mapLine`, `mapAgeDays`, `unmapped`, `unmappedLines`):
+
+```
+coverage map: built on 465f42a0, 2026-12-19 (1 day old)
+2 changed core files not in the map: 1 by type names, 1 by namespace, 0 fell back to all
+  core/src/Yawble.Core/Bus/BusStore.TestHealth.cs: type BusStore (85 classes); namespace Bus (65 classes)
+  core/src/Yawble.Core/Teams/Skills/testing-strategy.md: name testing-strategy.md (2 classes)
+```
+
+It also prints `coverage map is stale` when the base is more than 200 commits after the map's commit, or its date is
+more than 14 days after the map's commit date, or either date cannot be read; that is a warning only, it does not
+widen the selection. Rebuild the map with `scripts\test-coverage-map.ps1`.
 
 The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (`selection.json` field `e2e` with
 `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
