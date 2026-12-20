@@ -553,7 +553,7 @@ public sealed class HostTaskService
         }
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
-            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs],
+            EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf],
         };
     }
 
@@ -908,7 +908,7 @@ public sealed class HostTaskService
             if (start > 0 && all.Length > 1) all = all[1..]; // the first line was cut by the byte limit
             return string.Join('\n', all.Reverse().SkipWhile(l => l.Length == 0).Take(lines).Reverse());
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     // ------------------------------------------------------------------ evaluation: the preconditions, then the hashes
@@ -1809,7 +1809,11 @@ public sealed class HostTaskService
             env["YAWBLE_HOST_TASK"] = task.Def.Name;
             if (TeamNameOrNull(task.TeamId) is { Length: > 0 } teamName) env["YAWBLE_TEAM"] = teamName;
             if (missing.Count > 0) _store.SetMissingEnv(runId, string.Join(",", missing));
-            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", LogFileName(task.Def.Name, task.TeamId, runId));
+            var logName = LogFileName(task.Def.Name, task.TeamId, runId);
+            var logPath = Path.Combine(_docsRootOf(task.TeamId), "task-runs", logName);
+            if (task.Def.ReusePassedOf.Count > 0)
+                if (await WritePassedRunsAsync(task, eval, testedCommit, runId, Path.Combine(Path.GetDirectoryName(logPath)!, Path.GetFileNameWithoutExtension(logName) + ".passed-runs.json"), ct) is { } passedRuns)
+                    env["YAWBLE_PASSED_RUNS"] = passedRuns;
             var options = new TaskProcessOptions
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
@@ -1838,6 +1842,52 @@ public sealed class HostTaskService
     {
         var (hash, _) = await InputHashOfAsync(eval, fill, ct);
         return hash is null ? null : _store.PassedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
+    }
+
+    /// <summary>
+    /// Writes the passes a run of <paramref name="task"/> may skip to <paramref name="file"/> as UTF-8 JSON
+    /// <c>[{"program","commit","run","inputHash","result":"passed"}]</c>: for each program named in its ReusePassedOf, the latest
+    /// passed run of the team on the input hash that program has at <paramref name="testedCommit"/>. No match writes <c>[]</c>;
+    /// a lookup or write error is logged once and leaves the file out (null is returned), and the run starts anyway.
+    /// </summary>
+    private async Task<string?> WritePassedRunsAsync(HostTask task, TaskEvaluation eval, string? testedCommit, long runId, string file, CancellationToken ct)
+    {
+        var records = new System.Text.Json.Nodes.JsonArray();
+        try
+        {
+            if (eval.InRepo && testedCommit is not null)
+            {
+                var tree = await TrackedTree.ReadAsync(eval.Git, testedCommit, ct);
+                foreach (var name in task.Def.ReusePassedOf)
+                {
+                    if (_store.Task(task.TeamId, name) is not { } other) continue;
+                    var effective = other.Def.ForOs(HostOs.Current) ?? other.Def;
+                    var hash = HostTaskInputs.Hash(other.Def.Inputs, tree, other.Def.Name, HostTaskRpc.CommandLine(effective), new Dictionary<string, string>());
+                    if (_store.PassedRun(task.TeamId, other.Def.Name, hash) is not { } passed) continue;
+                    var shown = ShownRun(passed.TeamId, passed.Id);
+                    records.Add(new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["program"] = other.Def.Name, ["commit"] = passed.RecordCommit, ["run"] = shown.Contains('T') ? shown : "T" + shown,
+                        ["inputHash"] = hash, ["result"] = "passed",
+                    });
+                }
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, records.ToJsonString(), new UTF8Encoding(false), ct);
+            _log?.Invoke($"task {task.Def.Name} run {runId}: {records.Count} earlier pass(es) of {string.Join(", ", task.Def.ReusePassedOf)} listed in {file}");
+            return file;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
+        {
+            _log?.Invoke($"task {task.Def.Name} run {runId}: earlier passes could not be looked up ({e.Message}); the run starts with none");
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                await File.WriteAllTextAsync(file, "[]", new UTF8Encoding(false), ct);
+                return file;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+        }
     }
 
     /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
