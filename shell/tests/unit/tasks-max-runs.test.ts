@@ -3,6 +3,7 @@
 // 1 to 100 is sent, anything else holds Save, an entry's own cap is shown and kept, and inputs and reusePassedOf the form does not offer are kept. Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { isProxy } from 'vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
 import type { HostTaskDef, HostTaskInfo, TaskRun } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -108,6 +109,20 @@ describe('the cap on runs per deliverable of a program', () => {
     await save(w);
     expect(lastSave(calls)).not.toHaveProperty('maxRunsPerDeliverable');
     expect(lastSave(calls)).toMatchObject({ inputs: ['core/**'] });
+  });
+
+  it('an entry with a parameter saves a plain object the bridge can clone (no Vue proxies)', async () => {
+    const { api, calls } = setup([info({ ...baseDef, args: ['-Ref', '{commit}'], params: [{ name: 'commit', kind: 'commit' }], inputs: ['shell/**'] })]);
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    await openEntry(w);
+    await w.find('[data-test=task-max-runs]').setValue('1');
+    await save(w);
+    const def = lastSave(calls);
+    expect(isProxy(def.params)).toBe(false);
+    expect(isProxy(def.inputs)).toBe(false);
+    expect(() => structuredClone(def)).not.toThrow();
+    expect(def).toMatchObject({ maxRunsPerDeliverable: 1, params: [{ name: 'commit', kind: 'commit' }], inputs: ['shell/**'] });
   });
 });
 
