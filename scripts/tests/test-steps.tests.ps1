@@ -58,7 +58,11 @@ Check 'e2e: parsed by its reporter' (Find-Step $steps 'e2e').Parse 'playwright'
 Check 'e2e: with the build step in the run, nothing to prepare' ([bool](Find-Step $steps 'e2e').Prepare) $false
 Check 'steps other than e2e never prepare' (@($steps | Where-Object { $_.Name -ne 'e2e' -and $_.Prepare }).Count) 0
 $e2eSelfBuilt = Find-Step @(Get-TestSteps -Root $root -NoBuild $false) 'e2e'
-Check 'e2e without the build step: builds the core in Debug first' ($e2eSelfBuilt.Prepare -join ' ') 'dotnet build core/src/Yawble.Core -c Debug'
+Check 'e2e without the build step: builds the core in Debug first' (@($e2eSelfBuilt.Prepare).Count.ToString() + ' ' + (@($e2eSelfBuilt.Prepare)[0].Command -join ' ') + ' in ' + @($e2eSelfBuilt.Prepare)[0].Dir) "1 dotnet build core/src/Yawble.Core -c Debug in $root"
+$e2eNoShell = Find-Step @(Get-TestSteps -Root $root -NoBuild $true -ShellBuilt $false) 'e2e'
+Check 'e2e without the shell-build step: builds the shell in shell first' (@($e2eNoShell.Prepare).Count.ToString() + ' ' + (@($e2eNoShell.Prepare)[0].Command -join ' ') + ' in ' + @($e2eNoShell.Prepare)[0].Dir) "1 npm run build in $(Join-Path $root 'shell')"
+$e2eNeither = Find-Step @(Get-TestSteps -Root $root -NoBuild $false -ShellBuilt $false) 'e2e'
+Check 'e2e without build and shell-build: core first, then shell' ((@($e2eNeither.Prepare) | ForEach-Object { $_.Label }) -join ',') 'core,shell'
 Check 'e2e without the build step: the Playwright command is unchanged' ($e2eSelfBuilt.Command -join ' ') ((Find-Step $steps 'e2e').Command -join ' ')
 $fuses = Find-Step $steps 'fuses'
 Check 'fuses: in packaging, needs the shell and packaging packages' "$($fuses.Dir) | $($fuses.Needs -join ',') | $($fuses.Command -join ' ')" "$(Join-Path $root 'packaging') | $(Join-Path $root 'shell'),$(Join-Path $root 'packaging') | node --test tests/fuses.test.mjs"
