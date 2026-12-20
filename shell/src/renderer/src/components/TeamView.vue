@@ -796,4 +796,12 @@ h2 { font-size: 16px; margin: 0; }
   .paused { flex-wrap: wrap; }
   .thumb .x { width: 32px; height: 32px; line-height: 32px; font-size: 13px; }
 }
+/* A phone on its side (a screen well under 500 px tall): the header and the Tell row share one row, and the gaps between
+   rows shrink, so the members start on the first screen. Every other child keeps a row of its own. */
+@media (max-width: 759.98px) and (orientation: landscape) and (max-height: 500px) {
+  .team.phone { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+  .team.phone > * { flex: 1 1 100%; min-width: 0; margin-bottom: 2px; }
+  .team.phone > .teamhead { flex: 1 1 200px; }
+  .team.phone > .tell { flex: 2 1 320px; }
+}
 </style>

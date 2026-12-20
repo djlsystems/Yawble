@@ -10,10 +10,11 @@
 # The steps, in run order. -RunDir: the run folder (the .NET test steps write TRX files to <RunDir>\trx; without one
 # they write none). -NoBuild $false: the build step is not in the run, so the .NET steps build for themselves.
 # -Filter: full test names separated by |, for the core step only.
+# -ShellBuilt $false: the shell-build step is not in the run, so the e2e step builds the shell first.
 # -Classes: full class names; the core step runs those classes (one --filter-class each); not with -Filter.
 # -ShellFiles: paths relative to shell/; the shell step runs the tests related to them (vitest related --run).
 function Get-TestSteps {
-    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles)
+    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true)
     $classNames = @($Classes | Where-Object { $_ })
     $shellFileList = @($ShellFiles | Where-Object { $_ })
     if ($classNames.Count -gt 0 -and $Filter) { throw '-Filter and -Classes are separate: choose one.' }
@@ -78,11 +79,20 @@ function Get-TestSteps {
         @{ Name = 'lint'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'lint'); Needs = @($shell) },
         @{ Name = 'shell-build'; Dir = $shell; Parse = 'none'; Command = @('npm', 'run', 'build'); Needs = @($shell) },
         @{ Name = 'shell'; Dir = $shell; Parse = 'vitest'; Command = $shellVitest; Needs = @($shell) },
-        @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell); Command = @('npx', 'playwright', 'test',
-                "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
+        # The specs start the core from core/src/Yawble.Core/bin/Debug. A run without the build step (a fresh worktree
+        # of test-ref.ps1 -Only e2e) has none, so the step builds it first (Prepare); with the build step it is built.
+        # The real app starts from shell/out (package.json "main"), which only the shell-build step makes: without it
+        # the step runs npm run build in shell. Prepare: a list of @{ Label; Dir; Command }, run in order.
+        @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell)
+            Prepare = @(
+                $(if (-not $NoBuild) { @{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') } })
+                $(if (-not $ShellBuilt) { @{ Label = 'shell'; Dir = $shell; Command = @('npm', 'run', 'build') } })
+            ) | Where-Object { $_ }
+            Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") }
     )
     foreach ($s in $table) {
         if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }
+        if (-not $s.ContainsKey('Prepare')) { $s.Prepare = $null }
         [pscustomobject]$s
     }
 }

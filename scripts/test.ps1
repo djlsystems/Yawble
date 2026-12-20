@@ -41,7 +41,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $recorder = Join-Path $PSScriptRoot 'test-run/test-run.mjs'
 
 function Get-StepTable {
-    param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles)
+    param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true)
     if ($env:YAWBLE_TEST_STEPS_FILE) {
         $list = Get-Content -Raw -LiteralPath $env:YAWBLE_TEST_STEPS_FILE | ConvertFrom-Json
         return @($list | ForEach-Object {
@@ -53,7 +53,7 @@ function Get-StepTable {
                 [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
             })
     }
-    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles)
+    return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles -ShellBuilt $ShellBuilt)
 }
 
 if ($Changed -and $Filter) {
@@ -195,7 +195,7 @@ if ($runDir -and $selectionJson) {
     }
 }
 
-$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles | Where-Object { $chosenNames -contains $_.Name })
+$steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles -ShellBuilt ($chosenNames -contains 'shell-build') | Where-Object { $chosenNames -contains $_.Name })
 $exitCode = 0
 $results = @()
 $finished = $false
@@ -221,6 +221,24 @@ try {
             if ($code -ne 0) {
                 Write-Host "npm ci in $package failed (exit code $code); the $label step fails with it."
                 break
+            }
+        }
+        foreach ($prep in @($step.Prepare | Where-Object { $_ })) {
+            if ($code -ne 0) { break }
+            Write-Host "Preparing the $label step: $($prep.Command -join ' ')"
+            Push-Location -LiteralPath $prep.Dir
+            try {
+                & $prep.Command[0] @($prep.Command | Select-Object -Skip 1)
+                $code = $LASTEXITCODE
+            } catch {
+                Write-Host "The $label preparation could not start: $($_.Exception.Message)"
+                $code = 1
+            } finally {
+                Pop-Location
+            }
+            if ($code -ne 0) {
+                $what = if ($prep.Label -eq 'shell') { 'shell' } else { 'core' }
+                Write-Host "The $what build failed (exit code $code); the $label step fails with it, no spec ran."
             }
         }
         if ($code -eq 0) {
