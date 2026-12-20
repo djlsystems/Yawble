@@ -94,7 +94,8 @@ internal static class Cli
             tool = null;
         }
 
-        var output = new Output(g.Json, stdout, stderr);
+        // test-runs prints only the array, with or without --json, so `> file` gives a file a script can read.
+        var output = new Output(g.Json && command != "test-runs", stdout, stderr);
         if (version)
         {
             if (g.Json) output.Set("version", Version);
