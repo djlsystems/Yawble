@@ -144,7 +144,9 @@ if ($Changed) {
         Write-Host "selected $($selectedClasses.Count) classes$of $mapText"
         foreach ($c in @($selection.classes)) { Write-Host "$($c.cls)  $($c.why)" }
     }
+    if ($selection.mapLine) { Write-Host "$($selection.mapLine)" }
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
+    foreach ($l in @($selection.unmappedLines | Where-Object { $_ })) { Write-Host "$l" }
 
     # The e2e step: skipped, narrowed to the changed specs, or whole. A selection without an e2e field runs it whole.
     $e2eProp = $selection.PSObject.Properties['e2e']

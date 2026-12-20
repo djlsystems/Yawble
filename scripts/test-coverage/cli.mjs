@@ -146,7 +146,15 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
       map,
       testFiles: listFiles(),
       readTestFile: readFile,
-      base: { commit: base, date: baseDate, commitsSinceMap },
+      // a changed core file's text: the working tree, or the base commit for a deleted file or a rename's old path
+      readSource: (p, fromBase) => {
+        try {
+          return fromBase ? git(['show', `${base}:${p}`]) : readFile(p);
+        } catch {
+          return null;
+        }
+      },
+      base: { commit: base, date: baseDate, commitsSinceMap, now: now().toISOString() },
     });
 
     const shell = shellSelection(changes);
@@ -164,6 +172,10 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
         stale: sel.stale,
         staleText: sel.staleText,
         unknown: sel.unknown,
+        unmapped: sel.unmapped,
+        mapLine: sel.mapLine,
+        mapAgeDays: sel.mapAgeDays,
+        unmappedLines: sel.unmappedLines,
         shellFiles,
         shellAll: shell.all,
         shellWhy: shell.why,
@@ -180,8 +192,9 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
       for (const c of sel.classes) lines.push(`${c.cls}  ${c.why}`);
       lines.push(`Selection: ${sel.classes.length} test classes`);
     }
+    lines.push(sel.mapLine);
     if (sel.stale) lines.push(sel.staleText);
-    for (const u of sel.unknown) lines.push(`not in the map: ${u}`);
+    for (const l of sel.unmappedLines) lines.push(l);
     for (const w of shell.why) lines.push(`shell all  ${w}`);
     if (!shell.all) for (const f of shellFiles) lines.push(`shell related  ${f}`);
     const e2e = e2eSelection(changes);
