@@ -1220,6 +1220,8 @@ export interface SkillVersion {
 /** A team's lessons: how many (list lines), and the last write (version 0 and nulls: none yet). */
 export interface TeamLessons {
   count: number; version: number; updatedAt: string | null; writer: string | null; deliverable: Ident | null; skillId: number | null;
+  /** When the app last queued the Manager's test-health review (a team's only); null or left out: never. */
+  testHealthReviewAt?: string | null;
 }
 
 /** A trigger (triggers.list / triggers.save): work a member is told on a schedule, as a new deliverable. */
