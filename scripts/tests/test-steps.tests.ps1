@@ -118,7 +118,7 @@ $testPs1 = Join-Path $scripts 'test.ps1'
 $recorder = Join-Path $scripts 'test-run/test-run.mjs'
 
 $saved = @{}
-foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'FAKE_MARK') {
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -231,6 +231,71 @@ try {
     Check '-StepName: the step heading uses that name' ($r.Out -match '== two \(again\) ==') 'True'
     $r = Invoke-TestPs1 @('-Only', 'one,two', '-StepName', 'x')
     Check '-StepName with two steps: refused, nothing runs' "$($r.Code) $($r.Ran)" '2 '
+
+    # -Changed: the selection (a fake one in $env:YAWBLE_TEST_SELECTION_FILE) picks the classes and the shell files.
+    # The fake core step prints its arguments; the fake shell step is named shell and prints its own.
+    function New-ArgStep([string]$Name) {
+        return @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', "require('fs').appendFileSync(process.env.FAKE_MARK, '$Name,'); console.log('args ${Name}:' + process.argv.slice(1).join(' ')); process.exit(0)", '--') }
+    }
+    function Set-FakeSelection($Selection) {
+        $file = Join-Path $tmp 'selection.json'
+        ConvertTo-Json -InputObject $Selection -Depth 6 | Set-Content -LiteralPath $file -Encoding ASCII
+        $env:YAWBLE_TEST_SELECTION_FILE = $file
+    }
+    Set-FakeTable @((New-ArgStep 'core'), (New-ArgStep 'shell'), (New-FakeStep 'lint' 0))
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed'
+    $r = Invoke-TestPs1 @('-Changed', '-Filter', 'A.B')
+    Check '-Changed with -Filter: exit 2, nothing runs' "$($r.Code) [$($r.Ran)]" '2 []'
+    Check '-Changed with -Filter: says why' ($r.Out -match [regex]::Escape('test.ps1: -Changed and -Filter are separate: choose one.')) 'True'
+    Check '-Changed with -Filter: no run folder' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 0
+
+    $sel = @{ base = 'abcdef0123456789'; mapCommit = '1234567890abcdef'; mapClasses = 700; mapDate = '2026-12-01'; all = $false
+        why = @(); classes = @(@{ cls = 'Y.A.OneTests'; why = 'Src/One.cs' }, @{ cls = 'Y.A.TwoTests'; why = 'always' })
+        stale = $true; staleText = 'The map is old: rebuild it.'; unknown = @(); shellFiles = @('package.json') }
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check '-Changed: the core step gets the classes, the shell step the existing files' ($r.Out -match 'args core:--filter-class Y.A.OneTests --filter-class Y.A.TwoTests' -and $r.Out -match 'args shell:related package.json') 'True'
+    Check '-Changed: every other step still runs' $r.Ran 'core,shell,lint'
+    Check '-Changed: the summary line and each why' ($r.Out -match 'selected 2 classes of 700 \(map 12345678 from 2026-12-01\)' -and $r.Out -match 'Y.A.OneTests  Src/One.cs') 'True'
+    Check '-Changed: a stale map prints its staleText' ($r.Out -match 'The map is old: rebuild it\.') 'True'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    Check '-Changed: one run folder' $runs.Count 1
+    if ($runs.Count -eq 1) {
+        $run = Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json
+        Check '-Changed: run.json filter is changed:<base8>' $run.filter 'changed:abcdef01'
+        $written = Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'selection.json') | ConvertFrom-Json
+        Check '-Changed: selection.json is in the run folder' "$($written.base)|$(@($written.classes).Count)" 'abcdef0123456789|2'
+    }
+
+    # -Changed -Only applies the selection to the chosen steps.
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    Check '-Changed with -Only: only that step runs, with the classes' "$($r.Ran) $($r.Out -match 'args core:--filter-class Y.A.OneTests')" 'core True'
+
+    # No changed shell files (or only deleted ones): the shell step is left out and the summary says so.
+    $sel.shellFiles = @('src/deleted-file.ts')
+    Set-FakeSelection $sel
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'no changed shell files: the shell step is left out' $r.Ran 'core,lint'
+    Check 'no changed shell files: the summary says so' ($r.Out -match 'shell: no changed shell files') 'True'
+
+    # all: true runs every step unfiltered and records (all).
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-all'
+    Set-FakeSelection @{ base = 'abcdef0123456789'; mapCommit = $null; all = $true; why = @('map missing'); classes = @(); stale = $false; staleText = ''; unknown = @(); shellFiles = @() }
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'all: every step runs, none filtered' ($r.Ran -eq 'core,shell,lint' -and $r.Out -match 'args core:\s' -and $r.Out -match 'args shell:\s') 'True'
+    Check 'all: the why lines print' ($r.Out -match 'all  map missing') 'True'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    $run = if ($runs.Count -eq 1) { Get-Content -Raw -LiteralPath (Join-Path $runs[0] 'run.json') | ConvertFrom-Json } else { $null }
+    Check 'all: run.json filter records (all)' $run.filter 'changed:abcdef01 (all)'
+    $env:YAWBLE_TEST_SELECTION_FILE = $null
+
+    # The CLI fails (git exit 3): exit 2, nothing runs. A real CLI call in a folder with no git fails the same way.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-changed-fail'
+    $r = Invoke-TestPs1 @('-Changed', '-Base', 'no-such-ref-for-test')
+    Check 'a CLI failure: exit 2 and nothing runs' "$($r.Code) [$($r.Ran)]" '2 []'
+    Check 'a CLI failure: the message is printed' ($r.Out -match 'test\.ps1: git failed') 'True'
+    Check 'a CLI failure: no run folder' (@(Get-RunFolders $env:YAWBLE_TEST_RUNS).Count) 0
+    Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 
     # The recorder cannot start a run (its root is a file): the steps still run, unrecorded, with their exit codes.
     $blocker = Join-Path $tmp 'runs-blocked'
