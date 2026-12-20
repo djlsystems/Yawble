@@ -71,6 +71,13 @@ public sealed record HostTaskDef(
     public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
 
     /// <summary>
+    /// The most runs of this program one deliverable may execute before the person is asked (JSON maxRunsPerDeliverable, 1 to
+    /// <see cref="HostTaskRules.MaxRunsPerDeliverableLimit"/>); null: no cap. Answers by reuse are not counted. Not pinned: it
+    /// decides whether to ask, never what runs.
+    /// </summary>
+    public int? MaxRunsPerDeliverable { get; init; }
+
+    /// <summary>
     /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
     /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
     /// definition hash, so changing any system's command asks again.
@@ -214,6 +221,9 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
     /// <summary>The programs whose pass the program may skip (see <see cref="HostTaskDef.ReusePassedOf"/>).</summary>
     public IReadOnlyList<string> ReusePassedOf { get; init; } = [];
 
+    /// <summary>The cap on executed runs per deliverable (see <see cref="HostTaskDef.MaxRunsPerDeliverable"/>); null: none.</summary>
+    public int? MaxRunsPerDeliverable { get; init; }
+
     /// <summary>The values for this run, by parameter name (null: none given).</summary>
     public IReadOnlyDictionary<string, string>? Values { get; init; }
 }
@@ -272,6 +282,12 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     public int? TestsPassed { get; init; }
     public int? TestsFailed { get; init; }
     public string? FailingTests { get; init; }
+
+    /// <summary>True for a row written for a request answered with an earlier pass: nothing ran.</summary>
+    public bool Reused { get; init; }
+
+    /// <summary>For a reused row: the run whose pass it reused.</summary>
+    public long? ReusedFrom { get; init; }
 
     /// <summary>The commit the record is about: the tested one, else the one the run started on.</summary>
     public string? RecordCommit => TestedCommit ?? CommitSha;
@@ -556,7 +572,10 @@ public static partial class HostTaskRules
         if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
         ValidateInputs(d.Inputs);
         ValidateReusePassedOf(d.ReusePassedOf, d.Name);
+        if (d.MaxRunsPerDeliverable is < 1 or > MaxRunsPerDeliverableLimit) throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {MaxRunsPerDeliverableLimit} (leave it out for no cap)");
     }
+
+    public const int MaxRunsPerDeliverableLimit = 100;
 
     public const int MaxReusePassedOf = 10;
 

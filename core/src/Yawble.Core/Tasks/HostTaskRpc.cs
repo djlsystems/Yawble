@@ -220,7 +220,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     {
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
-        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce, ["inputs"] = Arr(d.Inputs), ["reusePassedOf"] = Arr(d.ReusePassedOf),
+        ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce, ["inputs"] = Arr(d.Inputs), ["reusePassedOf"] = Arr(d.ReusePassedOf), ["maxRunsPerDeliverable"] = d.MaxRunsPerDeliverable,
         ["osCommands"] = JsonNode.Parse(HostTaskStore.OsCommandsJson(d)),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
@@ -246,6 +246,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["coverNote"] = r.CoverNote,
         // The record of a run that ended: what its result depends on, the result and what a results file found.
         ["inputHash"] = r.InputHash, ["testedCommit"] = r.TestedCommit, ["result"] = r.Result, ["durationMs"] = r.DurationMs,
+        ["reused"] = r.Reused, ["reusedFrom"] = r.ReusedFrom,
         ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["failingTests"] = FailingNode(r.FailingTests),
     };
 
@@ -348,6 +349,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 null => [],
                 JsonArray ra => [.. ra.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : throw new ArgumentException("reusePassedOf is a list of program names"))],
                 _ => throw new ArgumentException("reusePassedOf is a list of program names, such as [\"test-suite\"]"),
+            },
+            MaxRunsPerDeliverable = d["maxRunsPerDeliverable"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue, // out of range: refused by the rules with the range
+                _ => throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit} (leave it out for no cap)"),
             },
             RunsAtOnce = d["runsAtOnce"] switch
             {
@@ -488,6 +496,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         {
             var json = RunJson(r);
             json["run"] = service.ShownRun(r.TeamId, r.Id);
+            if (r.ReusedFrom is { } from) json["reusedFrom"] = service.ShownRun(r.TeamId, from);
             json["deliverable"] = r.Deliverable is > 0 ? r.Deliverable : null;
             return (JsonNode?)json;
         }).ToArray());
@@ -606,6 +615,11 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             ["description"] = "Names of other programs of the team whose pass on identical inputs this program may skip, such as a release program that need not run the test suite again. " +
                               "When a run starts, the passed runs found at its commit are listed in a file named by YAWBLE_PASSED_RUNS. Optional.",
         }, false));
+        parameters.Add(new ToolParam("maxRunsPerDeliverable", new JsonObject
+        {
+            ["type"] = "integer", ["minimum"] = 1, ["maximum"] = HostTaskRules.MaxRunsPerDeliverableLimit,
+            ["description"] = "The most runs of this program one deliverable may execute (answers by reuse are not counted). Past it a run is not started: the person is asked, and only their yes runs it. Left out: no cap. Optional.",
+        }, false));
         return Tool(name,
             forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
@@ -626,10 +640,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf" or "maxRunsPerDeliverable")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
-                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs and reusePassedOf");
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs, reusePassedOf and maxRunsPerDeliverable");
         if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
         var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
@@ -649,6 +663,13 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             Params = TaskParams.Parse(args["params"]), Values = TaskParams.ParseValues(args["values"]),
             Inputs = a.Strings("inputs", "'inputs' is a list of globs of repository files, one per item").Select(s => s.Trim()).ToArray(),
             ReusePassedOf = a.Strings("reusePassedOf", "'reusePassedOf' is a list of program names, one per item").Select(s => s.Trim()).ToArray(),
+            MaxRunsPerDeliverable = args["maxRunsPerDeliverable"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue,
+                _ => throw new ArgumentException($"'maxRunsPerDeliverable' is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit}"),
+            },
         };
     }
 

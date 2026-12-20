@@ -30,7 +30,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of";
+    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of, max_runs_per_deliverable";
 
     private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
@@ -43,6 +43,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
             OsCommands = ReadOsCommands(r.GetString(25)),
             Inputs = JsonSerializer.Deserialize<string[]>(r.GetString(26)) ?? [],
             ReusePassedOf = JsonSerializer.Deserialize<string[]>(r.GetString(27)) ?? [],
+            MaxRunsPerDeliverable = r.IsDBNull(28) ? null : r.GetInt32(28),
         },
         r.GetString(12), r.StringOrNull(13))
     {
@@ -100,23 +101,23 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         {
             Exec("""
                 INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, env_from_connections, description, check_after, created_at, updated_at, updated_by,
-                    folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of)
-                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params, $rao, $os, $in, $reuse);
+                    folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of, max_runs_per_deliverable)
+                VALUES ($t, $n, $repo, $p, $a, $w, $s, $e, $wa, $m, $c, $ef, $desc, $chk, $now, $now, $by, $folder, $origin, $asked, $reason, $allowed, $allowed, $params, $rao, $os, $in, $reuse, $cap);
                 """, ("$t", teamId), ("$n", d.Name), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env),
                 ("$wa", watch), ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
                 ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder),
                 ("$origin", request is null ? TaskOrigins.Person : TaskOrigins.Request), ("$asked", request?.AskedBy), ("$reason", request is null ? null : Clip(request.Value.Reason, 500)),
-                ("$allowed", request is null ? 1 : 0), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs), ("$reuse", reuse));
+                ("$allowed", request is null ? 1 : 0), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs), ("$reuse", reuse), ("$cap", d.MaxRunsPerDeliverable));
         }
         else
         {
             Exec("""
                 UPDATE host_tasks SET repo = $repo, program = $p, args = $a, workdir = $w, timeout_s = $s, env_names = $e, watch = $wa, pin_mode = $m,
                     command_line_only = $c, env_from_connections = $ef, description = $desc, check_after = $chk, updated_at = $now, updated_by = $by, folder = $folder,
-                    allowed = 1, confirmed = 1, params = $params, runs_at_once = $rao, os_commands = $os, inputs = $in, reuse_passed_of = $reuse WHERE id = $id;
+                    allowed = 1, confirmed = 1, params = $params, runs_at_once = $rao, os_commands = $os, inputs = $in, reuse_passed_of = $reuse, max_runs_per_deliverable = $cap WHERE id = $id;
                 """, ("$id", existing.Id), ("$repo", d.Repo), ("$p", d.Program), ("$a", args), ("$w", d.Workdir), ("$s", d.TimeoutSeconds), ("$e", env), ("$wa", watch),
                 ("$m", d.PinMode), ("$c", d.CommandLineOnly ? 1 : 0), ("$ef", bindings), ("$desc", HostTaskRules.Text(d.Description)),
-                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs), ("$reuse", reuse));
+                ("$chk", HostTaskRules.Text(d.CheckAfter)), ("$now", Now()), ("$by", by), ("$folder", d.Folder), ("$params", parameters), ("$rao", d.RunsAtOnce), ("$os", OsCommandsJson(d)), ("$in", inputs), ("$reuse", reuse), ("$cap", d.MaxRunsPerDeliverable));
             // Changing only how many runs start together, or only the description (text shown to people), changes nothing that runs: the standing approval stays.
             if (!(existing.Allowed && (existing.Def with { Description = null }).SameApartFromRunsAtOnce(d with { Description = null, CheckAfter = HostTaskRules.Text(d.CheckAfter) })))
                 RevokeApproval(existing.Id);
@@ -250,7 +251,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
         "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values, " +
         "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note, " +
-        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests";
+        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests, reused, reused_from";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
@@ -261,7 +262,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         CoveredByRunId = r.LongOrNull(29), CoveredRelation = r.StringOrNull(30), CoveredCommit = r.StringOrNull(31), CoveringCommit = r.StringOrNull(32),
         CoverNote = r.StringOrNull(33),
         InputHash = r.StringOrNull(34), TestedCommit = r.StringOrNull(35), Result = r.StringOrNull(36), DurationMs = r.LongOrNull(37),
-        TestsPassed = r.LongOrNull(38) is { } tp ? (int)tp : null, TestsFailed = r.LongOrNull(39) is { } tf ? (int)tf : null, FailingTests = r.StringOrNull(40),
+        TestsPassed = r.LongOrNull(38) is { } tp ? (int)tp : null, TestsFailed = r.LongOrNull(39) is { } tf ? (int)tf : null, FailingTests = r.StringOrNull(40), Reused = r.GetInt64(41) == 1, ReusedFrom = r.LongOrNull(42),
     };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).Select(Whole).FirstOrDefault();
@@ -468,7 +469,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     /// (<see cref="HostTaskInputs.Hash"/>), or null. A run that failed or was stopped is never returned.
     /// </summary>
     public TaskRunRow? PassedRun(long teamId, string program, string inputHash) =>
-        Query($"SELECT {RunColumns} FROM host_task_runs WHERE team_id = $t AND task_name = $n AND input_hash = $h AND result = 'passed' ORDER BY id DESC LIMIT 1;",
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE team_id = $t AND task_name = $n AND input_hash = $h AND result = 'passed' AND reused = 0 ORDER BY id DESC LIMIT 1;",
             ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
 
     /// <summary>
@@ -495,6 +496,33 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         args.Add(("$n", Math.Clamp(limit, 1, 500)));
         return Query($"SELECT {RunColumns} FROM host_task_runs WHERE {string.Join(" AND ", where)} ORDER BY id DESC LIMIT $n;", ReadRun, [.. args]).Select(Whole).ToList();
     }
+
+    /// <summary>
+    /// A request answered by an earlier pass leaves its own row: ended 'done' with result 'passed', reused = 1 and reused_from the run it
+    /// reused, the same input hash and tested commit, duration 0. Nothing ran. Returns the new run's id.
+    /// </summary>
+    public long InsertReused(HostTask task, TaskRunRow original, string? requestedBy, long? deliverable, long? causation, Provenance.Actor? who)
+    {
+        var now = Now();
+        var id = Scalar("""
+            INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, requested_by, started_at, ended_at, commit_sha, definition_hash, files_hash, program_resolved,
+                exit_code, state, via, user_name, deliverable, causation_seq, param_values, input_hash, tested_commit, result, duration_ms, reused, reused_from)
+            VALUES ($t, $team, $n, $p, $rb, $now, $now, $c, $dh, $fh, $prog, 0, 'done', $via, $u, $dv, $cs, $pv, $ih, $tc, 'passed', 0, 1, $from) RETURNING id;
+            """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", Query("SELECT repo_path FROM host_task_runs WHERE id = $i;", r => r.GetString(0), ("$i", original.Id)).FirstOrDefault() ?? ""),
+            ("$rb", requestedBy), ("$now", now), ("$c", original.CommitSha), ("$dh", original.DefinitionHash), ("$fh", original.FilesHash), ("$prog", original.ProgramResolved),
+            ("$via", who?.Via), ("$u", who?.User), ("$dv", deliverable), ("$cs", causation), ("$pv", original.ParamValues), ("$ih", original.InputHash), ("$tc", original.TestedCommit),
+            ("$from", original.Id));
+        RunsChanged?.Invoke();
+        return id;
+    }
+
+    /// <summary>
+    /// How many runs of the program the deliverable has executed: runs that started (running now, or ended with a result). A row
+    /// written for a reused answer, a refused run and one that never ran are not counted.
+    /// </summary>
+    public int ExecutedRuns(long teamId, string program, long deliverable) =>
+        (int)Scalar("SELECT count(*) FROM host_task_runs WHERE team_id = $t AND task_name = $n AND deliverable = $d AND reused = 0 AND (result IS NOT NULL OR state = 'running');",
+            ("$t", teamId), ("$n", program), ("$d", deliverable));
 
     /// <summary>On app start: a run left 'running' means the app died (the job object killed the process).</summary>
     public int MarkInterrupted()
