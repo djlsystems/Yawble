@@ -22,7 +22,7 @@ const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders',
 const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Environment', 'Network', 'Folders', 'Integrations', 'Scripts', 'Programs', 'Reset', 'Delete'];
 const PANES: Record<string, string> = {
   general: '[data-test=team-general]', hiring: '[data-test=team-hiring]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
-  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
+  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', programs: '[data-test=team-programs-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
 };
 
 // Long content for the overflow checks; set for this file only and put back after it (the fake core is shared by the

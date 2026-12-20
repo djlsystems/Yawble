@@ -104,7 +104,7 @@ test('Needs you on the Kanban board: #12 will expire tomorrow on question 3, wit
   await page.locator('[data-test=sidebar] [data-test=nav-board]').first().click();
   const asks = page.locator('[data-test=deliverable-expiry-asks]');
   await expect(asks).toBeVisible({ timeout: 15_000 });
-  await expect(asks.locator('[data-test=deliverable-expiry-text]')).toHaveText('#12 will expire tomorrow; it waits on your answer to question 3');
+  await expect(asks.locator('[data-test=deliverable-expiry-text]')).toHaveText(`${dv(12)} will expire tomorrow; it waits on your answer to question 3`);
   await asks.scrollIntoViewIfNeeded();
   await asks.getByRole('button', { name: /Extend/ }).click();
   await expect.poll(() => sent.filter((s) => s.method === 'bus.deliverableExtend').map((s) => s.params)).toEqual([{ teamId: TEAM1_UID, deliverable: dv(12) }]);

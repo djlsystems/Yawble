@@ -29,7 +29,7 @@ const LABELS = ['General', 'Hiring', 'Pause and archive', 'Repositories', 'Envir
 // Each section's own pane (a data-test inside it that only it has).
 const PANES: Record<string, string> = {
   general: '[data-test=team-general]', hiring: '[data-test=team-hiring]', state: '[data-test=team-approvals]', repos: '[data-test=repo-main]', env: '[data-test=env-add]',
-  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
+  network: '[data-test=team-network]', folders: '[data-test=team-folders-tab] [data-test=team-folder]', integrations: '[data-test=team-integrations]', scripts: '[data-test=team-scripts-tab]', programs: '[data-test=team-programs-tab]', reset: '[data-test=team-reset]', delete: '[data-test=team-delete-pane]',
 };
 
 async function openSettings(browser: Browser, w: number, h: number) {

@@ -99,7 +99,7 @@ async function measurePop(page: Page, popSel: string) {
 const TABS: [string, string, number][] = [
   ['General', 'open-general', 2], ['Agents', 'open-agents', 6], ['Concierge', 'open-concierge', 1], ['Teams', 'open-teams', 1],
   ['Skills', 'open-skills', 0], ['Guardrails', 'open-global-policy', 1], ['Network', 'open-network', 2], ['Integrations', 'open-integrations', 1],
-  ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 4], ['Health', 'open-health', 1], ['System', 'open-system', 1],
+  ['Scripts', 'open-scripts-settings', 2], ['Cloud Link', 'open-link', 2], ['Health', 'open-health', 1], ['System', 'open-system', 1],
 ];
 
 for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 740, 'light']] as const) {
@@ -124,6 +124,8 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
         ids.push(...await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!)));
       }
       for (const id of ids) {
+        // Each Guardrails (i) sits on its own sub-tab: Check's is only shown on Check.
+        if (name === 'Guardrails') await page.locator(`[data-test=guardrails-tab-${id === 'tip-guardrails-check' ? 'check' : 'limits'}]`).click();
         const btn = page.locator(`[data-test=${id}]`);
         await expect(btn).toHaveAttribute('aria-label', /^About \S/);
         await btn.scrollIntoViewIfNeeded();
@@ -150,7 +152,7 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
     }
     // Every listed (i) was opened somewhere.
     for (const id of ['tip-general-updates-auto', 'tip-general-keep-daily', 'tip-agents-duplicate', 'tip-guardrails-heavy-work', 'tip-guardrails-check',
-      'tip-skills-roles', 'tip-network-hosts', 'tip-scripts-run-limit', 'tip-link-signing', 'tip-link-show-code', 'tip-health-run', 'tip-system-backends']) {
+      'tip-skills-roles', 'tip-network-hosts', 'tip-scripts-run-limit', 'tip-link-signing', 'tip-health-run', 'tip-system-backends']) {
       expect(seen, id).toContain(id);
     }
     expect(writes, 'no (i) click saved anything').toEqual([]);
@@ -196,7 +198,7 @@ test('1280px: the (i) sits on the label title line in Guardrails and the Skills 
   }
   if (shots) await page.locator('[data-test=skills-pane]').screenshot({ path: path.join(shots, 'skills-form.png') });
 
-  for (const [tab, tip, box] of [['open-scripts-settings', 'tip-scripts-tell-other-teams', 'scripts-tell-other-teams'], ['open-general', 'tip-general-updates-auto', 'updates-auto'], ['open-link', 'tip-link-show-code', 'link-show-code']] as const) {
+  for (const [tab, tip, box] of [['open-scripts-settings', 'tip-scripts-tell-other-teams', 'scripts-tell-other-teams'], ['open-general', 'tip-general-updates-auto', 'updates-auto']] as const) {
     await gotoTab(page, tab);
     const input = page.locator(`[data-test=${box}]`);
     await expect(input).toBeChecked();

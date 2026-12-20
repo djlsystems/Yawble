@@ -321,7 +321,8 @@ test.describe('a new chat starts on the saved Concierge default', () => {
     await reload(page, answered);
     await newChat(page, answered);
     await expect(composerAgent(page)).toContainText('Grok');
-    expect((await sendHello(page, sent)).cli).toBe('grok');
+    // The send names no agent: the core starts the chat on the saved default (the picker above shows it).
+    expect((await sendHello(page, sent)).cli).toBeUndefined();
 
     // Change the default in Settings > Concierge, then New chat: no reload.
     await openTab(page, 'open-concierge');
@@ -351,7 +352,7 @@ test.describe('a new chat starts on the saved Concierge default', () => {
       await reload(page, answered);
       await newChat(page, answered);
       await expect(composerAgent(page)).toContainText('Claude Code');
-      expect((await sendHello(page, sent)).cli).toBe('claude');
+      expect((await sendHello(page, sent)).cli).toBeUndefined();
       expect(errors).toEqual([]);
       await ctx.close();
     });

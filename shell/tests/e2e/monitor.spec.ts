@@ -237,7 +237,7 @@ function wfBoxes(f: Frame) {
  */
 function wfNode(f: Frame, id: number) {
   // The label is "ENG-D<id> title" (or the identifier alone on a phone's wall zoomed out).
-  const at = f.ops.findIndex((o) => o.op === 'text' && (o.text === dv(id) || o.text!.startsWith(` `)) && (o.style === C.inkDim || o.style === C.blocked));
+  const at = f.ops.findIndex((o) => o.op === 'text' && (o.text === dv(id) || o.text!.startsWith(`${dv(id)} `)) && (o.style === C.inkDim || o.style === C.blocked));
   if (at < 0) return null;
   const box = wfBoxes(f).filter((b) => b.at < at).at(-1);
   return box ? { ...box, label: f.ops[at]!.style, op: f.ops[at]! } : null;
