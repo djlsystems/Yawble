@@ -172,6 +172,7 @@ public sealed partial class BusEngine
     /// </summary>
     private async Task RetroAfterDeclarationAsync(RunContext run, Message completed, CancellationToken ct)
     {
+        await QueueTestHealthReviewAsync(run.Member.TeamId, ct);
         if (run.Member.Role != MemberRole.Manager)
         {
             await QueueRetroAsync(run.Member, completed.CorrelationId, ct);
@@ -217,7 +218,7 @@ public sealed partial class BusEngine
     {
         if (!_options.Retros) return false;
         var root = await WithGate(() => _store.Find(correlation), ct);
-        if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null)) return false;
+        if (root is not null && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null || BusStore.TestHealthReviewOf(root) is not null)) return false;
         var input = await DigestInputAsync(declarer.TeamId, correlation, ct, null, final: true); // only what came after the last checkpoint
         if (input is null) return false;
         if (DeliverableDigest.Build(input).Counts.Eventful) return true;
@@ -262,7 +263,7 @@ public sealed partial class BusEngine
 
     /// <summary>Under the gate: whether the deliverable is a retro's or a lessons review's own (those get none) or retros are off.</summary>
     private bool RetroExcluded(long correlation) =>
-        !_options.Retros || (_store.Find(correlation) is { } root && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null));
+        !_options.Retros || (_store.Find(correlation) is { } root && (BusStore.RetroOf(root) is not null || BusStore.LessonsReviewOf(root) is not null || BusStore.TestHealthReviewOf(root) is not null));
 
     /// <summary>
     /// Under the gate, right after a deliverable was closed or expired: its retro item when it was eventful (what came after the last

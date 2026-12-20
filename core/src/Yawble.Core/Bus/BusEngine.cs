@@ -43,6 +43,12 @@ public sealed class BusOptions
     /// <summary>Queue a retro item for the team's Manager when a deliverable_complete is accepted (on by default).</summary>
     public bool Retros { get; init; } = true;
 
+    /// <summary>The completed deliverables that bring a test-health review (the team settings hold no per-team value for it).</summary>
+    public int TestHealthReviewEvery { get; init; } = BusEngine.DefaultTestHealthReviewEvery;
+
+    /// <summary>Whether the team has a test run record, for the review. Null: asks the host's task store.</summary>
+    public Func<long, bool>? HasTestRuns { get; init; }
+
     /// <summary>How long an open deliverable runs before an eventful stretch of it gets a checkpoint retro item (and between two).</summary>
     public TimeSpan RetroCheckpointEvery { get; init; } = BusEngine.DefaultCheckpointEvery;
 
