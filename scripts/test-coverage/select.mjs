@@ -161,49 +161,71 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
     return finish(out, map, base, add);
   }
 
+  const isCore = (p) => (p.startsWith('core/') || p.startsWith('bridge/')) && !p.startsWith(TESTS);
+
+  // Rules 4-6 for source paths: `primary` is looked up; `lookups` are the paths tried in the map.
+  const coreRule = (primary, lookups) => {
+    const hit = lookups.filter((q) => Object.prototype.hasOwnProperty.call(map.files, q));
+    if (hit.length > 0) {
+      for (const q of hit) for (const cls of map.files[q]) add(cls, `covers ${q}`);
+      return;
+    }
+    const folder = primary.startsWith(SRC) ? /^([^/]+)\//.exec(primary.slice(SRC.length)) : null;
+    if (folder && primary.endsWith('.cs')) {
+      const prefix = `${TEST_PROJECT}${folder[1]}/`;
+      const found = [];
+      for (const f of testFiles) if (f.startsWith(prefix)) found.push(...classesOfFile(f));
+      if (found.length > 0) {
+        for (const cls of found) add(cls, `not in the map; same-name test folder ${folder[1]}`);
+        out.unknown.push(primary);
+        return;
+      }
+    }
+    out.all = true;
+    out.why.push(`not in the map: ${primary}`);
+  };
+
   for (const c of changes) {
     const p = c.path;
     if (p.startsWith(TESTS)) {
-      if (p === 'core/tests/coverage-map.json') continue;
-      if (!p.endsWith('.cs')) {
+      if (p === 'core/tests/coverage-map.json') {
+        // exempt: only the always-run set
+      } else if (!p.endsWith('.cs')) {
         out.all = true;
         out.why.push(`test support file changed: ${p}`);
-      } else if (c.status !== 'D') {
-        for (const cls of classesOfFile(p)) add(cls, `changed test file ${p}`);
-      }
-      continue;
-    }
-    if (p.startsWith('core/') || p.startsWith('bridge/')) {
-      const hit = paths(c).filter((q) => Object.prototype.hasOwnProperty.call(map.files, q));
-      if (hit.length > 0) {
-        for (const q of hit) for (const cls of map.files[q]) add(cls, `covers ${q}`);
-        continue;
-      }
-      const folder = p.startsWith(SRC) ? /^([^/]+)\//.exec(p.slice(SRC.length)) : null;
-      if (folder && p.endsWith('.cs')) {
-        const prefix = `${TEST_PROJECT}${folder[1]}/`;
-        const found = [];
-        for (const f of testFiles) if (f.startsWith(prefix)) found.push(...classesOfFile(f));
-        if (found.length > 0) {
-          for (const cls of found) add(cls, `not in the map; same-name test folder ${folder[1]}`);
-          out.unknown.push(p);
-          continue;
+      } else {
+        const declared = c.status === 'D' ? [] : classesOfFile(p);
+        if (declared.length > 0) {
+          for (const cls of declared) add(cls, `changed test file ${p}`);
+        } else {
+          const name = baseName(p).replace(/\.cs$/, '');
+          const users = [];
+          for (const f of testFiles) if (f !== p && text(f).includes(name)) users.push(...classesOfFile(f));
+          if (users.length > 0) for (const cls of users) add(cls, `uses ${name}`);
+          else if (c.status !== 'D') {
+            out.all = true;
+            out.why.push(`test helper with no users found: ${p}`);
+          }
         }
       }
-      out.all = true;
-      out.why.push(`not in the map: ${p}`);
+    } else if (isCore(p)) {
+      coreRule(p, paths(c).filter(isCore));
       continue;
+    } else {
+      const name = baseName(p);
+      for (const f of testFiles) {
+        if (text(f).includes(name)) for (const cls of classesOfFile(f)) add(cls, `mentions ${name}`);
+      }
     }
-    const name = baseName(p);
-    for (const f of testFiles) {
-      if (text(f).includes(name)) for (const cls of classesOfFile(f)) add(cls, `mentions ${name}`);
-    }
+    // a rename out of the source tree still owes the old path's classes
+    if (c.oldPath && isCore(c.oldPath)) coreRule(c.oldPath, [c.oldPath]);
   }
   return finish(out, map, base, add);
 }
 
 function finish(out, map, base, add) {
-  if (!out.all) {
+  if (out.all) out.classes = [];
+  else {
     for (const cls of ALWAYS_RUN) add(cls, 'always run');
     for (const a of map.alwaysRun ?? []) add(a.class, `failed alone under coverage: ${a.reason}`);
   }

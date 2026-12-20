@@ -244,3 +244,52 @@ test('stale by commits (201), stale by days (15), fresh (200 commits, 14 days)',
   assert.equal(fresh.stale, false);
   assert.equal(fresh.staleText, null);
 });
+
+test('a rename out of the source tree still selects the old path mapped classes', () => {
+  const oldP = `${S}/Email/Old.cs`;
+  const map = mkMap({ [oldP]: ['T.Old'] });
+  const toDocs = run({ changes: [{ status: 'R', path: 'docs/Old.cs', oldPath: oldP }], map });
+  assert.equal(toDocs.all, false);
+  assert.ok(names(toDocs).includes('T.Old'));
+  const newTest = `${T}/Email/OldTests.cs`;
+  const texts = { [newTest]: fileText('Yawble.Core.Tests.Email', 'OldTests') };
+  const toTests = run({ changes: [{ status: 'R', path: newTest, oldPath: oldP }], map, texts });
+  assert.ok(names(toTests).includes('T.Old'));
+  assert.ok(names(toTests).includes('Yawble.Core.Tests.Email.OldTests'));
+});
+
+test('a changed test helper selects the classes of test files that use it', () => {
+  const h = `${T}/Email/FakeMailServer.cs`;
+  const texts = {
+    [h]: 'namespace Yawble.Core.Tests.Email;\npublic class FakeMailServer { }\n',
+    [`${T}/Email/SendTests.cs`]: fileText('Yawble.Core.Tests.Email', 'SendTests', 'var s = new FakeMailServer(); [Fact] public void A() {}'),
+    [`${T}/Other/ZTests.cs`]: fileText('Yawble.Core.Tests.Other', 'ZTests'),
+  };
+  const r = run({ changes: [{ status: 'M', path: h }], texts });
+  assert.equal(r.all, false);
+  assert.deepEqual(r.classes.find((c) => c.cls === 'Yawble.Core.Tests.Email.SendTests'), {
+    cls: 'Yawble.Core.Tests.Email.SendTests',
+    why: 'uses FakeMailServer',
+  });
+  assert.ok(!names(r).includes('Yawble.Core.Tests.Other.ZTests'));
+  const gone = run({ changes: [{ status: 'D', path: h }], texts: Object.fromEntries(Object.entries(texts).filter(([k]) => k !== h)) });
+  assert.ok(names(gone).includes('Yawble.Core.Tests.Email.SendTests'));
+});
+
+test('a changed test helper that nothing mentions runs everything', () => {
+  const h = `${T}/Email/Orphan.cs`;
+  const texts = { [h]: 'namespace Yawble.Core.Tests.Email;\npublic class Orphan { }\n' };
+  const r = run({ changes: [{ status: 'M', path: h }], texts });
+  assert.equal(r.all, true);
+  assert.deepEqual(r.why, [`test helper with no users found: ${h}`]);
+});
+
+test('when everything runs, classes is empty even beside a mapped change', () => {
+  const f = `${S}/Email/M.cs`;
+  const map = mkMap({ [f]: ['T.X'] });
+  for (const other of [{ status: 'M', path: `${T}/Fixtures/data.json` }, { status: 'M', path: 'bridge/src/x.ts' }]) {
+    const r = run({ changes: [{ status: 'M', path: f }, other], map });
+    assert.equal(r.all, true);
+    assert.deepEqual(r.classes, []);
+  }
+});
