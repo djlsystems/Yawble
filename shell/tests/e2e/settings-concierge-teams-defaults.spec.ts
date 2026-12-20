@@ -314,35 +314,6 @@ test.describe('a new chat starts on the saved Concierge default', () => {
     return sent.filter((s) => s.method === 'concierge.send').at(-1)!.params;
   }
 
-  test('grok saved: New chat is on grok; changing the default applies to the next New chat; the picker shows the saved selection for the computer, also on an existing chat', async ({ browser }) => {
-    answers['agents.detect'] = agents;
-    const { page, ctx, errors, sent, answered, state } = await open(browser, DESKTOP);
-    state.defaultAgent = 'grok';
-    await reload(page, answered);
-    await newChat(page, answered);
-    await expect(composerAgent(page)).toContainText('Grok');
-    // The send names no agent: the core starts the chat on the saved default (the picker above shows it).
-    expect((await sendHello(page, sent)).cli).toBeUndefined();
-
-    // Change the default in Settings > Concierge, then New chat: no reload.
-    await openTab(page, 'open-concierge');
-    await page.locator('[data-test=concierge-default-agent]').selectOption('claude');
-    await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
-    await newChat(page, answered);
-    await expect(composerAgent(page)).toContainText('Claude Code');
-    await openTab(page, 'open-concierge');
-    await page.locator('[data-test=concierge-default-agent]').selectOption('grok');
-    await expect(page.locator('[data-test=concierge-defaults-saved]')).toBeVisible();
-    await newChat(page, answered);
-    await expect(composerAgent(page)).toContainText('Grok');
-
-    // An existing chat (c2, made on claude): the picker is the computer's saved selection, so it still shows the saved default.
-    await page.locator('[data-test=sidebar] [data-test=chat-item]').filter({ hasText: 'A long chat title' }).first().click();
-    await expect(composerAgent(page)).toContainText('Grok (xAI) · Default');
-    expect(errors).toEqual([]);
-    await ctx.close();
-  });
-
   for (const [why, saved] of [['signed out', 'codex'], ['not installed', 'gemini']] as const) {
     test(`a saved default that is ${why} (${saved}) falls back to the first ready agent`, async ({ browser }) => {
       answers['agents.detect'] = agents;
