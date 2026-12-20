@@ -76,6 +76,7 @@ export function hoursText(ms: number): string {
 export const given = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
 /** A bucket's Busy hours (clock time with an agent running) as the table writes them; an em dash when the core gave none. */
+export const hostText = (b: WorkBucket): string => { const ms = given(b.hostMs); return ms === null ? '—' : hoursText(ms); };
 export const busyText = (b: WorkBucket): string => { const ms = given(b.busyMs); return ms === null ? '—' : hoursText(ms); };
 /** A count as the table writes it; an em dash when the core gave none. */
 export const countText = (v: unknown): string => { const c = given(v); return c === null ? '—' : String(c); };

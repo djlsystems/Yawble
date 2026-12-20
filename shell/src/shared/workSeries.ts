@@ -1,7 +1,7 @@
 // The core's stats.workSeries contract (core Stats/WorkSeries.cs): work over time, bucketed, for the work chart (the Deliverables page
 // and, through the <yawble-work-chart> widget, the cloud's workgroup and org pages).
 //   { filter?, bucket?, from, to, tz? } -> { buckets: [{ start, deliverables: { open, completed, closed }, agentMs, scriptMs,
-//     busyMs?, agents?, peakAgents? }], bucket, tz, end, now }
+//     busyMs?, hostMs?, agents?, peakAgents? }], bucket, tz, end, now }
 // filter: the same object deliverables.list takes (without its limit). Buckets start at local midnight in tz (week:
 // Monday) and come back as UTC ISO instants; an empty period is there with zeros.
 
@@ -19,6 +19,8 @@ export interface WorkBucket {
   scriptMs: number;
   /** Clock time in the period with at least one agent running. Absent from an older core (not 0). */
   busyMs?: number;
+  /** Every host run's time in the period, added up (two runs for an hour: 2 h). Absent from an older core (not 0). */
+  hostMs?: number;
   /** The agents that ran in the period. Absent from an older core. */
   agents?: number;
   /** The most agents running at the same moment in the period. Absent from an older core. */
