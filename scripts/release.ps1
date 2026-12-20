@@ -10,6 +10,8 @@
 #                                        # skip core when the file named by YAWBLE_PASSED_RUNS (a JSON array of
 #                                        # {program, commit, run, inputHash, result}) holds a passed record of <name>;
 #                                        # no variable, no file or a malformed one: core runs, one line says why
+#                                        # -CoreProgram defaults to the YAWBLE_CORE_PROGRAM variable when that is set (a
+#                                        # release program's definition supplies it); a manual run without either is unchanged
 #   scripts\release.ps1 -CoreProgram <name> -RunCore
 #                                        # run core regardless (-SkipCore wins over both)
 #
@@ -57,6 +59,7 @@ Write-Host "Releasing $head (origin/main)."
 # 2. The suites, through scripts/test.ps1 and recorded in one run folder (by: release): the build, these scripts' own
 # offline tests, the core suite, the shell's typecheck and unit tests (Invoke-ReleaseSuites in release-functions.ps1).
 # Up to 3 failed core tests are rerun once alone, by name; the release goes on only if they then pass.
+if (-not $CoreProgram -and $env:YAWBLE_CORE_PROGRAM) { $CoreProgram = $env:YAWBLE_CORE_PROGRAM.Trim() }
 $suiteArgs = @{ Root = $root; Commit = $head }
 if ($PSBoundParameters.ContainsKey('SkipCore')) { $suiteArgs.SkipCore = $SkipCore }
 if ($CoreProgram) { $suiteArgs.CoreProgram = $CoreProgram }
