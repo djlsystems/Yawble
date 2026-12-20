@@ -118,10 +118,16 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
       }
       // Guardrails opens on Check (one (i)); Limits and Network (the certificate checks live there now) carry the rest.
       const ids = await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!));
-      const subOf = new Map<string, string>(ids.map((id) => [id, 'check']));
-      if (name === 'Guardrails') {
-        for (const [sub, atLeastSub] of [['limits', 4], ['network', 2]] as const) {
-          await page.locator(`[data-test=guardrails-tab-${sub}]`).click();
+      // General opens on Updates; Backups (and Running, which has none) are the other sub-tabs.
+      const subOf = new Map<string, string>(ids.map((id) => [id, name === 'General' ? 'updates' : 'check']));
+      const subs: Record<string, { prefix: string; list: readonly (readonly [string, number])[] }> = {
+        Guardrails: { prefix: 'guardrails-tab-', list: [['limits', 4], ['network', 2]] },
+        General: { prefix: 'general-tab-', list: [['running', 0], ['backups', 1]] },
+      };
+      const subTabs = subs[name];
+      if (subTabs) {
+        for (const [sub, atLeastSub] of subTabs.list) {
+          await page.locator(`[data-test=${subTabs.prefix}${sub}]`).click();
           await expect.poll(() => page.locator('.infotip-btn:visible').count(), `${name} ${sub}`).toBeGreaterThanOrEqual(atLeastSub);
           for (const id of await page.locator('.infotip-btn:visible').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-test')!))) {
             ids.push(id);
@@ -130,8 +136,8 @@ for (const [w, h, theme] of [[1280, 800, 'light'], [1280, 800, 'dark'], [375, 74
         }
       }
       for (const id of ids) {
-        // Each Guardrails (i) sits on its own sub-tab.
-        if (name === 'Guardrails') await page.locator(`[data-test=guardrails-tab-${subOf.get(id)}]`).click();
+        // Each (i) of Guardrails and General sits on its own sub-tab.
+        if (subTabs) await page.locator(`[data-test=${subTabs.prefix}${subOf.get(id)}]`).click();
         const btn = page.locator(`[data-test=${id}]`);
         await expect(btn).toHaveAttribute('aria-label', /^About \S/);
         await btn.scrollIntoViewIfNeeded();
