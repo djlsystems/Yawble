@@ -5,6 +5,7 @@ import TerminalPane from '../../src/renderer/src/components/TerminalPane.vue';
 import type { DetectedCli } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { showChannelTerminal, terminalPane } from '../../src/renderer/src/terminalPane';
+import { dateTime } from '../../src/renderer/src/time';
 
 // Grok's Terminal pane says "Not signed in" (with the detail) while the Settings > Agents tile's sign-in
 // status (agents.detect, DetectedCli.signIn) reads not signed in, and hides it when it reads signed in. A fake API only.
@@ -170,10 +171,25 @@ describe('terminal pane: Grok (unified) not signed in', () => {
   });
 
   it('a refused request on grok-unified (legacy wording) keeps the unified heading and shows only the reason', async () => {
-    const refused = "The app's last Grok request (2026-11-22 15:00) was refused: the Grok sign-in on this computer was refused by xAI.";
+    const refused = "The app's last Grok request was refused: the Grok sign-in on this computer was refused by xAI.";
     const { w } = await open('agent-test:grok-unified', [unified('not-signed-in', `Not signed in: run \`grok\` in your own terminal and sign in. ${refused}`)]);
     expect(w.get('[data-test=terminal-pane-signin] b').text()).toBe(UNIFIED_FIX);
     expect(detailOf(w)).toBe(refused);
+  });
+
+  it('writes the refusal instant into the sentence, formatted by time.ts in the viewer\'s zone', async () => {
+    const refusedAt = '2026-11-22T15:00:00Z';
+    const detail = "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: xAI refused it.";
+    const cli: DetectedCli = { ...base, signIn: { status: 'not-signed-in', detail, refusedAt } };
+    const { w } = await open('agent-test:grok', [cli]);
+    expect(detailOf(w)).toBe(`The app's last Grok request (${dateTime(refusedAt)}) was refused: xAI refused it.`);
+    expect(dateTime(refusedAt)).not.toBe('');
+  });
+
+  it('leaves the sentence as the core sent it when there is no instant', async () => {
+    const detail = "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: xAI refused it.";
+    const { w } = await open('agent-test:grok', [{ ...base, signIn: { status: 'not-signed-in', detail, refusedAt: null } }]);
+    expect(detailOf(w)).toBe("The app's last Grok request was refused: xAI refused it.");
   });
 
   it('legacy grok keeps the legacy heading, and drops the unified wording from its detail too', async () => {
@@ -218,14 +234,14 @@ describe('Grok banner with the core\'s own detail', () => {
   const CORE_DETAILS = [
     'Not signed in: run `grok` in your own terminal and sign in. /home/alice/.grok/auth.json holds no sign-in (grok clears it when xAI refuses to renew it); then reopen this dialog.',
     'Not signed in: run `grok` in your own terminal and sign in. /home/alice/.grok/auth.json is missing; then reopen this dialog.',
-    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request (2026-11-22 15:00) was refused: the Grok sign-in on this computer was refused by xAI.",
-    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request (2026-11-22 15:00) was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
+    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: the Grok sign-in on this computer was refused by xAI.",
+    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
   ];
   const REASONS = [
     '/home/alice/.grok/auth.json holds no sign-in (grok clears it when xAI refuses to renew it).',
     '/home/alice/.grok/auth.json is missing.',
-    "The app's last Grok request (2026-11-22 15:00) was refused: the Grok sign-in on this computer was refused by xAI.",
-    "The app's last Grok request (2026-11-22 15:00) was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
+    "The app's last Grok request was refused: the Grok sign-in on this computer was refused by xAI.",
+    "The app's last Grok request was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
   ];
   let lastDetail: string | null = null;
   async function banner(detail: string) {

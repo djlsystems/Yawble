@@ -339,7 +339,7 @@ export interface DetectedCli {
   problems: string[];
   installHelp: string; // shown when not found
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
-  signIn?: { status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null } | null;
+  signIn?: { status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null } | null;
   /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
   variant?: 'legacy' | 'unified' | string | null;
   /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */

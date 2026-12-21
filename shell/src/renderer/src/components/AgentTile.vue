@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInModeLabel, wrongBuildLabel } from '../agentClis';
+import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInDetailText, signInModeLabel, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
@@ -144,7 +144,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       </div>
       <!-- The core's sign-in check, in its own words: signed in (and how agents use it), or how to sign in. -->
       <div v-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
-        :data-status="detected.signIn.status" data-test="cli-signin">{{ detected.signIn.detail }}</div>
+        :data-status="detected.signIn.status" data-test="cli-signin">{{ signInDetailText(detected.signIn) }}</div>
       <div v-else-if="detected && !found && byApp && !custom" data-test="cli-install-help">{{ appInstallHelp }}</div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
       <!-- Yawble Agent's model calls go to Yawble Cloud only, with the access the Cloud Link gives: one line saying where
