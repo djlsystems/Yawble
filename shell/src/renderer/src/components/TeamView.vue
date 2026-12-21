@@ -7,8 +7,9 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
+import ReadyChecklist from './ReadyChecklist.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -123,9 +124,17 @@ function refreshOld(id: TeamUid): Promise<void> {
     (r) => { if (id === props.team.id) setIfChanged(oldDecisions, Array.isArray(r) ? r : []); },
     () => { /* no list */ });
 }
-/** Old questions change rarely, so they are not read on every poll: at the first read, on a team switch, when the
- *  core says the bus moved, and after an answer or a close (`oldStale`). A core that sends no change events gets
- *  them at most once a minute beside that. */
+/** The "Ready on this computer" checklist (what still fails here after an import or a move), read beside the cards:
+ *  a core without teams.readyChecklist (or one that fails) shows none. */
+const readyItems = ref<ReadyItem[]>([]);
+function refreshReady(id: TeamUid): Promise<void> {
+  return Promise.resolve().then(() => api.call('teams.readyChecklist', { teamId: id })).then(
+    (r) => { if (id === props.team.id) setIfChanged(readyItems, Array.isArray(r?.items) ? r.items : []); },
+    () => { /* no checklist */ });
+}
+/** Old questions and the checklist change rarely, so they are not read on every poll: at the first read, on a team
+ *  switch, when the core says the bus moved, and after an answer or a close (`oldStale`). A core that sends no change
+ *  events gets them at most once a minute beside that. */
 const OLD_EVERY_MS = 60_000;
 let oldStale = true;
 let oldReadAt = 0;
@@ -135,6 +144,7 @@ function refreshOldIfDue(id: TeamUid) {
   oldStale = false;
   oldReadAt = now;
   void refreshOld(id);
+  void refreshReady(id);
 }
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
@@ -447,7 +457,7 @@ watch(() => props.team.id, () => {
   agentBatch.value = null;
   deleteBatch.value = null;
   told.value = null; tellTarget.value = ''; openOnes.value = []; void loadOpenOnes();
-  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; asks.value = []; bottleneck.value = null;
+  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; readyItems.value = []; asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
 });
@@ -526,6 +536,7 @@ defineExpose({ refresh, openDocuments });
     <div v-if="teamRuns.length" class="host-line" data-test="team-host-runs"><span class="muted small">Host runs:</span> <HostRunChips :runs="teamRuns" /></div>
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
     <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
+    <ReadyChecklist :items="readyItems" />
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"

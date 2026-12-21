@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunView, ImportPreviewAnswer, ReadyChecklistAnswer, TaskStopAnswer } from './coreTypes';
 
 /** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
 export interface BackgroundOp {
@@ -681,6 +681,8 @@ export const CORE_METHODS = {
   // Without on: whether it is on.
   'teams.push': m<{ teamId: TeamUid; on?: boolean }, TeamPushState>(),
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
+  // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
+  'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

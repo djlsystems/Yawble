@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import { usePhone } from '../phone';
 import { alwaysAllowParamsLine, markedArgs, paramKindWords, paramsOf, paramValueShort, programAskTitle, secretWords, timeLimitWords } from '../programAsks';
+import { ASKED_AGAIN_PREFIX, carriedIntro } from '../readiness';
 import type { IntegrationAsk, TaskParam } from '../../../shared/coreTypes';
 
 /**
@@ -39,6 +40,8 @@ const args = computed(() => markedArgs(d.value?.args ?? [], params.value, d.valu
 /** What Always allow lets the team do with a program that takes parameters; null without parameters. */
 const paramsLine = computed(() => (d.value ? alwaysAllowParamsLine(params.value) : null));
 const argLabel = (p: TaskParam, value: string) => `The ${p.name} parameter, ${paramKindWords(p)}: ${value}`;
+/** The warnings; a re-asked carried approval's own sentence goes when its reasons are listed apart (an older core: kept). */
+const warnings = computed(() => (d.value?.warnings ?? []).filter((w) => !(d.value?.carried?.reasons.length && w.startsWith(ASKED_AGAIN_PREFIX))));
 const secrets = computed(() => {
   if (d.value?.secrets?.length) return d.value.secrets.map(secretWords);
   return d.value?.env_from_connections ?? [];
@@ -86,7 +89,13 @@ const secrets = computed(() => {
           <dd data-test="task-ask-env">these variables of yours: <span class="mono">{{ d.env_names.join(', ') }}</span></dd>
         </template>
       </dl>
-      <p v-for="w in d.warnings" :key="w" class="small warn">{{ w }}</p>
+      <div v-if="d.carried" class="changed" data-test="task-ask-carried">
+        <p class="small"><strong data-test="task-ask-carried-intro">{{ carriedIntro(d.carried) }}</strong></p>
+        <ul class="small">
+          <li v-for="(r, i) in d.carried.reasons" :key="i" data-test="task-ask-carried-reason">{{ r }}</li>
+        </ul>
+      </div>
+      <p v-for="w in warnings" :key="w" class="small warn" data-test="task-ask-warning-line">{{ w }}</p>
       <div v-if="d.changed" class="changed" data-test="task-ask-changed">
         <p class="small"><strong>You chose Always allow for this. It changed since, so you are asked again.</strong>
           <span v-if="d.changed.approvedCommit" class="muted"> ({{ short(d.changed.approvedCommit) }} → {{ short(d.changed.currentCommit) }})</span></p>

@@ -171,6 +171,11 @@ const approvalText = (t: HostTaskInfo) =>
   t.approval === 'always' ? 'Always allowed'
     : t.approval === 'always-but-changed' ? 'Always allowed, but it changed since: you are asked the next time'
       : t.origin === 'request' ? 'Allowed once: you are asked each time' : 'You are asked each time';
+/** "waiting: dotnet is not installed (...)" as the core words it; a reason without the prefix gets it. */
+const waitingBadge = (w: string) => (w.startsWith('waiting:') ? w : `waiting: ${w}`);
+/** An approval carried from another computer that has not matched here yet: it is checked at the next run. */
+const carriedText = (from: string) =>
+  `Approved on ${from.trim() || 'another computer'}. It is checked against this computer at its next run; if anything differs, you are asked again with the reason.`;
 const whereText = (t: HostTaskInfo) => t.def.folder ? t.def.folder
   : `the repository ${t.def.repo}${t.def.workdir && t.def.workdir !== '.' ? `, folder ${t.def.workdir}` : ''}`;
 /** An entry shows its stored description when it has one (an edited description replaces the request's reason); else who asked and why. */
@@ -269,6 +274,11 @@ onMounted(load);
           <div v-if="t.def.checkAfter" class="small" data-test="task-check-after-text"><span class="muted">Check after:</span> {{ t.def.checkAfter }}</div>
           <div v-for="b in t.def.envFromConnections ?? []" :key="b.name" class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
           <div v-if="t.pendingAskId" class="small warn" data-test="task-waiting">A request to run it waits for your answer.</div>
+          <div v-if="t.waiting" class="small" data-test="task-waiting-dependency">
+            <span class="badge" data-test="task-waiting-badge">{{ waitingBadge(t.waiting) }}</span>
+            <span class="muted"> It keeps its approval and runs once this is on the computer.</span>
+          </div>
+          <div v-if="t.approvalCarriedFrom != null" class="small muted" data-test="task-carried">{{ carriedText(t.approvalCarriedFrom) }}</div>
           <div v-if="t.problem" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
           <div v-for="q in queuedOf(t)" :key="q.id" class="small row" :data-test="`task-queued-${q.id}`">
             <span data-test="task-queued-text">{{ queuedText(q.run) }}</span>
@@ -345,6 +355,7 @@ select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 12px; margin: 2px 0; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
+.badge { display: inline-block; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: 0 7px; font-weight: 600; overflow-wrap: anywhere; }
 .danger { color: var(--bad); }
 .mini { border: 0; background: transparent; padding: 0 4px; }
 .switch { font-size: 12.5px; white-space: nowrap; }
