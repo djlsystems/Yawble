@@ -214,7 +214,7 @@ public static class RemoteAccess
             // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
             "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
             // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
-            "teams.dataCleanup",
+            "teams.dataCleanup", "teams.dataRemoveMemberFolder",
             // Starting a background export (with no path it goes to the app's exports folder): a full viewer's, like the window's dialog.
             "teams.exportStart",
             // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
