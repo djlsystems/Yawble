@@ -15,6 +15,7 @@ function mountWith(teams: TeamSummary[], archived: TeamSummary[] = []) {
   const api = {
     call: async (method: string, params: any) => {
       calls.push([method, params]);
+      if (method === 'teams.exportStart') return { opId: 'op1', path: params.path ?? '/data/exports/Alpha.yawble-team' };
       return method === 'bus.deliverables' ? [] : { ok: true };
     },
     onEvent: () => () => {},
@@ -75,6 +76,8 @@ describe('Teams list names each team by its uid when the row has no id', () => {
   it('export sends the uid', async () => {
     const { w, calls } = mountWith([row()]);
     await w.get('[data-test=card-export]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
     expect(of(calls, 'teams.exportStart')).toEqual([{ teamId: 'tm-uid-7', path: 'C:\\out\\Alpha.yawble-team' }]);
     w.unmount();

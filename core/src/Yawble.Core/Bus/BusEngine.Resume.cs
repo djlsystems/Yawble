@@ -15,4 +15,7 @@ public sealed partial class BusEngine
 {
     public const int MaxAutomaticResumes = 6;
     public const string AutomaticResumeMarker = "automaticResume";
+
+    /// <summary>An automatic resume's payload field: when the limit's hold ended (ISO, UTC); the text names no time.</summary>
+    public const string HoldUntilField = "holdUntil";
 }

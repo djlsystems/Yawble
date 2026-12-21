@@ -7,43 +7,63 @@ import type { TeamSummary } from '../../src/shared/coreTypes';
 
 const team = { id: 'tm7', name: 'Alpha', repoPath: null, members: 1, running: 0, queued: 0, paused: false, archived: false } as TeamSummary;
 
-function mountWith(startResult: () => unknown) {
+function mountWith(startResult: () => unknown, remote = false) {
   const calls: Array<[string, any]> = [];
   const api = {
     call: async (method: string, params: any) => {
       calls.push([method, params]);
       if (method === 'teams.exportStart') return startResult();
+      if (method === 'teams.dataDiagnostics' || method === 'teams.exportEstimate') throw new Error('unknown method');
       return method === 'bus.deliverables' ? [] : { ok: true };
     },
     onEvent: () => () => {},
-    pickSaveFile: async () => 'C:\\out\\ALP-Alpha.yawble-team',
-    remote: false,
+    pickSaveFile: remote ? async () => null : async () => 'C:\\out\\ALP-Alpha.yawble-team',
+    remote,
   } as unknown as YawbleApi;
   const w = mount(TeamsList, { props: { teams: [team], archived: [], api, pollMs: 60_000, refresh: async () => {} }, attachTo: document.body });
   return { w, calls };
 }
+const starts = (calls: Array<[string, any]>) => calls.filter(([m]) => m === 'teams.exportStart');
 
 describe('Teams tile Export', () => {
-  it('starts the background export with the contract params and returns at once', async () => {
-    const { w, calls } = mountWith(() => ({ opId: 'op1' }));
+  it('opens the export dialog; Continue starts the background export with the picked file, Cancel starts nothing', async () => {
+    const { w, calls } = mountWith(() => ({ opId: 'op1', path: 'C:\\out\\ALP-Alpha.yawble-team' }));
     const btn = w.get('[data-test=card-export]');
-    expect(btn.attributes('title')).toContain('Alpha');
     expect(btn.attributes('aria-label')).toBe('Export Alpha');
     await btn.trigger('click');
     await flushPromises();
-    expect(calls.filter(([m]) => m === 'teams.exportStart')).toEqual([['teams.exportStart', { teamId: 'tm7', path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
-    expect(calls.some(([m]) => m === 'teams.exportTeam')).toBe(false);
-    expect(w.get('[data-test=teams-exported]').text()).toContain('started');
-    expect(w.find('[data-test=teams-action-error]').exists()).toBe(false);
+    expect(starts(calls)).toEqual([]);
+    await w.get('[data-test=export-cancel]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=export-teams]').exists()).toBe(false);
+    expect(starts(calls)).toEqual([]);
+    await btn.trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7', path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
     w.unmount();
   });
 
-  it('shows the reason when the start is refused as busy', async () => {
+  it('shows the reason when the start is refused as busy, and stays open', async () => {
     const { w } = mountWith(() => { throw new Error('An export or import is already running for Alpha.'); });
     await w.get('[data-test=card-export]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=teams-action-error]').text()).toContain('already running');
-    expect(w.find('[data-test=teams-exported]').exists()).toBe(false);
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=export-error]').text()).toContain('already running');
+    w.unmount();
+  });
+
+  it('in the remote view the button is there, opens the dialog, and Continue sends no path and shows the one the core answers', async () => {
+    const { w, calls } = mountWith(() => ({ opId: 'op1', path: '/data/exports/Alpha-2026.yawble-team' }), true);
+    await w.get('[data-test=card-export]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=export-folder]').exists()).toBe(false);
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7' }]]);
+    expect(w.get('[data-test=export-path]').text()).toBe('/data/exports/Alpha-2026.yawble-team');
     w.unmount();
   });
 });

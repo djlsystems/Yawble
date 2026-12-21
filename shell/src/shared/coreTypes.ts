@@ -226,7 +226,13 @@ export interface GitStatus {
 /** git.install: what it did, and the git found afterwards. */
 export interface GitInstallResult { done: boolean; message: string; status: GitStatus }
 
-export interface DoctorCheck { id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[] }
+export interface DoctorCheck {
+  id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[];
+  /** The usage-limits check only: one per wait, in the detail's order (the detail names no clock time). Absent elsewhere and from an older core. */
+  limitWaits?: DoctorLimitWait[];
+}
+/** One wait of the usage-limits check: who waits, for what, until (ISO UTC; null when a person or the service must act) and whether the provider stated it. */
+export interface DoctorLimitWait { who: string; what: string; until: string | null; resetKnown: boolean }
 /** ops.doctor: the checks just run and when they finished (ISO time; absent from an older core). */
 export interface DoctorRun { checks: DoctorCheck[]; checkedAt?: string | null }
 /** ops.doctorLast: the latest run the core kept, without running anything; both null before the first run. */
@@ -426,6 +432,8 @@ export interface StallRaiseRow { team: string; teamId: TeamUid; deliverable: Ide
 export interface NeedsYouStalled {
   kind: 'stalled'; team: string; teamId: TeamUid; deliverable: Ident; deliverableTitle: string; at: string; why: string;
   expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+  /** When the deliverable stalled (ISO UTC; the why names no time); null when the watcher has no stall for it, absent from an older core. */
+  stalledSince?: string | null;
   /** Always null for a stalled entry (older cores: absent). */
   path?: string | null;
 }
@@ -740,7 +748,10 @@ export interface ConnectionField { key: string; label: string; secret: boolean; 
 export type ConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
 export interface Connection {
   id: number; name: string; kind: ConnectionKind; fields: ConnectionField[];
+  /** statusReason names no time: testedAt is when the status was set (ISO UTC), shown in the viewer's zone. */
   status: 'untested' | 'works' | 'needs_reconnect'; statusReason: string | null; testedAt: string | null; usedBy: string[];
+  /** An oauth sign-in's expiry (its expires_at, ISO UTC); null when it records none, absent from an older core. */
+  signedInUntil?: string | null;
   /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
 }
@@ -1927,7 +1938,8 @@ export type BusAnswerParams =
   | { teamId: TeamUid; seq: Ident; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
 /**
  * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
- * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
+ * Decision plus how it ended, when (endedAt, ISO UTC) and its age line in elapsed time only ("asked 24 days ago,
+ * deliverable expired 19 days ago"); the screen says "today" or the date from at and endedAt on the viewer's calendar.
  * Not in bus.decisions, so not counted in Needs You or the bell.
  */
 export interface OldDecision extends Decision {
@@ -2078,7 +2090,11 @@ export interface AskDeclineResult { ok: true; remembered?: string | null }
 /** integrations.connectionRemove: ok false (nothing removed) while it is in use and confirm was not sent. */
 export type ConnectionRemoveResult = { ok: true } | { ok: false; usedBy: string[]; usedByTasks: ConnectionTaskUse[] };
 /** integrations.connectionTest: the status after the test; changed false = as it was; checking = a website check runs in the background. */
-export interface ConnectionTestResult { status: Connection['status']; reason: string | null; changed: boolean; checking?: true }
+export interface ConnectionTestResult {
+  status: Connection['status']; reason: string | null; changed: boolean; checking?: true;
+  /** When the status was set (ISO UTC; the reason names no time) and an oauth sign-in's expiry; absent from an older core or an unchanged answer. */
+  testedAt?: string | null; signedInUntil?: string | null;
+}
 /** One field sent to integrations.connectionSave (a secret one carries no value; its value goes in secrets). */
 export interface ConnectionFieldInput { key: string; label?: string; secret?: boolean; value?: string }
 /** integrations.connectionSave params, by kind: key/token fields, a website login, an email account, or an edit of a browser sign-in (by id). */
@@ -2716,3 +2732,19 @@ export interface LeftOutRule { rule: string; count: number; bytes: number }
 
 /** teams.exportEstimate: the size an export would have and what it leaves out. */
 export interface ExportEstimateAnswer { bytes: number; files: number; leftOut: LeftOutRule[] }
+
+/** The kinds of files teams.dataDiagnostics measures. */
+export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'profiles' | 'temp' | 'toolCaches' | 'buildOutput' | 'otherHome';
+/** The kinds teams.dataCleanup can remove. */
+export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
+export interface DataGroup { key: string; label: string; rows: number; bytes: number }
+export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
+export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
+export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
+export interface DataDiagnosticsAnswer {
+  teamId: TeamUid; measuredAt: string;
+  groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+}
+/** teams.dataCleanup: what a clean-up removed and what it left. */
+export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }

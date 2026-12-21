@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { DoctorCheck, DoctorFix } from '../../../shared/coreTypes';
+import type { DoctorCheck, DoctorFix, DoctorLimitWait } from '../../../shared/coreTypes';
+import { dateTime, dayClock } from '../time';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import LoadingNote from './LoadingNote.vue';
@@ -141,6 +142,15 @@ function detailParts(detail: string | null | undefined): { lead: string | null; 
   return all[0]!.endsWith(':') ? { lead: all[0]!, lines: all.slice(1) } : { lead: null, lines: all };
 }
 
+/** The usage-limits check's waits that end at a time (an untimed one waits on a person; the detail says so). */
+function timedWaits(c: DoctorCheck): DoctorLimitWait[] {
+  return (c.limitWaits ?? []).filter((w) => dayClock(w.until) !== '');
+}
+/** "<who>: until 7:55 PM" in the viewer's own clock (the date too when not today), "(estimated)" when the app chose the wait. */
+function waitLine(w: DoctorLimitWait): string {
+  return `${w.who}: until ${dayClock(w.until, now.value)}${w.resetKnown ? '' : ' (estimated)'}`;
+}
+
 onMounted(readLast);
 </script>
 
@@ -164,6 +174,9 @@ onMounted(readLast);
           <span v-if="detailParts(c.detail).lead" class="muted" data-test="health-detail">{{ detailParts(c.detail).lead }}</span>
           <ul v-if="detailParts(c.detail).lines.length" class="muted detail-lines" data-test="health-detail-lines">
             <li v-for="(l, i) in detailParts(c.detail).lines" :key="i" data-test="health-detail-line">{{ l }}</li>
+          </ul>
+          <ul v-if="timedWaits(c).length" class="muted detail-lines" data-test="health-limit-waits">
+            <li v-for="(w, i) in timedWaits(c)" :key="i" data-test="health-limit-wait" :title="dateTime(w.until)">{{ waitLine(w) }}</li>
           </ul>
           <span v-if="(c.fixes ?? []).length" class="fixes">
             <button v-for="f in c.fixes" :key="f.id" data-test="health-fix" :data-fix="f.id" :class="{ link: f.kind === 'open' }" :disabled="(!!fixing || !mayFix) && f.kind !== 'open'" :aria-busy="fixing === f.id" @click="fix(f)"><BusyLabel :busy="fixing === f.id" text="Fixing…">{{ f.label }}</BusyLabel></button>

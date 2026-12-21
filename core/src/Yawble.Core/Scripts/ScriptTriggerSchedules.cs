@@ -81,16 +81,21 @@ internal static class ScriptTriggerSchedules
             w is null ? null : w.Root == Triggers.FolderWatch.Documents ? (w.Path ?? "").Trim().Replace('\\', '/').Trim('/') : (w.Path ?? "").Trim();
     }
 
-    /// <summary>When a trigger fires, in plain words: "every 15 minutes", the cron text, the time of a once, the event or the folder.</summary>
-    public static string When(TriggerDraft d)
+    /// <summary>
+    /// When a trigger fires, in plain words: "every 15 minutes", the cron text, the time of a once, the event or the folder.
+    /// The person approves this sentence as it is, so a time in it is the computer's local time with its zone named
+    /// (<paramref name="zone"/>, the computer's by default), never a bare UTC time.
+    /// </summary>
+    public static string When(TriggerDraft d, TimeZoneInfo? zone = null)
     {
         var s = d.Schedule;
-        var start = s.FireAt is { } from ? $", starting {from.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "";
+        zone ??= TimeZoneInfo.Local;
+        var start = s.FireAt is { } from ? $", starting {LocalTime(from, zone)}" : "";
         return s.Kind switch
         {
             Triggers.TriggerKinds.Every => $"every {Interval(s.IntervalSec ?? 0)}{start}",
             Triggers.TriggerKinds.Cron => $"on the cron schedule \"{s.Cron?.Trim()}\" ({s.Timezone?.Trim()}){start}",
-            Triggers.TriggerKinds.Once => s.FireAt is { } at ? $"once, at {at.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "once",
+            Triggers.TriggerKinds.Once => s.FireAt is { } at ? $"once, at {LocalTime(at, zone)}" : "once",
             Triggers.TriggerKinds.Event => $"whenever the event {d.EventName?.Trim()} is published",
             Triggers.TriggerKinds.Folder => d.Watch is { } w
                 ? $"when files are {(w.FireOn is Triggers.FolderWatch.AddedOrChanged ? "added or changed" : w.FireOn is Triggers.FolderWatch.AnyChange ? "added, changed or removed" : "added")} in " +
@@ -99,6 +104,15 @@ internal static class ScriptTriggerSchedules
                 : "when its folder changes",
             _ => s.Kind,
         };
+    }
+
+    /// <summary>"2026-12-14 23:58 (America/New_York, UTC-05:00)": the time in <paramref name="zone"/>, the zone and its offset then.</summary>
+    internal static string LocalTime(DateTimeOffset at, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTime(at, zone);
+        var offset = local.Offset;
+        var sign = offset < TimeSpan.Zero ? "-" : "+";
+        return $"{local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} ({zone.Id}, UTC{sign}{offset.Duration().ToString(@"hh\:mm", CultureInfo.InvariantCulture)})";
     }
 
     private static string Interval(int seconds) => seconds switch

@@ -54,7 +54,7 @@ describe('the words for a policy-refused start', () => {
   });
 
   it('a rate-limited wait stays Rate limited, on the stopped ring', () => {
-    const rate = { state: 'idle' as const, attention: 'failed' as const, lastRunFailureClass: 'rate' as const, lastRunReason: 'rate limited; next run no sooner than 2026-12-14 01:02:03 UTC', policyRefusedStart: true };
+    const rate = { state: 'idle' as const, attention: 'failed' as const, lastRunFailureClass: 'rate' as const, lastRunReason: 'rate limited; the next run waits until the limit resets', policyRefusedStart: true };
     expect(memberStateOf(rate)).toBe('stopped');
     expect(memberStateLabel(rate)).toBe('Rate limited');
   });

@@ -295,7 +295,10 @@ public class NeedsYouEntriesTests
             Assert.Equal("Team page members: tiles toggle", e["deliverableTitle"]!.GetValue<string>());
             var why = e["why"]!.GetValue<string>();
             Assert.Contains("Nobody is working it", why);
-            Assert.Contains($"the Manager was nudged at {clock.Now:HH:mm} UTC and did not act", why);
+            // The sentence names no time: nudgedAt and stalledSince are the instants, shown in the viewer's zone.
+            Assert.Contains("; the Manager was nudged and did not act.", why);
+            Assert.DoesNotContain("UTC", why);
+            Assert.NotNull(e["stalledSince"]);
             var last = ThreadOf(db, root.Seq).Where(m => m.Type != DeliverableStallRules.StalledType).Max(m => m.OccurredAt);
             Assert.Equal(last.AddDays(3), DateTimeOffset.Parse(e["expiresAt"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture));
             Assert.NotNull(e["nudgedAt"]);

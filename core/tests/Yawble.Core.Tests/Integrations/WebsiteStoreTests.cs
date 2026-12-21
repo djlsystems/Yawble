@@ -150,8 +150,8 @@ public class WebsiteStoreTests
         await r.Svc.WebsiteSignedIn(id);
         var b = r.Conns.Brief(id)!;
         Assert.Equal("needs_reconnect", b.Status);
-        Assert.StartsWith("the site sent the page to login.other.example, outside example.com, at ", b.StatusReason);
-        Assert.EndsWith(": sign in again", b.StatusReason);
+        // The reason names no time: the connection's testedAt is when it was marked.
+        Assert.Equal("the site sent the page to login.other.example, outside example.com: sign in again", b.StatusReason);
         Assert.True(changed > 0);
         // a website login needing reconnect is in Needs You like any other Connection
         var attention = Assert.Single((JsonArray)(await r.Rpc("integrations.connectionAttention"))!)!;

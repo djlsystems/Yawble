@@ -223,8 +223,11 @@ export interface OrgActionAsking {
   /** An older core sends none. */
   undoable?: number[];
 }
-/** One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none. */
-export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null }
+/**
+ * One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none.
+ * undoUntil: until when the organization can undo what the line names (ISO UTC; the text names no time); null on most lines.
+ */
+export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null; undoUntil?: string | null }
 
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
 export type TeamsView = 'tiles' | 'details';
@@ -665,7 +668,10 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
-  'teams.exportStart': m<{ teamId: TeamUid; path: string }, { opId: string }>(),
+  // path is optional: the core picks a default file when it is absent (the remote view sends none).
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string }, { opId: string; path: string }>(),
+  'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
+  'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
