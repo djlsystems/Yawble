@@ -45,7 +45,7 @@ public static class TeamDependencyCheck
     /// <param name="teamId">The team on this computer the Connections are asked for (0 before the team exists here).</param>
     /// <param name="repos">The repositories the team will have after the import (carried and already here); null: not checked.</param>
     /// <param name="folders">The folders the team will have after the import, by the name a program gives; null: only the probe's mapping counts.</param>
-    /// <param name="modelKnown">Whether a CLI knows a model (cli, model); null: models are not checked.</param>
+    /// <param name="modelKnown">Whether a CLI knows a model (cli, model); null: the probe's <see cref="IDependencyProbe.ModelKnown"/>.</param>
     public static DependencyResult Run(TeamNeeds needs, IDependencyProbe probe, long teamId = 0, IReadOnlyCollection<string>? repos = null,
         IReadOnlyCollection<string>? folders = null, Func<string, string, bool>? modelKnown = null)
     {
@@ -68,7 +68,7 @@ public static class TeamDependencyCheck
                     : $"install the program at {program}, or change the entry to where it is on this computer");
             if (!string.IsNullOrWhiteSpace(p.Repo) && repos is not null && !repos.Contains(p.Repo, StringComparer.OrdinalIgnoreCase))
                 Add(Repo, p.Repo, $"add the repository {p.Repo} to the team, or change {name} to run in one it has");
-            if (!string.IsNullOrWhiteSpace(p.Folder) && !(folders?.Contains(p.Folder, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(p.Folder))
+            if (!string.IsNullOrWhiteSpace(p.Folder) && !(folders?.Contains(p.Folder, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(teamId, p.Folder))
                 Add(Folder, p.Folder, $"map the folder {p.Folder} to a folder on this computer, or change {name} to run in one that exists");
         }
 
@@ -94,7 +94,7 @@ public static class TeamDependencyCheck
                 continue;
             }
             if (!probe.CliSignedIn(cli.Key)) Add(SignIn, cli.Key, $"sign in to the {cli.Key} CLI{forWhom}");
-            if (modelKnown is null) continue;
+            modelKnown ??= probe.ModelKnown;
             foreach (var model in cli.Select(a => a.Model?.Trim()).Where(m => !string.IsNullOrEmpty(m)).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!modelKnown(cli.Key, model!))
                     Add(Model, model!, $"the {cli.Key} CLI here does not offer the model {model}: update the CLI, or pick another model for the members who use it");
@@ -108,11 +108,38 @@ public static class TeamDependencyCheck
         }
 
         foreach (var f in needs.Folders.Where(f => !string.IsNullOrWhiteSpace(f.Binding)))
-            if (!probe.FolderMappable(f.Binding))
+            if (!(folders?.Contains(f.Binding, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(teamId, f.Binding))
                 Add(Binding, f.Binding, f.SourcePath.Length > 0
                     ? $"map the folder {f.Binding} (it was {f.SourcePath}) to a folder on this computer"
                     : $"map the folder {f.Binding} to a folder on this computer");
 
         return new DependencyResult(missing);
+    }
+
+    /// <summary>The refusal code of an import or move start while something is missing and goAheadAnyway is not set.</summary>
+    public const string MissingCode = "dependencies_missing";
+
+    /// <summary>The refusal text of <see cref="MissingCode"/>: what is missing, by name.</summary>
+    public static string MissingText(DependencyResult result) =>
+        $"This computer is missing what the team needs ({result.Missing.Count}: {string.Join(", ", result.Missing.Select(m => m.Name))}). Fix it and check again, or go ahead anyway.";
+
+    /// <summary>
+    /// The check for a team arriving here from a package (a file import or a move), before it exists here: its
+    /// repositories are the ones the package carries (the team's own as "main", as a program names it), and its folders
+    /// the ones <paramref name="folderFor"/> maps (null: a folder that exists here at the same path, as the import maps it).
+    /// </summary>
+    public static DependencyResult ForArrival(TeamNeeds needs, IDependencyProbe probe, IEnumerable<PackageRepoInfo> repos, Func<string, string?>? folderFor = null) =>
+        Run(needs, probe, 0, RepoNamesAfterImport(repos), FoldersAfterImport(needs, folderFor));
+
+    /// <summary>The repository names a program can give after the import: "main" for the team's own, an added one by its name.</summary>
+    public static IReadOnlyList<string> RepoNamesAfterImport(IEnumerable<PackageRepoInfo> repos) =>
+        [.. repos.Select(r => r.Role == "team" ? "main" : r.Name).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static IReadOnlyList<string> FoldersAfterImport(TeamNeeds needs, Func<string, string?>? folderFor)
+    {
+        folderFor ??= b => Path.IsPathFullyQualified(b) && Directory.Exists(b) ? b : null;
+        return [.. needs.Folders.Select(f => f.Binding).Concat(needs.Programs.Select(p => p.Folder ?? ""))
+            .Where(b => !string.IsNullOrWhiteSpace(b)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(b => !string.IsNullOrWhiteSpace(folderFor(b)))];
     }
 }

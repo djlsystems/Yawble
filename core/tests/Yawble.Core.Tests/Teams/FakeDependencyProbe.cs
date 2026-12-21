@@ -21,6 +21,9 @@ public sealed class FakeDependencyProbe : IDependencyProbe
     public HashSet<(long TeamId, string Name)> Connections { get; } = [];
     public HashSet<string> MappableFolders { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>(cli, model) pairs the CLI here does not offer; every other model is known.</summary>
+    public HashSet<(string Cli, string Model)> UnknownModels { get; } = [];
+
     /// <summary>Every question asked, in order ("toolchain:dotnet", "program:git"), so a test can see what was checked.</summary>
     public List<string> Asked { get; } = [];
 
@@ -34,5 +37,6 @@ public sealed class FakeDependencyProbe : IDependencyProbe
     public bool CliInstalled(string cli) => Ask($"cli:{cli}", () => InstalledClis.Contains(cli));
     public bool CliSignedIn(string cli) => Ask($"signin:{cli}", () => SignedInClis.Contains(cli));
     public bool ConnectionExists(long teamId, string name) => Ask($"connection:{name}", () => Connections.Contains((teamId, name)));
-    public bool FolderMappable(string binding) => Ask($"folder:{binding}", () => MappableFolders.Contains(binding));
+    public bool FolderMappable(long teamId, string binding) => Ask($"folder:{binding}", () => MappableFolders.Contains(binding));
+    public bool ModelKnown(string cli, string model) => Ask($"model:{cli}/{model}", () => !UnknownModels.Contains((cli, model)));
 }

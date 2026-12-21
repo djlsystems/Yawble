@@ -143,6 +143,64 @@ public class CarriedApprovalTests
         Assert.Contains("Only your team's Manager may ask", r.Text);
     }
 
+    private sealed class NoGit : Yawble.Core.Teams.ITeamRepoBundler
+    {
+        public Yawble.Core.Teams.RepoBundleInfo Bundle(string repoPath, string bundleFile) => throw new InvalidOperationException("no repositories here");
+        public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart) => throw new InvalidOperationException("no repositories here");
+    }
+
+    /// <summary>The source's team exported with its approvals' pins and imported into the destination's database as "Alpha2"; returns its id there.</summary>
+    private static async Task<long> MovedAsync(TaskFixture source, TaskFixture dest)
+    {
+        var pins = new Dictionary<string, CarriedPin>();
+        foreach (var task in source.Svc.Store.Tasks(source.TeamId))
+            if (await source.Svc.CarriedPinAsync(task, Ct) is { } pin) pins[task.Def.Name] = pin with { From = "SOURCE-PC" };
+        var root = Directory.CreateDirectory(Path.Combine(source.Db.Dir, "team")).FullName;
+        var file = Path.Combine(source.Db.Dir, "alpha.yawble-team");
+        Yawble.Core.Teams.TeamPackage.Export(source.Db.ConnectionString, source.TeamId, file, new Yawble.Core.Teams.ExportSource(root, null, []), new NoGit(), pins: pins);
+        var app = Directory.CreateDirectory(Path.Combine(dest.Db.Dir, "app")).FullName;
+        using var store = dest.Db.OpenStore();
+        return Yawble.Core.Teams.TeamPackageImport.Apply(file, dest.Db.ConnectionString, "Alpha2", new Yawble.Core.Teams.ImportContext
+        {
+            AppRoot = app, DataDir = Path.Combine(app, "data"), BranchPartRefusal = _ => null, KeyTaken = store.KeyTaken, FolderTaken = store.FolderTaken,
+            Bundler = new NoGit(), TempDir = Directory.CreateDirectory(Path.Combine(dest.Db.Dir, "import-temp")).FullName,
+        }).TeamId;
+    }
+
+    [Fact]
+    public async Task AnImportedApproval_WhosePinDiffersHere_IsAskedAgainWithTheReason_NotRun()
+    {
+        using var source = new TaskFixture();
+        using var dest = new TaskFixture();
+        await ApprovedPinAsync(source);
+        dest.Write(dest.ScriptPath, "print something else");
+        dest.Commit("another script");
+        var team = await MovedAsync(source, dest);
+        var task = dest.Svc.Store.Task(team, "build")!;
+        Assert.NotNull(dest.Svc.Store.Approval(task.Id)!.CarriedJson);
+
+        var r = await dest.Svc.RequestAsync(team, "build", "need it", "Alpha2/Ada", 1, 7, Ct);
+        Assert.Equal(RequestKind.Asked, r.Kind);
+        Assert.Null(r.RunId);
+        Assert.Contains("the approval carried from SOURCE-PC does not cover it here", r.Text);
+        Assert.Contains($"the file {dest.ScriptPath} differs from the one approved", r.Text);
+        Assert.NotNull(dest.Svc.Store.Approval(task.Id)!.CarriedJson); // kept until the person answers
+    }
+
+    [Fact]
+    public async Task AnImportedApproval_ThatMatchesHere_Runs()
+    {
+        using var source = new TaskFixture();
+        using var dest = new TaskFixture();
+        await ApprovedPinAsync(source);
+        var team = await MovedAsync(source, dest);
+
+        var r = await dest.Svc.RequestAsync(team, "build", "need it", "Alpha2/Ada", 1, 7, Ct);
+        Assert.Equal(RequestKind.Started, r.Kind);
+        Assert.Equal(0, (await dest.Finish(r)).ExitCode);
+        Assert.Null(dest.Svc.Store.Approval(dest.Svc.Store.Task(team, "build")!.Id)!.CarriedJson); // now this computer's own
+    }
+
     [Fact]
     public void ThePortableCommand_LeavesOutTheTeamTheFolderAndTheConnectionsIds()
     {

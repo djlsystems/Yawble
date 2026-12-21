@@ -139,7 +139,7 @@ public class TeamDependencyCheckTests
     }
 
     [Fact]
-    public void AModel_IsFound_OrUnknown_OnlyWhenAModelCheckIsGiven()
+    public void AModel_IsFound_OrUnknown_ByTheGivenCheck_OrElseByTheProbe()
     {
         var needs = new TeamNeeds { Agents = [new() { Member = "Ada", Cli = "claude", Model = "opus-x" }] };
         var probe = new FakeDependencyProbe();
@@ -152,6 +152,12 @@ public class TeamDependencyCheckTests
         Assert.Equal("the claude CLI here does not offer the model opus-x: update the CLI, or pick another model for the members who use it", m.Fix);
 
         Assert.True(TeamDependencyCheck.Run(needs, probe, modelKnown: (cli, model) => cli == "claude" && model == "opus-x").Ready);
+
+        // With no check given, the probe is asked.
+        probe.UnknownModels.Add(("claude", "opus-x"));
+        var fromProbe = Only(TeamDependencyCheck.Run(needs, probe));
+        Assert.Equal(("model", "opus-x"), (fromProbe.Kind, fromProbe.Name));
+        Assert.Contains("model:claude/opus-x", probe.Asked);
     }
 
     [Fact]

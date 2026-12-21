@@ -71,7 +71,11 @@ public class TeamMoveTargetTests : IDisposable
         return (engine, root, db.ConnectionString);
     }
 
-    private sealed record Setup(BusEngine Target, FakeCloud Cloud, TeamMoveTarget Move, string StateDir, string PackageFile, byte[] Key, string Hash, string Uid, int Parts);
+    private sealed record Setup(BusEngine Target, FakeCloud Cloud, TeamMoveTarget Move, string StateDir, string PackageFile, byte[] Key, string Hash, string Uid, int Parts)
+    {
+        /// <summary>The source computer, holding team Alpha.</summary>
+        public BusEngine Source { get; init; } = null!;
+    }
 
     /// <summary>A source computer's team "Alpha", exported and sealed as the cloud would hold it; and a target computer.</summary>
     private async Task<Setup> NewTarget(int extraMegabytes = 0)
@@ -106,11 +110,115 @@ public class TeamMoveTargetTests : IDisposable
         var (target, _, _) = await NewEngine("target");
         var stateDir = Path.Combine(_dir, "target", "data", "moves-in");
         var move = new TeamMoveTarget(target, cloud, stateDir) { ProgressInterval = TimeSpan.Zero };
-        return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts);
+        return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts) { Source = source };
     }
 
-    private static Task<bool> Start(Setup s) =>
-        s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), s.Cloud.Parts.Values.Sum(p => (long)p.Length), s.Parts, s.Hash);
+    private static Task<bool> Start(Setup s, bool goAheadAnyway = false) =>
+        s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), s.Cloud.Parts.Values.Sum(p => (long)p.Length), s.Parts, s.Hash, goAheadAnyway: goAheadAnyway);
+
+    /// <summary>The agent CLIs team Alpha's members use: what the target's fake computer lacks until a test installs them.</summary>
+    private static List<string> ClisOf(Setup s) =>
+        [.. TeamPackageImport.NeedsOfFile(s.PackageFile).Needs.Agents.Select(a => a.Cli).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    [Fact]
+    public async Task Preview_TheTargetChecksTheSourcesNeeds_BeforeTheSourcePausesAnything()
+    {
+        var s = await NewTarget();
+        var probe = new FakeDependencyProbe();
+        s.Target.DependencyProbe = probe;
+        // The export that made the parts left the source's team paused; the person resumed it before moving.
+        await s.Source.ResumeTeamAsync("Alpha", Ct);
+        var sourceMove =new TeamMoveSource(s.Source, new NoSourceCloud(), Path.Combine(_dir, "src-state"));
+        var sourceLink = new TeamMoveLink(sourceMove, () => true);
+        var targetLink = new TeamMoveLink(new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "tgt-src-state")), () => true, null, s.Move);
+
+        // The cloud asks the source first, then relays its needs and repoNames to the target.
+        var asSource = await sourceLink.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "1", ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
+        Assert.True(asSource["ok"]!.GetValue<bool>());
+        Assert.IsType<JsonObject>(asSource["needs"]);
+        Assert.IsType<JsonArray>(asSource["repoNames"]);
+        var asTarget = await targetLink.HandleAsync(new JsonObject
+        {
+            ["type"] = "teams.movePreview", ["id"] = "2", ["teamUid"] = s.Uid, ["role"] = "target",
+            ["needs"] = asSource["needs"]!.DeepClone(), ["repoNames"] = asSource["repoNames"]!.DeepClone(),
+        }, Ct);
+        Assert.True(asTarget["ok"]!.GetValue<bool>());
+        var dependencies = asTarget["dependencies"]!.AsObject();
+        Assert.False(dependencies["ready"]!.GetValue<bool>());
+        Assert.Equal(ClisOf(s).Order(StringComparer.OrdinalIgnoreCase),
+            dependencies["missing"]!.AsArray().Select(m => m!["name"]!.GetValue<string>()).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Contains(probe.Asked, a => a.StartsWith("cli:", StringComparison.Ordinal));
+
+        // Nothing on the source moved: the team is not paused and no move is open there.
+        Assert.False(Assert.Single(await s.Source.TeamsAsync(Ct)).Paused);
+        Assert.Empty(sourceMove.OpenMoveIds());
+
+        // Check again: the preview asked again sees what was installed since.
+        foreach (var cli in ClisOf(s)) { probe.InstalledClis.Add(cli); probe.SignedInClis.Add(cli); }
+        var again = await s.Move.PreviewAsync(s.Uid, null, Ct, TeamNeeds.Parse(asSource["needs"]!.ToJsonString()), ["main"]);
+        Assert.True(again["dependencies"]!["ready"]!.GetValue<bool>());
+
+        // A cloud that relays no needs gets no check.
+        Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct))["dependencies"]);
+    }
+
+    [Fact]
+    public async Task Import_WhileSomethingIsMissing_FailsTheMoveBeforeImporting()
+    {
+        var s = await NewTarget();
+        s.Target.DependencyProbe = new FakeDependencyProbe();
+
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        var refused = Assert.Single(s.Cloud.Readies);
+        Assert.False(refused.Ok);
+        Assert.Equal([TeamDependencyCheck.MissingCode], refused.Failed);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+    }
+
+    [Fact]
+    public async Task Import_WithGoAheadAnyway_ImportsWhatIsMissingToo_AndWritesTheChecklist()
+    {
+        var s = await NewTarget();
+        var probe = new FakeDependencyProbe();
+        s.Target.DependencyProbe = probe;
+
+        var link = new TeamMoveLink(new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "src-state")), () => true, null, s.Move);
+        var accepted = await link.HandleAsync(new JsonObject
+        {
+            ["type"] = "teams.moveImport", ["id"] = "1", ["moveId"] = MoveId, ["contentKey"] = Convert.ToBase64String(s.Key),
+            ["bytes"] = 1000L, ["parts"] = s.Parts, ["manifestHash"] = s.Hash, ["goAheadAnyway"] = true,
+        }, Ct);
+        Assert.True(accepted["accepted"]!.GetValue<bool>());
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        Assert.True(Assert.Single(s.Cloud.Readies).Ok);
+
+        // The moved team's checklist lists the CLIs this computer lacks, and an item clears once the probe finds it.
+        var team = Assert.Single(await s.Target.TeamsAsync(Ct));
+        var items = await s.Target.ReadyChecklistAsync(team.Id, Ct);
+        Assert.Equal(ClisOf(s).Order(StringComparer.OrdinalIgnoreCase), items.Select(i => i.Name).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.All(items, i => Assert.Equal(TeamReadyChecklist.CliMissing, i.Kind));
+        foreach (var cli in ClisOf(s)) probe.InstalledClis.Add(cli);
+        Assert.Empty(await s.Target.ReadyChecklistAsync(team.Id, Ct));
+    }
+
+    [Fact]
+    public async Task Import_WhenNothingIsMissing_GoesAheadWithoutTheFlag()
+    {
+        var s = await NewTarget();
+        var probe = new FakeDependencyProbe();
+        foreach (var cli in ClisOf(s)) { probe.InstalledClis.Add(cli); probe.SignedInClis.Add(cli); }
+        s.Target.DependencyProbe = probe;
+
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.True(Assert.Single(s.Cloud.Readies).Ok);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        Assert.Empty(s.Target.ReadyChecklist.Stored(Assert.Single(await s.Target.TeamsAsync(Ct)).Id));
+    }
 
     [Fact]
     public async Task Import_DownloadsOpensAndImports_TheTeamLandsPaused_AndTheCloudIsToldReady()

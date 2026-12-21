@@ -34,6 +34,9 @@ internal static class TeamPackageSchema
         ["sessions"] = "agent sessions are not resumed on another computer",
         ["wakes"] = "wakes are made again by the target",
         ["script_tells"] = "scripts are shared by the whole computer",
+        ["team_ready_items"] = "the checklist is of this computer; the target writes its own",
+        ["host_task_approvals"] = "approvals go in the manifest's approvals as pins, checked again on the target before any run",
+        ["team_folders"] = "folder allows go in the manifest's approvals by binding and are mapped again on the target",
     };
 
     private static readonly HashSet<TeamDataGroup> CarriedGroups =

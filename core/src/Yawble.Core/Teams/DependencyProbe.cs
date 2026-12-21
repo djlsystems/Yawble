@@ -28,8 +28,11 @@ public interface IDependencyProbe
     /// <summary>Whether a Connection of that name exists here for the team.</summary>
     bool ConnectionExists(long teamId, string name);
 
-    /// <summary>Whether a folder binding can be mapped to a folder that exists here.</summary>
-    bool FolderMappable(string binding);
+    /// <summary>Whether the team's folder binding can be mapped to a folder that exists here.</summary>
+    bool FolderMappable(long teamId, string binding);
+
+    /// <summary>Whether an agent CLI here offers a model; true when this computer cannot tell.</summary>
+    bool ModelKnown(string cli, string model);
 }
 
 /// <summary>The toolchains a team's programs can name, how a version is compared, and the plain fix for a missing one.</summary>
@@ -113,14 +116,15 @@ public static class Toolchains
 }
 
 /// <summary>
-/// The real probe: the PATH, each toolchain's own "--version", the agent CLIs' detection, the person's Connections and the
-/// team's bindings. A toolchain's answer is kept for a minute, so a program checked often does not start a process each time.
+/// The real probe: the PATH, each toolchain's own "--version", the agent CLIs' detection, the person's Connections, the
+/// team's bindings and, when given, the CLIs' model lists. A toolchain's answer is kept for a minute, so a program checked often does not start a process each time.
 /// </summary>
 public sealed class DependencyProbe(
     Func<string, DetectedCli?>? detectedCli = null,
     Func<long, string, bool>? connectionExists = null,
-    Func<string, string?>? bindingPath = null,
-    TimeProvider? clock = null) : IDependencyProbe
+    Func<long, string, string?>? bindingPath = null,
+    TimeProvider? clock = null,
+    Func<string, string, bool>? modelKnown = null) : IDependencyProbe
 {
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
@@ -226,9 +230,12 @@ public sealed class DependencyProbe(
 
     public bool ConnectionExists(long teamId, string name) => connectionExists?.Invoke(teamId, name) ?? false;
 
-    public bool FolderMappable(string binding)
+    /// <summary>The team's binding maps to a folder that exists here; with no binding lookup, the binding is read as the path.</summary>
+    public bool FolderMappable(long teamId, string binding)
     {
-        var path = bindingPath is null ? binding : bindingPath(binding);
+        var path = bindingPath is null ? binding : bindingPath(teamId, binding);
         return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && Directory.Exists(path);
     }
+
+    public bool ModelKnown(string cli, string model) => modelKnown?.Invoke(cli, model) ?? true;
 }

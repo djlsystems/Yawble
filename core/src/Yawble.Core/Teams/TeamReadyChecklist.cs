@@ -93,7 +93,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             case CliMissing:
                 return Probe.CliInstalled(item.Name) ? null : item;
             case PathToMap:
-                return Probe.FolderMappable(item.Name) ? null : item;
+                return Probe.FolderMappable(teamId, item.Name) ? null : item;
             case ProgramWaitingKind:
                 if (WaitingOf is null) return item;
                 return WaitingOf(teamId, item.Name) is { } waiting ? item with { Fails = Capital(waiting) } : null;
@@ -131,7 +131,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
                 items.Add(new ReadyItem(SignIn, cli.Key, $"{members} cannot run: the {cli.Key} CLI is not signed in", $"sign in to the {cli.Key} CLI"));
         }
         foreach (var f in needs.Folders.Where(f => !string.IsNullOrWhiteSpace(f.Binding)))
-            if (!probe.FolderMappable(f.Binding))
+            if (!probe.FolderMappable(teamId, f.Binding))
                 items.Add(new ReadyItem(PathToMap, f.Binding, $"what uses the folder {f.Binding} cannot reach it",
                     f.SourcePath.Length > 0 ? $"map the folder {f.Binding} (it was {f.SourcePath}) to a folder on this computer" : $"map the folder {f.Binding} to a folder on this computer"));
         foreach (var p in needs.Programs)
