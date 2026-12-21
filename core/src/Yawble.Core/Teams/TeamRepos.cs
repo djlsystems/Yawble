@@ -771,6 +771,13 @@ public sealed partial class TeamRepos
             error => UpdateClone(member.Id, "last_error = $e", ("$e", error)),
             sha => UpdateClone(member.Id, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
             recordEvents: true, deliverableId);
+        // The Manager's clone of a repository set to never open pull requests is where the base branch moves (the
+        // Manager merges there); that branch comes back too. With pull requests on auto the base is never fetched back.
+        if (member.Role == MemberRole.Manager && NoPullRequests(member.TeamId, null))
+        {
+            var baseError = await FetchBaseAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, ct);
+            if (baseError is not null && result.Error is null) result = result with { Error = baseError };
+        }
         if (result.Error is not null) return result;
         // The team's other writable repositories: their branches come back the same way. A failure is reported with
         // the repository's name; it never hides the primary's result.
@@ -920,6 +927,79 @@ public sealed partial class TeamRepos
         {
             gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Brings the Manager clone's base branch into the team repository when it is a fast-forward of the team
+    /// repository's own (or the team has none yet): the fetched tip waits at the staging ref, then <see cref="LandBaseAsync"/>
+    /// moves the branch. A clone that is behind or level changes nothing. A base that is not a fast-forward stays parked at
+    /// the staging ref and the team's sync note says so. Returns an error text or null.
+    /// </summary>
+    private async Task<string?> FetchBaseAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, CancellationToken ct)
+    {
+        var gitDir = Path.Combine(clonePath, ".git");
+        if (CloneGitDirProblem(clonePath) is not null) return null; // the branch fetch-back reports it
+        var gate = _teamLocks.GetOrAdd(member.TeamId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var refName = "refs/heads/" + baseBranch;
+            var listed = await Git.FetchLocalAsync(repoPath, ["ls-remote", StrictUploadPack, "--", gitDir, refName], ct);
+            if (listed.ExitCode != 0) return "could not read the clone's " + baseBranch + ": " + listed.Stderr;
+            var sha = listed.Stdout.Split('\t', 2)[0].Trim();
+            if (sha.Length == 0) return null;
+            var current = await RevAsync(repoPath, refName, ct);
+            if (current == sha)
+            {
+                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                return null;
+            }
+            var staging = FetchStagingPrefix + baseBranch;
+            var fetched = await Git.FetchLocalAsync(repoPath,
+                ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+{refName}:{staging}"], ct);
+            if (fetched.ExitCode != 0) return "could not fetch the clone's " + baseBranch + ": " + fetched.Stderr;
+            var (error, parked) = await LandBaseAsync(member, repoPath, baseBranch, sha, ct);
+            if (error is null)
+            {
+                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                return null;
+            }
+            if (parked)
+            {
+                // The diverged base replaces any earlier line for the same base (its sha may differ); other parked texts are added once.
+                if (IsBaseNotLandedLine(error, baseBranch)) SetBaseNotLanded(member.TeamId, baseBranch, error);
+                else AddSyncNote(member.TeamId, error);
+            }
+            Logs.Diag.Warning("teams", $"{member.Qualified}: {error}", ("team", member.Team), ("member", member.Qualified), ("branch", baseBranch), ("repo", repoPath));
+            return parked ? null : error;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Lands a fetched base tip (at the staging ref) on the base branch only as a fast-forward, a compare-and-swap
+    /// update-ref. A clone that is behind leaves the branch alone. Not a fast-forward: nothing moves, and the work is
+    /// parked at the staging ref (Parked true). Returns null, or why it did not land. The caller holds the team lock.
+    /// </summary>
+    private async Task<(string? Error, bool Parked)> LandBaseAsync(MemberRef member, string repoPath, string baseBranch, string sha, CancellationToken ct)
+    {
+        var refName = "refs/heads/" + baseBranch;
+        var current = await RevAsync(repoPath, refName, ct);
+        if (current == sha) return (null, false);
+        if (current is not null && await IsAncestorAsync(repoPath, sha, current, ct)) return (null, false);
+        if (current is not null && !await IsAncestorAsync(repoPath, current, sha, ct))
+            return (BaseNotLandedText(baseBranch, current), true);
+        if (current is not null && await CheckedOutAnywhereAsync(repoPath, baseBranch, ct) is { } where)
+            return ($"{baseBranch} is checked out in {where}, so the app did not update it; the Manager's {baseBranch} is at {FetchStagingPrefix}{baseBranch}", true);
+        var newCommits = await Git.RunAsync(repoPath, ct, "log", CommitAttribution.LogFormat, sha, "--not", "--branches", "--");
+        if (CommitAttribution.ParseLog(newCommits) is { Count: > 0 } attributed)
+            return (CommitAttribution.RefusalText(member.Name, baseBranch, attributed), false);
+        var update = await Git.TryRunAsync(repoPath, ["update-ref", "-m", "fetch back " + member.Qualified, refName, sha, current ?? ""], ct);
+        return update.ExitCode == 0 ? (null, false)
+            : ($"{baseBranch} moved while the Manager's was being brought in; it is at {FetchStagingPrefix}{baseBranch}", true);
     }
 
     /// <summary>Where a member's fetched branch lands first (refs/sandbox/fetch/&lt;branch&gt;): the host's, never in the bundle.</summary>
@@ -1509,7 +1589,7 @@ public sealed partial class TeamRepos
         var repo = RepoOf(member.TeamId);
         if (repo is null || !Directory.Exists(repo.Path)) return TeamPublishReport.None;
         if (!PushesToOrigin(member.TeamId)) return TeamPublishReport.None; // the person turned pushing off for this team
-        var report = await PublishRepoAsync(member, repo.Path, repo.BaseBranch, ct);
+        var report = await PublishRepoAsync(member, repo.Path, repo.BaseBranch, ct, publishBase: NoPullRequests(member.TeamId, null));
         // What reached origin is a Monitor code event (the primary repository's branches).
         if (report.Result is TeamPublishResult.Published or TeamPublishResult.Rejected or TeamPublishResult.PushFailed)
             await RecordPushedAsync(member, repo.Path, report.Result == TeamPublishResult.Published ? report.Branches : report.Published ?? [], deliverableId, ct);
@@ -1519,7 +1599,11 @@ public sealed partial class TeamRepos
         return report;
     }
 
-    private async Task<TeamPublishReport> PublishRepoAsync(MemberRef member, string repoPath, string baseBranch, CancellationToken ct)
+    /// <param name="publishBase">
+    /// True only for a repository set to never open pull requests: its base branch is then pushed too, when origin's copy
+    /// is an ancestor of it (a fast-forward; never forced), since nothing else would carry the merged work to origin.
+    /// </param>
+    private async Task<TeamPublishReport> PublishRepoAsync(MemberRef member, string repoPath, string baseBranch, CancellationToken ct, bool publishBase = false)
     {
         var repo = (Path: repoPath, BaseBranch: baseBranch);
         var gate = _teamLocks.GetOrAdd(member.TeamId, _ => new SemaphoreSlim(1, 1));
@@ -1531,10 +1615,22 @@ public sealed partial class TeamRepos
 
             var branches = (await Git.RunAsync(repo.Path, ct, "for-each-ref", "--format=%(refname:short)", "refs/heads/"))
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Where(b => !NeverPublished.Contains(b) && !string.Equals(b, repo.BaseBranch, StringComparison.Ordinal));
+                .Where(b => (!NeverPublished.Contains(b) && !string.Equals(b, repo.BaseBranch, StringComparison.Ordinal))
+                    || (publishBase && string.Equals(b, repo.BaseBranch, StringComparison.Ordinal)));
             var unpublished = new List<string>();
             foreach (var branch in branches)
             {
+                if (publishBase && string.Equals(branch, repo.BaseBranch, StringComparison.Ordinal))
+                {
+                    // Only a fast-forward of origin's copy (or a base origin lacks); anything else is the person's.
+                    // While the Manager clone's base waits at the staging ref, diverged from this one, nothing is pushed for it.
+                    if (await BaseNotLandedLineAsync(repo.Path, branch, ct) is not null) continue;
+                    var local = await RevAsync(repo.Path, "refs/heads/" + branch, ct);
+                    var remote = await RevAsync(repo.Path, "refs/remotes/origin/" + branch, ct);
+                    if (local is not null && local != remote && (remote is null || await IsAncestorAsync(repo.Path, remote, local, ct)))
+                        unpublished.Add(branch);
+                    continue;
+                }
                 // A local question first: commits on the branch that no remote-tracking ref has.
                 var ahead = await Git.TryRunAsync(repo.Path, ["rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes=origin"], ct);
                 var isAhead = ahead.ExitCode != 0 || ahead.Stdout != "0";
