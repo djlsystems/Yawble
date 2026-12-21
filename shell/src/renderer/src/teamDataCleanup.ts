@@ -13,10 +13,10 @@ export const EXAMPLES = 5;
 
 export const countText = (n: number): string => n.toLocaleString('en-US');
 const entries = (n: number) => `${countText(n)} ${n === 1 ? 'entry' : 'entries'}`;
-const sizeWords = (bytes: number) => estimateText(bytes).replace(/^about /, '') || '0 bytes';
+export const sizeWords = (bytes: number) => estimateText(bytes).replace(/^about /, '') || '0 bytes';
 
-/** "Removing temp…", "Removing folder…". */
-export const removingText = (op: CleanupOp): string => `Removing ${op.kinds.join(', ')}…`;
+/** "Removing temp…", "Removing folder…", "Removing large home entry…". */
+export const removingText = (op: CleanupOp): string => `Removing ${op.kinds.map((k) => (k === 'homeEntry' ? 'large home entry' : k)).join(', ')}…`;
 
 /** "3.2 GB removed (4,409 entries)"; empty until something was removed. */
 export function removedSoFar(op: CleanupOp): string {
