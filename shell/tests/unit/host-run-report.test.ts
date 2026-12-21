@@ -100,9 +100,84 @@ describe('the report pane of a host run', () => {
     expect(q('[data-test="host-run-usual"]')!.getAttribute('data-percent')).toBe('80');
   });
 
-  it('an ended run says how long it took against the usual', async () => {
-    await open(view({ state: 'done', text: 'exit 0', endedAt: '2026-12-05T10:12:00Z' }), report({ state: 'done', usualMs: 15 * 60_000 }));
-    expect(q('[data-test="host-run-usual-text"]')!.textContent).toBe('took 12m 00s, usually 15m 00s');
+  it('an ended run: "took" once (in the header), the usual time without a part-filled bar', async () => {
+    await open(view({ state: 'done', text: 'exit 0', exitCode: 0, endedAt: '2026-12-05T10:12:00Z' }), report({ state: 'done', usualMs: 15 * 60_000 }));
+    expect(q('[data-test="host-run-elapsed"]')!.textContent).toBe('took 12m 00s');
+    expect(q('[data-test="host-run-usual-text"]')!.textContent).toBe('usually 15m 00s');
+    expect(q('[data-test="host-run-usual"] .bar')).toBeNull();
+    expect(q('[data-test="host-run-usual"]')!.getAttribute('data-percent')).toBe('100');
+    expect(q('[role="progressbar"]')).toBeNull();
+    expect(document.body.textContent!.match(/took /g)).toHaveLength(1);
+  });
+
+  it('an ended run with no usual time and no progress: no second "took" from the pane', async () => {
+    await open(view({ state: 'done', text: 'exit 0', exitCode: 0, endedAt: '2026-12-05T10:12:00Z' }), report({ state: 'done' }));
+    expect(q('[data-test="host-run-plain-elapsed"]')).toBeNull();
+    expect(document.body.textContent!.match(/took /g)).toHaveLength(1);
+  });
+
+  it('every count in the pane has a thousands separator: progress, passed, failed, skipped and the failures count', async () => {
+    await open(view({ state: 'done', text: 'exit 1', exitCode: 1, endedAt: '2026-12-05T10:12:00Z' }), report({
+      state: 'done', progress: { done: 1412, total: 2380, unit: 'tests' },
+      result: { outcome: 'failed', passed: 2376, failed: 1004, skipped: 1200 },
+      failures: Array.from({ length: 1004 }, (_, i) => `Failed T${i}`),
+    }));
+    expect(q('[data-test="host-run-progress-text"]')!.textContent).toBe('1,412 of 2,380 tests');
+    expect(q('[data-test="host-run-passed"]')!.textContent).toBe('2,376 passed');
+    expect(q('[data-test="host-run-failed"]')!.textContent).toBe('1,004 failed');
+    expect(q('[data-test="host-run-skipped"]')!.textContent).toBe('1,200 skipped');
+    expect(q('[data-test="host-run-report-failures"] h3')!.textContent).toBe('Failures (1,004)');
+  });
+
+  it('a failed run: the header state and the outcome are both the bad (red) tone', async () => {
+    await open(view({ state: 'done', text: 'exit 1', exitCode: 1, endedAt: '2026-12-05T10:12:00Z' }), report({
+      state: 'done', result: { outcome: 'failed', passed: 1, failed: 1, skipped: 0 },
+    }));
+    expect(q('[data-test="host-run-state"]')!.classList.contains('bad')).toBe(true);
+    expect(q('[data-test="host-run-outcome"]')!.classList.contains('bad')).toBe(true);
+    const dialog = readFileSync(resolve(__dirname, '../../src/renderer/src/components/HostRunDialog.vue'), 'utf8');
+    const pane = readFileSync(resolve(__dirname, '../../src/renderer/src/components/HostRunReport.vue'), 'utf8');
+    expect(dialog.slice(dialog.indexOf('<style'))).toMatch(/\.bad \{ color: var\(--bad\); \}/);
+    expect(pane.slice(pane.indexOf('<style'))).toMatch(/\.bad \{ color: var\(--bad\); \}/);
+  });
+
+  it('the running step of a running run is marked: a dot, "running" and the running class; finished steps are not', async () => {
+    vi.setSystemTime(new Date('2026-12-05T10:05:30Z'));
+    await open(view(), report({ steps: [
+      { name: 'build', startedAt: '2026-12-05T10:00:00Z', endedAt: '2026-12-05T10:02:00Z', durationMs: 120_000 },
+      { name: 'test', startedAt: '2026-12-05T10:02:00Z', endedAt: null, durationMs: null },
+    ] }));
+    const rows = all('[data-test="host-run-step"]');
+    expect(rows[0]!.classList.contains('running')).toBe(false);
+    expect(rows[0]!.querySelector('[data-test="host-run-step-dot"]')).toBeNull();
+    expect(rows[0]!.querySelector('[data-test="host-run-step-running"]')).toBeNull();
+    expect(rows[1]!.classList.contains('running')).toBe(true);
+    expect(rows[1]!.querySelector('[data-test="host-run-step-dot"]')).not.toBeNull();
+    expect(rows[1]!.querySelector('[data-test="host-run-step-running"]')!.textContent).toBe('running');
+    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/HostRunReport.vue'), 'utf8');
+    const css = src.slice(src.indexOf('<style'));
+    expect(css).toMatch(/\.steps li\.running \.sname \{ font-weight: 600; \}/);
+    expect(css).toMatch(/\.dot \{[^}]*background: var\(--accent\)/);
+  });
+
+  it('an ended run with a step that never ended: not marked as running', async () => {
+    await open(view({ state: 'stopped', text: 'stopped by you', endedAt: '2026-12-05T10:12:00Z' }), report({ state: 'stopped', steps: [
+      { name: 'test', startedAt: '2026-12-05T10:02:00Z', endedAt: null, durationMs: null },
+    ] }));
+    expect(q('[data-test="host-run-step"]')!.classList.contains('running')).toBe(false);
+    expect(q('[data-test="host-run-step-running"]')).toBeNull();
+  });
+
+  it('a failure message keeps its newlines: its own pre-wrap block that wraps anywhere', async () => {
+    const message = 'Assert.Equal() Failure\nExpected: 1\nActual:   2';
+    await open(view({ state: 'done', text: 'exit 1', exitCode: 1 }), report({
+      state: 'done', resultsFile: { format: 'trx', passed: 0, failed: 1, skipped: 0, failures: [{ name: 'Suite.T', message }] },
+    }));
+    const m = q('[data-test="host-run-report-failure-message"]')!;
+    expect(m.textContent).toBe(message);
+    expect(m.classList.contains('fmsg')).toBe(true);
+    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/HostRunReport.vue'), 'utf8');
+    expect(src.slice(src.indexOf('<style'))).toMatch(/\.fmsg \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere/);
   });
 
   it('steps with durations; a running step counts on from its start', async () => {
