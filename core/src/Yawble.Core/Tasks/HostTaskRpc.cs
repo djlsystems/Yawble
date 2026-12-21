@@ -47,7 +47,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(RunId(p)) },
                 "tasks.stop" => await StopAsync(RunId(p)),
                 "tasks.run" => tasks.View(RunId(p)),
-                RunReportMethod => tasks.RunReport(RunId(p)),
+                "hostTasks.runReport" => tasks.RunReport(RunId(p)),
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),

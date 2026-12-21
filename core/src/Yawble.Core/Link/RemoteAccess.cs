@@ -17,6 +17,8 @@ public static class RemoteAccess
         "guardrail.", "agents.", "runs.", "concierge.", "board.", "backlog.", "integrations.", "tasks.",
         // A card's or a deliverable's timeline (the cloud's detail dialog).
         "timeline.get",
+        // A host task run's report (its events and results), read by any viewer; the other hostTasks methods stay on the computer.
+        "hostTasks.runReport",
         "ops.backups",
         // Network asks: listed and answered like the other policy changes (policy. is a screen prefix above).
         "network.",
