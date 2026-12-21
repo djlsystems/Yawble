@@ -112,6 +112,9 @@ public sealed partial class BusScreens
     /// <summary>Every team's uid and key for a screen (a call that names a team by its uid, an identifier that starts with its key): read without the gate.</summary>
     public Task<IReadOnlyList<TeamKeyRow>> TeamKeysForScreenAsync(CancellationToken ct = default) => ReadRowsAsync(store => store.TeamKeys(), ct);
 
+    /// <summary>Whether the Kill Switch holds the teams, for a screen (app.overview, polled): read without the gate.</summary>
+    public Task<bool> KillHeldForScreenAsync(CancellationToken ct = default) => ReadRowsAsync(store => store.KillHeld(), ct);
+
     /// <summary>The same members for a screen (the cloud dashboard's summary): read without the gate.</summary>
     public Task<IReadOnlySet<long>> ScriptMemberIdsForScreenAsync(CancellationToken ct = default) => ReadRowsAsync(store => store.ScriptMemberIds(), ct);
 
