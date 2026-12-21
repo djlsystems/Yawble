@@ -210,7 +210,7 @@ public class RemoteIdCallsTests
         "teams.makeMainPreview", "teams.makeMain", "skills.versions", "teams.lessons", "triggers.list",
         "scripts.list", "scripts.duplicate", "scripts.enable", "scripts.disable", "scripts.runs",
         "teams.agents", "teams.bottleneck", "teams.get", "teams.resume", "teams.quiet", "teams.drainStatus", "teams.readWebSites", "teams.env",
-        "teams.secretsManifest", "teams.approvals", "teams.exportEstimate", "teams.hireList", "teams.rename", "teams.setKey", "teams.releaseKey",
+        "teams.secretsManifest", "teams.readyChecklist", "teams.approvals", "teams.exportEstimate", "teams.hireList", "teams.rename", "teams.setKey", "teams.releaseKey",
         "teams.setEnv", "teams.addApproval", "teams.removeApproval", "teams.delete",
     ]);
 
