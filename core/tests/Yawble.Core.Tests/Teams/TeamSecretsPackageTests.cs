@@ -163,6 +163,131 @@ public class TeamSecretsPackageTests : IDisposable
         string.Join("\n", Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".yawble-team", StringComparison.Ordinal))
             .Select(f => { try { return Encoding.UTF8.GetString(File.ReadAllBytes(f)); } catch (IOException) { return ""; } }));
 
+    // ------------------------------------------------------------------ byte-level scans (UTF-8 and UTF-16LE)
+
+    private static readonly (string Label, string Value)[] Labelled = [("EnvValue", EnvValue), ("ApiKey", ApiKey), ("OAuthToken", OAuthToken), ("Pass", Pass)];
+    private static readonly (string Label, Encoding Encoding)[] Encodings = [("UTF-8", Encoding.UTF8), ("UTF-16LE", Encoding.Unicode)];
+
+    /// <summary>The first secret marker found in the raw bytes, as "encoding label" (never the value itself), or null.</summary>
+    private static string? FindValue(byte[] bytes)
+    {
+        foreach (var (label, value) in Labelled)
+            foreach (var (name, encoding) in Encodings)
+                if (bytes.AsSpan().IndexOf(encoding.GetBytes(value)) >= 0) return $"{name} {label}";
+        return null;
+    }
+
+    private static void AssertNoValueBytes(byte[] bytes, string where)
+    {
+        var hit = FindValue(bytes);
+        Assert.True(hit is null, $"secret marker {hit} found in {where}");
+    }
+
+    /// <summary>The package file's own bytes and every entry's raw (decompressed) bytes; plus the existing UTF-8 text check.</summary>
+    private static void AssertNoValueInPackage(string file)
+    {
+        AssertNoValue(AllText(file));
+        AssertNoValueBytes(File.ReadAllBytes(file), Path.GetFileName(file));
+        using var zip = ZipFile.OpenRead(file);
+        foreach (var e in zip.Entries)
+        {
+            using var s = e.Open();
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            AssertNoValueBytes(ms.ToArray(), $"{Path.GetFileName(file)}!{e.FullName}");
+        }
+    }
+
+    /// <summary>Every file under the folder (packages left out, as in <see cref="Everything"/>), byte by byte; plus the existing UTF-8 text check.</summary>
+    private static void AssertNoValueInTree(string folder)
+    {
+        AssertNoValue(Everything(folder));
+        foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".yawble-team", StringComparison.Ordinal)))
+        {
+            byte[] bytes;
+            try { bytes = File.ReadAllBytes(f); } catch (IOException) { continue; }
+            AssertNoValueBytes(bytes, Path.GetRelativePath(folder, f));
+        }
+    }
+
+    /// <summary>
+    /// The core log and the audit rows: the existing text check, the log's bytes, and each audit row's columns as the database
+    /// stores them (CAST AS BLOB), so a value written as UTF-16 text is found too.
+    /// </summary>
+    private static void AssertNoValueInLog(Pc pc)
+    {
+        AssertNoValue(pc.AllLog);
+        string[] log;
+        lock (pc.Log) log = [.. pc.Log];
+        AssertNoValueBytes(Encoding.UTF8.GetBytes(string.Join("\n", log)), "core log");
+        AssertNoValueBytes(AuditBytes(pc.Db.ConnectionString), "audit_log rows");
+    }
+
+    private static byte[] AuditBytes(string connectionString)
+    {
+        using var c = new SqliteConnection(connectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT CAST(at AS BLOB), CAST(via AS BLOB), CAST(user_name AS BLOB), CAST(client AS BLOB), CAST(method AS BLOB), CAST(target AS BLOB), CAST(outcome AS BLOB) FROM audit_log;";
+        using var r = cmd.ExecuteReader();
+        using var all = new MemoryStream();
+        while (r.Read())
+            for (var i = 0; i < r.FieldCount; i++)
+                if (!r.IsDBNull(i)) { all.Write((byte[])r.GetValue(i)); all.WriteByte(0x0A); }
+        return all.ToArray();
+    }
+
+    [Fact]
+    public void TheAuditScan_FindsAValueStoredAsUtf16Text()
+    {
+        using var db = new TempDb();
+        using (var c = new SqliteConnection(db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO audit_log (at, via, method, target, outcome) VALUES ('2026-01-01', 'app', 'teams.exportStart', $t, 'ok');";
+            // The value's UTF-16LE bytes read as Latin-1 characters: stored as text, NULs and all.
+            cmd.Parameters.AddWithValue("$t", Encoding.Latin1.GetString(Encoding.Unicode.GetBytes(ApiKey)));
+            cmd.ExecuteNonQuery();
+        }
+        var bytes = AuditBytes(db.ConnectionString);
+        Assert.Equal("UTF-16LE ApiKey", FindValue(bytes));
+    }
+
+    [Fact]
+    public void TheByteScan_FindsAPlantedValue_InUtf16AndUtf8_AndNothingInCleanBytes()
+    {
+        byte[] Planted(Encoding e, string v) => [.. Encoding.UTF8.GetBytes("noise before "), .. e.GetBytes(v), .. Encoding.UTF8.GetBytes(" noise after")];
+
+        Assert.Null(FindValue(Encoding.UTF8.GetBytes("nothing secret here")));
+        Assert.Null(FindValue(Encoding.Unicode.GetBytes("nothing secret here")));
+        foreach (var (label, value) in Labelled)
+        {
+            Assert.Equal($"UTF-16LE {label}", FindValue(Planted(Encoding.Unicode, value)));
+            Assert.Equal($"UTF-8 {label}", FindValue(Planted(Encoding.UTF8, value)));
+        }
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertNoValueBytes(Planted(Encoding.Unicode, ApiKey), "planted"));
+    }
+
+    [Fact]
+    public void ThePackageAndTreeScans_FindAUtf16Value_ThatTheUtf8TextCheckMisses()
+    {
+        var tree = Path.Combine(_dir, "planted-tree");
+        Directory.CreateDirectory(Path.Combine(tree, "sub"));
+        File.WriteAllBytes(Path.Combine(tree, "sub", "x.bin"), [.. Encoding.UTF8.GetBytes("head "), .. Encoding.Unicode.GetBytes(OAuthToken)]);
+        AssertNoValue(Everything(tree));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertNoValueInTree(tree));
+
+        var file = Path.Combine(_dir, "planted.yawble-team");
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Create))
+        {
+            using var s = zip.CreateEntry("manifest.json", CompressionLevel.Optimal).Open();
+            s.Write(Encoding.Unicode.GetBytes("{\"x\":\"" + EnvValue + "\"}"));
+        }
+        AssertNoValue(AllText(file));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertNoValueInPackage(file));
+    }
+
     // ------------------------------------------------------------------ the file
 
     [Fact]
@@ -181,8 +306,8 @@ public class TeamSecretsPackageTests : IDisposable
             Assert.Equal(["connection", "integrationToken", "teamEnv"], secrets.Select(s => s!["kind"]!.GetValue<string>()).Order(StringComparer.Ordinal).ToList());
             Assert.Contains(secrets, s => s!["name"]!.GetValue<string>() == "Stripe" && s["ref"]!.GetValue<string>() == "token");
         }
-        AssertNoValue(AllText(file));
-        AssertNoValue(source.AllLog);
+        AssertNoValueInPackage(file);
+        AssertNoValueInLog(source);
 
         var target = await Destination();
         var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
@@ -206,8 +331,8 @@ public class TeamSecretsPackageTests : IDisposable
         // Audit and log name each secret and who carried it, never a value or the passphrase.
         Assert.Contains("secret restored: teamEnv 'DB_PASSWORD'", target.AllLog);
         Assert.Contains("via file", target.AllLog);
-        AssertNoValue(target.AllLog);
-        AssertNoValue(Everything(_dir));
+        AssertNoValueInLog(target);
+        AssertNoValueInTree(_dir);
     }
 
     [Fact]
@@ -223,7 +348,7 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(["sign in again: GitHub"], result.Secrets.SignInAgain);
         Assert.Contains("sign in again: GitHub", result.Needs);
         Assert.Contains("secret token test failed", target.AllLog);
-        AssertNoValue(target.AllLog);
+        AssertNoValueInLog(target);
     }
 
     [Fact]
@@ -406,9 +531,9 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
         Assert.Empty(await target.Engine.TeamsAsync(Ct));
         Assert.False(Directory.Exists(Path.Combine(target.Root, "teams")));
-        AssertNoValue(Everything(target.Root));
-        AssertNoValue(Everything(staging));
-        AssertNoValue(target.AllLog);
+        AssertNoValueInTree(target.Root);
+        AssertNoValueInTree(staging);
+        AssertNoValueInLog(target);
     }
 
     [Fact]
@@ -431,7 +556,7 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.DoesNotContain(Pass, string.Join("\n", rows.Select(r => $"{r.Method} {r.Target} {r.Outcome} {r.User} {r.Client}")));
 
         await ExportWithSecrets(source, id);
-        AssertNoValue(source.AllLog);
+        AssertNoValueInLog(source);
     }
 
     [Fact]
@@ -545,8 +670,8 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal("uploaded", m.SourceMove.StateOf(MoveId));
         var package = PackageOf(m.SourceCloud);
         using (var zip = ZipFile.OpenRead(package)) Assert.NotNull(zip.GetEntry("secrets.sealed"));
-        AssertNoValue(AllText(package));
-        AssertNoValue(m.Source.AllLog);
+        AssertNoValueInPackage(package);
+        AssertNoValueInLog(m.Source);
 
         await StartImport(m);
         await m.TargetMove.WaitAsync(MoveId);
@@ -561,9 +686,9 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(ApiKey, m.Target.Conns.Secrets(m.Target.Conns.List().Single(c => c.Name == "Stripe").Id)["token"]);
         Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
         Assert.Contains("via move", m.Target.AllLog);
-        AssertNoValue(m.Target.AllLog);
+        AssertNoValueInLog(m.Target);
         Assert.Equal("active", m.TargetMove.Activate(MoveId));
-        AssertNoValue(Everything(m.Target.Root));
+        AssertNoValueInTree(m.Target.Root);
     }
 
     [Fact]
@@ -625,7 +750,7 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(["secrets_wrong_key"], ready.Failed);
         Assert.Empty(await m.Target.Engine.TeamsAsync(Ct));
         Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
-        AssertNoValue(Everything(m.Target.Root));
+        AssertNoValueInTree(m.Target.Root);
     }
 
     [Fact]
