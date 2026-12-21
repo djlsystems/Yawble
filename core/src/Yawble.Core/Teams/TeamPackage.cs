@@ -104,9 +104,11 @@ public static class TeamPackage
     /// <summary>
     /// Writes the team <paramref name="teamId"/> to <paramref name="destFile"/>: to a temporary name first, renamed when
     /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
-    /// drained by the caller.
+    /// drained by the caller. <paramref name="pins"/> is the pin of each host program's standing approval (by the entry's
+    /// name) that goes with the team; a program without one arrives with no approval.
     /// </summary>
-    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null, ExportOptions? options = null)
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null,
+        IReadOnlyDictionary<string, Tasks.CarriedPin>? pins = null, ExportOptions? options = null)
     {
         options ??= ExportOptions.Essentials;
         var partial = destFile + ".partial";
@@ -222,6 +224,8 @@ public static class TeamPackage
                     ["repos"] = repoList,
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
+                    ["approvals"] = TeamCarry.Collect(c, teamId, pins).ToJson(),
+                    ["needs"] = JsonNode.Parse(TeamCarry.Needs(c, teamId).ToJson()),
                     ["excluded"] = excluded,
                     ["leftOut"] = leftOut,
                     ["notCarried"] = skippedList,

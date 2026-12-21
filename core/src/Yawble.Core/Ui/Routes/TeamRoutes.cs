@@ -123,8 +123,17 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Read("teams.dataDiagnostics", async (p, ct) => DataReportJson(await bus.DataDiagnosticsAsync(await TeamIdAsync(p, ct), ct)));
         routes.Change("teams.dataCleanup", async (p, ct) => CleanupJson(await bus.DataCleanupAsync(await TeamIdAsync(p, ct), p.Str("member"),
             [.. (p["kinds"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")], ct)));
-        routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
-        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
+        // Both previews also answer dependencies: { ready, missing: [{kind, name, fix}] }, what this computer lacks for the team
+        // (TeamDependencyCheck); "Check again" is the preview asked again. importApply and importStart take goAheadAnyway: true;
+        // without it they are refused (dependencies_missing) while missing is not empty.
+        routes.Change("teams.importPreview", async (p, ct) =>
+        {
+            var preview = await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct);
+            var json = PreviewJson(preview);
+            json["dependencies"] = (await bus.ImportDependenciesAsync(preview, ct)).ToJson();
+            return json;
+        });
+        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, p.Flag("goAheadAnyway"))));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
@@ -133,13 +142,19 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // answers { opId }; both refuse "busy" while an op of that team (or an import) runs;
         // backgroundOps {} -> { ops: [Op] } (the running ones and the finished ones not yet dismissed); backgroundOp.cancel
         // { opId } -> { cancelled }; backgroundOp.dismiss { opId } -> { ok } (false for a running op). The teams.backgroundOps event
-        // goes out on every change. exportStart is a full viewer's on the Cloud Link; import, cancel and dismiss are desktop only.
+        // goes out on every change. exportStart (path optional, answers { opId, path }) may be called by a full viewer on the Cloud
+        // Link; importStart, cancel and dismiss work on the person's files: desktop only.
         routes.Change("teams.exportStart", async (p, ct) =>
         {
             var (opId, path) = await bus.StartExportToAsync(await TeamIdAsync(p, ct), p.OptStr("path"), ct, OptionsOf(p));
             return new JsonObject { ["opId"] = opId, ["path"] = path };
         });
-        routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name")) }));
+        // The dependency check may start a CLI: off the caller's thread.
+        routes.Change("teams.importStart", async (p, ct) =>
+        {
+            var (path, name, goAhead) = (p.Str("path"), p.OptStr("name"), p.Flag("goAheadAnyway"));
+            return new JsonObject { ["opId"] = await Task.Run(() => bus.StartImport(path, name, goAhead), ct) };
+        });
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
         routes.Change("teams.backgroundOp.dismiss", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = bus.BackgroundOps.Dismiss(p.Str("opId")) }));
@@ -172,7 +187,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // Team settings > Secrets this team uses: { env: [name], connections: [{uid, name, kind, fields: [{key, label, secret}]}],
         // agentClis: [name] }. Names only, for every caller: no value and no credential-store read.
         routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
-        routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
+        // kind secret, signIn, path, programWaiting or cliMissing. Each item is checked again on every read; empty: nothing to show.
+        routes.Read("teams.readyChecklist", async (p, ct) => Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(await TeamIdAsync(p, ct), ct)));
+        routes.Read("teams.approvals",async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
