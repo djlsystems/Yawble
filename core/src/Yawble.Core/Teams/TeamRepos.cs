@@ -642,7 +642,7 @@ public sealed partial class TeamRepos
     private async Task CloneIntoAsync(MemberRef member, string sourcePath, string baseBranch, string clone, string branch, CancellationToken ct)
     {
         const string origin = "team";
-        await Git.RunAsync(null, ct, "clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone);
+        await Git.CloneLocalOrThrowAsync(clone, ["clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone], ct);
         // The clone is ours until the first run: these are the only git commands ever run inside it.
         var hasOwnBranch = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{branch}"], ct)).ExitCode == 0;
         var hasBase = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{baseBranch}"], ct)).ExitCode == 0;

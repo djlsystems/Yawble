@@ -39,7 +39,7 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "half.txt", "half");
         AddRemote(checkout);
         var team = f.Repos.RepoOf(ada.TeamId)!.Path;
@@ -69,7 +69,7 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        await f.Repos.PrepareAsync(ada, Ct);
+        await f.PrepareAsync(ada, Ct);
         await f.Repos.FetchBackAllAsync([ada], Ct);
         var calls = GitCalls(f.Repos);
 
@@ -98,7 +98,7 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "half.txt", "half");
         AddRemote(checkout);
         var team = f.Repos.RepoOf(ada.TeamId)!.Path;
@@ -129,8 +129,8 @@ public class StartUpFetchBackTests
         using var capture = Diag.Capture(e => { lock (seen) seen.Add(e); });
         using var f = new TeamsFixture();
         var (_, ada, ben) = f.Team();
-        var adaCheckout = await f.Repos.PrepareAsync(ada, Ct);
-        var benCheckout = await f.Repos.PrepareAsync(ben, Ct);
+        var adaCheckout = await f.PrepareAsync(ada, Ct);
+        var benCheckout = await f.PrepareAsync(ben, Ct);
         Commit(adaCheckout, "a.txt", "a");
         Commit(benCheckout, "b.txt", "b");
         await f.Repos.FetchBackAllAsync([ada, ben], Ct);
@@ -166,9 +166,9 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "a.txt", "a");
-        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        await f.FetchedAsync(ada, Ct);
         var calls = GitCalls(f.Repos);
 
         // Git is asked for the clone's tip; that commit is the one already fetched, so nothing more is done.
@@ -184,9 +184,9 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "a.txt", "a");
-        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        await f.FetchedAsync(ada, Ct);
         var landed = f.Repos.Row(ada.Id)!.FetchedSha;
         // A commit the app refuses to bring in: it stays at the staging ref, and the branch does not move.
         File.WriteAllText(Path.Combine(checkout.ClonePath, "b.txt"), "b");
@@ -210,9 +210,9 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "a.txt", "a");
-        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        await f.FetchedAsync(ada, Ct);
         // A later fetch-back fails (the .git is out of place for a while) and leaves its error on the clone's row.
         var gitDir = Path.Combine(checkout.ClonePath, ".git");
         Directory.Move(gitDir, gitDir + ".aside");
@@ -233,7 +233,7 @@ public class StartUpFetchBackTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         Commit(checkout, "a.txt", "a");
         var head = AgentGit.Ok(checkout, "rev-parse", "HEAD");
 
@@ -271,8 +271,8 @@ public class StartUpFetchBackTests
         using var f = new TeamsFixture();
         var (_, alphaAda, _) = f.Team();
         var (_, betaAda, _) = f.Team("Beta");
-        Commit(await f.Repos.PrepareAsync(alphaAda, Ct), "a.txt", "a");
-        Commit(await f.Repos.PrepareAsync(betaAda, Ct), "b.txt", "b");
+        Commit(await f.PrepareAsync(alphaAda, Ct), "a.txt", "a");
+        Commit(await f.PrepareAsync(betaAda, Ct), "b.txt", "b");
 
         // Each team's first git waits until the other team's has begun: that happens only when both are under way at once.
         using var alphaBegan = new ManualResetEventSlim();
@@ -311,7 +311,7 @@ public class StartUpFetchBackTests
             store.SetTeamRepo(alphaAda.TeamId, picked);
             store.SetTeamRepo(betaAda.TeamId, picked);
         }
-        foreach (var m in new[] { alphaAda, betaAda, gammaAda }) await f.Repos.PrepareAsync(m, Ct);
+        foreach (var m in new[] { alphaAda, betaAda, gammaAda }) await f.PrepareAsync(m, Ct);
         Assert.Equal(f.Repos.RepoOf(alphaAda.TeamId)!.Path, f.Repos.RepoOf(betaAda.TeamId)!.Path);
 
         var groups = f.Repos.StartUpGroups([alphaAda, gammaAda, betaAda, alphaBen]);
