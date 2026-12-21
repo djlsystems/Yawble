@@ -34,8 +34,9 @@ public sealed partial class BusEngine
                 parts = TeamDataDiagnostics.MeasureParts(c, teamId, team.Name, source.TranscriptsRoot, homeFiles, ct);
             }
             var folder = TeamDataDiagnostics.MeasureFolder(source.TeamRoot, members, m => cleanup?.IsGoing(team.Name, m) == true, ct);
-            var estimate = TeamPackage.Estimate(source, ct, ExportOptions.Essentials, _store.Clock);
-            var essentials = new DataExportProfile(TeamPackageImport.ProfileEssentials, TeamExportProfile.EssentialsLabel, TeamExportProfile.EssentialsIncludes, estimate.Bytes);
+            var (estimate, pieces) = TeamPackage.EstimateByPiece(source, ct, ExportOptions.Essentials, _store.Clock);
+            var essentials = new DataExportProfile(TeamPackageImport.ProfileEssentials, TeamExportProfile.EssentialsLabel, TeamExportProfile.EssentialsIncludes,
+                estimate.Bytes, pieces, TeamExportProfile.EssentialsNotCounted);
             return new TeamDataReport(teamId, _store.Clock.GetUtcNow(), groups, folder.Files, folder.Members, [essentials], parts, homeFiles);
         }, ct);
     }

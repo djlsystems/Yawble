@@ -125,8 +125,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // from the same walk, nothing written.
         routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct, OptionsOf(p))));
         // Team Settings > Data and the export dialog. dataDiagnostics: { teamId } -> { teamId, measuredAt, groups: [{key, label, rows, bytes}],
-        // files: [{kind, bytes, count, largest: [{path, bytes}]}], members: [{member, running, homeBytes, cloneBytes, worktreeBytes,
-        // profileBytes, tempBytes}], profiles: [{key: essentials, label, includes, estimateBytes}], parts: [{key, label, hasDays,
+        // files: [{kind, bytes, count, largest: [{path, bytes, member, removable, kept, totalBytes}]}] (otherHome's largest: bytes leaves
+        // out the profiles, tool caches and build output other kinds count; totalBytes is everything deleting the entry removes;
+        // removable: dataRemoveHomeEntry takes it, running aside; kept: "sign-in" for a protected entry, else null; member: the folder
+        // name or null), members: [{member, running, homeBytes, cloneBytes, worktreeBytes,
+        // profileBytes, tempBytes}], profiles: [{key: essentials, label, includes, estimateBytes, pieces: [{key, label, bytes, detail:
+        // [{label, bytes}]}] (largest first, adding up to estimateBytes: documents, then repo:<name> for each repository), notCounted:
+        // [string] (the includes that are database rows only, not sized)}], parts: [{key, label, hasDays,
         // estimateBytes}] (no day limit), homeFiles: [{member, path, bytes}] (home files of 10 MB or more an export can carry, largest
         // first, up to 50) }, read only. dataCleanup: { teamId, member,
         // kinds: [temp|profiles|worktrees] } -> { removedBytes, removedEntries, skipped: [{path, reason}] }, refused for a running member.
@@ -278,7 +283,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["files"] = new JsonArray([.. r.Files.Select(f => (JsonNode?)new JsonObject
         {
             ["kind"] = f.Kind, ["bytes"] = f.Bytes, ["count"] = f.Count,
-            ["largest"] = new JsonArray([.. f.Largest.Select(l => (JsonNode?)new JsonObject { ["path"] = l.Path, ["bytes"] = l.Bytes })]),
+            ["largest"] = new JsonArray([.. f.Largest.Select(l => (JsonNode?)new JsonObject
+            {
+                ["path"] = l.Path, ["bytes"] = l.Bytes, ["member"] = l.Member, ["removable"] = l.Removable, ["kept"] = l.Kept, ["totalBytes"] = l.TotalBytes ?? l.Bytes,
+            })]),
         })]),
         ["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode?)new JsonObject
         {
@@ -289,6 +297,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["profiles"] = new JsonArray([.. r.Profiles.Select(p => (JsonNode?)new JsonObject
         {
             ["key"] = p.Key, ["label"] = p.Label, ["includes"] = new JsonArray([.. p.Includes.Select(i => (JsonNode?)i)]), ["estimateBytes"] = p.EstimateBytes,
+            ["pieces"] = new JsonArray([.. (p.Pieces ?? []).Select(x => (JsonNode?)new JsonObject
+            {
+                ["key"] = x.Key, ["label"] = x.Label, ["bytes"] = x.Bytes,
+                ["detail"] = new JsonArray([.. x.Detail.Select(d => (JsonNode?)new JsonObject { ["label"] = d.Label, ["bytes"] = d.Bytes })]),
+            })]),
+            ["notCounted"] = new JsonArray([.. (p.NotCounted ?? []).Select(i => (JsonNode?)i)]),
         })]),
         ["parts"] = new JsonArray([.. r.Parts.Select(p => (JsonNode?)new JsonObject
         {
