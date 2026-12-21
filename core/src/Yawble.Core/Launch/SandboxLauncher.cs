@@ -736,7 +736,8 @@ public sealed class SandboxLauncher(
     IRunFolderHolders? runFolderHolders = null,
     Action<string>? log = null,
     Agents.ICliModelSettings? cliSettings = null,
-    IDiskMeasurer? diskMeasurer = null)
+    IDiskMeasurer? diskMeasurer = null,
+    RunProfileCleanup? profileCleanup = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -901,6 +902,42 @@ public sealed class SandboxLauncher(
     }
 
     public async Task<LaunchOutcome> RunAsync(LaunchRequest request, CancellationToken ct)
+    {
+        // The member has a launch going from here to the end of this method, however it ends: the profile cleanup leaves
+        // the member alone meanwhile. The member can have several at once, so no one run's own profile is picked out;
+        // when the last one ends, the member's profiles are removed (the daily sweep gets what is locked).
+        var team = request.Probe?.Synthetic?.Team ?? request.Subject?.Team ?? request.Team;
+        var name = request.Probe?.Synthetic?.Name ?? request.Subject?.Name ?? request.Member;
+        profileCleanup?.Flags.Enter(team, name);
+        try
+        {
+            return await RunLaunchAsync(request, ct);
+        }
+        finally
+        {
+            profileCleanup?.Flags.Exit(team, name);
+            if (profileCleanup is not null && OperatingSystem.IsWindows() && host.Os == TargetOs.Windows)
+                await Task.Run(() => CleanProfiles(profileCleanup, team, name), CancellationToken.None);
+        }
+    }
+
+    private void CleanProfiles(RunProfileCleanup cleanup, string team, string member)
+    {
+        try
+        {
+            var stored = members.All().FirstOrDefault(m => string.Equals(m.Team, team, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(m.Member, member,StringComparison.OrdinalIgnoreCase))?.Folder;
+            var folder = string.IsNullOrEmpty(stored) ? team : stored;
+            var appData = host.Canonicalize is { } c ? c(host.AppDataRoot) : host.AppDataRoot;
+            cleanup.SweepMember(team, member, RunProfileCleanup.HomeOf(appData, folder, member), includeTemp: false);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            log?.Invoke($"{team}/{member}: profile cleanup failed: {e.Message}");
+        }
+    }
+
+    private async Task<LaunchOutcome> RunLaunchAsync(LaunchRequest request, CancellationToken ct)
     {
         var runKey = "r-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
         var probe = request.Probe;

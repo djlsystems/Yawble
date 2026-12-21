@@ -35,6 +35,7 @@ public class TestingSkillsTests
                      "jest --findRelatedTests", "vitest related", "pytest-testmon", "go test", "dotnet test --filter", "Nx or Turborepo",
                      "build a small selector", "run everything",
                      "run that test alone, once", "Never loop retries", "never rerun the whole suite to check one test",
+                     "The full suite belongs to the release", "a host run filtered to those tests", "rerun only the failing tests",
                      "results file", "JUnit XML", "TRX", "Playwright JSON", "never a fixed sleep", "never run real system programs",
                      "maxRunsPerDeliverable", "One full run per deliverable", "never one per card",
                  })

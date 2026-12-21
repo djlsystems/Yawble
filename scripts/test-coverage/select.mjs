@@ -169,10 +169,22 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const DAY = 86400000;
 
-export function select({ changes, map, testFiles, readTestFile, base }) {
-  const out = { all: false, why: [], classes: [], stale: false, staleText: null, unknown: [] };
+export function select({ changes, map, testFiles, readTestFile, readSource, base }) {
+  const out = {
+    all: false,
+    why: [],
+    classes: [],
+    stale: false,
+    staleText: null,
+    unknown: [],
+    unmapped: [],
+    mapLine: null,
+    mapAgeDays: null,
+    unmappedLines: [],
+  };
   if (map === null || map === undefined) {
     out.all = true;
+    out.mapLine = 'coverage map: missing';
     out.why.push('no coverage map (core/tests/coverage-map.json missing or unreadable)');
     return out;
   }
@@ -213,34 +225,85 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
 
   const isCore = (p) => (p.startsWith('core/') || p.startsWith('bridge/')) && !p.startsWith(TESTS);
 
-  // Rules 4-6 for source paths: `primary` is looked up; `lookups` are the paths tried in the map.
-  const coreRule = (primary, lookups) => {
-    const hit = lookups.filter((q) => Object.prototype.hasOwnProperty.call(map.files, q));
-    if (hit.length > 0) {
-      for (const q of hit) for (const cls of map.files[q]) add(cls, `covers ${q}`);
-      return;
-    }
-    const folder = primary.startsWith(SRC) ? /^([^/]+)\//.exec(primary.slice(SRC.length)) : null;
-    if (folder && primary.endsWith('.cs')) {
-      const prefix = `${TEST_PROJECT}${folder[1]}/`;
-      const found = [];
-      for (const f of testFiles) if (f.startsWith(prefix)) found.push(...classesOfFile(f));
-      if (found.length > 0) {
-        for (const cls of found) add(cls, `not in the map; same-name test folder ${folder[1]}`);
-        out.unknown.push(primary);
-        return;
-      }
-    }
-    out.all = true;
-    out.why.push(`not in the map: ${primary}`);
-  };
-
   // Test classes in files other than `self` whose text names the type as a whole word.
   const usersOf = (type, self) => {
     const re = new RegExp(`\\b${escapeRe(type)}\\b`);
     const users = [];
     for (const f of testFiles) if (f !== self && re.test(text(f))) users.push(...classesOfFile(f));
     return users;
+  };
+
+  // A changed file under core/ or bridge/ (not core/tests). `primary` is looked up; `lookups` are the paths tried in the map.
+  // `fromBase`: the file no longer exists (deleted, or the old path of a rename), so its text is read at the base commit.
+  // A file the map does not know is resolved by three rules, all added together:
+  //   type       every test class whose file mentions, as a whole word, a type the file declares (class, record, struct,
+  //              interface, enum; a partial class counts, so BusEngine.Retro.cs declares BusEngine). The type names come
+  //              from the file's text (`readSource`); with no text, from the file name up to its first dot.
+  //   namespace  every test class under the tests folder of the same name as the file's first folder below
+  //              core/src/Yawble.Core/ (Teams/Skills/x.md -> core/tests/Yawble.Core.Tests/Teams/**; Bus/X.cs -> Bus/**).
+  //              That folder is how the test namespaces are laid out (Yawble.Core.Tests.Bus).
+  //   name       for a file that is not C# (a skill .md, a script): every test class whose file mentions the file name,
+  //              or its name without the extension as a quoted string. HiringAndSkillsTests and the other tests reach
+  //              the embedded skills by their name ("testing-strategy"), not by the type of a file. For such a file the
+  //              namespace rule applies only when no test names it (a folder like Teams holds about a hundred classes).
+  // Only when all three find nothing does the whole core suite run, with `no related tests for <path>`.
+  const unmappedRule = (primary, fromBase) => {
+    const entry = { path: primary, type: [], namespace: [], name: [], how: 'all' };
+    const isCs = primary.endsWith('.cs');
+    const file = baseName(primary);
+    if (isCs) {
+      let source = null;
+      try {
+        source = readSource ? readSource(primary, fromBase) : null;
+      } catch {
+        source = null;
+      }
+      let types = typeof source === 'string' ? typesIn(source) : [];
+      if (types.length === 0) types = [file.slice(0, file.indexOf('.'))];
+      for (const t of types) {
+        const users = [...new Set(usersOf(t, null))];
+        for (const cls of users) add(cls, `type: ${t} in ${primary}`);
+        if (users.length > 0) entry.type.push({ name: t, classes: users.length });
+      }
+    }
+    if (!isCs) {
+      const stem = file.includes('.') ? file.slice(0, file.lastIndexOf('.')) : file;
+      const found = new Set();
+      for (const f of testFiles) {
+        const t = text(f);
+        if (t.includes(file) || (stem && t.includes(`"${stem}"`))) for (const cls of classesOfFile(f)) found.add(cls);
+      }
+      for (const cls of found) add(cls, `name: ${file}`);
+      if (found.size > 0) entry.name.push({ name: file, classes: found.size });
+    }
+    // a non-C# file is first reached by name; its whole folder (every class of a broad folder such as Teams) only when no
+    // test names it
+    const folder = primary.startsWith(SRC) ? /^([^/]+)\//.exec(primary.slice(SRC.length)) : null;
+    if (folder && (isCs || entry.name.length === 0)) {
+      const prefix = `${TEST_PROJECT}${folder[1]}/`;
+      const found = new Set();
+      for (const f of testFiles) if (f.startsWith(prefix)) for (const cls of classesOfFile(f)) found.add(cls);
+      for (const cls of found) add(cls, `namespace: ${folder[1]}`);
+      if (found.size > 0) entry.namespace.push({ name: folder[1], classes: found.size });
+    }
+    if (entry.type.length > 0) entry.how = 'type';
+    else if (entry.namespace.length > 0) entry.how = 'namespace';
+    else if (entry.name.length > 0) entry.how = 'name';
+    else {
+      out.all = true;
+      out.why.push(`no related tests for ${primary}`);
+    }
+    out.unmapped.push(entry);
+    out.unknown.push(primary);
+  };
+
+  const coreRule = (primary, lookups, fromBase) => {
+    const hit = lookups.filter((q) => Object.prototype.hasOwnProperty.call(map.files, q));
+    if (hit.length > 0) {
+      for (const q of hit) for (const cls of map.files[q]) add(cls, `covers ${q}`);
+      return;
+    }
+    unmappedRule(primary, fromBase);
   };
 
   for (const c of changes) {
@@ -276,7 +339,11 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
         }
       }
     } else if (isCore(p)) {
-      coreRule(p, paths(c).filter(isCore));
+      coreRule(p, paths(c).filter(isCore), c.status === 'D');
+      if (c.oldPath && isCore(c.oldPath) && !Object.prototype.hasOwnProperty.call(map.files, c.oldPath)) {
+        // the old path's own types and folder: its text is only at the base
+        coreRule(c.oldPath, [c.oldPath], true);
+      }
       continue;
     } else {
       // outside core: tests that read the file by name, under its new name or (renamed) its old one
@@ -287,9 +354,43 @@ export function select({ changes, map, testFiles, readTestFile, base }) {
       }
     }
     // a rename out of the source tree still owes the old path's classes
-    if (c.oldPath && isCore(c.oldPath)) coreRule(c.oldPath, [c.oldPath]);
+    if (c.oldPath && isCore(c.oldPath)) coreRule(c.oldPath, [c.oldPath], true);
   }
   return finish(out, map, base, add);
+}
+
+// What -Changed always prints about the map and about the changed core files it does not know:
+//   mapLine       `coverage map: built on <8 chars>, <date> (<n> day(s) old)`; the age is counted to base.now (else the base date)
+//   unmappedLines `<n> changed core files not in the map: <k> by type names, <m> by namespace, <j> fell back to all`,
+//                 then one line per file saying how it was resolved. A file is counted by the first rule that found
+//                 tests: type names, else namespace (a non-C# file named by a test counts as namespace too).
+//                 Empty when every changed core file is in the map.
+function report(out, map, base) {
+  const age = Math.floor((Date.parse(base.now ?? base.date) - Date.parse(map.date)) / DAY);
+  const agoText = Number.isNaN(age) ? 'age unknown' : `${Math.max(0, age)} ${Math.max(0, age) === 1 ? 'day' : 'days'} old`;
+  const date = Number.isNaN(Date.parse(map.date)) ? String(map.date) : String(map.date).slice(0, 10);
+  out.mapAgeDays = Number.isNaN(age) ? null : Math.max(0, age);
+  out.mapLine = `coverage map: built on ${String(map.commit).slice(0, 8)}, ${date} (${agoText})`;
+  out.unmappedLines = [];
+  if (out.unmapped.length === 0) return;
+  const by = (how) => out.unmapped.filter((e) => e.how === how).length;
+  const k = by('type');
+  const m = by('namespace') + by('name');
+  const j = by('all');
+  const n = out.unmapped.length;
+  out.unmappedLines.push(
+    `${n} changed core ${n === 1 ? 'file' : 'files'} not in the map: ${k} by type names, ${m} by namespace, ${j} fell back to all`,
+  );
+  for (const e of out.unmapped) {
+    const parts = [
+      ...e.type.map((t) => `type ${t.name} (${t.classes} classes)`),
+      ...e.namespace.map((t) => `namespace ${t.name} (${t.classes} classes)`),
+      ...e.name.map((t) => `name ${t.name} (${t.classes} classes)`),
+    ];
+    out.unmappedLines.push(
+      e.how === 'all' ? `  ${e.path}: fell back to all (no related tests for ${e.path})` : `  ${e.path}: ${parts.join('; ')}`,
+    );
+  }
 }
 
 function finish(out, map, base, add) {
@@ -307,6 +408,7 @@ function finish(out, map, base, add) {
     }
   }
   if (out.all) out.classes = [];
+  report(out, map, base);
   const days = (Date.parse(base.date) - Date.parse(map.date)) / DAY;
   if (Number.isNaN(days)) {
     out.stale = true;
