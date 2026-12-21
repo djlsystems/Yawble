@@ -666,7 +666,10 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
-  'teams.exportStart': m<{ teamId: TeamUid; path: string }, { opId: string }>(),
+  // path is optional: the core picks a default file when it is absent (the remote view sends none).
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string }, { opId: string; path: string }>(),
+  'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
+  'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
