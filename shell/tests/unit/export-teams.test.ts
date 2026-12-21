@@ -82,7 +82,54 @@ describe('Export team dialog', () => {
     expect((radio.element as HTMLInputElement).checked).toBe(true);
     expect(w.get('[data-test=export-estimate-tm1]').text()).toBe('about 2.5 GB');
     expect(w.get('[data-test=export-total]').text()).toBe('Estimated size: 2.5 GB');
-    expect(w.text()).not.toContain('Include secrets');
+    // Secrets are off by default: nothing asked for, no passphrase fields.
+    expect((w.get('[data-test=export-include-secrets]').element as HTMLInputElement).checked).toBe(false);
+    expect(w.find('[data-test=export-passphrase]').exists()).toBe(false);
+  });
+
+  it('Include secrets: passphrase fields (password type) gate Continue until both match and are 12+ characters', async () => {
+    const { w, calls } = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true, estimate: () => 5 });
+    await flushPromises();
+    const start = () => (w.get('[data-test=export-start]').element as HTMLButtonElement).disabled;
+    expect(start()).toBe(false);
+    await w.get('[data-test=export-include-secrets]').setValue(true);
+    expect(w.get('[data-test=export-passphrase]').attributes('type')).toBe('password');
+    expect(w.get('[data-test=export-passphrase-confirm]').attributes('type')).toBe('password');
+    expect(w.get('[data-test=export-passphrase-rule]').text()).toContain('At least 12 characters');
+    expect(start()).toBe(true);
+    await w.get('[data-test=export-passphrase]').setValue('short');
+    await w.get('[data-test=export-passphrase-confirm]').setValue('short');
+    expect(start()).toBe(true);
+    await w.get('[data-test=export-passphrase]').setValue('twelve chars!');
+    await w.get('[data-test=export-passphrase-confirm]').setValue('twelve chars?');
+    expect(start()).toBe(true);
+    expect(w.find('[data-test=export-passphrase-mismatch]').exists()).toBe(true);
+    await w.get('[data-test=export-passphrase-confirm]').setValue('twelve chars!');
+    expect(w.find('[data-test=export-passphrase-mismatch]').exists()).toBe(false);
+    expect(start()).toBe(false);
+    await new Promise((r) => setTimeout(r, 300));
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1', profile: 'essentials', includeSecrets: true, passphrase: 'twelve chars!', path: 'C:\\out\\Alpha.yawble-team' }]);
+    // The estimate is told the choice but never the passphrase.
+    expect(calls.estimates.length).toBeGreaterThan(0);
+    expect(calls.estimates.every((c) => !('passphrase' in c.params))).toBe(true);
+    expect(calls.estimates.some((c) => c.params.includeSecrets === true)).toBe(true);
+  });
+
+  it('unticking Include secrets sends no passphrase and empties the fields', async () => {
+    const { w, calls } = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true });
+    await flushPromises();
+    await w.get('[data-test=export-include-secrets]').setValue(true);
+    await w.get('[data-test=export-passphrase]').setValue('twelve chars!');
+    await w.get('[data-test=export-passphrase-confirm]').setValue('twelve chars!');
+    await w.get('[data-test=export-include-secrets]').setValue(false);
+    await w.get('[data-test=export-include-secrets]').setValue(true);
+    expect((w.get('[data-test=export-passphrase]').element as HTMLInputElement).value).toBe('');
+    await w.get('[data-test=export-include-secrets]').setValue(false);
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts[0].params).toEqual({ teamId: 'tm1', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' });
   });
 
   it('with no diagnostics from the core it still opens, with the Essentials profile alone and no estimate', async () => {

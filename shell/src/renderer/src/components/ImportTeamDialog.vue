@@ -40,6 +40,7 @@ const refused = ref('');
 const canImport = computed(() => !!preview.value?.canImport && !missing.value && !checking.value && !importing.value);
 
 let seq = 0;
+let readPath = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 onBeforeUnmount(() => { if (timer) clearTimeout(timer); seq++; });
 
@@ -64,6 +65,8 @@ async function read() {
   if (!path.value.trim()) { preview.value = null; return; }
   checking.value = true;
   try {
+    const prior = path.value.trim();
+    if (prior !== readPath) { clearPassphrase(); readPath = prior; }
     const r = await api.call('teams.importPreview', { path: path.value.trim(), ...(name.value.trim() ? { name: name.value.trim() } : {}) });
     if (mine !== seq) return;
     preview.value = r;
@@ -85,30 +88,60 @@ function nameTyped() {
   timer = setTimeout(() => { timer = null; void read(); }, 250);
 }
 
-function runImport() {
-  if (canImport.value) void start(false);
+// Sealed secrets: the file holds N secrets sealed with the export's passphrase. The passphrase is checked with the core
+// (teams.importCheckPassphrase) before the import starts; a wrong one offers "Go on without secrets" (they are then listed as "set
+// again"). The passphrase lives only in this field: it is never logged, stored or put in an error text, and it is emptied when the
+// file changes, when the import starts and when the dialog closes.
+const passphrase = ref('');
+const wrongKey = ref(false);
+const sealed = computed(() => preview.value?.secretsSealed ?? 0);
+const needsPassphrase = computed(() => sealed.value > 0);
+// Go ahead anyway was chosen for what is missing: it stays with the start even when a wrong passphrase comes in between.
+const goAhead = ref(false);
+function clearPassphrase() { passphrase.value = ''; wrongKey.value = false; goAhead.value = false; }
+onBeforeUnmount(clearPassphrase);
+
+function runImport(withoutSecrets = false) {
+  if (!preview.value?.canImport || checking.value || importing.value) return;
+  if (missing.value && !goAhead.value) return;
+  void start(withoutSecrets);
 }
 
 function goAheadAnyway() {
-  if (preview.value?.canImport && !checking.value && !importing.value) void start(true);
+  if (!preview.value?.canImport || checking.value || importing.value) return;
+  goAhead.value = true;
+  void start(false);
 }
 
 function checkAgain() {
   if (importing.value) return;
   refused.value = '';
+  goAhead.value = false;
   void read();
 }
 
 // A ready import sends no goAheadAnyway key at all; Go ahead anyway sends true.
-async function start(goAhead: boolean) {
+async function start(withoutSecrets: boolean) {
+  if (needsPassphrase.value && !withoutSecrets && !passphrase.value) return;
   importing.value = true;
   failure.value = '';
   try {
+    if (needsPassphrase.value && !withoutSecrets) {
+      try {
+        await api.call('teams.importCheckPassphrase', { path: path.value.trim(), passphrase: passphrase.value });
+      } catch (e) {
+        if (errorCode(e) === 'secrets_wrong_key') { wrongKey.value = true; return; }
+        throw e;
+      }
+    }
+    const secrets = !needsPassphrase.value ? {} : withoutSecrets ? { withoutSecrets: true } : { passphrase: passphrase.value };
     await api.call('teams.importStart', {
       path: path.value.trim(),
       ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}),
-      ...(goAhead ? { goAheadAnyway: true } : {}),
+      ...(goAhead.value ? { goAheadAnyway: true } : {}),
+      ...secrets,
     });
+    clearPassphrase();
     // The import runs in the core in the background; the title bar's indicator shows it and says when it ends.
     emit('started');
     emit('close');
@@ -159,13 +192,24 @@ const counts = computed(() => {
           <p v-if="refused" class="error small" data-test="import-dependencies-refused">{{ refused }}</p>
           <DependencyList v-if="dependencies && dependenciesShown" :dependencies="dependencies" :busy="importing" :checking="checking"
             :hold-go-ahead="!preview.canImport" @recheck="checkAgain" @go-ahead-anyway="goAheadAnyway" />
+          <div v-if="needsPassphrase" class="secrets-step" data-test="import-secrets">
+            <div class="small" data-test="import-secrets-sealed">Secrets sealed: {{ sealed }}</div>
+            <label class="name-step">Passphrase for the secrets
+              <input v-model="passphrase" type="password" autocomplete="off" data-test="import-passphrase" aria-label="Passphrase for the secrets" @input="wrongKey = false" @keydown.enter="runImport()" />
+            </label>
+            <div v-if="wrongKey" class="wrong-key" data-test="import-wrong-key">
+              <p class="error small">That passphrase is wrong, or the secrets were changed. Try again, or go on without them.</p>
+              <button type="button" data-test="import-without-secrets" :disabled="importing" @click="runImport(true)">Go on without secrets</button>
+              <p class="small muted">They will be listed as "set again": you enter them on this computer afterwards.</p>
+            </div>
+          </div>
           <p v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried: {{ preview.notCarried.join(', ') }}.</p>
           <p v-for="l in preview.leftOut ?? []" :key="l.rule" class="small muted" data-test="import-left-out">{{ leftOutLine(l) }}</p>
         </template>
         <div class="row">
           <span class="grow" />
           <button @click="emit('close')">Cancel</button>
-          <button class="primary" data-test="import-apply" :disabled="!canImport" @click="runImport"><BusyLabel :busy="importing" text="Starting…">Import</BusyLabel></button>
+          <button class="primary" data-test="import-apply" :disabled="!canImport || (needsPassphrase && !passphrase)" @click="runImport()"><BusyLabel :busy="importing" text="Starting…">Import</BusyLabel></button>
         </div>
     </div>
   </Modal>
@@ -177,5 +221,7 @@ const counts = computed(() => {
 .grow { flex: 1; min-width: 0; }
 .summary { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .name-step { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.secrets-step, .wrong-key { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.secrets-step input { align-self: stretch; }
 .blocking, .notes { margin: 0; padding-left: 18px; }
 </style>

@@ -48,8 +48,7 @@ const profileKey = ref('');
 const chosen = computed(() => profiles.value.find((p) => p.key === profileKey.value) ?? profiles.value[0]);
 
 // The optional parts: one checkbox each (from the core's list), a "last N days" box where the part has days (empty = all), and the
-// large files in member homes, listed one by one per team, all unticked. (Secrets: an "Include secrets" choice with its passphrase
-// goes below when the sealed-secrets item lands; nothing is shown for it until then.)
+// large files in member homes, listed one by one per team, all unticked.
 const partsList = computed<DataExportPart[]>(() => {
   const first = props.teams.map((t) => diagnostics.value[t.id]).find((d) => d?.parts?.length);
   return (first?.parts ?? []).filter((p) => p.key !== 'homeFiles');
@@ -81,9 +80,23 @@ function partsFor(id: TeamUid): ExportPartChoice[] {
   if (files.length) out.push({ key: 'homeFiles', days: null, files });
   return out;
 }
+// Include secrets: the team's variables, Connection secrets and integration tokens, sealed in the file with a passphrase typed
+// twice (at least 12 characters). The passphrase lives only in these two fields: it goes to teams.exportStart alone (never to the
+// estimate), is emptied when the dialog closes or the box is unticked, and is never shown, logged or stored.
+const MIN_PASSPHRASE = 12;
+const withSecrets = ref(false);
+const passphrase = ref('');
+const passphrase2 = ref('');
+const passphraseShort = computed(() => withSecrets.value && passphrase.value.length < MIN_PASSPHRASE);
+const passphraseMismatch = computed(() => withSecrets.value && passphrase2.value.length > 0 && passphrase.value !== passphrase2.value);
+const secretsReady = computed(() => !withSecrets.value || (passphrase.value.length >= MIN_PASSPHRASE && passphrase.value === passphrase2.value));
+function clearPassphrase() { passphrase.value = ''; passphrase2.value = ''; }
+onBeforeUnmount(clearPassphrase);
+watch(withSecrets, (on) => { if (!on) clearPassphrase(); });
+
 const paramsFor = (id: TeamUid) => {
   const parts = partsFor(id);
-  return { teamId: id, profile: chosen.value.key, ...(parts.length ? { parts } : {}) };
+  return { teamId: id, profile: chosen.value.key, ...(parts.length ? { parts } : {}), ...(withSecrets.value ? { includeSecrets: true } : {}) };
 };
 
 // The estimate follows the choice: asked of the core with the profile and parts, the newest answer for a team wins.
@@ -99,7 +112,7 @@ async function refreshEstimate(id: TeamUid) {
 }
 let estTimer: ReturnType<typeof setTimeout> | null = null;
 onBeforeUnmount(() => { if (estTimer) clearTimeout(estTimer); });
-watch(() => JSON.stringify([chosen.value.key, props.teams.map((t) => partsFor(t.id))]), () => {
+watch(() => JSON.stringify([chosen.value.key, withSecrets.value, props.teams.map((t) => partsFor(t.id))]), () => {
   if (anyDaysBad.value) return;
   if (estTimer) clearTimeout(estTimer);
   estTimer = setTimeout(() => { estTimer = null; for (const t of props.teams) void refreshEstimate(t.id); }, 250);
@@ -127,7 +140,7 @@ const summary = computed(() => {
   const bad = failed.value.length;
   return bad ? `${ok} started, ${bad} could not start` : `${ok} started`;
 });
-const canStart = computed(() => !running.value && ticked.value.size > 0 && !anyDaysBad.value && (!needsFolder.value || !!folder.value.trim()));
+const canStart = computed(() => !running.value && ticked.value.size > 0 && !anyDaysBad.value && secretsReady.value && (!needsFolder.value || !!folder.value.trim()));
 
 function toggle(id: TeamUid) {
   const next = new Set(ticked.value);
@@ -170,7 +183,8 @@ async function run(todo: ExportRow[], taken: Set<string>) {
     try {
       const path = await targetFor(r, taken);
       if (path === null) { rows.value = []; running.value = false; return; } // the save picker was cancelled: back to the dialog
-      const a = await api.call('teams.exportStart', path === undefined ? paramsFor(r.id) : { ...paramsFor(r.id), path });
+      const sealed = withSecrets.value ? { passphrase: passphrase.value } : {};
+      const a = await api.call('teams.exportStart', { ...paramsFor(r.id), ...sealed, ...(path === undefined ? {} : { path }) });
       r.state = 'done';
       r.path = a?.path ?? path;
     } catch (e) { r.state = 'failed'; r.error = errorText(e); }
@@ -240,7 +254,21 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
             </label>
           </template>
         </fieldset>
-        
+        <fieldset class="parts" data-test="export-secrets">
+          <legend class="small muted">Secrets</legend>
+          <label class="part"><input v-model="withSecrets" type="checkbox" data-test="export-include-secrets" /> Include secrets</label>
+          <p class="small muted">Variables, Connection secrets and sign-in tokens go into the file sealed with a passphrase. Without it they are left out and the import lists them as "set again".</p>
+          <template v-if="withSecrets">
+            <label class="field small">Passphrase
+              <input v-model="passphrase" type="password" autocomplete="new-password" data-test="export-passphrase" aria-label="Passphrase" :aria-invalid="passphraseShort && passphrase.length > 0" />
+            </label>
+            <label class="field small">Passphrase again
+              <input v-model="passphrase2" type="password" autocomplete="new-password" data-test="export-passphrase-confirm" aria-label="Passphrase again" :aria-invalid="passphraseMismatch" />
+            </label>
+            <p class="small" :class="{ error: passphraseShort && passphrase.length > 0 }" data-test="export-passphrase-rule">At least {{ MIN_PASSPHRASE }} characters. Keep it safe: the import asks for it and it cannot be recovered.</p>
+            <p v-if="passphraseMismatch" class="error small" data-test="export-passphrase-mismatch">The two passphrases are not the same.</p>
+          </template>
+        </fieldset>
         <p v-if="total" class="small" data-test="export-total">Estimated size: {{ total.replace(/^about /, '') }}</p>
         <div v-if="needsFolder" class="row">
           <input v-model="folder" class="grow" data-test="export-folder" placeholder="Folder for the files" aria-label="Folder for the files" />
@@ -282,6 +310,7 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
 .states li { word-break: break-word; }
 .profiles, .parts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .part { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-word; }
+.field { display: flex; flex-direction: column; gap: 4px; }
 .days { margin-left: auto; }
 .days-box { width: 5em; }
 .bar { width: 120px; height: 8px; vertical-align: middle; margin-left: 6px; }

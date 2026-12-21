@@ -668,14 +668,16 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: TeamUid; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
-  'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, import('./coreTypes').ExportEstimateAnswer>(),
+  'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean }, import('./coreTypes').ExportEstimateAnswer>(),
   // path is optional: the core picks a default file when it is absent (the remote view sends none).
-  'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, { opId: string; path: string }>(),
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean; passphrase?: string }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
   'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key.
-  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean }, { opId: string }>(),
+  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
+  // Checks a sealed-secrets passphrase against the file without importing: { ok: true }, or the refusal secrets_wrong_key.
+  'teams.importCheckPassphrase': m<{ path: string; passphrase: string }, { ok: true }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
   'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),
