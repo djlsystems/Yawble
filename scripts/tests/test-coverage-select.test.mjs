@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALWAYS_RUN, RUN_ALL_RULES, FOLDER_READERS, CLASS_ARGS_BUDGET, testClassesIn, typesIn, select } from '../test-coverage/select.mjs';
+import { ALWAYS_RUN, RUN_ALL_RULES, FOLDER_READERS, CLASS_ARGS_BUDGET, WIDE_COVER, testClassesIn, typesIn, select } from '../test-coverage/select.mjs';
 
 const T = 'core/tests/Yawble.Core.Tests';
 const S = 'core/src/Yawble.Core';
@@ -503,4 +503,47 @@ test('an unparsable map date or base date counts as stale', () => {
   assert.match(badMap.staleText, /^coverage map is stale \(the map date "not a date" or the base date ".*" is not a date\)$/);
   const badBase = run({ changes: ch, b: { ...base, date: '' } });
   assert.equal(badBase.stale, true);
+});
+
+const wideSetup = (n) => {
+  const f = `${S}/Ui/OverviewRoutes.cs`;
+  const covering = Array.from({ length: n }, (_, i) => `Yawble.Core.Tests.Ui.C${i}Tests`);
+  const texts = {};
+  covering.forEach((c, i) => {
+    texts[`${T}/Ui/C${i}.cs`] = fileText('Yawble.Core.Tests.Ui', `C${i}Tests`, i < 2 ? 'var x = new OverviewRoutes(); [Fact] public void A() {}' : undefined);
+  });
+  texts[`${T}/Ui/OverviewRoutesTests.cs`] = fileText('Yawble.Core.Tests.Ui', 'OverviewRoutesTests');
+  const sources = { [f]: 'namespace Yawble.Core.Ui;\npublic class OverviewRoutes { }\n' };
+  return { f, covering, texts, sources };
+};
+
+test('a file covered by more than WIDE_COVER classes selects only those naming its types, plus <Stem>Tests', () => {
+  assert.equal(WIDE_COVER, 20);
+  const { f, covering, texts, sources } = wideSetup(WIDE_COVER + 1);
+  const r = runSrc({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: covering }), texts, sources });
+  assert.equal(r.all, false);
+  const got = names(r).filter((c) => !ALWAYS_RUN.includes(c)).sort();
+  assert.deepEqual(got, ['Yawble.Core.Tests.Ui.C0Tests', 'Yawble.Core.Tests.Ui.C1Tests', 'Yawble.Core.Tests.Ui.OverviewRoutesTests']);
+  assert.equal(r.classes.find((c) => c.cls.endsWith('C0Tests')).why, `covers ${f} (names its types)`);
+  assert.deepEqual(r.narrowed, [f]);
+  assert.deepEqual(r.narrowedLines, [`${f}: covered by 21 classes, ran 3 that name its types; the rest run at release`]);
+  assert.ok(ALWAYS_RUN.every((c) => names(r).includes(c)));
+});
+
+test('a wide file whose types no covering test names keeps every covering class', () => {
+  const { f, covering, texts } = wideSetup(WIDE_COVER + 5);
+  delete texts[`${T}/Ui/OverviewRoutesTests.cs`];
+  for (const k of Object.keys(texts)) texts[k] = texts[k].replace('OverviewRoutes', 'Other');
+  const r = runSrc({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: covering }), texts, sources: { [f]: 'namespace Yawble.Core.Ui;\npublic class OverviewRoutes { }\n' } });
+  assert.equal(r.all, false);
+  for (const c of covering) assert.ok(names(r).includes(c), c);
+  assert.equal(r.classes.find((c) => c.cls === covering[0]).why, `covers ${f}`);
+  assert.deepEqual(r.narrowed, []);
+});
+
+test('a file covered by exactly WIDE_COVER classes keeps every covering class', () => {
+  const { f, covering, texts, sources } = wideSetup(WIDE_COVER);
+  const r = runSrc({ changes: [{ status: 'M', path: f }], map: mkMap({ [f]: covering }), texts, sources });
+  for (const c of covering) assert.ok(names(r).includes(c), c);
+  assert.deepEqual(r.narrowedLines, []);
 });
