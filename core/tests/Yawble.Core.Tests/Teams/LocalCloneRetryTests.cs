@@ -57,6 +57,41 @@ public class LocalCloneRetryTests : IDisposable
     }
 
     [Fact]
+    public async Task ARetriedTransportFailure_IsReportedToOnRunOnce_ButRunsEveryTry()
+    {
+        var runs = 0;
+        var notified = 0;
+        var result = await HostGit.RetryTransportAsync(HostGit.NotifyOnFirstTry((notify, _) =>
+        {
+            runs++;
+            if (notify) notified++;
+            return Task.FromResult(runs < 3 ? new GitResult(128, "", Transport) : new GitResult(0, "", ""));
+        }), 3, Pause, null, Ct);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(3, runs);
+        Assert.Equal(1, notified);
+    }
+
+    [Fact]
+    public async Task ARetriedClone_IsReportedToOnRunOnce_AndStillClearsTheHalfMadeFolder()
+    {
+        var runs = 0;
+        var notified = 0;
+        var result = await HostGit.RetryCloneAsync(HostGit.NotifyOnFirstTry((notify, _) =>
+        {
+            runs++;
+            if (notify) notified++;
+            if (runs == 1) { Directory.CreateDirectory(_dir); return Task.FromResult(new GitResult(128, "", Transport)); }
+            return Task.FromResult(new GitResult(0, "", ""));
+        }), _dir, 3, Pause, null, Ct);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal((2, 1), (runs, notified));
+        Assert.False(Directory.Exists(_dir));
+    }
+
+    [Fact]
     public async Task TheCloneAndTheFetchShareTheSameBound()
     {
         var git = new HostGit(Path.Combine(_dir, "empty.gitconfig"));

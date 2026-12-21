@@ -52,9 +52,27 @@ public sealed class HostGit
     /// <summary>Called with the folder and the arguments (after the safety options) of every git this runs: tests count calls with it.</summary>
     public Action<string?, IReadOnlyList<string>>? OnRun { get; set; }
 
-    public async Task<GitResult> TryRunAsync(string? workingDirectory, IEnumerable<string> args, CancellationToken ct = default)
+    public Task<GitResult> TryRunAsync(string? workingDirectory, IEnumerable<string> args, CancellationToken ct = default) =>
+        TryRunAsync(workingDirectory, args, notify: true, ct);
+
+    /// <summary>
+    /// Adapts a run that takes "is this the first try" into the delegate <see cref="RetryTransportAsync"/> takes: a try
+    /// that repeats a transport failure is not a new git call, so only the first one is reported to <see cref="OnRun"/>.
+    /// </summary>
+    public static Func<CancellationToken, Task<GitResult>> NotifyOnFirstTry(Func<bool, CancellationToken, Task<GitResult>> run)
     {
-        if (OnRun is { } onRun)
+        var first = true;
+        return c =>
+        {
+            var notify = first;
+            first = false;
+            return run(notify, c);
+        };
+    }
+
+    private async Task<GitResult> TryRunAsync(string? workingDirectory, IEnumerable<string> args, bool notify, CancellationToken ct)
+    {
+        if (notify && OnRun is { } onRun)
         {
             var listed = args as IReadOnlyList<string> ?? args.ToList();
             args = listed;
@@ -137,7 +155,7 @@ public sealed class HostGit
     /// failure (a ref git refuses, a missing repository) is answered at once.
     /// </summary>
     public Task<GitResult> FetchLocalAsync(string? workingDirectory, IReadOnlyList<string> args, CancellationToken ct = default) =>
-        RetryTransportAsync(c => TryRunAsync(workingDirectory, args, c), LocalFetchAttempts, LocalFetchRetryDelay,
+        RetryTransportAsync(NotifyOnFirstTry((notify, c) => TryRunAsync(workingDirectory, args, notify, c)), LocalFetchAttempts, LocalFetchRetryDelay,
             (n, stderr) => Log?.Invoke($"git {string.Join(' ', args)}: transport failed (try {n} of {LocalFetchAttempts}), trying again: {stderr}"), ct);
 
     /// <summary>
@@ -173,7 +191,7 @@ public sealed class HostGit
     /// </summary>
     public async Task CloneLocalOrThrowAsync(string destination, IReadOnlyList<string> args, CancellationToken ct = default)
     {
-        var result = await RetryCloneAsync(c => TryRunAsync(null, args, c), destination, LocalFetchAttempts, LocalFetchRetryDelay,
+        var result = await RetryCloneAsync(NotifyOnFirstTry((notify, c) => TryRunAsync(null, args, notify, c)), destination, LocalFetchAttempts, LocalFetchRetryDelay,
             (n, stderr) => Log?.Invoke($"git {string.Join(' ', args)}: transport failed (try {n} of {LocalFetchAttempts}), trying again: {stderr}"), ct);
         if (result.ExitCode != 0) throw new GitException($"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.Stderr}");
     }

@@ -1,7 +1,7 @@
 // The Teams page's card buttons on an iPhone-wide screen, in a real browser (headless
 // Chrome) against the FAKE core (tests/e2e/phone/fake-core.ts). Measured, not guessed:
-//  - 375 x 812 (iPhone): Backlog, Deliverables, Settings, Pause, Archive and Delete on ONE row, each a 44 x 44 icon
-//    button whose aria-label starts with its label; the labels hidden; nothing off the card's edge.
+//  - 375 x 812 (iPhone): Backlog, Deliverables, Export, Settings, Pause, Archive and Delete as 44 x 44 icon buttons on
+//    TWO rows (six, then Delete), each aria-label starting with its label; the labels hidden; nothing off the card's edges.
 //  - the Delete confirm row (tap Delete): one row, "Cancel" and "Delete" shown as words, the question ellipsized,
 //    the buttons 44 px tall, nothing past the row's edge.
 //  - 1280 x 900 (desktop): the labels shown on one row.
@@ -65,19 +65,26 @@ async function row(page: Page) {
   });
 }
 
-test('375 px iPhone: the four buttons are 44 px icons on one row', async ({ browser }) => {
+test('375 px iPhone: the seven buttons are 44 px icons on two rows, none clipped', async ({ browser }) => {
   const { page, ctx } = await teamsPage(browser, 375, 812);
   const m = await row(page);
   measured['phone375.normal'] = m;
   expect(m.gridIconsOnly, 'icons-only switched on').toBe(true);
-  expect(m.flexWrap).toBe('nowrap');
+  expect(m.flexWrap).toBe('wrap');
   const btns = m.items;
-  expect(btns.map((b) => b.test)).toEqual(['card-backlog', 'card-deliverables', 'card-settings', 'card-pause', 'card-archive', 'card-delete']);
-  const labels = ['Backlog', 'Deliverables', 'Settings', 'Pause', 'Archive', 'Delete'];
+  expect(btns.map((b) => b.test)).toEqual(['card-backlog', 'card-deliverables', 'card-export', 'card-settings', 'card-pause', 'card-archive', 'card-delete']);
+  const labels = ['Backlog', 'Deliverables', 'Export', 'Settings', 'Pause', 'Archive', 'Delete'];
+  const rowYs = [...new Set(btns.map((b) => b.y))];
+  expect(rowYs.length, 'two rows of icons').toBe(2);
+  expect(btns.filter((b) => b.y === rowYs[0]).length, 'six on the first row').toBe(6);
+  const cardRight = m.card.x + m.card.w;
+  const cardBottom = m.card.y + m.card.h;
   btns.forEach((b, i) => {
     expect.soft(b.w, `${b.test} width`).toBe(44);
     expect.soft(b.h, `${b.test} height`).toBe(44);
-    expect.soft(b.y, `${b.test} on the first button's row`).toBe(btns[0].y);
+    expect.soft(b.x, `${b.test} inside the card's left edge`).toBeGreaterThanOrEqual(m.card.x);
+    expect.soft(b.x + b.w, `${b.test} inside the card's right edge`).toBeLessThanOrEqual(cardRight + 0.5);
+    expect.soft(b.y + b.h, `${b.test} inside the card's bottom edge`).toBeLessThanOrEqual(cardBottom + 0.5);
     // Backlog and Deliverables name the team ("Backlog of <team>"), like the Details row buttons.
     expect.soft(b.aria ?? '', `${b.test} aria-label`).toMatch(new RegExp(`^${labels[i]}`));
     expect.soft(b.title ?? '', `${b.test} title`).toMatch(new RegExp(labels[i], 'i'));
@@ -143,6 +150,6 @@ test('1280 px desktop, a 640 px tile: the labels are shown', async ({ browser })
     expect.soft(b.lblShown, `${b.test} label shown`).toBe(true);
     expect.soft(b.y, `${b.test} on one row`).toBe(m.items[0].y);
   }
-  expect(m.items.map((b) => b.text)).toEqual(['Backlog', 'Deliverables', 'Settings', 'Pause', 'Archive', 'Delete']);
+  expect(m.items.map((b) => b.text)).toEqual(['Backlog', 'Deliverables', 'Export', 'Settings', 'Pause', 'Archive', 'Delete']);
   await ctx.close();
 });
