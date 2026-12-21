@@ -140,7 +140,12 @@ export function markedArgs(args: string[], params: TaskParam[], paramArgs: numbe
 export function runValuesText(values: Record<string, string> | null | undefined, params: TaskParam[]): string {
   if (!values || typeof values !== 'object') return '';
   const names = [...params.map((p) => p.name).filter((n) => n in values), ...Object.keys(values).filter((n) => !params.some((p) => p.name === n))];
-  return names.map((n) => `${n} ${paramValueShort(params.find((p) => p.name === n) ?? null, String(values[n]))}`).join(', ');
+  // A value the entry does not describe (its parameter is gone, or the entry is not listed) is cut like a commit when it
+  // looks like a sha, so a row never shows 40 characters.
+  return names.map((n) => {
+    const p = params.find((x) => x.name === n) ?? null;
+    return `${n} ${paramValueShort(p ?? { kind: 'commit' }, String(values[n]))}`;
+  }).join(', ');
 }
 
 /** How long ago, in words: "just now", "5 min ago", "3 h ago", "2 d ago"; empty for no time or one in the future. */
