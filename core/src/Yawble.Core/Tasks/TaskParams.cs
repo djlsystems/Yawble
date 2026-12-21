@@ -22,7 +22,7 @@ public sealed record ParamFill(IReadOnlyList<string> Args, IReadOnlyList<(string
         return o;
     }
 
-    /// <summary>" with commit=â€¦ n=â€¦", or nothing for a task without parameters.</summary>
+    /// <summary>" with commit=… n=…", or nothing for a task without parameters.</summary>
     public string Shown => Passed.Count == 0 ? "" : " with " + string.Join(", ", Passed.Select(p => $"{p.Name}={p.Value}"));
 
     /// <summary>A task without parameters: its arguments as they are.</summary>
@@ -289,6 +289,6 @@ public static partial class TaskParams
     public static string Shown(string v)
     {
         var clean = new string([.. v.Select(c => char.IsControl(c) ? '?' : c)]);
-        return "'" + (clean.Length > ShownValueLength ? clean[..ShownValueLength] + "â€¦" : clean) + "'";
+        return "'" + (clean.Length > ShownValueLength ? clean[..ShownValueLength] + "…" : clean) + "'";
     }
 }
