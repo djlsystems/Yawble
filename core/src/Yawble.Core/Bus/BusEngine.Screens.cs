@@ -7,6 +7,8 @@ public sealed partial class BusEngine
 
     public Task<IReadOnlyList<TeamSummary>> TeamsForScreenAsync(CancellationToken ct = default) => Screens.TeamsForScreenAsync(ct);
 
+    public Task<bool> KillHeldForScreenAsync(CancellationToken ct = default) => Screens.KillHeldForScreenAsync(ct);
+
     public Task<IReadOnlyList<TeamKeyRow>> TeamKeysForScreenAsync(CancellationToken ct = default) => Screens.TeamKeysForScreenAsync(ct);
 
     public Task<IReadOnlySet<long>> ScriptMemberIdsForScreenAsync(CancellationToken ct = default) => Screens.ScriptMemberIdsForScreenAsync(ct);
