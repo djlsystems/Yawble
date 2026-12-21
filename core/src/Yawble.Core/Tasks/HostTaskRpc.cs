@@ -221,6 +221,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
         ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce, ["inputs"] = Arr(d.Inputs), ["reusePassedOf"] = Arr(d.ReusePassedOf), ["maxRunsPerDeliverable"] = d.MaxRunsPerDeliverable,
+        ["usualDurationSec"] = d.UsualDurationSec, ["resultsFile"] = d.ResultsFile, ["printsProgress"] = d.PrintsProgress, ["exitCodes"] = d.ExitCodes,
         ["osCommands"] = JsonNode.Parse(HostTaskStore.OsCommandsJson(d)),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
@@ -356,6 +357,31 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 JsonValue v when v.TryGetValue<int>(out var n) => n,
                 JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue, // out of range: refused by the rules with the range
                 _ => throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit} (leave it out for no cap)"),
+            },
+            UsualDurationSec = d["usualDurationSec"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue, // out of range: refused by the rules with the range
+                _ => throw new ArgumentException($"usualDurationSec is a whole number of seconds from 1 to {HostTaskRules.MaxUsualDurationSec} (leave it out when unknown)"),
+            },
+            ResultsFile = d["resultsFile"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s.Trim(),
+                _ => throw new ArgumentException("resultsFile is a repository-relative file or glob"),
+            },
+            PrintsProgress = d["printsProgress"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                _ => throw new ArgumentException("printsProgress is true or false"),
+            },
+            ExitCodes = d["exitCodes"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s,
+                _ => throw new ArgumentException("exitCodes is text, such as \"0 passed, 1 tests failed\""),
             },
             RunsAtOnce = d["runsAtOnce"] switch
             {
