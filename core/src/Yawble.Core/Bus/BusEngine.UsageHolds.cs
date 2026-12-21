@@ -80,10 +80,10 @@ public sealed partial class BusEngine
                 d[UsageLimitFields.ResetKnown] = false;
                 d[UsageLimitFields.Step] = step;
                 var limit = UsageLimitKinds.IsAccountWide(kind) ? "usage limit" : "rate limit";
+                // The sentence names no time: the wait's instant is retryAfter, shown in the viewer's zone.
                 reason = transcript
-                    ? TranscriptRateLimit.Reason(wait)
-                    : $"the model's {limit} was reached and it did not say when it resets; the app waits until " +
-                      $"{wait.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC (unknown-reset wait {step + 1})";
+                    ? TranscriptRateLimit.Reason
+                    : $"the model's {limit} was reached and it did not say when it resets; the app waits a while before the next run (unknown-reset wait {step + 1})";
             }
             else d[UsageLimitFields.ResetKnown] = true;
             return result with { Reason = reason, Details = d };

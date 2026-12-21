@@ -14,10 +14,8 @@ public class TranscriptRateHoldTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly DateTimeOffset Now = new(2026, 11, 9, 3, 0, 0, TimeSpan.Zero);
 
-    private static string Reason(DateTimeOffset until) =>
-        "rate limited; next run no sooner than "
-        + until.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-        + " UTC";
+    /// <summary>The transcript's reason names no time (the instant is run.retryAfter), whatever the wait.</summary>
+    private static string Reason(DateTimeOffset _) => Yawble.Core.Launch.TranscriptRateLimit.Reason;
 
     private static Message Failed(string reason, string failureClass, bool handedBack = false) =>
         new(1, MessageTypes.Failed, JsonSerializer.Serialize(new { reason, failureClass, handedBack, run = new { retryAfter = Now.ToString("O") } }),
@@ -29,7 +27,7 @@ public class TranscriptRateHoldTests
         var reason = Reason(Now.AddMinutes(30));
         var wake = BatchText.TextOf(Failed(reason, FailureClasses.Rate));
         Assert.Equal(
-            $"Ada's run is rate limited: {reason}. The member waits until the time in that reason; do not tell the member to resume before then.",
+            $"Ada's run is rate limited: {reason}. The member waits until 2026-11-09 03:00:00 UTC; do not tell the member to resume before then.",
             wake);
         Assert.DoesNotContain("run failed", wake);
 
@@ -47,9 +45,10 @@ public class TranscriptRateHoldTests
     [Fact]
     public void AUsageLimitWakeStillSaysTheRunFailed()
     {
-        var reason = "the model's usage limit was reached; it said to come back at 2026-11-09 03:30 UTC";
-        Assert.Equal($"Ada's run failed: {reason}. It did not hand back.", BatchText.TextOf(Failed(reason, FailureClasses.Rate)));
-        Assert.Equal($"Ada's run failed: {reason}.", BatchText.TextOf(Failed(reason, FailureClasses.Rate, handedBack: true)));
+        // The reason names no time; the agent's wake reads the instant from run.retryAfter.
+        var reason = Yawble.Core.Launch.SandboxAgentRunner.UsageLimitReason;
+        Assert.Equal($"Ada's run failed: {reason}. It may run again from 2026-11-09 03:00:00 UTC. It did not hand back.", BatchText.TextOf(Failed(reason, FailureClasses.Rate)));
+        Assert.Equal($"Ada's run failed: {reason}. It may run again from 2026-11-09 03:00:00 UTC.", BatchText.TextOf(Failed(reason, FailureClasses.Rate, handedBack: true)));
     }
 
     [Fact]
@@ -87,7 +86,7 @@ public class TranscriptRateHoldTests
         Assert.Equal(1, AdaRuns(db));
         var wake = Assert.Single(manager);
         Assert.Equal(
-            $"Ada's run is rate limited: {reason}. The member waits until the time in that reason; do not tell the member to resume before then.",
+            $"Ada's run is rate limited: {reason}. The member waits until 2026-11-09 03:30:00 UTC; do not tell the member to resume before then.",
             wake);
 
         await engine.PersonTellAsync("Alpha", "Ada", "continue", root.Seq, Ct);
@@ -113,7 +112,7 @@ public class TranscriptRateHoldTests
     public async Task AUsageLimitHoldsTheWholeAccount_TheTellAndTheManagersWakeWaitQueued_ThenStartAtTheInstant()
     {
         var retryAt = Now.AddMinutes(30);
-        var reason = "the model's usage limit was reached; it said to come back at 2026-11-09 03:30 UTC";
+        var reason = Yawble.Core.Launch.SandboxAgentRunner.UsageLimitReason;
         var details = new Dictionary<string, object?> { ["retryAfter"] = retryAt.ToString("O"), ["limitKind"] = "usage", ["resetKnown"] = true };
         var adaRuns = 0;
         string? wake = null;
@@ -154,7 +153,7 @@ public class TranscriptRateHoldTests
         await Wait.UntilAsync(() => AdaRuns(db) >= 2 && wake is not null, "Ada and the Manager start once the instant has passed");
         await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "the runs after the instant");
         Assert.Equal(2, adaRuns);
-        Assert.Equal($"Ada's run failed: {reason}. It did not hand back.", wake);
+        Assert.Equal($"Ada's run failed: {reason}. It may run again from 2026-11-09 03:30:00 UTC. It did not hand back.", wake);
     }
 
     private static bool AdaFailed(TempDb db)
