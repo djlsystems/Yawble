@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import AgentTile from '../../src/renderer/src/components/AgentTile.vue';
 import { linkParts } from '../../src/renderer/src/links';
+import { dateTime } from '../../src/renderer/src/time';
 
 // A made-up detection only: nothing is installed or run.
 const missing = (cliId: string, installHelp: string) => ({ cliId, found: false, launcherPath: null, executablePath: null, version: null, installKind: 'unknown', readOnlyFolders: [], configFolders: [], problems: [], installHelp, signIn: null });
@@ -148,5 +149,16 @@ describe('linkParts', () => {
       { text: 'https://b.example/y', href: 'https://b.example/y' }, { text: ') now' },
     ]);
     expect(linkParts('no address')).toEqual([{ text: 'no address' }]);
+  });
+});
+
+describe('the tile sign-in line', () => {
+  it('ShowsTheGrokRefusalInstantFormattedByTimeTs', () => {
+    const refusedAt = '2026-11-22T15:00:00Z';
+    const detected = { ...missing('grok', 'x'), found: true, signIn: { status: 'not-signed-in', detail: "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: xAI said no.", refusedAt } };
+    const line = mount(AgentTile, { props: props('grok', 'x', { detected }) }).get('[data-test=cli-signin]').text();
+    expect(line).toContain(`The app's last Grok request (${dateTime(refusedAt)}) was refused: xAI said no.`);
+    const none = mount(AgentTile, { props: props('grok', 'x', { detected: { ...detected, signIn: { ...detected.signIn, refusedAt: null } } }) }).get('[data-test=cli-signin]').text();
+    expect(none).toContain("The app's last Grok request was refused: xAI said no.");
   });
 });

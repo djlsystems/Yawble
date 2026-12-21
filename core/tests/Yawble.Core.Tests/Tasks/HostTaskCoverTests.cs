@@ -187,6 +187,82 @@ public class HostTaskCoverTests
         Assert.Equal(ranRow.InputHash, Run(f, joined.RunId.Value).InputHash);
     }
 
+    [Fact]
+    public async Task AnAttachedRow_IsRecordedAsReusedFromTheCoveringRun_DurationZero_WithItsInputHashAndTestedCommit()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        var blocker = await StartLongAsync(f);
+        var older = (await Ask(f, Ada, "check", At(c.A))).RunId!.Value; // folds into the newer one ('ancestor')
+        var newer = (await Ask(f, Bob, "check", At(c.B))).RunId!.Value;
+        var joined = (await Ask(f, "Alpha/Cy", "check", At(c.B))).RunId!.Value; // joins the newer one ('same')
+        Assert.Equal(newer, Run(f, older).CoveredByRunId);
+        Assert.Equal(newer, Run(f, joined).CoveredByRunId);
+
+        File.WriteAllText(c.Flag, "go");
+        await Over(f, blocker);
+        var ran = await Over(f, newer);
+        Assert.Equal(RunResults.Passed, ran.Result);
+        Assert.False(ran.Reused);
+        Assert.NotNull(ran.InputHash);
+        Assert.NotNull(ran.DurationMs);
+
+        foreach (var id in new[] { older, joined })
+        {
+            var row = await Over(f, id);
+            Assert.True(row.Reused);
+            Assert.Equal(newer, row.ReusedFrom);
+            Assert.Equal(0, row.DurationMs);
+            Assert.Equal(ran.InputHash, row.InputHash);
+            Assert.Equal(ran.TestedCommit, row.TestedCommit);
+            Assert.Equal(c.B, row.TestedCommit);
+            Assert.Equal((ran.Result, ran.ExitCode, ran.LogPath), (row.Result, row.ExitCode, row.LogPath)); // the covering run's result stays
+            Assert.Equal(newer, row.CoveredByRunId); // coveredBy is kept as it was
+
+            var json = HostTaskRpc.RunJson(row);
+            Assert.True(json["reused"]!.GetValue<bool>());
+            Assert.Equal(newer, json["reusedFrom"]!.GetValue<long>());
+            Assert.Equal(0, json["durationMs"]!.GetValue<long>());
+            Assert.Equal(ran.InputHash, json["inputHash"]!.GetValue<string>());
+            Assert.Equal(ran.TestedCommit, json["testedCommit"]!.GetValue<string>());
+            Assert.Equal(newer, RunListed(await Rpc(f, "tasks.runs", new JsonObject { ["teamId"] = f.TeamId }), id)["coveredBy"]!["runId"]!.GetValue<long>());
+        }
+
+        // test_runs shows the covering run as it is shown, like any reused row.
+        var listed = HostTaskRpc.TestRunRows(f.Svc, f.TeamId, new JsonObject { ["program"] = "check" });
+        var attached = listed.Single(r => r!["id"]!.GetValue<long>() == joined)!;
+        Assert.Equal(f.Svc.ShownRun(f.TeamId, newer), attached["reusedFrom"]!.GetValue<string>());
+
+        // An attached row is never the pass a later lookup answers with, and never counts as a run executed.
+        Assert.Equal(newer, f.Svc.Store.PassedRun(f.TeamId, "check", ran.InputHash!)!.Id);
+        Assert.Equal(newer, f.Svc.Store.EndedRun(f.TeamId, "check", ran.InputHash!)!.Id);
+        Assert.Equal(1, f.Svc.Store.ExecutedRuns(f.TeamId, "check", 1)); // only the newer run ran
+        Assert.Equal(ran.DurationMs, Assert.Single(f.Svc.Store.PassedDurations(f.TeamId, "check", 10, 0)));
+    }
+
+    [Fact]
+    public async Task ACoveredRequestThatRunsOnItsOwn_IsARealRun_NotReused_WithItsOwnDuration()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f, checkSteps: "exit 1");
+        var blocker = await StartLongAsync(f);
+        var older = (await Ask(f, Ada, "check", At(c.A))).RunId!.Value;
+        var newer = (await Ask(f, Bob, "check", At(c.B))).RunId!.Value;
+        Assert.Equal(newer, Run(f, older).CoveredByRunId);
+
+        File.WriteAllText(c.Flag, "go");
+        await Over(f, blocker);
+        Assert.Equal(RunResults.Failed, (await Over(f, newer)).Result);
+        var own = await Over(f, older); // requeued: it ran for its own commit
+        Assert.False(own.Reused);
+        Assert.Null(own.ReusedFrom);
+        Assert.Null(own.CoveredByRunId);
+        Assert.NotNull(own.DurationMs);
+        Assert.Equal(c.A, own.TestedCommit);
+        Assert.NotEqual(Run(f, newer).InputHash, own.InputHash);
+        Assert.NotEqual(Run(f, newer).LogPath, own.LogPath);
+    }
+
     // ------------------------------------------------------------------ a run that already ended
 
     /// <summary>The runs of the task that started a process of their own (not a row written for a reused or joined request).</summary>
