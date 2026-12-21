@@ -2,6 +2,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
+import TeamsTable from '../../src/renderer/src/components/TeamsTable.vue';
 import { memberCounts } from '../../src/renderer/src/teamState';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -14,6 +15,23 @@ describe("a team's counts", () => {
     expect(memberCounts({ members: 3, scripts: 0 })).toBe('3 agents');
     expect(memberCounts({ members: 3, scripts: 1 })).toBe('3 agents · 1 script');
     expect(memberCounts({ members: 2, scripts: 4 })).toBe('2 agents · 4 scripts');
+  });
+
+  it('say "1 agent" for one and "0 agents" for none, with and without scripts', () => {
+    expect(memberCounts({ members: 1 })).toBe('1 agent');
+    expect(memberCounts({ members: 1, scripts: 0 })).toBe('1 agent');
+    expect(memberCounts({ members: 1, scripts: 1 })).toBe('1 agent · 1 script');
+    expect(memberCounts({ members: 1, scripts: 2 })).toBe('1 agent · 2 scripts');
+    expect(memberCounts({ members: 0 })).toBe('0 agents');
+    expect(memberCounts({ members: 0, scripts: 1 })).toBe('0 agents · 1 script');
+    expect(memberCounts({ members: 0, scripts: 3 })).toBe('0 agents · 3 scripts');
+  });
+
+  it('the Teams table says "1 agent" on the row of a team with one', () => {
+    const teams = [{ id: 'tm1', name: 'Photos', repoPath: null, members: 1, running: 0, queued: 0 }] as TeamSummary[];
+    const w = mount(TeamsTable, { props: { teams, selected: [] } });
+    expect(w.get('[data-test=teams-members]').text()).toBe('1 agent');
+    w.unmount();
   });
 
   it('the Teams list shows them on a team whose members are not known yet, and on an archived team', async () => {

@@ -485,7 +485,7 @@ defineExpose({ refresh, openDocuments });
         <h2><span class="title-prefix">Team </span>{{ team.name }}</h2>
         <TeamStateChip :team="team" :hold="teamHold" class="page-state" data-test="team-page-state" />
         <span v-if="teamWaiting" class="waiting-on-you" data-test="team-waiting-on-you" title="A question, a blocked report or a stalled deliverable of this team waits on you">{{ WaitingOnYouText }}</span>
-        <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> agents</span>
+        <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> {{ loaded && cards.length === 1 ? 'agent' : 'agents' }}</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
         <!-- Its host runs (programs run on this computer for it), beside the agents: "1 host run", "1 queued". -->
