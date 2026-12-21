@@ -3,6 +3,7 @@ import { TEAMS_CHANGED, usePoll } from '../usePoll';
 import { MONITOR_READ_WEB, type ReadWebGroup } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { readReadWebGroup } from '../readWeb';
+import { date } from '../time';
 import { MonitorModel, type ActivityRow, type FeedRow } from './model';
 import { readStep, type StepRow } from './steps';
 import { timeOf } from './timeline';
@@ -153,5 +154,5 @@ export function ago(at: string, now: number): string {
   if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return new Date(at).toLocaleDateString();
+  return date(at);
 }
