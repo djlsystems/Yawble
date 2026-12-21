@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ExportTeamDialog from '../../src/renderer/src/components/ExportTeamDialog.vue';
 import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
-import { diagnosticsLine, exportFilePath, exportSummary, safePart } from '../../src/renderer/src/exportTeams';
+import { diagnosticsLine, estimateText, exportFilePath, exportSummary, leftOutLine, safePart } from '../../src/renderer/src/exportTeams';
 import type { DataDiagnosticsAnswer, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -68,7 +70,19 @@ describe('file names', () => {
     expect(exportSummary(rows, true)).toBe('1 exported, 1 failed, 1 not started');
   });
   it('sums the diagnostics into one line', () => {
-    expect(diagnosticsLine(diag())).toBe('Database 1,204 rows, 3 MB · files 3.0 GB');
+    expect(diagnosticsLine(diag())).toBe('Database 1,204 rows, 3 MB\u00a0· files 3.0 GB');
+  });
+  it('0 bytes reads "0 bytes", never "1 KB"; a non-empty size under 1 KB is 1 KB; the KB/MB/GB steps', () => {
+    expect(estimateText(0)).toBe('0 bytes');
+    expect(estimateText(1)).toBe('about 1 KB');
+    expect(estimateText(1023)).toBe('about 1 KB');
+    expect(estimateText(1024)).toBe('about 1 KB');
+    expect(estimateText(1024 ** 2)).toBe('about 1 MB');
+    expect(estimateText(1024 ** 3)).toBe('about 1.0 GB');
+    expect(estimateText(-1)).toBe('');
+    expect(estimateText(undefined)).toBe('');
+    expect(diagnosticsLine(diag({ groups: [{ key: 'board', label: 'Board', rows: 0, bytes: 0 }], files: [] }))).toBe('Database 0 rows, 0 bytes\u00a0· files 0 bytes');
+    expect(leftOutLine({ rule: 'tool caches', count: 0, bytes: 0 })).toBe('Tool caches left out: 0 files, 0 bytes.');
   });
 });
 
@@ -76,7 +90,7 @@ describe('Export team dialog', () => {
   it('shows the diagnostics summary, the profile as a radio and the estimated size', async () => {
     const { w } = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true });
     await flushPromises();
-    expect(w.get('[data-test=export-diagnostics-tm1]').text()).toBe('Database 1,204 rows, 3 MB · files 3.0 GB');
+    expect(w.get('[data-test=export-diagnostics-tm1]').text()).toBe('Database 1,204 rows, 3 MB\u00a0· files 3.0 GB');
     const radio = w.get('[data-test=export-profile-essentials]');
     expect(radio.attributes('type')).toBe('radio');
     expect((radio.element as HTMLInputElement).checked).toBe(true);
@@ -247,24 +261,56 @@ describe('Export team dialog: optional parts', () => {
     expect(w.get('[data-test=export-home-files]').text()).toContain('50 MB');
   });
 
-  it('an empty days box reads "all days"; a number reads "last N days"; each home file is a path and one meta line', async () => {
+  it('the days box always reads "last [N] days": empty shows "last [all] days", a number "last [14] days"; each home file is a path and one meta line', async () => {
     const { w } = await open();
     const row = w.get('[data-test=export-part-row-transcripts]');
-    expect(row.get('.days').text()).toBe('days');
-    expect(row.get('[data-test=export-days-transcripts]').attributes('placeholder')).toBe('all');
+    const box = () => row.get('[data-test=export-days-transcripts]');
+    // The label around the box: "last", the box, "days", in that order, whether the box is empty or not.
+    const words = () => row.get('.days').text().split(/\s+/);
+    expect(words()).toEqual(['last', 'days']);
+    expect(box().attributes('placeholder')).toBe('all');
+    expect(row.get('[data-test=export-days-last]').element.nextElementSibling).toBe(box().element);
     await tick(w, 'export-part-transcripts');
     await days(w, 'transcripts', '14');
-    expect(row.get('.days').text()).toBe('last days');
-    expect(row.get('[data-test=export-days-last]').text()).toBe('last');
+    expect(words()).toEqual(['last', 'days']);
+    expect((box().element as HTMLInputElement).value).toBe('14');
     await days(w, 'transcripts', '  ');
-    expect(row.find('[data-test=export-days-last]').exists()).toBe(false);
+    expect(words()).toEqual(['last', 'days']);
+    expect(row.get('[data-test=export-days-last]').text()).toBe('last');
     const files = w.findAll('.home-file');
     expect(files).toHaveLength(2);
     for (const f of files) {
       expect(f.findAll('.home-path')).toHaveLength(1);
-      expect(f.get('.home-meta').text()).toMatch(/^\S+ · \d/);
+      expect(f.get('.home-meta').text()).toMatch(/^\S+\u00a0· \d/);
     }
     for (const r of w.findAll('[data-test^=export-part-row-]')) expect(r.findAll('.part-label')).toHaveLength(1);
+  });
+
+  it('phone layout (375 px): no wrapped line starts with "·": each separator is glued to the text before it', async () => {
+    // The phone rules: the part's name takes the whole first line, the days box wraps to the second.
+    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/ExportTeamDialog.vue'), 'utf8').replace(/\r\n/g, '\n');
+    const phone = /@media \(max-width: (\d+)px\) \{([\s\S]*?)\n\}/.exec(src);
+    expect(Number(phone![1])).toBeGreaterThanOrEqual(375);
+    expect(phone![2]).toMatch(/\.part-label \{[^}]*flex-basis: 100%/);
+    const { w } = await open();
+    await w.get('[data-test=export-include-secrets]').setValue(true);
+    for (const row of w.findAll('[data-test^=export-part-row-]')) {
+      // A line in the wrapping row starts at a flex item: none of them starts with the separator.
+      for (const item of Array.from(row.element.children)) expect((item.textContent ?? '').trim()).not.toMatch(/^·/);
+      // The size sits inside the name's label, right after the name, with a no-break space and no wrap of its own.
+      const size = row.get('.part-size');
+      expect(size.element.parentElement!.classList.contains('part-label')).toBe(true);
+      expect(size.element.textContent).toMatch(/^\u00a0· \d+ (KB|MB|GB)$/);
+      expect((size.element.previousSibling?.textContent ?? '')).toMatch(/\S$/);
+    }
+    expect(src).toMatch(/\.part-size \{[^}]*white-space: nowrap/);
+    const transcripts = w.get('[data-test=export-part-row-transcripts]');
+    expect(transcripts.get('.part-label').text()).toBe('Transcripts\u00a0· 3 MB');
+    expect(transcripts.get('.days').text().split(/\s+/)).toEqual(['last', 'days']);
+    // Everywhere in the dialog a "·" follows a no-break space: a line can break after it, never before it.
+    const text = w.get('[data-test=export-teams]').element.textContent ?? '';
+    expect(text).toContain('·');
+    for (let i = text.indexOf('·'); i >= 0; i = text.indexOf('·', i + 1)) expect(text[i - 1]).toBe('\u00a0');
   });
 
   it('the default sends essentials and no parts', async () => {
