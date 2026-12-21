@@ -193,7 +193,7 @@ public class TeamDataDiagnosticsTests : IDisposable
     }
 
     [Fact]
-    public async Task TheReport_HasTheMembers_TheRunningFlag_AndTodaysProfile_AsTheRouteAnswersIt()
+    public async Task TheReport_HasTheMembers_TheRunningFlag_AndTheEssentialsProfile_AsTheRouteAnswersIt()
     {
         var rig = await NewComputer();
         var id = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
@@ -210,8 +210,8 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.False(ada.Running);
         Assert.Equal((7L, 13L, 13L, 17L), (ada.CloneBytes, ada.WorktreeBytes, ada.ProfileBytes, ada.TempBytes));
         Assert.True(report.Members.Single(m => m.Member == "Bo").Running);
-        var today = Assert.Single(report.Profiles);
-        Assert.Equal(("today", "Everything (today's export)", estimate.Bytes), (today.Key, today.Label, today.EstimateBytes));
+        var essentials = Assert.Single(report.Profiles);
+        Assert.Equal(("essentials", "Essentials", estimate.Bytes), (essentials.Key, essentials.Label, essentials.EstimateBytes));
 
         var json = TeamRoutes.DataReportJson(report);
         Assert.Equal(id, json["teamId"]!.GetValue<long>());
@@ -220,6 +220,8 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.Equal(["kind", "bytes", "count", "largest"], json["files"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["member", "running", "homeBytes", "cloneBytes", "worktreeBytes", "profileBytes", "tempBytes"], json["members"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["key", "label", "includes", "estimateBytes"], json["profiles"]![0]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["key", "label", "hasDays", "estimateBytes"], json["parts"]![0]!.AsObject().Select(p => p.Key));
+        Assert.Equal(System.Text.Json.JsonValueKind.Array, json["homeFiles"]!.GetValueKind());
         Assert.Equal(System.Text.Json.JsonValueKind.Number, json["members"]![0]!["homeBytes"]!.GetValueKind());
     }
 

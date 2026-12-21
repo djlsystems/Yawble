@@ -668,9 +668,9 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: TeamUid; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
-  'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
+  'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, import('./coreTypes').ExportEstimateAnswer>(),
   // path is optional: the core picks a default file when it is absent (the remote view sends none).
-  'teams.exportStart': m<{ teamId: TeamUid; path?: string }, { opId: string; path: string }>(),
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
   'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),

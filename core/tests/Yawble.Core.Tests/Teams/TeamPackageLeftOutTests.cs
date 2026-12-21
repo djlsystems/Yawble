@@ -9,7 +9,10 @@ using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
 
-/// <summary>Export team leaves out tool caches and build output under member homes, records them per rule, and estimates the size.</summary>
+/// <summary>
+/// An export of everything (homes walked whole) leaves out tool caches and build output under member homes, records them per
+/// rule, and estimates the size. Essentials does not walk homes at all (TeamExportProfileTests).
+/// </summary>
 public class TeamPackageLeftOutTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -78,7 +81,7 @@ public class TeamPackageLeftOutTests : IDisposable
     [Fact]
     public void CachesAndBuildOutput_AreLeftOut_AndTheRestOfTheHomeIsKept()
     {
-        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), Ct);
+        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), ExportOptions.Everything, ct: Ct);
         var kept = walk.Files.Select(f => f.Relative).ToList();
         const string h = "team/members/Ada/home/";
 
@@ -100,7 +103,7 @@ public class TeamPackageLeftOutTests : IDisposable
     [Fact]
     public void LeftOut_IsCountedAndSizedPerRule_NeverPerFile()
     {
-        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), Ct);
+        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), ExportOptions.Everything, ct: Ct);
         var caches = walk.LeftOut.Single(r => r.Rule == "tool caches");
         var build = walk.LeftOut.Single(r => r.Rule == "build output");
         Assert.Equal(2, walk.LeftOut.Count);
@@ -115,7 +118,7 @@ public class TeamPackageLeftOutTests : IDisposable
     [Fact]
     public void Credentials_AreStillLeftOutPerFile()
     {
-        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), Ct);
+        var walk = TeamPackage.WalkFiles(SourceOf(MakeTeamRoot()), ExportOptions.Everything, ct: Ct);
         Assert.Contains("team/members/Ada/home/.ssh/id_rsa", walk.Credentials);
         Assert.Contains("team/members/Ada/home/work/app/api.token", walk.Credentials);
         Assert.DoesNotContain(walk.Files, f => f.Relative.Contains("id_rsa") || f.Relative.EndsWith("api.token"));
@@ -128,7 +131,7 @@ public class TeamPackageLeftOutTests : IDisposable
         var root = Path.Combine(_dir, "t2");
         Put(Path.Combine(root, "members", "Ada", "home", "bin", "tool.sh"), "x");
         Put(Path.Combine(root, "members", "Ada", "home", "obj", "o.txt"), "x");
-        var walk = TeamPackage.WalkFiles(SourceOf(root), Ct);
+        var walk = TeamPackage.WalkFiles(SourceOf(root), ExportOptions.Everything, ct: Ct);
         Assert.Equal(2, walk.Files.Count);
         Assert.Empty(walk.LeftOut);
     }
@@ -140,7 +143,7 @@ public class TeamPackageLeftOutTests : IDisposable
         Put(Path.Combine(root, "members", "Ada", "other", "x.txt"), "x");
         Put(Path.Combine(root, "stray.txt"), "x");
         Put(Path.Combine(root, "members", "Ada", "home", "y.txt"), "x");
-        Assert.Equal(["team/members/Ada/home/y.txt"], TeamPackage.WalkFiles(SourceOf(root), Ct).Files.Select(f => f.Relative).ToList());
+        Assert.Equal(["team/members/Ada/home/y.txt"], TeamPackage.WalkFiles(SourceOf(root), ExportOptions.Everything, ct: Ct).Files.Select(f => f.Relative).ToList());
     }
 
     [Fact]
@@ -161,9 +164,9 @@ public class TeamPackageLeftOutTests : IDisposable
         Put(Path.Combine(repo, ".git", "HEAD"), "1234567");
         Put(Path.Combine(repo, "a.txt"), "123");
         var source = SourceOf(root, null, new PackageRepo("repo", "team", repo));
-        var walk = TeamPackage.WalkFiles(source, Ct);
+        var walk = TeamPackage.WalkFiles(source, ExportOptions.Everything, ct: Ct);
 
-        var estimate = TeamPackage.Estimate(source, Ct);
+        var estimate = TeamPackage.Estimate(source, Ct, ExportOptions.Everything);
 
         Assert.Equal(walk.Files.Count, estimate.Files);
         Assert.Equal(walk.Files.Sum(f => new FileInfo(f.Absolute).Length) + 10, estimate.Bytes);
@@ -222,9 +225,9 @@ public class TeamPackageLeftOutTests : IDisposable
     public async Task TheManifest_ListsOneEntryPerRule_AndTheEstimateRouteAnswersTheSameNumbers()
     {
         var (source, _, id) = await TeamWithBuildOutput();
-        var estimate = await source.ExportEstimateAsync(id, Ct);
+        var estimate = await source.ExportEstimateAsync(id, Ct, ExportOptions.Everything);
         var file = Path.Combine(_dir, "a.yawble-team");
-        await source.ExportTeamAsync(id, file, Ct);
+        await source.ExportTeamAsync(id, file, Ct, ExportOptions.Everything);
 
         using var zip = ZipFile.OpenRead(file);
         var manifest = JsonNode.Parse(new StreamReader(zip.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
@@ -247,7 +250,7 @@ public class TeamPackageLeftOutTests : IDisposable
     {
         var (source, target, id) = await TeamWithBuildOutput();
         var file = Path.Combine(_dir, "b.yawble-team");
-        await source.ExportTeamAsync(id, file, Ct);
+        await source.ExportTeamAsync(id, file, Ct, ExportOptions.Everything);
 
         var preview = await target.ImportPreviewAsync(file, null, Ct);
         Assert.Equal([new LeftOutRule("tool caches", 1, 5), new LeftOutRule("build output", 2, 4)], preview.LeftOut);

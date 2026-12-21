@@ -61,3 +61,29 @@ export function leftOutLine(l: { rule: string; count: number; bytes: number }): 
   const name = l.rule ? l.rule.charAt(0).toUpperCase() + l.rule.slice(1) : 'Files';
   return `${name} left out: ${l.count.toLocaleString('en-US')} ${l.count === 1 ? 'file' : 'files'}${size ? `, ${size}` : ''}.`;
 }
+/** The optional parts by their key, as the person reads them (the core's own labels win in the export dialog). */
+export const PART_LABELS: Record<string, string> = {
+  closedDeliverables: 'Closed deliverables', transcripts: 'Transcripts', scriptRuns: 'Script runs', hostRuns: 'Host test runs',
+  logs: 'Logs', homeFiles: 'Large files in member homes',
+};
+
+/** The "last N days" box: empty is all (null); a whole number from 1 to 36500 is the limit; anything else is undefined (not valid). */
+export function parseDays(text: string): number | null | undefined {
+  const t = text.trim();
+  if (!t) return null;
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= 1 && n <= 36500 ? n : undefined;
+}
+
+/** What a package carries, from the import preview: "Essentials, with transcripts (last 30 days) and 2 large home files"; a legacy package is "Everything". */
+export function packageLine(profile: string | undefined, parts: { key: string; days: number | null; files: string[] }[] | undefined): string {
+  if (!profile || profile === 'everything') return 'Everything';
+  const name = profile.charAt(0).toUpperCase() + profile.slice(1);
+  const list = (parts ?? []).map((p) => {
+    if (p.key === 'homeFiles') return `${p.files.length} large home ${p.files.length === 1 ? 'file' : 'files'}`;
+    const label = (PART_LABELS[p.key] ?? p.key).toLowerCase();
+    return p.days ? `${label} (last ${p.days} ${p.days === 1 ? 'day' : 'days'})` : label;
+  });
+  return list.length ? `${name}, with ${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0]}` : name;
+}

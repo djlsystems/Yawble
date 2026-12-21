@@ -79,7 +79,7 @@ describe('Teams list names each team by its uid when the row has no id', () => {
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(of(calls, 'teams.exportStart')).toEqual([{ teamId: 'tm-uid-7', path: 'C:\\out\\Alpha.yawble-team' }]);
+    expect(of(calls, 'teams.exportStart')).toEqual([{ teamId: 'tm-uid-7', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' }]);
     w.unmount();
   });
 

@@ -35,7 +35,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
-    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State);
+    /// <param name="Options">What the export carries (the move's profile and parts); essentials for a move recorded without them.</param>
+    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State, ExportOptions Options);
 
     /// <summary>How often progress goes to the cloud: at most once a second; tests set it to zero.</summary>
     public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -56,10 +57,27 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         try
         {
             if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
+            ExportOptions options;
+            try { options = TeamExportProfile.Parse(o["profile"], o["parts"]); }
+            catch (PackageRefusal) { options = ExportOptions.Essentials; }
             return new Record(moveId, o["teamId"]!.GetValue<long>(), o["team"]!.GetValue<string>(), o["uid"]!.GetValue<string>(),
-                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>());
+                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options);
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
+    }
+
+    /// <summary>The move's export options as a caller sent them (<c>profile</c>, <c>parts</c>); refused as <c>bad_profile</c> or <c>bad_parts</c>.</summary>
+    public static ExportOptions OptionsOf(JsonNode? profile, JsonNode? parts)
+    {
+        try { return TeamExportProfile.Parse(profile, parts); }
+        catch (PackageRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
+    }
+
+    /// <summary>The export options the move recorded (tests and the move's state).</summary>
+    public ExportOptions? OptionsOfMove(string moveId)
+    {
+        CheckId(moveId);
+        return Load(moveId)?.Options;
     }
 
     private void Save(Record r)
@@ -69,6 +87,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         File.WriteAllText(tmp, new JsonObject
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
+            ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(),
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -118,9 +137,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
 
     /// <summary>
     /// teams.moveBegin: starts the drain and answers "draining" or "frozen" (the cloud asks again until frozen). A repeat
-    /// answers the recorded state. One open move per team.
+    /// answers the recorded state. One open move per team. <paramref name="options"/> is what the export carries, as exportStart
+    /// takes it (null: essentials); its home files are checked before the team is paused (<c>bad_parts</c>). A repeat keeps
+    /// the options the first begin recorded.
     /// </summary>
-    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default)
+    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null)
     {
         CheckId(moveId);
         var existing = Load(moveId);
@@ -133,10 +154,15 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 ?? throw new MoveRefusal("not_found", "this computer holds no team with that uid");
             if (OpenMoveOf(found.Id) is { } other)
                 throw new MoveRefusal("move_open", $"the team is already in move {other.MoveId}");
+            options ??= ExportOptions.Essentials;
             Directory.CreateDirectory(stateDir);
-            try { await engine.DrainTeamAsync(found.Name, ct).ConfigureAwait(false); }
+            try
+            {
+                await engine.CheckExportOptionsAsync(found.Id, options, ct).ConfigureAwait(false);
+                await engine.DrainTeamAsync(found.Name, ct).ConfigureAwait(false);
+            }
             catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
-            existing = new Record(moveId, found.Id, found.Name, uid.ToString("D"), targetName, Draining);
+            existing = new Record(moveId, found.Id, found.Name, uid.ToString("D"), targetName, Draining, options);
             Save(existing);
         }
         var status = await engine.DrainStatusAsync(existing.TeamName, ct).ConfigureAwait(false);
@@ -190,7 +216,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             var package = PackageOf(rec.MoveId);
             cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
-            await engine.ExportTeamAsync(rec.TeamId, package, ct).ConfigureAwait(false);
+            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options).ConfigureAwait(false);
             // The export reports through the engine's own progress; this move reports only its start and end of the export.
             cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
             ct.ThrowIfCancellationRequested();
