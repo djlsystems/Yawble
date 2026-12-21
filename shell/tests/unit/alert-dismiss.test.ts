@@ -5,7 +5,7 @@ import { computed, defineComponent, h, ref } from 'vue';
 import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
 import AlertMark from '../../src/renderer/src/components/AlertMark.vue';
 import {
-  alertCounts, alertRefOf, bindAlertApi, dismissedAlerts, dismissAlerts, loadDismissed, opensNeedsYou, shownAlerts, withoutDismissed,
+  alertCounts, alertRefOf, bindAlertApi, dismissedAlerts, dismissAlerts, loadDismissed, opensGit, opensNeedsYou, shownAlerts, withoutDismissed,
 } from '../../src/renderer/src/teamAlerts';
 import type { AlertRef, TeamAlert } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -194,6 +194,11 @@ describe('where a chosen bell item opens', () => {
     expect(opensNeedsYou({ kind: 'blocked' })).toBe(true);
     expect(opensNeedsYou({ kind: 'stalled' })).toBe(true);
     for (const kind of KINDS.filter((k) => k !== 'stalled')) expect(opensNeedsYou({ kind })).toBe(false);
+  });
+
+  it('a team sync opens the team\'s Git dialog, where it is resolved; nothing else does', () => {
+    expect(opensGit({ kind: 'sync' })).toBe(true);
+    for (const kind of [...KINDS, 'blocked', 'card'].filter((k) => k !== 'sync')) expect(opensGit({ kind })).toBe(false);
   });
 });
 
