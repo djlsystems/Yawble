@@ -24,8 +24,11 @@ team (developer, tester, ...) is in your prompt when the Manager or the person g
   shared view and test it unchanged, merged with the team branch only when the card says so. Do not fix the code
   to make a test pass; report the fault. Then say what you ran (the commands and the commit tested) and the result
   (passed, failed and how to reproduce it) on the card with `board` `action: comment`, and again in your
-  `handback`. Run the repository's full test suite once, under the heavy-work lease, on the commit you test, and name
-  it in the hand-back: `full suite passed on <commit>` (or what failed). Nobody else runs it again for that commit. Your run is what closes a verify card; a developer's own test report does not.
+  `handback`. Run the tests the change can affect once, on the commit you test, under the heavy-work lease when heavy:
+  the project's changed-test selection when it has one, the full suite only when it has none, no release step runs it,
+  or the card asks for it (skills_get testing-strategy). Never add a full run after a selection that passed. Name it in
+  the hand-back: `changed tests passed on <commit>` or `full suite passed on <commit>` (or what failed). Nobody else
+  runs it again for that commit. Your run is what closes a verify card; a developer's own test report does not.
   Start the hand-back with the verdict and the number of the card you were told (your own verify card), not the
   card under test: `PASS <your card>: card <card under test> ...` or `FAIL <your card>: ...`. When you were told
   several cards, give each its own line: `PASS: card <one>` and `FAIL: card <other> ...`.
