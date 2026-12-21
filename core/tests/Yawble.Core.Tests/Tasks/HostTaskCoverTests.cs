@@ -140,6 +140,53 @@ public class HostTaskCoverTests
         Assert.Contains($"arg {c.B}", bob.Tail);
     }
 
+    [Fact]
+    public async Task TwoIdenticalRequestsAtOnce_StartOneProcess_AndBothAnswerWithTheSameRun()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+
+        var results = await Task.WhenAll(
+            Task.Run(() => Ask(f, Ada, "check", At(c.B)), Ct),
+            Task.Run(() => Ask(f, Bob, "check", At(c.B)), Ct));
+
+        var started = Assert.Single(results, r => r.Kind == RequestKind.Started);
+        var joined = Assert.Single(results, r => r.Kind == RequestKind.Queued);
+        var runId = started.RunId!.Value;
+        Assert.Equal($"joined run {runId} (same task and values)", joined.Covered);
+        Assert.Equal([runId], f.Svc.Store.RunningRunIds(f.Svc.Store.Task(f.TeamId, "check")!.Id)); // one process
+        Assert.DoesNotContain(f.Svc.Store.QueuedRuns(), q => q.CoveredByRunId is null); // nothing waits to run again
+
+        File.WriteAllText(c.Flag, "go");
+        var ran = await Over(f, runId);
+        var shared = await Over(f, joined.RunId!.Value);
+        Assert.Equal(runId, shared.CoveredByRunId);
+        Assert.Equal(ran.LogPath, shared.LogPath); // the covered request wrote no log of its own
+        Assert.Equal(1, f.Svc.Store.RecentRuns(f.TeamId, 50).Count(r => r.CoveredByRunId is null && r.Id is var id && (id == runId || id == joined.RunId)));
+    }
+
+    [Fact]
+    public async Task AJoinedRequest_KeepsTheInputHashAndTestedCommit_SoALookupFindsBothRows()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        var first = await Ask(f, Ada, "check", At(c.B));
+        var joined = await Ask(f, Bob, "check", At(c.B));
+        Assert.Equal(RequestKind.Queued, joined.Kind);
+
+        var ranRow = Run(f, first.RunId!.Value);
+        var coveredRow = Run(f, joined.RunId!.Value);
+        Assert.NotNull(ranRow.InputHash);
+        Assert.Equal(ranRow.InputHash, coveredRow.InputHash);
+        Assert.Equal(c.B, coveredRow.TestedCommit);
+        Assert.Equal(ranRow.TestedCommit, coveredRow.TestedCommit);
+
+        File.WriteAllText(c.Flag, "go");
+        await Over(f, first.RunId.Value);
+        await Over(f, joined.RunId.Value);
+        Assert.Equal(ranRow.InputHash, Run(f, joined.RunId.Value).InputHash);
+    }
+
     // ------------------------------------------------------------------ an ancestor commit
 
     [Fact]
