@@ -38,7 +38,9 @@ const phone = usePhone();
 
 <style scoped>
 .backdrop { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding-top: var(--dialog-top); z-index: 10; }
-.backdrop.stacked { background: linear-gradient(var(--backdrop), var(--backdrop)), var(--backdrop); }
+/* Three dims in all (the page's, the first dialog's, this one's): the dialog under reads as dimmed, and so does the page
+   behind it that shows beside or below it. */
+.backdrop.stacked { background: linear-gradient(var(--backdrop), var(--backdrop)), linear-gradient(var(--backdrop), var(--backdrop)), var(--backdrop); }
 .modal { background: var(--surface); border-radius: 8px; width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - var(--dialog-top) - 24px); max-height: calc(100dvh - var(--dialog-top) - 24px); display: flex; flex-direction: column; box-shadow: 0 10px 40px var(--shadow); }
 .modal.wide { width: min(980px, calc(100vw - 32px)); }
 .modal.full { width: min(1320px, calc(100vw - 32px)); height: calc(100vh - var(--dialog-top) - 24px); height: calc(100dvh - var(--dialog-top) - 24px); }

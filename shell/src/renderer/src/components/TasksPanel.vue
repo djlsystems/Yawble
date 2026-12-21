@@ -214,6 +214,8 @@ const valuesOfRun = (r: TaskRun) => {
   const t = tasks.value.find((x) => x.def.name === r.task);
   return runValuesText(r.values, t ? paramsOfTask(t) : []);
 };
+/** The same values whole (a sha in full): the title of the short text. */
+const fullValuesOfRun = (r: TaskRun) => Object.entries(r.values ?? {}).map(([k, v]) => `${k} ${v}`).join(', ');
 const runLine = (r: TaskRun) => {
   const values = valuesOfRun(r);
   const when = r.state === 'running' ? '' : agoWords(r.endedAt ?? r.startedAt);
@@ -315,7 +317,7 @@ onMounted(load);
     <table v-else class="tbl" data-test="task-runs">
       <template v-for="r in runs" :key="r.id">
       <tr :data-test="`task-run-${r.id}`" @click="openRun = openRun === r.id ? null : r.id">
-        <td>{{ runLabel(r.id) }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values"> ({{ valuesOfRun(r) }})</span></td>
+        <td>{{ runLabel(r.id) }}</td><td class="mono">{{ r.task }}<span v-if="valuesOfRun(r)" class="muted" data-test="run-values" :title="fullValuesOfRun(r)"> ({{ valuesOfRun(r) }})</span></td>
         <td :class="runTone(r)" data-test="run-state">{{ runStateText(r) }}</td>
         <td class="muted">{{ durationOf(r) }}</td>
         <td class="muted">{{ askedByWords(r.requestedBy) }}</td>
