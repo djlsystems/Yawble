@@ -2834,3 +2834,7 @@ export interface DataDiagnosticsAnswer {
 }
 /** teams.dataCleanup and teams.dataRemoveMemberFolder: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }
+/** A clean-up that runs now: what it removes ("folder" is a deleted member's whole folder) and what is gone so far. startedAt: ISO, UTC. */
+export interface DataCleanupRunning { member: string; kinds: (DataCleanupKind | 'folder')[]; startedAt: string; removedEntries: number; removedBytes: number }
+/** teams.dataCleanupStatus: the clean-ups of a team that run now, whichever window started them. */
+export interface DataCleanupStatusAnswer { running: DataCleanupRunning[] }
