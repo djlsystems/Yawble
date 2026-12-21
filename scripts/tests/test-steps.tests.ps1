@@ -19,6 +19,8 @@ function Check([string]$Name, $Actual, $Expected) {
     }
 }
 
+# What -Filter makes of one name: exact, or the name closed by a dot (a class's or namespace's tests), not inside a longer path.
+function Sub([string]$Name) { $t = "FullyQualifiedName=$Name|FullyQualifiedName~.$Name"; if ($Name.Contains('.')) { $t += "|FullyQualifiedName~$Name." }; return $t }
 function Find-Step([object[]]$Steps, [string]$Name) { return @($Steps | Where-Object { $_.Name -eq $Name })[0] }
 
 # The step table
@@ -81,15 +83,42 @@ Check 'no build step: core is otherwise the same' ((Find-Step $selfBuilt 'core')
 # A FullyQualifiedName never holds theory arguments, so each name is taken up to its first "(" (failed.json names
 # failed tests with their arguments).
 $filtered = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Filter 'A.B.C|D.E.F(x: 1)')
-Check 'filter: core gets a VSTest filter of full names, theory arguments dropped' ((Find-Step $filtered 'core').Command[-2..-1] -join ' ') '--filter FullyQualifiedName=A.B.C|FullyQualifiedName=D.E.F'
+Check 'filter: core gets a VSTest filter of full names, theory arguments dropped' ((Find-Step $filtered 'core').Command[-2..-1] -join ' ') ('--filter ' + (Sub 'A.B.C') + '|' + (Sub 'D.E.F'))
 $theory = Find-Step @(Get-TestSteps -Root $root -Filter 'X.Y.Method(name: "a", n: 1)|X.Y.Method(name: "b", n: 2)') 'core'
-Check 'filter: two rows of one theory give one filter term' $theory.Command[-1] 'FullyQualifiedName=X.Y.Method'
+Check 'filter: two rows of one theory give one filter term' $theory.Command[-1] (Sub 'X.Y.Method')
 $piped = Find-Step @(Get-TestSteps -Root $root -Filter 'X.Y.M(line: "a|b (c")|X.Y.N') 'core'
-Check 'filter: a | inside theory arguments does not split the name' $piped.Command[-1] 'FullyQualifiedName=X.Y.M|FullyQualifiedName=X.Y.N'
+Check 'filter: a | inside theory arguments does not split the name' $piped.Command[-1] ((Sub 'X.Y.M') + '|' + (Sub 'X.Y.N'))
 $odd = Find-Step @(Get-TestSteps -Root $root -Filter 'A.B!C&D=E~F\G)H') 'core'
-Check 'filter: VSTest filter operators in a name are escaped' $odd.Command[-1] 'FullyQualifiedName=A.B\!C\&D\=E\~F\\G\)H'
+Check 'filter: VSTest filter operators in a name are escaped' $odd.Command[-1] (Sub 'A.B\!C\&D\=E\~F\\G\)H')
 Check 'filter: other steps are unchanged' ((Find-Step $filtered 'bridge').Command -join ' ') ((Find-Step $steps 'bridge').Command -join ' ')
-Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -Root $root -Filter ' A.B | |C.D ') 'core').Command[-1]) 'FullyQualifiedName=A.B|FullyQualifiedName=C.D'
+Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -Root $root -Filter ' A.B | |C.D ') 'core').Command[-1]) ((Sub 'A.B') + '|' + (Sub 'C.D'))
+
+# A class name, a namespace and a method name all work as names. The filter is read the way the test host reads it
+# (= is the whole full name, ~ is "contains", !~ is "does not contain"): which of these full test names does it pick?
+function Select-ByFilter([string]$Filter, [string[]]$FullNames) {
+    $terms = @([regex]::Split($Filter, '(?<!\\)\|') | ForEach-Object {
+        $m = [regex]::Match($_, '^FullyQualifiedName(=|~)(.*)$')
+        [pscustomobject]@{ Op = $m.Groups[1].Value; Text = ($m.Groups[2].Value -replace '\\(.)', '$1') }
+    })
+    return @($FullNames | Where-Object {
+        $full = $_
+        @($terms | Where-Object { if ($_.Op -eq '=') { $full -eq $_.Text } else { $full.Contains($_.Text) } }).Count -gt 0
+    })
+}
+$all = @('Y.Core.Tests.Teams.AlphaTests.One', 'Y.Core.Tests.Teams.AlphaTests.Two', 'Y.Core.Tests.Teams.AlphaTestsExtra.One',
+    'Y.Core.Tests.Teams.Sub.BetaTests.One', 'Y.Core.Tests.TeamsOther.GammaTests.One'
+    )
+function Pick([string]$Names) { return (Select-ByFilter (Find-Step @(Get-TestSteps -Root $root -Filter $Names) 'core').Command[-1] $all) -join ',' }
+Check 'filter: a full class name selects its tests (not AlphaTestsExtra)' (Pick 'Y.Core.Tests.Teams.AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two'
+Check 'filter: a bare class name selects its tests' (Pick 'BetaTests') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a bare class name also picks a neighbour that starts with it (documented over-selection)' (Pick 'AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.AlphaTestsExtra.One'
+Check 'filter: a bare Class.Method selects that test' (Pick 'GammaTests.One') 'Y.Core.Tests.TeamsOther.GammaTests.One'
+Check 'filter: a full Ns.Class.Method selects that test' (Pick 'Y.Core.Tests.Teams.Sub.BetaTests.One') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a namespace without the root selects its classes' (Pick 'Teams.Sub') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a full namespace selects its classes and sub-namespaces (not TeamsOther)' (Pick 'Y.Core.Tests.Teams') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.AlphaTestsExtra.One,Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a half name never selects (A.B does not select A.BC.X)' (Pick 'Y.Core.Tests.Teams.Alpha') ''
+Check 'filter: a bare name is a prefix match on the class (the documented over-selection: Beta picks BetaTests)' (Pick 'Beta') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a mixed list (namespace, class, method, theory row)' (Pick 'Y.Core.Tests.Teams.Sub|Y.Core.Tests.TeamsOther.GammaTests|Y.Core.Tests.Teams.AlphaTests.Two(x: 1)') 'Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.Sub.BetaTests.One,Y.Core.Tests.TeamsOther.GammaTests.One'
 
 # -Classes: one --filter-class per class on the core command; -ShellFiles: the shell step as vitest related.
 $classed = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Classes @('A.B.C', 'D.E.F'))
