@@ -144,7 +144,16 @@ public static class ParamKinds
     /// <summary>One of a fixed list of texts.</summary>
     public const string Choice = "choice";
 
-    public static readonly IReadOnlyList<string> All = [Commit, Int, Choice];
+    /// <summary>One or more test names joined by '|' (letters, digits, '_' and '.', each starting with a letter); max is the most names.</summary>
+    public const string Names = "names";
+
+    public static readonly IReadOnlyList<string> All = [Commit, Int, Choice, Names];
+
+    /// <summary>The most names a names parameter takes when it has no max, and the limits of its max.</summary>
+    public const int DefaultMaxNames = 50, MinMaxNames = 1, MaxMaxNames = 200;
+
+    /// <summary>The most characters a names value has.</summary>
+    public const int MaxNamesLength = 4000;
 }
 
 /// <summary>
@@ -157,6 +166,9 @@ public sealed record TaskParam(string Name, string Kind)
     public long? Max { get; init; }
     public IReadOnlyList<string> Choices { get; init; } = [];
 
+    /// <summary>For a names parameter: the most names (its max, or the default 50).</summary>
+    public long MaxNames => Max ?? ParamKinds.DefaultMaxNames;
+
     /// <summary>The argument that is this parameter's place: "{name}".</summary>
     public string Placeholder => "{" + Name + "}";
 
@@ -166,6 +178,7 @@ public sealed record TaskParam(string Name, string Kind)
         ParamKinds.Commit => "a commit of the task's repository: a sha of 7 to 40 hex characters, or a branch or tag of the team",
         ParamKinds.Int => $"a whole number from {Min?.ToString(System.Globalization.CultureInfo.InvariantCulture)} to {Max?.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
         ParamKinds.Choice => $"one of: {string.Join(", ", Choices)}",
+        ParamKinds.Names => $"one or more test names joined by |: letters, digits, _ and ., each starting with a letter; at most {MaxNames} names and {ParamKinds.MaxNamesLength} characters",
         _ => "nothing (an unknown kind)",
     };
 
@@ -175,6 +188,7 @@ public sealed record TaskParam(string Name, string Kind)
     public static TaskParam Commit(string name) => new(name, ParamKinds.Commit);
     public static TaskParam Int(string name, long min, long max) => new(name, ParamKinds.Int) { Min = min, Max = max };
     public static TaskParam Choice(string name, params string[] choices) => new(name, ParamKinds.Choice) { Choices = choices };
+    public static TaskParam Names(string name, long? max = null) => new(name, ParamKinds.Names) { Max = max };
 }
 
 public static class TaskOrigins
@@ -391,13 +405,13 @@ public static class HostTaskRunText
             var why = r.CoveredByRunId is { } by
                 ? $" {HostTaskService.CoverText(show(by), r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}"
                 : r.WaitsFor is { } w ? $" queued (waits for run {show(w)})" : " queued";
-            return $"{head}{why}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}";
+            return $"{head}{why}{(started is { } q ? $", since {Concierge.ConciergeTime.Text(q)}" : "")}";
         }
         var others = (coveredAskers ?? []).Where(a => !string.Equals(a, r.RequestedBy, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var asked = r.RequestedBy is { } who
             ? $", asked by {string.Join(", ", others.Prepend(who))}"
             : others.Count > 0 ? $", the person's own run, also asked by {string.Join(", ", others)}" : ", the person's own run";
-        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{asked}";
+        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {Concierge.ConciergeTime.Text(s)}" : "")}{asked}";
     }
 
     /// <summary>"commit=1a2b3c4, n=3" (a commit shortened), or null without values.</summary>
@@ -672,8 +686,13 @@ public static partial class HostTaskRules
                         if (!seen.Add(c)) throw new ArgumentException($"the parameter {p.Name}: the choice '{c}' is listed twice");
                     }
                     break;
+                case ParamKinds.Names:
+                    if (p.Min is not null || choices.Count > 0) throw new ArgumentException($"the parameter {p.Name}: a names parameter has only a max (the most names)");
+                    if (p.Max is < ParamKinds.MinMaxNames or > ParamKinds.MaxMaxNames)
+                        throw new ArgumentException($"the parameter {p.Name}: the max of a names parameter is {ParamKinds.MinMaxNames} to {ParamKinds.MaxMaxNames}");
+                    break;
                 default:
-                    throw new ArgumentException($"the parameter {p.Name}: the kind is commit, int or choice (there is no free-text kind)");
+                    throw new ArgumentException($"the parameter {p.Name}: the kind is commit, int, choice or names (there is no free-text kind)");
             }
         }
 

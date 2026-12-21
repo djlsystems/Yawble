@@ -158,6 +158,7 @@ public class DeliverableStallScreensTests
     [Fact]
     public async Task TheConcierge_SaysStalled_InTeamListTeamStatusAndTeamDeliverables_OnlyWhileItIs()
     {
+        using var zone = Yawble.Core.Concierge.ConciergeTime.Use(TimeZoneInfo.Utc);
         await using var rig = await Rig.CreateAsync();
         var root = (await rig.Engine.PersonTellAsync("Alpha", "Manager", "plan the work", ct: Ct)).Seq;
         await rig.Quiet();
@@ -171,7 +172,7 @@ public class DeliverableStallScreensTests
 
         rig.Clock.Advance(Grace);
         Assert.Equal(1, await rig.Engine.CheckStallsAsync(rig.Clock.Now, Ct));
-        var words = $"stalled since {since.UtcDateTime:yyyy-MM-dd HH:mm} UTC, nudged automatically (1 time in the last 2h)";
+        var words = $"stalled since {Yawble.Core.Concierge.ConciergeTime.Text(since, TimeZoneInfo.Utc)}, nudged automatically (1 time in the last 2h)";
 
         var list = (await rig.Tool("team_list", team: null)).Split('\n');
         Assert.Contains($"; stalled: #{root} {words}", Assert.Single(list, l => l.StartsWith("- Alpha:", StringComparison.Ordinal)));
@@ -202,9 +203,10 @@ public class DeliverableStallScreensTests
     [Fact]
     public void TheWords_SayNoNudge_WhenRaisedWithoutOne_AndCountSeveral()
     {
-        Assert.Equal("stalled since 2031-03-04 21:45 UTC, raised to the person (Needs you)",
+        using var zone = Yawble.Core.Concierge.ConciergeTime.Use(TimeZoneInfo.Utc);
+        Assert.Equal("stalled since 2031-03-04 21:45 (UTC), raised to the person (Needs you)",
             new DeliverableStall(1, T0, 0, null, true, T0.AddMinutes(5)).Words());
-        Assert.Equal("stalled since 2031-03-04 21:45 UTC, nudged automatically (2 times in the last 2h)",
+        Assert.Equal("stalled since 2031-03-04 21:45 (UTC), nudged automatically (2 times in the last 2h)",
             new DeliverableStall(1, T0, 2, T0.AddMinutes(10), false, null).Words());
         // After a restart the stall's first sight is lost: since the raise, else since the last nudge.
         Assert.Equal(T0.AddMinutes(5), new DeliverableStall(1, null, 1, T0, true, T0.AddMinutes(5)).Since);

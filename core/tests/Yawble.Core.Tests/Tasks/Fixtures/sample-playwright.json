@@ -1,0 +1,22 @@
+{
+  "config": {},
+  "suites": [
+    {
+      "title": "login.spec.ts",
+      "specs": [
+        { "title": "signs in", "tests": [ { "status": "expected", "results": [ { "status": "passed" } ] } ] },
+        { "title": "flaky one", "tests": [ { "status": "flaky", "results": [ { "status": "failed" }, { "status": "passed" } ] } ] },
+        { "title": "rejects bad password", "tests": [ { "status": "unexpected", "results": [ { "status": "failed", "error": { "message": "\u001b[31mExpected: visible\u001b[39m\nReceived: hidden" } } ] } ] }
+      ],
+      "suites": [
+        {
+          "title": "admin",
+          "specs": [
+            { "title": "lists users", "tests": [ { "status": "skipped", "results": [] } ] },
+            { "title": "deletes user", "tests": [ { "status": "unexpected", "results": [ { "status": "timedOut", "errors": [ { "message": "Timeout 30000ms exceeded" } ] } ] } ] }
+          ]
+        }
+      ]
+    }
+  ]
+}

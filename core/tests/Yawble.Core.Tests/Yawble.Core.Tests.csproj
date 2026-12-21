@@ -25,6 +25,8 @@
     <None Include="Integrations/Fixtures/**/*.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- Hand-written OpenAPI/Swagger specs for OpenApiReaderTests. -->
     <None Include="Integrations/Fixtures/openapi/*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Sample test results files (JUnit, TRX, Playwright) HostRunResultsTests reads. -->
+    <None Include="Tasks/Fixtures/*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The stand-in agent CLI that RealSandboxLauncherTests runs inside a real sandbox. -->
     <None Include="Launch/RealSandbox/standin-cli.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

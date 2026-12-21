@@ -352,12 +352,12 @@ public sealed class ConciergeTools(
         if (list.Count == 0) return $"{team.Name} has no deliverables yet.";
         var stalls = bus.StallsNow();
         return string.Join(Environment.NewLine, list.Select(w =>
-            $"#{w.Id} [{(stalls.ContainsKey(w.Id) ? "stalled" : w.Undeclared ? "open, nobody working it" : w.State)}] {w.Title} (owner {w.Owner}; last {w.LastAt:yyyy-MM-dd HH:mm} UTC)" +
+            $"#{w.Id} [{(stalls.ContainsKey(w.Id) ? "stalled" : w.Undeclared ? "open, nobody working it" : w.State)}] {w.Title} (owner {w.Owner}; last {ConciergeTime.Text(w.LastAt)})" +
             (stalls.TryGetValue(w.Id, out var stall) ? $" - {stall.State.Words()}" : "") +
             (w.Busy.Count > 0 ? $" - {string.Join("; ", w.Busy)}" : "") +
             (w.Ending is { } e ? $" - {w.State switch { "closed" => "closed", "expired" => "expired", _ => "delivered" }}: {e}" : "") +
-            (w.State == "expired" && w.EndedAt is { } end ? $" (last activity {end:yyyy-MM-dd HH:mm} UTC; telling its team something reopens it)" : "") +
-            (w.ExpiresAt is { } at ? $" - expires {at:yyyy-MM-dd HH:mm} UTC unless something happens in it (deliverable_extend resets the clock)" : "") +
+            (w.State == "expired" && w.EndedAt is { } end ? $" (last activity {ConciergeTime.Text(end)}; telling its team something reopens it)" : "") +
+            (w.ExpiresAt is { } at ? $" - expires {ConciergeTime.Text(at)} unless something happens in it (deliverable_extend resets the clock)" : "") +
             (w.ExpiryWarning is { } warn ? $" - {warn}" : "") +
             // Its overall time and where it went (the same numbers as the Deliverables list).
             (w.Time is { } time ? $" - time {Board.BoardTimeline.Describe(time)}" : "")));
@@ -464,7 +464,7 @@ public sealed class ConciergeTools(
                 sb.Append($", {c.QueuedInstructions} instruction(s) waiting ({WaitStates.Text(c.WaitState ?? WaitStates.Pending, c.WaitsFor)})");
             if (c.StatusLine is { Length: > 0 } s) sb.Append($"; says: {s}");
             else if (c.PausedForLimit)
-                sb.Append($"; paused for a usage limit{(c.LimitResumesAt is { } at ? $", resumes by itself at {at} (UTC)" : "")} (Switch agent or Resume now ends the wait sooner); not a failure");
+                sb.Append($"; paused for a usage limit{(c.LimitResumesAt is { } at ? $", resumes by itself at {ConciergeTime.Text(at)}" : "")} (Switch agent or Resume now ends the wait sooner); not a failure");
             else if (c.LastRunState is { } last) sb.Append($"; last run {(c.LastRunStopped ? "stopped" : last)}{(c.LastRunReason is { } r ? $" ({r})" : "")}");
             sb.AppendLine();
         }
@@ -533,7 +533,7 @@ public sealed class ConciergeTools(
             var what = m.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)
                 ? $"told {m.Type[MessageTypes.InstructionPrefix.Length..]}: {Field(m, "text", "instruction")}"
                 : $"{m.Type}: {Field(m, "delivered", "status", "reason", "question", "text")}";
-            sb.AppendLine($"[{m.OccurredAt:yyyy-MM-dd HH:mm}] #{m.Seq} (deliverable {m.CorrelationId}) {From(m)} {Clip(what, 400)}");
+            sb.AppendLine($"[{ConciergeTime.Text(m.OccurredAt)}] #{m.Seq} (deliverable {m.CorrelationId}) {From(m)} {Clip(what, 400)}");
         }
         return sb.ToString().TrimEnd();
     }
@@ -593,7 +593,7 @@ public sealed class ConciergeTools(
         if (watches.Count == 0) return "Nothing is being watched in this conversation.";
         return string.Join("\n", watches.Select(w =>
             $"- watch {w.Id}: {(w.Deliverable is { } wf ? $"deliverable {wf} of {w.Team}" : $"team {w.Team}")}: {w.What}" +
-            $"{(w.FollowUp ? " (you review each update)" : "")}; until {w.ExpiresAt}"));
+            $"{(w.FollowUp ? " (you review each update)" : "")}; until {ConciergeTime.Text(w.ExpiresAt)}"));
     }
 
     private string Unwatch(long id)

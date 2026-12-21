@@ -6,7 +6,7 @@
 #
 #   scripts\test-ref.ps1 -Ref 1a2b3c4d                           every step
 #   scripts\test-ref.ps1 -Ref origin/some-branch -Only core      the named steps (test.ps1 -Only)
-#   scripts\test-ref.ps1 -Ref 1a2b3c4d -Only core -Filter 'A.B.C|D.E.F'   core tests by full name (test.ps1 -Filter)
+#   scripts\test-ref.ps1 -Ref 1a2b3c4d -Only core -Filter 'A.B.C|D.E.F'   core tests by full test, class or namespace name (test.ps1 -Filter)
 #
 # A commit with no scripts\test.ps1 is refused in one line with exit code 2. When a chosen step needs node_modules
 # (shell, typecheck, lint, shell-build, fuses, e2e, or every step), `npm ci --no-audit --no-fund` runs first in the

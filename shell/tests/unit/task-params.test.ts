@@ -130,6 +130,51 @@ describe('the request card of a program with a parameter', () => {
   });
 });
 
+describe('the test names kind', () => {
+  const tests: TaskParam = { name: 'tests', kind: 'names', max: 50 };
+  const words = 'one or more test names joined by |: letters, digits, _ and ., each starting with a letter; at most 50 names and 4000 characters';
+
+  it('is kept by paramsOf and says what it accepts, with the default 50 and a bad max falling back to it', () => {
+    expect(paramsOf([tests])).toEqual([tests]);
+    expect(paramKindWords(tests)).toBe(words);
+    expect(paramKindWords({ name: 't', kind: 'names' })).toBe(words);
+    expect(paramKindWords({ name: 't', kind: 'names', max: 7 })).toContain('at most 7 names');
+    expect(paramKindWords({ name: 't', kind: 'names', max: 200 })).toContain('at most 200 names');
+    for (const bad of [0, 201, 1.5, -3, null]) expect(paramKindWords({ name: 't', kind: 'names', max: bad })).toContain('at most 50 names');
+  });
+
+  it('the Always allow line says up to {max} test names as the parameter', () => {
+    expect(alwaysAllowParamsLine([tests])).toBe('Always allow lets the team run this with any list of up to 50 test names as tests, as you.');
+    expect(alwaysAllowParamsLine([commit, { name: 'tests', kind: 'names', max: 5 }])).toBe(
+      'Always allow lets the team run this on any commit it makes and with any list of up to 5 test names as tests, as you.');
+  });
+
+  it('the request shows the value marked with its kind and limits, and the Always allow line', () => {
+    const w = mount(TaskAskCard, { props: { ask: ask({ args: ['-Filter', 'A.B|C_d'], params: [tests], paramArgs: { tests: 1 }, pinned: [] }) } });
+    const chip = w.get('[data-test=task-ask-param]');
+    expect(chip.text()).toBe('tests: A.B|C_d');
+    expect(w.findAll('[data-test=task-ask-arg]')[1].attributes('aria-label')).toBe(`The tests parameter, ${words}: A.B|C_d`);
+    expect(w.get('[data-test=task-ask-params-line]').text()).toBe('Always allow lets the team run this with any list of up to 50 test names as tests, as you.');
+  });
+
+  it('the program page lists it under Takes, and Save keeps it', async () => {
+    const withNames: HostTaskInfo = { ...testRef, def: { ...testRef.def, params: [tests] } };
+    const { api, calls } = fakeApi({
+      'tasks.list': () => ({ tasks: [withNames], repos: ['main'] }), 'tasks.runs': () => [], 'tasks.asks': () => [], 'integrations.connections': () => [],
+      'tasks.preview': () => ({ problem: null, programResolved: 'C:\\pwsh.exe', commit: 'abcdef1234567890', pinned: [], warnings: [], commandLineOnly: false }),
+      'tasks.save': () => ({ ok: true, id: 1 }),
+    });
+    const w = mount(TasksPanel, { props: { api, teams } });
+    await flushPromises();
+    expect(w.get('[data-test=task-test-ref] [data-test=task-params]').text()).toBe(`Takes: tests (${words})`);
+    await w.get('[data-test=task-test-ref] [data-test=task-advanced]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=task-save]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'tasks.save')!.params!.def).toMatchObject({ params: [tests] });
+  });
+});
+
 function fakeApi(answers: Record<string, (params: Record<string, unknown> | undefined) => unknown>) {
   const calls: { method: string; params: Record<string, unknown> | undefined }[] = [];
   const api: YawbleApi = {

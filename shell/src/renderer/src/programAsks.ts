@@ -73,13 +73,25 @@ export function orList(items: string[]): string {
 /** A parameter's list from the core: only well-formed entries (a name and a known kind); none for an older core. */
 export function paramsOf(list: TaskParam[] | null | undefined): TaskParam[] {
   if (!Array.isArray(list)) return [];
-  return list.filter((p) => !!p && typeof p.name === 'string' && p.name.length > 0 && ['commit', 'int', 'choice'].includes(p.kind));
+  return list.filter((p) => !!p && typeof p.name === 'string' && p.name.length > 0 && ['commit', 'int', 'choice', 'names'].includes(p.kind));
+}
+
+/** The most test names a "names" parameter takes when it states none, and the most it may state. */
+export const NAMES_DEFAULT_MAX = 50;
+export const NAMES_LIMIT_MAX = 200;
+export const NAMES_TEXT_MAX = 4000;
+
+/** How many names a "names" parameter takes: its max when it is a whole number from 1 to 200, else 50. */
+export function namesMax(p: Pick<TaskParam, 'max'>): number {
+  const m = p.max;
+  return typeof m === 'number' && Number.isInteger(m) && m >= 1 && m <= NAMES_LIMIT_MAX ? m : NAMES_DEFAULT_MAX;
 }
 
 /** What a parameter takes, in words: "a commit of the repository", "a whole number from 1 to 8", "debug or release". */
 export function paramKindWords(p: TaskParam): string {
   if (p.kind === 'commit') return 'a commit of the repository';
   if (p.kind === 'int') return p.min != null && p.max != null ? `a whole number from ${p.min} to ${p.max}` : 'a whole number';
+  if (p.kind === 'names') return `one or more test names joined by |: letters, digits, _ and ., each starting with a letter; at most ${namesMax(p)} names and ${NAMES_TEXT_MAX} characters`;
   return p.choices?.length ? `one of ${orList(p.choices)}` : 'one of a fixed list';
 }
 
@@ -100,6 +112,7 @@ export function alwaysAllowParamsLine(params: TaskParam[]): string | null {
   if (params.some((p) => p.kind === 'commit')) parts.push('on any commit it makes');
   for (const p of params) {
     if (p.kind === 'int') parts.push(p.min != null && p.max != null ? `with any ${p.name} in ${p.min} to ${p.max}` : `with any whole number as ${p.name}`);
+    else if (p.kind === 'names') parts.push(`with any list of up to ${namesMax(p)} test names as ${p.name}`);
     else if (p.kind === 'choice') parts.push(`with any ${p.name} in ${p.choices?.length ? orList(p.choices) : 'its list'}`);
   }
   return `Always allow lets the team run this ${parts.join(' and ')}, as you.`;
