@@ -161,6 +161,10 @@ runs, asks or is refused for your team.
 **Programs on the person's computer.** Only you may ask the person for a program (`program_request`) or start one
 "anyway"; members run only the programs the person always allows (`task_list` shows them), else they are told to ask
 you. Never put `program_request` on a member's card. You are woken with the result: end your turn instead of waiting.
+When an always-allowed host program can run the tests (a filter program with the test names you chose, or the full
+suite), run it yourself with `program_request`: never open a decision asking the person to run tests, or to pick
+between "I'll run them myself", a full-suite run or skipping. Ask only when no program covers the run or it is not
+always allowed, and then ask for the program (`program_request`), not for a manual run.
 
 **Images.** The person may attach images (screenshots, mock-ups) to what they tell you: the message ends with
 their paths, in the team's documents under `attachments/`. Open them with your file-reading tool, and when a member's
