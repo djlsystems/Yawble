@@ -252,7 +252,7 @@ public class BackgroundPackageOpsTests : IDisposable
     public async Task AStalledGitStep_FailsTheOp_WithTheContractText_AndKeepsNothing()
     {
         var (engine, git, _, id) = await Computer("a", true);
-        const string text = "git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.";
+        const string text = "git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.";
         git.StallText = text;
         var watcher = new Watcher(engine);
         var file = Path.Combine(_dir, "alpha.yawble-team");
@@ -315,7 +315,7 @@ public class BackgroundPackageOpsTests : IDisposable
     {
         var (engine, git, _, id) = await Computer("a", true);
         var watcher = new Watcher(engine);
-        git.StallText = "git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.";
+        git.StallText = "git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.";
         await engine.StartExportAsync(id, Path.Combine(_dir, "a.yawble-team"), Ct);
         await watcher.End();
         var entry = Assert.Single(engine.PackageBellEntries());

@@ -112,7 +112,7 @@ public sealed class GitRepoBundler : ITeamRepoBundler
                 if (now != last) { last = now; lastAt = at; continue; }
                 if (at - lastAt < NoProgressTimeout) continue;
                 child.KillTree();
-                var message = $"git {Verb(args)} for repository {step.Repo} stopped responding (no progress for {Span(NoProgressTimeout)}); the {step.Op} was stopped and nothing was kept. Try again.";
+                var message = $"git {Verb(args)} for repository {step.Repo} stopped responding (no progress for {Span(NoProgressTimeout)}); the {step.Op} was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.";
                 try { Warn?.Invoke($"git {string.Join(' ', args.Select(a => a.Contains(' ') ? '"' + a + '"' : a))} in {step.Repo}: no progress for {Span(NoProgressTimeout)}, stopped"); }
                 catch (Exception) { /* a listener must not change the failure */ }
                 throw new GitStalledException(message);

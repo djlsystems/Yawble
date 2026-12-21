@@ -58,7 +58,8 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   **Dismiss** removes an entry; the core also drops a finished entry after 30 minutes.
 - **The watchdog.** If a git step (for example the bundle of a repository) makes no progress for 2 minutes, git is
   stopped and the task fails with: *git bundle for repository <name> stopped responding (no progress for 2 minutes); the
-  export was stopped and nothing was kept. Try again.* The verb changes with the step (`git verify`, `git clone`, ...), and
+  export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way:
+  please report it with the core log.* The verb changes with the step (`git verify`, `git clone`, ...), and
   an import says "the import was stopped". The `.partial` file is deleted.
 - **A remote view** shows the indicator read-only: no Cancel, Resume team, Open folder or Dismiss.
 - **The log.** The core logs the start of a task, each repository it works on, and its end: done (with the size and the
