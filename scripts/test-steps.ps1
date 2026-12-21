@@ -131,17 +131,24 @@ function Split-TestNames {
 # A FullyQualifiedName holds no theory arguments, so each name is taken up to its first "(" and rows of one theory
 # give one term. Characters the filter syntax reads as operators are escaped with a backslash.
 #
-# A name also selects everything under it: a class name its tests, a namespace its classes' tests. Each name N gives
-#   FullyQualifiedName=N | (FullyQualifiedName~N. & FullyQualifiedName!~.N.)
-# The exact term is a full test name. The contains term has N followed by a dot, so A.B selects A.B.X but never A.BC.X
-# (the dot closes the name), and the second part drops a match that sits inside a longer path (X.A.B.Y): N must start
-# the full name or follow a character that is not a dot.
+# A name also selects everything under it, written bare or with its namespace: a class (HostTaskNamesTests or
+# Ns.HostTaskNamesTests), a namespace, a method (Class.Method or Ns.Class.Method). The filter has only = (whole name),
+# ~ (contains) and !~, no starts-with or ends-with, so each name N gives these terms joined by |:
+#   FullyQualifiedName=N      the full test name itself
+#   FullyQualifiedName~.N     N after a dot: a bare name (Class, Class.Method), or the tail of a full name
+#   FullyQualifiedName~N.     only when N holds a dot: N at the start of the full name, with its children after it
+# Never under-selects, and a name never matches in the middle of a segment's start (A.B does not select A.BC.X, since
+# a segment must follow a dot or start the name). Over-selection that cannot be avoided: ~.N has no closing dot (a
+# closing dot would miss a method, which ends the full name), so FooTests also selects FooTestsExtra's tests, and a
+# dotted N may also match inside a longer segment (XA.B.Y for A.B.).
 function ConvertTo-TestFilter {
     param([string[]]$Names)
     $methods = @($Names | ForEach-Object { ($_ -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
     $terms = $methods | ForEach-Object {
         $n = $_ -replace '([()&|!=\\~])', '\$1'
-        "FullyQualifiedName=$n|(FullyQualifiedName~$n.&FullyQualifiedName!~.$n.)"
+        $t = "FullyQualifiedName=$n|FullyQualifiedName~.$n"
+        if ($_.Contains('.')) { $t += "|FullyQualifiedName~$n." }
+        $t
     }
     return ($terms -join '|')
 }

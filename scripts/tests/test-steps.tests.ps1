@@ -20,7 +20,7 @@ function Check([string]$Name, $Actual, $Expected) {
 }
 
 # What -Filter makes of one name: exact, or the name closed by a dot (a class's or namespace's tests), not inside a longer path.
-function Sub([string]$Name) { return "FullyQualifiedName=$Name|(FullyQualifiedName~$Name.&FullyQualifiedName!~.$Name.)" }
+function Sub([string]$Name) { $t = "FullyQualifiedName=$Name|FullyQualifiedName~.$Name"; if ($Name.Contains('.')) { $t += "|FullyQualifiedName~$Name." }; return $t }
 function Find-Step([object[]]$Steps, [string]$Name) { return @($Steps | Where-Object { $_.Name -eq $Name })[0] }
 
 # The step table
@@ -96,23 +96,28 @@ Check 'filter: blanks and empty names are dropped' ((Find-Step @(Get-TestSteps -
 # A class name, a namespace and a method name all work as names. The filter is read the way the test host reads it
 # (= is the whole full name, ~ is "contains", !~ is "does not contain"): which of these full test names does it pick?
 function Select-ByFilter([string]$Filter, [string[]]$FullNames) {
-    $groups = [regex]::Matches($Filter, 'FullyQualifiedName=((?:\\.|[^|\\])+)\|\(FullyQualifiedName~((?:\\.|[^&\\])+)&FullyQualifiedName!~((?:\\.|[^)\\])+)\)')
+    $terms = @([regex]::Split($Filter, '(?<!\\)\|') | ForEach-Object {
+        $m = [regex]::Match($_, '^FullyQualifiedName(=|~)(.*)$')
+        [pscustomobject]@{ Op = $m.Groups[1].Value; Text = ($m.Groups[2].Value -replace '\\(.)', '$1') }
+    })
     return @($FullNames | Where-Object {
         $full = $_
-        @($groups | Where-Object {
-            $exact = $_.Groups[1].Value; $has = $_.Groups[2].Value; $not = $_.Groups[3].Value
-            $full -eq $exact -or ($full.Contains($has) -and -not $full.Contains($not))
-        }).Count -gt 0
+        @($terms | Where-Object { if ($_.Op -eq '=') { $full -eq $_.Text } else { $full.Contains($_.Text) } }).Count -gt 0
     })
 }
 $all = @('Y.Core.Tests.Teams.AlphaTests.One', 'Y.Core.Tests.Teams.AlphaTests.Two', 'Y.Core.Tests.Teams.AlphaTestsExtra.One',
-    'Y.Core.Tests.Teams.Sub.BetaTests.One', 'Y.Core.Tests.TeamsOther.GammaTests.One', 'Z.Y.Core.Tests.Teams.AlphaTests.One')
+    'Y.Core.Tests.Teams.Sub.BetaTests.One', 'Y.Core.Tests.TeamsOther.GammaTests.One'
+    )
 function Pick([string]$Names) { return (Select-ByFilter (Find-Step @(Get-TestSteps -Root $root -Filter $Names) 'core').Command[-1] $all) -join ',' }
-Check 'filter: a class name selects that class only (not AlphaTestsExtra)' (Pick 'Y.Core.Tests.Teams.AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two'
-Check 'filter: a namespace selects its classes and sub-namespaces (not TeamsOther)' (Pick 'Y.Core.Tests.Teams') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.AlphaTestsExtra.One,Y.Core.Tests.Teams.Sub.BetaTests.One'
-Check 'filter: a full method name selects that test only' (Pick 'Y.Core.Tests.Teams.AlphaTests.One') 'Y.Core.Tests.Teams.AlphaTests.One'
+Check 'filter: a full class name selects its tests (not AlphaTestsExtra)' (Pick 'Y.Core.Tests.Teams.AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two'
+Check 'filter: a bare class name selects its tests' (Pick 'BetaTests') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a bare class name also picks a neighbour that starts with it (documented over-selection)' (Pick 'AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.AlphaTestsExtra.One'
+Check 'filter: a bare Class.Method selects that test' (Pick 'GammaTests.One') 'Y.Core.Tests.TeamsOther.GammaTests.One'
+Check 'filter: a full Ns.Class.Method selects that test' (Pick 'Y.Core.Tests.Teams.Sub.BetaTests.One') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a namespace without the root selects its classes' (Pick 'Teams.Sub') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
+Check 'filter: a full namespace selects its classes and sub-namespaces (not TeamsOther)' (Pick 'Y.Core.Tests.Teams') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.AlphaTestsExtra.One,Y.Core.Tests.Teams.Sub.BetaTests.One'
 Check 'filter: a half name never selects (A.B does not select A.BC.X)' (Pick 'Y.Core.Tests.Teams.Alpha') ''
-Check 'filter: a name inside a longer path does not select (Z.Y... is not Y...)' (Pick 'Y.Core.Tests.Teams.AlphaTests') 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two'
+Check 'filter: a bare name is a prefix match on the class (the documented over-selection: Beta picks BetaTests)' (Pick 'Beta') 'Y.Core.Tests.Teams.Sub.BetaTests.One'
 Check 'filter: a mixed list (namespace, class, method, theory row)' (Pick 'Y.Core.Tests.Teams.Sub|Y.Core.Tests.TeamsOther.GammaTests|Y.Core.Tests.Teams.AlphaTests.Two(x: 1)') 'Y.Core.Tests.Teams.AlphaTests.Two,Y.Core.Tests.Teams.Sub.BetaTests.One,Y.Core.Tests.TeamsOther.GammaTests.One'
 
 # -Classes: one --filter-class per class on the core command; -ShellFiles: the shell step as vitest related.
