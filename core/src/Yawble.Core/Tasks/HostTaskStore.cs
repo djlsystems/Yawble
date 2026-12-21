@@ -163,8 +163,15 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     /// when. Its hashes match nothing here, so it covers a run only after <see cref="RebindCarried"/> once what would run
     /// here matched the pin.
     /// </summary>
-    public void SetCarriedApproval(long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt) =>
-        Exec("""
+    public void SetCarriedApproval(long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt)
+    {
+        using var c = Open();
+        WriteCarriedApproval(c, null, taskId, pin, approvedBy, via, approvedAt);
+    }
+
+    /// <summary><see cref="SetCarriedApproval"/> on an open connection, in the caller's transaction (an import's merge).</summary>
+    internal static void WriteCarriedApproval(SqliteConnection c, SqliteTransaction? tx, long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt) =>
+        c.Exec(tx, """
             INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at, carried_json)
             VALUES ($i, $dh, $dh, $dj, $fj, $c, $by, $via, $at, $cj)
             ON CONFLICT(task_id) DO UPDATE SET definition_hash = $dh, files_hash = $dh, definition_json = $dj, files_json = $fj, commit_sha = $c,

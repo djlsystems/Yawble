@@ -45,7 +45,7 @@ public static class TeamDependencyCheck
     /// <param name="teamId">The team on this computer the Connections are asked for (0 before the team exists here).</param>
     /// <param name="repos">The repositories the team will have after the import (carried and already here); null: not checked.</param>
     /// <param name="folders">The folders the team will have after the import, by the name a program gives; null: only the probe's mapping counts.</param>
-    /// <param name="modelKnown">Whether a CLI knows a model (cli, model); null: models are not checked.</param>
+    /// <param name="modelKnown">Whether a CLI knows a model (cli, model); null: the probe's <see cref="IDependencyProbe.ModelKnown"/>.</param>
     public static DependencyResult Run(TeamNeeds needs, IDependencyProbe probe, long teamId = 0, IReadOnlyCollection<string>? repos = null,
         IReadOnlyCollection<string>? folders = null, Func<string, string, bool>? modelKnown = null)
     {
@@ -68,7 +68,7 @@ public static class TeamDependencyCheck
                     : $"install the program at {program}, or change the entry to where it is on this computer");
             if (!string.IsNullOrWhiteSpace(p.Repo) && repos is not null && !repos.Contains(p.Repo, StringComparer.OrdinalIgnoreCase))
                 Add(Repo, p.Repo, $"add the repository {p.Repo} to the team, or change {name} to run in one it has");
-            if (!string.IsNullOrWhiteSpace(p.Folder) && !(folders?.Contains(p.Folder, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(p.Folder))
+            if (!string.IsNullOrWhiteSpace(p.Folder) && !(folders?.Contains(p.Folder, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(teamId, p.Folder))
                 Add(Folder, p.Folder, $"map the folder {p.Folder} to a folder on this computer, or change {name} to run in one that exists");
         }
 
@@ -94,7 +94,7 @@ public static class TeamDependencyCheck
                 continue;
             }
             if (!probe.CliSignedIn(cli.Key)) Add(SignIn, cli.Key, $"sign in to the {cli.Key} CLI{forWhom}");
-            if (modelKnown is null) continue;
+            modelKnown ??= probe.ModelKnown;
             foreach (var model in cli.Select(a => a.Model?.Trim()).Where(m => !string.IsNullOrEmpty(m)).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!modelKnown(cli.Key, model!))
                     Add(Model, model!, $"the {cli.Key} CLI here does not offer the model {model}: update the CLI, or pick another model for the members who use it");
@@ -108,7 +108,7 @@ public static class TeamDependencyCheck
         }
 
         foreach (var f in needs.Folders.Where(f => !string.IsNullOrWhiteSpace(f.Binding)))
-            if (!probe.FolderMappable(f.Binding))
+            if (!probe.FolderMappable(teamId, f.Binding))
                 Add(Binding, f.Binding, f.SourcePath.Length > 0
                     ? $"map the folder {f.Binding} (it was {f.SourcePath}) to a folder on this computer"
                     : $"map the folder {f.Binding} to a folder on this computer");

@@ -91,9 +91,10 @@ public sealed partial class BusEngine
             }
             try
             {
+                var pins = await CarriedPinsAsync(teamId, ct);
                 // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
                 var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
-                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks), ct);
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, pins), ct);
                 Log($"team {team.Name}: exported to {destFile}");
                 ReportPackage("export", "done", 100);
                 return result;
@@ -112,6 +113,23 @@ public sealed partial class BusEngine
             ReportPackage("export", EndStep(e), PackageProgressNow?.Percent ?? 0);
             throw;
         }
+    }
+
+    /// <summary>
+    /// The pins of the team's host program approvals an export carries, by the entry's name. Null: the host programs'
+    /// own (<see cref="Tasks.HostTaskService.CarriedPinAsync"/>); tests give their own.
+    /// </summary>
+    public Func<long, CancellationToken, Task<IReadOnlyDictionary<string, Tasks.CarriedPin>>>? CarriedPinsOf { get; set; }
+
+    /// <summary>The pin of each program's standing approval that still covers what would run; read outside the gate (it runs git).</summary>
+    private async Task<IReadOnlyDictionary<string, Tasks.CarriedPin>> CarriedPinsAsync(long teamId, CancellationToken ct)
+    {
+        if (CarriedPinsOf is { } of) return await of(teamId, ct);
+        var pins = new Dictionary<string, Tasks.CarriedPin>(StringComparer.OrdinalIgnoreCase);
+        if (Integrations?.HostTasks?.Service is not { } service) return pins;
+        foreach (var task in service.Store.Tasks(teamId))
+            if (await service.CarriedPinAsync(task, ct) is { } pin) pins[task.Def.Name] = pin;
+        return pins;
     }
 
     /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>

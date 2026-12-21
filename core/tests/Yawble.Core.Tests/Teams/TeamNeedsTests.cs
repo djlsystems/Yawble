@@ -88,13 +88,16 @@ public class TeamNeedsTests
         {
             var file = Path.Combine(dir, "tool.exe");
             File.WriteAllText(file, "x");
-            var probe = new DependencyProbe(bindingPath: b => b == "data" ? dir : null);
+            var probe = new DependencyProbe(bindingPath: (t, b) => t == 1 && b == "data" ? dir : null);
             Assert.Equal(file, probe.ResolveProgram(file));
             Assert.Null(probe.ResolveProgram(Path.Combine(dir, "missing.exe")));
             Assert.Null(probe.ResolveProgram("scripts/tool.ps1")); // a path inside a repository is not looked up here
             Assert.Null(probe.ResolveProgram("  "));
-            Assert.True(probe.FolderMappable("data"));
-            Assert.False(probe.FolderMappable("other"));
+            Assert.True(probe.FolderMappable(1, "data"));
+            Assert.False(probe.FolderMappable(2, "data")); // another team's binding
+            Assert.False(probe.FolderMappable(1, "other"));
+            Assert.True(probe.ModelKnown("claude", "any")); // no model lists given: not known to be missing
+            Assert.False(new DependencyProbe(modelKnown: (c, m) => m == "opus").ModelKnown("claude", "haiku"));
             Assert.False(probe.ConnectionExists(1, "Deploy")); // no Connections given: none exists
             Assert.False(probe.CliInstalled("claude"));
             Assert.False(probe.CliSignedIn("claude"));
