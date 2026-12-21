@@ -193,7 +193,6 @@ public class BaseBranchFetchBackTests
         MoveTeamBase(picked, "p.txt");
         await f.Repos.FetchBackAsync(manager, Ct);
         // The team branch has the delivered work; the base does not.
-        AgentGit.Host(picked, "branch", "team/alpha", "trunk");
         AgentGit.Host(picked, "update-ref", "refs/heads/team/alpha", AgentGit.Host(picked, "rev-parse", Staging));
 
         var row = Assert.Single(await f.Repos.OpenPullRequestsAsync(manager, 40, "t", "b", TeamPublishReport.Nothing, Ct));

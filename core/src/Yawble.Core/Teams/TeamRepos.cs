@@ -1623,6 +1623,8 @@ public sealed partial class TeamRepos
                 if (publishBase && string.Equals(branch, repo.BaseBranch, StringComparison.Ordinal))
                 {
                     // Only a fast-forward of origin's copy (or a base origin lacks); anything else is the person's.
+                    // While the Manager clone's base waits at the staging ref, diverged from this one, nothing is pushed for it.
+                    if (await BaseNotLandedLineAsync(repo.Path, branch, ct) is not null) continue;
                     var local = await RevAsync(repo.Path, "refs/heads/" + branch, ct);
                     var remote = await RevAsync(repo.Path, "refs/remotes/origin/" + branch, ct);
                     if (local is not null && local != remote && (remote is null || await IsAncestorAsync(repo.Path, remote, local, ct)))
