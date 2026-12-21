@@ -194,11 +194,47 @@ describe('git dialog', () => {
     expect(w.find('[data-test=git-delete]').exists()).toBe(false);
   });
 
-  it('shows no behind line, and no Sync now, for a branch that is in step', async () => {
-    const { api } = fakeApi({ 'git.status': () => base });
+  it('shows no behind line, and no Sync now, for a branch that is in step with no sync note', async () => {
+    const { api } = fakeApi({ 'git.status': () => base, 'teams.syncToBase': () => ({ on: true, note: null, baseBranch: 'main', behind: null }) });
     const w = mount(GitDialog, { props: { api, team } });
     await flushPromises();
     expect(w.find('[data-test=git-behind]').exists()).toBe(false);
+    expect(w.find('[data-test=git-sync-now]').exists()).toBe(false);
+    expect(w.find('[data-test=git-sync-note]').exists()).toBe(false);
+  });
+
+  it('while the team has a sync note, the dialog shows it with Sync now even when level, and a sync that clears it hides both', async () => {
+    let note: string | null = 'main is checked out in C:\\work\\service, so the app did not update it; the Manager\'s main is at refs/sandbox/fetch/main';
+    const { api, calls } = fakeApi({
+      'git.status': () => base,
+      'teams.syncToBase': () => ({ on: true, note, baseBranch: 'main', behind: null }),
+      'git.sync': () => { note = null; return { outcome: 'in-step', baseBranch: 'main', baseSha: 'aaaaaaaaaaaa', behind: 0, moved: [], conflicts: [], note: null }; },
+    });
+    const w = mount(GitDialog, { props: { api, team } });
+    await flushPromises();
+    expect(w.find('[data-test=git-behind]').exists()).toBe(false); // level
+    expect(w.get('[data-test=git-sync-note-line]').text()).toContain('main is checked out in');
+    expect(calls.find((c) => c.method === 'teams.syncToBase')!.params).toEqual({ teamId: 'tm3' });
+    await w.get('[data-test=git-sync-note] [data-test=git-sync-now]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 'tm3' });
+    expect(w.find('[data-test=git-sync-note]').exists()).toBe(false);
+    expect(w.find('[data-test=git-sync-now]').exists()).toBe(false);
+  });
+
+  it('an added repository shows no sync note: Sync now is the main repository\'s', async () => {
+    const { api, calls } = fakeApi({
+      'teams.repos': () => ({ main: { name: null }, extras: [{ name: 'cloud', writable: true }] }),
+      'git.status': () => base,
+      'teams.syncToBase': () => ({ on: true, note: 'main is checked out in C:\\x, so the app did not update it', baseBranch: 'main', behind: null }),
+    });
+    const w = mount(GitDialog, { props: { api, team } });
+    await flushPromises();
+    expect(w.find('[data-test=git-sync-note]').exists()).toBe(true);
+    await w.get('[data-test=git-repo-cloud]').trigger('click');
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'git.status').at(-1)!.params).toEqual({ teamId: 'tm3', repo: 'cloud' });
+    expect(w.find('[data-test=git-sync-note]').exists()).toBe(false);
     expect(w.find('[data-test=git-sync-now]').exists()).toBe(false);
   });
 

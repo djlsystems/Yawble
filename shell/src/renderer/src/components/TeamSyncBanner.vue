@@ -96,8 +96,14 @@ defineExpose({ load });
     <div v-if="state.note" class="note" data-test="team-sync-note" role="alert">
       <div class="head">
         <strong>Needs you: the branches could not be brought up automatically.</strong>
-        <button class="discuss" data-test="team-sync-discuss" title="Talk it through with the Concierge"
-          @click="discussWithConcierge(team.id, syncNotePrompt(team.name, state.note))">Discuss with the Concierge</button>
+        <span class="acts">
+          <!-- Level with the base, so no behind line: Sync now is here, and a sync looks at each line again. -->
+          <button v-if="!state.behind" data-test="team-sync-now" :disabled="busy" :aria-busy="busy"
+            title="Sync again: each line whose branch now has its work goes (never a rebase; a conflict changes nothing)"
+            @click="syncNow"><BusyLabel :busy="busy" text="Syncing…">Sync now</BusyLabel></button>
+          <button class="discuss" data-test="team-sync-discuss" title="Talk it through with the Concierge"
+            @click="discussWithConcierge(team.id, syncNotePrompt(team.name, state.note))">Discuss with the Concierge</button>
+        </span>
       </div>
       <div v-for="(l, i) in lines(state.note)" :key="i" class="line" data-test="team-sync-note-line">
         <span>{{ l }}</span>
@@ -149,6 +155,7 @@ defineExpose({ load });
 .note { border: 1px solid var(--warn); border-radius: 6px; padding: 8px 10px; background: var(--warn-bg); }
 .note .line { margin-top: 4px; }
 .note .head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.acts { flex: none; display: flex; gap: 6px; flex-wrap: wrap; }
 .discuss { flex: none; font-size: 12px; }
 .files { margin: 2px 0 0 18px; padding: 0; }
 /* The team is handling these: muted text, no warning colours. */
