@@ -424,7 +424,8 @@ public sealed class HostTaskService
                 $"asked: {capNote} The person decides (request {capAsk}); only their yes starts another run, runAnyway does not. You will be woken with the answer in this deliverable. Do other work or end your turn; do not ask again.", capAsk);
         }
 
-        var (covers, approval, pinReasons, carriedFrom) = Cover(eval!);
+        if (eval is null) throw new InvalidOperationException("no evaluation without a refusal");
+        var (covers, approval, pinReasons, carriedFrom) = Cover(eval);
         if (covers)
         {
             var (reservation, runId, ahead, covered) = await PlaceAsync(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current, runAnyway, ct);

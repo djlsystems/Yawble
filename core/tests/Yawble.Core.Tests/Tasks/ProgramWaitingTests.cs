@@ -47,7 +47,8 @@ public class ProgramWaitingTests
         Assert.StartsWith("waiting: dotnet is not installed", f.Svc.Store.Waiting(task.Id));
 
         var rpc = new HostTaskRpc(f.Svc, _ => ["main"]);
-        var listed = (await rpc.DispatchAsync("tasks.list", new JsonObject { ["teamId"] = f.TeamId }, Ct))!["tasks"]![0]!;
+        JsonNode listed;
+        using (Actor.Use(Actor.Window)) listed = (await rpc.DispatchAsync("tasks.list", new JsonObject { ["teamId"] = f.TeamId }, Ct))!["tasks"]![0]!;
         Assert.StartsWith("waiting: ", listed["waiting"]!.GetValue<string>());
 
         probe.WithToolchain("dotnet", "10.0.100"); // installed while the app runs
