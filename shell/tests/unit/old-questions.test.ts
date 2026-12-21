@@ -212,7 +212,12 @@ describe('answerReopening and the confirm text', () => {
   });
 
   it('the ended day is the ISO date; text that is not a date is kept, an empty one says so plainly', () => {
-    expect(endedOn('2026-11-20T23:59:00Z')).toBe('2026-11-20');
+    // The person's local day, not the UTC one: built from local parts so it holds in any zone.
+    const late = new Date(2026, 10, 20, 23, 59, 0);
+    expect(endedOn(late.toISOString())).toBe('2026-11-20');
+    const early = new Date(2026, 10, 21, 0, 30, 0);
+    expect(endedOn(early.toISOString())).toBe('2026-11-21');
+    expect(endedOn('2026-11-20')).toBe('2026-11-20');
     expect(endedOn('yesterday')).toBe('yesterday');
     expect(endedOn('')).toBe('an earlier day');
     expect(reopenQuestion({ endedAt: '2026-11-20' })).toBe('This deliverable ended on 2026-11-20. Reopen it and wake the Manager?');

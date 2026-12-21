@@ -93,11 +93,12 @@ public static class TeamPackage
     internal const string ManifestEntry = "manifest.json";
 
     /// <summary>The name a package is suggested to be saved as: <c>KEY-name-date.yawble-team</c>.</summary>
-    public static string SuggestedFileName(string key, string teamName, DateTimeOffset now)
+    public static string SuggestedFileName(string key, string teamName, DateTimeOffset now, TimeProvider? clock = null)
     {
         var bad = Path.GetInvalidFileNameChars();
         var name = new string(teamName.Select(ch => bad.Contains(ch) ? '-' : ch).ToArray()).Trim();
-        return $"{key}-{name}-{now:yyyy-MM-dd}{Extension}";
+        var local = TimeZoneInfo.ConvertTime(now, (clock ?? TimeProvider.System).LocalTimeZone);
+        return $"{key}-{name}-{local:yyyy-MM-dd}{Extension}";
     }
 
     /// <summary>

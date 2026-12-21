@@ -121,8 +121,32 @@ public sealed class LogService(string dataDir, string connectionString, TimeProv
 
     // ------------------------------------------------------------------ reading
 
+    /// <summary>
+    /// A From or To bound as the UTC text the logs store ("O"), so the text comparison is a comparison of instants: a bound
+    /// with a zone (Z or an offset, what the window sends for a local day) is converted to UTC; one without is read as UTC.
+    /// A To given to less than a tick (milliseconds) reaches the end of that unit, so a day ending 23:59:59.999 keeps its
+    /// last entries. Text that is not a time is left as given.
+    /// </summary>
+    internal static string? Bound(string? text, bool upper)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var at)) return text;
+        if (upper)
+        {
+            var dot = text.IndexOf('.');
+            if (dot >= 0)
+            {
+                var digits = 0;
+                while (dot + 1 + digits < text.Length && char.IsAsciiDigit(text[dot + 1 + digits])) digits++;
+                if (digits is > 0 and < 7) at = at.AddTicks((long)Math.Pow(10, 7 - digits) - 1);
+            }
+        }
+        return at.ToString("O", CultureInfo.InvariantCulture);
+    }
+
     public JsonObject Query(LogQuery q)
     {
+        q = q with { From = Bound(q.From, false), To = Bound(q.To, true) };
         var limit = Math.Clamp(q.Limit, 1, MaxPage);
         var offset = Math.Max(0, q.Offset);
         var asOf = q.AsOf ?? _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
