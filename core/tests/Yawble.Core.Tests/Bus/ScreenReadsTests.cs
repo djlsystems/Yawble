@@ -206,6 +206,11 @@ public class ScreenReadsTests
             Assert.Equal(w, WireId.Number(got["id"]));
             Assert.True(got.ContainsKey("stall") && got["stall"] is null);
             Assert.Empty((await Call("goals.list"))!["goals"]!.AsArray());
+            var listedTeam = (await Call("teams.list"))!.AsArray().Single()!.AsObject();
+            Assert.Equal("Alpha", listedTeam["name"]!.GetValue<string>());
+            Assert.False(string.IsNullOrEmpty(listedTeam["uid"]?.GetValue<string>()));
+            Assert.False(listedTeam["killHeld"]!.GetValue<bool>());
+            Assert.False(listedTeam.ContainsKey("id"));
         });
     }
 
