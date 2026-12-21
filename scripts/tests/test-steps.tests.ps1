@@ -318,6 +318,21 @@ try {
     $r = Invoke-TestPs1 @()
     $env:YAWBLE_RUN_LINES_BY_CALLER = $null
     Check 'run-report lines: none when the caller reports the run' "$(@($r.Out -split "`n" | Where-Object { $_ -like '::yawble*' }).Count) $($r.Ran)" '0 unit,lint'
+    # A core-style step (Parse mtp) whose output is the Microsoft Testing Platform's detailed result lines, 3 failures
+    # among them: the recorder reads the lines from the output itself, so each failed test gets a failure line and the
+    # result line carries the counts.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-mtp'
+    $mtpText = "passed Y.Core.Tests.A.Ok1 (5ms)`n  from x.dll (net10.0|x64)`nfailed Y.Core.Tests.A.Bad1 (7s 119ms)`n  from x.dll (net10.0|x64)`n  Assert failed`n" +
+        "passed Y.Core.Tests.B.Ok2 (1ms)`nfailed Y.Core.Tests.B.Bad2 (3s 611ms)`n  boom`nskipped Y.Core.Tests.B.Skip1`n  not here`n" +
+        "failed Y.Core.Tests.C.Bad3 (2s 525ms)`n  boom`nTest run summary: Failed!`n  total: 6`n"
+    $mtpFile = Join-Path $tmp 'mtp-output.txt'
+    [IO.File]::WriteAllText($mtpFile, $mtpText)
+    $mtpStep = @{ Name = 'core'; Dir = $tmp; Parse = 'mtp'; Command = @('node', '-e', "process.stdout.write(require('fs').readFileSync(process.argv[1],'utf8')); process.exit(2)", $mtpFile) }
+    Set-FakeTable @($mtpStep)
+    $r = Invoke-TestPs1 @()
+    Check 'core mtp output, 3 failures: exit code' $r.Code 2
+    Check 'core mtp output, 3 failures: a failure line each, and the counts' (@($r.Out -split "`n" | Where-Object { $_ -like '::yawble *' }) -join ' / ') ('::yawble progress 0/1 steps / ::yawble step core / ' +
+        '::yawble failure Y.Core.Tests.A.Bad1 / ::yawble failure Y.Core.Tests.B.Bad2 / ::yawble failure Y.Core.Tests.C.Bad3 / ::yawble progress 1/1 steps / ::yawble result failed 2 passed, 3 failed, 1 skipped')
     # A step that writes to stderr (a test's log line, a Vite warning) is judged by its exit code alone, never "could
     # not start"; so are a preparation and a package install that write to stderr.
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-stderr'
