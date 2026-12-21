@@ -65,3 +65,10 @@ and then ask for the program (`program_request`), not for a manual run.
 - The program cleans up its temporary files and never changes real system settings; if a run needs to, stop and ask the
   person with `needs_decision`.
 - Report each run as `reused run T<n>` or `ran T<n>`, with the commit and the result.
+
+## Run reports
+
+A program can tell the person how far it is: it prints report lines (a step, progress as done/total, a summary, a result,
+the name of each failing test), and it may name a `resultsFile` (JUnit, TRX or Playwright JSON) that the app reads when the
+run ends. `test_runs` then shows the passed, failed and skipped counts and the failing test names. The exact lines are in
+`docs/host-run-reporting.md` of the app's own repository.
