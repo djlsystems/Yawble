@@ -37,6 +37,27 @@ Give in the request:
 Not fields yet, coming with the host-run reporting feature: usual duration, the results file, progress lines and
 exit-code meanings. Until then they go in the request's description.
 
+## Test names
+
+A filter program takes a `names` parameter (shown to the person as "test names"): `{"name":"tests","kind":"names","max":50}`.
+The value is one string of names joined by `|` (`values: {"tests": "ClassA|ClassB.Test1"}`): each name is letters,
+digits, `_` and `.` and starts with a letter, at most `max` names (1 to 200, default 50) and 4000 characters. Anything
+else is refused, saying which name broke which rule, and nothing runs. The value reaches the program as one argument.
+
+Pick the names from:
+- the test classes you wrote or changed;
+- the failing test names in the last run's results file;
+- the classes the coverage map (or the project's own selector) lists for the changed files.
+
+A pick that is too narrow is caught by the full suite at release.
+
+## Never ask the person to run tests
+
+When an always-allowed host program can run the tests (a filter program with the names you chose, or the full suite),
+run it yourself with `program_request`. Never open a decision asking the person to run tests, or to pick between "I'll
+run them myself", a full-suite run or skipping. Ask only when no program covers the run or it is not always allowed,
+and then ask for the program (`program_request`), not for a manual run.
+
 ## Rules
 
 - One run per deliverable unless the person asks for more; never a run per card.
