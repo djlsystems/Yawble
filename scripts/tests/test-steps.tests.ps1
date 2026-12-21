@@ -9,6 +9,9 @@ $root = Split-Path -Parent $scripts
 
 $failures = 0
 $passed = 0
+# The table's shape outside the sandbox is checked by default; the sandbox shape is asked for with -Sandbox $true.
+$savedIsSandbox = $env:IS_SANDBOX
+$env:IS_SANDBOX = $null
 function Check([string]$Name, $Actual, $Expected) {
     if ("$Actual" -ceq "$Expected") {
         Write-Host "ok   $Name"
@@ -47,7 +50,7 @@ Check 'core: parsed as mtp' $core.Parse 'mtp'
 Check 'core: runs from the root' $core.Dir $root
 Check 'bridge: the same shape for its project' ((Find-Step $steps 'bridge').Command -join ' ') ($core.Command -join ' ').Replace('core/tests/Yawble.Core.Tests', 'bridge/tests/Yawble.Bridge.Tests')
 Check 'codebrowser-dotnet: the same shape for its project' ((Find-Step $steps 'codebrowser-dotnet').Command -join ' ') ($core.Command -join ' ').Replace('core/tests/Yawble.Core.Tests', 'core/tests/Yawble.CodeBrowser.Tests')
-Check 'build: the solution, Debug' ((Find-Step $steps 'build').Command -join ' ') 'dotnet build Yawble.slnx -c Debug'
+Check 'build: the solution, Debug, without SourceLink (the sandbox denies ~\.gitconfig)' ((Find-Step $steps 'build').Command -join ' ') 'dotnet build Yawble.slnx -c Debug -p:EnableSourceControlManagerQueries=false -p:EnableSourceLink=false'
 Check 'sandbox-gate: the release gate, no build' ((Find-Step $steps 'sandbox-gate').Command -join ' ') 'dotnet run --project core/tools/Yawble.SandboxCheck --no-build'
 $vitestReporter = Join-Path $root 'scripts/test-run/vitest-reporter.mjs'
 $playwrightReporter = Join-Path $root 'scripts/test-run/playwright-reporter.mjs'
@@ -55,12 +58,50 @@ $codeBrowser = Find-Step $steps 'code-browser'
 Check 'code-browser: vitest with the run-folder reporter' ($codeBrowser.Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
 Check 'code-browser: in its package, which needs its node_modules' "$($codeBrowser.Dir) | $($codeBrowser.Needs -join ',')" "$(Join-Path $root 'code-browser') | $(Join-Path $root 'code-browser')"
 Check 'shell: vitest with the run-folder reporter' ((Find-Step $steps 'shell').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
-Check 'e2e: Playwright with the list and run-folder reporters' ((Find-Step $steps 'e2e').Command -join ' ') "npx playwright test --reporter=list,$playwrightReporter"
+Check 'e2e: Playwright with the run-folder reporter added to the config''s' ((Find-Step $steps 'e2e').Command -join ' ') "npx playwright test --add-reporter=$playwrightReporter"
+# The config's reporters: list (the console output as before) and the JSON report at a fixed path in outputDir.
+$pwConfig = Get-Content -Raw -LiteralPath (Join-Path $root 'shell/playwright.config.ts')
+Check 'e2e: the config keeps the list reporter and writes the JSON report' ($pwConfig.Contains("reporter: [['list'], ['json', { outputFile: E2E_JSON_REPORT }]],") -and $pwConfig.Contains("const E2E_JSON_REPORT = 'test-results/e2e-results.json';")) 'True'
+Check 'e2e: the JSON report is inside the outputDir Playwright empties at the start of a run' ($pwConfig.Contains("outputDir: 'test-results',")) 'True'
+Check 'e2e: no --reporter on the command line (it would replace the config''s reporters)' (@((Find-Step $steps 'e2e').Command | Where-Object { $_ -like '--reporter*' }).Count) 0
+
+# The run-report lines
+Check 'Format-YawbleLine: kind and text' (Format-YawbleLine 'step' 'core') '::yawble step core'
+Check 'Format-YawbleLine: line breaks become spaces' (Format-YawbleLine 'failure' "A.B`r`nC") '::yawble failure A.B C'
+Check 'Format-YawbleLine: no text' (Format-YawbleLine 'result' '') '::yawble result'
+Check 'Format-YawbleResult: passed, counts unknown' (Format-YawbleResult -ExitCode 0 -Counts $null) '::yawble result passed'
+Check 'Format-YawbleResult: failed with counts' (Format-YawbleResult -ExitCode 3 -Counts @{ passed = 5; failed = 2; skipped = 1 }) '::yawble result failed 5 passed, 2 failed, 1 skipped'
+$savedLinesVar = $env:YAWBLE_RUN_LINES_BY_CALLER
+$env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+$off = Test-YawbleLinesOn
+$env:YAWBLE_RUN_LINES_BY_CALLER = $null
+$on = Test-YawbleLinesOn
+$env:YAWBLE_RUN_LINES_BY_CALLER = $savedLinesVar
+Check 'Test-YawbleLinesOn: off when the caller reports the run' "$off $on" 'False True'
+$countsDir = Join-Path ([IO.Path]::GetTempPath()) ("yawble-counts-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $countsDir | Out-Null
+try {
+    Check 'Get-RunStepCounts: no events file, not known' ($null -eq (Get-RunStepCounts -RunDir $countsDir -Suites @('a'))) 'True'
+    Set-Content -LiteralPath (Join-Path $countsDir 'events.jsonl') -Encoding ASCII -Value @(
+        '{"suite":"a","type":"suite-end","exitCode":1,"passed":9,"failed":9,"skipped":9}',
+        '{"suite":"a","type":"test-end","outcome":"failed","name":"x"}',
+        '{"suite":"a","type":"suite-end","exitCode":1,"passed":3,"failed":1,"skipped":0}',
+        'torn {"suite-end"',
+        '{"suite":"b","type":"suite-end","exitCode":0,"passed":2,"failed":0,"skipped":4}',
+        '{"suite":"other","type":"suite-end","exitCode":0,"passed":50,"failed":0,"skipped":0}',
+        '{"suite":"none","type":"suite-end","exitCode":0,"passed":0,"failed":0,"skipped":0}')
+    $c = Get-RunStepCounts -RunDir $countsDir -Suites @('a', 'b')
+    Check 'Get-RunStepCounts: each step''s last suite-end, added up, other steps left out' "$($c.passed) $($c.failed) $($c.skipped)" '5 1 4'
+    Check 'Get-RunStepCounts: steps that counted no test, not known' ($null -eq (Get-RunStepCounts -RunDir $countsDir -Suites @('none'))) 'True'
+    Check 'Get-RunStepCounts: no run folder, not known' ($null -eq (Get-RunStepCounts -RunDir '' -Suites @('a'))) 'True'
+} finally {
+    Remove-Item -LiteralPath $countsDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 Check 'e2e: parsed by its reporter' (Find-Step $steps 'e2e').Parse 'playwright'
 Check 'e2e: with the build step in the run, nothing to prepare' ([bool](Find-Step $steps 'e2e').Prepare) $false
 Check 'steps other than e2e never prepare' (@($steps | Where-Object { $_.Name -ne 'e2e' -and $_.Prepare }).Count) 0
 $e2eSelfBuilt = Find-Step @(Get-TestSteps -Root $root -NoBuild $false) 'e2e'
-Check 'e2e without the build step: builds the core in Debug first' (@($e2eSelfBuilt.Prepare).Count.ToString() + ' ' + (@($e2eSelfBuilt.Prepare)[0].Command -join ' ') + ' in ' + @($e2eSelfBuilt.Prepare)[0].Dir) "1 dotnet build core/src/Yawble.Core -c Debug in $root"
+Check 'e2e without the build step: builds the core in Debug first, without SourceLink' (@($e2eSelfBuilt.Prepare).Count.ToString() + ' ' + (@($e2eSelfBuilt.Prepare)[0].Command -join ' ') + ' in ' + @($e2eSelfBuilt.Prepare)[0].Dir) "1 dotnet build core/src/Yawble.Core -c Debug -p:EnableSourceControlManagerQueries=false -p:EnableSourceLink=false in $root"
 $e2eNoShell = Find-Step @(Get-TestSteps -Root $root -NoBuild $true -ShellBuilt $false) 'e2e'
 Check 'e2e without the shell-build step: builds the shell in shell first' (@($e2eNoShell.Prepare).Count.ToString() + ' ' + (@($e2eNoShell.Prepare)[0].Command -join ' ') + ' in ' + @($e2eNoShell.Prepare)[0].Dir) "1 npm run build in $(Join-Path $root 'shell')"
 $e2eNeither = Find-Step @(Get-TestSteps -Root $root -NoBuild $false -ShellBuilt $false) 'e2e'
@@ -141,6 +182,38 @@ Check '-ShellFiles: the shell step is vitest related with the files and the same
 Check '-ShellFiles: code-browser keeps plain vitest run' ((Find-Step $related 'code-browser').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
 Check '-ShellFiles: the core step is unchanged' ((Find-Step $related 'core').Command -join ' ') ((Find-Step (Get-TestSteps -Root $root) 'core').Command -join ' ')
 
+# The sandbox (-Sandbox $true, the default when IS_SANDBOX is 1): `dotnet test` cannot reach its test host there, so the
+# .NET test steps run the built dll with xunit's own runner, read by exit code.
+$sb = @(Get-TestSteps -Root $root -RunDir 'C:\runs\r1' -Sandbox $true)
+$sbCore = Find-Step $sb 'core'
+Check 'sandbox: core runs its dll with xunit, TRX in the run folder' ($sbCore.Command -join ' ') "dotnet exec core/tests/Yawble.Core.Tests/bin/Debug/net10.0/Yawble.Core.Tests.dll -noColor -noLogo -result-trx $(Join-Path 'C:\runs\r1\trx' 'Yawble.Core.Tests.trx')"
+Check 'sandbox: bridge and codebrowser-dotnet run their own dlls' (((Find-Step $sb 'bridge').Command[2]) + ' ' + ((Find-Step $sb 'codebrowser-dotnet').Command[2])) 'bridge/tests/Yawble.Bridge.Tests/bin/Debug/net10.0/Yawble.Bridge.Tests.dll core/tests/Yawble.CodeBrowser.Tests/bin/Debug/net10.0/Yawble.CodeBrowser.Tests.dll'
+Check 'sandbox: the .NET test steps are read by exit code' ((@('core', 'bridge', 'codebrowser-dotnet') | ForEach-Object { (Find-Step $sb $_).Parse }) -join ',') 'none,none,none'
+Check 'sandbox: no dotnet test anywhere' (@($sb | Where-Object { ($_.Command -join ' ') -like 'dotnet test*' }).Count) 0
+Check 'sandbox: the build step is the same, without SourceLink' ((Find-Step $sb 'build').Command -join ' ') ((Find-Step $steps 'build').Command -join ' ')
+Check 'sandbox, with the build step: nothing to prepare' (@($sb | Where-Object { $_.Name -ne 'e2e' -and $_.Prepare }).Count) 0
+Check 'sandbox, no run folder: no TRX' ((Find-Step @(Get-TestSteps -Root $root -Sandbox $true) 'core').Command -join ' ') 'dotnet exec core/tests/Yawble.Core.Tests/bin/Debug/net10.0/Yawble.Core.Tests.dll -noColor -noLogo'
+$sbSelf = @(Get-TestSteps -Root $root -Sandbox $true -NoBuild $false)
+Check 'sandbox, no build step: each .NET test step builds its project first, without SourceLink' ((@('core', 'bridge', 'codebrowser-dotnet') | ForEach-Object { @((Find-Step $sbSelf $_).Prepare)[0].Command -join ' ' }) -join ' / ') ((@('core/tests/Yawble.Core.Tests', 'bridge/tests/Yawble.Bridge.Tests', 'core/tests/Yawble.CodeBrowser.Tests') | ForEach-Object { "dotnet build $_ -c Debug -p:EnableSourceControlManagerQueries=false -p:EnableSourceLink=false" }) -join ' / ')
+Check 'sandbox, no build step: the test command is the same' ((Find-Step $sbSelf 'core').Command -join ' ') 'dotnet exec core/tests/Yawble.Core.Tests/bin/Debug/net10.0/Yawble.Core.Tests.dll -noColor -noLogo'
+Check 'sandbox: -Classes give one -class each' ((Find-Step @(Get-TestSteps -Root $root -Sandbox $true -Classes @('A.B.C', 'D.E.F')) 'core').Command[-4..-1] -join ' ') '-class A.B.C -class D.E.F'
+Check 'sandbox: IS_SANDBOX=1 picks the sandbox shape' $(try { $env:IS_SANDBOX = '1'; (Find-Step @(Get-TestSteps -Root $root) 'core').Command[1] } finally { $env:IS_SANDBOX = $null }) 'exec'
+# -Filter in the sandbox: -method patterns (xunit matches the full method name, * at either end, patterns or-ed) reach
+# exactly what the VSTest filter reaches.
+function Select-ByMethodPatterns([string[]]$Command, [string[]]$FullNames) {
+    $patterns = @(for ($i = 0; $i -lt $Command.Count - 1; $i++) { if ($Command[$i] -eq '-method') { $Command[$i + 1] } })
+    return @($FullNames | Where-Object { $full = $_; @($patterns | Where-Object { $full -like $_ }).Count -gt 0 })
+}
+$sbAlpha = (Select-ByMethodPatterns (Find-Step @(Get-TestSteps -Root $root -Sandbox $true -Filter 'AlphaTests') 'core').Command $all) -join ','
+Check 'sandbox filter: a bare class name does not over-select its neighbour (xunit patterns end at a dot)' $sbAlpha 'Y.Core.Tests.Teams.AlphaTests.One,Y.Core.Tests.Teams.AlphaTests.Two'
+foreach ($names in @('Y.Core.Tests.Teams.AlphaTests', 'BetaTests', 'GammaTests.One', 'Y.Core.Tests.Teams.Sub.BetaTests.One', 'Teams.Sub',
+        'Y.Core.Tests.Teams', 'Y.Core.Tests.Teams.Alpha', 'Y.Core.Tests.Teams.Sub|Y.Core.Tests.TeamsOther.GammaTests|Y.Core.Tests.Teams.AlphaTests.Two(x: 1)')) {
+    $viaXunit = (Select-ByMethodPatterns (Find-Step @(Get-TestSteps -Root $root -Sandbox $true -Filter $names) 'core').Command $all) -join ','
+    $viaVstest = (Select-ByFilter (Find-Step @(Get-TestSteps -Root $root -Filter $names) 'core').Command[-1] $all) -join ','
+    Check "sandbox filter: $names selects what the VSTest filter selects" $viaXunit $viaVstest
+}
+Check 'sandbox filter: a name gives N, *.N, *.N.* and, dotted, N.*' ((ConvertTo-XunitMethodFilters @('A.B(x: 1)', 'C')) -join ' ') 'A.B *.A.B *.A.B.* A.B.* C *.C *.C.*'
+
 # -Only
 Check '-Only picks steps and keeps order' ((Select-TestSteps -Steps $steps -Only @('shell', 'build', 'core') | ForEach-Object { $_.Name }) -join ',') 'build,core,shell'
 Check '-Only takes comma-separated names (as -File passes them)' ((Select-TestSteps -Steps $steps -Only @('core,build') | ForEach-Object { $_.Name }) -join ',') 'build,core'
@@ -164,7 +237,7 @@ $testPs1 = Join-Path $scripts 'test.ps1'
 $recorder = Join-Path $scripts 'test-run/test-run.mjs'
 
 $saved = @{}
-foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK') {
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK', 'YAWBLE_RUN_LINES_BY_CALLER') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -180,11 +253,19 @@ function Set-FakeTable([object[]]$Steps) {
     ConvertTo-Json -InputObject @($Steps) -Depth 5 | Set-Content -LiteralPath $file -Encoding ASCII
     $env:YAWBLE_TEST_STEPS_FILE = $file
 }
-function Invoke-TestPs1([string[]]$Arguments) {
+# -Redirected: test.ps1 is called inside PowerShell with its error stream redirected (`2>&1`, as a log is captured), so
+# Windows PowerShell 5.1 turns each stderr line of a program it runs into an error record.
+function Invoke-TestPs1([string[]]$Arguments, [switch]$Redirected) {
     $ErrorActionPreference = 'Continue'
     $mark = Join-Path $tmp ("mark-" + [guid]::NewGuid().ToString('N') + '.txt')
     $env:FAKE_MARK = $mark
-    $out = @(& $poshExe -NoProfile -File $testPs1 @Arguments 2>&1 | ForEach-Object { "$_" })
+    if ($Redirected) {
+        $quoted = @($Arguments | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ' '
+        $call = "& '" + ($testPs1 -replace "'", "''") + "' $quoted 2>&1 | ForEach-Object { `"`$_`" }; exit `$LASTEXITCODE"
+        $out = @(& $poshExe -NoProfile -Command $call 2>&1 | ForEach-Object { "$_" })
+    } else {
+        $out = @(& $poshExe -NoProfile -File $testPs1 @Arguments 2>&1 | ForEach-Object { "$_" })
+    }
     $code = $LASTEXITCODE
     $ran = if (Test-Path -LiteralPath $mark) { (Get-Content -Raw -LiteralPath $mark).TrimEnd(',') } else { '' }
     return @{ Code = $code; Out = ($out -join "`n"); Ran = $ran }
@@ -212,6 +293,56 @@ try {
         Check 'events: each step ended with its own exit code' ($ends -join ',') 'one=0,two=3,three=5,four=0'
     }
     Check 'step output passes through' ($r.Out -match 'fake three') 'True'
+
+    # The run-report lines: progress, a step line per step, the result; the old lines stay as they were, in place.
+    $outLines = @($r.Out -split "`n")
+    Check 'run-report lines: progress, steps and the result, in order' (@($outLines | Where-Object { $_ -like '::yawble *' }) -join ' / ') ('::yawble progress 0/4 steps / ::yawble step one / ::yawble progress 1/4 steps / ::yawble step two / ::yawble progress 2/4 steps / ' +
+        '::yawble step three / ::yawble progress 3/4 steps / ::yawble step four / ::yawble progress 4/4 steps / ::yawble result failed')
+    $headingAt = [array]::IndexOf($outLines, '== two ==')
+    Check 'run-report lines: the blank line and the heading stay together, after the step line' "$($outLines[$headingAt - 1] -eq '') $($outLines[$headingAt - 2])" 'True ::yawble step two'
+    $nonEmpty = @($outLines | Where-Object { $_.Trim() })
+    Check 'run-report lines: the exit codes stay the last line, the run folder before it' "$($nonEmpty[-1]) | $($nonEmpty[-2] -like 'Run folder: *') | $($nonEmpty[-3])" 'Steps (exit codes): one 0, two 3, three 5, four 0 | True | ::yawble result failed'
+    Check 'run-report lines: the old lines without them are as before' (@($outLines | Where-Object { $_ -like '== * ==' -or $_ -like 'fake *' }) -join ',') '== one ==,fake one,== two ==,fake two,== three ==,fake three,== four ==,fake four'
+
+    # A failing step whose results name tests: a failure line each, and the counts on the result line.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-report'
+    $testsStep = { param([string]$Name, [int]$Code)
+        @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', ("const fs=require('fs'),p=require('path');const s=process.env.YAWBLE_TEST_RUN_SUITE;" +
+            "const w=(o,n)=>fs.appendFileSync(p.join(process.env.YAWBLE_TEST_RUN_DIR,'events.jsonl'),JSON.stringify({t:new Date().toISOString(),suite:s,type:'test-end',class:'Y.C',name:n,outcome:o,ms:1})+'\n');" +
+            "w('passed','Y.C.Ok');w('failed','Y.C.Bad1');w('failed','Y.C.Bad2');w('skipped','Y.C.Skip');fs.appendFileSync(process.env.FAKE_MARK,'$Name,');process.exit($Code)")) } }
+    Set-FakeTable @((& $testsStep 'unit' 1), (New-FakeStep 'lint' 0))
+    $r = Invoke-TestPs1 @()
+    Check 'run-report lines: failures and counts' (@($r.Out -split "`n" | Where-Object { $_ -like '::yawble *' }) -join ' / ') ('::yawble progress 0/2 steps / ::yawble step unit / ::yawble failure Y.C.Bad1 / ::yawble failure Y.C.Bad2 / ::yawble progress 1/2 steps / ' +
+        '::yawble step lint / ::yawble progress 2/2 steps / ::yawble result failed 1 passed, 2 failed, 1 skipped')
+    $env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+    $r = Invoke-TestPs1 @()
+    $env:YAWBLE_RUN_LINES_BY_CALLER = $null
+    Check 'run-report lines: none when the caller reports the run' "$(@($r.Out -split "`n" | Where-Object { $_ -like '::yawble*' }).Count) $($r.Ran)" '0 unit,lint'
+    # A step that writes to stderr (a test's log line, a Vite warning) is judged by its exit code alone, never "could
+    # not start"; so are a preparation and a package install that write to stderr.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-stderr'
+    $stderrStep = { param([string]$Name, [int]$Code)
+        @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', "require('fs').appendFileSync(process.env.FAKE_MARK, '$Name,'); console.error('warn from $Name'); console.log('fake $Name'); process.exit($Code)") } }
+    Set-FakeTable @((& $stderrStep 'noisy-ok' 0), (& $stderrStep 'noisy-bad' 4), (New-FakeStep 'after' 0))
+    $r = Invoke-TestPs1 @() -Redirected
+    Check 'stderr step: never "could not start"' ($r.Out -match 'could not start') 'False'
+    Check 'stderr step: every step runs, the exit code is the failing one''s' "$($r.Code) $($r.Ran)" '4 noisy-ok,noisy-bad,after'
+    Check 'stderr step: the stderr line and the output pass through' ($r.Out -match 'warn from noisy-ok' -and $r.Out -match 'fake noisy-ok' -and $r.Out -match 'fake noisy-bad') 'True'
+    Check 'stderr step: the summary has each step''s own exit code' @($r.Out -split "`r?`n" | Where-Object { $_.Trim() })[-1] 'Steps (exit codes): noisy-ok 0, noisy-bad 4, after 0'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    if ($runs.Count -eq 1) {
+        $ends = @(Get-Content -LiteralPath (Join-Path $runs[0] 'events.jsonl') | ConvertFrom-Json | Where-Object { $_.type -eq 'suite-end' } | ForEach-Object { "$($_.suite)=$($_.exitCode)" })
+        Check 'stderr step: recorded passed (0) and failed (4)' ($ends -join ',') 'noisy-ok=0,noisy-bad=4,after=0'
+    } else {
+        Check 'stderr step: one run folder' $runs.Count 1
+    }
+    $noisyPrep = { param([int]$Code) @{ Label = 'core'; Dir = $tmp; Command = @('node', '-e', "console.error('prep warning'); process.exit($Code)") } }
+    $prepped = { param([string]$Name, [int]$PrepCode) $s = New-FakeStep $Name 0; $s.Prepare = @(& $noisyPrep $PrepCode); $s }
+    Set-FakeTable @((& $prepped 'prep-ok' 0), (& $prepped 'prep-bad' 6))
+    $r = Invoke-TestPs1 @() -Redirected
+    Check 'stderr preparation: exit 0 runs the step, exit 6 fails it with that code' "$($r.Code) $($r.Ran) $($r.Out -match 'could not start')" '6 prep-ok False'
+    Check 'stderr preparation: the build-failed line names the code' ($r.Out -match 'The core build failed \(exit code 6\); the prep-bad step fails with it') 'True'
+    Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 
     # -Only
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-only'
@@ -313,6 +444,22 @@ try {
         Check '-Changed: selection.json is in the run folder' "$($written.base)|$(@($written.classes).Count)" 'abcdef0123456789|2'
     }
 
+    # The base line prints before the class list: from the CLI's baseLine, or built from its fields.
+    $withBase = $sel.Clone()
+    $withBase.baseFrom = 'bundle main'; $withBase.baseCommits = 4; $withBase.changedFiles = 9
+    $withBase.baseLine = 'base abcdef01 (bundle main): 4 commits, 9 changed files'
+    Set-FakeSelection $withBase
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    $outLines = @($r.Out -split "`r?`n")
+    $baseAt = [array]::IndexOf($outLines, 'base abcdef01 (bundle main): 4 commits, 9 changed files')
+    $selectedAt = [array]::IndexOf($outLines, @($outLines | Where-Object { $_ -like 'selected 2 classes*' })[0])
+    Check '-Changed: the base line prints, before the class list' ($baseAt -ge 0 -and $baseAt -lt $selectedAt) 'True'
+    $withBase.Remove('baseLine')
+    Set-FakeSelection $withBase
+    $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
+    Check '-Changed: without baseLine the line is built from its fields' ($r.Out -match 'base abcdef01 \(bundle main\): 4 commits, 9 changed files') 'True'
+    Set-FakeSelection $sel
+
     # -Changed -Only applies the selection to the chosen steps.
     $r = Invoke-TestPs1 @('-Changed', '-Only', 'core')
     Check '-Changed with -Only: only that step runs, with the classes' "$($r.Ran) $($r.Out -match 'args core:--filter-class Y.A.OneTests')" 'core True'
@@ -375,21 +522,30 @@ try {
     Check 'e2e specs: the step runs with just those specs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:package.json package-lock.json') 'True'
     Check 'e2e specs: the log says what and why' ($r.Out -match 'e2e specs  only e2e spec files changed' -and $r.Out -match 'e2e spec  package.json') 'True'
 
+    # Under -Changed e2e never runs every spec: that is for release (or -Only e2e without -Changed).
     Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'specs'; specs = @('tests/e2e/not-on-disk.spec.ts'); why = @('only e2e spec files changed: 1 spec(s)') } })
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'e2e spec not on disk: every spec runs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:\s*\r?\n' -and $r.Out -match 'e2e all  a changed e2e spec is not on disk') 'True'
-    Check 'e2e spec not on disk: selection.json says all' (Get-LastSelectionJson).e2e.mode 'all'
+    Check 'e2e spec not on disk: the step is skipped, not run whole' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  .*a changed e2e spec is not on disk: tests/e2e/not-on-disk\.spec\.ts') 'True'
+    Check 'e2e spec not on disk: selection.json says skip' (Get-LastSelectionJson).e2e.mode 'skip'
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'specs'; specs = @('package.json', 'tests/e2e/not-on-disk.spec.ts'); why = @('only e2e spec files changed: 2 spec(s)') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e specs, one not on disk: the others run' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:package.json\s*\r?\n' -and $r.Out -match 'a changed e2e spec is not on disk: tests/e2e/not-on-disk\.spec\.ts') 'True'
+    Check 'e2e specs, one not on disk: selection.json lists what ran' (@((Get-LastSelectionJson).e2e.specs) -join ',') 'package.json'
+
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'skip'; specs = @(); why = @('shell app code changed: shell/src/a.ts; the e2e specs run at release (or -Only e2e)') } })
+    $r = Invoke-TestPs1 @('-Changed')
+    Check 'e2e skip for shell app code: skipped, the reason says the specs run at release' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  shell app code changed: shell/src/a\.ts; the e2e specs run at release \(or -Only e2e\)' -and $r.Out -match 'e2e: skipped') 'True'
 
     Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'all'; specs = @(); why = @('shell app code changed: shell/src/a.ts') } })
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'e2e all: every spec runs, with the reason' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:\s*\r?\n' -and $r.Out -match 'e2e all  shell app code changed: shell/src/a\.ts') 'True'
+    Check "an old selection's e2e all: skipped under -Changed" ($r.Ran -eq 'core,lint' -and $r.Out -match "e2e skip  the selection's e2e mode 'all' is not run under -Changed; the e2e specs run at release") 'True'
 
     Set-FakeSelection $e2eBase
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'no e2e part in the selection: every spec runs (more, never less)' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'e2e all  the selection has no e2e part') 'True'
+    Check 'no e2e part in the selection: skipped, the specs run at release' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  the selection has no e2e part; the e2e specs run at release') 'True'
     Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'maybe'; specs = @('package.json'); why = @() } })
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'an unknown e2e mode: every spec runs' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -notmatch 'args e2e:package.json') 'True'
+    Check 'an unknown e2e mode: skipped' ($r.Ran -eq 'core,lint' -and $r.Out -notmatch 'args e2e:') 'True'
 
     # Without -Changed the e2e step is untouched, whatever a selection file holds.
     $r = Invoke-TestPs1 @('-Only', 'e2e')
@@ -423,6 +579,7 @@ try {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+$env:IS_SANDBOX = $savedIsSandbox
 Write-Host ''
 Write-Host "$passed passed, $failures failed"
 if ($failures -gt 0) { exit 1 }

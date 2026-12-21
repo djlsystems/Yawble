@@ -100,6 +100,12 @@ public sealed record ProfileCleanupResult(string Team, string Member, int Profil
         + (Skipped > 0 ? $" ({Skipped} locked, skipped)" : "");
 }
 
+/// <summary>An entry a clean-up left, and why.</summary>
+public sealed record CleanupSkip(string Path, string Reason);
+
+/// <summary>What the person's clean-up of one member removed and what it left.</summary>
+public sealed record MemberCleanup(long RemovedBytes, int RemovedEntries, IReadOnlyList<CleanupSkip> Skipped);
+
 /// <summary>
 /// Windows: each sandbox run gets its own profile folder, &lt;home&gt;\AppData\Local\Packages\sandbox.&lt;guid&gt;, which the
 /// sandbox never removes; and the tests a member runs leave their temp files in &lt;home&gt;\yt. This removes both for a
@@ -175,6 +181,64 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
             return false;
         }
     }
+
+    /// <summary>The kinds <see cref="CleanKinds"/> removes, as the diagnostics name them.</summary>
+    public const string KindTemp = "temp", KindProfiles = "profiles", KindWorktrees = "worktrees";
+
+    /// <summary>The kinds a person may clean, in the order they are cleaned.</summary>
+    public static readonly IReadOnlyList<string> CleanableKinds = [KindTemp, KindProfiles, KindWorktrees];
+
+    /// <summary>The member's CLI sign-in and state folders: never removed, whatever is asked.</summary>
+    public static readonly IReadOnlySet<string> ProtectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".claude", ".codex", ".grok", ".gemini", ".yawble" };
+
+    /// <summary>A worktree a member made in its home: <c>t</c> or <c>wt*</c>.</summary>
+    public static bool IsWorktreeName(string name) =>
+        name.Equals("t", StringComparison.OrdinalIgnoreCase) || name.StartsWith("wt", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The person's clean-up of one idle member (team Settings &gt; Data): every entry of the kinds asked, whatever its age.
+    /// Null, removing nothing, while the member has anything going. A link is not followed and not removed; a locked entry,
+    /// and anything left after a launch starts meanwhile, is skipped and listed.
+    /// </summary>
+    public MemberCleanup? CleanKinds(string team, string member, string home, IReadOnlyCollection<string> kinds)
+    {
+        if (IsGoing(team, member)) return null;
+        long bytes = 0;
+        var removed = 0;
+        var skipped = new List<CleanupSkip>();
+        foreach (var kind in CleanableKinds.Where(k => kinds.Contains(k, StringComparer.Ordinal)))
+        {
+            foreach (var entry in EntriesOf(kind, home))
+            {
+                if (ProtectedNames.Contains(entry.Name)) continue;
+                if (entry.IsLink) { skipped.Add(new CleanupSkip(entry.Path, "a link; links are not followed")); continue; }
+                if (IsGoing(team, member)) { skipped.Add(new CleanupSkip(entry.Path, $"{member} started running")); continue; }
+                var size = files.Size(entry);
+                try
+                {
+                    files.Delete(entry);
+                    bytes += size;
+                    removed++;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    skipped.Add(new CleanupSkip(entry.Path, "locked or in use"));
+                }
+            }
+        }
+        log?.Invoke($"{team}/{member}: cleaned {string.Join(", ", kinds)}: removed {removed} entries, "
+            + $"{(bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB" + (skipped.Count > 0 ? $" ({skipped.Count} skipped)" : ""));
+        return new MemberCleanup(bytes, removed, skipped);
+    }
+
+    private IEnumerable<ProfileEntry> EntriesOf(string kind, string home) => kind switch
+    {
+        KindTemp => files.Children(Path.Combine(home, TempFolder)),
+        KindProfiles => files.Children(Path.Combine(home, "AppData", "Local", "Packages"))
+            .Where(e => e.IsDirectory && e.Name.StartsWith(ProfilePrefix, StringComparison.OrdinalIgnoreCase)),
+        KindWorktrees => files.Children(home).Where(e => e.IsDirectory && IsWorktreeName(e.Name)),
+        _ => [],
+    };
 
     /// <summary>Every member's sweep; one that fails does not stop the others.</summary>
     public void SweepAll(string appDataRoot, IEnumerable<(string Team, string TeamFolder, string Member)> members)

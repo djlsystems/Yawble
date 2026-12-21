@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TestRun id="00000000-0000-0000-0000-000000000001" name="sample" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult testName="Adds" outcome="Passed" />
+    <UnitTestResult testName="Subtracts" outcome="Passed" />
+    <UnitTestResult testName="Divides" outcome="Failed">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure&#10;Expected: 2&#10;Actual:   3</Message>
+          <StackTrace>at Calc.Divides()</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult testName="Later" outcome="NotExecuted" />
+  </Results>
+</TestRun>

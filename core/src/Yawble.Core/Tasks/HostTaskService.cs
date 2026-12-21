@@ -82,6 +82,8 @@ public sealed class HostTaskService
     private readonly ConcurrentDictionary<long, (CancellationTokenSource Cts, Task Done)> _active = new();
     /// <summary>The log file of each run under way (its record names the log only once it is over).</summary>
     private readonly ConcurrentDictionary<long, string> _liveLogs = new();
+    /// <summary>The report events of each run that is going (removed once its report is stored).</summary>
+    private readonly ConcurrentDictionary<long, HostRunCollector> _collectors = new();
 
     /// <param name="repoOf">The team's repository by name ("main" is the primary), or null when the team has none by that name.</param>
     /// <param name="docsRootOf">The team's documents folder, where full logs go (under task-runs/).</param>
@@ -652,6 +654,7 @@ public sealed class HostTaskService
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
             EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf], MaxRunsPerDeliverable = r.MaxRunsPerDeliverable,
+            UsualDurationSec = r.UsualDurationSec, ResultsFile = r.ResultsFile, PrintsProgress = r.PrintsProgress, ExitCodes = r.ExitCodes,
         };
     }
 
@@ -731,6 +734,10 @@ public sealed class HostTaskService
             ["repo"] = eval.InRepo ? task.Def.Repo : null, ["branch"] = eval.InRepo ? eval.Repo.BaseBranch : null,
             ["scripts"] = new JsonArray(eval.InRepo ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => (JsonNode?)f.Path)] : []),
             ["secrets"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)new JsonObject { ["env"] = b.Name, ["connection"] = b.ConnectionName, ["field"] = b.Field }).ToArray()),
+            // What the program is, for the person's approval: the files it reads and the descriptive fields (each left out when not set).
+            ["inputs"] = task.Def.Inputs.Count > 0 ? new JsonArray(task.Def.Inputs.Select(i => (JsonNode?)i).ToArray()) : null,
+            ["usualDurationSec"] = task.Def.UsualDurationSec, ["resultsFile"] = task.Def.ResultsFile,
+            ["printsProgress"] = task.Def.PrintsProgress, ["exitCodes"] = task.Def.ExitCodes,
         };
         // A carried approval's definition is the portable one of another computer: its reasons above say what differs.
         if (approval is not null && approval.CarriedJson is null)
@@ -993,6 +1000,106 @@ public sealed class HostTaskService
             ["lines"] = new JsonArray([.. (lines.Length == 0 ? [] : lines.Split('\n')).Select(l => (JsonNode?)l)]),
             ["failures"] = new JsonArray([.. HostTaskRunText.Failures(ReadTail(log, int.MaxValue, FailureScanBytes)).Select(l => (JsonNode?)l)]),
         };
+    }
+
+    /// <summary>How many past passed runs the usual running time is taken from.</summary>
+    public const int UsualRuns = 10;
+
+    /// <summary>
+    /// A run is over: its events are closed and kept with it, its results file (when the program names one) is read, and the counts
+    /// it records come from the file, else from the program's own result and failure lines. Never throws: a report is extra.
+    /// </summary>
+    private void StoreReport(long runId, HostTaskDef def, string workDir)
+    {
+        try
+        {
+            var now = _clock.GetUtcNow();
+            HostRunEvents events = HostRunEvents.Empty;
+            if (_collectors.TryGetValue(runId, out var collector))
+            {
+                collector.End(now);
+                events = collector.Snapshot();
+            }
+            HostRunResultsFile? file = null;
+            if (def.ResultsFile is { Length: > 0 } pattern
+                && _store.Run(runId) is { } row && HostTaskRunText.ParseTime(row.StartedAt) is { } started
+                && HostRunReports.FindResultsFile(workDir, pattern, started - TimeSpan.FromSeconds(2)) is { } found)
+                file = HostRunResults.ReadFile(found);
+            var (passed, failed, skipped, failing) = HostRunReports.Counts(events, file);
+            _store.SetTestResults(runId, passed, failed, failing, skipped);
+            _store.SetRunReport(runId, new HostRunStored(events, file).ToJson());
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _log?.Invoke($"task run {runId}: its report was not kept: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// hostTasks.runReport: the drill-in report of one run: its steps, progress, summary, result and failures as the program printed
+    /// them, the counts of its results file, how long it usually takes, and the end of its log. A run that printed nothing has empty
+    /// lists and null fields.
+    /// </summary>
+    public JsonObject RunReport(long runId)
+    {
+        var run = _store.Run(runId) ?? throw new ArgumentException($"there is no task run {runId}");
+        var log = LogPathOf(runId);
+        var stored = HostRunStored.FromJson(_store.RunReportJson(runId));
+        var events = stored?.Events ?? (_collectors.TryGetValue(runId, out var collector) ? collector.Snapshot() : HostRunEvents.Empty);
+        var file = stored?.ResultsFile;
+        var now = _clock.GetUtcNow();
+        var started = HostTaskRunText.ParseTime(run.StartedAt);
+        var ended = HostTaskRunText.ParseTime(run.EndedAt);
+        var elapsed = started is { } s ? ((ended ?? now) - s).TotalMilliseconds : 0;
+
+        var steps = new JsonArray();
+        foreach (var step in events.Steps)
+        {
+            var from = HostTaskRunText.ParseTime(step.StartedAt);
+            var to = step.EndedAt is { } e ? HostTaskRunText.ParseTime(e) : null;
+            steps.Add(new JsonObject
+            {
+                ["name"] = step.Name, ["startedAt"] = step.StartedAt, ["endedAt"] = step.EndedAt,
+                ["durationMs"] = from is { } f && to is { } t ? (long)Math.Max(0, (t - f).TotalMilliseconds) : null,
+            });
+        }
+        return new JsonObject
+        {
+            ["runId"] = run.Id, ["task"] = run.TaskName, ["teamId"] = run.TeamId, ["team"] = _store.TeamName(run.TeamId),
+            ["state"] = run.State,
+            ["startedAt"] = Utc(run.StartedAt), ["endedAt"] = run.EndedAt is { } end ? Utc(end) : null,
+            ["elapsedMs"] = (long)Math.Max(0, elapsed),
+            ["usualMs"] = UsualMs(run),
+            ["steps"] = steps,
+            ["progress"] = events.Progress is { } p ? new JsonObject { ["done"] = p.Done, ["total"] = p.Total, ["unit"] = p.Unit } : null,
+            ["summary"] = events.Summary,
+            ["result"] = events.Result is { } r
+                ? new JsonObject { ["outcome"] = r.Passed ? "passed" : "failed", ["passed"] = r.PassedCount, ["failed"] = r.FailedCount, ["skipped"] = r.SkippedCount }
+                : null,
+            ["failures"] = new JsonArray([.. events.Failures.Select(x => (JsonNode?)x)]),
+            ["resultsFile"] = file is null ? null : new JsonObject
+            {
+                ["format"] = file.Format, ["passed"] = file.Passed, ["failed"] = file.Failed, ["skipped"] = file.Skipped,
+                ["failures"] = new JsonArray([.. file.Failures.Select(x => (JsonNode?)new JsonObject { ["name"] = x.Name, ["message"] = x.Message })]),
+            },
+            ["logTail"] = ReadTail(log, ViewLines, 256 * 1024),
+        };
+    }
+
+    /// <summary>
+    /// How long a run of this program usually takes: the median running time of its last <see cref="UsualRuns"/> passed runs in the team
+    /// (the run itself left out), else the program's own usualDurationSec in milliseconds, else null.
+    /// </summary>
+    private long? UsualMs(TaskRunRow run)
+    {
+        var times = _store.PassedDurations(run.TeamId, run.TaskName, UsualRuns, run.Id);
+        if (times.Count > 0)
+        {
+            var sorted = times.OrderBy(x => x).ToList();
+            var mid = sorted.Count / 2;
+            return sorted.Count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        }
+        return (run.TaskId is { } id ? _store.TaskById(id) : _store.Task(run.TeamId, run.TaskName))?.Def.UsualDurationSec is { } sec ? sec * 1000L : null;
     }
 
     private static string Utc(string at) => HostTaskRunText.ParseTime(at) is { } t ? t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) : at;
@@ -1700,6 +1807,7 @@ public sealed class HostTaskService
             if (run is not null && (c.Relation == CoverRelations.Same ? ran : passed))
             {
                 _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
+                _store.CopyRunReport(runId, c.RunId);
                 var row = _store.Run(c.RunId);
                 if (_store.TaskById(c.TaskId) is { } t) _store.Call(t, c.Member, c.Deliverable, c.Decision, cover, row, c.Who);
                 if (c.Member is not null)
@@ -1963,10 +2071,12 @@ public sealed class HostTaskService
             if (task.Def.ReusePassedOf.Count > 0)
                 if (await WritePassedRunsAsync(task, eval, testedCommit, runId, Path.Combine(Path.GetDirectoryName(logPath)!, Path.GetFileNameWithoutExtension(logName) + ".passed-runs.json"), ct) is { } passedRuns)
                     env["YAWBLE_PASSED_RUNS"] = passedRuns;
+            var collector = _collectors[runId] = new HostRunCollector();
             var options = new TaskProcessOptions
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
                 Timeout = SecondLength * task.Def.TimeoutSeconds, LogPath = logPath, SecretValues = secrets, LogCapBytes = LogCapBytes,
+                OnLine = line => collector.Feed(line, _clock.GetUtcNow()),
             };
             var cts = new CancellationTokenSource();
             _liveLogs[runId] = logPath; // before the run starts: a quick one removes it when it is over
@@ -2175,6 +2285,7 @@ public sealed class HostTaskService
             // A run the person stopped is recorded as stopped, not done.
             _store.FinishRun(runId, result?.KilledBy == "person" ? "stopped" : "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
+            StoreReport(runId, task.Def, options.WorkingDirectory);
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);
             var end = new TaskWake(task.TeamId, member ?? "", deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))
@@ -2195,6 +2306,7 @@ public sealed class HostTaskService
             reservation.Dispose();
             _active.TryRemove(runId, out _);
             _liveLogs.TryRemove(runId, out _);
+            _collectors.TryRemove(runId, out _);
             cts.Dispose();
         }
     }

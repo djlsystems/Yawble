@@ -26,8 +26,7 @@ import { setTeamsViewMode, syncTeamsViewMode, teamsViewMode, type TeamsViewMode 
 import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
 import { withTeamId } from '../teamRows';
-import { safePart } from '../exportTeams';
-import ExportTeamsDialog from './ExportTeamsDialog.vue';
+import ExportTeamDialog from './ExportTeamDialog.vue';
 
 // The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
@@ -58,29 +57,14 @@ function teamAction(method: CoreMethod, teamId: TeamUid, params: Record<string, 
     await props.refresh();
   }, `${method}:${teamId}`);
 }
-// Export team: ask where to save (an OS save dialog, suggested KEY-name-date.yawble-team), then the core pauses and drains the team,
-// writes the file and leaves the team paused. Shown: the outcome line, with where the file is.
-const exported = ref<string | null>(null);
-function exportTeam(t: { id: TeamUid; name: string }) {
-  return cards.run('card', async () => {
-    failure.value = null;
-    exported.value = null;
-    try {
-      const day = new Date().toISOString().slice(0, 10);
-      const suggested = `${safePart(t.name)}-${day}.yawble-team`;
-      const target = await props.api.pickSaveFile?.(suggested, 'yawble-team');
-      if (!target) return;
-      await props.api.call('teams.exportStart', { teamId: t.id, path: target });
-      exported.value = `Export of ${t.name} started: the title bar's indicator shows how far it is. ${t.name} stays paused afterwards.`;
-    } catch (e) { failure.value = errorText(e); }
-    await props.refresh();
-  }, `teams.exportStart:${t.id}`);
-}
-// Export several teams (the head's split button and the Details toolbar): the dialog ticks, picks one folder, exports one team at a time.
+// Export (a team's tile or row, the head's split button, the Details toolbar; in the remote view too): every entry opens the one
+// export dialog. One team shows just it; none or several show the list with those ticked.
 const exportMenu = ref(false);
 const exportIds = ref<TeamUid[] | null>(null);
-function openExport(ids: TeamUid[]) { exportMenu.value = false; exportIds.value = ids; }
 const exportable = computed(() => [...teamRows.value, ...archivedRows.value]);
+function openExport(ids: TeamUid[]) { exportMenu.value = false; exportIds.value = ids; }
+const exportTeams = computed(() => (exportIds.value?.length === 1 ? exportable.value.filter((t) => t.id === exportIds.value![0]) : exportable.value));
+const exportTeam = (t: { id: TeamUid }) => openExport([t.id]);
 const deleteTeam = (t: { id: TeamUid; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
@@ -165,7 +149,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
       <span class="head-actions">
       <button v-if="api.pickFile && !api.remote" type="button" class="head-btn" data-test="teams-import-team" title="Import team: read a .yawble-team file" aria-label="Import team"
         @click="emit('import-team')"><Icon name="export" :size="16" /><span>Import team</span></button>
-      <span v-if="api.pickFolder && !api.remote" class="split" data-test="teams-export-split">
+      <span class="split" data-test="teams-export-split">
         <button type="button" class="head-btn split-main" data-test="teams-export" :title="selectedTeams.length ? `Export ${selectedTeams.length === 1 ? selectedTeams[0].name : selectedTeams.length + ' teams'} to files` : 'Export teams to files'"
           aria-label="Export teams" @click="openExport(selectedTeams.map((t) => t.id))"><Icon name="export" :size="16" /><span>Export</span></button>
         <button type="button" class="head-btn split-arrow" data-test="teams-export-menu" title="More ways to export" aria-label="More ways to export" aria-haspopup="menu"
@@ -189,8 +173,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     </div>
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
-    <p v-if="exported" class="small" data-test="teams-exported">{{ exported }}</p>
-    <ExportTeamsDialog v-if="exportIds" :teams="exportable" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
+    <ExportTeamDialog v-if="exportIds" :teams="exportTeams" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
       <TeamsTable :teams="teamRows" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
@@ -219,7 +202,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
               @click.stop="openBacklogPage({ teamId: t.id })"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
             <button class="tile-btn" data-test="card-deliverables" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`"
               @click.stop="openDeliverablesPage({ teamId: t.id })"><Icon name="deliverable" :size="16" /><span class="lbl">Deliverables</span></button>
-            <button v-if="api.pickSaveFile && !api.remote" class="tile-btn" data-test="card-export" :title="`Export ${t.name} to a file`" :aria-label="`Export ${t.name}`" :disabled="cardBusy" @click.stop="exportTeam(t)"><BusyLabel :busy="cardDoing('teams.exportStart', t.id)" :text="iconsOnly ? undefined : 'Starting…'"><Icon name="export" :size="16" /><span class="lbl">Export</span></BusyLabel></button>
+            <button class="tile-btn" data-test="card-export" :title="`Export ${t.name} to a file`" :aria-label="`Export ${t.name}`" :disabled="cardBusy" @click.stop="exportTeam(t)"><Icon name="export" :size="16" /><span class="lbl">Export</span></button>
             <button class="tile-btn" data-test="card-settings" title="Settings: the team's repositories and path, pause and archive, environment, reset, delete" aria-label="Settings"
               @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /><span class="lbl">Settings</span></button>
             <button v-if="!t.paused" class="tile-btn" data-test="card-pause" :title="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :aria-label="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :disabled="cardBusy" @click.stop="teamAction('teams.pause', t.id)"><BusyLabel :busy="cardDoing('teams.pause', t.id)" :text="iconsOnly ? undefined : 'Pausing…'"><Icon name="pause" :size="16" /><span class="lbl">Pause</span></BusyLabel></button>

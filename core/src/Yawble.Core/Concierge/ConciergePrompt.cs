@@ -278,7 +278,7 @@ public static class ConciergePrompt
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
         sb.AppendLine();
-        sb.AppendLine($"## Now\n{now:yyyy-MM-dd HH:mm} ({TimeZoneInfo.Local.Id})");
+        sb.AppendLine($"## Now\n{ConciergeTime.Text(now)}");
         sb.AppendLine();
         sb.AppendLine("## Teams on this computer");
         sb.AppendLine(Clip(teams.Trim(), TeamsChars));
@@ -360,7 +360,7 @@ public static class ConciergePrompt
             var entry = m.Role switch
             {
                 "user" => $"**Person:** {text}",
-                "update" => $"**Update** ({m.At[..Math.Min(16, m.At.Length)].Replace('T', ' ')} UTC): {text}",
+                "update" => $"**Update** ({ConciergeTime.Text(m.At)}): {text}",
                 _ => $"**You:** {text}",
             };
             // The newest one is kept even when it alone is too long, cut to the room there is: a turn that follows an Update reads that Update.

@@ -6,7 +6,12 @@ computer. You can use them to move a team to another computer, keep a copy of it
 - The file ends in `.yawble-team`. It is a zip with a manifest that holds a hash of every part. Import checks every
   hash before it changes anything.
 - Both need no cloud account and no Cloud Link, and they work on every plan.
-- Both run in the desktop app only. They are not offered when you reach the app remotely, from a phone or a browser.
+- **Export** also works when you reach the app remotely, from a phone or a browser, if you are signed in as a full
+  viewer. A read-only viewer cannot start it. A remote export has no save dialog: the file is saved on the computer that
+  runs the app, in its `data\exports` folder, named `<team>-<yyyyMMdd-HHmm>.yawble-team`. The dialog shows that path.
+- **Import** runs in the desktop app only. It is not offered when you reach the app remotely.
+- **Team Settings > Data** shows what the team stores: tables with the size of each part, and for each member a
+  **Clean up** button. Clean-up is offered only for a member who is idle, and it asks you to confirm first.
 
 ## Export a team
 
@@ -18,8 +23,10 @@ On the **Teams** page:
 
 When you click Export:
 
-1. A save dialog asks where to put the file. It suggests a name with today's date, and the file type is
-   `.yawble-team`. If you close the dialog without saving, nothing happens and the team is not paused.
+1. In the desktop app, a save dialog asks where to put the file. It suggests a name with today's date, and the file
+   type is `.yawble-team`. If you close the dialog without saving, nothing happens and the team is not paused. When
+   you reach the app remotely there is no save dialog: the file goes to `data\exports` on the computer running the
+   app, and the Export dialog stays open and shows the path until you close it.
 2. The export starts in the background and the Teams page says it has started. The team is paused, and the export waits
    until its runs have finished or stopped. New work does not start. An archived team is already quiet, so it is
    exported straight away.
@@ -28,7 +35,7 @@ When you click Export:
    to import it on another computer. Resume it when you are ready.
 
 **Several teams:** each team is exported on its own, and each one gets its own file. The **Export teams** dialog ticks
-several teams, takes one folder and starts one background export per team (`teams.exportStart`), then closes. A team
+several teams, takes one folder (on the desktop; remotely there is no folder to pick) and starts one background export per team (`teams.exportStart`), then closes. A team
 that already has an export running is listed in the dialog with the reason, and **Retry failed** starts just those again.
 
 ### The background run

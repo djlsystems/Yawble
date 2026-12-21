@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunView, ImportPreviewAnswer, ReadyChecklistAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunReport, HostRunView, ImportPreviewAnswer, ReadyChecklistAnswer, TaskStopAnswer } from './coreTypes';
 
 /** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
 export interface BackgroundOp {
@@ -614,6 +614,7 @@ export const CORE_METHODS = {
   // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
   'tasks.runNow': m<{ teamId: TeamUid; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: HostRunId }, HostRunView>(),
+  'hostTasks.runReport': m<{ runId: HostRunId }, HostRunReport>(),
   'tasks.runs': m<{ teamId?: TeamUid; limit?: number }, TaskRun[]>(),
   // The records of runs that ended, newest first; same filters as the test_runs tool.
   'tasks.testRuns': m<{ teamId?: TeamUid; program?: string; deliverable?: number; commit?: string; inputHash?: string; since?: string; result?: 'passed' | 'failed' | 'stopped'; limit?: number }, TestRunRow[]>(),
@@ -668,7 +669,10 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
-  'teams.exportStart': m<{ teamId: TeamUid; path: string }, { opId: string }>(),
+  // path is optional: the core picks a default file when it is absent (the remote view sends none).
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string }, { opId: string; path: string }>(),
+  'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
+  'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key.
   'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean }, { opId: string }>(),

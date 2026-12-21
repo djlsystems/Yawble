@@ -297,7 +297,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
                     lines.Add(AllowedNextRunLine(r.Host));
                     break;
                 case HostAskOutcome.Denied:
-                    lines.Add($"{r.Host}: refused: the person denied it for you; it is not asked again before {r.QuietUntil:yyyy-MM-dd HH:mm} UTC.");
+                    lines.Add($"{r.Host}: refused: the person denied it for you; it is not asked again before {r.QuietUntil?.UtcDateTime:yyyy-MM-dd HH:mm} UTC.");
                     break;
                 case HostAskOutcome.None:
                     lines.Add($"{r.Host}: refused: {r.Problem}.");
@@ -351,7 +351,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
                 $"A host the person allows is reachable from your next run, not this one. Hand back now as blocked on {r.Host} (say what it is for); " +
                 "when it is allowed you are told to retry in this card (the Manager is, once it is closed). Do not retry in a loop or try another site.",
             HostAskOutcome.Denied =>
-                $"refused: the person denied {r.Host} for you; it is not asked again before {r.QuietUntil:yyyy-MM-dd HH:mm} UTC. " +
+                $"refused: the person denied {r.Host} for you; it is not asked again before {r.QuietUntil?.UtcDateTime:yyyy-MM-dd HH:mm} UTC. " +
                 "Do not try another site: carry on without it, or hand back blocked on it.",
             HostAskOutcome.AllowedNextRun => AllowedNextRunText(r.Host),
             _ => $"refused: {r.Problem}. The person is not asked about it; do not try to reach it another way.",

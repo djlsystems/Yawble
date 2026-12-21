@@ -1,4 +1,4 @@
-import type { TeamUid } from '../../shared/coreTypes';
+import type { DataDiagnosticsAnswer, TeamUid } from '../../shared/coreTypes';
 
 // Export several teams: one .yawble-team file per team in one folder, one team at a time (each is paused only when its
 // turn comes). A failure is listed and the rest carry on; Cancel stops after the current team.
@@ -44,6 +44,15 @@ export function estimateText(bytes: number | undefined | null): string {
   const mb = bytes / 1024 ** 2;
   if (mb >= 1) return `about ${Math.round(mb)} MB`;
   return `about ${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** One line of what a team holds: "Database 1,204 rows, 3 MB · files 2.1 GB" (from the diagnostics). */
+export function diagnosticsLine(d: DataDiagnosticsAnswer): string {
+  const rows = d.groups.reduce((n, g) => n + g.rows, 0);
+  const dbBytes = d.groups.reduce((n, g) => n + g.bytes, 0);
+  const fileBytes = d.files.reduce((n, f) => n + f.bytes, 0);
+  const size = (b: number) => estimateText(b).replace(/^about /, '');
+  return `Database ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}, ${size(dbBytes)} · files ${size(fileBytes)}`;
 }
 
 /** One line for a left-out rule: "Tool caches left out: 12,345 files, 3.2 GB." */

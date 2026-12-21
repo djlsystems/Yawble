@@ -853,6 +853,8 @@ export interface TaskAskDetail {
    * one sentence). Null or absent otherwise.
    */
   carried?: TaskAskCarried | null;
+  /** The files it reads (globs, `!` excludes); absent: the whole tree. And its descriptive fields, each absent when not set. */
+  inputs?: string[] | null; usualDurationSec?: number | null; resultsFile?: string | null; printsProgress?: boolean | null; exitCodes?: string | null;
   changed?: {
     approvedCommit: string; currentCommit: string; diffAvailable: boolean; definitionHashChanged: boolean; filesHashChanged: boolean;
     definition: { field: string; old: string | null; new: string | null }[];
@@ -900,6 +902,14 @@ export interface HostTaskDef {
   reusePassedOf?: string[];
   /** The most runs of it one deliverable may execute before the person is asked (1 to 100); null or omitted: no cap. */
   maxRunsPerDeliverable?: number | null;
+  /** How long a run usually takes, in seconds (1 to 86400); null or omitted: unknown. Not pinned. */
+  usualDurationSec?: number | null;
+  /** The repository-relative file or glob the program writes its results to (at most 200 characters); null or omitted: none. */
+  resultsFile?: string | null;
+  /** Whether it prints progress lines; null or omitted: unknown. */
+  printsProgress?: boolean | null;
+  /** What its exit codes mean, in words (at most 500 characters); null or omitted: none. */
+  exitCodes?: string | null;
 }
 /** One system's own command of a program. */
 export interface OsCommand { program: string; args: string[] }
@@ -936,6 +946,31 @@ export interface TaskStopAnswer { stopped: boolean; text: string }
 /** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
 export const TASKS_RUN = 'tasks.run';
 export const TASKS_STOP = 'tasks.stop';
+
+/** hostTasks.runReport: one step of a host run (endedAt/durationMs null while it runs). */
+export interface HostRunReportStep { name: string; startedAt: string; endedAt: string | null; durationMs: number | null }
+/** The program's own result file (junit, trx or playwright), read by the core: counts and each failure's name and message. */
+export interface HostRunResultsFile {
+  format: 'junit' | 'trx' | 'playwright'; passed: number; failed: number; skipped: number;
+  failures: { name: string; message: string }[];
+}
+/**
+ * hostTasks.runReport: the drill-in report of one host run. usualMs: how long it usually takes (null when unknown);
+ * progress: done of total (unit e.g. "tests"); result: the counts the core recognised in the log; resultsFile: the
+ * counts and failures of the result file, which win over result/failures; logTail: the end of its log (untrusted text).
+ */
+export interface HostRunReport {
+  runId: HostRunId; task: string; state: TaskRunState;
+  startedAt: string; endedAt: string | null; elapsedMs: number; usualMs: number | null;
+  steps: HostRunReportStep[];
+  progress: { done: number; total: number; unit: string | null } | null;
+  summary: string | null;
+  result: { outcome: 'passed' | 'failed'; passed: number | null; failed: number | null; skipped: number | null } | null;
+  failures: string[];
+  resultsFile: HostRunResultsFile | null;
+  logTail: string;
+}
+export const HOST_TASKS_RUN_REPORT = 'hostTasks.runReport';
 /**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
@@ -2766,3 +2801,19 @@ export interface LeftOutRule { rule: string; count: number; bytes: number }
 
 /** teams.exportEstimate: the size an export would have and what it leaves out. */
 export interface ExportEstimateAnswer { bytes: number; files: number; leftOut: LeftOutRule[] }
+
+/** The kinds of files teams.dataDiagnostics measures. */
+export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'profiles' | 'temp' | 'toolCaches' | 'buildOutput' | 'otherHome';
+/** The kinds teams.dataCleanup can remove. */
+export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
+export interface DataGroup { key: string; label: string; rows: number; bytes: number }
+export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
+export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
+export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
+export interface DataDiagnosticsAnswer {
+  teamId: TeamUid; measuredAt: string;
+  groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+}
+/** teams.dataCleanup: what a clean-up removed and what it left. */
+export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Calc" tests="5" failures="1" errors="1" skipped="1">
+    <testcase classname="Calc.Add" name="adds" time="0.01" />
+    <testcase classname="Calc.Add" name="adds_negative" time="0.01" />
+    <testcase classname="Calc.Div" name="divides" time="0.02">
+      <failure message="expected 2 but was 3&#10;line two&#10;line three&#10;line four&#10;line five&#10;line six">stack</failure>
+    </testcase>
+    <testcase classname="Calc.Div" name="by_zero" time="0.02">
+      <error type="DivideByZero">boom</error>
+    </testcase>
+    <testcase classname="Calc.Misc" name="later" time="0">
+      <skipped />
+    </testcase>
+  </testsuite>
+</testsuites>

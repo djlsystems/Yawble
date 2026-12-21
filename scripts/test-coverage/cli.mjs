@@ -1,5 +1,7 @@
 // Test selection CLI: `node scripts/test-coverage/cli.mjs select [--base <ref>] [--json]`.
 // Reads the changes (base...working tree) from git and passes them to the selector with the coverage map.
+// Without --base the base is found by findBase (origin/main, main, then the bundle's main); none of them: exit 2.
+// The output starts with the base line: `base <sha8> (<baseFrom>): <n> commits, <m> changed files`.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -58,18 +60,20 @@ export function parseNameStatusZ(text) {
   return changes;
 }
 
-// The e2e step for a change: mode 'skip' (nothing the specs run on changed), 'specs' (only spec files changed: `specs`,
-// relative to shell/, are the ones to run) or 'all' (every spec), with the reasons. Anything not known to be harmless
-// runs every spec: a helper, fixture, seed or fake core under shell/tests/e2e that is not a *.spec.ts, the shell app,
-// its configuration and build. A change in core or bridge alone skips e2e. A deleted spec has nothing to run.
+// The e2e step for a change: mode 'skip' or 'specs' (`specs`, relative to shell/, are the ones to run), with the
+// reasons; never every spec, which runs only at release (or with -Only e2e, without -Changed). Changed *.spec.ts files
+// run. A change the specs depend on beyond them (a helper, fixture, seed or fake core under shell/tests/e2e that is not
+// a *.spec.ts, the shell app, its configuration and build) is named in why with E2E_AT_RELEASE: alone it skips the
+// step. A change in core or bridge alone skips e2e. A deleted spec has nothing to run.
 const E2E_DIR = 'shell/tests/e2e/';
 const E2E_SPEC = /\.spec\.ts$/i;
 const E2E_HARMLESS = /\.md$/i;
+export const E2E_AT_RELEASE = 'the e2e specs run at release (or -Only e2e)';
 export function e2eSelection(changes) {
   const specs = [];
   const why = [];
   const allWhy = [];
-  const note = (p, reason) => allWhy.push(`${reason}: ${p}`);
+  const note = (p, reason) => allWhy.push(`${reason}: ${p}; ${E2E_AT_RELEASE}`);
   const sorted = (list) => [...new Set(list)].sort();
   const classify = (p, live) => {
     // live: the file exists after the change.
@@ -90,8 +94,12 @@ export function e2eSelection(changes) {
     classify(c.path, c.status !== 'D');
     if (c.oldPath) classify(c.oldPath, false);
   }
-  if (allWhy.length > 0) return { mode: 'all', specs: [], why: sorted(allWhy) };
-  if (specs.length > 0) return { mode: 'specs', specs: sorted(specs), why: [`only e2e spec files changed: ${sorted(specs).length} spec(s)`] };
+  if (specs.length > 0) {
+    const n = sorted(specs).length;
+    const head = allWhy.length > 0 ? `the changed e2e spec files: ${n} spec(s)` : `only e2e spec files changed: ${n} spec(s)`;
+    return { mode: 'specs', specs: sorted(specs), why: [head].concat(sorted(allWhy)) };
+  }
+  if (allWhy.length > 0) return { mode: 'skip', specs: [], why: sorted(why).concat(sorted(allWhy)) };
   return { mode: 'skip', specs: [], why: sorted(why).concat(['no changed file the e2e specs depend on']) };
 }
 
@@ -127,7 +135,39 @@ function dueVerb({ git, readFile, now }) {
   return { exitCode: 0, stdout: `${JSON.stringify(r)}\n` };
 }
 
-export function main(argv, { git, readFile, listFiles, now = () => new Date() }) {
+export const NO_BASE_TEXT = 'no origin/main or main here: pass -Base <sha> (the base commit your card names)';
+
+// The base without --base: the merge base of HEAD and origin/main when it resolves, else of HEAD and a local main, else
+// (a member's clone, which has neither) of HEAD and the main branch fetched from the team's bundle
+// ($YAWBLE_TEAM_BUNDLE). { base, baseFrom } or { error } (the caller exits 2). baseFrom: origin/main | main |
+// bundle main | --base.
+export function findBase(given, git, env = {}) {
+  if (given) return { base: String(given).trim(), baseFrom: '--base' };
+  const resolves = (ref) => {
+    try {
+      return git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim() !== '';
+    } catch (e) {
+      // A missing ref fails quietly; git saying something (not a repository) is a git failure.
+      if (String(e?.stderr ?? '').trim()) throw e;
+      return false;
+    }
+  };
+  for (const ref of ['origin/main', 'main']) {
+    if (resolves(ref)) return { base: git(['merge-base', 'HEAD', ref]).trim(), baseFrom: ref };
+  }
+  const bundle = env.YAWBLE_TEAM_BUNDLE;
+  if (!bundle) return { error: NO_BASE_TEXT };
+  try {
+    // --quiet: git's "From <bundle>" goes to stderr, which a PowerShell 5.1 redirect shows as an error record.
+    git(['fetch', '--quiet', '--no-tags', bundle, 'refs/heads/main']);
+    return { base: git(['merge-base', 'HEAD', 'FETCH_HEAD']).trim(), baseFrom: 'bundle main' };
+  } catch (e) {
+    const msg = String(e?.stderr ?? '').trim() || e.message;
+    return { error: `${NO_BASE_TEXT}; the bundle's main could not be fetched: ${msg}` };
+  }
+}
+
+export function main(argv, { git, readFile, listFiles, now = () => new Date(), env = {} }) {
   if (argv[0] === 'due' && argv.length === 1) return dueVerb({ git, readFile, now });
   let opts;
   try {
@@ -138,13 +178,23 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
   }
 
   try {
-    const base = (opts.base ?? git(['merge-base', 'HEAD', 'origin/main'])).trim();
+    const found = findBase(opts.base, git, env);
+    if (found.error) return { exitCode: 2, stdout: `${found.error}\n` };
+    const { base, baseFrom } = found;
     const changes = parseNameStatusZ(git(['diff', base, '--name-status', '-z']));
     const known = new Set(changes.map((c) => c.path));
     for (const p of git(['ls-files', '--others', '--exclude-standard', '-z']).split('\0')) {
       if (p && !known.has(p)) changes.push({ status: 'A', path: p });
     }
     const baseDate = git(['show', '-s', '--format=%cI', base]).trim();
+    let baseCommits = null;
+    try {
+      const n = Number.parseInt(git(['rev-list', '--count', `${base}..HEAD`]).trim(), 10);
+      baseCommits = Number.isFinite(n) ? n : null;
+    } catch {
+      baseCommits = null;
+    }
+    const baseLine = `base ${base.slice(0, 8)} (${baseFrom}): ${baseCommits ?? '?'} commits, ${changes.length} changed files`;
 
     let map = null;
     try {
@@ -186,6 +236,10 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
     if (opts.json) {
       const result = {
         base,
+        baseFrom,
+        baseCommits,
+        changedFiles: changes.length,
+        baseLine,
         mapCommit: map ? map.commit : null,
         mapClasses: map && Number.isFinite(map.classes) ? map.classes : null,
         mapDate: map && map.date ? map.date : null,
@@ -199,6 +253,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
         mapLine: sel.mapLine,
         mapAgeDays: sel.mapAgeDays,
         unmappedLines: sel.unmappedLines,
+        narrowed: sel.narrowed,
+        narrowedLines: sel.narrowedLines,
         shellFiles,
         shellAll: shell.all,
         shellWhy: shell.why,
@@ -207,7 +263,7 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
       return { exitCode: 0, stdout: `${JSON.stringify(result, null, 2)}\n` };
     }
 
-    const lines = [];
+    const lines = [baseLine];
     if (sel.all) {
       for (const w of sel.why) lines.push(`all  ${w}`);
       lines.push('Selection: run all core tests');
@@ -218,6 +274,7 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date() })
     lines.push(sel.mapLine);
     if (sel.stale) lines.push(sel.staleText);
     for (const l of sel.unmappedLines) lines.push(l);
+    for (const l of sel.narrowedLines) lines.push(l);
     for (const w of shell.why) lines.push(`shell all  ${w}`);
     if (!shell.all) for (const f of shellFiles) lines.push(`shell related  ${f}`);
     const e2e = e2eSelection(changes);
@@ -250,6 +307,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     readFile: (p) => readFileSync(path.join(root, p), 'utf8'),
     listFiles: () => listTestFiles(root),
     now: () => new Date(),
+    env: process.env,
   });
   process.stdout.write(r.stdout);
   process.exitCode = r.exitCode;

@@ -371,6 +371,9 @@ public sealed class CoreServices : IAsyncDisposable
         };
         // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
+        // Team data diagnostics and clean-up: the launcher's own sweep (it knows the launches going), else one over the run registry.
+        Bus.ProfileCleanup = Launch.ProfileCleanup ?? new Yawble.Core.Sandboxing.RunProfileCleanup(new Yawble.Core.Sandboxing.DiskProfileFiles(),
+            TimeProvider.System, (team, member) => Runs.ForMember(team, member) is not null, new Yawble.Core.Sandboxing.MemberRunFlags(), line => _log(line));
         // A Yawble Cloud call that goes through after the monthly usage limit ends yawble-agent's untimed holds.
         _yawbleAgent.CloudAvailableAgain = () => Bus.UsageAvailable(Yawble.Core.Policy.AgentClis.YawbleAgent);
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,

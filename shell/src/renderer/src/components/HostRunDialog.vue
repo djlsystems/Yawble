@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { TASKS_RUN, TASKS_STOP, type HostRunView } from '../../../shared/coreTypes';
+import { HOST_TASKS_RUN_REPORT, TASKS_RUN, TASKS_STOP, type HostRunReport, type HostRunView } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -12,6 +12,7 @@ import { askedByWords, runTone } from '../taskRuns';
 import { formatDuration, useNow } from '../timeline/time';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
+import HostRunReportPane from './HostRunReport.vue';
 
 /**
  * One host run, live: its state in the core's words, the time it has taken (ticking while it runs or waits), the
@@ -25,6 +26,8 @@ const emit = defineEmits<{ close: [] }>();
 const api = resolveApi(props.api);
 
 const view = ref<HostRunView | null>(null);
+/** The drill-in report (hostTasks.runReport), or null when the core has none for this run. */
+const report = ref<HostRunReport | null>(null);
 /** When the last answer arrived (Date.now()): a run still going counts on from its elapsedMs then. */
 const receivedAt = ref(0);
 /** The last read's error (cleared by the next read that works). */
@@ -68,9 +71,12 @@ async function read(): Promise<void> {
   const runId = props.runId;
   try {
     const got = await api.call(TASKS_RUN, { runId });
+    // The report is extra: a core without it (or a failed read) leaves the plain view of today.
+    const rep = await api.call(HOST_TASKS_RUN_REPORT, { runId }).then((r) => (r && Array.isArray(r.steps) && Array.isArray(r.failures) ? r : null), () => null);
     if (closed || runId !== props.runId) return;
     const follow = atEnd();
     view.value = got;
+    report.value = rep;
     receivedAt.value = Date.now();
     error.value = null;
     if (follow) { await nextTick(); if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight; }
@@ -84,16 +90,19 @@ async function read(): Promise<void> {
 }
 
 watch(() => props.runId, () => {
-  clearTimer(); view.value = null; notice.value = null; error.value = null; stopError.value = null; anywayError.value = null; void read();
+  clearTimer(); view.value = null; report.value = null; notice.value = null; error.value = null; stopError.value = null; anywayError.value = null; void read();
 }, { immediate: true });
 onBeforeUnmount(() => { closed = true; clearTimer(); });
 
-const elapsed = computed(() => {
+const elapsedMs = computed(() => {
   const v = view.value;
-  if (!v) return '';
+  if (!v) return 0;
   const extra = going(v) && receivedAt.value ? Math.max(0, now.value - receivedAt.value) : 0;
-  return formatDuration(v.elapsedMs + extra);
+  return v.elapsedMs + extra;
 });
+const elapsed = computed(() => (view.value ? formatDuration(elapsedMs.value) : ''));
+/** The log as text: the view's lines, else the report's own tail. */
+const logOrTail = computed(() => logText.value || report.value?.logTail || '');
 const values = computed(() => runValuesText(view.value?.values ?? null, []));
 const title = computed(() => (view.value ? `Run ${runLabel(view.value.runId)} · ${view.value.task}` : `Run ${runLabel(props.runId)}`));
 const logText = computed(() => (view.value?.lines ?? []).join('\n'));
@@ -184,13 +193,22 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
       <p v-if="anywayError" class="error small" data-test="host-run-anyway-error">{{ anywayError }}</p>
       <p v-if="error" class="error small" data-test="host-run-error">{{ error }}</p>
       <template v-if="view">
-        <section v-if="view.failures.length" class="failures" data-test="host-run-failures">
+        <HostRunReportPane v-if="report && !cover" :report="report" :live="live" :elapsed-ms="elapsedMs" :now="now" />
+        <section v-else-if="view.failures.length" class="failures" data-test="host-run-failures">
           <h3>Failures so far ({{ view.failures.length }})</h3>
           <ul><li v-for="(f, i) in view.failures" :key="i" class="mono" data-test="host-run-failure">{{ f }}</li></ul>
         </section>
-        <h3>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</h3>
-        <pre v-if="view.lines.length" ref="logEl" class="log mono" data-test="host-run-log">{{ logText }}</pre>
-        <p v-else class="muted small" data-test="host-run-log-empty">{{ cover ? `It runs nothing itself while ${runLabel(cover.runId)} covers it.` : view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        <!-- With a report the log is a collapsed section; without one it is open, as it always was. -->
+        <details v-if="report && !cover" class="logbox" data-test="host-run-log-section">
+          <summary>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</summary>
+          <pre v-if="logOrTail" ref="logEl" class="log mono" data-test="host-run-log">{{ logOrTail }}</pre>
+          <p v-else class="muted small" data-test="host-run-log-empty">{{ view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        </details>
+        <template v-else>
+          <h3>{{ live ? 'The end of its log, as it is written' : 'The end of its log' }}</h3>
+          <pre v-if="view.lines.length" ref="logEl" class="log mono" data-test="host-run-log">{{ logText }}</pre>
+          <p v-else class="muted small" data-test="host-run-log-empty">{{ cover ? `It runs nothing itself while ${runLabel(cover.runId)} covers it.` : view.state === 'queued' ? 'It has not started yet.' : 'Nothing written yet.' }}</p>
+        </template>
         <p v-if="view.logPath" class="small muted">Log: <span class="mono" data-test="host-run-log-path">{{ view.logPath }}</span></p>
       </template>
     </div>
@@ -205,6 +223,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
 h3 { font-size: 13px; margin: 8px 0 2px; }
 .log { margin: 0; max-height: 50vh; overflow: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px;
   font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logbox summary { cursor: pointer; font-size: 13px; font-weight: 600; margin: 8px 0 2px; }
 .failures ul { margin: 2px 0; padding-left: 18px; font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .muted { color: var(--muted); }

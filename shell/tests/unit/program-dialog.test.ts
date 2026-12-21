@@ -226,10 +226,11 @@ describe('plain labels with an (i) on every field', () => {
 
   it('reads in plain words, without the old labels', async () => {
     const w = await open(fakeApi().api);
-    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder (optional)', 'Arguments', 'Different command on…', 'Time limit (seconds)', 'Runs at once', 'Runs per deliverable (cap)', 'Secret from a Connection', 'Description (optional)', 'Check afterwards (optional)']);
+    expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder (optional)', 'Arguments', 'Different command on…', 'Time limit (seconds)', 'Runs at once', 'Runs per deliverable (cap)', 'Secret from a Connection', 'Description (optional)', 'Check afterwards (optional)',
+      'Usual duration (minutes)', 'Results file (optional)', 'Prints progress', 'Exit codes (optional)']);
     await w.get('[data-test=task-repo]').setValue('main');
     expect(labels(w)).toEqual(['Program', 'Name', 'Repository', 'Folder inside it', 'Arguments', 'Different command on…', 'Time limit (seconds)', 'Runs at once', 'Runs per deliverable (cap)', 'Secret from a Connection', 'Description (optional)', 'Check afterwards (optional)',
-      'Ask me again if these files change (optional)']);
+      'Ask me again if these files change (optional)', 'Files it reads (inputs)', 'Usual duration (minutes)', 'Results file (optional)', 'Prints progress', 'Exit codes (optional)']);
     const text = dialog(w).text();
     for (const old of ['Name (agents run it by this name)', 'Arguments, one per line', 'Time limit, in seconds', 'A secret from a Connection', 'What to check after it ran', 'Extra files whose change asks you again'])
       expect(text).not.toContain(old);

@@ -151,12 +151,52 @@ public sealed partial class BusEngine
     public async Task<string> StartExportAsync(long teamId, string destFile, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
+        return (await StartExportToAsync(teamId, destFile, ct)).OpId;
+    }
+
+    /// <summary>
+    /// <see cref="StartExportAsync"/> that also answers where the file goes. With no <paramref name="destFile"/> the file goes
+    /// to <see cref="ExportsFolder"/> (made when missing) as <c>&lt;team&gt;-&lt;yyyyMMdd-HHmm&gt;.yawble-team</c> in local time,
+    /// with -2, -3 and so on when that name is taken.
+    /// </summary>
+    public async Task<(string OpId, string Path)> StartExportToAsync(long teamId, string? destFile, CancellationToken ct = default)
+    {
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        if (string.IsNullOrWhiteSpace(destFile))
+        {
+            var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export to");
+            var folder = ExportsFolder(root);
+            try { Directory.CreateDirectory(folder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new BusRefusal("export_failed", $"'{team.Name}' was not exported: the exports folder could not be made: {e.Message}");
+            }
+            destFile = DefaultExportFile(folder, team.Name, _store.Clock.GetLocalNow());
+        }
         var op = BackgroundOps.Start("export", teamId, team.Name, destFile);
         ObserveGitWarnings();
         Log($"export {team.Name}: started, to {destFile}");
         _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile));
-        return op.Id;
+        return (op.Id, destFile);
+    }
+
+    /// <summary>Where an export with no path goes: <c>&lt;app data&gt;\data\exports</c>.</summary>
+    public static string ExportsFolder(string appDataRoot) => Path.Combine(appDataRoot, "data", "exports");
+
+    /// <summary>
+    /// A free file name in <paramref name="folder"/> for an export of <paramref name="teamName"/> at <paramref name="localNow"/>:
+    /// <c>&lt;team&gt;-&lt;yyyyMMdd-HHmm&gt;.yawble-team</c>, then -2, -3 and so on before the extension.
+    /// </summary>
+    internal static string DefaultExportFile(string folder, string teamName, DateTimeOffset localNow)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var safe = new string(teamName.Select(ch => bad.Contains(ch) ? '-' : ch).ToArray()).Trim().TrimEnd('.');
+        if (safe.Length == 0) safe = "team";
+        var stem = $"{safe}-{localNow.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture)}";
+        var file = Path.Combine(folder, stem + TeamPackage.Extension);
+        for (var n = 2; File.Exists(file) || File.Exists(file + ".partial"); n++)
+            file = Path.Combine(folder, $"{stem}-{n}{TeamPackage.Extension}");
+        return file;
     }
 
     private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile)
