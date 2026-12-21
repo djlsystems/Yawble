@@ -32,10 +32,13 @@ Give in the request:
 - `inputs`: the values that make two runs the same, so an identical run can be reused;
 - `reusePassedOf`: the earlier passed run you rely on, if any;
 - `maxRunsPerDeliverable`: the cap on runs for this deliverable; past it the person is asked;
-- in the description, meanwhile: the usual duration, the results file it writes and what its exit codes mean.
+- `usualDurationSec`: how long a run usually takes, in seconds (1 to 86400);
+- `resultsFile`: the file or glob, relative to the repository, the program writes its results to;
+- `printsProgress`: true when the program prints progress lines;
+- `exitCodes`: what its exit codes mean, in words (at most 500 characters).
 
-Not fields yet, coming with the host-run reporting feature: usual duration, the results file, progress lines and
-exit-code meanings. Until then they go in the request's description.
+These descriptive fields are fields of `program_request`. Each is optional, none of them changes what runs, and the
+person sees each one that is set in the approval dialog. Leave one out when you do not know it.
 
 ## Test names
 

@@ -848,6 +848,8 @@ export interface TaskAskDetail {
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
   secrets?: TaskAskSecret[];
+  /** The files it reads (globs, `!` excludes); absent: the whole tree. And its descriptive fields, each absent when not set. */
+  inputs?: string[] | null; usualDurationSec?: number | null; resultsFile?: string | null; printsProgress?: boolean | null; exitCodes?: string | null;
   changed?: {
     approvedCommit: string; currentCommit: string; diffAvailable: boolean; definitionHashChanged: boolean; filesHashChanged: boolean;
     definition: { field: string; old: string | null; new: string | null }[];
@@ -895,6 +897,14 @@ export interface HostTaskDef {
   reusePassedOf?: string[];
   /** The most runs of it one deliverable may execute before the person is asked (1 to 100); null or omitted: no cap. */
   maxRunsPerDeliverable?: number | null;
+  /** How long a run usually takes, in seconds (1 to 86400); null or omitted: unknown. Not pinned. */
+  usualDurationSec?: number | null;
+  /** The repository-relative file or glob the program writes its results to (at most 200 characters); null or omitted: none. */
+  resultsFile?: string | null;
+  /** Whether it prints progress lines; null or omitted: unknown. */
+  printsProgress?: boolean | null;
+  /** What its exit codes mean, in words (at most 500 characters); null or omitted: none. */
+  exitCodes?: string | null;
 }
 /** One system's own command of a program. */
 export interface OsCommand { program: string; args: string[] }
