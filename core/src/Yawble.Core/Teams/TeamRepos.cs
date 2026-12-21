@@ -778,6 +778,8 @@ public sealed partial class TeamRepos
             var baseError = await FetchBaseAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, ct);
             if (baseError is not null && result.Error is null) result = result with { Error = baseError };
         }
+        // Every note line about parked work is looked at again: one whose branch now has its parked tip goes.
+        await ReconcileSyncNoteAsync(member.TeamId, repo.Path, ct);
         if (result.Error is not null) return result;
         // The team's other writable repositories: their branches come back the same way. A failure is reported with
         // the repository's name; it never hides the primary's result.
@@ -951,7 +953,8 @@ public sealed partial class TeamRepos
             var current = await RevAsync(repoPath, refName, ct);
             if (current == sha)
             {
-                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                // Level with the Manager's: no line about the base's parked tip holds any more.
+                DropParkedLines(member.TeamId, baseBranch);
                 return null;
             }
             var staging = FetchStagingPrefix + baseBranch;
@@ -961,7 +964,7 @@ public sealed partial class TeamRepos
             var (error, parked) = await LandBaseAsync(member, repoPath, baseBranch, sha, ct);
             if (error is null)
             {
-                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                DropParkedLines(member.TeamId, baseBranch);
                 return null;
             }
             if (parked)

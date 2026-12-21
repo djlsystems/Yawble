@@ -171,8 +171,8 @@ public sealed partial class TeamRepos
     }
 
     /// <summary>
-    /// teams.syncToBase's sync state. Every read looks at git again (read-only, as a sync does): a member's entry goes as
-    /// soon as its branch contains the parked work, without a sync. With the team's setting on, parked work git shows that
+    /// teams.syncToBase's sync state. Every read looks at git again (read-only, as a sync does): a member's entry, and a
+    /// note line about parked work (<see cref="ReconcileSyncNoteAsync"/>), goes as soon as its branch contains the parked work, without a sync. With the team's setting on, parked work git shows that
     /// is not kept yet is kept from now. A git read that fails never fails the answer: what is stored is shown, with
     /// git's message in <see cref="TeamSyncState.Error"/>.
     /// </summary>
@@ -181,6 +181,9 @@ public sealed partial class TeamRepos
         var snapshot = ConflictRows(teamId);
         var on = SyncsToBase(teamId);
         string? error = null;
+        // The note's lines about parked work are looked at again too: one whose state is gone goes without a sync.
+        if (RepoOf(teamId) is { } noted && SyncNote(teamId) is not null && Directory.Exists(noted.Path))
+            await TryReconcileSyncNoteAsync(teamId, noted.Path, ct);
         if (RepoOf(teamId) is { } repo && (snapshot.Count > 0 || on) && Directory.Exists(repo.Path))
         {
             try
