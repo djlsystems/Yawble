@@ -82,6 +82,8 @@ sandbox.lock.json           the pinned sandbox release, request contract and tel
 - One SQLite database in WAL mode, `<data>/yawble.db`. Migrations are embedded
   `core/src/Yawble.Core/Storage/Migrations/NNNN_name.sql` files, applied in order once each and recorded in
   `schema_migrations`. A shipped migration is never edited; changes are new migrations.
+  A shipped migration is never renamed or removed either: applied migrations are recorded by full file name, and a
+  database holding a name the build does not ship is refused as written by a newer version.
 - Transcripts: one owner-only file per run under `<data>/transcripts/`, indexed in SQLite.
 - Logs: the database logs (`audit_log`, `gateway_events`, `run_records`, `integration_calls`, `integration_asks`,
   `usage_events`, `agent_changes`, `host_task_runs`, `transcripts`, `messages`, `board_trail`, `code_events`,

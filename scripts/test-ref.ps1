@@ -26,7 +26,10 @@ if ([string]::IsNullOrWhiteSpace($Ref) -or $Ref.StartsWith('-')) {
     throw "Give -Ref a branch or commit; it may not be empty or start with '-'."
 }
 $root = Split-Path -Parent $PSScriptRoot
-$commit = git -C $root rev-parse --verify --quiet "$Ref^{commit}"
+# Git for Windows stops at 260 characters ("Filename too long") without core.longpaths; a checkout or a temp folder
+# under a deep profile (an app's sandbox) goes past that, so every git call here turns it on.
+$git = @('-c', 'core.longpaths=true', '-C', $root)
+$commit = git @git rev-parse --verify --quiet "$Ref^{commit}"
 if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "No commit found for -Ref $Ref" }
 $onlyNames = @($Only | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 # The e2e step's Playwright JSON report is written in the worktree, which is removed at the end: it is copied to the
@@ -40,7 +43,7 @@ if ($e2eChosen) {
 }
 
 $tree = Join-Path $env:TEMP ("ytr-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
-git -C $root worktree add --quiet --detach -- $tree $commit
+git @git worktree add --quiet --detach -- $tree $commit
 if ($LASTEXITCODE -ne 0) { throw "git worktree add at $Ref failed" }
 $code = 1
 $finished = $false
@@ -154,7 +157,7 @@ try {
             }
         } catch { }
     }
-    git -C $root worktree remove --force -- $tree
+    git @git worktree remove --force -- $tree
     # A file still held open (a test process not yet gone, a virus scanner) can make git give up: the folder is then
     # deleted here, retrying for about ten seconds, and git forgets the worktree.
     for ($try = 1; $try -le 5 -and (Test-Path -LiteralPath $tree); $try++) {
@@ -164,7 +167,7 @@ try {
             if ($try -lt 5) { Start-Sleep -Seconds 2 }
         }
     }
-    git -C $root worktree prune
+    git @git worktree prune
     if (Test-Path -LiteralPath $tree) { Write-Warning "Could not remove the worktree $tree; delete the folder, then run: git worktree prune" }
 }
 exit $code
