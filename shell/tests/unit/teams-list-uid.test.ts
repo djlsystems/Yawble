@@ -15,6 +15,7 @@ function mountWith(teams: TeamSummary[], archived: TeamSummary[] = []) {
   const api = {
     call: async (method: string, params: any) => {
       calls.push([method, params]);
+      if (method === 'teams.exportStart') return { opId: 'op1', path: params.path ?? '/data/exports/Alpha.yawble-team' };
       return method === 'bus.deliverables' ? [] : { ok: true };
     },
     onEvent: () => () => {},
