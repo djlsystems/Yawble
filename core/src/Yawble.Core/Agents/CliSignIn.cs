@@ -37,7 +37,8 @@ public sealed record CliSignIn(
     string Status,                                    // SignInStatus.*
     string Detail,                                    // plain words for the Agents dialog
     IReadOnlyList<CliSignInFile> Files,               // what the sandbox is granted (empty when Pending)
-    IReadOnlyDictionary<string, string> Environment); // how the CLI inside finds the host's files
+    IReadOnlyDictionary<string, string> Environment, // how the CLI inside finds the host's files
+    DateTimeOffset? RefusedAt = null);                // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
 
 public static class SignInStatus
 {
@@ -164,8 +165,8 @@ public static class SignInCatalog
         signIn with
         {
             Status = SignInStatus.NotSignedIn,
-            Detail = $"{GrokNotSignedIn}. The app's last Grok request "
-                     + $"({refusal.At.ToLocalTime():yyyy-MM-dd HH:mm}) was refused: {refusal.Reason}.",
+            Detail = $"{GrokNotSignedIn}. The app's last Grok request was refused: {refusal.Reason}.",
+            RefusedAt = refusal.At.ToUniversalTime(),
         };
 
     private static string? GrokAuthText(DetectionHost h, string file) =>

@@ -4,6 +4,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import type { TerminalSessionInfo } from '../../../shared/coreTypes';
 import BusyLabel from './BusyLabel.vue';
 import { resolveApi } from '../api';
+import { signInDetailText } from '../agentClis';
 import { usePhone } from '../phone';
 import { AGENT_SESSION_PREFIX, closeTerminalPane, isAgentSession, PaneHeaderKey, setTerminalPaneWidth, terminalPane } from '../terminalPane';
 import TerminalScreen from './TerminalScreen.vue';
@@ -84,7 +85,7 @@ async function checkSignIn() {
   try {
     const found = (await api.call('agents.detect')).find((c) => c.cliId === cli);
     if (asked !== signInAsked) return;
-    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in' ? { detail: paneDetail(found.signIn.detail) } : null;
+    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in' ? { detail: paneDetail(signInDetailText(found.signIn)) } : null;
   } catch {
     if (asked !== signInAsked) return;
     notSignedIn.value = null;

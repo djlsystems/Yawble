@@ -254,13 +254,17 @@ public class SignInTests
         async Task<CliSignIn> Tile() => (await overlay.DetectAllAsync(Ct)).Single().SignIn!;
 
         Assert.Equal(SignInStatus.SignedIn, (await Tile()).Status); // nothing refused yet
+        Assert.Null((await Tile()).RefusedAt);
 
         const string reason = "the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it; if this repeats, run 'grok' in your own terminal and sign in";
         watch.Refused(GrokNow, reason, GrokHome.Parse(auth));
         var refused = await Tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request (", refused.Detail);
+        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request was refused: ", refused.Detail);
         Assert.Contains("was refused: " + reason, refused.Detail);
+        Assert.Equal(GrokNow.ToUniversalTime(), refused.RefusedAt); // the instant is its own field, UTC
+        Assert.Equal(TimeSpan.Zero, refused.RefusedAt!.Value.Offset);
+        Assert.DoesNotMatch(@"\d{2}:\d{2}", refused.Detail); // no clock time in the sentence
         Assert.DoesNotContain("FAKE-", refused.Detail);
         Assert.Equal(file, Assert.Single(refused.Files).Path); // the rest of the sign-in is as detected
         Assert.Equal(SignInStatus.NotSignedIn, (await overlay.DetectOneAsync("grok", Ct))!.SignIn!.Status); // one CLI's detection too
@@ -649,7 +653,8 @@ public class SignInTests
         Assert.Equal(HttpStatusCode.Unauthorized, await AskGrok(http, gateway));
         var refused = await tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request (", refused.Detail);
+        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request was refused: ", refused.Detail);
+        Assert.NotNull(refused.RefusedAt);
         Assert.DoesNotContain("FAKE-", refused.Detail);
 
         f.Upstream.RefuseAll = false;

@@ -49,8 +49,6 @@ public class PersonTextTimeGuardTests
         new("Tasks/HostTaskService.cs", "yyyyMMdd-HHmmss", "a host run's log file name"),
         new("Launch/RunProcesses.cs", "started {StartedAt.UtcDateTime.ToString(\"o\"", "identifies a process exactly (Doctor's fix targets), not a sentence"),
         new("*", "public override string ToString()", "debug text of a type, never shown"),
-        // Known, outside this guard's first sweep: the computer's local time with no zone. To move to an instant field.
-        new("Agents/CliSignIn.cs", "refusal.At.ToLocalTime()", "the last Grok refusal's local time; the shell's sign-in tests read the sentence; to move to an instant field"),
     ];
 
     /// <summary>A date or clock format in a hole (":yyyy-MM-dd", ":HH:mm") or a raw ISO / sortable one (":O", ":u", ":s").</summary>

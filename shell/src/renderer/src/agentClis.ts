@@ -1,3 +1,5 @@
+﻿import { dateTime } from './time';
+
 // The agent CLI presets the app can run (core: Policy/AgentClis.cs), in the order the UI lists them.
 export const agentClis = [
   { id: 'claude', label: 'Claude Code' },
@@ -63,3 +65,17 @@ export const appInstallHelp = 'Not installed. Install downloads it from Yawble C
 
 /** The CLI's name without its maker ("Codex", "Claude Code"), as the core's DisplayName says it in "Your Codex settings". */
 export const cliName = (id: string): string => cliLabel(id).replace(/\s*\([^)]*\)\s*$/, '');
+
+const GROK_REFUSED = "The app's last Grok request was refused";
+
+/**
+ * The core's sign-in detail with the refusal's instant (signIn.refusedAt, UTC) written into the sentence in the
+ * viewer's local time, the way the rest of the app shows an instant: "The app's last Grok request (<time>) was refused".
+ * A detail without that sentence, or without an instant, is returned as it is.
+ */
+export function signInDetailText(signIn: { detail: string | null; refusedAt?: string | null } | null | undefined): string | null {
+  const detail = signIn?.detail ?? null;
+  if (!detail || !signIn?.refusedAt) return detail;
+  const when = dateTime(signIn.refusedAt);
+  return when ? detail.replace(GROK_REFUSED, `The app's last Grok request (${when}) was refused`) : detail;
+}
