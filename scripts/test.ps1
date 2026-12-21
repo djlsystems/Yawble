@@ -62,7 +62,11 @@ function Get-StepTable {
                 if ("$($_.Name)" -eq 'core') { foreach ($c in @($Classes | Where-Object { $_ })) { $command += @('--filter-class', $c) } }
                 if ("$($_.Name)" -eq 'shell' -and @($ShellFiles | Where-Object { $_ }).Count -gt 0) { $command += @('related') + @($ShellFiles) }
                 if ("$($_.Name)" -eq 'e2e') { $command += @($E2eSpecs | Where-Object { $_ }) }
-                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
+                $prepare = @($_.Prepare | Where-Object { $_ } | ForEach-Object {
+                        $prepDir = if ([IO.Path]::IsPathRooted("$($_.Dir)")) { "$($_.Dir)" } else { Join-Path $root "$($_.Dir)" }
+                        [pscustomobject]@{ Label = "$($_.Label)"; Dir = $prepDir; Command = @($_.Command | ForEach-Object { "$_" }) }
+                    })
+                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }); Prepare = $prepare }
             })
     }
     return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles -ShellBuilt $ShellBuilt -E2eSpecs $E2eSpecs)
@@ -276,6 +280,10 @@ try {
             if (Test-Path -LiteralPath (Join-Path $package 'node_modules')) { continue }
             Write-Host "npm ci in $package"
             Push-Location -LiteralPath $package
+            # 'Continue' for each program a step runs: when the caller redirects this script's error stream (a log),
+            # Windows PowerShell 5.1 makes each stderr line of the program an error record, which 'Stop' would throw
+            # as "could not start". Only a program that cannot be run lands in catch; the exit code decides the rest.
+            $ErrorActionPreference = 'Continue'
             try {
                 & npm ci --no-audit --no-fund
                 $code = $LASTEXITCODE
@@ -283,6 +291,7 @@ try {
                 Write-Host "npm ci could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
             if ($code -ne 0) {
@@ -294,6 +303,7 @@ try {
             if ($code -ne 0) { break }
             Write-Host "Preparing the $label step: $($prep.Command -join ' ')"
             Push-Location -LiteralPath $prep.Dir
+            $ErrorActionPreference = 'Continue'
             try {
                 & $prep.Command[0] @($prep.Command | Select-Object -Skip 1)
                 $code = $LASTEXITCODE
@@ -301,6 +311,7 @@ try {
                 Write-Host "The $label preparation could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
             if ($code -ne 0) {
@@ -313,6 +324,7 @@ try {
             $program = $step.Command[0]
             $arguments = @($step.Command | Select-Object -Skip 1)
             Push-Location -LiteralPath $step.Dir
+            $ErrorActionPreference = 'Continue'
             try {
                 & node $recorder suite $label --parse (Get-RecorderParse $step.Parse) -- $program @arguments
                 $code = $LASTEXITCODE
@@ -320,6 +332,7 @@ try {
                 Write-Host "The $label step could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
         }

@@ -253,11 +253,19 @@ function Set-FakeTable([object[]]$Steps) {
     ConvertTo-Json -InputObject @($Steps) -Depth 5 | Set-Content -LiteralPath $file -Encoding ASCII
     $env:YAWBLE_TEST_STEPS_FILE = $file
 }
-function Invoke-TestPs1([string[]]$Arguments) {
+# -Redirected: test.ps1 is called inside PowerShell with its error stream redirected (`2>&1`, as a log is captured), so
+# Windows PowerShell 5.1 turns each stderr line of a program it runs into an error record.
+function Invoke-TestPs1([string[]]$Arguments, [switch]$Redirected) {
     $ErrorActionPreference = 'Continue'
     $mark = Join-Path $tmp ("mark-" + [guid]::NewGuid().ToString('N') + '.txt')
     $env:FAKE_MARK = $mark
-    $out = @(& $poshExe -NoProfile -File $testPs1 @Arguments 2>&1 | ForEach-Object { "$_" })
+    if ($Redirected) {
+        $quoted = @($Arguments | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ' '
+        $call = "& '" + ($testPs1 -replace "'", "''") + "' $quoted 2>&1 | ForEach-Object { `"`$_`" }; exit `$LASTEXITCODE"
+        $out = @(& $poshExe -NoProfile -Command $call 2>&1 | ForEach-Object { "$_" })
+    } else {
+        $out = @(& $poshExe -NoProfile -File $testPs1 @Arguments 2>&1 | ForEach-Object { "$_" })
+    }
     $code = $LASTEXITCODE
     $ran = if (Test-Path -LiteralPath $mark) { (Get-Content -Raw -LiteralPath $mark).TrimEnd(',') } else { '' }
     return @{ Code = $code; Out = ($out -join "`n"); Ran = $ran }
@@ -310,6 +318,30 @@ try {
     $r = Invoke-TestPs1 @()
     $env:YAWBLE_RUN_LINES_BY_CALLER = $null
     Check 'run-report lines: none when the caller reports the run' "$(@($r.Out -split "`n" | Where-Object { $_ -like '::yawble*' }).Count) $($r.Ran)" '0 unit,lint'
+    # A step that writes to stderr (a test's log line, a Vite warning) is judged by its exit code alone, never "could
+    # not start"; so are a preparation and a package install that write to stderr.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-stderr'
+    $stderrStep = { param([string]$Name, [int]$Code)
+        @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', "require('fs').appendFileSync(process.env.FAKE_MARK, '$Name,'); console.error('warn from $Name'); console.log('fake $Name'); process.exit($Code)") } }
+    Set-FakeTable @((& $stderrStep 'noisy-ok' 0), (& $stderrStep 'noisy-bad' 4), (New-FakeStep 'after' 0))
+    $r = Invoke-TestPs1 @() -Redirected
+    Check 'stderr step: never "could not start"' ($r.Out -match 'could not start') 'False'
+    Check 'stderr step: every step runs, the exit code is the failing one''s' "$($r.Code) $($r.Ran)" '4 noisy-ok,noisy-bad,after'
+    Check 'stderr step: the stderr line and the output pass through' ($r.Out -match 'warn from noisy-ok' -and $r.Out -match 'fake noisy-ok' -and $r.Out -match 'fake noisy-bad') 'True'
+    Check 'stderr step: the summary has each step''s own exit code' @($r.Out -split "`r?`n" | Where-Object { $_.Trim() })[-1] 'Steps (exit codes): noisy-ok 0, noisy-bad 4, after 0'
+    $runs = @(Get-RunFolders $env:YAWBLE_TEST_RUNS)
+    if ($runs.Count -eq 1) {
+        $ends = @(Get-Content -LiteralPath (Join-Path $runs[0] 'events.jsonl') | ConvertFrom-Json | Where-Object { $_.type -eq 'suite-end' } | ForEach-Object { "$($_.suite)=$($_.exitCode)" })
+        Check 'stderr step: recorded passed (0) and failed (4)' ($ends -join ',') 'noisy-ok=0,noisy-bad=4,after=0'
+    } else {
+        Check 'stderr step: one run folder' $runs.Count 1
+    }
+    $noisyPrep = { param([int]$Code) @{ Label = 'core'; Dir = $tmp; Command = @('node', '-e', "console.error('prep warning'); process.exit($Code)") } }
+    $prepped = { param([string]$Name, [int]$PrepCode) $s = New-FakeStep $Name 0; $s.Prepare = @(& $noisyPrep $PrepCode); $s }
+    Set-FakeTable @((& $prepped 'prep-ok' 0), (& $prepped 'prep-bad' 6))
+    $r = Invoke-TestPs1 @() -Redirected
+    Check 'stderr preparation: exit 0 runs the step, exit 6 fails it with that code' "$($r.Code) $($r.Ran) $($r.Out -match 'could not start')" '6 prep-ok False'
+    Check 'stderr preparation: the build-failed line names the code' ($r.Out -match 'The core build failed \(exit code 6\); the prep-bad step fails with it') 'True'
     Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 
     # -Only
