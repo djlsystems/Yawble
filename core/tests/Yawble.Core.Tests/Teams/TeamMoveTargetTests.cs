@@ -163,11 +163,10 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_WhileSomethingIsMissing_FailsTheMoveBeforeImporting_UnlessGoAheadAnyway()
+    public async Task Import_WhileSomethingIsMissing_FailsTheMoveBeforeImporting()
     {
         var s = await NewTarget();
-        var probe = new FakeDependencyProbe();
-        s.Target.DependencyProbe = probe;
+        s.Target.DependencyProbe = new FakeDependencyProbe();
 
         await Start(s);
         await s.Move.WaitAsync(MoveId);
@@ -177,18 +176,25 @@ public class TeamMoveTargetTests : IDisposable
         Assert.Equal("failed", s.Move.StateOf(MoveId));
         Assert.Empty(await s.Target.TeamsAsync(Ct));
         Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+    }
 
-        const string again = "again0123456789abcdef0123456789ab";
+    [Fact]
+    public async Task Import_WithGoAheadAnyway_ImportsWhatIsMissingToo_AndWritesTheChecklist()
+    {
+        var s = await NewTarget();
+        var probe = new FakeDependencyProbe();
+        s.Target.DependencyProbe = probe;
+
         var link = new TeamMoveLink(new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "src-state")), () => true, null, s.Move);
         var accepted = await link.HandleAsync(new JsonObject
         {
-            ["type"] = "teams.moveImport", ["id"] = "1", ["moveId"] = again, ["contentKey"] = Convert.ToBase64String(s.Key),
+            ["type"] = "teams.moveImport", ["id"] = "1", ["moveId"] = MoveId, ["contentKey"] = Convert.ToBase64String(s.Key),
             ["bytes"] = 1000L, ["parts"] = s.Parts, ["manifestHash"] = s.Hash, ["goAheadAnyway"] = true,
         }, Ct);
         Assert.True(accepted["accepted"]!.GetValue<bool>());
-        await s.Move.WaitAsync(again);
-        Assert.Equal("staged", s.Move.StateOf(again));
-        Assert.True(s.Cloud.Readies.Last().Ok);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        Assert.True(Assert.Single(s.Cloud.Readies).Ok);
 
         // The moved team's checklist lists the CLIs this computer lacks, and an item clears once the probe finds it.
         var team = Assert.Single(await s.Target.TeamsAsync(Ct));
