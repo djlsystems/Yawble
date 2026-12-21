@@ -583,6 +583,7 @@ public sealed class HostTaskService
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
             EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf], MaxRunsPerDeliverable = r.MaxRunsPerDeliverable,
+            UsualDurationSec = r.UsualDurationSec, ResultsFile = r.ResultsFile, PrintsProgress = r.PrintsProgress, ExitCodes = r.ExitCodes,
         };
     }
 
