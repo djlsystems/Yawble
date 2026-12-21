@@ -1,7 +1,7 @@
 import type { BusAnswerParams, OldDecision } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { confirmDialog } from './confirm';
-import { localDay } from './time';
+import { isLocalToday, localDay } from './time';
 
 // Answering a question whose deliverable has ended reopens that deliverable and wakes its Manager, so the person is
 // asked first. The core refuses such an answer without reopen (code "reopen_needed", its message the question to ask):
@@ -16,6 +16,16 @@ export function endedOn(endedAt: string | null | undefined): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
   if (/^\d{4}-\d{2}-\d{2}T/.test(t)) return localDay(t) || t.slice(0, 10);
   return t || 'an earlier day';
+}
+
+/**
+ * An old question's age line on the viewer's own calendar: "asked today" or "asked on 2026-11-15", then "deliverable
+ * expired today" or "deliverable expired on 2026-11-20" from endedAt. A time that does not read keeps the core's age line.
+ */
+export function oldAge(d: Pick<OldDecision, 'at' | 'endedAt' | 'deliverableState' | 'age'>, now: number | Date = Date.now()): string {
+  const day = (iso: string) => (isLocalToday(iso, now) ? 'today' : `on ${localDay(iso)}`);
+  if (!localDay(d.at) || !localDay(d.endedAt)) return d.age;
+  return `asked ${day(d.at)}, deliverable ${d.deliverableState} ${day(d.endedAt)}`;
 }
 
 /** What the person is asked before an old question is answered (the core's own words for its refusal). */
