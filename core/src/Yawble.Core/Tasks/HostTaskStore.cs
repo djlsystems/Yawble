@@ -258,7 +258,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
         "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values, " +
         "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note, " +
-        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests, reused, reused_from";
+        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests, reused, reused_from, tests_skipped";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
@@ -270,6 +270,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         CoverNote = r.StringOrNull(33),
         InputHash = r.StringOrNull(34), TestedCommit = r.StringOrNull(35), Result = r.StringOrNull(36), DurationMs = r.LongOrNull(37),
         TestsPassed = r.LongOrNull(38) is { } tp ? (int)tp : null, TestsFailed = r.LongOrNull(39) is { } tf ? (int)tf : null, FailingTests = r.StringOrNull(40), Reused = r.GetInt64(41) == 1, ReusedFrom = r.LongOrNull(42),
+        TestsSkipped = r.LongOrNull(43) is { } ts ? (int)ts : null,
     };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).Select(Whole).FirstOrDefault();
@@ -467,9 +468,27 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         Exec("UPDATE host_task_runs SET input_hash = $h, tested_commit = $c WHERE id = $id;", ("$id", id), ("$h", inputHash), ("$c", testedCommit));
 
     /// <summary>The counts and failing test names a results file gave for a run that ended (null leaves a value as it is).</summary>
-    public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing) =>
-        Exec("UPDATE host_task_runs SET tests_passed = coalesce($p, tests_passed), tests_failed = coalesce($f, tests_failed), failing_tests = coalesce($t, failing_tests) WHERE id = $id;",
-            ("$id", id), ("$p", passed), ("$f", failed), ("$t", failing is null ? null : JsonSerializer.Serialize(failing)));
+    public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing, int? skipped = null) =>
+        Exec("UPDATE host_task_runs SET tests_passed = coalesce($p, tests_passed), tests_failed = coalesce($f, tests_failed), tests_skipped = coalesce($s, tests_skipped), failing_tests = coalesce($t, failing_tests) WHERE id = $id;",
+            ("$id", id), ("$p", passed), ("$f", failed), ("$s", skipped), ("$t", failing is null ? null : JsonSerializer.Serialize(failing)));
+
+    /// <summary>The report a run leaves (its events and results file, <see cref="HostRunStored"/>), kept so it survives a restart.</summary>
+    public void SetRunReport(long id, string reportJson) =>
+        Exec("UPDATE host_task_runs SET report_json = $r WHERE id = $id;", ("$id", id), ("$r", reportJson));
+
+    public string? RunReportJson(long id) =>
+        Query("SELECT report_json FROM host_task_runs WHERE id = $i;", r => r.StringOrNull(0), ("$i", id)).FirstOrDefault();
+
+    /// <summary>A run that took over another's end (a covered request) gets that run's report and counts.</summary>
+    public void CopyRunReport(long fromId, long toId) =>
+        Exec("UPDATE host_task_runs SET report_json = (SELECT report_json FROM host_task_runs WHERE id = $f), tests_passed = (SELECT tests_passed FROM host_task_runs WHERE id = $f), " +
+             "tests_failed = (SELECT tests_failed FROM host_task_runs WHERE id = $f), tests_skipped = (SELECT tests_skipped FROM host_task_runs WHERE id = $f), " +
+             "failing_tests = (SELECT failing_tests FROM host_task_runs WHERE id = $f) WHERE id = $t;", ("$f", fromId), ("$t", toId));
+
+    /// <summary>The running times (ms) of the last <paramref name="limit"/> runs of a program of the team that passed, newest first; a run that was only a reused answer never counts.</summary>
+    public IReadOnlyList<long> PassedDurations(long teamId, string program, int limit, long excludeRunId) =>
+        Query("SELECT duration_ms FROM host_task_runs WHERE team_id = $t AND task_name = $n AND result = 'passed' AND reused = 0 AND duration_ms IS NOT NULL AND id <> $x ORDER BY id DESC LIMIT $l;",
+            r => r.GetInt64(0), ("$t", teamId), ("$n", program), ("$x", excludeRunId), ("$l", limit)).ToList();
 
     /// <summary>
     /// The latest run of <paramref name="program"/> (the task's name) of the team that passed on exactly these inputs

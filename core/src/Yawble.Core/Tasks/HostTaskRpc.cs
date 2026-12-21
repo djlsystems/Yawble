@@ -16,7 +16,9 @@ namespace Yawble.Core.Tasks;
 /// </summary>
 public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<string>> repoNames, Func<long, IReadOnlyCollection<string>>? teamKeysOf = null)
 {
-    public static bool Handles(string method) => method.StartsWith("tasks.", StringComparison.Ordinal);
+    public const string RunReportMethod = "hostTasks.runReport";
+
+    public static bool Handles(string method) => method.StartsWith("tasks.", StringComparison.Ordinal) || method == RunReportMethod;
 
     public HostTaskService Service => tasks;
 
@@ -45,6 +47,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(RunId(p)) },
                 "tasks.stop" => await StopAsync(RunId(p)),
                 "tasks.run" => tasks.View(RunId(p)),
+                RunReportMethod => tasks.RunReport(RunId(p)),
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),
@@ -248,7 +251,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         // The record of a run that ended: what its result depends on, the result and what a results file found.
         ["inputHash"] = r.InputHash, ["testedCommit"] = r.TestedCommit, ["result"] = r.Result, ["durationMs"] = r.DurationMs,
         ["reused"] = r.Reused, ["reusedFrom"] = r.ReusedFrom,
-        ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["failingTests"] = FailingNode(r.FailingTests),
+        ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["testsSkipped"] = r.TestsSkipped, ["failingTests"] = FailingNode(r.FailingTests),
     };
 
     private static JsonNode? FailingNode(string? json)
