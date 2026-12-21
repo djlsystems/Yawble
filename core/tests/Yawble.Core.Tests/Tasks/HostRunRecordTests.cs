@@ -133,7 +133,7 @@ public class HostRunRecordTests
     }
 
     [Fact]
-    public async Task AFailedOrStoppedRecord_IsNeverReused_TheRequestRunsAgain()
+    public async Task AFailedRecord_AnswersTheRequest_AndOnlyRunAnywayRunsAgain()
     {
         using var f = Reusing();
         f.Write("scripts/fail.task", "exit 3");
@@ -143,9 +143,15 @@ public class HostRunRecordTests
         Assert.Equal(RunResults.Failed, first.Result);
 
         var again = await f.Request("bad");
-        Assert.Equal(RequestKind.Started, again.Kind);
-        Assert.NotEqual(first.Id, again.RunId);
-        await f.Finish(again);
+        Assert.Equal(RequestKind.Reused, again.Kind);
+        Assert.Equal(first.Id, again.RunId);
+        Assert.Contains("already failed on", again.Text);
+        Assert.Contains("runAnyway", again.Text);
+
+        var anyway = await f.Svc.RequestAsync(f.TeamId, "bad", "again", "Alpha/Ada", 1, 7, Ct, runAnyway: true);
+        Assert.Equal(RequestKind.Started, anyway.Kind);
+        Assert.NotEqual(first.Id, anyway.RunId);
+        await f.Finish(anyway);
     }
 
     [Fact]
