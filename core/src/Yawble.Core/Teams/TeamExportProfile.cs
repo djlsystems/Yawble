@@ -76,6 +76,10 @@ public static class TeamExportProfile
         "host programs", "team variable names", "repositories",
     ];
 
+    /// <summary>The includes whose bytes the estimate does not count: they are database rows, and the estimate sizes files and repositories.</summary>
+    public static readonly IReadOnlyList<string> EssentialsNotCounted =
+        [.. EssentialsIncludes.Where(i => i is not ("documents" or "repositories"))];
+
     /// <summary>The optional parts, in the order they are shown.</summary>
     public static readonly IReadOnlyList<ExportPartInfo> Parts =
     [

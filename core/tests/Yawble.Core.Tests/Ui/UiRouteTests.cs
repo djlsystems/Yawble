@@ -147,6 +147,7 @@ public class UiRouteTests
         teams.dataCleanup: change
         teams.dataCleanupStatus: read
         teams.dataDiagnostics: read
+        teams.dataRemoveHomeEntry: change
         teams.dataRemoveMemberFolder: change
         teams.defaults: read
         teams.delete: change
