@@ -5,6 +5,7 @@ import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { noteChangeEvents, TEAMS_CHANGED } from '../../src/renderer/src/usePoll';
 import { answerReopening, endedOn, reopenQuestion } from '../../src/renderer/src/oldQuestions';
+import { localDay } from '../../src/renderer/src/time';
 import type { Decision, OldDecision } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -32,7 +33,7 @@ const team = { id: 'tm-3', name: 'hello-world', repoPath: null, members: 2, runn
 const open: Decision = { seq: 'HW-M41', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D9', at: '', question: 'Use Postgres?' };
 const old = (over: Partial<OldDecision> = {}): OldDecision => ({
   seq: 'HW-M12', teamId: 'tm-3', from: 'Manager', deliverable: 'HW-D4', at: '2026-11-15T10:00:00Z', question: 'Ship the old importer?',
-  deliverableState: 'expired', endedAt: '2026-11-20T08:30:00Z', age: 'asked 24 days ago, deliverable expired 2026-11-20', ...over,
+  deliverableState: 'expired', endedAt: '2026-11-20T08:30:00Z', age: 'asked 24 days ago, deliverable expired 19 days ago', ...over,
 });
 const refusal = (message: string) => Object.assign(new Error(message), { code: 'reopen_needed' });
 
@@ -50,7 +51,7 @@ afterEach(() => { confirmState.value?.resolve(false); });
 
 describe('the Old questions list', () => {
   it('is collapsed, apart from the open questions, its count only its own, with the question and its age', async () => {
-    const { w } = mountView({ 'bus.oldDecisions': () => [old(), old({ seq: 'HW-M13', question: 'Rename the repo?', age: 'asked 30 days ago, deliverable closed 2026-11-09' })] });
+    const { w } = mountView({ 'bus.oldDecisions': () => [old(), old({ seq: 'HW-M13', question: 'Rename the repo?', age: 'asked 30 days ago, deliverable closed 30 days ago' })] });
     await flushPromises();
     const list = w.get('[data-test=old-questions]');
     expect((list.element as HTMLDetailsElement).open).toBe(false);
@@ -60,7 +61,9 @@ describe('the Old questions list', () => {
     expect(list.findAll('[data-test=decision]')).toHaveLength(0);
     const rows = list.findAll('[data-test=old-question]');
     expect(rows.map((r) => r.get('[data-test=old-question-text]').text())).toEqual(['Ship the old importer?', 'Rename the repo?']);
-    expect(rows[0].get('[data-test=old-question-age]').text()).toBe('asked 24 days ago, deliverable expired 2026-11-20');
+    // The day each happened on the viewer's calendar (from at and endedAt); the core's elapsed line is the tooltip.
+    expect(rows[0].get('[data-test=old-question-age]').text()).toBe(`asked on ${localDay(old().at)}, deliverable expired on ${localDay(old().endedAt)}`);
+    expect(rows[0].get('[data-test=old-question-age]').attributes('title')).toBe('asked 24 days ago, deliverable expired 19 days ago');
     expect(rows[0].get('[data-test=old-question-close]').text()).toBe('Close as obsolete');
   });
 
@@ -167,7 +170,8 @@ describe('the Old questions list', () => {
 });
 
 describe('a question that ended while the person was answering (reopen_needed)', () => {
-  const sentence = 'This deliverable ended on 2026-12-01. Reopen it and wake the Manager?';
+  // The core's refusal names how long ago, never a date (a calendar day is the reader's).
+  const sentence = 'This deliverable ended 19 days ago. Reopen it and wake the Manager?';
   const refusing = () => ({ 'bus.answer': (p: any) => { if (!p.reopen) throw refusal(sentence); return { seq: 101 }; } });
 
   it('shows the core\'s sentence; Reopen and answer sends again with reopen', async () => {
