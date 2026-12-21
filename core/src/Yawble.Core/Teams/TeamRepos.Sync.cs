@@ -294,9 +294,17 @@ public sealed partial class TeamRepos
         var teamConflict = false;
         foreach (var branch in branches)
         {
-            if (branch == checkedOut)
+            if (branch == checkedOut || await CheckedOutAnywhereAsync(path, branch, ct) is not null)
             {
-                _log?.Invoke($"team {team}: {branch} is checked out in {path}; not synced");
+                var where = await CheckedOutAnywhereAsync(path, branch, ct) ?? path;
+                var tip = await RevAsync(path, "refs/heads/" + branch, ct);
+                if (tip is not null && await IsAncestorAsync(path, target, tip, ct)) continue; // already has the base
+                // Only a clean worktree and a fast-forward move it, in place; a branch with work of its own needs a merge commit, which is not made under a checked-out branch.
+                var why = tip is not null && await IsAncestorAsync(path, tip, target, ct)
+                    ? await FastForwardCheckedOutAsync(branch, where, target, $"{baseName} is at {Short(target)}", ct)
+                    : $"{branch} is checked out in {where} and has work of its own, so it is not synced";
+                if (why is null) moved.Add(branch);
+                else _log?.Invoke($"team {team}: {why}");
                 continue;
             }
             var (outcome, behind, files) = await BringBranchUpAsync(path, branch, target, $"Sync {baseName} into {branch} before deliverable #{label}", ct);
