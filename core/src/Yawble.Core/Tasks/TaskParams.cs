@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Yawble.Core.Teams;
@@ -22,7 +22,7 @@ public sealed record ParamFill(IReadOnlyList<string> Args, IReadOnlyList<(string
         return o;
     }
 
-    /// <summary>" with commit=… n=…", or nothing for a task without parameters.</summary>
+    /// <summary>" with commit=â€¦ n=â€¦", or nothing for a task without parameters.</summary>
     public string Shown => Passed.Count == 0 ? "" : " with " + string.Join(", ", Passed.Select(p => $"{p.Name}={p.Value}"));
 
     /// <summary>A task without parameters: its arguments as they are.</summary>
@@ -147,6 +147,7 @@ public static partial class TaskParams
             {
                 ParamKinds.Int => CheckInt(p, given[p.Name]),
                 ParamKinds.Choice => CheckChoice(p, given[p.Name]),
+                ParamKinds.Names => CheckNames(p, given[p.Name]),
                 ParamKinds.Commit => await CheckCommitAsync(p, given[p.Name], git, def.Repo, team, ct),
                 _ => (null, $"the parameter {p.Name} has an unknown kind."),
             };
@@ -205,6 +206,32 @@ public static partial class TaskParams
         return (n.ToString(CultureInfo.InvariantCulture), null);
     }
 
+    /// <summary>
+    /// Test names: one or more joined by '|', each of letters, digits, '_' and '.' and starting with a letter; at most the
+    /// parameter's max names and 4000 characters. The refusal says which name broke which rule. The value is one argument.
+    /// </summary>
+    private static (string?, string?) CheckNames(TaskParam p, string v)
+    {
+        string Bad(string why) => $"{Shown(v)} for {p.Name} is not {p.Accepts}: {why}.";
+        if (v.Length == 0) return (null, Bad("it is empty"));
+        if (v.Length > ParamKinds.MaxNamesLength) return (null, Bad($"it is {v.Length} characters, more than {ParamKinds.MaxNamesLength}"));
+        var names = v.Split('|');
+        if (names.Length > p.MaxNames) return (null, Bad($"it has {names.Length} names, more than {p.MaxNames}"));
+        for (var i = 0; i < names.Length; i++)
+        {
+            var n = names[i];
+            var at = $"name {i + 1} {Dq(n)}";
+            if (n.Length == 0) return (null, Bad($"name {i + 1} is empty"));
+            if (!char.IsAsciiLetter(n[0])) return (null, Bad($"{at}: it must start with a letter"));
+            foreach (var c in n)
+                if (!(char.IsAsciiLetterOrDigit(c) || c is '_' or '.'))
+                    return (null, Bad($"{at}: {Dq(c.ToString())} is not allowed (letters, digits, _ and . only)"));
+        }
+        return (v, null);
+    }
+
+    private static string Dq(string v) => "\"" + Shown(v)[1..^1] + "\"";
+
     private static (string?, string?) CheckChoice(TaskParam p, string v) =>
         p.Choices.Contains(v, StringComparer.Ordinal) ? (v, null) : (null, $"{Shown(v)} for {p.Name} is not one of its choices ({string.Join(", ", p.Choices)}).");
 
@@ -262,6 +289,6 @@ public static partial class TaskParams
     public static string Shown(string v)
     {
         var clean = new string([.. v.Select(c => char.IsControl(c) ? '?' : c)]);
-        return "'" + (clean.Length > ShownValueLength ? clean[..ShownValueLength] + "…" : clean) + "'";
+        return "'" + (clean.Length > ShownValueLength ? clean[..ShownValueLength] + "â€¦" : clean) + "'";
     }
 }

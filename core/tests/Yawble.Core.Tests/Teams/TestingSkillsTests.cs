@@ -57,6 +57,25 @@ public class TestingSkillsTests
     }
 
     [Fact]
+    public void TheTestNamesKind_AndTheNeverAskToRunTests_RuleAreInTheSkillsAndTheManagerRole()
+    {
+        var manager = Yawble.Core.Teams.RoleTexts.Manager.Replace("\r", "").Replace("\n", " ");
+        foreach (var text in new[] { Body("host-programs"), Body("testing-strategy"), manager })
+            foreach (var point in new[]
+                     {
+                         "an always-allowed host program can run the tests", "ever open a decision asking the person to run tests",
+                         "\"I'll run them myself\"", "a full-suite run or skipping", "not for a manual run",
+                     })
+                Assert.Contains(point, text, StringComparison.OrdinalIgnoreCase);
+        foreach (var text in new[] { Body("host-programs"), Body("testing-strategy") })
+            foreach (var point in new[] { "`names` parameter", "joined by `|`", "classes you wrote or changed", "failing test names", "coverage map", "caught by the full suite at release" })
+                Assert.Contains(point, text);
+        Assert.Contains("\"kind\":\"names\",\"max\":50", Body("host-programs"));
+        Assert.Contains("letters, digits, `_` and `.`", Body("host-programs"));
+        Assert.Contains("4000 characters", Body("host-programs"));
+    }
+
+    [Fact]
     public void TestHealthReview_ReadsTheRunsWritesTheReportAndChangesNoCode()
     {
         var body = Body("test-health-review");
