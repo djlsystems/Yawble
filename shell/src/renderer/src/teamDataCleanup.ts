@@ -5,8 +5,8 @@ import { estimateText } from './exportTeams';
 export interface CleanupSkipped { path: string; reason: string }
 /** What a finished clean-up shows on its row. refused: the core's own words, with nothing skipped. all: the whole list is open. */
 export interface CleanupResult { text: string; refused: boolean; skipped: CleanupSkipped[]; all: boolean }
-/** A clean-up that runs. The removed numbers are absent until the core gives them. */
-export type CleanupOp = Pick<DataCleanupRunning, 'kinds' | 'startedAt'> & Partial<Pick<DataCleanupRunning, 'removedEntries' | 'removedBytes'>>;
+/** A clean-up that runs. The removed numbers are absent until the core gives them. path: the one home entry this tab is deleting. */
+export type CleanupOp = Pick<DataCleanupRunning, 'kinds' | 'startedAt'> & Partial<Pick<DataCleanupRunning, 'removedEntries' | 'removedBytes'>> & { path?: string };
 
 /** How many left-behind paths show before "Show all". */
 export const EXAMPLES = 5;
@@ -15,8 +15,8 @@ export const countText = (n: number): string => n.toLocaleString('en-US');
 const entries = (n: number) => `${countText(n)} ${n === 1 ? 'entry' : 'entries'}`;
 export const sizeWords = (bytes: number) => estimateText(bytes).replace(/^about /, '') || '0 bytes';
 
-/** "Removing temp…", "Removing folder…", "Removing large home entry…". */
-export const removingText = (op: CleanupOp): string => `Removing ${op.kinds.map((k) => (k === 'homeEntry' ? 'large home entry' : k)).join(', ')}…`;
+/** "Removing temp…", "Removing folder…", "Removing a large home entry…". */
+export const removingText = (op: CleanupOp): string => `Removing ${op.kinds.map((k) => (k === 'homeEntry' ? 'a large home entry' : k)).join(', ')}…`;
 
 /** "3.2 GB removed (4,409 entries)"; empty until something was removed. */
 export function removedSoFar(op: CleanupOp): string {

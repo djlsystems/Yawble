@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import type { DataCleanupAnswer, DataCleanupKind, DataCleanupRunning, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
+import type {
+  DataCleanupAnswer, DataCleanupKind, DataCleanupRunning, DataDiagnosticsAnswer, DataExportProfile, DataFileKind, DataLargestEntry, DataMemberRow, DataProfilePiece, TeamUid,
+} from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -34,6 +36,10 @@ import TeamDataStatus from './TeamDataStatus.vue';
  * "Remove unneeded" by the Members heading does the temp folders and profiles of every idle member, one after the other
  * (teamDataRun.ts, which goes on when this tab closes). The member being cleaned shows its progress on its row like any other;
  * the count, the result and who was left out stand under the heading, and the diagnostics are read again once at the end.
+ *
+ * Each of the largest entries in the members' homes has a Delete (teams.dataRemoveHomeEntry) when the core says it may go and
+ * its member is idle. Its progress and result stand on the entry, and under the list once the entry is gone; the member's row
+ * is held meanwhile. An export profile shows the pieces its estimate is made of and what it does not count.
  */
 const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -62,6 +68,8 @@ const mine = reactive(new Map<string, CleanupOp>());
 /** What the core last said is running, whoever started it. */
 const reported = ref<DataCleanupRunning[]>([]);
 const results = reactive(new Map<string, CleanupResult>());
+/** The results of deleted home entries, by path. */
+const entryResults = reactive(new Map<string, CleanupResult>());
 /** Said once to a screen reader when a clean-up starts and when it ends. */
 const announce = ref('');
 const now = ref(Date.now());
@@ -189,13 +197,14 @@ const folderLabel = (m: DataMemberRow) =>
 /** On a phone there is no hover: each link's title is written out under the help line instead. */
 const EXPLAIN = [{ key: 'unneeded', label: 'Remove unneeded', text: UNNEEDED_TITLE }, ...CLEANUP.map((c) => ({ key: c.kind, label: c.label, text: c.title })), { key: 'folder', label: 'Remove folder', text: FOLDER_TITLE }];
 
-/** Runs one confirmed clean-up: the row is held until its new sizes are read, and only that row. */
-const start = (member: string, kinds: CleanupOp['kinds'], call: () => Promise<DataCleanupAnswer>) => work.run(member, async () => {
-  const op: CleanupOp = { kinds, startedAt: new Date().toISOString() };
-  results.delete(member);
+/** Runs one confirmed clean-up: the row is held until its new sizes are read, and only that row. path: a home entry, which keeps the result. */
+const start = (member: string, kinds: CleanupOp['kinds'], call: () => Promise<DataCleanupAnswer>, path?: string) => work.run(member, async () => {
+  const op: CleanupOp = { kinds, startedAt: new Date().toISOString(), path };
+  const [shownIn, name] = path === undefined ? [results, member] : [entryResults, path];
+  shownIn.delete(name);
   mine.set(member, op);
   now.value = Date.now();
-  announce.value = `${member}: ${removingText(op)}`;
+  announce.value = `${name}: ${removingText(op)}`;
   syncTimer();
   void poll();
   let result: CleanupResult;
@@ -203,8 +212,8 @@ const start = (member: string, kinds: CleanupOp['kinds'], call: () => Promise<Da
   if (!alive) return;
   mine.delete(member);
   reported.value = reported.value.filter((r) => r.member !== member);
-  results.set(member, result);
-  announce.value = `${member}: ${result.text}`;
+  shownIn.set(name, result);
+  announce.value = `${name}: ${result.text}`;
   // Asked again at once: a refusal can mean another window is cleaning this member, and its progress belongs on the row.
   void poll();
   syncTimer();
@@ -228,6 +237,42 @@ async function removeFolder(m: DataMemberRow) {
     danger: true,
   });
   if (ok && alive) await start(m.member, ['folder'], () => api.call('teams.dataRemoveMemberFolder', { teamId: props.teamId, member: m.member }));
+}
+
+const largest = computed<DataLargestEntry[]>(() => data.value?.files.find((f) => f.kind === 'otherHome')?.largest ?? []);
+/** Whether the core lets this entry go once its member is idle (an older core says nothing, so there is no Delete). */
+const deletable = (l: DataLargestEntry): l is DataLargestEntry & { member: string } => l.removable === true && !l.kept && !!l.member;
+const runs = (member: string) => members.value.some((m) => m.member === member && m.running);
+
+/** Asks with everything that goes, which can be more than the list says, then teams.dataRemoveHomeEntry with the path as the core gave it. */
+async function deleteEntry(l: DataLargestEntry & { member: string }) {
+  const total = l.totalBytes ?? l.bytes;
+  const more = total > l.bytes && size(total) !== size(l.bytes) ? ` That is more than the ${size(l.bytes)} in the list: it includes profiles and caches.` : '';
+  const ok = await confirmDialog({ message: `Delete ${l.path} (${size(total)})?${more}`, okLabel: 'Delete', danger: true });
+  if (ok && alive) await start(l.member, ['homeEntry'], () => api.call('teams.dataRemoveHomeEntry', { teamId: props.teamId, member: l.member, path: l.path }), l.path);
+}
+/** The entry's own progress: only for a delete this tab started, as the core's status names the member and not the entry. */
+function entryOp(path: string): CleanupOp | undefined {
+  for (const [member, op] of mine) if (op.path === path) return opOf(member);
+  return undefined;
+}
+/** Entries with something to show that are not in the list (any more). */
+const goneEntries = computed(() => {
+  const paths = new Set(entryResults.keys());
+  for (const op of mine.values()) if (op.path !== undefined) paths.add(op.path);
+  for (const l of largest.value) paths.delete(l.path);
+  return [...paths];
+});
+function toggleEntry(path: string) {
+  const r = entryResults.get(path);
+  if (r) r.all = !r.all;
+}
+
+/** A profile's pieces, largest first; one that is at least half of them all shows what is in it. */
+function piecesOf(p: DataExportProfile): (DataProfilePiece & { open: boolean })[] {
+  const pieces = p.pieces ?? [];
+  const total = pieces.reduce((n, x) => n + x.bytes, 0);
+  return [...pieces].sort((a, b) => b.bytes - a.bytes).map((x) => ({ ...x, open: x.bytes > 0 && x.bytes * 2 >= total && x.detail.length > 0 }));
 }
 
 /** Who has temp folders or profiles to remove: the idle ones are cleaned, the running ones are named as skipped. */
@@ -291,9 +336,26 @@ function toggleAll(member: string) {
         <tbody>
           <template v-for="f in data.files" :key="f.kind">
             <tr :data-test="`data-file-${f.kind}`"><td>{{ kindLabel(f.kind) }}</td><td class="num">{{ f.count.toLocaleString('en-US') }}</td><td class="num">{{ size(f.bytes) }}</td></tr>
-            <tr v-if="f.kind === 'otherHome' && f.largest?.length" class="largest" :data-test="`data-largest-${f.kind}`">
-              <td colspan="3"><span class="muted small">Largest:</span>
-                <ul><li v-for="l in f.largest" :key="l.path"><span class="path">{{ l.path }}</span> <span class="muted">{{ size(l.bytes) }}</span></li></ul>
+            <tr v-if="f.kind === 'otherHome' && (largest.length || goneEntries.length)" class="largest" :data-test="`data-largest-${f.kind}`">
+              <td colspan="3"><span v-if="largest.length" class="muted small">Largest:</span>
+                <ul v-if="largest.length">
+                  <li v-for="l in largest" :key="l.path" :data-test="`data-entry-${l.path}`">
+                    <span class="path">{{ l.path }}</span>{{ ' ' }}<span class="muted">{{ size(l.bytes) }}</span>{{ ' ' }}
+                    <span v-if="l.kept === 'sign-in'" class="muted small" data-test="data-entry-note">sign-in folder: kept</span>
+                    <template v-else-if="deletable(l)">
+                      <span v-if="runs(l.member) && !held(l.member)" class="muted small" data-test="data-entry-note">Running: delete when it is idle</span>
+                      <button v-else type="button" class="ghost danger" :aria-label="`Delete ${l.path}`" :disabled="readOnly || held(l.member)" data-test="data-entry-delete" @click="deleteEntry(l)">Delete</button>
+                    </template>
+                    <TeamDataStatus v-if="entryOp(l.path) || entryResults.has(l.path)" :member="l.path" :op="entryOp(l.path)" :result="entryResults.get(l.path)" :now="now" @toggle="toggleEntry(l.path)" />
+                  </li>
+                </ul>
+                <p v-if="largest.some(deletable)" class="muted small help" data-test="data-largest-help">
+                  pw-browsers is Playwright's browser download: it is downloaded again when a test needs it. yawble-runs holds the
+                  results and logs of test runs and coverage measurements: those do not come back.
+                </p>
+                <div v-if="goneEntries.length" class="rowless" data-test="data-entries-gone">
+                  <TeamDataStatus v-for="path in goneEntries" :key="path" :member="path" :op="entryOp(path)" :result="entryResults.get(path)" :now="now" named @toggle="toggleEntry(path)" />
+                </div>
               </td>
             </tr>
           </template>
@@ -375,6 +437,13 @@ function toggleAll(member: string) {
         <li v-for="p in data.profiles" :key="p.key" :data-test="`data-profile-${p.key}`">
           <b>{{ p.label }}</b> <span class="muted">{{ p.estimateBytes >= 0 ? size(p.estimateBytes) : 'size not known' }}</span>
           <div v-if="p.includes.length" class="muted small">{{ p.includes.join(', ') }}</div>
+          <ul v-if="p.pieces?.length" class="pieces" :data-test="`data-pieces-${p.key}`">
+            <li v-for="x in piecesOf(p)" :key="x.key" :data-test="`data-piece-${x.key}`">
+              {{ x.label }} <span class="muted">{{ size(x.bytes) }}</span>
+              <ul v-if="x.open" class="muted small"><li v-for="(d, i) in x.detail" :key="i">{{ d.label }} {{ size(d.bytes) }}</li></ul>
+            </li>
+          </ul>
+          <div v-if="p.notCounted?.length" class="muted small" :data-test="`data-not-counted-${p.key}`">Not counted here: {{ p.notCounted.join(', ') }} (database rows)</div>
         </li>
       </ul>
     </template>
@@ -397,6 +466,8 @@ th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 tfoot td { font-weight: 600; }
+/* Long paths wrap here instead of widening the table. */
+.largest td { white-space: normal; }
 .largest ul { margin: 2px 0 0; padding-left: 18px; }
 .path { word-break: break-all; }
 /* The cell stays a table cell (a flex td leaves its row): the buttons line up inside it, on one line. */
@@ -412,8 +483,10 @@ tfoot td { font-weight: 600; }
 .ghost { border: 0; background: transparent; color: var(--accent); padding: 2px 4px; }
 .ghost:disabled { color: var(--muted); }
 .profiles { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; }
-.profiles li { padding: 6px 10px; }
-.profiles li + li { border-top: 1px solid var(--line-soft); }
+.profiles > li { padding: 6px 10px; overflow-wrap: anywhere; }
+.profiles > li + li { border-top: 1px solid var(--line-soft); }
+.pieces { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+.pieces ul { margin: 0; padding-left: 18px; }
 .chip { font-size: 11.5px; background: var(--chip); color: var(--ink-soft); border-radius: 10px; padding: 1px 8px; }
 .chip.on { color: var(--ok); }
 .chip.deleted { color: var(--muted); }

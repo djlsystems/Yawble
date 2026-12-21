@@ -7,7 +7,7 @@ import { teamRuns } from '../../src/renderer/src/teamDataRun';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
-import type { DataCleanupAnswer, DataCleanupRunning, DataDiagnosticsAnswer } from '../../src/shared/coreTypes';
+import type { DataCleanupAnswer, DataCleanupRunning, DataDiagnosticsAnswer, DataLargestEntry } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 // Team settings > Data: the read-only tables from teams.dataDiagnostics, and the clean-up buttons of a member that is not running.
@@ -752,6 +752,132 @@ describe.each([['desktop', false], ['phone', true]] as const)('Team settings > D
       wrappers = [];
       expect((await open(t.core)).w.find('[data-test=data-run]').exists()).toBe(false);
     });
+  });
+
+  describe('Delete on the largest home entries', () => {
+    const RUNS = 'members/TesterWren/home/yawble-runs';
+    const APP = 'members/TesterBetty/home/cache';
+    const entries = (): DataLargestEntry[] => [
+      { path: RUNS, bytes: 600 * MB, member: 'TesterWren', removable: true, kept: null, totalBytes: 600 * MB },
+      { path: APP, bytes: 100 * MB, member: 'TesterBetty', removable: true, kept: null, totalBytes: 3 * GB },
+      { path: 'members/TesterWren/home/.claude', bytes: 90 * MB, member: 'TesterWren', removable: false, kept: 'sign-in', totalBytes: 90 * MB },
+      { path: 'members/DeveloperJennifer/home/pw-browsers', bytes: 80 * MB, member: 'DeveloperJennifer', removable: true, kept: null, totalBytes: 80 * MB },
+      { path: 'members/TesterWren/notes', bytes: 70 * MB, member: 'TesterWren', removable: false, kept: null, totalBytes: 70 * MB },
+    ];
+    function coreWith(largest: () => DataLargestEntry[] = entries) {
+      const core = slowCore();
+      const diag = core.diag;
+      core.diag = () => { const a = diag(); a.files.find((f) => f.kind === 'otherHome')!.largest = largest(); return a; };
+      return core;
+    }
+    async function openEntries(core = coreWith()) {
+      const t = await open(core);
+      const at = (what: string, path: string) => t.w.find(`[data-test="data-${what}-${path}"]`);
+      const del = (path: string) => at('entry', path).find('[data-test=data-entry-delete]');
+      return {
+        ...t, at, del,
+        note: (path: string) => { const n = at('entry', path).find('[data-test=data-entry-note]'); return n.exists() ? n.text() : null; },
+        off: (path: string) => (del(path).element as HTMLButtonElement).disabled,
+        press: async (path: string) => { await del(path).trigger('click'); await flushPromises(); },
+      };
+    }
+
+    it('shows for an idle member only; sign-in, running and not removable entries have none', async () => {
+      const t = await openEntries();
+      const found = entries().map((e) => [t.del(e.path).exists(), t.note(e.path)]);
+      expect(found).toEqual([[true, null], [true, null], [false, 'sign-in folder: kept'], [false, 'Running: delete when it is idle'], [false, null]]);
+      const help = t.w.get('[data-test=data-largest-help]').text();
+      expect(help).toMatch(/pw-browsers.*downloaded again/s);
+      expect(help).toMatch(/yawble-runs.*do not come back/s);
+    });
+
+    it('a read-only view disables it', async () => {
+      applyRemoteAccess('read');
+      const t = await openEntries();
+      expect([t.off(RUNS), t.off(APP)]).toEqual([true, true]);
+    });
+
+    it('an older core has the list with no Delete, no note and no explanation', async () => {
+      const t = await openEntries(coreWith(() => [{ path: RUNS, bytes: MB }]));
+      expect(t.at('entry', RUNS).text()).toBe(`${RUNS} 1 MB`);
+      expect(t.w.find('[data-test=data-largest-help]').exists()).toBe(false);
+    });
+
+    it('the confirm has the path and everything that goes, and says why when that is more than the list; Cancel calls nothing', async () => {
+      const asked = stubConfirm(() => false);
+      const t = await openEntries();
+      await t.press(RUNS);
+      await t.press(APP);
+      expect(asked.mock.calls.map((c) => c[0])).toEqual([
+        `Delete ${RUNS} (600 MB)?`,
+        `Delete ${APP} (3.0 GB)? That is more than the 100 MB in the list: it includes profiles and caches.`,
+      ]);
+      expect(t.core.of('teams.dataRemoveHomeEntry')).toHaveLength(0);
+    });
+
+    it('sends the path as given, shows the progress on the entry, holds that member only, and keeps the result once the entry is gone', async () => {
+      stubConfirm(() => true);
+      let list = entries();
+      const t = await openEntries(coreWith(() => list));
+      await t.press(RUNS);
+      expect(t.core.of('teams.dataRemoveHomeEntry').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'TesterWren', path: RUNS }]);
+      t.core.running = [running('TesterWren', { kinds: ['homeEntry'], removedBytes: 2 * MB, removedEntries: 3 })];
+      await t.tick();
+      expect(t.at('entry', RUNS).text().replace(/\s+/g, ' ')).toContain('Removing a large home entry… 1s · 2 MB removed (3 entries)');
+      expect(t.at('progress', APP).exists()).toBe(false);
+      expect([t.off(RUNS), t.off(APP), t.disabled('TesterWren'), t.disabled('TesterBetty')]).toEqual([true, false, true, false]);
+      list = list.slice(1);
+      t.core.running = [];
+      t.core.cleanups[0].resolve(done({ skipped: skips(6) }));
+      await flushPromises();
+      expect(t.core.of('teams.dataDiagnostics')).toHaveLength(2);
+      expect(t.at('entry', RUNS).exists()).toBe(false);
+      const gone = t.w.get('[data-test=data-entries-gone]');
+      expect(gone.get(`[data-test="data-result-${RUNS}"]`).text()).toBe(`${RUNS}: Removed 5.2 GB (4,409 entries); 6 left: 6 locked or in use`);
+      await gone.get(`[data-test="data-left-${RUNS}-toggle"]`).trigger('click');
+      expect(gone.findAll(`[data-test="data-left-${RUNS}"] li`)).toHaveLength(6);
+      expect(t.text('result', 'TesterWren')).toBeNull();
+    });
+
+    it("shows the core's refusal on the entry, and the diagnostics are read again", async () => {
+      stubConfirm(() => true);
+      const t = await openEntries();
+      await t.press(APP);
+      t.core.cleanups[0].reject(new Error('there is no such entry in the home'));
+      await flushPromises();
+      const result = t.at('entry', APP).get(`[data-test="data-result-${APP}"]`);
+      expect(result.text()).toBe('there is no such entry in the home');
+      expect(result.classes()).toContain('refused');
+      expect(t.core.of('teams.dataDiagnostics')).toHaveLength(2);
+      expect(t.off(APP)).toBe(false);
+    });
+  });
+
+  it('Essentials lists its pieces largest first, opens one that is at least half, and names what is not counted', async () => {
+    const core = slowCore();
+    const diag = core.diag;
+    core.diag = () => {
+      const a = diag();
+      a.profiles[0].pieces = [
+        { key: 'repo:app', label: 'Repository app', bytes: GB, detail: [{ label: 'pack-1', bytes: GB }] },
+        { key: 'documents', label: 'Documents', bytes: 1.5 * GB, detail: [{ label: 'card12', bytes: GB }, { label: 'plan.md', bytes: 2 * MB }] },
+      ];
+      a.profiles[0].notCounted = ['board', 'messages'];
+      return a;
+    };
+    const { w } = await open(core);
+    const pieces = w.findAll('[data-test^=data-piece-]').map((p) => p.text().replace(/\s+/g, ' '));
+    expect(pieces).toHaveLength(2);
+    expect(pieces[0]).toMatch(/^Documents 1\.5 GB ?card12 1\.0 GB ?plan\.md 2 MB$/);
+    expect(pieces[1]).toBe('Repository app 1.0 GB');
+    expect(w.get('[data-test=data-not-counted-essentials]').text()).toBe('Not counted here: board, messages (database rows)');
+  });
+
+  it('Essentials from an older core has the line as before: no pieces, nothing about what is not counted', async () => {
+    const { w } = await open();
+    expect(w.get('[data-test=data-profile-essentials]').text().replace(/\s+/g, ' ')).toMatch(/^Essentials 2\.5 GB ?board, files$/);
+    expect(w.find('[data-test^=data-pieces-]').exists()).toBe(false);
+    expect(w.find('[data-test^=data-not-counted-]').exists()).toBe(false);
   });
 
   it('a read-only view shows the progress and keeps every button disabled', async () => {
