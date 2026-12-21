@@ -314,6 +314,7 @@ public class AuditClassificationTests
     [InlineData("teams.readWebSites")]
     [InlineData("teams.exportEstimate")]
     [InlineData("teams.dataDiagnostics")]
+    [InlineData("teams.dataCleanupStatus")]
     [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]

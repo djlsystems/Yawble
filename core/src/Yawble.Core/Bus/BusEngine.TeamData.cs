@@ -59,7 +59,8 @@ public sealed partial class BusEngine
         }, ct);
         var cleanup = ProfileCleanup ?? throw new BusRefusal("no_cleanup", "this computer cannot tell whether a member is running, so nothing was removed");
         var home = Path.Combine(teamRoot, "members", name, "home");
-        var result = await Task.Run(() => cleanup.CleanKinds(team.Name, name, home, kinds), ct)
+        using var run = BeginCleanup(teamId, name, [.. RunProfileCleanup.CleanableKinds.Where(k => kinds.Contains(k, StringComparer.Ordinal))]);
+        var result = await Task.Run(() => cleanup.CleanKinds(team.Name, name, home, kinds, run), ct)
             ?? throw new BusRefusal("busy", $"{name} is running; clean up when it is idle.");
         Log($"team {team.Name}: cleaned {string.Join(", ", kinds)} of {name}: {result.RemovedEntries} entries, {result.RemovedBytes} bytes");
         return result with { Skipped = [.. result.Skipped.Select(s => s with { Path = Relative(teamRoot, s.Path) })] };
@@ -90,10 +91,27 @@ public sealed partial class BusEngine
             throw new BusRefusal("bad_member", $"'{member}' is not a member folder name");
         if (!Directory.Exists(folder) || Ops.PathLinks.IsLink(folder))
             throw new BusRefusal("no_such_folder", $"'{team.Name}' has no members folder '{name}'");
-        var result = await Task.Run(() => cleanup.RemoveFolder(team.Name, name, folder), ct)
+        using var run = BeginCleanup(teamId, name, ["folder"]);
+        var result = await Task.Run(() => cleanup.RemoveFolder(team.Name, name, folder, run), ct)
             ?? throw new BusRefusal("busy", $"{name} is running; remove the folder when it is idle.");
         Log($"team {team.Name}: removed the folder of {name}: {result.RemovedEntries} entries, {result.RemovedBytes} bytes");
         return result with { Skipped = [.. result.Skipped.Select(s => s with { Path = Relative(teamRoot, s.Path) })] };
+    }
+
+    private CleanupTracker? _cleanupTracker;
+
+    private CleanupTracker Cleanups => _cleanupTracker ?? Interlocked.CompareExchange(ref _cleanupTracker, new CleanupTracker(_store.Clock), null) ?? _cleanupTracker!;
+
+    /// <summary>
+    /// The clean-ups running in the team now, each with what it has removed so far. Kept in memory and read without the bus
+    /// gate; a clean-up is gone from it when it ends, also when it fails.
+    /// </summary>
+    public IReadOnlyList<CleanupProgress> DataCleanupStatus(long teamId) => Cleanups.Running(teamId);
+
+    private CleanupRun BeginCleanup(long teamId, string member, IReadOnlyList<string> kinds)
+    {
+        try { return Cleanups.Begin(teamId, member, kinds); }
+        catch (CleanupRunningException e) { throw new BusRefusal("cleanup_running", e.Message); }
     }
 
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
