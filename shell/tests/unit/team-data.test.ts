@@ -26,7 +26,7 @@ const answer = (): DataDiagnosticsAnswer => ({
     { member: 'TesterWren', running: false, homeBytes: 20 * GB, cloneBytes: GB, worktreeBytes: 2 * GB, profileBytes: 5 * MB, tempBytes: 17.2 * GB },
     { member: 'DeveloperJennifer', running: true, homeBytes: GB, cloneBytes: GB, worktreeBytes: GB, profileBytes: MB, tempBytes: GB },
   ],
-  profiles: [{ key: 'today', label: 'Everything today', includes: ['board', 'files'], estimateBytes: 2.5 * GB }],
+  profiles: [{ key: 'essentials', label: 'Essentials', includes: ['board', 'files'], estimateBytes: 2.5 * GB }],
 });
 
 function fake(opts: { refuse?: string } = {}) {
@@ -67,7 +67,7 @@ describe('Team settings > Data', () => {
     expect(w.get('[data-test=data-files-total]').text()).toBe('Total144.0 GB');
     expect(w.get('[data-test=data-largest-otherHome]').text()).toContain('C:\\homes\\big.bin');
     expect(w.get('[data-test=data-member-TesterWren]').text()).toContain('17.2 GB');
-    expect(w.get('[data-test=data-profile-today]').text()).toContain('2.5 GB');
+    expect(w.get('[data-test=data-profile-essentials]').text()).toContain('2.5 GB');
   });
 
   it('hides the clean-up buttons for a running member', async () => {

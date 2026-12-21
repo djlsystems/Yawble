@@ -2750,6 +2750,9 @@ export interface ImportPreviewAnswer {
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
+  /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
+  profile?: string;
+  parts?: ExportPartChoice[];
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
@@ -2766,10 +2769,18 @@ export interface DataGroup { key: string; label: string; rows: number; bytes: nu
 export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
 export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
 export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** An optional part of an export (closedDeliverables, transcripts, scriptRuns, hostRuns, logs, homeFiles); hasDays: a last-N-days limit applies. */
+export interface DataExportPart { key: string; label: string; hasDays: boolean; estimateBytes: number }
+/** A large file in a member's home that an export can carry (path: members/<member>/home/...). */
+export interface DataHomeFile { member: string; path: string; bytes: number }
+/** One part chosen for an export: days 1 to 36500 or null (all); files only on homeFiles. */
+export interface ExportPartChoice { key: string; days: number | null; files: string[] }
 /** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
 export interface DataDiagnosticsAnswer {
   teamId: TeamUid; measuredAt: string;
   groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+  /** The optional parts and the large home files to pick from (absent on an older core). */
+  parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
 }
 /** teams.dataCleanup: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }

@@ -16,18 +16,25 @@ const diag = (over: Partial<DataDiagnosticsAnswer> = {}): DataDiagnosticsAnswer 
   teamId: 'tm1', measuredAt: '2026-12-21T00:00:00Z',
   groups: [{ key: 'board', label: 'Board', rows: 1000, bytes: 1024 ** 2 }, { key: 'runs', label: 'Runs', rows: 204, bytes: 2 * 1024 ** 2 }],
   files: [{ kind: 'documents', bytes: 3 * 1024 ** 3, count: 10, largest: [] }],
-  members: [], profiles: [{ key: 'today', label: 'Everything today', includes: ['board', 'files'], estimateBytes: 2.5 * 1024 ** 3 }],
+  members: [], profiles: [{ key: 'essentials', label: 'Essentials', includes: ['board', 'files'], estimateBytes: 2.5 * 1024 ** 3 }],
+  parts: [
+    { key: 'closedDeliverables', label: 'Closed deliverables', hasDays: true, estimateBytes: 1024 ** 2 },
+    { key: 'transcripts', label: 'Transcripts', hasDays: true, estimateBytes: 3 * 1024 ** 2 },
+    { key: 'logs', label: 'Logs', hasDays: true, estimateBytes: 2 * 1024 ** 2 },
+    { key: 'homeFiles', label: 'Large files in member homes', hasDays: false, estimateBytes: 0 },
+  ],
+  homeFiles: [{ member: 'Ann', path: 'members/Ann/home/big.bin', bytes: 50 * 1024 ** 2 }, { member: 'Bob', path: 'members/Bob/home/data.db', bytes: 20 * 1024 ** 2 }],
   ...over,
 });
 
-function mountDialog(opts: { fail?: Set<string>; selected?: string[]; teams?: TeamSummary[]; remote?: boolean; save?: string | null; diagnostics?: boolean; answerPath?: string } = {}) {
+function mountDialog(opts: { fail?: Set<string>; selected?: string[]; teams?: TeamSummary[]; remote?: boolean; save?: string | null; diagnostics?: boolean; answerPath?: string; estimate?: (p: any) => number } = {}) {
   const calls: { method: string; params: any }[] = [];
   const failing = opts.fail ?? new Set<string>();
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
       if (method === 'teams.dataDiagnostics') { if (opts.diagnostics) return diag({ teamId: params.teamId }); throw new Error('no diagnostics'); }
-      if (method === 'teams.exportEstimate') throw new Error('no estimate');
+      if (method === 'teams.exportEstimate') { if (opts.estimate) return { bytes: opts.estimate(params), files: 0, leftOut: [] }; throw new Error('no estimate'); }
       if (method !== 'teams.exportStart') throw new Error(`unexpected ${method}`);
       if (failing.has(params.teamId)) throw Object.assign(new Error('An export is already running for this team.'), { code: 'busy' });
       return { opId: 'op' + params.teamId, path: opts.answerPath ?? params.path ?? '' };
@@ -39,7 +46,7 @@ function mountDialog(opts: { fail?: Set<string>; selected?: string[]; teams?: Te
   } as unknown as YawbleApi;
   const w = mount(ExportTeamDialog, { props: { teams: opts.teams ?? TEAMS, selected: opts.selected ?? ['tm1', 'tm2'], api }, attachTo: document.body });
   wrappers.push(w);
-  return { w, calls: { all: calls, get starts() { return calls.filter((c) => c.method === 'teams.exportStart'); } }, failing };
+  return { w, calls: { all: calls, get starts() { return calls.filter((c) => c.method === 'teams.exportStart'); }, get estimates() { return calls.filter((c) => c.method === 'teams.exportEstimate'); } }, failing };
 }
 const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); document.body.innerHTML = ''; });
@@ -70,7 +77,7 @@ describe('Export team dialog', () => {
     const { w } = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true });
     await flushPromises();
     expect(w.get('[data-test=export-diagnostics-tm1]').text()).toBe('Database 1,204 rows, 3 MB · files 3.0 GB');
-    const radio = w.get('[data-test=export-profile-today]');
+    const radio = w.get('[data-test=export-profile-essentials]');
     expect(radio.attributes('type')).toBe('radio');
     expect((radio.element as HTMLInputElement).checked).toBe(true);
     expect(w.get('[data-test=export-estimate-tm1]').text()).toBe('about 2.5 GB');
@@ -78,7 +85,7 @@ describe('Export team dialog', () => {
     expect(w.text()).not.toContain('Include secrets');
   });
 
-  it('with no diagnostics from the core it still opens, with the one profile that exists today and no estimate', async () => {
+  it('with no diagnostics from the core it still opens, with the Essentials profile alone and no estimate', async () => {
     const { w } = mountDialog({ teams: ALPHA, selected: ['tm1'] });
     await flushPromises();
     expect(w.findAll('[data-test^=export-profile-]')).toHaveLength(1);
@@ -92,7 +99,7 @@ describe('Export team dialog', () => {
     expect(w.find('[data-test=export-folder]').exists()).toBe(false);
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1', path: 'C:\\out\\Alpha.yawble-team' }]);
+    expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' }]);
     expect(w.emitted('exported')).toHaveLength(1);
     expect(w.emitted('close')).toHaveLength(1);
   });
@@ -121,7 +128,7 @@ describe('Export team dialog', () => {
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1' }]);
+    expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1', profile: 'essentials' }]);
     expect(w.get('[data-test=export-path]').text()).toBe('/data/exports/Alpha.yawble-team');
     expect(w.emitted('close')).toBeUndefined();
     await w.get('[data-test=export-close]').trigger('click');
@@ -142,7 +149,7 @@ describe('Export team dialog', () => {
     expect(calls.starts.map((c) => [c.params.teamId, c.params.path.replace(/\d{4}-\d\d-\d\d/, 'DAY')])).toEqual([
       ['tm1', 'C:\\out\\Alpha-DAY.yawble-team'], ['tm2', 'C:\\out\\Beta-DAY.yawble-team'],
     ]);
-    expect(Object.keys(calls.starts[0].params).sort()).toEqual(['path', 'teamId']);
+    expect(Object.keys(calls.starts[0].params).sort()).toEqual(['path', 'profile', 'teamId']);
     expect(w.emitted('close')).toHaveLength(1);
   });
 
@@ -163,6 +170,105 @@ describe('Export team dialog', () => {
     expect(rowsOf(w)).toEqual(['done', 'done']);
     expect(w.find('[data-test=export-retry]').exists()).toBe(false);
     expect(w.emitted('close')).toHaveLength(1);
+  });
+});
+describe('Export team dialog: optional parts', () => {
+  const tick = async (w: VueWrapper, test: string) => { await w.get(`[data-test="${test}"]`).setValue(true); await flushPromises(); };
+  const days = async (w: VueWrapper, key: string, v: string) => { await w.get(`[data-test=export-days-${key}]`).setValue(v); await flushPromises(); };
+  const open = async (opts: Parameters<typeof mountDialog>[0] = {}) => {
+    const m = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true, ...opts });
+    await flushPromises();
+    return m;
+  };
+
+  it('lists one checkbox per part, a days box where the part has days, and the home files one by one, all unticked', async () => {
+    const { w } = await open();
+    expect(w.findAll('[data-test^=export-part-row-]').map((r) => r.attributes('data-test'))).toEqual(['export-part-row-closedDeliverables', 'export-part-row-transcripts', 'export-part-row-logs']);
+    for (const k of ['closedDeliverables', 'transcripts', 'logs']) {
+      expect((w.get(`[data-test=export-part-${k}]`).element as HTMLInputElement).checked).toBe(false);
+      expect((w.get(`[data-test=export-days-${k}]`).element as HTMLInputElement).disabled).toBe(true);
+    }
+    const files = w.findAll('[data-test^="export-home-tm1-"]');
+    expect(files.map((f) => f.attributes('data-test'))).toEqual(['export-home-tm1-members/Ann/home/big.bin', 'export-home-tm1-members/Bob/home/data.db']);
+    expect(files.every((f) => !(f.element as HTMLInputElement).checked)).toBe(true);
+    expect(w.get('[data-test=export-home-files]').text()).toContain('50 MB');
+  });
+
+  it('the default sends essentials and no parts', async () => {
+    const { w, calls } = await open();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts[0].params).toEqual({ teamId: 'tm1', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' });
+  });
+
+  it('each ticked part sends its key and days; an empty box is all (null); a part without days sends null', async () => {
+    const { w, calls } = await open();
+    await tick(w, 'export-part-closedDeliverables');
+    await tick(w, 'export-part-transcripts');
+    await days(w, 'transcripts', ' 30 ');
+    await tick(w, 'export-part-logs');
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts[0].params.parts).toEqual([
+      { key: 'closedDeliverables', days: null, files: [] }, { key: 'transcripts', days: 30, files: [] }, { key: 'logs', days: null, files: [] },
+    ]);
+  });
+
+  it('an unticked part sends nothing even with days typed; home files go only when ticked, as one homeFiles part', async () => {
+    const { w, calls } = await open();
+    await w.get('[data-test=export-part-logs]').setValue(true);
+    await days(w, 'logs', '7');
+    await w.get('[data-test=export-part-logs]').setValue(false);
+    await tick(w, 'export-home-tm1-members/Bob/home/data.db');
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts[0].params.parts).toEqual([{ key: 'homeFiles', days: null, files: ['members/Bob/home/data.db'] }]);
+  });
+
+  it('days that are not 1 to 36500 block Continue with a reason', async () => {
+    const { w } = await open();
+    await tick(w, 'export-part-logs');
+    for (const bad of ['0', '36501', '1.5', 'x', '-3']) {
+      await days(w, 'logs', bad);
+      expect((w.get('[data-test=export-start]').element as HTMLButtonElement).disabled).toBe(true);
+      expect(w.get('[data-test=export-days-error-logs]').text()).toContain('1 to 36500');
+    }
+    await days(w, 'logs', '36500');
+    expect((w.get('[data-test=export-start]').element as HTMLButtonElement).disabled).toBe(false);
+    expect(w.find('[data-test=export-days-error-logs]').exists()).toBe(false);
+  });
+
+  it('the estimate is asked again with the profile and parts chosen, and shown', async () => {
+    const { w, calls } = await open({ estimate: (p) => (p.parts?.length ? 9 * 1024 ** 2 : 5 * 1024 ** 2) });
+    expect(calls.estimates[0].params).toEqual({ teamId: 'tm1', profile: 'essentials' });
+    expect(w.get('[data-test=export-total]').text()).toBe('Estimated size: 5 MB');
+    await tick(w, 'export-part-transcripts');
+    await days(w, 'transcripts', '14');
+    await new Promise((r) => setTimeout(r, 400));
+    await flushPromises();
+    expect(calls.estimates.at(-1)!.params).toEqual({ teamId: 'tm1', profile: 'essentials', parts: [{ key: 'transcripts', days: 14, files: [] }] });
+    expect(w.get('[data-test=export-total]').text()).toBe('Estimated size: 9 MB');
+  });
+
+  it('several teams: home files are listed per team and only the ticked team sends them', async () => {
+    const { w, calls } = mountDialog({ diagnostics: true, selected: ['tm1', 'tm2'] });
+    await flushPromises();
+    await tick(w, 'export-home-tm2-members/Ann/home/big.bin');
+    await w.get('[data-test=export-pick]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(calls.starts.map((c) => [c.params.teamId, c.params.parts])).toEqual([['tm1', undefined], ['tm2', [{ key: 'homeFiles', days: null, files: ['members/Ann/home/big.bin'] }]]]);
+  });
+
+  it('an older core without parts shows no part boxes and still sends essentials', async () => {
+    const old = mountDialog({ teams: ALPHA, selected: ['tm1'] });
+    await flushPromises();
+    expect(old.w.find('[data-test=export-parts]').exists()).toBe(false);
+    expect(old.w.find('[data-test=export-home-files]').exists()).toBe(false);
+    await old.w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
+    expect(old.calls.starts[0].params).toEqual({ teamId: 'tm1', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' });
   });
 });
 describe('the sidebar', () => {
