@@ -47,8 +47,9 @@ const profiles = computed<DataExportProfile[]>(() => {
 const profileKey = ref('');
 const chosen = computed(() => profiles.value.find((p) => p.key === profileKey.value) ?? profiles.value[0]);
 
-// The optional parts: one checkbox each (from the core's list), a "last N days" box where the part has days (empty = all), and the
-// large files in member homes, listed one by one per team, all unticked.
+// The optional parts: one checkbox each (from the core's list), a "last N days" box where the part has days (empty = all, so the
+// empty box reads "last [all] days"), and the large files in member homes, listed one by one per team, all unticked. A " · "
+// separator is glued to the text before it with a no-break space, so a wrapped line never starts with "·".
 const partsList = computed<DataExportPart[]>(() => {
   const first = props.teams.map((t) => diagnostics.value[t.id]).find((d) => d?.parts?.length);
   return (first?.parts ?? []).filter((p) => p.key !== 'homeFiles');
@@ -207,7 +208,7 @@ function retry() {
   const taken = new Set(rows.value.filter((r) => r.path).map((r) => r.path!.split(/[\\/]/).pop()!.toLowerCase()));
   void run(rows.value.filter((r) => r.state === 'failed'), taken);
 }
-const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Started · runs in the background', failed: 'Failed', skipped: 'Not started' };
+const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Started\u00a0· runs in the background', failed: 'Failed', skipped: 'Not started' };
 </script>
 
 <template>
@@ -227,16 +228,14 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
           <legend class="small muted">What to export</legend>
           <label v-for="p in profiles" :key="p.key" class="profile">
             <input type="radio" name="export-profile" :value="p.key" :checked="p.key === chosen.key" :data-test="`export-profile-${p.key}`" @change="profileKey = p.key" />
-            {{ p.label }}
-            <span v-if="p.includes.length" class="small muted"> · {{ p.includes.join(', ') }}</span>
+            {{ p.label }}<span v-if="p.includes.length" class="small muted" data-test="export-profile-includes">&nbsp;· {{ p.includes.join(', ') }}</span>
           </label>
         </fieldset>
         <fieldset v-if="partsList.length" class="parts" data-test="export-parts">
           <legend class="small muted">Also include</legend>
           <div v-for="p in partsList" :key="p.key" class="part" :data-test="`export-part-row-${p.key}`">
-            <label class="part-label"><input type="checkbox" v-model="partOn[p.key]" :data-test="`export-part-${p.key}`" /> {{ partLabel(p) }}</label>
-            <span v-if="p.estimateBytes > 0" class="part-size small muted">· {{ sizeText(p.estimateBytes) }}</span>
-            <label v-if="p.hasDays" class="days small muted"><span v-if="(partDays[p.key] ?? '').trim()" data-test="export-days-last">last</span>
+            <label class="part-label"><input type="checkbox" v-model="partOn[p.key]" :data-test="`export-part-${p.key}`" /> {{ partLabel(p) }}<span v-if="p.estimateBytes > 0" class="part-size small muted" :data-test="`export-part-size-${p.key}`">&nbsp;· {{ sizeText(p.estimateBytes) }}</span></label>
+            <label v-if="p.hasDays" class="days small muted"><span data-test="export-days-last">last</span>
               <input v-model="partDays[p.key]" class="days-box" inputmode="numeric" placeholder="all" :disabled="!partOn[p.key]" :data-test="`export-days-${p.key}`" :aria-label="`${partLabel(p)}: last days`" :aria-invalid="daysBad(p)" />
               days
             </label>
@@ -250,7 +249,7 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
             <label v-for="h in homeFilesOf(t.id)" :key="h.path" class="home-file">
               <input type="checkbox" :checked="homeOn.has(homeKey(t.id, h.path))" :data-test="`export-home-${t.id}-${h.path}`" @change="toggleHome(t.id, h.path)" />
               <span class="home-path">{{ h.path }}</span>
-              <span class="home-meta small muted">{{ h.member }} · {{ sizeText(h.bytes) }}</span>
+              <span class="home-meta small muted">{{ h.member }}&nbsp;· {{ sizeText(h.bytes) }}</span>
             </label>
           </template>
         </fieldset>

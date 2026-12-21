@@ -36,9 +36,10 @@ export function exportSummary(rows: readonly ExportRow[], finished: boolean): st
   return parts.join(', ');
 }
 
-/** "about 3.2 GB" (MB under 1 GB, KB under 1 MB); empty when the size is unknown. */
+/** "about 3.2 GB" (MB under 1 GB, KB under 1 MB, at least 1 KB when not empty); "0 bytes" for nothing; empty when the size is unknown. */
 export function estimateText(bytes: number | undefined | null): string {
   if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return '';
+  if (bytes === 0) return '0 bytes';
   const gb = bytes / 1024 ** 3;
   if (gb >= 1) return `about ${gb.toFixed(1)} GB`;
   const mb = bytes / 1024 ** 2;
@@ -52,7 +53,8 @@ export function diagnosticsLine(d: DataDiagnosticsAnswer): string {
   const dbBytes = d.groups.reduce((n, g) => n + g.bytes, 0);
   const fileBytes = d.files.reduce((n, f) => n + f.bytes, 0);
   const size = (b: number) => estimateText(b).replace(/^about /, '');
-  return `Database ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}, ${size(dbBytes)} · files ${size(fileBytes)}`;
+  // A no-break space before the "·", so a wrapped line never starts with it.
+  return `Database ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}, ${size(dbBytes)}\u00a0· files ${size(fileBytes)}`;
 }
 
 /** One line for a left-out rule: "Tool caches left out: 12,345 files, 3.2 GB." */
