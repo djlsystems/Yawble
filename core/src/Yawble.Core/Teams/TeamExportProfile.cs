@@ -57,7 +57,8 @@ public sealed record HomeFileCandidate(string Member, string Path, long Bytes);
 /// Export profiles. Essentials (the default) carries the team, its members, skills, lessons, settings, backlog, open
 /// deliverables, documents, scripts, triggers, host programs, variable names and the repositories; never member clones,
 /// and of the member homes only the files the person ticked. Optional parts add history, each with "last N days" where
-/// it applies. Temp folders, sandbox profiles, tool caches, build output, worktrees and sign-in files are never carried.
+/// it applies. A deliverable left out takes with it every row that points at it, and every row that points at one of those
+/// (<see cref="TeamPackageSchema.LeftOut"/>), so a package holds no row that points at a row it does not hold. Temp folders, sandbox profiles, tool caches, build output, worktrees and sign-in files are never carried.
 /// </summary>
 public static class TeamExportProfile
 {
@@ -170,6 +171,28 @@ public static class TeamExportProfile
         if (options.Since(history.Part, now) is not { } since) return teamWhere;
         var at = since.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         return $"({teamWhere}) AND julianday(\"{history.At}\") >= julianday('{at}')";
+    }
+
+    /// <summary>
+    /// A deliverable has ended (closed, completed or expired): its newest end message is newer than its newest instruction.
+    /// <c>h</c> is its <c>deliverable_heads</c> row.
+    /// </summary>
+    private const string Ended = "h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end)";
+
+    /// <summary>
+    /// The query of the deliverables an export leaves out (their ids, which are message seqs), or null when it leaves none
+    /// out: essentials leaves out every deliverable that has ended; the closedDeliverables part brings them back, with a day
+    /// limit only those that ended (their newest end message) from <paramref name="now"/> less that many days. An open
+    /// deliverable is never left out.
+    /// </summary>
+    public static string? LeftOutDeliverables(ExportOptions options, DateTimeOffset now)
+    {
+        if (options.IsEverything) return null;
+        var part = options.Part(ClosedDeliverables);
+        if (part is null) return $"SELECT h.id FROM deliverable_heads h WHERE {Ended}";
+        if (options.Since(ClosedDeliverables, now) is not { } since) return null;
+        var at = since.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        return $"SELECT h.id FROM deliverable_heads h JOIN messages e ON e.seq = h.last_end WHERE {Ended} AND julianday(e.occurred_at) < julianday('{at}')";
     }
 
     /// <summary>A path relative to the team folder that lies inside a member's home: <c>members/&lt;member&gt;/home/&lt;file&gt;</c>.</summary>

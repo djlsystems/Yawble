@@ -130,20 +130,31 @@ public static class TeamPackage
                 hooks?.Step?.Invoke("database", null);
                 var done = 0;
                 var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
+                var left = TeamExportProfile.LeftOutDeliverables(options, startedAt) is { } deliverables ? TeamPackageSchema.LeftOut(tables, deliverables) : PackageLeftOut.None;
                 foreach (var t in tables)
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
                     if (TeamExportProfile.RowsWhere(t.Name, t.Where, options, startedAt) is not { } where) continue;
+                    if (left.Rows.TryGetValue(t.Name, out var leftOutRows)) where = $"({where}) AND NOT ({leftOutRows})";
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
-                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w), hooks?.Bytes);
+                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                 }
 
                 progress?.Invoke("files", 30);
                 var walk = WalkFiles(source, options, clock, ct);
                 var files = walk.Files;
+                // A run left out takes its transcript file with it.
+                if (left.Runs is { } leftRuns && files.Any(f => f.Relative.StartsWith("transcripts/", StringComparison.Ordinal)) && TableExists(c, "transcripts"))
+                {
+                    var gone = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                    using (var cmd = c.Command($"SELECT path FROM transcripts WHERE run_id IN ({leftRuns});"))
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) if (!r.IsDBNull(0)) gone.Add(Path.GetFullPath(r.GetString(0)));
+                    files.RemoveAll(f => f.Relative.StartsWith("transcripts/", StringComparison.Ordinal) && gone.Contains(Path.GetFullPath(f.Absolute)));
+                }
                 foreach (var path in walk.Credentials) excluded.Add(new JsonObject { ["path"] = path, ["why"] = "sign-in or secret" });
                 foreach (var rule in walk.LeftOut) leftOut.Add(new JsonObject { ["rule"] = rule.Rule, ["count"] = rule.Count, ["bytes"] = rule.Bytes });
                 var fileNo = 0;
@@ -333,9 +344,10 @@ public static class TeamPackage
         _ => JsonValue.Create(Convert.ToString(value, CultureInfo.InvariantCulture)),
     };
 
-    private static long WriteRows(SqliteConnection c, PackageTable t, string where, SourceTeam team, Stream output)
+    private static long WriteRows(SqliteConnection c, PackageTable t, string where, SourceTeam team, Stream output, PackageLeftOut left)
     {
-        var columns = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
+        var columns = string.Join(", ", t.Columns.Select(n => left.Cleared.TryGetValue((t.Name, n), out var gone)
+            ? $"CASE WHEN {gone} THEN NULL ELSE \"{n}\" END" : "\"" + n + "\""));
         using var cmd = c.Command($"SELECT {columns} FROM \"{t.Name}\" WHERE {where};",
             ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name)));
         using var r = cmd.ExecuteReader();

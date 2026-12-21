@@ -69,6 +69,12 @@ public class TeamExportProfileTests : IDisposable
             using var c = Yawble.Core.Storage.Db.Open(Db.ConnectionString);
             return c.ScalarString(sql, args);
         }
+
+        public long Long(string sql, params (string, object?)[] args)
+        {
+            using var c = Yawble.Core.Storage.Db.Open(Db.ConnectionString);
+            return c.ScalarLong(sql, args);
+        }
     }
 
     private async Task<Computer> NewComputer(string name)
@@ -348,5 +354,202 @@ public class TeamExportProfileTests : IDisposable
         Assert.Equal(essentials.Files + 2, withTranscripts.Files);
         Assert.Equal(essentials.Files + 1, withHome.Files);
         Assert.Equal(essentials.Bytes + "the big file".Length, withHome.Bytes);
+    }
+
+    /// <summary>A deliverable of Alpha with its card and trail, a run with its transcript (row and file), record and gateway event, and a skill version written in it.</summary>
+    private sealed record Deliverable(long Id, long Card, long Run, string Transcript);
+
+    /// <summary>A deliverable of Alpha: open when <paramref name="endedAt"/> is null, else closed then.</summary>
+    private static Deliverable AddDeliverable(Alpha a, string name, DateTimeOffset? endedAt)
+    {
+        var pc = a.Pc;
+        var at = Iso((endedAt ?? DateTimeOffset.UtcNow).AddHours(-2));
+        var root = pc.Long("INSERT INTO messages (type, payload, source, correlation_id, depth, occurred_at) VALUES ('test.note', '{}', 'Alpha/Ada', 0, 0, $at) RETURNING seq;", ("$at", at));
+        pc.Exec("UPDATE messages SET correlation_id = seq WHERE seq = $d;", ("$d", root));
+        var reply = pc.Long("INSERT INTO messages (type, payload, source, correlation_id, causation_seq, depth, occurred_at) VALUES ('test.note', '{}', 'Alpha/Ada', $d, $d, 1, $at) RETURNING seq;", ("$d", root), ("$at", at));
+        long? end = endedAt is { } e
+            ? pc.Long("INSERT INTO messages (type, payload, source, correlation_id, causation_seq, depth, occurred_at) VALUES ('deliverable.closed', '{}', 'Alpha/Ada', $d, $c, 2, $at) RETURNING seq;", ("$d", root), ("$c", reply), ("$at", Iso(e)))
+            : null;
+        pc.Exec("INSERT INTO deliverable_heads (id, first_at, last_at, n, max_seq, last_end, first_member) VALUES ($d, $at, $last, $n, $max, $end, $d);",
+            ("$d", root), ("$at", at), ("$last", endedAt is { } l ? Iso(l) : at), ("$n", end is null ? 2 : 3), ("$max", end ?? reply), ("$end", end));
+        pc.Exec("INSERT INTO deliverable_teams (team, deliverable) VALUES ('alpha', $d);", ("$d", root));
+        var card = pc.Long("INSERT INTO board_cards (team, member, title, status, lane, deliverable, created_at, updated_at) VALUES ('Alpha', 'Ada', $n, 'running', 'in-progress', $d, $at, $at) RETURNING id;",
+            ("$n", name), ("$d", root), ("$at", at));
+        pc.Exec("INSERT INTO board_trail (card_id, at, source, kind, text) VALUES ($c, $at, 'Alpha/Ada', 'note', $n);", ("$c", card), ("$at", at), ("$n", name));
+        var ada = pc.Long("SELECT id FROM members WHERE team_id = $t AND name = 'Ada';", ("$t", a.Id));
+        var run = pc.Long("INSERT INTO runs (member_id, queue_id, causation_seq, correlation_id, items, state, queued_at, started_at) VALUES ($m, 1, $d, $d, 1, 'completed', $at, $at) RETURNING id;",
+            ("$m", ada), ("$d", root), ("$at", at));
+        var transcript = Path.Combine(a.Transcripts, "Ada", $"run-{run}.log");
+        Put(transcript, name);
+        pc.Exec("INSERT INTO transcripts (run_id, member, path, started_at, bytes) VALUES ($r, 'Ada', $p, $at, 4);", ("$r", run), ("$p", transcript), ("$at", at));
+        pc.Exec("INSERT INTO run_records (run_key, bus_run_id, team, member, cli, kind, backend, started_at) VALUES ($k, $r, 'Alpha', 'Ada', 'claude', 'headless', 'test', $at);",
+            ("$k", "key-" + name), ("$r", run), ("$at", at));
+        pc.Exec("INSERT INTO gateway_events (run_id, member, at, kind) VALUES ($r, 'Ada', $at, 'forward');", ("$r", run), ("$at", at));
+        pc.Exec("INSERT INTO skill_versions (team_id, name, version, body, writer, deliverable_id, written_at) VALUES ($t, $n, 1, 'body', 'Alpha/Ada', $d, $at);",
+            ("$t", a.Id), ("$n", "skill-" + name), ("$d", root), ("$at", at));
+        return new Deliverable(root, card, run, transcript);
+    }
+
+    /// <summary>Alpha with an open deliverable, one closed 2 days ago and one closed 60 days ago.</summary>
+    private async Task<(Alpha A, Deliverable Open, Deliverable Recent, Deliverable Old)> MakeAlphaWithDeliverables()
+    {
+        var a = await MakeAlpha();
+        var now = DateTimeOffset.UtcNow;
+        return (a, AddDeliverable(a, "open", null), AddDeliverable(a, "recent", now.AddDays(-2)), AddDeliverable(a, "old", now.AddDays(-60)));
+    }
+
+    private static List<JsonObject> Table(string file, string table)
+    {
+        using var zip = ZipFile.OpenRead(file);
+        if (zip.GetEntry($"db/{table}.jsonl") is not { } entry) return [];
+        using var r = new StreamReader(entry.Open());
+        return [.. r.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => (JsonObject)JsonNode.Parse(l)!)];
+    }
+
+    private static List<long> Ids(string file, string table, string column) =>
+        [.. Table(file, table).Select(o => o[column]).OfType<JsonNode>().Select(n => n.GetValue<long>()).Distinct().Order()];
+
+    /// <summary>The deliverables, cards, runs and their rows a package holds, for the deliverables given.</summary>
+    private static void Holds(string file, IEnumerable<Deliverable> kept, IEnumerable<Deliverable> left)
+    {
+        var deliverables = Ids(file, "deliverable_heads", "id");
+        var messages = Ids(file, "messages", "correlation_id");
+        var cards = Ids(file, "board_cards", "id");
+        var trail = Ids(file, "board_trail", "card_id");
+        var runs = Ids(file, "runs", "id");
+        var records = Ids(file, "run_records", "bus_run_id");
+        var teams = Ids(file, "deliverable_teams", "deliverable");
+        foreach (var d in kept)
+        {
+            Assert.Contains(d.Id, deliverables);
+            Assert.Contains(d.Id, messages);
+            Assert.Contains(d.Id, teams);
+            Assert.Contains(d.Card, cards);
+            Assert.Contains(d.Card, trail);
+            Assert.Contains(d.Run, runs);
+            Assert.Contains(d.Run, records);
+        }
+        foreach (var d in left)
+        {
+            Assert.DoesNotContain(d.Id, deliverables);
+            Assert.DoesNotContain(d.Id, messages);
+            Assert.DoesNotContain(d.Id, teams);
+            Assert.DoesNotContain(d.Card, cards);
+            Assert.DoesNotContain(d.Card, trail);
+            Assert.DoesNotContain(d.Run, runs);
+            Assert.DoesNotContain(d.Run, records);
+        }
+    }
+
+    [Fact]
+    public async Task Essentials_LeavesOutClosedDeliverables_WithTheirCardsTrailMessagesAndRuns_AndKeepsTheOpenOne()
+    {
+        var (a, open, recent, old) = await MakeAlphaWithDeliverables();
+        var file = Path.Combine(_dir, "essentials.yawble-team");
+
+        await a.Pc.Engine.ExportTeamAsync(a.Id, file, Ct);
+
+        Holds(file, [open], [recent, old]);
+        // A skill version written in a closed deliverable stays, without the deliverable it points at.
+        var versions = Table(file, "skill_versions");
+        Assert.Null(versions.Single(v => v["name"]!.GetValue<string>() == "skill-old")["deliverable_id"]);
+        Assert.Equal(open.Id, versions.Single(v => v["name"]!.GetValue<string>() == "skill-open")["deliverable_id"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task TheClosedDeliverablesPart_BringsThemBack_AndADayLimitCountsOnTheirEnd()
+    {
+        var (a, open, recent, old) = await MakeAlphaWithDeliverables();
+        var all = Path.Combine(_dir, "all.yawble-team");
+        var month = Path.Combine(_dir, "month.yawble-team");
+
+        await a.Pc.Engine.ExportTeamAsync(a.Id, all, Ct, TeamExportProfile.Parse(null, new JsonArray(new JsonObject { ["key"] = "closedDeliverables" })));
+        await a.Pc.Engine.ExportTeamAsync(a.Id, month, Ct, TeamExportProfile.Parse(null, new JsonArray(new JsonObject { ["key"] = "closedDeliverables", ["days"] = 30 })));
+
+        Holds(all, [open, recent, old], []);
+        Holds(month, [open, recent], [old]);
+        Assert.Equal(old.Id, Table(all, "skill_versions").Single(v => v["name"]!.GetValue<string>() == "skill-old")["deliverable_id"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task ARunLeftOut_TakesItsTranscriptRowFileAndEventsWithIt()
+    {
+        var (a, open, recent, old) = await MakeAlphaWithDeliverables();
+        var file = Path.Combine(_dir, "transcripts.yawble-team");
+
+        await a.Pc.Engine.ExportTeamAsync(a.Id, file, Ct, TeamExportProfile.Parse(null, new JsonArray(
+            new JsonObject { ["key"] = "transcripts" }, new JsonObject { ["key"] = "logs" }, new JsonObject { ["key"] = "closedDeliverables", ["days"] = 30 })));
+
+        Assert.Equal([open.Run, recent.Run], Ids(file, "transcripts", "run_id"));
+        Assert.Equal([open.Run, recent.Run], Ids(file, "gateway_events", "run_id"));
+        var entries = Entries(file);
+        Assert.Contains($"files/transcripts/Ada/run-{open.Run}.log", entries);
+        Assert.Contains($"files/transcripts/Ada/run-{recent.Run}.log", entries);
+        Assert.DoesNotContain($"files/transcripts/Ada/run-{old.Run}.log", entries);
+        Assert.DoesNotContain(Manifest(file)["files"]!.AsArray(), f => f!["path"]!.GetValue<string>() == $"transcripts/Ada/run-{old.Run}.log");
+    }
+
+    public static TheoryData<string> PartsAlone => ["", "closedDeliverables", "closedDeliverables:30", "transcripts", "transcripts:30", "scriptRuns", "hostRuns:30", "logs", "logs:30"];
+
+    [Theory]
+    [MemberData(nameof(PartsAlone))]
+    public async Task NoExportedRow_PointsAtARowThePackageDoesNotHold(string part)
+    {
+        var (a, _, _, _) = await MakeAlphaWithDeliverables();
+        var file = Path.Combine(_dir, "walk.yawble-team");
+        var parts = new JsonArray();
+        if (part.Length > 0)
+        {
+            var bits = part.Split(':');
+            parts.Add(new JsonObject { ["key"] = bits[0], ["days"] = bits.Length > 1 ? int.Parse(bits[1], System.Globalization.CultureInfo.InvariantCulture) : null });
+        }
+
+        await a.Pc.Engine.ExportTeamAsync(a.Id, file, Ct, TeamExportProfile.Parse(null, parts));
+
+        List<PackageTable> plan;
+        using (var c = Yawble.Core.Storage.Db.OpenReadOnly(a.Pc.Db.ConnectionString)) plan = TeamPackageSchema.Plan(c).Carried;
+        var held = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+        HashSet<long> Held(string space)
+        {
+            if (held.TryGetValue(space, out var ids)) return ids;
+            var (table, column) = TeamPackageSchema.Owner(space);
+            return held[space] = [.. Ids(file, table, column)];
+        }
+        // A place in the log is not a link to a row.
+        (string, string)[] marks = [("cursors", "position"), ("concierge_watches", "since_seq")];
+        var dangling = new List<string>();
+        var walked = 0;
+        foreach (var t in plan)
+            foreach (var row in Table(file, t.Name))
+                foreach (var (column, space) in t.Spaces)
+                {
+                    if (marks.Contains((t.Name, column)) || row[column] is not { } value || value.GetValue<long>() <= 0) continue;
+                    walked++;
+                    if (!Held(space).Contains(value.GetValue<long>())) dangling.Add($"{t.Name}.{column} = {value.ToJsonString()} ({space})");
+                }
+        Assert.Empty(dangling);
+        Assert.True(walked > 0);
+    }
+
+    [Fact]
+    public async Task AnEssentialsPackage_WithClosedDeliverablesLeftOut_Imports()
+    {
+        var (a, open, recent, old) = await MakeAlphaWithDeliverables();
+        var file = Path.Combine(_dir, "import.yawble-team");
+        await a.Pc.Engine.ExportTeamAsync(a.Id, file, Ct);
+        var target = await NewComputer("target");
+
+        var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
+        Assert.True(preview.CanImport, string.Join("; ", preview.Issues.Select(i => i.Message)));
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct);
+
+        var team = target.Long("SELECT id FROM teams WHERE name = 'Alpha';");
+        Assert.Equal(1, target.Long("SELECT count(*) FROM board_cards WHERE team_id = $t AND deliverable IS NOT NULL;", ("$t", team)));
+        Assert.Equal("open", target.Text("SELECT title FROM board_cards WHERE team_id = $t AND deliverable IS NOT NULL;", ("$t", team)));
+        Assert.Equal(1, target.Long("SELECT count(*) FROM board_trail WHERE card_id IN (SELECT id FROM board_cards WHERE team_id = $t);", ("$t", team)));
+        Assert.Equal(1, target.Long("SELECT count(*) FROM runs WHERE team_id = $t;", ("$t", team)));
+        Assert.Equal(0, target.Long("SELECT count(*) FROM runs r WHERE r.team_id = $t AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.seq = r.correlation_id);", ("$t", team)));
+        Assert.Equal(0, target.Long("SELECT count(*) FROM messages WHERE type = 'deliverable.closed' AND team_id = $t;", ("$t", team)));
+        Assert.NotNull(result);
     }
 }

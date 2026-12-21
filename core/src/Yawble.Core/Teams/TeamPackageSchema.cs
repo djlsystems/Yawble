@@ -11,6 +11,16 @@ namespace Yawble.Core.Teams;
 /// <param name="Spaces">Column to id space, for each integer column that holds an id of this computer.</param>
 internal sealed record PackageTable(string Name, IReadOnlyList<string> Columns, string Where, IReadOnlyDictionary<string, string> Spaces);
 
+/// <summary>What an export leaves out with the deliverables it leaves out (<see cref="TeamPackageSchema.LeftOut"/>).</summary>
+/// <param name="Rows">Table to the condition that picks its rows left out.</param>
+/// <param name="Cleared">Table and column to the condition under which the column is written as null (the row stays).</param>
+/// <param name="Runs">The query of the runs left out (for their transcript files), or null when none are.</param>
+internal sealed record PackageLeftOut(IReadOnlyDictionary<string, string> Rows, IReadOnlyDictionary<(string Table, string Column), string> Cleared, string? Runs)
+{
+    /// <summary>Nothing is left out.</summary>
+    public static PackageLeftOut None { get; } = new(new Dictionary<string, string>(), new Dictionary<(string, string), string>(), null);
+}
+
 /// <summary>
 /// Which tables a team package carries and how a team's rows are found in them and moved into another database. The
 /// registry (<see cref="TeamDataRegistry"/>) says how each table belongs to a team; the database's own foreign keys say
@@ -174,6 +184,61 @@ internal static class TeamPackageSchema
                 var parent = TeamDataRegistry.Find(t.Parent) ?? throw new InvalidOperationException($"{t.Name} has no parent in the registry");
                 return $"\"{t.Link}\" IN (SELECT \"id\" FROM \"{parent.Name}\" WHERE {WhereOf(parent, columnsOf)})";
         }
+    }
+
+    /// <summary>Columns that hold a place in the log, not a link to a row: a subscriber's cursor, where a watch starts matching.</summary>
+    private static readonly HashSet<(string Table, string Column)> LogMarks = [("cursors", "position"), ("concierge_watches", "since_seq")];
+
+    /// <summary>
+    /// Columns that only say which deliverable a row of essentials was written in (a skill version): when that deliverable is
+    /// left out the row stays and the column is cleared.
+    /// </summary>
+    private static readonly HashSet<(string Table, string Column)> Provenance = [("skill_versions", "deliverable_id")];
+
+    /// <summary>
+    /// The rows an export leaves out with the deliverables <paramref name="deliverables"/> (a query of their ids): their
+    /// messages, then every row with an id column (<see cref="PackageTable.Spaces"/>) that points at a row left out, and
+    /// every row that points at one of those, until nothing more is left out. A card of such a deliverable goes with its
+    /// trail; a run goes with its transcript, events, items and record. A link of a table to its own rows is not followed
+    /// (only the messages have one, and a message's cause is in its own deliverable).
+    /// </summary>
+    public static PackageLeftOut LeftOut(IReadOnlyList<PackageTable> tables, string deliverables)
+    {
+        var ids = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [Messages] = $"SELECT \"seq\" FROM \"messages\" WHERE \"correlation_id\" IN ({deliverables})",
+        };
+        var rows = new Dictionary<string, string>(StringComparer.Ordinal);
+        var cleared = new Dictionary<(string, string), string>();
+        var passes = 0;
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            if (passes++ > tables.Count + 1) throw new InvalidOperationException("the id links between the package's tables make a loop");
+            foreach (var t in tables)
+            {
+                var links = new List<string>();
+                foreach (var (column, space) in t.Spaces.OrderBy(s => s.Key, StringComparer.Ordinal))
+                {
+                    if (space == t.Name && column == Owner(space).Column) continue;
+                    if (space == t.Name && t.Name != Messages) continue;
+                    if (LogMarks.Contains((t.Name, column)) || !ids.TryGetValue(space, out var left)) continue;
+                    // A null id points at nothing: "IS NOT NULL" keeps the test false, never null, so NOT (...) keeps the row.
+                    var points = $"(\"{column}\" IS NOT NULL AND \"{column}\" IN ({left}))";
+                    if (Provenance.Contains((t.Name, column))) { cleared[(t.Name, column)] = points; continue; }
+                    links.Add(points);
+                }
+                if (links.Count == 0) continue;
+                var condition = string.Join(" OR ", links);
+                if (rows.TryGetValue(t.Name, out var had) && had == condition) continue;
+                rows[t.Name] = condition;
+                var own = Owner(t.Name).Column;
+                if (t.Name != Messages && t.Spaces.TryGetValue(own, out var ownSpace) && ownSpace == t.Name)
+                    ids[t.Name] = $"SELECT \"{own}\" FROM \"{t.Name}\" WHERE {condition}";
+                changed = true;
+            }
+        }
+        return new PackageLeftOut(rows, cleared, ids.GetValueOrDefault("runs"));
     }
 
     /// <summary>The table that owns an id space, and the column that holds its ids.</summary>
