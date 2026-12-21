@@ -60,7 +60,8 @@ public class HostRunCapTests
         Assert.Equal(first.TestedCommit, row.TestedCommit);
         Assert.Equal("Alpha/Bea", row.RequestedBy);
         Assert.Equal(5, row.Deliverable);
-        Assert.Null(row.LogPath);
+        Assert.Equal(first.LogPath, row.LogPath); // its result is the original's: no log of its own
+        Assert.Equal(first.Id, row.CoveredByRunId);
         Assert.Equal(first.Id, f.Svc.Store.PassedRun(f.TeamId, "build", first.InputHash!)!.Id);
 
         var json = HostTaskRpc.RunJson(row);

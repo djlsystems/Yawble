@@ -197,6 +197,7 @@ public class HostTaskCoverTests
     public async Task AnEndedPassedRun_AnswersAnIdenticalRequest_NoProcess_SameRun_AndTheRowIsFilled()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f);
         File.WriteAllText(c.Flag, "go");
         var first = await Ask(f, Ada, "check", At(c.B));
@@ -225,6 +226,7 @@ public class HostTaskCoverTests
     public async Task AnEndedFailedRun_AnswersAnIdenticalRequest_NoProcess_WithTheRunAnywayHint()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f, checkSteps: "exit 1");
         File.WriteAllText(c.Flag, "go");
         var first = await Ask(f, Ada, "check", At(c.B));
@@ -234,7 +236,7 @@ public class HostTaskCoverTests
         var again = await Ask(f, Ada, "check", At(c.B));
         Assert.Equal(RequestKind.Reused, again.Kind);
         Assert.Equal(first.RunId, again.RunId);
-        Assert.Contains($"run {f.Svc.ShownRun(f.TeamId, first.RunId.Value)} already failed on {Short(c.B)} with these inputs", again.Text);
+        Assert.Contains($"run T{f.Svc.ShownRun(f.TeamId, first.RunId.Value).TrimStart('T')} already failed on {Short(c.B)} with these inputs", again.Text);
         Assert.Contains("exit code 1", again.Text);
         Assert.Contains(ran.LogPath!, again.Text);
         Assert.Contains("Ask with runAnyway to run it again", again.Text);
@@ -250,6 +252,7 @@ public class HostTaskCoverTests
     public async Task AStoppedRun_IsNotReused_ANewRunStarts()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f);
         var first = await Ask(f, Ada, "check", At(c.B)); // waits for the flag
         await f.Svc.StopAsync(first.RunId!.Value);
@@ -267,6 +270,7 @@ public class HostTaskCoverTests
     public async Task ATimedOutRun_IsNotReused_ANewRunStarts()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f);
         await f.SaveAsync(CommitDef(f, "slow") with { TimeoutSeconds = 10 });
         await AlwaysAsync(f, f.TeamId, "slow");
@@ -287,6 +291,7 @@ public class HostTaskCoverTests
     public async Task ADifferentCommitOrValue_IsNotReused_ANewRunStarts()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f);
         File.WriteAllText(c.Flag, "go");
         var first = await Ask(f, Ada, "pick", At(c.B, "x"));
@@ -305,6 +310,7 @@ public class HostTaskCoverTests
     public async Task RunAnywayOnAnEndedRun_StartsANewRun_ForAPassAndAFail()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f);
         File.WriteAllText(c.Flag, "go");
         var passed = await Ask(f, Ada, "check", At(c.B));
@@ -320,6 +326,7 @@ public class HostTaskCoverTests
     public async Task RunAnywayOnAnEndedFailedRun_StartsANewRun()
     {
         using var f = new TaskFixture();
+        f.Svc.ReuseEarlierPasses = true;
         var c = await SetUpAsync(f, checkSteps: "exit 1");
         File.WriteAllText(c.Flag, "go");
         var failed = await Ask(f, Ada, "check", At(c.B));
