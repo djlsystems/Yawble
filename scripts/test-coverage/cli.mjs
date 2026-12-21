@@ -158,7 +158,8 @@ export function findBase(given, git, env = {}) {
   const bundle = env.YAWBLE_TEAM_BUNDLE;
   if (!bundle) return { error: NO_BASE_TEXT };
   try {
-    git(['fetch', '--no-tags', bundle, 'refs/heads/main']);
+    // --quiet: git's "From <bundle>" goes to stderr, which a PowerShell 5.1 redirect shows as an error record.
+    git(['fetch', '--quiet', '--no-tags', bundle, 'refs/heads/main']);
     return { base: git(['merge-base', 'HEAD', 'FETCH_HEAD']).trim(), baseFrom: 'bundle main' };
   } catch (e) {
     const msg = String(e?.stderr ?? '').trim() || e.message;

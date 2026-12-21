@@ -187,7 +187,7 @@ test("base: a member's clone (neither origin/main nor main) fetches the bundle's
   const out = JSON.parse(main(['select', '--json'], { ...deps(git), env: { YAWBLE_TEAM_BUNDLE: 'C:\\b\\team.bundle' } }).stdout);
   assert.equal(out.base, BASE);
   assert.equal(out.baseFrom, 'bundle main');
-  assert.ok(calls.includes('fetch --no-tags C:\\b\\team.bundle refs/heads/main'));
+  assert.ok(calls.includes('fetch --quiet --no-tags C:\\b\\team.bundle refs/heads/main'));
   assert.ok(calls.includes('merge-base HEAD FETCH_HEAD'));
 });
 
