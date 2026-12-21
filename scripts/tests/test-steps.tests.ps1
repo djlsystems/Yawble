@@ -58,7 +58,45 @@ $codeBrowser = Find-Step $steps 'code-browser'
 Check 'code-browser: vitest with the run-folder reporter' ($codeBrowser.Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
 Check 'code-browser: in its package, which needs its node_modules' "$($codeBrowser.Dir) | $($codeBrowser.Needs -join ',')" "$(Join-Path $root 'code-browser') | $(Join-Path $root 'code-browser')"
 Check 'shell: vitest with the run-folder reporter' ((Find-Step $steps 'shell').Command -join ' ') "npx vitest run --reporter=default --reporter=$vitestReporter"
-Check 'e2e: Playwright with the list and run-folder reporters' ((Find-Step $steps 'e2e').Command -join ' ') "npx playwright test --reporter=list,$playwrightReporter"
+Check 'e2e: Playwright with the run-folder reporter added to the config''s' ((Find-Step $steps 'e2e').Command -join ' ') "npx playwright test --add-reporter=$playwrightReporter"
+# The config's reporters: list (the console output as before) and the JSON report at a fixed path in outputDir.
+$pwConfig = Get-Content -Raw -LiteralPath (Join-Path $root 'shell/playwright.config.ts')
+Check 'e2e: the config keeps the list reporter and writes the JSON report' ($pwConfig.Contains("reporter: [['list'], ['json', { outputFile: E2E_JSON_REPORT }]],") -and $pwConfig.Contains("const E2E_JSON_REPORT = 'test-results/e2e-results.json';")) 'True'
+Check 'e2e: the JSON report is inside the outputDir Playwright empties at the start of a run' ($pwConfig.Contains("outputDir: 'test-results',")) 'True'
+Check 'e2e: no --reporter on the command line (it would replace the config''s reporters)' (@((Find-Step $steps 'e2e').Command | Where-Object { $_ -like '--reporter*' }).Count) 0
+
+# The run-report lines
+Check 'Format-YawbleLine: kind and text' (Format-YawbleLine 'step' 'core') '::yawble step core'
+Check 'Format-YawbleLine: line breaks become spaces' (Format-YawbleLine 'failure' "A.B`r`nC") '::yawble failure A.B C'
+Check 'Format-YawbleLine: no text' (Format-YawbleLine 'result' '') '::yawble result'
+Check 'Format-YawbleResult: passed, counts unknown' (Format-YawbleResult -ExitCode 0 -Counts $null) '::yawble result passed'
+Check 'Format-YawbleResult: failed with counts' (Format-YawbleResult -ExitCode 3 -Counts @{ passed = 5; failed = 2; skipped = 1 }) '::yawble result failed 5 passed, 2 failed, 1 skipped'
+$savedLinesVar = $env:YAWBLE_RUN_LINES_BY_CALLER
+$env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+$off = Test-YawbleLinesOn
+$env:YAWBLE_RUN_LINES_BY_CALLER = $null
+$on = Test-YawbleLinesOn
+$env:YAWBLE_RUN_LINES_BY_CALLER = $savedLinesVar
+Check 'Test-YawbleLinesOn: off when the caller reports the run' "$off $on" 'False True'
+$countsDir = Join-Path ([IO.Path]::GetTempPath()) ("yawble-counts-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $countsDir | Out-Null
+try {
+    Check 'Get-RunStepCounts: no events file, not known' ($null -eq (Get-RunStepCounts -RunDir $countsDir -Suites @('a'))) 'True'
+    Set-Content -LiteralPath (Join-Path $countsDir 'events.jsonl') -Encoding ASCII -Value @(
+        '{"suite":"a","type":"suite-end","exitCode":1,"passed":9,"failed":9,"skipped":9}',
+        '{"suite":"a","type":"test-end","outcome":"failed","name":"x"}',
+        '{"suite":"a","type":"suite-end","exitCode":1,"passed":3,"failed":1,"skipped":0}',
+        'torn {"suite-end"',
+        '{"suite":"b","type":"suite-end","exitCode":0,"passed":2,"failed":0,"skipped":4}',
+        '{"suite":"other","type":"suite-end","exitCode":0,"passed":50,"failed":0,"skipped":0}',
+        '{"suite":"none","type":"suite-end","exitCode":0,"passed":0,"failed":0,"skipped":0}')
+    $c = Get-RunStepCounts -RunDir $countsDir -Suites @('a', 'b')
+    Check 'Get-RunStepCounts: each step''s last suite-end, added up, other steps left out' "$($c.passed) $($c.failed) $($c.skipped)" '5 1 4'
+    Check 'Get-RunStepCounts: steps that counted no test, not known' ($null -eq (Get-RunStepCounts -RunDir $countsDir -Suites @('none'))) 'True'
+    Check 'Get-RunStepCounts: no run folder, not known' ($null -eq (Get-RunStepCounts -RunDir '' -Suites @('a'))) 'True'
+} finally {
+    Remove-Item -LiteralPath $countsDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 Check 'e2e: parsed by its reporter' (Find-Step $steps 'e2e').Parse 'playwright'
 Check 'e2e: with the build step in the run, nothing to prepare' ([bool](Find-Step $steps 'e2e').Prepare) $false
 Check 'steps other than e2e never prepare' (@($steps | Where-Object { $_.Name -ne 'e2e' -and $_.Prepare }).Count) 0
@@ -199,7 +237,7 @@ $testPs1 = Join-Path $scripts 'test.ps1'
 $recorder = Join-Path $scripts 'test-run/test-run.mjs'
 
 $saved = @{}
-foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK') {
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'YAWBLE_TEST_SELECTION_FILE', 'FAKE_MARK', 'YAWBLE_RUN_LINES_BY_CALLER') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -247,6 +285,32 @@ try {
         Check 'events: each step ended with its own exit code' ($ends -join ',') 'one=0,two=3,three=5,four=0'
     }
     Check 'step output passes through' ($r.Out -match 'fake three') 'True'
+
+    # The run-report lines: progress, a step line per step, the result; the old lines stay as they were, in place.
+    $outLines = @($r.Out -split "`n")
+    Check 'run-report lines: progress, steps and the result, in order' (@($outLines | Where-Object { $_ -like '::yawble *' }) -join ' / ') ('::yawble progress 0/4 steps / ::yawble step one / ::yawble progress 1/4 steps / ::yawble step two / ::yawble progress 2/4 steps / ' +
+        '::yawble step three / ::yawble progress 3/4 steps / ::yawble step four / ::yawble progress 4/4 steps / ::yawble result failed')
+    $headingAt = [array]::IndexOf($outLines, '== two ==')
+    Check 'run-report lines: the blank line and the heading stay together, after the step line' "$($outLines[$headingAt - 1] -eq '') $($outLines[$headingAt - 2])" 'True ::yawble step two'
+    $nonEmpty = @($outLines | Where-Object { $_.Trim() })
+    Check 'run-report lines: the exit codes stay the last line, the run folder before it' "$($nonEmpty[-1]) | $($nonEmpty[-2] -like 'Run folder: *') | $($nonEmpty[-3])" 'Steps (exit codes): one 0, two 3, three 5, four 0 | True | ::yawble result failed'
+    Check 'run-report lines: the old lines without them are as before' (@($outLines | Where-Object { $_ -like '== * ==' -or $_ -like 'fake *' }) -join ',') '== one ==,fake one,== two ==,fake two,== three ==,fake three,== four ==,fake four'
+
+    # A failing step whose results name tests: a failure line each, and the counts on the result line.
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-report'
+    $testsStep = { param([string]$Name, [int]$Code)
+        @{ Name = $Name; Dir = $tmp; Parse = 'none'; Command = @('node', '-e', ("const fs=require('fs'),p=require('path');const s=process.env.YAWBLE_TEST_RUN_SUITE;" +
+            "const w=(o,n)=>fs.appendFileSync(p.join(process.env.YAWBLE_TEST_RUN_DIR,'events.jsonl'),JSON.stringify({t:new Date().toISOString(),suite:s,type:'test-end',class:'Y.C',name:n,outcome:o,ms:1})+'\n');" +
+            "w('passed','Y.C.Ok');w('failed','Y.C.Bad1');w('failed','Y.C.Bad2');w('skipped','Y.C.Skip');fs.appendFileSync(process.env.FAKE_MARK,'$Name,');process.exit($Code)")) } }
+    Set-FakeTable @((& $testsStep 'unit' 1), (New-FakeStep 'lint' 0))
+    $r = Invoke-TestPs1 @()
+    Check 'run-report lines: failures and counts' (@($r.Out -split "`n" | Where-Object { $_ -like '::yawble *' }) -join ' / ') ('::yawble progress 0/2 steps / ::yawble step unit / ::yawble failure Y.C.Bad1 / ::yawble failure Y.C.Bad2 / ::yawble progress 1/2 steps / ' +
+        '::yawble step lint / ::yawble progress 2/2 steps / ::yawble result failed 1 passed, 2 failed, 1 skipped')
+    $env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+    $r = Invoke-TestPs1 @()
+    $env:YAWBLE_RUN_LINES_BY_CALLER = $null
+    Check 'run-report lines: none when the caller reports the run' "$(@($r.Out -split "`n" | Where-Object { $_ -like '::yawble*' }).Count) $($r.Ran)" '0 unit,lint'
+    Set-FakeTable @((New-FakeStep 'one' 0), (New-FakeStep 'two' 3), (New-FakeStep 'three' 5), (New-FakeStep 'four' 0))
 
     # -Only
     $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-only'

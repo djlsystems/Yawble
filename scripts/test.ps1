@@ -12,6 +12,12 @@
 # has not ended (a caller such as release.ps1 started it), the steps are recorded into it and the caller ends it.
 # run.json records -Filter as the run's filter and the -Only steps as only. When the recorder cannot start a run, the
 # steps still run, unrecorded. The last line is the steps' exit codes, after the run folder.
+# Run-report lines for a host task's runner are added among the others, which are unchanged: `::yawble progress 0/<n>
+# steps` before the first step, `::yawble step <name>` before each step's blank line and heading, `::yawble failure
+# <test>` for each failed test the run folder names for a failing step (at most 200 a step), `::yawble progress
+# <done>/<n> steps` after each step, and `::yawble result passed|failed [<p> passed, <f> failed, <s> skipped]` (counts
+# when the run folder recorded any) just before the closing blank line. Not printed when YAWBLE_RUN_LINES_BY_CALLER is
+# 1 (release.ps1 reports its own run).
 # A step whose package has no node_modules gets `npm ci --no-audit --no-fund` there first; if that fails, so does the
 # step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
@@ -252,10 +258,16 @@ if ($runDir -and $selectionJson) {
 $steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles -ShellBuilt ($chosenNames -contains 'shell-build') -E2eSpecs $e2eSpecs | Where-Object { $chosenNames -contains $_.Name })
 $exitCode = 0
 $results = @()
+$labels = @()
 $finished = $false
+# The run-report lines (::yawble ...), unless the caller reports the run itself.
+$reportLines = Test-YawbleLinesOn
+if ($reportLines) { Write-Host (Format-YawbleLine 'progress' "0/$($steps.Count) steps") }
 try {
     foreach ($step in $steps) {
         $label = if ($StepName) { $StepName } else { $step.Name }
+        $labels += $label
+        if ($reportLines) { Write-Host (Format-YawbleLine 'step' $label) }
         Write-Host ''
         Write-Host "== $label =="
         $code = 0
@@ -313,6 +325,19 @@ try {
         if ($null -eq $code) { $code = 1 }
         $results += "$label $code"
         if ($code -ne 0 -and $exitCode -eq 0) { $exitCode = $code }
+        if ($reportLines) {
+            # The failed tests the run folder names for this step (none when its results are read by exit code only).
+            if ($code -ne 0 -and $runDir) {
+                $failedNames = @()
+                try {
+                    $failedNames = @(& node $recorder failed --suite $label | Where-Object { "$_".Trim() } | Select-Object -First 200)
+                } catch {
+                    $failedNames = @()
+                }
+                foreach ($n in $failedNames) { Write-Host (Format-YawbleLine 'failure' "$n") }
+            }
+            Write-Host (Format-YawbleLine 'progress' "$($labels.Count)/$($steps.Count) steps")
+        }
     }
     $finished = $true
 } finally {
@@ -328,6 +353,12 @@ try {
     $env:YAWBLE_TEST_RUN_DIR = $previousRunDir
 }
 
+# The result before the closing lines, which stay the last ones: the counts of this call's steps, when recorded.
+if ($reportLines) {
+    $counts = $null
+    try { $counts = Get-RunStepCounts -RunDir $runDir -Suites $labels } catch { $counts = $null }
+    Write-Host (Format-YawbleResult -ExitCode $exitCode -Counts $counts)
+}
 Write-Host ''
 if ($runDir) { Write-Host "Run folder: $runDir" }
 Write-Host "Steps (exit codes): $($results -join ', ')"

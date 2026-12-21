@@ -108,12 +108,14 @@ function Get-TestSteps {
         # of test-ref.ps1 -Only e2e) has none, so the step builds it first (Prepare); with the build step it is built.
         # The real app starts from shell/out (package.json "main"), which only the shell-build step makes: without it
         # the step runs npm run build in shell. Prepare: a list of @{ Label; Dir; Command }, run in order.
+        # The run-folder reporter is added on top of the config's reporters (list, and the JSON report
+        # shell/test-results/e2e-results.json), so the config's reporters keep their options.
         @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell)
             Prepare = @(
                 $(if (-not $NoBuild) { @{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') + $SandboxBuildFlags } })
                 $(if (-not $ShellBuilt) { @{ Label = 'shell'; Dir = $shell; Command = @('npm', 'run', 'build') } })
             ) | Where-Object { $_ }
-            Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") + $e2eSpecList }
+            Command = @('npx', 'playwright', 'test', "--add-reporter=$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") + $e2eSpecList }
     )
     foreach ($s in $table) {
         if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }
@@ -202,6 +204,57 @@ function Select-TestSteps {
     $unknown = @($names | Where-Object { $known -notcontains $_ })
     if ($unknown.Count -gt 0) { throw "Unknown step: $($unknown -join ', '). The steps: $($known -join ', ')." }
     return @($Steps | Where-Object { $names -contains $_.Name })
+}
+
+# The run-report lines a host task's runner reads from the output: `::yawble <kind> <text>` (step, progress, summary,
+# result, failure), one line each, added next to the output that was already there, which stays as it was. Line
+# breaks in the text become spaces, so one event is always one line.
+function Format-YawbleLine {
+    param([string]$Kind, [string]$Text)
+    $flat = ("$Text" -replace '[\r\n]+', ' ').Trim()
+    if ($flat) { return "::yawble $Kind $flat" }
+    return "::yawble $Kind"
+}
+
+# Whether this script prints the run-report lines: not when its caller reports the run itself (release.ps1 sets
+# YAWBLE_RUN_LINES_BY_CALLER to 1 around its own test.ps1 calls, so one run report has one set of steps and results).
+function Test-YawbleLinesOn {
+    return $env:YAWBLE_RUN_LINES_BY_CALLER -ne '1'
+}
+
+# The result line: `::yawble result passed|failed`, with `<p> passed, <f> failed, <s> skipped` when counts are known
+# ($Counts: a hashtable of passed, failed, skipped, or $null).
+function Format-YawbleResult {
+    param([int]$ExitCode, [object]$Counts)
+    $outcome = if ($ExitCode -eq 0) { 'passed' } else { 'failed' }
+    if ($null -eq $Counts) { return Format-YawbleLine 'result' $outcome }
+    return Format-YawbleLine 'result' "$outcome $($Counts.passed) passed, $($Counts.failed) failed, $($Counts.skipped) skipped"
+}
+
+# The test counts of the named steps in a run folder: each step's last suite-end event (events.jsonl), added up.
+# $null when there is no run folder, no events file, or no step counted a test (the counts are not known then, e.g.
+# a step read by exit code only).
+function Get-RunStepCounts {
+    param([string]$RunDir, [string[]]$Suites)
+    if (-not $RunDir) { return $null }
+    $file = Join-Path $RunDir 'events.jsonl'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $null }
+    $last = @{}
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
+        if ($line.IndexOf('"suite-end"') -lt 0) { continue }
+        try { $e = $line | ConvertFrom-Json } catch { continue }
+        if ($e.type -ne 'suite-end' -or @($Suites) -notcontains "$($e.suite)") { continue }
+        $last["$($e.suite)"] = $e
+    }
+    $counts = @{ passed = 0; failed = 0; skipped = 0 }
+    foreach ($e in $last.Values) {
+        foreach ($k in 'passed', 'failed', 'skipped') {
+            $n = 0
+            if ([int]::TryParse("$($e.$k)", [ref]$n) -and $n -gt 0) { $counts[$k] += $n }
+        }
+    }
+    if ($counts.passed + $counts.failed + $counts.skipped -eq 0) { return $null }
+    return $counts
 }
 
 # What test-run.mjs suite is told to parse: vitest and Playwright steps carry their own reporter, so the recorder

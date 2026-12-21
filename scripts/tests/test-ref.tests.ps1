@@ -26,7 +26,7 @@ $poshExe = Join-Path $PSHOME "$posh.exe"
 if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = (Get-Command $posh -ErrorAction Stop).Source }
 
 $names = 'YAWBLE_HOST_TASK', 'YAWBLE_TEAM', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUNS',
-    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK', 'FAKE_LOCK_MARK'
+    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK', 'FAKE_LOCK_MARK', 'FAKE_E2E_JSON', 'YAWBLE_RUN_LINES_BY_CALLER'
 $saved = @{}
 foreach ($name in $names) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -44,6 +44,12 @@ if ($env:FAKE_LOCK_MARK) {
     Move-Item -LiteralPath "$($env:FAKE_LOCK_MARK).tmp" -Destination $env:FAKE_LOCK_MARK
     $deadline = (Get-Date).AddSeconds(30)
     while (-not (Test-Path -LiteralPath "$($env:FAKE_LOCK_MARK).locked") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
+}
+if ($env:FAKE_E2E_JSON) {
+    # Stands in for the e2e step's Playwright JSON report, in the worktree.
+    $report = Join-Path (Split-Path -Parent $PSScriptRoot) 'shell\test-results'
+    New-Item -ItemType Directory -Force -Path $report | Out-Null
+    Set-Content -LiteralPath (Join-Path $report 'e2e-results.json') -Value $env:FAKE_E2E_JSON -Encoding ASCII
 }
 Write-Host "FAKE only=[$($Only -join ',')] filter=[$Filter]"
 Write-Host "FAKE tree=$PSScriptRoot"
@@ -168,6 +174,30 @@ process.exit(Number(process.env.FAKE_CI_EXIT || 0));
     Check 'npm ci fails: its exit code, test.ps1 does not run' "$($r.Code) $($r.Out -match 'FAKE summary line')" '7 False'
     Check 'npm ci fails: the worktree is removed' "$(Test-Path -LiteralPath $r.Tree) $($r.Worktrees)" 'False 1'
     $env:FAKE_CI_EXIT = $null
+
+    # --- the e2e JSON report outlives the worktree; the npm ci step has its run-report line ----------------------
+    $reportOut = Join-Path $plain.Path 'shell\test-results\e2e-results.json'
+    $writeStale = { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $reportOut) | Out-Null; Set-Content -LiteralPath $reportOut -Value 'stale' -Encoding ASCII }
+    & $writeStale
+    $env:FAKE_E2E_JSON = '{"suites":[]}'
+    $r = Invoke-TestRef $plain @('-Ref', $plain.New, '-Only', 'e2e')
+    $env:FAKE_E2E_JSON = $null
+    Check 'e2e report: copied from the worktree to the same path in the checkout' ((Get-Content -Raw -LiteralPath $reportOut).Trim()) '{"suites":[]}'
+    Check 'e2e report: the worktree is still removed' "$(Test-Path -LiteralPath $r.Tree) $($r.Worktrees)" 'False 1'
+    Check 'e2e report: the npm ci step line comes just before its old line' (@($r.Lines)[[array]::IndexOf(@($r.Lines), (@($r.Lines) | Where-Object { $_ -like 'npm ci in *' } | Select-Object -First 1)) - 1]) '::yawble step npm ci'
+    Check 'e2e report: the last line is still the test summary' $r.Lines[-1] 'FAKE summary line'
+    & $writeStale
+    $r = Invoke-TestRef $plain @('-Ref', $plain.New, '-Only', 'e2e')
+    Check 'e2e report: none written this run, so an older one is gone' (Test-Path -LiteralPath $reportOut) 'False'
+    & $writeStale
+    $r = Invoke-TestRef $plain @('-Ref', $plain.New, '-Only', 'core')
+    Check 'e2e report: left alone when e2e is not chosen' ((Get-Content -Raw -LiteralPath $reportOut).Trim()) 'stale'
+    Remove-Item -LiteralPath (Split-Path -Parent $reportOut) -Recurse -Force
+    $env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+    $r = Invoke-TestRef $plain @('-Ref', $plain.New, '-Only', 'shell')
+    $env:YAWBLE_RUN_LINES_BY_CALLER = $null
+    Check 'npm ci step line: none when the caller reports the run' (@($r.Lines | Where-Object { $_ -like '::yawble*' }).Count) 0
+    Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue
 
     # --- recorded: npm ci is its own step in the same run ---------------------------------------------------------
     $rec = New-FakeRepo 'recorded' $true
