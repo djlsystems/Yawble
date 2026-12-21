@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HostRunDialog from '../../src/renderer/src/components/HostRunDialog.vue';
@@ -13,7 +15,7 @@ const view = (over: Partial<HostRunView> = {}): HostRunView => ({
   runId: 59, task: 'test-ref', teamId: 'tm3', team: 'Yawble Ops', state: 'running', text: 'running',
   startedAt: '2026-12-05T10:00:00Z', endedAt: null, elapsedMs: 12 * 60_000, exitCode: null, killedBy: null, timedOut: false,
   values: null, requestedBy: 'Yawble Ops/Manager', deliverable: null, waitsFor: null,
-  logPath: null, lines: ['buildingâ€¦', 'running tests'], failures: [], ...over,
+  logPath: null, lines: ['building...', 'running tests'], failures: [], ...over,
 });
 const report = (over: Partial<HostRunReport> = {}): HostRunReport => ({
   runId: 59, task: 'test-ref', state: 'running', startedAt: '2026-12-05T10:00:00Z', endedAt: null, elapsedMs: 12 * 60_000, usualMs: null,
@@ -56,7 +58,7 @@ describe('the report pane of a host run', () => {
     await open(view({ failures: ['Failed A.B'] }), 'error');
     expect(q('[data-test="host-run-report"]')).toBeNull();
     expect(q('[data-test="host-run-log-section"]')).toBeNull();
-    expect(q('[data-test="host-run-log"]')!.textContent).toBe('buildingâ€¦\nrunning tests');
+    expect(q('[data-test="host-run-log"]')!.textContent).toBe('building...\nrunning tests');
     expect(q('[data-test="host-run-failures"]')).not.toBeNull();
     expect(q('[data-test="host-run-error"]')).toBeNull();
   });
@@ -69,7 +71,7 @@ describe('the report pane of a host run', () => {
     const d = q('[data-test="host-run-log-section"]') as HTMLDetailsElement;
     expect(d.tagName).toBe('DETAILS');
     expect(d.open).toBe(false);
-    expect(d.querySelector('[data-test="host-run-log"]')!.textContent).toBe('buildingâ€¦\nrunning tests');
+    expect(d.querySelector('[data-test="host-run-log"]')!.textContent).toBe('building...\nrunning tests');
   });
 
   it('the log tail of the report shows when the view has no lines', async () => {
@@ -168,6 +170,35 @@ describe('the report pane of a host run', () => {
     expect(q('[data-test="host-run-summary"]')).not.toBeNull();
     expect(q('[data-test="host-run-stop"]')).toBeNull();
     expect(q('[data-test="host-run-anyway"]')).toBeNull();
+  });
+
+  it('phone and desktop width: the same markup at 375 and 1280, every section a wrapping block', async () => {
+    const full = report({
+      state: 'done', summary: 'Tests failed', progress: { done: 1, total: 2, unit: 'tests' },
+      steps: [{ name: 'a-very-long-step-name-'.repeat(8), startedAt: '2026-12-05T10:00:00Z', endedAt: '2026-12-05T10:01:00Z', durationMs: 60_000 }],
+      resultsFile: { format: 'trx', passed: 1, failed: 1, skipped: 0, failures: [{ name: 'N.'.repeat(60), message: 'm'.repeat(300) }] },
+    });
+    const shapes: string[] = [];
+    for (const width of [375, 1280]) {
+      (window as any).innerWidth = width;
+      await open(view({ state: 'done' }), full);
+      shapes.push(all('[data-test^="host-run-"]').map((e) => e.getAttribute('data-test')).join(','));
+      for (const sel of ['.hrr', '.prog', '.result', '.steps', '.failures']) expect(q(sel), `${sel} at ${width}`).not.toBeNull();
+      w?.unmount(); w = null; document.body.innerHTML = '';
+    }
+    expect(shapes[0]).toBe(shapes[1]);
+  });
+
+  it('the pane styles: a wrapping layout under 760px and theme variables only, so light and dark both read', () => {
+    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/HostRunReport.vue'), 'utf8');
+    const css = src.slice(src.indexOf('<style'));
+    expect(css).toContain('@media (max-width: 759.98px)');
+    expect(css).toMatch(/\.bar \{ flex-basis: 100%; \}/);
+    expect(css).toMatch(/\.steps li \{ overflow-wrap: anywhere; \}/);
+    expect(css).toMatch(/\.failures ul \{[^}]*overflow-wrap: anywhere/);
+    expect(css).toMatch(/\.result \{[^}]*flex-wrap: wrap/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+    for (const v of ['--line', '--accent', '--bad', '--ok', '--muted', '--code-bg']) expect(css).toContain(`var(${v})`);
   });
 
   it('a running run reads the report again on every poll', async () => {
