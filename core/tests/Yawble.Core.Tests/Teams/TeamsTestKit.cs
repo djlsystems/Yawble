@@ -89,6 +89,21 @@ internal static class AgentGit
     /// <summary>Host git with extra environment (a temporary GIT_INDEX_FILE, say), for building test branches.</summary>
     public static string HostWithEnv(string cwd, IReadOnlyDictionary<string, string> env, params string[] args)
     {
+        for (var attempt = 1; ; attempt++)
+        {
+            var r = HostWithEnvOnce(cwd, env, args);
+            if (r.ExitCode == 0 || attempt >= TransportAttempts || !HostGit.IsTransportFailure(r.Stderr))
+            {
+                if (r.ExitCode != 0) SandboxGit.SkipIfShCouldNotStart(r.Stderr);
+                Assert.True(r.ExitCode == 0, $"git {string.Join(' ', args)} failed ({r.ExitCode}): {r.Stderr}");
+                return r.Stdout;
+            }
+            Thread.Sleep(TimeSpan.FromSeconds(attempt));
+        }
+    }
+
+    private static GitResult HostWithEnvOnce(string cwd, IReadOnlyDictionary<string, string> env, string[] args)
+    {
         var psi = new ProcessStartInfo("git") { WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         psi.Environment.Clear();
         psi.Environment["PATH"] = Environment.GetEnvironmentVariable("PATH");
@@ -107,9 +122,7 @@ internal static class AgentGit
         var stdout = p.StandardOutput.ReadToEnd();
         var stderr = p.StandardError.ReadToEnd();
         p.WaitForExit();
-        if (p.ExitCode != 0) SandboxGit.SkipIfShCouldNotStart(stderr);
-        Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)} failed ({p.ExitCode}): {stderr}");
-        return stdout.ReplaceLineEndings("\n").TrimEnd();
+        return new GitResult(p.ExitCode, stdout.ReplaceLineEndings("\n").TrimEnd(), stderr.ReplaceLineEndings("\n").TrimEnd());
     }
 
     /// <summary>The host's view, for assertions: plain git with no config from anywhere.</summary>
