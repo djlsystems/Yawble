@@ -17,7 +17,7 @@ public class SecretSealTests
     [
         new(SecretItem.TeamEnvKind, "DB_PASSWORD", "", "pw-Zx9!distinct-value-1"),
         new(SecretItem.ConnectionKind, "Stripe", "token", "sk_live_distinct_value_2"),
-        new(SecretItem.IntegrationTokenKind, "GitHub", "refresh_token", "gho_distinct_value_3 Ã©â‚¬"),
+        new(SecretItem.IntegrationTokenKind, "GitHub", "refresh_token", "gho_distinct_value_3 é€"),
     ];
 
     // Small Argon2id costs keep the many tamper cases fast; the default costs have their own test.
