@@ -164,6 +164,32 @@ public sealed class LogServiceTests : IDisposable
     }
 
     [Fact]
+    public void TheDayFilter_IsALocalDayGivenAsInstants()
+    {
+        // 22:00 on 11 Nov at UTC-5 is already the 12th in UTC; the last tick of the local day and the first of the next.
+        Exec("INSERT INTO audit_log (at, via, method, outcome) VALUES (@a, 'app', 'late', 'done'), (@b, 'app', 'lastTick', 'done'), (@c, 'app', 'nextDay', 'done');",
+            ("@a", "2026-11-12T03:00:00.0000000+00:00"), ("@b", "2026-11-12T04:59:59.9999999+00:00"), ("@c", "2026-11-12T05:00:00.0000000+00:00"));
+        string[] Methods(string from, string to) => Rows(Q(new LogQuery("audit", From: from, To: to))).Select(r => r["method"]!.GetValue<string>()).Order().ToArray();
+
+        // The window sends the local midnights as UTC instants (UTC-5), the end of the day to the millisecond.
+        Assert.Equal(["late", "lastTick", "teams.setEnv"].Order(), Methods("2026-11-11T05:00:00.000Z", "2026-11-12T04:59:59.999Z"));
+        // The same day with an offset instead of Z.
+        Assert.Equal(["late", "lastTick", "teams.setEnv"].Order(), Methods("2026-11-11T00:00:00-05:00", "2026-11-11T23:59:59.999-05:00"));
+        // A zoneless bound is still read as UTC.
+        Assert.Equal(["teams.pause", "teams.setEnv"].Order(), Methods("2026-11-10T00:00:00", "2026-11-11T23:59:59.9999999"));
+    }
+
+    [Fact]
+    public void TheBoundOfADayFilter_IsUtcText_AndAToReachesTheEndOfItsPrecision()
+    {
+        Assert.Equal("2026-11-11T05:00:00.0000000+00:00", LogService.Bound("2026-11-11T00:00:00-05:00", false));
+        Assert.Equal("2026-11-12T04:59:59.9999999+00:00", LogService.Bound("2026-11-12T04:59:59.999Z", true));
+        Assert.Equal("2026-11-12T04:59:59.9990000+00:00", LogService.Bound("2026-11-12T04:59:59.999Z", false));
+        Assert.Null(LogService.Bound(null, true));
+        Assert.Equal("not a time", LogService.Bound("not a time", true));
+    }
+
+    [Fact]
     public void PagesFollowOneSnapshot_AndSayWhereTheNextStarts()
     {
         var first = Q(new LogQuery("audit", Limit: 2));

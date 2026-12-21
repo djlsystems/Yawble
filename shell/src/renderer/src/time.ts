@@ -47,6 +47,14 @@ export function localMidnight(ymd: string): Date | null {
   return d;
 }
 
+/** The last millisecond of a 'YYYY-MM-DD' local day (the next local midnight less 1 ms, so a 23h or 25h day is exact). null for bad input. */
+export function localDayEnd(ymd: string): Date | null {
+  const start = localMidnight(ymd);
+  if (!start) return null;
+  const next = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1, 0, 0, 0, 0);
+  return new Date(next.getTime() - 1);
+}
+
 /** The value a <input type="datetime-local"> holds for the instant: local 'YYYY-MM-DDTHH:mm'. '' for bad input. */
 export function localInput(instant: Instant): string {
   const d = toDate(instant);

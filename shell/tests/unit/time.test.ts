@@ -97,6 +97,14 @@ describe('time module (viewer local zone, TZ=America/New_York)', () => {
     expect(t.relative(now - 90 * 86400_000)).toBe(t.date(now - 90 * 86400_000));
   });
 
+  it('localDayEnd is the last millisecond of the local day, also on the 23h and 25h days', async () => {
+    const t = await T();
+    expect(t.localDayEnd('2026-12-20')!.toISOString()).toBe('2026-12-21T04:59:59.999Z');
+    expect(t.localDayEnd('2026-03-08')!.toISOString()).toBe('2026-03-09T03:59:59.999Z'); // 23h day: 05:00Z to 04:00Z
+    expect(t.localDayEnd('2026-11-01')!.toISOString()).toBe('2026-11-02T04:59:59.999Z'); // 25h day: 04:00Z to 05:00Z
+    expect(t.localDayEnd('2026-02-30')).toBeNull();
+  });
+
   it('relative across local midnight counts elapsed time, not calendar days', async () => {
     const t = await T();
     // 23:50 EST on the 19th to 00:10 EST on the 20th is 20 minutes
