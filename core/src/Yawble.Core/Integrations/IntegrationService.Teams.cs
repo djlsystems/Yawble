@@ -42,6 +42,7 @@ public sealed partial class IntegrationService
             "DELETE FROM watches WHERE team_id = $t;",
             // Host tasks (0027): the team's definitions and their approvals; run records stay (task_id goes NULL).
             "DELETE FROM host_task_approvals WHERE task_id IN (SELECT id FROM host_tasks WHERE team_id = $t);",
+            "DELETE FROM host_task_needs WHERE task_id IN (SELECT id FROM host_tasks WHERE team_id = $t);",
             "DELETE FROM host_tasks WHERE team_id = $t;",
             // Network asks (0039): waiting or answered, they were about this team's members.
             "DELETE FROM network_asks WHERE team_id = $t;",
@@ -49,6 +50,8 @@ public sealed partial class IntegrationService
             "DELETE FROM team_network_allows WHERE team_id = $t;",
             // The team's folder list (0064): a later team with the same name starts with none.
             "DELETE FROM team_folders WHERE team_id = $t;",
+            // The team's "Ready on this computer" checklist (0117).
+            "DELETE FROM team_ready_items WHERE team_id = $t;",
             // Tool asks (0040) and what happened to them.
             "DELETE FROM tool_ask_events WHERE ask_id IN (SELECT id FROM tool_asks WHERE team_id = $t);",
             "DELETE FROM tool_asks WHERE team_id = $t;",

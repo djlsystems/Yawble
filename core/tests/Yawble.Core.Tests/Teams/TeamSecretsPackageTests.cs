@@ -344,7 +344,7 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(file, path);
         var target = await Destination();
 
-        var importOp = target.Engine.StartImport(file, null, new ImportSecrets(Pass));
+        var importOp = target.Engine.StartImport(file, null, secrets: new ImportSecrets(Pass));
         await Done(target, importOp);
 
         var team = Assert.Single(await target.Engine.TeamsAsync(Ct));

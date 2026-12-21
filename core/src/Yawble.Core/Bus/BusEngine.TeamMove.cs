@@ -35,6 +35,9 @@ public sealed partial class BusEngine
             var runs = _store.TeamMembers(key.TeamId).Count(m => _active.Values.Any(a => a.Context.Member.Id == m.Id));
             long bytes = 0;
             int repos = 0, tables = 0;
+            var repoNames = new List<string>();
+            TeamNeeds needs;
+            using (var nc = Db.OpenReadOnly(_store.ConnectionString)) needs = TeamCarry.Needs(nc, key.TeamId);
             if (_store.AppDataRoot is { } root)
             {
                 using var c = Db.OpenReadOnly(_store.ConnectionString);
@@ -45,17 +48,17 @@ public sealed partial class BusEngine
                 if (teamRoot is not null)
                 {
                     if (c.ScalarString("SELECT path FROM team_repos WHERE team_id = $t;", ("$t", key.TeamId)) is { Length: > 0 } main
-                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); }
-                    using var cmd = c.Command("SELECT path FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
+                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); repoNames.Add("main"); }
+                    using var cmd = c.Command("SELECT path, name FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
                         var path = StoredPaths.Whole(teamRoot, r.GetString(0));
-                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); }
+                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); repoNames.Add(r.GetString(1)); }
                     }
                 }
             }
-            return new MovePreview(bytes, runs, repos, tables);
+            return new MovePreview(bytes, runs, repos, tables) { Needs = needs, RepoNames = repoNames };
         }, ct);
 
     private static long SizeOf(string? dir)
@@ -73,4 +76,11 @@ public sealed partial class BusEngine
 }
 
 /// <summary>teams.movePreview as the source: bytesEstimate, runsNow, repos, tables.</summary>
-public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables);
+public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables)
+{
+    /// <summary>What the team needs on the computer it moves to (as the package's manifest will say), for the target's dependency check.</summary>
+    public TeamNeeds Needs { get; init; } = new();
+
+    /// <summary>The repositories the package will carry, by the name a program gives ("main" for the team's own).</summary>
+    public IReadOnlyList<string> RepoNames { get; init; } = [];
+}

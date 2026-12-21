@@ -848,6 +848,11 @@ export interface TaskAskDetail {
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
   secrets?: TaskAskSecret[];
+  /**
+   * Asked again because the approval carried from another computer does not match here (warnings[0] then says so in
+   * one sentence). Null or absent otherwise.
+   */
+  carried?: TaskAskCarried | null;
   /** The files it reads (globs, `!` excludes); absent: the whole tree. And its descriptive fields, each absent when not set. */
   inputs?: string[] | null; usualDurationSec?: number | null; resultsFile?: string | null; printsProgress?: boolean | null; exitCodes?: string | null;
   changed?: {
@@ -1012,7 +1017,34 @@ export interface HostTaskInfo {
   runsAtOnce?: number;
   /** Its parameters, when the core sends them beside the definition (else def.params). */
   params?: TaskParam[] | null;
+  /**
+   * "waiting: <what is missing>" while it waits for a dependency on this computer (as its last check found it); it keeps
+   * its approval and runs once that is there. Null or absent when it does not wait (and from an older core).
+   */
+  waiting?: string | null;
+  /**
+   * Its approval was carried from another computer (this is that computer's name; '' when unknown) and has not matched
+   * what runs here yet. Null or absent otherwise.
+   */
+  approvalCarriedFrom?: string | null;
 }
+/**
+ * A request to run a program whose approval was carried from another computer and does not match here: the computer it
+ * was given on (null or '' when unknown) and each reason it is asked again.
+ */
+export interface TaskAskCarried { from?: string | null; reasons: string[] }
+/** What one missing dependency is about. */
+export type DependencyKind = 'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding';
+/** One thing a team needs that this computer does not have, with its plain fix. */
+export interface MissingDependency { kind: DependencyKind; name: string; fix: string }
+/** The dependency check of an import or move preview: ready when nothing is missing. */
+export interface Dependencies { ready: boolean; missing: MissingDependency[] }
+/** What one open item of the "Ready on this computer" checklist is about. */
+export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing';
+/** One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. */
+export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string }
+/** teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. */
+export interface ReadyChecklistAnswer { items: ReadyItem[] }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
  * and whether what would run changed since the cover was shown (then nothing was stored). key is confirmed back.
@@ -2760,6 +2792,8 @@ export interface ImportPreviewAnswer {
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
+  /** What this computer lacks for the team; null or absent from an older core, which checks nothing. */
+  dependencies?: Dependencies | null;
   /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
   profile?: string;
   parts?: ExportPartChoice[];

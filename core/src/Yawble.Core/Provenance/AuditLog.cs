@@ -143,6 +143,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // The names a team needs re-entered on another computer (Team settings > Secrets this team uses): never a value.
         "teams.secretsManifest",
+        // The "Ready on this computer" checklist, checked again on each read; the person changes nothing with it.
+        "teams.readyChecklist",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
         // Team keys as shown, the suggestion for a new team's name and the one-time notice (teams.setKey and

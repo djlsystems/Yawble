@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunReport, HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunReport, HostRunView, ImportPreviewAnswer, ReadyChecklistAnswer, TaskStopAnswer } from './coreTypes';
 
 /** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
 export interface BackgroundOp {
@@ -673,7 +673,9 @@ export const CORE_METHODS = {
   'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
   'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
-  'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
+  // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
+  // ready import sends no goAheadAnyway key.
+  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean }, { opId: string }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
   'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),
@@ -685,6 +687,8 @@ export const CORE_METHODS = {
   // Without on: whether it is on.
   'teams.push': m<{ teamId: TeamUid; on?: boolean }, TeamPushState>(),
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
+  // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
+  'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

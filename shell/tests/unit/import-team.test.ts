@@ -21,13 +21,20 @@ const already: ImportPreviewAnswer = {
   ...base, canImport: false, issues: [{ code: 'already_here', message: 'This team is already on this computer.', blocking: true }],
 };
 
-function mountDialog(preview: (p: any) => ImportPreviewAnswer, hold?: () => Promise<void> | void) {
+const missingGit: ImportPreviewAnswer = {
+  ...base, dependencies: { ready: false, missing: [{ kind: 'toolchain', name: 'git', fix: 'Install Git, then check again.' }] },
+};
+const allHere: ImportPreviewAnswer = { ...base, dependencies: { ready: true, missing: [] } };
+const REFUSAL = 'This computer is missing what the team needs (1: git). Fix it and check again, or go ahead anyway.';
+const refusal = () => Object.assign(new Error(`CoreRpcError[dependencies_missing]: ${REFUSAL}`), { code: 'dependencies_missing' });
+
+function mountDialog(preview: (p: any) => ImportPreviewAnswer | Promise<ImportPreviewAnswer>, hold?: (p: any) => Promise<void> | void) {
   const calls: { method: string; params: any }[] = [];
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
       if (method === 'teams.importPreview') return preview(params);
-      if (method === 'teams.importStart') { await hold?.(); return { opId: 'op1' }; }
+      if (method === 'teams.importStart') { await hold?.(params); return { opId: 'op1' }; }
       throw new Error(`unexpected ${method}`);
     },
     onEvent: () => () => {},
@@ -145,5 +152,133 @@ describe('Import team', () => {
     expect(w.find('[data-test=import-name]').exists()).toBe(false);
     expect(applyDisabled(w)).toBe(true);
     expect(of('teams.importStart')).toEqual([]);
+  });
+});
+
+describe('Import team: what this computer is missing', () => {
+  const pickIn = async (w: VueWrapper) => { await w.get('[data-test=import-pick]').trigger('click'); await flushPromises(); };
+  const held = (w: VueWrapper, t: string) => (w.get(`[data-test=${t}]`).element as HTMLButtonElement).disabled;
+
+  it('lists each missing thing with its fix and holds Import while something is missing', async () => {
+    const { w } = mountDialog(() => missingGit);
+    await pickIn(w);
+    const items = w.findAll('[data-test=dependency-item]');
+    expect(items).toHaveLength(1);
+    expect(items[0].get('[data-test=dependency-name]').text()).toBe('git');
+    expect(items[0].get('[data-test=dependency-fix]').text()).toBe('Install Git, then check again.');
+    expect(held(w, 'dependency-recheck')).toBe(false);
+    expect(held(w, 'dependency-go-ahead')).toBe(false);
+    expect(applyDisabled(w)).toBe(true);
+  });
+
+  it('Check again asks the preview again and clears the list once all is there', async () => {
+    let answer = missingGit;
+    const { w, of } = mountDialog(() => answer);
+    await pickIn(w);
+    expect(w.findAll('[data-test=dependency-item]')).toHaveLength(1);
+    answer = allHere;
+    await w.get('[data-test=dependency-recheck]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importPreview')).toHaveLength(2);
+    expect(w.findAll('[data-test=dependency-item]')).toHaveLength(0);
+    expect(w.find('[data-test=dependency-go-ahead]').exists()).toBe(false);
+    expect(w.get('[data-test=dependency-ready]').text()).toContain('Everything the team needs');
+    expect(applyDisabled(w)).toBe(false);
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
+  });
+
+  it('holds both buttons while Check again or the start is in flight', async () => {
+    let releasePreview: () => void = () => {};
+    let slow = false;
+    let releaseStart: () => void = () => {};
+    const { w } = mountDialog(
+      () => (slow ? new Promise<ImportPreviewAnswer>((r) => { releasePreview = () => r(missingGit); }) : missingGit),
+      () => new Promise<void>((r) => { releaseStart = r; }),
+    );
+    await pickIn(w);
+    slow = true;
+    await w.get('[data-test=dependency-recheck]').trigger('click');
+    await flushPromises();
+    expect(held(w, 'dependency-recheck')).toBe(true);
+    expect(held(w, 'dependency-go-ahead')).toBe(true);
+    releasePreview();
+    await flushPromises();
+    expect(held(w, 'dependency-go-ahead')).toBe(false);
+    await w.get('[data-test=dependency-go-ahead]').trigger('click');
+    await flushPromises();
+    expect(held(w, 'dependency-recheck')).toBe(true);
+    expect(held(w, 'dependency-go-ahead')).toBe(true);
+    releaseStart();
+    await flushPromises();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('Go ahead anyway starts the import with goAheadAnyway: true, and the chosen name', async () => {
+    const { w, of } = mountDialog((p) => (p.name === 'Beta' ? { ...missingGit, finalName: 'Beta' } : { ...clash, dependencies: missingGit.dependencies }));
+    await pickIn(w);
+    expect(held(w, 'dependency-go-ahead')).toBe(true); // the taken name still blocks
+    await w.get('[data-test=import-name]').setValue('Beta');
+    await settle();
+    await w.get('[data-test=dependency-go-ahead]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Beta', goAheadAnyway: true });
+    expect(w.emitted('started')).toHaveLength(1);
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('a ready computer shows no list and Import sends no goAheadAnyway key', async () => {
+    const { w, of } = mountDialog(() => allHere);
+    await pickIn(w);
+    expect(w.find('[data-test=dependency-list]').exists()).toBe(false);
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
+    expect('goAheadAnyway' in of('teams.importStart')[0].params).toBe(false);
+  });
+
+  it('a dependencies_missing refusal is shown in plain words with the list and both buttons, and the dialog stays open', async () => {
+    let answer = allHere;
+    const { w, of } = mountDialog(() => answer, (p) => { if (!p.goAheadAnyway) { answer = missingGit; throw refusal(); } });
+    await pickIn(w);
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=import-dependencies-refused]').text()).toBe(REFUSAL);
+    expect(w.find('[data-test=import-failure]').exists()).toBe(false);
+    expect(of('teams.importPreview')).toHaveLength(2);
+    expect(w.findAll('[data-test=dependency-item]')).toHaveLength(1);
+    expect(w.find('[data-test=dependency-recheck]').exists()).toBe(true);
+    expect(w.emitted('close')).toBeUndefined();
+    await w.get('[data-test=dependency-go-ahead]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importStart').at(-1)!.params).toEqual({ path: 'C:\\x\\alpha.yawble-team', goAheadAnyway: true });
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('Check again clears the refusal', async () => {
+    let answer = allHere;
+    const { w } = mountDialog(() => answer, () => { answer = missingGit; throw refusal(); });
+    await pickIn(w);
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=import-dependencies-refused]').exists()).toBe(true);
+    answer = allHere;
+    await w.get('[data-test=dependency-recheck]').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-test=import-dependencies-refused]').exists()).toBe(false);
+    expect(w.findAll('[data-test=dependency-item]')).toHaveLength(0);
+  });
+
+  it('an older core (no dependencies, or null) shows nothing and imports as before', async () => {
+    for (const answer of [base, { ...base, dependencies: null }]) {
+      const { w, of } = mountDialog(() => answer);
+      await pickIn(w);
+      expect(w.find('[data-test=dependency-list]').exists()).toBe(false);
+      expect(applyDisabled(w)).toBe(false);
+      await w.get('[data-test=import-apply]').trigger('click');
+      await flushPromises();
+      expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
+    }
   });
 });

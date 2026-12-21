@@ -94,9 +94,10 @@ public sealed partial class BusEngine
             }
             try
             {
+                var pins = await CarriedPinsAsync(teamId, ct);
                 // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
                 var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
-                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, options, packaged), ct);
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, pins, options, packaged), ct);
                 Log($"team {team.Name}: exported to {destFile}");
                 ReportPackage("export", "done", 100);
                 return result;
@@ -119,6 +120,23 @@ public sealed partial class BusEngine
             ReportPackage("export", EndStep(e), PackageProgressNow?.Percent ?? 0);
             throw;
         }
+    }
+
+    /// <summary>
+    /// The pins of the team's host program approvals an export carries, by the entry's name. Null: the host programs'
+    /// own (<see cref="Tasks.HostTaskService.CarriedPinAsync"/>); tests give their own.
+    /// </summary>
+    public Func<long, CancellationToken, Task<IReadOnlyDictionary<string, Tasks.CarriedPin>>>? CarriedPinsOf { get; set; }
+
+    /// <summary>The pin of each program's standing approval that still covers what would run; read outside the gate (it runs git).</summary>
+    private async Task<IReadOnlyDictionary<string, Tasks.CarriedPin>> CarriedPinsAsync(long teamId, CancellationToken ct)
+    {
+        if (CarriedPinsOf is { } of) return await of(teamId, ct);
+        var pins = new Dictionary<string, Tasks.CarriedPin>(StringComparer.OrdinalIgnoreCase);
+        if (Integrations?.HostTasks?.Service is not { } service) return pins;
+        foreach (var task in service.Store.Tasks(teamId))
+            if (await service.CarriedPinAsync(task, ct) is { } pin) pins[task.Def.Name] = pin;
+        return pins;
     }
 
     /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>
@@ -279,10 +297,12 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Imports the package: the team lands paused, under <paramref name="newName"/> when one is given. Refused while the preview
-    /// has a blocking issue (the same name, the same uid, a branch part another team has, a newer file).
+    /// has a blocking issue (the same name, the same uid, a branch part another team has, a newer file), and while this
+    /// computer is missing what the team needs (<see cref="TeamDependencyCheck.MissingCode"/>) unless
+    /// <paramref name="goAheadAnyway"/>. Afterwards the team's "Ready on this computer" checklist is written.
     /// </summary>
-    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null) =>
-        ImportCoreAsync(file, newName, ct, null, secrets);
+    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false) =>
+        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets);
 
     /// <summary>
     /// Checks a passphrase against the sealed secrets of the package at <paramref name="file"/> (teams.importCheckPassphrase): nothing is
@@ -295,9 +315,12 @@ public sealed partial class BusEngine
             catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
         }, ct);
 
-    private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets)
+    private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets)
     {
+        // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
+        var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway), ct);
         var result = await ImportGatedAsync(file, newName, ct, op, secrets);
+        await Task.Run(() => WriteArrivalChecklist(result, needs), CancellationToken.None);
         if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
         // The integration tokens are test-called once the team is here (outside the gate: the call goes out over the network).
         var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
@@ -375,20 +398,23 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Starts an import in the background and returns its op id at once. Refused as "busy" while another import runs.
-    /// The team lands paused.
+    /// The team lands paused. Refused at once, before anything starts, while this computer is missing what the team needs
+    /// (<see cref="TeamDependencyCheck.MissingCode"/>) unless <paramref name="goAheadAnyway"/>.
     /// </summary>
-    public string StartImport(string file, string? newName, ImportSecrets? secrets = null)
+    public string StartImport(string file, string? newName, bool goAheadAnyway = false, ImportSecrets? secrets = null)
     {
         if (string.IsNullOrWhiteSpace(file)) throw new BusRefusal("bad_path", "say which file to import");
+        // Checked here so the refusal is the start's answer; the background import does not ask again.
+        if (CheckArrival(file, goAheadAnyway) is not null) goAheadAnyway = true;
         var label = string.IsNullOrWhiteSpace(newName) ? Path.GetFileNameWithoutExtension(file) : newName.Trim();
         var op = BackgroundOps.Start("import", null, label, file);
         ObserveGitWarnings();
         Log($"import {label}: started, from {file}");
-        _ = Task.Run(() => RunImportAsync(op, file, newName, label, secrets));
+        _ = Task.Run(() => RunImportAsync(op, file, newName, label, goAheadAnyway, secrets));
         return op.Id;
     }
 
-    private async Task RunImportAsync(PackageOps.Entry op, string file, string? newName, string label, ImportSecrets? secrets)
+    private async Task RunImportAsync(PackageOps.Entry op, string file, string? newName, string label, bool goAheadAnyway, ImportSecrets? secrets)
     {
         var watch = Stopwatch.StartNew();
         try
@@ -402,7 +428,7 @@ public sealed partial class BusEngine
                 BackgroundOps.Update(op, e => { e.Total = total; e.Step = "checking"; });
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { /* the import itself says what is wrong with the file */ }
-            var result = await ImportCoreAsync(file, newName, op.Token, op, secrets);
+            var result = await ImportCoreAsync(file, newName, op.Token, op, goAheadAnyway, secrets);
             BackgroundOps.Update(op, e => { e.TeamId = result.TeamId; e.TeamName = result.Name; });
             BackgroundOps.End(op, "done", null, size, teamPaused: true);
             Log($"import {result.Name}: done, {size} bytes read, {Seconds(watch)}");

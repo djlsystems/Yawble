@@ -120,14 +120,17 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     }
                     if (message["role"]?.GetValue<string>() != "target" || target is null)
                         throw new MoveRefusal("not_legal", "the role of a preview is source or target");
+                    // The source preview's needs and repoNames, relayed: the target checks its dependencies before anything is paused.
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
-                                 moveId, message["includeSecrets"] is JsonValue inc && inc.TryGetValue<bool>(out var includeSecrets) && includeSecrets))
+                                 moveId, message["includeSecrets"] is JsonValue inc && inc.TryGetValue<bool>(out var includeSecrets) && includeSecrets,
+                                 NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList()))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
-                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>());
+                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
@@ -145,5 +148,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
             audit?.Invoke($"{type} move {moveId}: refused ({e.Code}): {e.Message}");
         }
         return answer;
+    }
+
+    /// <summary>A preview message's needs object, or null when it has none (an older cloud); one that cannot be read is refused.</summary>
+    private static TeamNeeds? NeedsOf(JsonNode? node)
+    {
+        if (node is not JsonObject o) return null;
+        try { return TeamNeeds.Parse(o.ToJsonString()); }
+        catch (System.Text.Json.JsonException) { throw new MoveRefusal("bad_request", "the needs of the preview cannot be read"); }
     }
 }
