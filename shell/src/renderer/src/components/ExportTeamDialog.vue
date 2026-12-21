@@ -218,10 +218,9 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
         <label v-if="several" class="pick-all small"><input type="checkbox" data-test="export-all" :checked="allTicked" @change="toggleAll" /> All teams</label>
         <ul class="teams" data-test="export-diagnostics">
           <li v-for="t in teams" :key="t.id">
-            <label v-if="several"><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
-            <strong v-else>{{ t.name }}</strong>
-            <span v-if="diagnostics[t.id]" class="small muted" :data-test="`export-diagnostics-${t.id}`"> {{ diagnosticsLine(diagnostics[t.id]) }}</span>
-            <span v-if="estimateText(bytesOf(t.id))" class="small muted" :data-test="`export-estimate-${t.id}`"> {{ estimateText(bytesOf(t.id)) }}</span>
+            <label v-if="several" class="team-name"><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
+            <strong v-else class="team-name">{{ t.name }}</strong>
+            <span v-if="diagnostics[t.id]" class="team-counts small muted" :data-test="`export-diagnostics-${t.id}`">{{ diagnosticsLine(diagnostics[t.id]) }}</span>
           </li>
         </ul>
         <fieldset class="profiles" data-test="export-profiles">
@@ -235,9 +234,9 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
         <fieldset v-if="partsList.length" class="parts" data-test="export-parts">
           <legend class="small muted">Also include</legend>
           <div v-for="p in partsList" :key="p.key" class="part" :data-test="`export-part-row-${p.key}`">
-            <label><input type="checkbox" v-model="partOn[p.key]" :data-test="`export-part-${p.key}`" /> {{ partLabel(p) }}</label>
-            <span v-if="p.estimateBytes > 0" class="small muted"> · {{ sizeText(p.estimateBytes) }}</span>
-            <label v-if="p.hasDays" class="days small muted">last
+            <label class="part-label"><input type="checkbox" v-model="partOn[p.key]" :data-test="`export-part-${p.key}`" /> {{ partLabel(p) }}</label>
+            <span v-if="p.estimateBytes > 0" class="part-size small muted">· {{ sizeText(p.estimateBytes) }}</span>
+            <label v-if="p.hasDays" class="days small muted"><span v-if="(partDays[p.key] ?? '').trim()" data-test="export-days-last">last</span>
               <input v-model="partDays[p.key]" class="days-box" inputmode="numeric" placeholder="all" :disabled="!partOn[p.key]" :data-test="`export-days-${p.key}`" :aria-label="`${partLabel(p)}: last days`" :aria-invalid="daysBad(p)" />
               days
             </label>
@@ -248,9 +247,10 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
           <legend class="small muted">Large files in member homes</legend>
           <template v-for="t in homeTeams" :key="t.id">
             <div v-if="several" class="small muted">{{ t.name }}</div>
-            <label v-for="h in homeFilesOf(t.id)" :key="h.path" class="part">
+            <label v-for="h in homeFilesOf(t.id)" :key="h.path" class="home-file">
               <input type="checkbox" :checked="homeOn.has(homeKey(t.id, h.path))" :data-test="`export-home-${t.id}-${h.path}`" @change="toggleHome(t.id, h.path)" />
-              {{ h.path }} <span class="small muted"> · {{ h.member }} · {{ sizeText(h.bytes) }}</span>
+              <span class="home-path">{{ h.path }}</span>
+              <span class="home-meta small muted">{{ h.member }} · {{ sizeText(h.bytes) }}</span>
             </label>
           </template>
         </fieldset>
@@ -309,9 +309,22 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
 .teams, .states { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .states li { word-break: break-word; }
 .profiles, .parts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.part { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-word; }
+.part { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; word-break: break-word; }
+.part-label { flex: 1 1 auto; min-width: 0; }
+.part-size { white-space: nowrap; }
+.teams li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.team-name { min-width: 0; word-break: break-word; }
+.team-counts { min-width: 0; }
+.home-file { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; align-items: baseline; }
+.home-file input { grid-row: 1; grid-column: 1; }
+.home-path { grid-row: 1; grid-column: 2; overflow-wrap: anywhere; line-height: 1.3; }
+.home-meta { grid-row: 2; grid-column: 2; }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.days { margin-left: auto; }
+.days { margin-left: auto; display: inline-flex; gap: 4px; align-items: baseline; }
 .days-box { width: 5em; }
+@media (max-width: 600px) {
+  .part-label { flex-basis: 100%; }
+  .days { margin-left: 0; }
+}
 .bar { width: 120px; height: 8px; vertical-align: middle; margin-left: 6px; }
 </style>

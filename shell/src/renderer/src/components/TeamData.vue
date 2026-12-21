@@ -7,6 +7,7 @@ import { confirmDialog } from '../confirm';
 import { useBusy } from '../busy';
 import { readOnly } from '../remoteAccess';
 import { estimateText } from '../exportTeams';
+import { usePhone } from '../phone';
 import LoadingNote from './LoadingNote.vue';
 
 /**
@@ -14,7 +15,8 @@ import LoadingNote from './LoadingNote.vue';
  * kind (size, count; "other home" lists its largest), per member (home, clone, worktrees, profiles, temp) and the export
  * profiles (what each includes, the estimated size). A member that is not running has Remove buttons for its temp folders,
  * profiles and worktrees: each asks once with the size, then calls teams.dataCleanup and reads the diagnostics again. The core
- * refuses a member that runs (busy); its words are shown as they are. Works the same in the remote view.
+ * refuses a member that runs (busy); its words are shown as they are. Works the same in the remote view. On a phone the
+ * members are a stacked card each (name, a label: value line per size, its clean-up buttons) instead of the table.
  */
 const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -34,8 +36,18 @@ async function load() {
 }
 onMounted(() => { void load(); });
 
-/** "17.2 GB", "3 MB", "12 KB"; "0 KB" for nothing. */
-const size = (bytes: number): string => estimateText(bytes).replace(/^about /, '') || '0 KB';
+/** "17.2 GB", "3 MB", "12 KB" (1 to 1023 bytes are "1 KB"); "0" for nothing, never "1 KB". */
+const size = (bytes: number): string =>
+  typeof bytes !== 'number' || !isFinite(bytes) || bytes <= 0 ? '0' : estimateText(bytes).replace(/^about /, '');
+
+const phone = usePhone();
+const SIZES: { key: string; label: string; bytes: (m: DataMemberRow) => number }[] = [
+  { key: 'home', label: 'Home', bytes: (m) => m.homeBytes },
+  { key: 'clone', label: 'Clone', bytes: (m) => m.cloneBytes },
+  { key: 'worktrees', label: 'Worktrees', bytes: (m) => m.worktreeBytes },
+  { key: 'profiles', label: 'Profiles', bytes: (m) => m.profileBytes },
+  { key: 'temp', label: 'Temp', bytes: (m) => m.tempBytes },
+];
 
 const KINDS: Record<DataFileKind, string> = {
   documents: 'Documents', bundles: 'Git bundles', clones: 'Clones', worktrees: 'Worktrees', profiles: 'Profiles', temp: 'Temp folders',
@@ -112,18 +124,35 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
 
       <h4>Members</h4>
       <p v-if="!data.members.length" class="muted" data-test="data-members-empty">The team has no members yet.</p>
+      <ul v-else-if="phone" class="member-cards" data-test="data-member-cards">
+        <li v-for="m in data.members" :key="m.member" class="member-card" :data-test="`data-member-${m.member}`">
+          <div class="card-name">{{ m.member }} <span v-if="m.running" class="chip on">running</span></div>
+          <dl class="card-sizes">
+            <div v-for="s in SIZES" :key="s.key" class="card-size" :data-test="`data-member-${m.member}-${s.key}`"><dt>{{ s.label }}</dt><dd class="num">{{ size(s.bytes(m)) }}</dd></div>
+          </dl>
+          <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
+            <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+            <template v-else>
+              <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+                :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
+            </template>
+          </div>
+        </li>
+      </ul>
       <div v-else class="scroll"><table data-test="data-members">
-        <thead><tr><th>Member</th><th class="num">Home</th><th class="num">Clone</th><th class="num">Worktrees</th><th class="num">Profiles</th><th class="num">Temp</th><th>Clean up</th></tr></thead>
+        <thead><tr><th>Member</th><th v-for="s in SIZES" :key="s.key" class="num">{{ s.label }}</th><th>Clean up</th></tr></thead>
         <tbody>
           <tr v-for="m in data.members" :key="m.member" :data-test="`data-member-${m.member}`">
             <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span></td>
-            <td class="num">{{ size(m.homeBytes) }}</td><td class="num">{{ size(m.cloneBytes) }}</td><td class="num">{{ size(m.worktreeBytes) }}</td>
-            <td class="num">{{ size(m.profileBytes) }}</td><td class="num">{{ size(m.tempBytes) }}</td>
+            <td v-for="s in SIZES" :key="s.key" class="num" :data-test="`data-member-${m.member}-${s.key}`">{{ size(s.bytes(m)) }}</td>
             <td class="actions">
-              <template v-if="!m.running">
-                <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
-                  :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
-              </template>
+              <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
+                <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+                <template v-else>
+                  <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+                    :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
+                </template>
+              </div>
             </td>
           </tr>
         </tbody>
@@ -146,12 +175,21 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
 h4 { margin: 8px 0 0; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
-th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; vertical-align: middle; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 tfoot td { font-weight: 600; }
 .largest ul { margin: 2px 0 0; padding-left: 18px; }
 .path { word-break: break-all; }
-.actions { display: flex; gap: 4px; flex-wrap: wrap; }
+/* The cell stays a table cell (a flex td leaves its row): the buttons line up inside it, on one line. */
+.cleanup { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+.member-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.member-card { border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.card-name { font-weight: 600; overflow-wrap: anywhere; }
+.card-sizes { margin: 4px 0; padding: 0; }
+.card-size { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 13px; }
+.card-size dt { color: var(--muted); }
+.card-size dd { margin: 0; }
+.member-card .cleanup { flex-wrap: wrap; }
 .ghost { border: 0; background: transparent; color: var(--accent); padding: 2px 4px; }
 .ghost:disabled { color: var(--muted); }
 .profiles { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; }
