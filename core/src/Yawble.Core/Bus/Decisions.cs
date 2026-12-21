@@ -89,18 +89,32 @@ public sealed record OldDecision(Message Question, string DeliverableState, Date
         _ => "expired",
     };
 
-    /// <summary>What the person is asked before an answer reopens the deliverable (and the refusal's text without reopen).</summary>
-    public string ReopenQuestion => ReopenText(EndedAt);
+    /// <summary>
+    /// What the person is asked before an answer reopens the deliverable (and the refusal's text without reopen). It says
+    /// how long ago it ended, never a date: a calendar day depends on the reader's zone, and the row carries endedAt.
+    /// </summary>
+    public string ReopenQuestion(DateTimeOffset now) => ReopenText(EndedAt, now);
 
-    public static string ReopenText(DateTimeOffset endedAt) =>
-        $"This deliverable ended on {endedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}. Reopen it and wake the Manager?";
+    public static string ReopenText(DateTimeOffset endedAt, DateTimeOffset now) =>
+        $"This deliverable ended {Ago(now - endedAt)}. Reopen it and wake the Manager?";
 
-    /// <summary>"asked 24 days ago, deliverable expired 2026-11-20".</summary>
-    public string Age(DateTimeOffset now)
+    /// <summary>
+    /// "asked 24 days ago, deliverable expired 19 days ago": elapsed time only, never "today" or a date. Whether it was
+    /// asked today is the viewer's calendar day, which the shell decides from the row's at.
+    /// </summary>
+    public string Age(DateTimeOffset now) => $"asked {Ago(now - Question.OccurredAt)}, deliverable {DeliverableState} {Ago(now - EndedAt)}";
+
+    /// <summary>"less than an hour ago", "1 hour ago", "5 hours ago", "1 day ago", "24 days ago".</summary>
+    public static string Ago(TimeSpan elapsed)
     {
-        var days = (int)Math.Floor((now - Question.OccurredAt).TotalDays);
-        var asked = days switch { <= 0 => "asked today", 1 => "asked 1 day ago", _ => $"asked {days} days ago" };
-        return $"{asked}, deliverable {DeliverableState} {EndedAt.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}";
+        if (elapsed < TimeSpan.FromHours(1)) return "less than an hour ago";
+        if (elapsed < TimeSpan.FromDays(1))
+        {
+            var hours = (int)elapsed.TotalHours;
+            return hours == 1 ? "1 hour ago" : $"{hours} hours ago";
+        }
+        var days = (int)elapsed.TotalDays;
+        return days == 1 ? "1 day ago" : $"{days} days ago";
     }
 }
 

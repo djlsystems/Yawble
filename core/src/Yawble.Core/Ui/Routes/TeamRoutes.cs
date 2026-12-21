@@ -106,20 +106,39 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // nothing -> { canImport, team, finalName, suggestedName, issues: [{code, message, blocking}], counts, repos, secrets }; a blocking
         // issue (the same name, the same team already here) is settled by a new name, which the next preview checks. importApply:
         // { path, name? } -> { teamId, name, key, needs }; the team lands paused. All three touch files the caller names: full viewers only.
-        routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct)));
-        // exportEstimate: { teamId } -> { bytes, files, leftOut: [{rule, count, bytes}] }: what an export would hold, from the same walk, nothing written.
-        routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct)));
+        // Every export takes { profile?, parts? }: profile "essentials" (the default when missing), parts [{ key, days?, files? }] with
+        // key closedDeliverables, transcripts, scriptRuns, hostRuns, logs or homeFiles; days a whole number of days back, or null
+        // for all (not for homeFiles); files, for homeFiles only, paths relative to the team folder (members/<m>/home/...).
+        // Refused with bad_profile or bad_parts.
+        routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct, OptionsOf(p))));
+        // exportEstimate: { teamId, profile?, parts? } -> { bytes, files, leftOut: [{rule, count, bytes}] }: what an export would hold,
+        // from the same walk, nothing written.
+        routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct, OptionsOf(p))));
+        // Team Settings > Data and the export dialog. dataDiagnostics: { teamId } -> { teamId, measuredAt, groups: [{key, label, rows, bytes}],
+        // files: [{kind, bytes, count, largest: [{path, bytes}]}], members: [{member, running, homeBytes, cloneBytes, worktreeBytes,
+        // profileBytes, tempBytes}], profiles: [{key: essentials, label, includes, estimateBytes}], parts: [{key, label, hasDays,
+        // estimateBytes}] (no day limit), homeFiles: [{member, path, bytes}] (home files of 10 MB or more an export can carry, largest
+        // first, up to 50) }, read only. dataCleanup: { teamId, member,
+        // kinds: [temp|profiles|worktrees] } -> { removedBytes, removedEntries, skipped: [{path, reason}] }, refused for a running member.
+        routes.Read("teams.dataDiagnostics", async (p, ct) => DataReportJson(await bus.DataDiagnosticsAsync(await TeamIdAsync(p, ct), ct)));
+        routes.Change("teams.dataCleanup", async (p, ct) => CleanupJson(await bus.DataCleanupAsync(await TeamIdAsync(p, ct), p.Str("member"),
+            [.. (p["kinds"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")], ct)));
         routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
         routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
-        // Export and import as background operations (the shell's progress dialog and the bell). exportStart { teamId, path } and
-        // importStart { path, name? } answer { opId } at once and refuse "busy" while an op of that team (or an import) runs;
+        // Export and import as background operations (the shell's progress dialog and the bell). exportStart { teamId, path?, profile?, parts? }
+        // answers { opId, path } at once (no path: the app's exports folder, see BusEngine.ExportsFolder); importStart { path, name? }
+        // answers { opId }; both refuse "busy" while an op of that team (or an import) runs;
         // backgroundOps {} -> { ops: [Op] } (the running ones and the finished ones not yet dismissed); backgroundOp.cancel
         // { opId } -> { cancelled }; backgroundOp.dismiss { opId } -> { ok } (false for a running op). The teams.backgroundOps event
-        // goes out on every change. The three that start, cancel and dismiss work on the person's files: desktop only.
-        routes.Change("teams.exportStart", async (p, ct) => new JsonObject { ["opId"] = await bus.StartExportAsync(await TeamIdAsync(p, ct), p.Str("path"), ct) });
+        // goes out on every change. exportStart is a full viewer's on the Cloud Link; import, cancel and dismiss are desktop only.
+        routes.Change("teams.exportStart", async (p, ct) =>
+        {
+            var (opId, path) = await bus.StartExportToAsync(await TeamIdAsync(p, ct), p.OptStr("path"), ct, OptionsOf(p));
+            return new JsonObject { ["opId"] = opId, ["path"] = path };
+        });
         routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name")) }));
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
@@ -174,6 +193,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["running"] = v is not null && v.Step is not ("done" or "failed" or "cancelled"),
     };
 
+    /// <summary>The export options in a call's <c>profile</c> and <c>parts</c>.</summary>
+    private static Teams.ExportOptions OptionsOf(Ipc.RpcArgs p) => BusEngine.ExportOptionsOf(p["profile"], p["parts"]);
+
     private static JsonObject ExportJson(Teams.ExportResult r) => new() { ["path"] = r.Path, ["bytes"] = r.Bytes, ["key"] = r.TeamKey, ["name"] = r.TeamName };
 
     private static JsonObject PreviewJson(Teams.ImportPreview v) => new()
@@ -190,10 +212,48 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["exportedAt"] = v.ExportedAt,
         ["bytes"] = v.Bytes,
         ["leftOut"] = LeftOutJson(v.LeftOut),
+        ["profile"] = v.Profile,
+        ["parts"] = new JsonArray([.. v.Parts.Select(p => (JsonNode?)new JsonObject
+        {
+            ["key"] = p.Key, ["days"] = p.Days, ["files"] = new JsonArray([.. p.Files.Select(f => (JsonNode?)f)]),
+        })]),
     };
 
     private static JsonArray LeftOutJson(IReadOnlyList<Teams.LeftOutRule> rules) =>
         new([.. rules.Select(r => (JsonNode?)new JsonObject { ["rule"] = r.Rule, ["count"] = r.Count, ["bytes"] = r.Bytes })]);
+
+    internal static JsonObject DataReportJson(Teams.TeamDataReport r) => new()
+    {
+        ["teamId"] = r.TeamId,
+        ["measuredAt"] = r.MeasuredAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["groups"] = new JsonArray([.. r.Groups.Select(g => (JsonNode?)new JsonObject { ["key"] = g.Key, ["label"] = g.Label, ["rows"] = g.Rows, ["bytes"] = g.Bytes })]),
+        ["files"] = new JsonArray([.. r.Files.Select(f => (JsonNode?)new JsonObject
+        {
+            ["kind"] = f.Kind, ["bytes"] = f.Bytes, ["count"] = f.Count,
+            ["largest"] = new JsonArray([.. f.Largest.Select(l => (JsonNode?)new JsonObject { ["path"] = l.Path, ["bytes"] = l.Bytes })]),
+        })]),
+        ["members"] = new JsonArray([.. r.Members.Select(m => (JsonNode?)new JsonObject
+        {
+            ["member"] = m.Member, ["running"] = m.Running, ["homeBytes"] = m.HomeBytes, ["cloneBytes"] = m.CloneBytes,
+            ["worktreeBytes"] = m.WorktreeBytes, ["profileBytes"] = m.ProfileBytes, ["tempBytes"] = m.TempBytes,
+        })]),
+        ["profiles"] = new JsonArray([.. r.Profiles.Select(p => (JsonNode?)new JsonObject
+        {
+            ["key"] = p.Key, ["label"] = p.Label, ["includes"] = new JsonArray([.. p.Includes.Select(i => (JsonNode?)i)]), ["estimateBytes"] = p.EstimateBytes,
+        })]),
+        ["parts"] = new JsonArray([.. r.Parts.Select(p => (JsonNode?)new JsonObject
+        {
+            ["key"] = p.Key, ["label"] = p.Label, ["hasDays"] = p.HasDays, ["estimateBytes"] = p.EstimateBytes,
+        })]),
+        ["homeFiles"] = new JsonArray([.. r.HomeFiles.Select(h => (JsonNode?)new JsonObject { ["member"] = h.Member, ["path"] = h.Path, ["bytes"] = h.Bytes })]),
+    };
+
+    internal static JsonObject CleanupJson(Sandboxing.MemberCleanup c) => new()
+    {
+        ["removedBytes"] = c.RemovedBytes,
+        ["removedEntries"] = c.RemovedEntries,
+        ["skipped"] = new JsonArray([.. c.Skipped.Select(s => (JsonNode?)new JsonObject { ["path"] = s.Path, ["reason"] = s.Reason })]),
+    };
 
     private static JsonObject EstimateJson(Teams.ExportEstimate e) => new() { ["bytes"] = e.Bytes, ["files"] = e.Files, ["leftOut"] = LeftOutJson(e.LeftOut) };
 

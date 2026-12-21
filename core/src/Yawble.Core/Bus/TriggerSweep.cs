@@ -369,11 +369,12 @@ internal sealed class TriggerSweep
         // A script member's fire starts its script run with the structured payload; no deliverable, no message.
         if (FireScriptMember(row, member, now, payload) is { } scripted) return scripted;
         if (row.OnlyWhenIdle && IsBusy(member)) return new TriggerFire("skipped", null, $"{member.Name} was busy (only when idle)");
+        // The thread shows this text to the person: no clock time in it. When it fired is the message's own time.
         var text = what is null
-            ? $"Scheduled work (trigger \"{row.Name}\", {now:yyyy-MM-dd HH:mm} UTC): {row.Instruction}"
+            ? $"Scheduled work (trigger \"{row.Name}\"): {row.Instruction}"
             : row.Schedule.Kind == TriggerKinds.Event
-                ? $"Event (trigger \"{row.Name}\", {now:yyyy-MM-dd HH:mm} UTC): {row.Instruction}\n\n{what}"
-                : $"Folder change (trigger \"{row.Name}\", {now:yyyy-MM-dd HH:mm} UTC): {row.Instruction}\n\n{what}";
+                ? $"Event (trigger \"{row.Name}\"): {row.Instruction}\n\n{what}"
+                : $"Folder change (trigger \"{row.Name}\"): {row.Instruction}\n\n{what}";
         var message = Publish(new NewMessage(MessageTypes.Instruction(member), WakeManagerPolicy.InstructionPayload(text, row.WakeManager),
             TriggerSourcePrefix + row.Id, null));
         Log($"trigger {row.Id} ({row.Name}) told {member.Qualified} as message {message.Seq}");
@@ -459,8 +460,9 @@ internal sealed class TriggerSweep
                 "person" => "a person resumed it",
                 "available" => "the service accepts model calls again",
                 "completed" => "a later run has since gone through",
-                _ when hold.ResetKnown => $"the provider said to come back at {hold.Until:yyyy-MM-dd HH:mm} UTC, and that time has passed",
-                _ => $"the provider did not say when it resets; the app waited until {hold.Until:yyyy-MM-dd HH:mm} UTC",
+                // No clock time in the thread's words: the hold's end is the payload's holdUntil.
+                _ when hold.ResetKnown => "the provider said when to come back, and that time has passed",
+                _ => "the provider did not say when it resets, and the app's own wait has ended",
             };
             var count = free
                 ? $"This resume does not count toward the {MaxAutomaticResumes} automatic resumes."
@@ -473,6 +475,7 @@ internal sealed class TriggerSweep
                 [AutomaticResumeMarker] = true, ["resumeOf"] = hold.FailedSeq, [UsageLimitPolicy.FreeResumeField] = free,
             };
             if (!free) extra["resumeAttempt"] = attempts + 1;
+            if (hold.Until is { } until) extra[HoldUntilField] = until.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
             Publish(new NewMessage(MessageTypes.Instruction(manager), BatchText.InstructionPayload(text, extra), MessageTypes.HostSource, hold.FailedSeq));
             Log($"deliverable {correlation}: automatic resume{(free ? " (free)" : $" {attempts + 1}")} after {member.Qualified}'s {limit}");
         }

@@ -362,9 +362,9 @@ public static class BatchText
                     sb.Append(who).Append("'s run finished, but ").Append(S("reason")).Append('.');
                 else if (RateLimitedRun.Is(S("failureClass"), S("reason")))
                 {
-                    // The member waits until the time in the reason. This is not a failed try.
-                    sb.Append(who).Append("'s run is rate limited: ").Append(S("reason"))
-                        .Append(". The member waits until the time in that reason; do not tell the member to resume before then.");
+                    // The member waits until run.retryAfter (the reason names no time). This is not a failed try.
+                    sb.Append(who).Append("'s run is rate limited: ").Append(S("reason")).Append(". The member waits until ")
+                        .Append(RetryAfterText(root) ?? "the limit resets").Append("; do not tell the member to resume before then.");
                     return sb.ToString();
                 }
                 else if (Policy.PolicyStore.IsRefusedStart(S("failureClass"), S("reason")))
@@ -375,7 +375,12 @@ public static class BatchText
                         .Append(who).Append(" a new card until the policy changes.");
                     return sb.ToString();
                 }
-                else sb.Append(who).Append("'s run failed: ").Append(S("reason")).Append('.');
+                else
+                {
+                    sb.Append(who).Append("'s run failed: ").Append(S("reason")).Append('.');
+                    // A usage limit's reason names no time: the agent reads the instant here.
+                    if (S("failureClass") == FailureClasses.Rate && RetryAfterText(root) is { } back) sb.Append(" It may run again from ").Append(back).Append('.');
+                }
                 if (root.TryGetProperty("handedBack", out var hb) && hb.ValueKind == JsonValueKind.False)
                 {
                     sb.Append(" It did not hand back.");
@@ -423,6 +428,13 @@ public static class BatchText
                 return $"[{message.Type} from {message.Source}] {message.Payload}";
         }
     }
+
+    /// <summary>run.retryAfter of a failed row as an agent reads it ("2026-06-01 12:05:00 UTC"); null when it has none that parses.</summary>
+    private static string? RetryAfterText(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("run", out var run) && run.ValueKind == JsonValueKind.Object
+        && run.TryGetProperty("retryAfter", out var r) && r.ValueKind == JsonValueKind.String
+        && DateTimeOffset.TryParse(r.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
+            ? at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC" : null;
 
     private static string ItemPart(JsonElement e) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty("item", out var i) && i.ValueKind == JsonValueKind.Number ? $" on item {i.GetInt32()}" : "";

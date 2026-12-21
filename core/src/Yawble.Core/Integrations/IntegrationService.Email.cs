@@ -90,12 +90,12 @@ public sealed partial class IntegrationService
                 folders = (await imap.ListFoldersAsync(ct)).Count;
             await using (await MailClients.OpenSmtpAsync(account, ct)) { }
             status = "works";
-            reason = $"signed in to {s.ImapHost}:{s.ImapPort} ({folders} {(folders == 1 ? "folder" : "folders")}) and {s.SmtpHost}:{s.SmtpPort} at {Stamp()}";
+            reason = $"signed in to {s.ImapHost}:{s.ImapPort} ({folders} {(folders == 1 ? "folder" : "folders")}) and {s.SmtpHost}:{s.SmtpPort}";
         }
         catch (MailException e)
         {
             status = "needs_reconnect";
-            reason = $"{Clip(e.Message, 240)} at {Stamp()}";
+            reason = Clip(e.Message, 240);
         }
         catch (ArgumentException e)
         {

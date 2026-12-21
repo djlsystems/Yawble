@@ -5,6 +5,7 @@ import type { UpdateInfo, UpdateWait, YawbleApi } from '../../../shared/ipc';
 import type { UpdateAutoStatus, UpdateStatus } from '../../../shared/coreTypes';
 import { HOST_TASKS_UNREAD, hostTasksOf, hostTasksRunning, whenWaitEnds, type HostTask } from '../../../shared/hostTasks';
 import { errorText } from '../api';
+import { dateTime } from '../time';
 import BusyLabel from './BusyLabel.vue';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy } from '../updateActivity';
@@ -145,8 +146,7 @@ const countdownText = computed(() => {
 const updatedAt = computed(() => {
   const u = auto.value?.updatedItself;
   if (!u) return '';
-  const d = new Date(u.at);
-  return Number.isNaN(d.getTime()) ? u.at : d.toLocaleString();
+  return dateTime(u.at) || u.at;
 });
 
 /** Restart now / Not now: the window was used (that is the click), so the core hears that first. */

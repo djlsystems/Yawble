@@ -45,7 +45,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             var waits = await bus.LimitWaitsAsync(ct);
             var entries = new JsonObject
             {
-                ["entries"] = new JsonArray([.. bus.StallRaises().Where(s => !waits.Any(w => w.Deliverable == s.Deliverable)).Select(s => StalledEntry(s))
+                ["entries"] = new JsonArray([.. bus.StallRaises().Where(s => !waits.Any(w => w.Deliverable == s.Deliverable)).Select(s => StalledEntry(s, bus.StalledNow()))
                     .Concat(bus.BlockedOnPersonNow().Select(b => BlockedEntry(b)))
                     .OrderBy(e => e["at"]!.GetValue<string>(), StringComparer.Ordinal)]),
             };
@@ -228,7 +228,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["releaseChecks"] = releaseChecks,
             // Deliverables raised as stalled: { team, teamId, deliverable, at, title }, oldest first ([] when none).
             // Each also carries deliverableTitle, why (one sentence), expiresAt, nudgedAt and actions: see NeedsYouEntries.
-            ["stalls"] = new JsonArray([.. stalls.Select(s => StalledEntry(s))]),
+            ["stalls"] = new JsonArray([.. stalls.Select(s => StalledEntry(s, bus.StalledNow()))]),
             // Deliverables a Manager or member is blocked on the person for: see NeedsYouEntries ([] when none).
             ["blocked"] = new JsonArray([.. blocked.Select(b => BlockedEntry(b))]),
             // Each question and request waiting for the person, newest first (at most 50): { kind, title, team, teamId, at }.
@@ -328,11 +328,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
 
     /// <summary>
     /// A stalled deliverable's Needs you entry: { kind: 'stalled', team, teamId, deliverable, deliverableTitle, at, why,
-    /// expiresAt|null, nudgedAt|null, title (the raise's own line, "Team X: deliverable N stalled"), actions }. actions are
+    /// expiresAt|null, nudgedAt|null, stalledSince|null, title (the raise's own line, "Team X: deliverable N stalled"), actions }.
+    /// why names no time: nudgedAt and stalledSince (ISO, UTC; from <paramref name="stalled"/>, null when it is not there) are
+    /// the instants, shown in the viewer's zone. actions are
     /// nudge (bus.nudgeDeliverable {teamId, deliverable, note?}), extend (bus.deliverableExtend {teamId, deliverable}), close
     /// (bus.closeDeliverable {teamId, deliverable, reason?}) and open (the deliverable's page).
     /// </summary>
-    internal static JsonObject StalledEntry(StallRaise s) => new()
+    internal static JsonObject StalledEntry(StallRaise s, IReadOnlyDictionary<long, DateTimeOffset>? stalled = null) => new()
     {
         ["kind"] = NeedsYouRules.StalledKind,
         ["team"] = s.Team,
@@ -343,6 +345,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         ["why"] = s.Why,
         ["expiresAt"] = s.ExpiresAt is { } e ? Iso(e) : null,
         ["nudgedAt"] = s.NudgedAt is { } n ? Iso(n) : null,
+        ["stalledSince"] = stalled is not null && stalled.TryGetValue(s.Deliverable, out var since) ? Iso(since) : null,
         ["title"] = s.Title,
         ["path"] = null,
         ["actions"] = NeedsYouRules.ActionsJson(NeedsYouRules.StalledActions),

@@ -5,7 +5,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { renderMarkdown } from '../markdown';
-import { answerOld } from '../oldQuestions';
+import { answerOld, oldAge } from '../oldQuestions';
 import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { vChange } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
@@ -66,7 +66,7 @@ const closeObsolete = (d: OldDecision) => run(d, 'close', async () => {
     <p class="muted small">Questions nobody answered before their deliverable ended. They are not counted in Needs You.</p>
     <p v-if="error" class="error" data-test="old-question-error">{{ error }}</p>
     <div v-for="d in decisions" :key="d.seq" class="item" data-test="old-question" :data-old-seq="d.seq">
-      <p><strong>{{ d.from }} asked</strong> <span class="muted small" data-test="old-question-age">{{ d.age }}</span></p>
+      <p><strong>{{ d.from }} asked</strong> <span class="muted small" data-test="old-question-age" :title="d.age">{{ oldAge(d) }}</span></p>
       <div class="question md" data-test="old-question-text" v-html="md(layout(d).summary)"></div>
       <div class="row quick">
         <button v-for="b in layout(d).buttons" :key="buttonKey(b)" v-change :title="b.disabled ? b.disabledReason : b.text"

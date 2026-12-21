@@ -209,6 +209,8 @@ public class AuditClassificationTests
         "teams.importStart",
         "teams.backgroundOp.cancel",
         "teams.backgroundOp.dismiss",
+        // Team Settings > Data's clean-up of an idle member's temp folders, profiles and worktrees.
+        "teams.dataCleanup",
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
@@ -309,6 +311,7 @@ public class AuditClassificationTests
     [InlineData("monitor.readWeb")]
     [InlineData("teams.readWebSites")]
     [InlineData("teams.exportEstimate")]
+    [InlineData("teams.dataDiagnostics")]
     [InlineData("teams.secretsManifest")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]

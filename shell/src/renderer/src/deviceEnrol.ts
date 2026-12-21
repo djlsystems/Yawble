@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { clock } from './time';
 import { deviceNameProblem, defaultDeviceName, localSigner, type CallSig, type DeviceKey, type DeviceSigner } from './deviceKey';
 import type { CallSigner } from './remoteApi';
 import type { YawbleApi } from '../../shared/ipc';
@@ -73,8 +74,7 @@ export interface DeviceView {
 
 /** A time of day in the browser's own zone and locale (9:58 AM); the text as sent when it does not parse. */
 export function clockTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return clock(iso) || iso;
 }
 
 export interface DeviceSigningOptions {

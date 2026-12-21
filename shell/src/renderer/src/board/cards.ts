@@ -1,5 +1,6 @@
 import type { BoardCard, CardStatus, CardWaiting } from '../../../shared/coreTypes';
 import { isRateLimitedText, memberStateOf, type MemberState } from '../faces/faces';
+import { date } from '../time';
 
 /** How each status reads and its colour token (the lane comes from the core). */
 export const StatusLabel: Record<CardStatus, string> = {
@@ -125,5 +126,5 @@ export function ago(at: string): string {
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(at).toLocaleDateString();
+  return date(at);
 }

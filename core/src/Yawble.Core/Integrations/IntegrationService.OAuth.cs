@@ -137,7 +137,7 @@ public sealed partial class IntegrationService
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
                 Exec("UPDATE apis SET connection_id = $c, updated_at = $now WHERE id = $id;", ("$c", id), ("$now", Now()), ("$id", api.Id));
-            Conns.MarkStatus(id, "works", $"signed in at {Stamp()}");
+            Conns.MarkStatus(id, "works", "signed in");
             var b = Conns.Brief(id)!;
             return new JsonObject
             {
@@ -195,6 +195,11 @@ public sealed partial class IntegrationService
     /// </summary>
     private static HashSet<string>? GrantedOf(ConnectionView view) =>
         view.Kind == "oauth" ? OAuthFlow.GrantedOf(view) : null;
+
+    /// <summary>When an oauth Connection's access token expires (its expires_at field), or null when it records none that parses.</summary>
+    private static DateTimeOffset? SignedInUntil(ConnectionView view) =>
+        view.Kind == "oauth" && PlainField(view, "expires_at") is { } at
+        && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var until) ? until : null;
 
     private static string? PlainField(ConnectionView view, string key) => view.Fields.FirstOrDefault(f => f.Key == key && !f.Secret)?.Shown is { Length: > 0 } v ? v : null;
 
@@ -323,10 +328,13 @@ public sealed partial class IntegrationService
     /// </summary>
     private async Task<JsonNode?> OAuthConnectionTestAsync(ConnectionView view, CancellationToken ct)
     {
-        JsonObject Marked(string status, string reason)
+        // The reason names no time: testedAt (when it was marked) and signedInUntil are the instants, shown in the viewer's zone.
+        JsonObject Marked(string status, string reason, DateTimeOffset? until = null)
         {
             Conns.MarkStatus(view.Id, status, reason);
-            return new JsonObject { ["status"] = status, ["reason"] = reason, ["changed"] = true };
+            var o = new JsonObject { ["status"] = status, ["reason"] = reason, ["changed"] = true, ["testedAt"] = Conns.Get(view.Id)?.TestedAt };
+            if (until is { } u) o["signedInUntil"] = u.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+            return o;
         }
         IReadOnlyDictionary<string, string> secrets;
         try { secrets = Conns.Secrets(view.Id); }
@@ -336,7 +344,7 @@ public sealed partial class IntegrationService
             try
             {
                 await OAuthFlow.RefreshAfterRefusalAsync(view.Id, null, ct);
-                return Marked("works", $"the sign-in was refreshed at {Stamp()}");
+                return Marked("works", "the sign-in was refreshed");
             }
             catch (McpSignInExpiredException)
             {
@@ -355,9 +363,9 @@ public sealed partial class IntegrationService
         if (!secrets.ContainsKey("access_token"))
             return view.Status == "needs_reconnect" ? new JsonObject { ["status"] = view.Status, ["reason"] = view.StatusReason, ["changed"] = false }
                 : Marked("needs_reconnect", "sign in again");
-        if (PlainField(view, "expires_at") is not { } at) return null;
-        if (DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var until) && until > _clock.GetUtcNow())
-            return Marked("works", $"signed in until {until.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)}");
+        if (PlainField(view, "expires_at") is null) return null;
+        if (SignedInUntil(view) is { } until && until > _clock.GetUtcNow())
+            return Marked("works", "signed in; the sign-in has not expired", until);
         return Marked("needs_reconnect", "the sign-in expired; sign in again");
     }
 }

@@ -41,9 +41,10 @@ public class PolicyRefusedStartTests
         Assert.Contains("run failed", BatchText.TextOf(Failed(Reason, FailureClasses.Stopped)));
         Assert.Contains("run failed", BatchText.TextOf(Failed("The effective policy is refused: closed", FailureClasses.StartFailed)));
 
-        var rate = "rate limited; next run no sooner than 2026-12-14 01:02:03 UTC";
+        // A row with no run.retryAfter: the wake says the member waits for the reset, without a time.
+        var rate = Yawble.Core.Launch.TranscriptRateLimit.Reason;
         Assert.Equal(
-            $"Ada's run is rate limited: {rate}. The member waits until the time in that reason; do not tell the member to resume before then.",
+            $"Ada's run is rate limited: {rate}. The member waits until the limit resets; do not tell the member to resume before then.",
             BatchText.TextOf(Failed(rate, FailureClasses.Rate)));
     }
 

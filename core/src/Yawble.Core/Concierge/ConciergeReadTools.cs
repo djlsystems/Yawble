@@ -1129,7 +1129,7 @@ public sealed class ConciergeReadTools(
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + "…";
 
-    private static string UtcText(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+    private static string UtcText(DateTimeOffset at) => ConciergeTime.Text(at);
 
     private static string S(JsonObject? o, string name) =>
         o?[name] is JsonValue v ? (v.TryGetValue<string>(out var s) ? s : v.ToString()) : "";

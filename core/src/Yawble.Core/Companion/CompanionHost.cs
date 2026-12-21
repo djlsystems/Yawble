@@ -75,7 +75,7 @@ public sealed class CompanionHost : IAsyncDisposable
     {
         if (ControlDiscovery.Read(home) is { } other && other.Pid != Environment.ProcessId && (alive ?? IsRunning)(other.Pid))
         {
-            var reason = $"yawble-companion is off for this core: another Yawble core (pid {other.Pid}, started {other.StartedAt:u}) has this computer's companion";
+            var reason = $"yawble-companion is off for this core: another Yawble core (pid {other.Pid}) has this computer's companion";
             log?.Invoke($"companion: {reason}");
             return new CompanionHost(home, binaryPath, null, reason, null);
         }

@@ -125,7 +125,10 @@ public static class ScriptStarters
 
             if (!folders.documents) throw new Error('this run has no team documents folder');
 
-            const today = new Date().toISOString().slice(0, 10);
+            // The local date (this computer's zone), not the UTC one: a report written late in the evening keeps its own day.
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
             const count = saved.get('reports', 0) + 1;
 
             // Gather the numbers here: read files, or call one of the team's integrations.
