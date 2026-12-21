@@ -160,6 +160,23 @@ public class OverviewReadCountTests
     }
 
     [Fact]
+    public async Task Overview_TeamRows_CarryKillHeld_WhileTheHoldIsSet_AndNotAfterOn()
+    {
+        await using var rig = await Rig.CreateAsync(2);
+
+        var before = await rig.Rpc.DispatchAsync("app.overview", null, Ct);
+        Assert.All(before!["teams"]!.AsArray(), t => Assert.False(t!["killHeld"]!.GetValue<bool>()));
+
+        await rig.Engine.KillSwitchAsync(Ct, hold: true);
+        var held = await rig.Rpc.DispatchAsync("app.overview", null, Ct);
+        Assert.All(held!["teams"]!.AsArray(), t => Assert.True(t!["killHeld"]!.GetValue<bool>()));
+
+        await rig.Engine.KillSwitchOnAsync(Ct);
+        var after = await rig.Rpc.DispatchAsync("app.overview", null, Ct);
+        Assert.All(after!["teams"]!.AsArray(), t => Assert.False(t!["killHeld"]!.GetValue<bool>()));
+    }
+
+    [Fact]
     public async Task Overview_CountsWhatThePerTeamReadsCount()
     {
         await using var rig = await Rig.CreateAsync(4);

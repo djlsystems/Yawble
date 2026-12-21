@@ -196,13 +196,41 @@ rename); a `.sh` file under `packaging/` or `scripts/` selects `ShellScriptPorta
 that use any other type it declares. The `shell` step runs the vitest tests related to the changed shell files, and is
 skipped when none changed; it runs whole when a shell configuration file or manifest changes (`package.json`,
 `tsconfig*.json`, `vite*.config.*`, `eslint.config.*`), when a shell file is removed or renamed, or when a changed file
-other than a `.md` file is of a type vitest does not import. When the map is missing or unreadable, or a changed core file is unknown to it and
-no test folder of the same name covers it, or the selection is more than 60% of the map's classes or too long for one
-command line, every core test runs and the run says why. The selection is printed and written to the
-run folder as `selection.json`; the run is recorded with the filter `changed:<base8>`. `-Changed` is not combined
-with `-Filter`; `-Only` narrows the steps. The run prints `coverage map is stale` when the base is more than 200
-commits after the map's commit, or its date is more than 14 days after the map's commit date, or either date cannot be
-read.
+other than a `.md` file is of a type vitest does not import. When the map is missing or unreadable, or the selection is
+more than 60% of the map's classes or too long for one command line, every core test runs and the run says why.
+The selection is printed and written to the run folder as `selection.json`; the run is recorded with the filter
+`changed:<base8>`. `-Changed` is not combined with `-Filter`; `-Only` narrows the steps.
+
+A changed `core/` or `bridge/` file the map does not know (new since the map was built) no longer runs everything.
+It selects related tests by these rules, added together:
+
+- **type**: the public type names the file declares (class, record, struct, interface, enum; a partial class counts, so
+  `BusEngine.Retro.cs` declares `BusEngine`) select every `core/tests` class whose file mentions one as a whole word.
+  A deleted file, or the old path of a rename, is read from the base commit (`git show <base>:<old path>`).
+- **namespace**: every test class under the tests folder named like the file's first folder below
+  `core/src/Yawble.Core/` (`Bus/X.cs` selects `core/tests/Yawble.Core.Tests/Bus/**`).
+- **name** (a file that is not C#, such as an embedded skill `.md`): every test class whose file mentions the file name
+  or its name without the extension as a quoted string (`"testing-strategy"`, how `HiringAndSkillsTests` reaches the
+  skills). Only when no test names the file does the namespace rule add its whole folder.
+
+Only when these find nothing do all core tests run, with `no related tests for <path>`. The 60% and command-line limits
+above still apply, so a very widely used type such as `BusEngine` can still widen to everything. In `selection.json`
+each class's `why` is the rule that picked it: `covers <file>` (the map), `type: <Type> in <path>`,
+`namespace: <folder>`, `name: <file>`, `mentions <file>`, `always run`, ...
+
+`-Changed` always prints the map's age and which unmapped files it resolved and how (`selection.json` fields
+`mapLine`, `mapAgeDays`, `unmapped`, `unmappedLines`):
+
+```
+coverage map: built on 465f42a0, 2026-12-19 (1 day old)
+2 changed core files not in the map: 1 by type names, 1 by namespace, 0 fell back to all
+  core/src/Yawble.Core/Bus/BusStore.TestHealth.cs: type BusStore (85 classes); namespace Bus (65 classes)
+  core/src/Yawble.Core/Teams/Skills/testing-strategy.md: name testing-strategy.md (2 classes)
+```
+
+It also prints `coverage map is stale` when the base is more than 200 commits after the map's commit, or its date is
+more than 14 days after the map's commit date, or either date cannot be read; that is a warning only, it does not
+widen the selection. The release refreshes the map when it is due (the paragraph on the coverage map below, after the passed-runs routes); nobody rebuilds it by hand.
 
 The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (`selection.json` field `e2e` with
 `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
@@ -222,7 +250,7 @@ The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (
 
 In this repository, developers and testers run `scripts\test.ps1 -Changed`; the full suite runs at release.
 
-`scripts/test-coverage-map.ps1` rebuilds the map: it builds `core/tests/Yawble.Core.Tests` once, runs each test class
+`scripts/test-coverage-map.ps1` rebuilds the map (the release runs it when the map is due; by hand only in an emergency): it builds `core/tests/Yawble.Core.Tests` once, runs each test class
 alone under coverage (`-Parallel <n>` classes at once, default 4; `-Classes` for some classes only; `-Out` for another
 file) and writes `core/tests/coverage-map.json`. A class that fails or times out alone goes to the map's always-run set.
 Uncommitted changes to tracked files refuse the build, because the map names the commit it was built on; `-Force`
@@ -273,13 +301,44 @@ Every class in the `RealSandboxCollection` and `RealSandboxGuardrailCollection` 
 `CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. `scripts/release.ps1` runs the plain full
 command, so the release check includes them.
 
-Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the file named
-by the `YAWBLE_PASSED_RUNS` environment variable (UTF-8 JSON, an array of
-`{"program","commit","run","inputHash","result":"passed"}`, holding only records whose inputs match this commit). A passed
-entry for `<name>` skips core and the log says `Core suite skipped: reused: passed on <commit> in run T<run>, inputs
-identical`. The order is: `-SkipCore "<reason>"` wins, then `-RunCore` (core runs), then a matching entry, else core
-runs. With no variable, or a missing or malformed file, core runs and one line says why. Without `-CoreProgram` there is no
-lookup.
+Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the passed-runs
+file named by `-PassedRunsFile <path>`, else by the `YAWBLE_PASSED_RUNS` environment variable (`-PassedRunsFile` wins).
+The file is UTF-8 JSON, an array of entries:
+
+- a pass: `{"program","commit","run":"T<n>","inputHash","result":"passed"}`;
+- no pass: `{"program","commit","inputHash","result":"none","why":"no run recorded|last run failed|inputs differ|last run stopped","last":{"run","commit","inputHash","result"} or null}`.
+
+Only a `passed` entry for `<name>` skips core, and the log says `core suite skipped: passed in run T<n> on <commit>,
+inputs identical`. Otherwise core runs and the log says `core suite runs: no passed run on identical inputs (last: T<n>
+on <commit>, <why>)`, or `(last: none, no run recorded)` when there is no last run. A missing, unreadable or malformed
+file, or an unknown result, also runs core, with one line saying why. The order is: `-SkipCore "<reason>"` wins, then
+`-RunCore` (core runs), then a matching entry, else core runs. Without `-CoreProgram` there is no lookup (given
+`-PassedRunsFile` alone, one line says so).
+
+Two routes give the file:
+
+- Inside the app: a host program with `reusePassedOf: ["desktop-core-ref"]` gets `YAWBLE_PASSED_RUNS`; pass
+  `-CoreProgram desktop-core-ref`.
+- Outside the app:
+  `yawble-companion test-runs --team <team> --program desktop-core-ref --commit <sha> --passed --json > passed.json`, then
+  `scripts\release.ps1 -CoreProgram desktop-core-ref -PassedRunsFile passed.json`.
+
+The coverage map (`core/tests/coverage-map.json`, read by `-Changed`) is refreshed by the release, as a separate step
+after the suites, with its own time line. It is due when the map is 14 days old or 100 commits behind HEAD, whichever
+comes first (`node scripts/test-coverage/cli.mjs due` prints the check; a map with no commit, or a commit git does not
+know, is due). When it is due and core ran, the release runs `scripts\test-coverage-map.ps1` (about 35 minutes) and logs
+`Coverage map: refreshed in <n> min (core/tests/coverage-map.json written, not committed): commit it on main right after
+the release.` The release never commits the file: the person commits it on main right after. The other lines are
+`Coverage map: not due (built on <commit>, <n> days old, <k> commits behind; due at 14 days or 100 commits).`,
+`Coverage map: skipped because the core suite was skipped; the map stays as it is.` (`-SkipCore`, or core reused from a
+passed run) and `Coverage map: skipped by -NoMapRefresh; the map stays as it is.` A rebuild that fails is a warning; the
+release goes on with the old map. `-RefreshMap` rebuilds whether or not it is due (also when core was skipped);
+`-NoMapRefresh` never rebuilds and wins over `-RefreshMap`. Do not rebuild the map by hand in the routine; the script
+stays for an emergency (a `-Changed` run saying the map is stale and no release near).
+
+The full core run is recorded through the host program `desktop-core-ref`: `scripts\test-ref.ps1 -Ref {commit} -Only core`
+(inputs `core/**`, `bridge/**`, `scripts/test.ps1`, `scripts/test-steps.ps1`, `scripts/test-ref.ps1`,
+`scripts/test-run/**`).
 
 To see where a core test run spends its time, write a TRX result file (it holds each test's duration) and print the
 slowest tests and the total per class from it. Keep result files outside the repository:

@@ -236,6 +236,7 @@ public sealed class ConciergeTools(
                 ConciergeHostTasks.RunTool => await HostTaskRunAsync(a, ct),
                 ConciergeHostTasks.StatusTool => await HostTaskStatusAsync(args, ct),
                 ConciergeHostTasks.TestRunsTool => await TestRunsAsync(args, ct),
+                ConciergeHostTasks.PassedRunsTool => await HostTasks().PassedRunsAsync((await TeamAsync(a.Text("team", trim: false), ct)).Id, args, ct),
                 ConciergeHostTasks.RequestTool => await ProgramRequestAsync(a, ct),
                 ConciergeReleaseSetup.Tool => await ReleaseSetupAsync(a, ct),
                 _ when GoalTools.Handles(name) => await GoalToolAsync(name, args, ct),

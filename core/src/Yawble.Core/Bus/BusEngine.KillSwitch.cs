@@ -43,6 +43,7 @@ public sealed partial class BusEngine
         var failed = new List<KillFailure>();
         var stopped = 0;
         var hostRuns = new List<(long TeamId, string Team, long RunId)>();
+        var already = 0;
         var teamsPaused = await WithGate(() =>
         {
             var paused = 0;
@@ -60,6 +61,7 @@ public sealed partial class BusEngine
                         });
                         Log($"team {row.Name}: paused by the Kill Switch");
                     }
+                    else already++;
                     paused++;
                 }
                 catch (Exception e)
@@ -141,7 +143,7 @@ public sealed partial class BusEngine
                     failed.Add(new KillFailure("hostRun", team, Shown(teamId, IdentKind.HostTaskRun, runId), e.Message));
                 }
             }
-        Log($"Kill Switch: {teamsPaused} team(s) paused, {stopped} run(s) stopped, {failed.Count} failed");
+        Log($"Kill Switch: {teamsPaused} team(s) paused ({already} already paused), {stopped} run(s) stopped, {failed.Count} failed");
         return new KillSwitchResult(teamsPaused, stopped, failed, hold);
     }
 }

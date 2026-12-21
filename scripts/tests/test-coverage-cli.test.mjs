@@ -13,10 +13,15 @@ const map = {
   alwaysRun: [],
 };
 
-const fakeGit = ({ diff = '', untracked = '', fail = null, revList = '5\n' } = {}) =>
+const fakeGit = ({ diff = '', untracked = '', fail = null, revList = '5\n', atBase = {} } = {}) =>
   (args) => {
     if (fail) throw new Error(fail);
     const a = args.join(' ');
+    const at = /^show (\w+):(.+)$/.exec(a);
+    if (at) {
+      if (!(at[2] in atBase)) throw new Error(`fatal: path ${at[2]} does not exist`);
+      return atBase[at[2]];
+    }
     if (a.startsWith('merge-base')) return `${BASE}\n`;
     if (a.startsWith('diff')) return diff;
     if (a.startsWith('ls-files')) return untracked;
@@ -170,6 +175,39 @@ test("a git failure exits 3 with git's message", () => {
   const r = main(['select'], deps(fakeGit({ fail: 'fatal: not a git repository' })));
   assert.equal(r.exitCode, 3);
   assert.match(r.stdout, /fatal: not a git repository/);
+});
+
+test('the map age and commit are printed and reported (age counted to now)', () => {
+  const git = fakeGit({ diff: 'M\0docs/x.md\0' });
+  const text = main(['select'], deps(git)).stdout;
+  assert.match(text, /^coverage map: built on aaaaaaaa, 2026-12-18 \(1 day old\)$/m);
+  const out = JSON.parse(main(['select', '--json'], deps(git)).stdout);
+  assert.equal(out.mapLine, 'coverage map: built on aaaaaaaa, 2026-12-18 (1 day old)');
+  assert.equal(out.mapAgeDays, 1);
+  assert.deepEqual(out.unmappedLines, []);
+  const old = { ...deps(git), now: () => new Date('2026-12-22T10:00:00Z') };
+  assert.match(main(['select'], old).stdout, /\(4 days old\)/);
+  assert.match(main(['select'], deps(git, null)).stdout, /^coverage map: missing$/m);
+});
+
+test('a deleted core file resolves by the type names read at the base commit; the lines name each file', () => {
+  const gone = 'core/src/Yawble.Core/Foo/Gone.cs';
+  const git = fakeGit({
+    diff: `D\0${gone}\0`,
+    atBase: { [gone]: 'namespace Yawble.Core.Foo;\npublic class GoneThing { }\n' },
+  });
+  const d = deps(git);
+  const readFile = d.readFile;
+  d.readFile = (p) => (p === 'core/tests/Yawble.Core.Tests/Foo/FooTests.cs' ? 'namespace T;\npublic class FooTests { [Fact] void A() { new GoneThing(); } }\n' : readFile(p));
+  d.listFiles = () => ['core/tests/Yawble.Core.Tests/Foo/FooTests.cs'];
+  const out = JSON.parse(main(['select', '--json'], d).stdout);
+  assert.equal(out.all, false);
+  assert.ok(out.classes.some((c) => c.cls === 'T.FooTests' && c.why === `type: GoneThing in ${gone}`));
+  assert.deepEqual(out.unmappedLines, [
+    '1 changed core file not in the map: 1 by type names, 0 by namespace, 0 fell back to all',
+    `  ${gone}: type GoneThing (1 classes); namespace Foo (1 classes)`,
+  ]);
+  assert.match(main(['select'], d).stdout, /1 changed core file not in the map: 1 by type names/);
 });
 
 test('e2eSelection: nothing the specs depend on changed skips e2e and says why', () => {

@@ -257,9 +257,12 @@ internal sealed class OverviewRoutes(BusEngine bus)
         };
         // Each team row's stall: the deliverable of it stalled longest, { deliverable, stalledSince, nudges, raised, count }; null when none is.
         var shown = bus.StallsNow();
+        // Every team row says whether the organization's Kill Switch holds the teams paused (the team page's held line reads it).
+        var killHeld = await bus.KillHeldAsync(ct);
         // A team row names the team by its uid (also as id, the name the window reads it by) and key; the integer id stays inside the database. A call takes the uid or the old whole number in teamId.
         foreach (var row in overview["teams"]!.AsArray().OfType<JsonObject>())
         {
+            row["killHeld"] = killHeld;
             if (row["id"] is JsonValue id && id.TryGetValue<long>(out var teamId))
             {
                 row["stall"] = StallJson.OfTeam(shown, teamId);

@@ -1886,7 +1886,8 @@ public sealed class HostTaskService
     /// <summary>
     /// Writes the passes a run of <paramref name="task"/> may skip to <paramref name="file"/> as UTF-8 JSON
     /// <c>[{"program","commit","run","inputHash","result":"passed"}]</c>: for each program named in its ReusePassedOf, the latest
-    /// passed run of the team on the input hash that program has at <paramref name="testedCommit"/>. No match writes <c>[]</c>;
+    /// passed run of the team on the input hash that program has at <paramref name="testedCommit"/>, else a "none" entry
+    /// (<see cref="PassedRunEntry"/>). A program the team has not saved is left out; a run outside a repository writes <c>[]</c>;
     /// a lookup or write error is logged once and leaves the file out (null is returned), and the run starts anyway.
     /// </summary>
     private async Task<string?> WritePassedRunsAsync(HostTask task, TaskEvaluation eval, string? testedCommit, long runId, string file, CancellationToken ct)
@@ -1900,15 +1901,7 @@ public sealed class HostTaskService
                 foreach (var name in task.Def.ReusePassedOf)
                 {
                     if (_store.Task(task.TeamId, name) is not { } other) continue;
-                    var effective = other.Def.ForOs(HostOs.Current) ?? other.Def;
-                    var hash = HostTaskInputs.Hash(other.Def.Inputs, tree, other.Def.Name, HostTaskRpc.CommandLine(effective), new Dictionary<string, string>());
-                    if (_store.PassedRun(task.TeamId, other.Def.Name, hash) is not { } passed) continue;
-                    var shown = ShownRun(passed.TeamId, passed.Id);
-                    records.Add(new System.Text.Json.Nodes.JsonObject
-                    {
-                        ["program"] = other.Def.Name, ["commit"] = passed.RecordCommit, ["run"] = shown.Contains('T') ? shown : "T" + shown,
-                        ["inputHash"] = hash, ["result"] = "passed",
-                    });
+                    records.Add(PassedRunEntry(task.TeamId, other, tree, testedCommit));
                 }
             }
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -1927,6 +1920,71 @@ public sealed class HostTaskService
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
         }
+    }
+
+    /// <summary>
+    /// The one lookup behind YAWBLE_PASSED_RUNS and the host_task_passed_runs tool, so the hash cannot drift: the input hash of
+    /// <paramref name="program"/> at <paramref name="commit"/> (its <paramref name="tree"/>), and the latest passed run of the team on it as
+    /// <c>{"program","commit","run","inputHash","result":"passed"}</c>. With no such pass the entry is
+    /// <c>{"program","commit","inputHash","result":"none","why","last"}</c>, <c>last</c> being the program's latest ended run of the team or null.
+    /// A run answered by reuse is never a pass itself (its original is).
+    /// </summary>
+    internal System.Text.Json.Nodes.JsonObject PassedRunEntry(long teamId, HostTask program, TrackedTree tree, string commit)
+    {
+        var name = program.Def.Name;
+        var effective = program.Def.ForOs(HostOs.Current) ?? program.Def;
+        var hash = HostTaskInputs.Hash(program.Def.Inputs, tree, name, HostTaskRpc.CommandLine(effective), new Dictionary<string, string>());
+        if (_store.PassedRun(teamId, name, hash) is { } passed)
+            return new System.Text.Json.Nodes.JsonObject
+            {
+                ["program"] = name, ["commit"] = passed.RecordCommit, ["run"] = RunTag(passed), ["inputHash"] = hash, ["result"] = "passed",
+            };
+        var last = _store.RunRecords(new RunRecordFilter(name, teamId, null, null, null, null, null), 1).FirstOrDefault();
+        var why = last is null ? "no run recorded"
+            : last.Result == RunResults.Failed ? "last run failed"
+            : last.Result == RunResults.Stopped ? "last run stopped"
+            : "inputs differ";
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["program"] = name, ["commit"] = commit, ["inputHash"] = hash, ["result"] = "none", ["why"] = why,
+            ["last"] = last is null ? null : new System.Text.Json.Nodes.JsonObject
+            {
+                ["run"] = RunTag(last), ["commit"] = last.RecordCommit, ["inputHash"] = last.InputHash, ["result"] = last.Result,
+            },
+        };
+    }
+
+    private string RunTag(TaskRunRow run)
+    {
+        var shown = ShownRun(run.TeamId, run.Id);
+        return shown.Contains('T') ? shown : "T" + shown;
+    }
+
+    /// <summary>
+    /// The host_task_passed_runs answer: <see cref="PassedRunEntry"/> for each of <paramref name="programs"/> of the team at <paramref name="commit"/>
+    /// (a sha or ref of the program's repository, answered as the full sha). Throws ArgumentException (one line) for an unknown program, a program
+    /// outside a repository, or an unknown commit.
+    /// </summary>
+    public async Task<System.Text.Json.Nodes.JsonArray> PassedRunsAsync(long teamId, IReadOnlyList<string> programs, string commit, CancellationToken ct)
+    {
+        if (programs.Count == 0) throw new ArgumentException("name at least one program");
+        if (string.IsNullOrWhiteSpace(commit)) throw new ArgumentException("'commit' is required");
+        var result = new System.Text.Json.Nodes.JsonArray();
+        foreach (var name in programs.Distinct(StringComparer.Ordinal))
+        {
+            var program = _store.Task(teamId, name) ?? throw new ArgumentException($"unknown program '{name}'");
+            var def = program.Def.ForOs(HostOs.Current) ?? program.Def;
+            if (def.Folder is not null) throw new ArgumentException($"program '{name}' runs outside a repository: it has no commit");
+            var repo = _repoOf(teamId, def.Repo);
+            if (repo is null || !Directory.Exists(repo.Path)) throw new ArgumentException($"program '{name}': the repository '{def.Repo}' is not on this computer");
+            var git = new RepoGit(_git, repo.Path);
+            var sha = await git.RevAsync(commit.Trim(), ct) ?? throw new ArgumentException($"unknown commit '{commit.Trim()}' in repository '{def.Repo}'");
+            TrackedTree tree;
+            try { tree = await TrackedTree.ReadAsync(git, sha, ct); }
+            catch (Exception e) when (e is GitException or IOException or InvalidOperationException) { throw new ArgumentException($"the files at {sha} could not be read: {e.Message.ReplaceLineEndings(" ")}"); }
+            result.Add(PassedRunEntry(teamId, program, tree, sha));
+        }
+        return result;
     }
 
     /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
