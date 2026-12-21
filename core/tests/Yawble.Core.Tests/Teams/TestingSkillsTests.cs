@@ -37,7 +37,7 @@ public class TestingSkillsTests
                      "run that test alone, once", "Never loop retries", "never rerun the whole suite to check one test",
                      "The full suite belongs to the release", "a host run filtered to those tests", "rerun only the failing tests",
                      "results file", "JUnit XML", "TRX", "Playwright JSON", "never a fixed sleep", "never run real system programs",
-                     "maxRunsPerDeliverable", "One full run per deliverable", "never one per card",
+                     "maxRunsPerDeliverable", "returns the T number of the run going or already ended", "`runAnyway` reruns it", "One full run per deliverable", "never one per card",
                  })
             Assert.Contains(point, body);
     }
@@ -50,7 +50,8 @@ public class TestingSkillsTests
                  {
                      "browsers", "SQL", "signing", "Not worth it", "commit", "`inputs`", "`reusePassedOf`", "`maxRunsPerDeliverable`",
                      "coming with the host-run reporting feature", "usual duration", "results file", "progress lines", "exit-code",
-                     "join it", "One run per deliverable", "never a run per card", "temporary files", "real system settings",
+                     "join it", "already ended (passed or", "stopped or timed-out run is not reused", "Only `runAnyway` starts a new run",
+                     "One run per deliverable", "never a run per card", "temporary files", "real system settings",
                  })
             Assert.Contains(point, body);
     }

@@ -1907,11 +1907,11 @@ public sealed class HostTaskService
         return behind;
     }
 
-    /// <summary>The latest passed run of the task on the same input hash as a run of <paramref name="eval"/> would have; null when none passed or nothing can be compared.</summary>
+    /// <summary>The latest run of the task on the same input hash as a run of <paramref name="eval"/> would have that passed or failed on its own (a stopped or timed-out one never counts); null when none or nothing can be compared.</summary>
     private async Task<TaskRunRow?> ReusableAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
     {
         var (hash, _) = await InputHashOfAsync(eval, fill, ct);
-        return hash is null ? null : _store.PassedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
+        return hash is null ? null : _store.EndedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
     }
 
     /// <summary>
@@ -2018,11 +2018,14 @@ public sealed class HostTaskService
         return result;
     }
 
-    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
+    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" (or the failed run's answer with its exit code and log) and what to do to run it again.</summary>
     private string ReusedText(TaskRunRow passed)
     {
         var shown = ShownRun(passed.TeamId, passed.Id);
         if (!shown.Contains('T')) shown = "T" + shown;
+        if (passed.Result == RunResults.Failed)
+            return $"reused: run {shown} already failed on {TaskPinning.Short(passed.RecordCommit ?? "")} with these inputs (exit code {passed.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}, log {passed.LogPath ?? "none"}); "
+                + "nothing ran and nothing was asked of the person. Ask with runAnyway to run it again.";
         return $"reused: passed on {TaskPinning.Short(passed.RecordCommit ?? "")} in run {shown}, inputs identical. Nothing ran and nothing was asked of the person; "
             + "set runAnyway to run it again.";
     }

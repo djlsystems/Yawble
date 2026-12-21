@@ -187,6 +187,151 @@ public class HostTaskCoverTests
         Assert.Equal(ranRow.InputHash, Run(f, joined.RunId.Value).InputHash);
     }
 
+    // ------------------------------------------------------------------ a run that already ended
+
+    /// <summary>The runs of the task that started a process of their own (not a row written for a reused or joined request).</summary>
+    private static int Processes(TaskFixture f, string task) =>
+        f.Svc.Store.RecentRuns(f.TeamId, 100).Count(r => r.TaskName == task && !r.Reused && r.CoveredByRunId is null);
+
+    [Fact]
+    public async Task AnEndedPassedRun_AnswersAnIdenticalRequest_NoProcess_SameRun_AndTheRowIsFilled()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        File.WriteAllText(c.Flag, "go");
+        var first = await Ask(f, Ada, "check", At(c.B));
+        Assert.Equal(RequestKind.Started, first.Kind);
+        var ran = await Over(f, first.RunId!.Value);
+        Assert.Equal(RunResults.Passed, ran.Result);
+
+        var again = await Ask(f, Bob, "check", At(Short(c.B)));
+        Assert.Equal(RequestKind.Reused, again.Kind);
+        Assert.Equal(first.RunId, again.RunId);
+        Assert.StartsWith($"reused: passed on {Short(c.B)} in run ", again.Text);
+        Assert.Equal(1, Processes(f, "check"));
+
+        var row = f.Svc.Store.RecentRuns(f.TeamId, 100).Single(r => r.Reused);
+        Assert.Equal(first.RunId, row.ReusedFrom);
+        Assert.Equal(first.RunId, row.CoveredByRunId);
+        Assert.Equal(CoverRelations.Same, row.CoveredRelation);
+        Assert.Equal(ran.InputHash, row.InputHash);
+        Assert.NotNull(row.InputHash);
+        Assert.Equal(c.B, row.TestedCommit);
+        Assert.Equal((RunResults.Passed, 0, ran.LogPath), (row.Result, row.ExitCode, row.LogPath));
+        Assert.Contains(f.Svc.Store.RunRecords(new RunRecordFilter(InputHash: ran.InputHash)), r => r.Id == row.Id);
+    }
+
+    [Fact]
+    public async Task AnEndedFailedRun_AnswersAnIdenticalRequest_NoProcess_WithTheRunAnywayHint()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f, checkSteps: "exit 1");
+        File.WriteAllText(c.Flag, "go");
+        var first = await Ask(f, Ada, "check", At(c.B));
+        var ran = await Over(f, first.RunId!.Value);
+        Assert.Equal((RunResults.Failed, 1), (ran.Result, ran.ExitCode));
+
+        var again = await Ask(f, Ada, "check", At(c.B));
+        Assert.Equal(RequestKind.Reused, again.Kind);
+        Assert.Equal(first.RunId, again.RunId);
+        Assert.Contains($"run {f.Svc.ShownRun(f.TeamId, first.RunId.Value)} already failed on {Short(c.B)} with these inputs", again.Text);
+        Assert.Contains("exit code 1", again.Text);
+        Assert.Contains(ran.LogPath!, again.Text);
+        Assert.Contains("Ask with runAnyway to run it again", again.Text);
+        Assert.Equal(1, Processes(f, "check"));
+
+        var row = f.Svc.Store.RecentRuns(f.TeamId, 100).Single(r => r.Reused);
+        Assert.Equal((RunResults.Failed, 1, first.RunId), (row.Result, row.ExitCode, row.CoveredByRunId));
+        Assert.Equal(ran.InputHash, row.InputHash);
+        Assert.Contains(f.Svc.Store.RunRecords(new RunRecordFilter(InputHash: ran.InputHash, Result: RunResults.Failed)), r => r.Id == row.Id);
+    }
+
+    [Fact]
+    public async Task AStoppedRun_IsNotReused_ANewRunStarts()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        var first = await Ask(f, Ada, "check", At(c.B)); // waits for the flag
+        await f.Svc.StopAsync(first.RunId!.Value);
+        Assert.Equal(RunResults.Stopped, (await Over(f, first.RunId.Value)).Result);
+
+        File.WriteAllText(c.Flag, "go");
+        var again = await Ask(f, Ada, "check", At(c.B));
+        Assert.Equal(RequestKind.Started, again.Kind);
+        Assert.NotEqual(first.RunId, again.RunId);
+        Assert.Equal(RunResults.Passed, (await Over(f, again.RunId!.Value)).Result);
+        Assert.Equal(2, Processes(f, "check"));
+    }
+
+    [Fact]
+    public async Task ATimedOutRun_IsNotReused_ANewRunStarts()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        await f.SaveAsync(CommitDef(f, "slow") with { TimeoutSeconds = 10 });
+        await AlwaysAsync(f, f.TeamId, "slow");
+        f.Svc.SecondLength = TimeSpan.FromMilliseconds(100); // the 10 s limit runs out after one real second
+        var first = await Ask(f, Ada, "slow", At(c.B)); // waits for a flag nobody writes
+        var ran = await Over(f, first.RunId!.Value);
+        Assert.True(ran.TimedOut);
+
+        File.WriteAllText(c.Flag, "go");
+        var again = await Ask(f, Ada, "slow", At(c.B));
+        Assert.Equal(RequestKind.Started, again.Kind);
+        Assert.NotEqual(first.RunId, again.RunId);
+        await Over(f, again.RunId!.Value);
+        Assert.Equal(2, Processes(f, "slow"));
+    }
+
+    [Fact]
+    public async Task ADifferentCommitOrValue_IsNotReused_ANewRunStarts()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        File.WriteAllText(c.Flag, "go");
+        var first = await Ask(f, Ada, "pick", At(c.B, "x"));
+        await Over(f, first.RunId!.Value);
+
+        var otherValue = await Ask(f, Ada, "pick", At(c.B, "y"));
+        Assert.Equal(RequestKind.Started, otherValue.Kind);
+        await Over(f, otherValue.RunId!.Value);
+        var otherCommit = await Ask(f, Ada, "pick", At(c.A, "x"));
+        Assert.Equal(RequestKind.Started, otherCommit.Kind);
+        await Over(f, otherCommit.RunId!.Value);
+        Assert.Equal(3, Processes(f, "pick"));
+    }
+
+    [Fact]
+    public async Task RunAnywayOnAnEndedRun_StartsANewRun_ForAPassAndAFail()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f);
+        File.WriteAllText(c.Flag, "go");
+        var passed = await Ask(f, Ada, "check", At(c.B));
+        await Over(f, passed.RunId!.Value);
+        var again = await Ask(f, Ada, "check", At(c.B), runAnyway: true);
+        Assert.Equal(RequestKind.Started, again.Kind);
+        Assert.NotEqual(passed.RunId, again.RunId);
+        await Over(f, again.RunId!.Value);
+        Assert.Equal(2, Processes(f, "check"));
+    }
+
+    [Fact]
+    public async Task RunAnywayOnAnEndedFailedRun_StartsANewRun()
+    {
+        using var f = new TaskFixture();
+        var c = await SetUpAsync(f, checkSteps: "exit 1");
+        File.WriteAllText(c.Flag, "go");
+        var failed = await Ask(f, Ada, "check", At(c.B));
+        await Over(f, failed.RunId!.Value);
+        Assert.Equal(RequestKind.Reused, (await Ask(f, Ada, "check", At(c.B))).Kind);
+        var again = await Ask(f, Ada, "check", At(c.B), runAnyway: true);
+        Assert.Equal(RequestKind.Started, again.Kind);
+        Assert.NotEqual(failed.RunId, again.RunId);
+        Assert.Equal(RunResults.Failed, (await Over(f, again.RunId!.Value)).Result);
+        Assert.Equal(2, Processes(f, "check"));
+    }
+
     // ------------------------------------------------------------------ an ancestor commit
 
     [Fact]
