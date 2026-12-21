@@ -117,8 +117,8 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.All(m.Files.Where(f => f.Kind != "otherHome"), f => Assert.Empty(f.Largest));
 
         var ada = Assert.Single(m.Members, x => x.Member == "Ada");
-        Assert.Equal(new DataMemberSize("Ada", false, 129, 7, 13, 13, 17), ada);
-        Assert.Equal(new DataMemberSize("Bo", true, 0, 0, 0, 0, 0), Assert.Single(m.Members, x => x.Member == "Bo"));
+        Assert.Equal(new DataMemberSize("Ada", false, 129, 7, 13, 13, 17, false, 140), ada);
+        Assert.Equal(new DataMemberSize("Bo", true, 0, 0, 0, 0, 0, false, 0),Assert.Single(m.Members, x => x.Member == "Bo"));
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.True(DateTimeOffset.TryParse(json["measuredAt"]!.GetValue<string>(), out _));
         Assert.Equal(["key", "label", "rows", "bytes"], json["groups"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["kind", "bytes", "count", "largest"], json["files"]![0]!.AsObject().Select(p => p.Key));
-        Assert.Equal(["member", "running", "homeBytes", "cloneBytes", "worktreeBytes", "profileBytes", "tempBytes"], json["members"]![0]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["member", "running", "homeBytes", "cloneBytes", "worktreeBytes", "profileBytes", "tempBytes", "deleted", "folderBytes"], json["members"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["key", "label", "includes", "estimateBytes"], json["profiles"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["key", "label", "hasDays", "estimateBytes"], json["parts"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(System.Text.Json.JsonValueKind.Array, json["homeFiles"]!.GetValueKind());
@@ -289,6 +289,152 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.Equal("bad_kinds", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataCleanupAsync(id, "Ada", ["clones"], Ct))).Code);
         Assert.Equal("bad_kinds", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataCleanupAsync(id, "Ada", [], Ct))).Code);
         Assert.Equal("no_such_member", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataCleanupAsync(id, "Zed", ["temp"], Ct))).Code);
+    }
+
+    [Fact]
+    public async Task ADeletedMembersFolder_IsMarkedDeleted_WithItsWholeSize_AfterTheCurrentMembers()
+    {
+        var rig = await NewComputer();
+        var id = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await rig.Engine.AddMemberAsync("Alpha", "Zoe", ct: Ct);
+        await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var root = TeamRoot(rig, id);
+        Put(Path.Combine(root, "members", "Zoe", "home", "a"), 5);
+        Put(Path.Combine(root, "members", "Aaron", "home", "a"), 30);
+        Put(Path.Combine(root, "members", "Aaron", "notes.txt"), 2);
+        Put(Path.Combine(root, "members", "Bea", "x"), 3);
+
+        var report = await rig.Engine.DataDiagnosticsAsync(id, Ct);
+
+        var rows = report.Members.Select(m => (m.Member, m.Deleted)).ToList();
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows.Take(2), r => Assert.False(r.Deleted));
+        Assert.Equal(["Aaron", "Bea"], rows.Skip(2).Select(r => r.Member));
+        Assert.All(rows.Skip(2), r => Assert.True(r.Deleted));
+        Assert.Equal(32L, report.Members.Single(m => m.Member == "Aaron").FolderBytes);
+        Assert.Equal(5L, report.Members.Single(m => m.Member == "Zoe").FolderBytes);
+        var json = TeamRoutes.DataReportJson(report)["members"]!.AsArray();
+        Assert.True(json[2]!["deleted"]!.GetValue<bool>());
+        Assert.Equal(32L, json[2]!["folderBytes"]!.GetValue<long>());
+        Assert.False(json[0]!["deleted"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task RemovingADeletedMembersFolder_RemovesItWhole_AndLeavesTheOthers()
+    {
+        var rig = await NewComputer();
+        var id = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var root = TeamRoot(rig, id);
+        FillMember(root, "Ada");
+        Put(Path.Combine(root, "members", "Old", "home", "a"), 30);
+        Put(Path.Combine(root, "members", "Old", "repo", "b", "c"), 12);
+
+        var result = await rig.Engine.DataRemoveMemberFolderAsync(id, "Old", Ct);
+
+        Assert.Equal(42L, result.RemovedBytes);
+        Assert.Equal(6, result.RemovedEntries);
+        Assert.Empty(result.Skipped);
+        Assert.False(Directory.Exists(Path.Combine(root, "members", "Old")));
+        Assert.True(Directory.Exists(Path.Combine(root, "members", "Ada", "home")));
+        Assert.Equal(["removedBytes", "removedEntries", "skipped"], TeamRoutes.CleanupJson(result).Select(p => p.Key));
+    }
+
+    [Fact]
+    public async Task RemovingAMemberFolder_IsRefused_ForACurrentMember_ARunningName_AMissingFolder_AndNoCleanup()
+    {
+        var rig = await NewComputer();
+        var id = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var root = TeamRoot(rig, id);
+        FillMember(root, "Ada");
+        Put(Path.Combine(root, "members", "Old", "a"), 3);
+
+        Assert.Equal("current_member", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, "ada", Ct))).Code);
+        Assert.True(Directory.Exists(Path.Combine(root, "members", "Ada", "home")));
+        Assert.Equal("no_such_folder", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, "Nobody", Ct))).Code);
+
+        rig.Flags.Enter("Alpha", "Old");
+        Assert.Equal("busy", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, "Old", Ct))).Code);
+        rig.Flags.Exit("Alpha", "Old");
+        rig.Registry.Add("Alpha/Old");
+        Assert.Equal("busy", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, "Old", Ct))).Code);
+        Assert.True(File.Exists(Path.Combine(root, "members", "Old", "a")));
+
+        rig.Engine.ProfileCleanup = null;
+        Assert.Equal("no_cleanup", (await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, "Old", Ct))).Code);
+        Assert.True(File.Exists(Path.Combine(root, "members", "Old", "a")));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("a\\b")]
+    [InlineData("a/b")]
+    [InlineData("..\\Ada")]
+    [InlineData("..\\x")]
+    [InlineData("../x")]
+    [InlineData("C:\\Windows")]
+    [InlineData("\\Windows")]
+    [InlineData("/etc")]
+    public async Task RemovingAMemberFolder_IsRefusedForANameThatIsNotOnePlainFolderName(string name)
+    {
+        var rig = await NewComputer();
+        var id = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var root = TeamRoot(rig, id);
+        FillMember(root, "Ada");
+        Put(Path.Combine(root, "x", "keep"), 1);
+
+        var refusal = await Assert.ThrowsAsync<BusRefusal>(() => rig.Engine.DataRemoveMemberFolderAsync(id, name, Ct));
+
+        Assert.Equal("bad_member", refusal.Code);
+        Assert.True(File.Exists(Path.Combine(root, "x", "keep")));
+        Assert.True(Directory.Exists(Path.Combine(root, "members", "Ada", "home")));
+    }
+
+    [Fact]
+    public void RemovingAFolder_SkipsAndListsALink_AndALockedEntry_AndKeepsTheFolderThatIsNotEmpty()
+    {
+        var files = new FakeFiles();
+        var folder = @"C:\t\members\Old";
+        files.Add(folder, "home");
+        files.Add(folder + @"\home", "a", dir: false);
+        files.Add(folder + @"\home", "locked", dir: false);
+        files.Add(folder, "linked", link: true);
+        files.Add(folder + @"\linked", "inside", dir: false);
+        files.Add(folder, "b", dir: false);
+        files.Locked.Add(folder + @"\home\locked");
+        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags());
+
+        var result = cleanup.RemoveFolder("Alpha", "Old", folder)!;
+
+        Assert.Equal(["a", "b"], files.Deleted);
+        Assert.Equal((20L, 2), (result.RemovedBytes, result.RemovedEntries));
+        Assert.Equal([(folder + @"\home\locked", "locked or in use"), (folder + @"\linked", "a link; links are not followed")],
+            result.Skipped.Select(s => (s.Path, s.Reason)));
+        Assert.DoesNotContain("inside", files.Deleted);
+        Assert.DoesNotContain("home", files.Deleted);
+    }
+
+    [Fact]
+    public void RemovingAFolder_RemovesTheEmptyFolderItself_AndStopsWhenALaunchStarts()
+    {
+        var files = new FakeFiles();
+        var folder = @"C:\t\members\Old";
+        files.Add(folder, "a", dir: false);
+        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags());
+        var done = cleanup.RemoveFolder("Alpha", "Old", folder)!;
+        Assert.Equal(["a", "Old"], files.Deleted);
+        Assert.Equal(2, done.RemovedEntries);
+
+        var again = new FakeFiles();
+        again.Add(folder, "a", dir: false);
+        var going = new RunProfileCleanup(again, TimeProvider.System, (_, _) => true, new MemberRunFlags());
+        Assert.Null(going.RemoveFolder("Alpha", "Old", folder));
+        Assert.Empty(again.Deleted);
     }
 
     private sealed class FakeFiles : IProfileFiles

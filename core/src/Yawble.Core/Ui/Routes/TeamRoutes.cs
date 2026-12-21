@@ -133,6 +133,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Read("teams.dataDiagnostics", async (p, ct) => DataReportJson(await bus.DataDiagnosticsAsync(await TeamIdAsync(p, ct), ct)));
         routes.Change("teams.dataCleanup", async (p, ct) => CleanupJson(await bus.DataCleanupAsync(await TeamIdAsync(p, ct), p.Str("member"),
             [.. (p["kinds"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")], ct)));
+        // Each members row also carries deleted (the folder has no members row; listed after the current members) and folderBytes (the
+        // whole members folder). dataRemoveMemberFolder: { teamId, member } -> the dataCleanup answer; removes the folder of a deleted
+        // member; refused: current_member, busy, bad_member, no_such_folder, no_cleanup.
+        routes.Change("teams.dataRemoveMemberFolder", async (p, ct) => CleanupJson(await bus.DataRemoveMemberFolderAsync(await TeamIdAsync(p, ct), p.Str("member"), ct)));
         // Both previews also answer dependencies: { ready, missing: [{kind, name, fix}] }, what this computer lacks for the team
         // (TeamDependencyCheck); "Check again" is the preview asked again. importApply and importStart take goAheadAnyway: true;
         // without it they are refused (dependencies_missing) while missing is not empty.
@@ -265,6 +269,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         {
             ["member"] = m.Member, ["running"] = m.Running, ["homeBytes"] = m.HomeBytes, ["cloneBytes"] = m.CloneBytes,
             ["worktreeBytes"] = m.WorktreeBytes, ["profileBytes"] = m.ProfileBytes, ["tempBytes"] = m.TempBytes,
+            ["deleted"] = m.Deleted, ["folderBytes"] = m.FolderBytes,
         })]),
         ["profiles"] = new JsonArray([.. r.Profiles.Select(p => (JsonNode?)new JsonObject
         {
