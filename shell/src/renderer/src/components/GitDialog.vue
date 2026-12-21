@@ -138,7 +138,7 @@ const syncNote = ref<string | null>(null);
 async function loadSyncNote() {
   const forRepo = repo.value;
   if (forRepo) { syncNote.value = null; return; }
-  let note: string | null = null;
+  let note: string | null;
   try { note = (await api.call('teams.syncToBase', { teamId: props.team.id }))?.note ?? null; } catch { note = null; }
   if (repo.value === forRepo) syncNote.value = note;
 }
