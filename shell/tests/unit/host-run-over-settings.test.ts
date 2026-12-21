@@ -27,7 +27,7 @@ const view: HostRunView = {
 const api: YawbleApi = {
   getInfo: async () => { throw new Error('no'); },
   getAvailableBackends: async () => [],
-  call: async (method: string) => {
+  call: async (method: string, _params?: Record<string, unknown>) => {
     if (method === 'tasks.list') return { tasks: [], repos: ['main'] } as never;
     if (method === 'tasks.runs') return [run] as never;
     if (method === 'tasks.asks') return [] as never;
