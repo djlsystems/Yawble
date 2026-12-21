@@ -941,6 +941,31 @@ export interface TaskStopAnswer { stopped: boolean; text: string }
 /** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
 export const TASKS_RUN = 'tasks.run';
 export const TASKS_STOP = 'tasks.stop';
+
+/** hostTasks.runReport: one step of a host run (endedAt/durationMs null while it runs). */
+export interface HostRunReportStep { name: string; startedAt: string; endedAt: string | null; durationMs: number | null }
+/** The program's own result file (junit, trx or playwright), read by the core: counts and each failure's name and message. */
+export interface HostRunResultsFile {
+  format: 'junit' | 'trx' | 'playwright'; passed: number; failed: number; skipped: number;
+  failures: { name: string; message: string }[];
+}
+/**
+ * hostTasks.runReport: the drill-in report of one host run. usualMs: how long it usually takes (null when unknown);
+ * progress: done of total (unit e.g. "tests"); result: the counts the core recognised in the log; resultsFile: the
+ * counts and failures of the result file, which win over result/failures; logTail: the end of its log (untrusted text).
+ */
+export interface HostRunReport {
+  runId: HostRunId; task: string; state: TaskRunState;
+  startedAt: string; endedAt: string | null; elapsedMs: number; usualMs: number | null;
+  steps: HostRunReportStep[];
+  progress: { done: number; total: number; unit: string | null } | null;
+  summary: string | null;
+  result: { outcome: 'passed' | 'failed'; passed: number | null; failed: number | null; skipped: number | null } | null;
+  failures: string[];
+  resultsFile: HostRunResultsFile | null;
+  logTail: string;
+}
+export const HOST_TASKS_RUN_REPORT = 'hostTasks.runReport';
 /**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
