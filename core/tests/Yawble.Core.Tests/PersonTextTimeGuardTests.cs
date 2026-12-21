@@ -44,6 +44,7 @@ public class PersonTextTimeGuardTests
         new("Credentials/LinkAgentAccess.cs", "renews at {grant.RenewAfter:O}", "a diagnostic log line"),
         new("Link/CloudLink.cs", "{DateTimeOffset.UtcNow:O}\\t", "a line of a tab-separated audit file"),
         new("Logs/FileLogs.cs", "-{now:yyyy-MM-dd}.log", "a log file's name"),
+        new("Bus/BusEngine.TeamPackage.cs", "localNow.ToString(\"yyyyMMdd-HHmm\"", "an export file's name"),
         new("Storage/BackupService.cs", "yyyyMMdd-HHmmss", "a backup file's name"),
         new("Tasks/HostTaskService.cs", "yyyyMMdd-HHmmss", "a host run's log file name"),
         new("Launch/RunProcesses.cs", "started {StartedAt.UtcDateTime.ToString(\"o\"", "identifies a process exactly (Doctor's fix targets), not a sentence"),
