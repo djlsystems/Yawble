@@ -1,0 +1,234 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Yawble.Core.Agents;
+using Yawble.Core.Integrations;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>
+/// What is on this computer, for a team's <see cref="TeamNeeds"/>: the dependency check before a move, the readiness
+/// checklist after it, and a "waiting" program checked again when it is asked to run. Tests use a fake; only the real
+/// one (<see cref="DependencyProbe"/>) looks at the computer.
+/// </summary>
+public interface IDependencyProbe
+{
+    /// <summary>The full path a program resolves to here (a name on the PATH, or a full path that exists), or null.</summary>
+    string? ResolveProgram(string program);
+
+    /// <summary>The version of a toolchain (<see cref="Toolchains"/>) installed here, or null when it is not.</summary>
+    string? Toolchain(string name);
+
+    /// <summary>Whether an agent CLI (its preset id, e.g. "claude") is installed here.</summary>
+    bool CliInstalled(string cli);
+
+    /// <summary>Whether an agent CLI is signed in here.</summary>
+    bool CliSignedIn(string cli);
+
+    /// <summary>Whether a Connection of that name exists here for the team.</summary>
+    bool ConnectionExists(long teamId, string name);
+
+    /// <summary>Whether a folder binding can be mapped to a folder that exists here.</summary>
+    bool FolderMappable(string binding);
+}
+
+/// <summary>The toolchains a team's programs can name, how a version is compared, and the plain fix for a missing one.</summary>
+public static class Toolchains
+{
+    public const string Dotnet = "dotnet", Node = "node", Python = "python", Git = "git", SqlServer = "sqlserver", Browser = "browser";
+
+    public static IReadOnlyList<string> Names { get; } = [Dotnet, Node, Python, Git, SqlServer, Browser];
+
+    /// <summary>A version found when the toolchain is present but its version cannot be read; it meets every minimum.</summary>
+    public const string Present = "present";
+
+    private static readonly Regex VersionText = new(@"\d+(\.\d+)*", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Whether <paramref name="have"/> meets <paramref name="min"/>, comparing the dotted numbers in each ("v20.11.0" and
+    /// "1.2.3.windows.1" read as numbers). No minimum, or a version that has no number (<see cref="Present"/>), meets it.
+    /// </summary>
+    public static bool AtLeast(string have, string? min)
+    {
+        if (string.IsNullOrWhiteSpace(min)) return true;
+        var h = Numbers(have);
+        var m = Numbers(min);
+        if (h is null || m is null) return true;
+        for (var i = 0; i < Math.Max(h.Length, m.Length); i++)
+        {
+            var a = i < h.Length ? h[i] : 0;
+            var b = i < m.Length ? m[i] : 0;
+            if (a != b) return a > b;
+        }
+        return true;
+    }
+
+    private static long[]? Numbers(string text)
+    {
+        var match = VersionText.Match(text);
+        if (!match.Success) return null;
+        return [.. match.Value.Split('.').Select(p => long.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)];
+    }
+
+    /// <summary>The fix in the person's words: "install the .NET SDK 10 or newer".</summary>
+    public static string Fix(string name, string? min)
+    {
+        var what = name.ToLowerInvariant() switch
+        {
+            Dotnet => "the .NET SDK",
+            Node => "Node.js",
+            Python => "Python",
+            Git => "Git",
+            SqlServer => "SQL Server",
+            Browser => "a web browser (Edge, Chrome or Firefox)",
+            _ => name,
+        };
+        return $"install {what}{(string.IsNullOrWhiteSpace(min) ? "" : $" {min} or newer")}";
+    }
+
+    /// <summary>The version a toolchain's own "--version" output gives, or null when the output is not that toolchain's.</summary>
+    public static string? ParseVersion(string name, string output)
+    {
+        var text = output.Trim();
+        if (text.Length == 0) return null;
+        var first = text.Split('\n')[0].Trim();
+        switch (name.ToLowerInvariant())
+        {
+            case Python:
+                // The Windows store alias answers "Python was not found; ..." without a version.
+                if (!first.StartsWith("Python ", StringComparison.Ordinal)) return null;
+                first = first["Python ".Length..];
+                break;
+            case Git:
+                if (!first.StartsWith("git version ", StringComparison.Ordinal)) return null;
+                first = first["git version ".Length..];
+                break;
+            case Node:
+                first = first.TrimStart('v');
+                break;
+        }
+        var match = VersionText.Match(first);
+        return match.Success && match.Index == 0 ? first.Split(' ')[0] : null;
+    }
+}
+
+/// <summary>
+/// The real probe: the PATH, each toolchain's own "--version", the agent CLIs' detection, the person's Connections and the
+/// team's bindings. A toolchain's answer is kept for a minute, so a program checked often does not start a process each time.
+/// </summary>
+public sealed class DependencyProbe(
+    Func<string, DetectedCli?>? detectedCli = null,
+    Func<long, string, bool>? connectionExists = null,
+    Func<string, string?>? bindingPath = null,
+    TimeProvider? clock = null) : IDependencyProbe
+{
+    private static readonly TimeSpan Keep = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Dictionary<string, (string? Version, DateTimeOffset At)> _versions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+
+    public string? ResolveProgram(string program)
+    {
+        var p = program.Trim();
+        if (p.Length == 0) return null;
+        if (Path.IsPathFullyQualified(p)) return File.Exists(p) ? Path.GetFullPath(p) : null;
+        // A path relative to a repository or folder is resolved there, by the program's own checks, not here.
+        if (p.Contains('/') || p.Contains('\\')) return null;
+        return CliRunner.Find(p) is { } found ? Path.GetFullPath(found) : null;
+    }
+
+    public string? Toolchain(string name)
+    {
+        var key = name.Trim().ToLowerInvariant();
+        lock (_gate)
+            if (_versions.TryGetValue(key, out var kept) && _clock.GetUtcNow() - kept.At < Keep) return kept.Version;
+        var version = Look(key);
+        lock (_gate) _versions[key] = (version, _clock.GetUtcNow());
+        return version;
+    }
+
+    private string? Look(string name) => name switch
+    {
+        Toolchains.Dotnet or Toolchains.Node or Toolchains.Git => VersionOf(name, name),
+        Toolchains.Python => VersionOf(Toolchains.Python, "python") ?? VersionOf(Toolchains.Python, "python3"),
+        Toolchains.SqlServer => SqlServer(),
+        Toolchains.Browser => Browser(),
+        _ => null,
+    };
+
+    private string? VersionOf(string toolchain, string program)
+    {
+        if (ResolveProgram(program) is not { } path) return null;
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(path, "--version")
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, UseShellExecute = false, CreateNoWindow = true,
+            });
+            if (process is null) return null;
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(VersionTimeout))
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                return null;
+            }
+            if (process.ExitCode != 0) return null;
+            // Python 2 wrote its version to stderr.
+            return Toolchains.ParseVersion(toolchain, output.Result) ?? Toolchains.ParseVersion(toolchain, error.Result);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string? SqlServer()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var names = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL");
+            if (names is null || names.GetValueNames().Length == 0) return null;
+            foreach (var instance in names.GetValueNames())
+                if (names.GetValue(instance) is string id)
+                {
+                    using var server = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Microsoft\Microsoft SQL Server\{id}\MSSQLServer\CurrentVersion");
+                    if (server?.GetValue("CurrentVersion") is string version && version.Length > 0) return version;
+                }
+            return Toolchains.Present;
+        }
+        return File.Exists("/opt/mssql/bin/sqlservr") || CliRunner.Find("sqlservr") is not null ? Toolchains.Present : null;
+    }
+
+    private static string? Browser()
+    {
+        string[] places = OperatingSystem.IsWindows()
+            ?
+            [
+                .. new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.LocalApplicationData }
+                    .Select(Environment.GetFolderPath).Where(d => d.Length > 0)
+                    .SelectMany(d => new[] { @"Microsoft\Edge\Application\msedge.exe", @"Google\Chrome\Application\chrome.exe", @"Mozilla Firefox\firefox.exe" }.Select(e => Path.Combine(d, e))),
+            ]
+            : OperatingSystem.IsMacOS()
+                ? ["/Applications/Google Chrome.app", "/Applications/Microsoft Edge.app", "/Applications/Firefox.app", "/Applications/Safari.app"]
+                : [];
+        if (places.Any(p => File.Exists(p) || Directory.Exists(p))) return Toolchains.Present;
+        foreach (var name in new[] { "google-chrome", "chromium", "chromium-browser", "microsoft-edge", "firefox" })
+            if (CliRunner.Find(name) is not null) return Toolchains.Present;
+        return null;
+    }
+
+    public bool CliInstalled(string cli) => detectedCli?.Invoke(cli) is { Found: true };
+
+    public bool CliSignedIn(string cli) => detectedCli?.Invoke(cli) is { Found: true, SignIn.Status: SignInStatus.SignedIn };
+
+    public bool ConnectionExists(long teamId, string name) => connectionExists?.Invoke(teamId, name) ?? false;
+
+    public bool FolderMappable(string binding)
+    {
+        var path = bindingPath is null ? binding : bindingPath(binding);
+        return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && Directory.Exists(path);
+    }
+}

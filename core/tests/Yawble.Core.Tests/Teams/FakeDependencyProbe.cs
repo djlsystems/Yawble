@@ -1,0 +1,38 @@
+using Yawble.Core.Teams;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// A computer described by hand, for tests of the dependency check and of programs waiting for a dependency: nothing
+/// is installed until a test adds it, and a test can add or remove it between two calls. Never looks at the real computer.
+/// </summary>
+public sealed class FakeDependencyProbe : IDependencyProbe
+{
+    private readonly object _gate = new();
+
+    /// <summary>Program as written (a name or a full path) to the full path it resolves to.</summary>
+    public Dictionary<string, string> Programs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Toolchain name to its installed version.</summary>
+    public Dictionary<string, string> Toolchains { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public HashSet<string> InstalledClis { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SignedInClis { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<(long TeamId, string Name)> Connections { get; } = [];
+    public HashSet<string> MappableFolders { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every question asked, in order ("toolchain:dotnet", "program:git"), so a test can see what was checked.</summary>
+    public List<string> Asked { get; } = [];
+
+    public FakeDependencyProbe WithProgram(string program, string resolved) { lock (_gate) Programs[program] = resolved; return this; }
+    public FakeDependencyProbe WithToolchain(string name, string version) { lock (_gate) Toolchains[name] = version; return this; }
+
+    private T Ask<T>(string what, Func<T> answer) { lock (_gate) { Asked.Add(what); return answer(); } }
+
+    public string? ResolveProgram(string program) => Ask($"program:{program}", () => Programs.GetValueOrDefault(program));
+    public string? Toolchain(string name) => Ask($"toolchain:{name}", () => Toolchains.GetValueOrDefault(name));
+    public bool CliInstalled(string cli) => Ask($"cli:{cli}", () => InstalledClis.Contains(cli));
+    public bool CliSignedIn(string cli) => Ask($"signin:{cli}", () => SignedInClis.Contains(cli));
+    public bool ConnectionExists(long teamId, string name) => Ask($"connection:{name}", () => Connections.Contains((teamId, name)));
+    public bool FolderMappable(string binding) => Ask($"folder:{binding}", () => MappableFolders.Contains(binding));
+}
