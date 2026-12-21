@@ -1,6 +1,7 @@
 import type { TeamFolder, TeamFolders, TeamHosts, TeamUid } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import type { CoreCallByName, CoreMethod } from '../../shared/methods';
+import { dateTime } from './time';
 
 /** window.yawble, or the one a test passes in. */
 export function resolveApi(api?: YawbleApi): YawbleApi {
@@ -68,8 +69,7 @@ export function isRemoteRefusal(api: { remote?: boolean }, e: unknown): boolean 
 
 export function when(iso: string | null | undefined): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+  return dateTime(iso) || iso;
 }
 
 export function lines(text: string): string[] {

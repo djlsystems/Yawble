@@ -12,7 +12,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import { vAutofocus } from '../autofocus';
-import { localInput } from '../time';
+import { dateTime, localInput } from '../time';
 
 // Triggers: tell a member an instruction on a schedule (every N, cron, once), each fire a
 // new deliverable. Fires missed while the app was closed are recorded, not caught up. "Only when idle" skips a fire
@@ -54,7 +54,7 @@ watch(members, (list) => { if (editing.value && !form.memberId && list.length) f
 /** The chosen member runs a script: it gets the fire's details as its run's input, so it needs no instruction and wakes no Manager. */
 const isScript = computed(() => props.agents.find((a) => a.member.id === form.memberId)?.kind === 'script');
 const nameOf = (id: number) => members.value.find((m) => m.id === id)?.name ?? `#${id}`;
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—');
+const when = (iso: string | null) => (iso ? dateTime(iso) || iso : '—');
 const describe = (t: Trigger) =>
   t.schedule.kind === 'every' ? `every ${human(t.schedule.intervalSec ?? 0)}`
     : t.schedule.kind === 'cron' ? `cron ${t.schedule.cron} (${t.schedule.timezone})`
