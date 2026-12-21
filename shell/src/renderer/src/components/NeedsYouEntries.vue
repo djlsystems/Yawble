@@ -10,6 +10,7 @@ import { openDeliverablesPage } from '../deliverables/page';
 import { openPathErrorText } from '../tellErrors';
 import BusyLabel from './BusyLabel.vue';
 import { vChange } from '../remoteAccess';
+import { dateTime, dayClock } from '../time';
 
 /**
  * The stalled and blocked-on-the-person entries of Needs you (app.needsYou, oldest first). A stalled deliverable shows its
@@ -128,7 +129,7 @@ defineExpose({ load });
 
       <template v-if="e.kind === 'stalled'">
         <span class="small" data-test="needs-you-why">{{ e.why }}</span>
-        <span class="small muted" data-test="needs-you-expiry">{{ expiry(e) }}<template v-if="e.nudgedAt"> · nudged {{ ago(e.nudgedAt) }}</template></span>
+        <span class="small muted" data-test="needs-you-expiry"><template v-if="dayClock(e.stalledSince)"><span data-test="needs-you-since" :title="dateTime(e.stalledSince)">stalled since {{ dayClock(e.stalledSince) }}</span> · </template>{{ expiry(e) }}<template v-if="e.nudgedAt"> · nudged {{ ago(e.nudgedAt) }}</template></span>
         <div class="row">
           <button v-if="e.actions.includes('nudge')" v-change type="button" :disabled="busy !== null" data-test="needs-you-nudge"
             title="Tell its Manager to pick it up again" @click="startWriting(e, 'nudge')">Nudge</button>

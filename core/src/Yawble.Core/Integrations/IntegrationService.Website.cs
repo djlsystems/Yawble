@@ -185,9 +185,9 @@ public sealed partial class IntegrationService
         if (reply.StoppedAt is null && reply.Url is null) return (null, "could not check the site: the window did not say where the page ended");
         var ended = Uri.TryCreate(reply.StoppedAt ?? reply.Url, UriKind.Absolute, out var u) ? u : null;
         if (reply.StoppedAt is null && ended is not null && WithinSite(ended, site))
-            return ("works", $"opened {site.Host} signed in at {Stamp()}");
+            return ("works", $"opened {site.Host} signed in");
         var host = ended?.Host ?? reply.StoppedAt ?? "another address";
-        return ("needs_reconnect", $"the site sent the page to {host}, outside {site.Host}, at {Stamp()}: sign in again");
+        return ("needs_reconnect", $"the site sent the page to {host}, outside {site.Host}: sign in again");
     }
 
     /// <summary>
@@ -393,7 +393,7 @@ public sealed partial class IntegrationService
             if (to is not null && SignInLooking.IsMatch(to.Host + to.AbsolutePath))
             {
                 text += $" The website login may need signing in again ({ConnectionsPlace}); stop and tell the person.";
-                if (api.ConnectionId is { } cid) MarkLoginNeedsReconnect(cid, request.Partition, $"an agent's page on {site.Host} was sent to {to.Host} at {Stamp()}: sign in again");
+                if (api.ConnectionId is { } cid) MarkLoginNeedsReconnect(cid, request.Partition, $"an agent's page on {site.Host} was sent to {to.Host}: sign in again");
             }
             return new ToolReply(text, null);
         }

@@ -7,6 +7,7 @@ import TeamMembers from '../../src/renderer/src/components/TeamMembers.vue';
 import CardPanel from '../../src/renderer/src/board/CardPanel.vue';
 import { cardFace, cardStatusLook, trailKind } from '../../src/renderer/src/board/cards';
 import { isRateLimitedText, localClock, memberStateLabel, memberStateOf, rateLimitedLine } from '../../src/renderer/src/faces/faces';
+import { dayClock } from '../../src/renderer/src/time';
 import { isLimitPauseFeed, isRateLimitedFeed, MonitorModel, type Effect, type FeedRow, type TeamSnapshot } from '../../src/renderer/src/monitor/model';
 import { MonitorSound } from '../../src/renderer/src/monitor/sound';
 import { ReplayStates, toneOfRow } from '../../src/renderer/src/monitor/timeline';
@@ -20,9 +21,12 @@ import type { YawbleApi } from '../../src/shared/ipc';
  * class without those words and stays a failure. Attention may still arrive as "failed"; the class and the reason decide.
  */
 
-const When = '2026-12-14 01:02:03 UTC';
-const Reason = `rate limited; next run no sooner than ${When}`;
-const Usage = 'the model\'s usage limit was reached; it said to come back at 2026-12-14 03:04 UTC';
+// The core's reasons name no time; the reset is the card's limitResumesAt, shown in the viewer's own clock.
+const ResumesAt = '2026-12-14T01:02:03Z';
+const When = dayClock(ResumesAt);
+const Reason = 'rate limited; the next run waits until the limit resets';
+const Odd = '  RATE LIMITED; THE NEXT RUN WAITS UNTIL THE LIMIT RESETS  ';
+const Usage = 'the model\'s usage limit was reached; it said when to come back';
 
 const member = { id: 7, teamId: 'tm1', team: 'payments', name: 'DeveloperMarlo', role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' } as const;
 const card = (over: Partial<AgentCard> = {}): AgentCard => ({
@@ -30,7 +34,7 @@ const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   runStartedAt: null, lastRunState: null, lastRunReason: null, net: 'model + bus', wallTimeout: '2 h', loosened: [], policyProblems: [], ...over,
 });
 const limited = (over: Partial<AgentCard> = {}) =>
-  card({ lastRunState: 'failed', lastRunReason: Reason, lastRunFailureClass: 'rate', attention: 'failed', ...over });
+  card({ lastRunState: 'failed', lastRunReason: Reason, lastRunFailureClass: 'rate', attention: 'failed', limitResumesAt: ResumesAt, limitResetKnown: true, ...over });
 
 function fakeApi(remote: boolean, agents: AgentCard[] = []): YawbleApi {
   return {
@@ -53,7 +57,7 @@ const pane = (c: AgentCard) => {
 describe('the words that mark a rate-limited wait', () => {
   it('matches class "rate" when the text contains "rate limited", in any case, and not a usage limit', () => {
     expect(isRateLimitedText('rate', Reason)).toBe(true);
-    expect(isRateLimitedText('rate', `  RATE LIMITED; next run no sooner than ${When}  `)).toBe(true);
+    expect(isRateLimitedText('rate', Odd)).toBe(true);
     expect(isRateLimitedText('rate', 'rate limited')).toBe(true);
     expect(isRateLimitedText('rate', Usage)).toBe(false);
     expect(isRateLimitedText('rate', null)).toBe(false);
@@ -65,6 +69,11 @@ describe('the words that mark a rate-limited wait', () => {
     expect(rateLimitedLine(`  ${Reason}  `)).toBe(Reason);
     expect(rateLimitedLine('   ')).toBe('rate limited');
     expect(rateLimitedLine(null)).toBe('rate limited');
+    // The reset comes from the run's instant, in local time; a missing or unreadable one adds nothing.
+    expect(rateLimitedLine(Reason, ResumesAt)).toBe(`${Reason} · resets ${When}`);
+    expect(rateLimitedLine(null, ResumesAt)).toBe(`rate limited · resets ${When}`);
+    expect(rateLimitedLine(Reason, null)).toBe(Reason);
+    expect(rateLimitedLine(Reason, 'not a time')).toBe(Reason);
   });
 });
 
@@ -115,7 +124,7 @@ describe('MemberPane: the state line says rate limited and the time', () => {
     const cleared = pane(limited({ attention: null }));
     expect(cleared.get('[data-test=agent-state]').text()).toContain(When);
     expect(cleared.get('[data-test=agent-face-state]').text()).toBe('Rate limited');
-    const odd = pane(limited({ lastRunReason: `  RATE LIMITED; next run no sooner than ${When}  ` }));
+    const odd = pane(limited({ lastRunReason: Odd }));
     const line = odd.get('[data-test=agent-state]').text();
     expect(line.toLowerCase()).toContain('rate limited');
     expect(line).toContain(When);
@@ -147,7 +156,7 @@ describe('MemberPane: the state line says rate limited and the time', () => {
 });
 
 describe('a usage limit the core marks paused: amber, local reset time, never failed', () => {
-  // As the core sends it now: attention "paused", pausedForLimit, the reset as a UTC instant; the reason keeps its UTC words.
+  // As the core sends it now: attention "paused", pausedForLimit, the reset as a UTC instant; the reason names no time.
   const resumes = new Date(Date.now() + 2 * 3600_000).toISOString();
   const paused = (over: Partial<AgentCard> = {}) =>
     limited({ lastRunReason: Usage, attention: 'paused', pausedForLimit: true, limitResumesAt: resumes, limitResetKnown: true, ...over });
@@ -264,7 +273,7 @@ describe('Monitor: a rate-limited feed row is not a failure', () => {
   it('odd case still counts, and a rate-limited row makes no fail sound', () => {
     const m = new MonitorModel();
     m.reconcile([{ id: 'tm1', name: 'payments', members: [snap('Ana', 'running')] }], 0);
-    m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: `RATE LIMITED; next run no sooner than ${When}` }), 1);
+    m.apply(row(1, 'failed', 'Ana', { failureClass: 'rate', text: Odd.trim() }), 1);
     expect(m.activity[0]).toMatchObject({ verb: 'rate limited', tone: 'stopped' });
     const s = new MonitorSound(() => {});
     s.on = true;
@@ -307,7 +316,7 @@ describe('the board: the ring follows the member, the card status stays the core
   });
   it('a failed trail whose text is the rate-limited reason reads "rate limited"; a usage-limit line stays failed', () => {
     expect(trailKind({ kind: 'failed', text: Reason })).toBe('rate limited');
-    expect(trailKind({ kind: 'failed', text: `  RATE LIMITED; next run no sooner than ${When}  ` })).toBe('rate limited');
+    expect(trailKind({ kind: 'failed', text: Odd })).toBe('rate limited');
     expect(trailKind({ kind: 'failed', text: Usage })).toBe('failed');
     expect(trailKind({ kind: 'failed', text: 'exit 1' })).toBe('failed');
     expect(trailKind({ kind: 'failed', text: 'stopped by the person' })).toBe('stopped');
@@ -322,7 +331,8 @@ describe('the board: the ring follows the member, the card status stays the core
     const kind = w.get('[data-test=card-trail-line] .kind');
     expect(kind.text()).toBe('rate limited');
     expect(kind.classes()).toContain('stopped');
-    expect(w.get('[data-test=card-trail-line]').text()).toContain(When);
+    expect(w.get('[data-test=card-trail-line]').text()).toContain(Reason);
+    expect(w.get('[data-test=card-trail-line]').text()).not.toContain('UTC');
   });
 });
 

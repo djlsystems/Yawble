@@ -32,10 +32,13 @@ Give in the request:
 - `inputs`: the values that make two runs the same, so an identical run can be reused;
 - `reusePassedOf`: the earlier passed run you rely on, if any;
 - `maxRunsPerDeliverable`: the cap on runs for this deliverable; past it the person is asked;
-- in the description, meanwhile: the usual duration, the results file it writes and what its exit codes mean.
+- `usualDurationSec`: how long a run usually takes, in seconds (1 to 86400);
+- `resultsFile`: the file or glob, relative to the repository, the program writes its results to;
+- `printsProgress`: true when the program prints progress lines;
+- `exitCodes`: what its exit codes mean, in words (at most 500 characters).
 
-Not fields yet, coming with the host-run reporting feature: usual duration, the results file, progress lines and
-exit-code meanings. Until then they go in the request's description.
+These descriptive fields are fields of `program_request`. Each is optional, none of them changes what runs, and the
+person sees each one that is set in the approval dialog. Leave one out when you do not know it.
 
 ## Test names
 
@@ -65,3 +68,10 @@ and then ask for the program (`program_request`), not for a manual run.
 - The program cleans up its temporary files and never changes real system settings; if a run needs to, stop and ask the
   person with `needs_decision`.
 - Report each run as `reused run T<n>` or `ran T<n>`, with the commit and the result.
+
+## Run reports
+
+A program can tell the person how far it is: it prints report lines (a step, progress as done/total, a summary, a result,
+the name of each failing test), and it may name a `resultsFile` (JUnit, TRX or Playwright JSON) that the app reads when the
+run ends. `test_runs` then shows the passed, failed and skipped counts and the failing test names. The exact lines are in
+`docs/host-run-reporting.md` of the app's own repository.

@@ -147,7 +147,7 @@ internal sealed class DeliverableStallWatch
                 }
                 // The Needs you entry stands while the raise does: until something moves in the deliverable.
                 if (StandingRaise(thread, manager?.Qualified) is { } raise)
-                    _raised.TryAdd(id, MakeRaise(team.Id, team.Name, id, thread, raise.OccurredAt, now, _clocks.GetValueOrDefault(id)?.Since));
+                    _raised.TryAdd(id, MakeRaise(team.Id, team.Name, id, thread, raise.OccurredAt, now));
                 else if (decision.Action != StallAction.Raise) _raised.Remove(id);
                 // What the screens show of it: read again from the thread when a nudge or raise was just added to it.
                 if (_clocks.ContainsKey(id) || _raised.ContainsKey(id))
@@ -254,7 +254,7 @@ internal sealed class DeliverableStallWatch
                 ["stalledSince"] = decision.Clock is { } c ? Iso(c.Since) : null, [RaiseMarker] = true,
             }),
             MessageTypes.HostSource, thread[^1].Seq));
-        var raise = MakeRaise(teamId, team, correlation, _store.Deliverable(correlation), m.OccurredAt, now, decision.Clock?.Since);
+        var raise = MakeRaise(teamId, team, correlation, _store.Deliverable(correlation), m.OccurredAt, now);
         _raised[correlation] = raise;
         Snapshot(); // the screens told next see it
         Fired("raised to the person", team, correlation, "Needs you", facts, decision);
@@ -263,13 +263,13 @@ internal sealed class DeliverableStallWatch
     }
 
     /// <summary>A raise with what the Needs you entry shows: the deliverable's title, why it stalled, when it expires.</summary>
-    private StallRaise MakeRaise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, DateTimeOffset at, DateTimeOffset now, DateTimeOffset? since)
+    private StallRaise MakeRaise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, DateTimeOffset at, DateTimeOffset now)
     {
         // At a dead end nothing runs, is queued or is due, so the idle clock is the thread's own (plus any Extend).
         var idle = DeliverableIdleness.IdleOf(correlation, thread, [], now, [], () => 0, () => _store.DeliverableExpiry(correlation),
             () => DeliverableIdleness.ExpiryDaysOf(_store, teamId));
         return new StallRaise(teamId, team, correlation, at, RaiseTitle(team, correlation),
-            thread.Count > 0 ? MessageFields.TitleOf(thread[0]) : "", NeedsYouRules.StalledWhy(thread, since), idle?.ExpiresAt,
+            thread.Count > 0 ? MessageFields.TitleOf(thread[0]) : "", NeedsYouRules.StalledWhy(thread), idle?.ExpiresAt,
             thread.LastOrDefault(IsNudge)?.OccurredAt);
     }
 

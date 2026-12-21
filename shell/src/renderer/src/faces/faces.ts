@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import type { AgentCard } from '../../../shared/coreTypes';
 import sheetUrl from '../assets/avatars.jpg';
+import { dayClock } from '../time';
 
 /**
  * THE MEMBERS' FACES: one sheet of square tiles (assets/avatars.jpg, 10 x 10), each member shown as one tile of it on
@@ -158,10 +159,14 @@ export function isRateLimitedText(failureClass: string | null | undefined, text:
   return failureClass === 'rate' && (text ?? '').toLowerCase().includes(RateLimitedWords);
 }
 
-/** The wait in words: the reason as given, which carries the time, or the words alone when the reason is empty. */
-export function rateLimitedLine(reason: string | null | undefined): string {
-  const text = (reason ?? '').trim();
-  return text || RateLimitedWords;
+/**
+ * The wait in words: the reason as given (it names no time), or the words alone when the reason is empty, then
+ * "resets <local time>" from the run's own instant (the card's limitResumesAt) when it has one that reads.
+ */
+export function rateLimitedLine(reason: string | null | undefined, resumesAt?: string | null, now: Date = new Date()): string {
+  const text = (reason ?? '').trim() || RateLimitedWords;
+  const at = dayClock(resumesAt, now);
+  return at ? `${text} · resets ${at}` : text;
 }
 
 /**

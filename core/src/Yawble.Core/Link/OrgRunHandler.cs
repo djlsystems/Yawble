@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Yawble.Core.Ipc;
 
@@ -79,13 +78,14 @@ public sealed class OrgRunHandler(
             steps.Add(new OrgActionStepOutcome(n, true, Undoable: entry.Undoable));
             Note($"Step {n} ({Short(summary)}): done{(entry.Undoable ? "" : " (cannot be undone)")}", dim: true, Detail(output));
         }
-        Note(until is { } u ? $"Undo available to your organization until {Day(u)}" : "Cannot be undone", dim: true);
+        // No date in the words: the line's undoUntil is the instant, shown in the viewer's zone.
+        Note(until is not null ? UndoAvailable : "Cannot be undone", dim: true, undoUntil: until);
         return OrgActionOutcome.Done(reached, steps, $"{steps.Count} step{(steps.Count == 1 ? "" : "s")} done", until);
     }
 
     private OrgActionOutcome Failed(int reached, List<OrgActionStepOutcome> steps, string summary, DateTimeOffset? until)
     {
-        Note(until is { } u ? $"Undo of the steps that ran available to your organization until {Day(u)}" : "Nothing that ran can be undone", dim: true);
+        Note(until is not null ? UndoOfWhatRanAvailable : "Nothing that ran can be undone", dim: true, undoUntil: until);
         return OrgActionOutcome.Failed(reached, steps, summary) with { UndoUntil = until };
     }
 
@@ -133,11 +133,17 @@ public sealed class OrgRunHandler(
         return (true, null, null, outcome.Output, entry);
     }
 
-    private void Note(string text, bool dim, string? detail = null)
+    /// <summary>The Activity line after a bundle that left something to undo; the line's undoUntil says until when.</summary>
+    internal const string UndoAvailable = "Undo available to your organization";
+
+    /// <summary>The same after a failed bundle: only the steps that ran can be undone.</summary>
+    internal const string UndoOfWhatRanAvailable = "Undo of the steps that ran available to your organization";
+
+    private void Note(string text, bool dim, string? detail = null, DateTimeOffset? undoUntil = null)
     {
         lock (Store.Gate)
         {
-            Store.Note(text, dim, detail);
+            Store.Note(text, dim, detail, undoUntil);
             Store.Save();
         }
         client.Changed?.Invoke();
@@ -146,6 +152,4 @@ public sealed class OrgRunHandler(
     internal static string? Detail(string output) => output.Length == 0 ? null : ActionDeliveryClient.Cut(output, MaxDetail);
 
     internal static string Short(string s) => s.Length <= 80 ? s : ActionDeliveryClient.Cut(s, 79) + "…";
-
-    internal static string Day(DateTimeOffset t) => t.UtcDateTime.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 }

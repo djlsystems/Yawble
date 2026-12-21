@@ -2,6 +2,8 @@
 # arguments (no git, no network), so scripts/tests/release-functions.tests.ps1 checks them offline with tags and git
 # output passed in; it checks Invoke-ReleaseSuites with stand-in steps (YAWBLE_TEST_STEPS_FILE).
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
+# The run-report lines (Format-YawbleLine) come from test-steps.ps1.
+. (Join-Path $PSScriptRoot 'test-steps.ps1')
 
 # The next release version for a date, given the tags already on origin. A release tag is v<yyyy>.<mm>.<dd>.<N>;
 # N counts that date's releases from 1. The date is taken in UTC. Accepts bare tag names or the ref names
@@ -82,6 +84,9 @@ function Get-FailedTestNames {
 # a warning naming them. The failed names come from the run folder (test-run.mjs failed), else from the core output
 # (the recorder could not start a run, or named none). Without a run folder the suites still run, unrecorded.
 # Prints the markers the release window reads: == Release functions ==, == Core suite ==, == Shell suite ==.
+# Also prints the run-report lines, each just before the marker it goes with (the markers are unchanged): `::yawble
+# step build`, `release-functions`, `core`, `core (rerun)`, `shell` and `coverage map`, and `::yawble failure <test>`
+# for the core tests that stop the release. Its test.ps1 calls print none of their own (YAWBLE_RUN_LINES_BY_CALLER).
 # Looks in the passed-runs file (a UTF-8 JSON array of {program, commit, run, inputHash, result}) for a passed record of
 # the program. Returns @{ Reason; Note }: Reason is the skip text when one matches, else empty with a Note saying why
 # core runs (no file, unreadable, malformed). A record that did not pass, or of another program, is ignored.
@@ -194,10 +199,18 @@ function Invoke-ReleaseSuites {
         return [int]$LASTEXITCODE
     }
 
+    # The failed core tests as run-report lines (at most 200).
+    $writeFailures = {
+        param([string[]]$Names)
+        foreach ($n in @($Names | Where-Object { "$_".Trim() } | Select-Object -First 200)) { Write-Host (Format-YawbleLine 'failure' "$n") }
+    }
+
     $savedDir = $env:YAWBLE_TEST_RUN_DIR
     $savedBy = $env:YAWBLE_TEST_RUN_BY
+    $savedLines = $env:YAWBLE_RUN_LINES_BY_CALLER
     $env:YAWBLE_TEST_RUN_DIR = $null
     $env:YAWBLE_TEST_RUN_BY = 'release'
+    $env:YAWBLE_RUN_LINES_BY_CALLER = '1'
     $runDir = $null
     $exitCode = 1
     try {
@@ -214,12 +227,15 @@ function Invoke-ReleaseSuites {
             Write-Host "Run folder: $runDir"
         }
 
+        Write-Host (Format-YawbleLine 'step' 'build')
         $code = & $runSteps 'build'
         if ($code -ne 0) { $exitCode = $code; throw "The build failed (exit code $code)." }
+        Write-Host (Format-YawbleLine 'step' 'release-functions')
         Write-Host '== Release functions =='
         $code = & $runSteps 'release-functions'
         if ($code -ne 0) { $exitCode = $code; throw "The release-function tests failed (exit code $code)." }
 
+        Write-Host (Format-YawbleLine 'step' 'core')
         Write-Host '== Core suite =='
         if ($coreNote) { Write-Host $coreNote }
         $code = 0
@@ -233,14 +249,26 @@ function Invoke-ReleaseSuites {
             # A theory's rows are one test by name (a rerun by name runs every row).
             $failed = @($found | ForEach-Object { ("$_" -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
             if ($failed.Count -eq 0 -or $failed.Count -gt 3) {
+                & $writeFailures $failed
                 throw "The core suite failed (exit code $code) with $($failed.Count) failing test(s) named; not retrying."
             }
+            Write-Host (Format-YawbleLine 'step' 'core (rerun)')
             Write-Host "Rerunning alone, once: $($failed -join ', ')"
             $code = & $runSteps 'core' ($failed -join '|') 'core (rerun)'
-            if ($code -ne 0) { $exitCode = $code; throw "The core tests rerun alone failed (exit code $code)." }
+            if ($code -ne 0) {
+                $exitCode = $code
+                # The rerun's own failures; when the run folder names none, the tests that were rerun.
+                $again = @()
+                if ($runDir) { $again = @(& node $recorder failed --suite 'core (rerun)' | Where-Object { "$_".Trim() }) }
+                if ($again.Count -eq 0) { $again = @(Get-FailedTestNames -Lines $lines.ToArray()) }
+                if ($again.Count -eq 0) { $again = $failed }
+                & $writeFailures $again
+                throw "The core tests rerun alone failed (exit code $code)."
+            }
             Write-Warning "Passed when rerun alone (timing under full load): $($failed -join ', ')"
         }
 
+        Write-Host (Format-YawbleLine 'step' 'shell')
         Write-Host '== Shell suite =='
         $code = & $runSteps 'typecheck'
         if ($code -ne 0) { $exitCode = $code; throw "The shell typecheck failed (exit code $code)." }
@@ -257,6 +285,7 @@ function Invoke-ReleaseSuites {
         }
         $env:YAWBLE_TEST_RUN_DIR = $savedDir
         $env:YAWBLE_TEST_RUN_BY = $savedBy
+        $env:YAWBLE_RUN_LINES_BY_CALLER = $savedLines
     }
 
     # Every suite passed (a failure threw above). The run folder is closed; the map step has its own time line.
@@ -269,5 +298,6 @@ function Invoke-ReleaseSuites {
             return [int]$LASTEXITCODE
         }.GetNewClosure()
     }
+    Write-Host (Format-YawbleLine 'step' 'coverage map')
     Invoke-MapRefreshStep -CoreSkipped $skip -Force ([bool]$RefreshMap) -Skip ([bool]$NoMapRefresh) -IsDue $MapDue -Rebuild $MapRebuild
 }

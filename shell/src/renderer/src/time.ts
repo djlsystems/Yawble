@@ -36,6 +36,19 @@ export function localDay(instant: Instant): string {
   return d ? `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : '';
 }
 
+/** Whether the instant falls on the viewer's local calendar day of `now`. False for bad input. */
+export function isLocalToday(instant: Instant, now: Instant = Date.now()): boolean {
+  const day = localDay(instant);
+  return day !== '' && day === localDay(now);
+}
+
+/** The local time of day when the instant is on the local day of `now` ("2:05 PM"), else the local date and time ("12/19/2026, 2:05 PM"). '' for bad input. */
+export function dayClock(instant: Instant, now: Instant = Date.now()): string {
+  const d = toDate(instant);
+  if (!d) return '';
+  return isLocalToday(d, now) ? clock(d) : `${date(d)}, ${clock(d)}`;
+}
+
 /** The instant of 00:00 local on a 'YYYY-MM-DD' day (the first instant of that day when midnight is skipped by DST). null for bad input. */
 export function localMidnight(ymd: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);

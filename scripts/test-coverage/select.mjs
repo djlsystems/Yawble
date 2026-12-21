@@ -35,6 +35,8 @@ export const FOLDER_READERS = [
 export const CLASS_ARGS_BUDGET = 30000;
 export const CLASS_ARG_OVERHEAD = ' --filter-class '.length + 2;
 export const MAX_SHARE = 0.6;
+// A changed C# file the map lists under more than this many classes selects only those that name its types.
+export const WIDE_COVER = 20;
 
 const SRC = 'core/src/Yawble.Core/';
 const TESTS = 'core/tests/';
@@ -181,6 +183,8 @@ export function select({ changes, map, testFiles, readTestFile, readSource, base
     mapLine: null,
     mapAgeDays: null,
     unmappedLines: [],
+    narrowed: [],
+    narrowedLines: [],
   };
   if (map === null || map === undefined) {
     out.all = true;
@@ -297,10 +301,48 @@ export function select({ changes, map, testFiles, readTestFile, readSource, base
     out.unknown.push(primary);
   };
 
+  // A C# file covered by more than WIDE_COVER classes: the covering classes whose test file names a type the file declares
+  // (whole word), plus the existing <Segment>Tests class for each dot-separated part of the file name (BusEngine.KillSwitch.cs
+  // -> BusEngineTests, KillSwitchTests). Returns null when that finds nothing, so every covering class is kept.
+  const narrowWide = (q, covering, fromBase) => {
+    let source = null;
+    try {
+      source = readSource ? readSource(q, fromBase) : null;
+    } catch {
+      source = null;
+    }
+    const file = baseName(q).replace(/\.cs$/, '');
+    let types = typeof source === 'string' ? typesIn(source) : [];
+    if (types.length === 0) types = [file.split('.')[0]];
+    const covered = new Set(covering);
+    const picked = new Set();
+    for (const t of types) {
+      const re = new RegExp(`\\b${escapeRe(t)}\\b`);
+      for (const f of testFiles) {
+        if (re.test(text(f))) for (const cls of classesOfFile(f)) if (covered.has(cls)) picked.add(cls);
+      }
+    }
+    const own = new Set(file.split('.').map((s) => `${s}Tests`));
+    for (const cls of knownClasses()) if (own.has(cls.slice(cls.lastIndexOf('.') + 1))) picked.add(cls);
+    return picked.size > 0 ? [...picked] : null;
+  };
+
   const coreRule = (primary, lookups, fromBase) => {
     const hit = lookups.filter((q) => Object.prototype.hasOwnProperty.call(map.files, q));
     if (hit.length > 0) {
-      for (const q of hit) for (const cls of map.files[q]) add(cls, `covers ${q}`);
+      for (const q of hit) {
+        const covering = map.files[q];
+        const narrowed = q.endsWith('.cs') && covering.length > WIDE_COVER ? narrowWide(q, covering, q === primary ? fromBase : true) : null;
+        if (narrowed === null) {
+          for (const cls of covering) add(cls, `covers ${q}`);
+        } else {
+          for (const cls of narrowed) add(cls, `covers ${q} (names its types)`);
+          out.narrowed.push(q);
+          out.narrowedLines.push(
+            `${q}: covered by ${covering.length} classes, ran ${narrowed.length} that name its types; the rest run at release`,
+          );
+        }
+      }
       return;
     }
     unmappedRule(primary, fromBase);

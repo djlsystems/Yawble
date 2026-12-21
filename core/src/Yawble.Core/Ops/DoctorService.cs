@@ -28,7 +28,16 @@ public sealed record DoctorCheck(string Id, string Title, string Status, string 
 {
     /// <summary>The first fix (the "fix?" the check offers); <see cref="Fixes"/> has all of them.</summary>
     public DoctorFix? Fix => Fixes is { Count: > 0 } f ? f[0] : null;
+
+    /// <summary>The usage-limits check's waits, one per active hold in the detail's order; null on every other check.</summary>
+    public IReadOnlyList<DoctorLimitWait>? LimitWaits { get; init; }
 }
+
+/// <summary>
+/// One wait of the usage-limits check: who waits (as the detail names it), for what, and the instant it ends (null: it waits
+/// on a person or the service). The detail names no clock time; a screen shows <paramref name="Until"/> in the viewer's zone.
+/// </summary>
+public sealed record DoctorLimitWait(string Who, string What, DateTimeOffset? Until, bool ResetKnown);
 
 /// <summary>
 /// <paramref name="Targets"/>: what the fix acts on (the credential keys, the team), canonical order, never a value; a confirmed
@@ -160,29 +169,32 @@ public sealed class DoctorService(
 
     /// <summary>
     /// The rate and usage holds as one check: ok with none; warn while any holds work, each named with whom it holds and
-    /// until when (or that a person must act, for an untimed one). Never fail: a limit is the provider's, not a fault here.
+    /// how long is left (or that a person must act, for an untimed one). Never fail: a limit is the provider's, not a fault here.
+    /// The detail names no clock time: each wait's instant is in <see cref="DoctorCheck.LimitWaits"/>.
     /// </summary>
     public static DoctorCheck UsageLimits(IReadOnlyList<Bus.UsageHold> holds, DateTimeOffset now)
     {
         const string id = UsageLimitsCheck, title = "Usage limits";
         var active = holds.Where(h => h.Active).ToList();
-        if (active.Count == 0) return new DoctorCheck(id, title, DoctorStatus.Ok, "no work is waiting for a rate or usage limit");
-        var parts = active.Select(h =>
-        {
-            var who = h.Scope == Bus.UsageLimitPolicy.AgentScope ? $"every member on {h.Agent} ({h.Credential})" : h.Member;
-            var what = h.Kind switch
+        if (active.Count == 0) return new DoctorCheck(id, title, DoctorStatus.Ok, "no work is waiting for a rate or usage limit") { LimitWaits = [] };
+        var waits = active.Select(h => new DoctorLimitWait(
+            h.Scope == Bus.UsageLimitPolicy.AgentScope ? $"every member on {h.Agent} ({h.Credential})" : h.Member,
+            h.Kind switch
             {
                 Launch.UsageLimitKinds.Monthly => "Yawble Cloud's monthly usage limit",
                 Launch.UsageLimitKinds.Usage => "a usage limit",
                 _ => "a rate limit",
-            };
-            var until = h.Until is { } u
-                ? $"until {u.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} UTC"
-                  + (h.ResetKnown ? "" : " (the reset was not stated; the app's wait)") + (u > now ? $", {Age(u - now)} from now" : "")
+            },
+            h.Until, h.ResetKnown)).ToList();
+        var parts = waits.Select(w =>
+        {
+            var until = w.Until is { } u
+                ? (u > now ? $"for about {Age(u - now)} more" : "until its reset, which is due now")
+                  + (w.ResetKnown ? "" : " (the reset was not stated; the app's wait)")
                 : "until a person resumes it or the service accepts calls again";
-            return $"{who} waits for {what} {until}";
+            return $"{w.Who} waits for {w.What} {until}";
         });
-        return new DoctorCheck(id, title, DoctorStatus.Warn, string.Join("; ", parts));
+        return new DoctorCheck(id, title, DoctorStatus.Warn, string.Join("; ", parts)) { LimitWaits = waits };
     }
 
     // ------------------------------------------------------------------ kernel memory

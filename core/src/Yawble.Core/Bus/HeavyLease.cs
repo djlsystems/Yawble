@@ -313,7 +313,7 @@ internal sealed class HeavyLease
     }
 
     private static string Granted(LeaseHold hold) =>
-        $"ok: you hold the heavy-work lease for \"{hold.What}\" (since {hold.Since:HH:mm} UTC, at most {LeaseLimit.TotalMinutes:0} minutes). " +
+        $"ok: you hold the heavy-work lease for \"{hold.What}\" (since {hold.Since.UtcDateTime:HH:mm} UTC, at most {LeaseLimit.TotalMinutes:0} minutes). " +
         "Run it, then call lease with action release as soon as it finishes.";
 
     /// <summary>
@@ -455,7 +455,7 @@ internal sealed class HeavyLease
     private string HoldersText(DateTimeOffset now) =>
         _leaseHolders.Count == 0
             ? "nobody holds it"
-            : string.Join("; ", _leaseHolders.Select(h => $"{h.Run.Member.Qualified} holds it for \"{h.What}\" since {h.Since:HH:mm} UTC ({(int)(now - h.Since).TotalMinutes} min)"));
+            : string.Join("; ", _leaseHolders.Select(h => $"{h.Run.Member.Qualified} holds it for \"{h.What}\" since {h.Since.UtcDateTime:HH:mm} UTC ({(int)(now - h.Since).TotalMinutes} min)"));
 
     private string LeaseStatusText(DateTimeOffset now, long? self = null)
     {
@@ -463,7 +463,7 @@ internal sealed class HeavyLease
         var head = _leaseHolders.Count == 0 ? $"free ({limit} at once)" : $"{HoldersText(now)} ({_leaseHolders.Count} of {limit} at once)";
         if (_leaseQueue.Count == 0) return head + "; nobody waiting.";
         var queue = string.Join(", ", _leaseQueue.Select((q, i) =>
-            $"{i + 1}. {q.Run.Member.Qualified}{(q.Run.RunId == self ? " (you)" : "")} for \"{q.What}\" since {q.Since:HH:mm} UTC"));
+            $"{i + 1}. {q.Run.Member.Qualified}{(q.Run.RunId == self ? " (you)" : "")} for \"{q.What}\" since {q.Since.UtcDateTime:HH:mm} UTC"));
         return $"{head}; waiting: {queue}.";
     }
 

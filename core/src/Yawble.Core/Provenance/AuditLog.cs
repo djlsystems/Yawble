@@ -91,6 +91,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps",
         // The size an export of a team would have, read from the disk (the export dialog asks when it opens).
         "teams.exportEstimate",
+        // Team Settings > Data's measure of a team's rows and files (the clean-up, teams.dataCleanup, is audited).
+        "teams.dataDiagnostics",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
         // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).
@@ -118,7 +120,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // computer, and a server's tools listed (a check that saves nothing).
         "integrations.calls", "integrations.taskRuns", "integrations.mcpParse", "integrations.mcpImportScan", "integrations.mcpCheck",
         // A host run's live view, polled while it is open (stopping a run, tasks.stop, is audited).
-        "tasks.run",
+        "tasks.run", "hostTasks.runReport",
         // The Test runs list: the records of runs that ended, read only.
         "tasks.testRuns",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
@@ -141,6 +143,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.hireList",
         // The names a team needs re-entered on another computer (Team settings > Secrets this team uses): never a value.
         "teams.secretsManifest",
+        // The "Ready on this computer" checklist, checked again on each read; the person changes nothing with it.
+        "teams.readyChecklist",
         // What Make main would change (teams.makeMain is audited).
         "teams.makeMainPreview",
         // Team keys as shown, the suggestion for a new team's name and the one-time notice (teams.setKey and

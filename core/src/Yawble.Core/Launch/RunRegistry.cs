@@ -118,13 +118,17 @@ public sealed class SandboxAgentRunner(SandboxLauncher launcher) : IAgentRunner
     /// </summary>
     internal static RunResult RateLimitedResult(LaunchOutcome outcome)
     {
-        if (outcome.RateLimitedUntil is not { } until)
+        if (outcome.RateLimitedUntil is null)
             return new RunResult(false, MonthlyLimitReason, FailureClasses.Rate, outcome.Details());
+        // The sentence names no time: the instant is the details' retryAfter, shown in the viewer's zone.
         var reason = outcome.Reason is { } recorded && recorded.Contains("rate limited", StringComparison.Ordinal)
             ? recorded
-            : $"the model's usage limit was reached; it said to come back at {until:yyyy-MM-dd HH:mm} UTC";
+            : UsageLimitReason;
         return new RunResult(false, reason, FailureClasses.Rate, outcome.Details());
     }
+
+    /// <summary>The reason of a run a usage limit with a stated reset stopped (the reset itself is the details' retryAfter).</summary>
+    public const string UsageLimitReason = "the model's usage limit was reached; it said when to come back";
 
     /// <summary>The reason of a run Yawble Cloud's monthly usage limit stopped (no time to wait for).</summary>
     public const string MonthlyLimitReason =

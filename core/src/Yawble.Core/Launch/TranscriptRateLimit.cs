@@ -50,7 +50,7 @@ public static class TranscriptRateLimit
         var reading = UsageReset.Later(UsageLimitEvidence.FromText(tail, ended, local), UsageLimitEvidence.FromBody(tail, ended));
         var kind = UsageLimitEvidence.NamesAUsageLimit(tail) ? UsageLimitKinds.Usage : reading.Kind;
         var until = reading.At?.ToUniversalTime() ?? DefaultUntil(endedAt);
-        return new TranscriptRate(until, Reason(until))
+        return new TranscriptRate(until, Reason)
         {
             Known = reading.At is not null,
             Kind = kind,
@@ -58,11 +58,11 @@ public static class TranscriptRateLimit
         };
     }
 
-    /// <summary>The reason recorded for <paramref name="until"/>, in UTC to the second.</summary>
-    public static string Reason(DateTimeOffset until) =>
-        "rate limited; next run no sooner than "
-        + until.ToUniversalTime().ToString("yyyy-MM-dd HH':'mm':'ss", CultureInfo.InvariantCulture)
-        + " UTC";
+    /// <summary>
+    /// The reason recorded for a transcript rate limit. It names no time: the instant is the run's retryAfter (the card's
+    /// limitResumesAt, the hold's until), which a screen shows in the viewer's own zone.
+    /// </summary>
+    public const string Reason = "rate limited; the next run waits until the limit resets";
 
     /// <summary>
     /// True when a rate-limit marker sits in the tail and every non-empty line after it is still part of that

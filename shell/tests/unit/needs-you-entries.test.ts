@@ -10,7 +10,7 @@ import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 
 const hours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 const stalled: NeedsYouStalled = { kind: 'stalled', team: 'payments', teamId: 'tm1', deliverable: 'ENG-D12', deliverableTitle: 'Refund limits', at: hours(-3),
-  why: 'Nobody is working it: every member finished, nothing is queued and no wake is set since 10:00 UTC.', expiresAt: hours(20), nudgedAt: null,
+  why: 'Nobody is working it: every member finished, nothing is queued and no wake is set.', expiresAt: hours(20), nudgedAt: null,
   title: '#12 Refund limits is stalled', actions: ['nudge', 'extend', 'close', 'open'] };
 const blocked: NeedsYouBlocked = { kind: 'blocked', team: 'payments', teamId: 'tm1', deliverable: 'ENG-D14', deliverableTitle: 'Export', member: 'Manager',
   ask: 'Review https://example.com/spec and C:\\docs\\plan.md', links: ['https://example.com/spec', 'C:\\docs\\plan.md'], at: hours(-1), actions: ['reply', 'open'] };

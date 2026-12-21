@@ -49,11 +49,12 @@ public class TestingSkillsTests
         foreach (var point in new[]
                  {
                      "browsers", "SQL", "signing", "Not worth it", "commit", "`inputs`", "`reusePassedOf`", "`maxRunsPerDeliverable`",
-                     "coming with the host-run reporting feature", "usual duration", "results file", "progress lines", "exit-code",
+                     "`usualDurationSec`", "`resultsFile`", "`printsProgress`", "`exitCodes`", "are fields of `program_request`",
                      "join it", "already ended (passed or", "stopped or timed-out run is not reused", "Only `runAnyway` starts a new run",
                      "One run per deliverable", "never a run per card", "temporary files", "real system settings",
                  })
             Assert.Contains(point, body);
+        Assert.DoesNotContain("Not fields yet", body);
     }
 
     [Fact]

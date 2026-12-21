@@ -53,6 +53,16 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# Run-report lines for a host task's runner, added among the others, which are unchanged: `::yawble step <stage>` as
+# each stage starts (checks, then the suites' own steps, version, tag, installer, github release), and at the end
+# `::yawble summary <what was done>` and `::yawble result passed`; a release that stops prints `::yawble result
+# failed` and then stops as before, with the same error.
+trap {
+    Write-Host (Format-YawbleLine 'result' 'failed')
+    break
+}
+Write-Host (Format-YawbleLine 'step' 'checks')
+
 function Invoke-Checked {
     param([string]$What, [scriptblock]$Command)
     & $Command
@@ -83,6 +93,7 @@ if ($NoMapRefresh) { $suiteArgs.NoMapRefresh = $true }
 Invoke-ReleaseSuites @suiteArgs
 
 # 3. The next number, from origin's tags.
+Write-Host (Format-YawbleLine 'step' 'version')
 $lines = @(git ls-remote --tags origin 'refs/tags/v*')
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the tags on origin.' }
 $names = @(Get-TagNames $lines)
@@ -98,10 +109,13 @@ if ($DryRun) {
     Write-Host "Would push     refs/tags/$tag to origin (only that tag)"
     if (-not $TagOnly) { Write-Host "Would publish  the GitHub release $tag with Yawble-Setup-$version-x64.exe and SHA256SUMS, signed" }
     Write-Host "The app built from that commit shows $version (scripts/build-version.mjs)."
+    Write-Host (Format-YawbleLine 'summary' "Dry run: the suites passed on $head; next version $version, nothing tagged or published.")
+    Write-Host (Format-YawbleLine 'result' 'passed')
     return
 }
 
 # 4. Tag and push that one tag. A tag that exists is never replaced (no -f anywhere).
+Write-Host (Format-YawbleLine 'step' 'tag')
 Invoke-Checked 'git tag' { git tag -a $tag -m "Release $version" $head }
 git push origin "refs/tags/${tag}:refs/tags/$tag"
 if ($LASTEXITCODE -ne 0) {
@@ -113,10 +127,15 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host ''
 Write-Host "Tagged $version."
 Write-Host "  Tag: $tag on $head"
-if ($TagOnly) { return }
+if ($TagOnly) {
+    Write-Host (Format-YawbleLine 'summary' "Tagged $tag on $head (tag only: no installer, no GitHub release).")
+    Write-Host (Format-YawbleLine 'result' 'passed')
+    return
+}
 
 # 5. The signed installer for exactly this commit and version, published as the GitHub release (never a draft: the
 # updater reads the newest published release).
+Write-Host (Format-YawbleLine 'step' 'installer')
 Write-Host '== Signed installer =='
 $env:YAWBLE_BUILD_VERSION = $version
 $env:YAWBLE_BUILD_COMMIT = $head
@@ -127,7 +146,10 @@ $sums = Join-Path $out 'SHA256SUMS'
 foreach ($f in @($installer, $sums)) { if (-not (Test-Path -LiteralPath $f)) { throw "The signed build did not write $f" } }
 $signature = Get-AuthenticodeSignature -LiteralPath $installer
 if ($signature.Status -ne 'Valid') { throw "The installer's signature is $($signature.Status), not Valid; nothing was published." }
+Write-Host (Format-YawbleLine 'step' 'github release')
 Write-Host '== GitHub release =='
 Invoke-Checked 'gh release create' { gh release create $tag $installer $sums --verify-tag --title "Yawble $version" --generate-notes }
 Write-Host ''
 Write-Host "Released ${version}: https://github.com/djlsystems/Yawble/releases/tag/$tag"
+Write-Host (Format-YawbleLine 'summary' "Released $version ($tag on $head): https://github.com/djlsystems/Yawble/releases/tag/$tag")
+Write-Host (Format-YawbleLine 'result' 'passed')

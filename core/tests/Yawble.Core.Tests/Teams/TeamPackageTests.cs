@@ -118,10 +118,11 @@ public class TeamPackageTests : IDisposable
         return (pc, id);
     }
 
+    /// <summary>An export of everything (homes and transcripts too): these tests are about the package's mechanics, not the profile.</summary>
     private string Export(Computer source, long teamId, string name = "alpha.yawble-team")
     {
         var file = Path.Combine(_dir, name);
-        source.Engine.ExportTeamAsync(teamId, file, Ct).GetAwaiter().GetResult();
+        source.Engine.ExportTeamAsync(teamId, file, Ct, ExportOptions.Everything).GetAwaiter().GetResult();
         return file;
     }
 

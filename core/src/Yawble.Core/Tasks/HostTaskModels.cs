@@ -77,6 +77,18 @@ public sealed record HostTaskDef(
     /// </summary>
     public int? MaxRunsPerDeliverable { get; init; }
 
+    /// <summary>How long a run usually takes, in seconds (JSON usualDurationSec, 1 to <see cref="HostTaskRules.MaxUsualDurationSec"/>); null: unknown. Not pinned: shown to people and used for progress, never what runs.</summary>
+    public int? UsualDurationSec { get; init; }
+
+    /// <summary>The repository-relative file or glob the program writes its results to (JSON resultsFile, at most <see cref="HostTaskRules.MaxResultsFileLength"/> characters); null: none. Not pinned.</summary>
+    public string? ResultsFile { get; init; }
+
+    /// <summary>Whether the program prints <c>::yawble </c> progress lines (JSON printsProgress); null: unknown. Not pinned.</summary>
+    public bool? PrintsProgress { get; init; }
+
+    /// <summary>Free text on what the program's exit codes mean, such as "0 passed, 1 tests failed" (JSON exitCodes, at most <see cref="HostTaskRules.MaxExitCodesLength"/> characters); null: none. Not pinned.</summary>
+    public string? ExitCodes { get; init; }
+
     /// <summary>
     /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
     /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
@@ -238,12 +250,30 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
     /// <summary>The cap on executed runs per deliverable (see <see cref="HostTaskDef.MaxRunsPerDeliverable"/>); null: none.</summary>
     public int? MaxRunsPerDeliverable { get; init; }
 
+    /// <summary>How long a run usually takes, in seconds (see <see cref="HostTaskDef.UsualDurationSec"/>); null: unknown.</summary>
+    public int? UsualDurationSec { get; init; }
+
+    /// <summary>The repository-relative results file or glob (see <see cref="HostTaskDef.ResultsFile"/>); null: none.</summary>
+    public string? ResultsFile { get; init; }
+
+    /// <summary>Whether the program prints progress lines (see <see cref="HostTaskDef.PrintsProgress"/>); null: unknown.</summary>
+    public bool? PrintsProgress { get; init; }
+
+    /// <summary>What the exit codes mean (see <see cref="HostTaskDef.ExitCodes"/>); null: none.</summary>
+    public string? ExitCodes { get; init; }
+
     /// <summary>The values for this run, by parameter name (null: none given).</summary>
     public IReadOnlyDictionary<string, string>? Values { get; init; }
 }
 
 public sealed record ApprovalRow(long TaskId, string DefinitionHash, string FilesHash, string DefinitionJson, string FilesJson, string CommitSha,
-    string? ApprovedBy, string? Via, string ApprovedAt);
+    string? ApprovedBy, string? Via, string ApprovedAt)
+{
+    /// <summary>Set for an approval carried from another computer, until it matched what runs here (<see cref="CarriedPin"/>).</summary>
+    public string? CarriedJson { get; init; }
+
+    public CarriedPin? Carried => CarriedJson is null ? null : CarriedPin.Parse(CarriedJson);
+}
 
 public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskName, string State, string StartedAt, string? EndedAt, string? CommitSha,
     string? HeadAfter, string? DefinitionHash, string? FilesHash, string? ProgramResolved, int? ExitCode, bool TimedOut, string? KilledBy, long? OutputBytes,
@@ -295,6 +325,7 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     /// <summary>Counts and the failing test names, filled in later from a results file; null until then.</summary>
     public int? TestsPassed { get; init; }
     public int? TestsFailed { get; init; }
+    public int? TestsSkipped { get; init; }
     public string? FailingTests { get; init; }
 
     /// <summary>True for a row written for a request answered with an earlier pass: nothing ran.</summary>
@@ -405,13 +436,13 @@ public static class HostTaskRunText
             var why = r.CoveredByRunId is { } by
                 ? $" {HostTaskService.CoverText(show(by), r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}"
                 : r.WaitsFor is { } w ? $" queued (waits for run {show(w)})" : " queued";
-            return $"{head}{why}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}";
+            return $"{head}{why}{(started is { } q ? $", since {Concierge.ConciergeTime.Text(q)}" : "")}";
         }
         var others = (coveredAskers ?? []).Where(a => !string.Equals(a, r.RequestedBy, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var asked = r.RequestedBy is { } who
             ? $", asked by {string.Join(", ", others.Prepend(who))}"
             : others.Count > 0 ? $", the person's own run, also asked by {string.Join(", ", others)}" : ", the person's own run";
-        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{asked}";
+        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {Concierge.ConciergeTime.Text(s)}" : "")}{asked}";
     }
 
     /// <summary>"commit=1a2b3c4, n=3" (a commit shortened), or null without values.</summary>
@@ -585,11 +616,33 @@ public static partial class HostTaskRules
         }
         if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
         ValidateInputs(d.Inputs);
+        ValidateProgramFields(d);
         ValidateReusePassedOf(d.ReusePassedOf, d.Name);
         if (d.MaxRunsPerDeliverable is < 1 or > MaxRunsPerDeliverableLimit) throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {MaxRunsPerDeliverableLimit} (leave it out for no cap)");
     }
 
     public const int MaxRunsPerDeliverableLimit = 100;
+
+    public const int MaxUsualDurationSec = 86400, MaxResultsFileLength = 200, MaxExitCodesLength = 500;
+
+    /// <summary>The descriptive fields: a usual duration of 1 to a day, a results file that is relative and inside the repository, exit codes text.</summary>
+    public static void ValidateProgramFields(HostTaskDef d)
+    {
+        if (d.UsualDurationSec is < 1 or > MaxUsualDurationSec) throw new ArgumentException($"usualDurationSec is a whole number of seconds from 1 to {MaxUsualDurationSec} (leave it out when unknown)");
+        if (d.ResultsFile is { } f)
+        {
+            if (f.Trim().Length == 0) throw new ArgumentException("resultsFile is a repository-relative file or glob (leave it out for none)");
+            if (f.Length > MaxResultsFileLength) throw new ArgumentException($"resultsFile is at most {MaxResultsFileLength} characters");
+            if (f.Contains('\0') || f.Contains('\n') || f.Contains('\r') || f.Contains('\\')) throw new ArgumentException("resultsFile holds a backslash, a line break or a NUL: use '/' between folders");
+            if (f.StartsWith('/') || (f.Length > 1 && f[1] == ':') || f.Split('/').Contains(".."))
+                throw new ArgumentException("resultsFile must be relative and inside the repository");
+        }
+        if (d.ExitCodes is { } e)
+        {
+            if (e.Length > MaxExitCodesLength) throw new ArgumentException($"exitCodes is at most {MaxExitCodesLength} characters");
+            if (e.Contains('\0')) throw new ArgumentException("exitCodes holds a NUL");
+        }
+    }
 
     public const int MaxReusePassedOf = 10;
 

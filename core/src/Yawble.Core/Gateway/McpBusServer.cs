@@ -243,7 +243,7 @@ public sealed class McpBusServer : IBusEndpoint
         + (run.RetroDue == completed.CorrelationId ? Bus.BusEngine.RetroInRunText(completed.CorrelationId) : "");
 
     private static string Woken(DateTimeOffset due) =>
-        $"ok: you will be woken at {due:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
+        $"ok: you will be woken at {due.UtcDateTime:yyyy-MM-dd HH:mm} UTC with your note. End your turn now; do not wait.";
 
     /// <summary>
     /// status: the roster, then {"bottleneck": the team's bottleneck line or null} (Teams.Bottleneck), then the team's host
@@ -328,7 +328,7 @@ public sealed class McpBusServer : IBusEndpoint
             }
             catch (JsonException) { body = m.Payload; }
             if (body.Length > 1200) body = body[..1199] + "…";
-            return $"#{m.Seq} {m.OccurredAt:yyyy-MM-dd HH:mm} {m.Source} {m.Type}: {body}";
+            return $"#{m.Seq} {m.OccurredAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC {m.Source} {m.Type}: {body}";
         });
         return string.Join(Environment.NewLine, lines);
     }

@@ -1,0 +1,167 @@
+using Yawble.Core.Bus;
+using Yawble.Core.Connections;
+using Yawble.Core.Credentials;
+using Yawble.Core.Integrations;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>What <see cref="TeamSecrets.Collect"/> found: the secrets to carry, and the names whose value this computer could not read.</summary>
+public sealed record SecretCollection(IReadOnlyList<SecretItem> Items, IReadOnlyList<string> NotReadable);
+
+/// <summary>What <see cref="TeamSecrets.Restore"/> did, by name only: written into this computer's own stores, and to be set again by the person.</summary>
+public sealed record SecretRestore(IReadOnlyList<string> Restored, IReadOnlyList<string> SetAgain);
+
+/// <summary>
+/// A team's secrets as they leave one computer and arrive on another. The secrets are the team's variables
+/// (<see cref="TeamEnvVault"/>, teams.env), the secret fields of the Connections the team reaches (<see cref="ConnectionService"/>:
+/// its APIs, MCP servers, mailboxes and host tasks, or offered to every team), and the OAuth tokens kept in the Connections of
+/// kind "oauth" (what the integrations sign in with: <see cref="OAuthFlow"/>). A value is read from and written to those
+/// stores only, never to a temp file, a log or the audit; the audit and every list name a secret, never its value.
+/// </summary>
+/// <param name="audit">One line per secret restored or to set again: its name, who carried it, from which computer, how. Never a value.</param>
+/// <param name="tokenTest">Calls the integration with a Connection's stored token (by id) and throws when it fails; see <see cref="OAuthTokenTest"/>.</param>
+public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionService connections,
+    Action<string> audit, Func<long, CancellationToken, Task>? tokenTest = null)
+{
+    public const string ViaFile = "file";
+    public const string ViaMove = "move";
+
+    /// <summary>The test call of an OAuth Connection through the real integration client: it asks for a token that works (refreshing an expired one).</summary>
+    public static Func<long, CancellationToken, Task> OAuthTokenTest(OAuthFlow flow) =>
+        async (id, ct) => { _ = await flow.AccessTokenAsync(id, ct).ConfigureAwait(false); };
+
+    /// <summary>
+    /// The team's secrets with their values, for sealing by <see cref="SecretSeal"/>. A variable whose value this computer
+    /// cannot read, and a Connection that could not be loaded, are named in <see cref="SecretCollection.NotReadable"/>.
+    /// </summary>
+    public SecretCollection Collect(long teamId)
+    {
+        var items = new List<SecretItem>();
+        var notReadable = new List<string>();
+        var env = TeamEnvVault.Read(vault, store.TeamEnvJson(teamId));
+        foreach (var (name, value) in env.Values) items.Add(new SecretItem(SecretItem.TeamEnvKind, name, "", value));
+        notReadable.AddRange(env.Unreadable);
+        foreach (var (conn, id) in TeamConnections(teamId))
+        {
+            IReadOnlyDictionary<string, string> secrets;
+            try { secrets = connections.Secrets(id); }
+            catch (CredentialStoreException) { notReadable.Add(conn.Name); continue; }
+            var wanted = conn.Fields.Where(f => f.Secret).ToList();
+            var kind = conn.Kind == "oauth" ? SecretItem.IntegrationTokenKind : SecretItem.ConnectionKind;
+            foreach (var f in wanted)
+            {
+                if (secrets.TryGetValue(f.Key, out var v)) items.Add(new SecretItem(kind, conn.Name, f.Key, v));
+                else notReadable.Add(conn.Name + "/" + f.Key);
+            }
+        }
+        return new SecretCollection(items, notReadable);
+    }
+
+    /// <summary>
+    /// Writes each item into THIS computer's own stores through the vault paths: a variable through <see cref="TeamEnvVault"/>, a
+    /// Connection's secret field or token through <see cref="ConnectionService"/> (the credential store). An item that cannot be
+    /// written (the Connection is not here, the field is not a secret field of it, the name is not valid, the store refuses) is
+    /// listed to set again; nothing is written in plain text. One audit line per item.
+    /// </summary>
+    /// <param name="via">"file" or "move".</param>
+    public SecretRestore Restore(long teamId, IReadOnlyList<SecretItem> items, string carriedBy, string computer, string via)
+    {
+        if (via is not (ViaFile or ViaMove)) throw new ArgumentException("via is 'file' or 'move'", nameof(via));
+        var restored = new List<string>();
+        var again = new List<string>();
+        void Done(SecretItem i) { restored.Add(i.Label); Line("restored", i, carriedBy, computer, via, teamId); }
+        void Again(SecretItem i, string why) { again.Add(i.Label); Line("set again (" + why + ")", i, carriedBy, computer, via, teamId); }
+
+        var envItems = new List<SecretItem>();
+        var rest = new List<SecretItem>();
+        foreach (var i in items)
+        {
+            if (i.Kind == SecretItem.TeamEnvKind) envItems.Add(i);
+            else rest.Add(i);
+        }
+        RestoreEnv(teamId, envItems, Done, Again);
+
+        var byName = connections.List().ToDictionary(c => c.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in rest.GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var list = group.ToList();
+            if (!byName.TryGetValue(group.Key, out var view)) { foreach (var i in list) Again(i, "no such connection here"); continue; }
+            var secretKeys = view.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+            var good = new List<SecretItem>();
+            foreach (var i in list)
+            {
+                if (i.Kind is not (SecretItem.ConnectionKind or SecretItem.IntegrationTokenKind)) Again(i, "unknown kind");
+                else if (!secretKeys.Contains(i.Ref) || i.Value.Length == 0) Again(i, "no such secret field");
+                else good.Add(i);
+            }
+            if (good.Count == 0) continue;
+            try
+            {
+                var fields = view.Fields.Select(f => new ConnectionField(f.Key, f.Label, f.Secret, f.Secret ? null : f.Shown)).ToList();
+                connections.Save(view.Id, view.Name, fields, good.ToDictionary(i => i.Ref, i => i.Value, StringComparer.Ordinal), keepStatus: true);
+                foreach (var i in good) Done(i);
+            }
+            catch (Exception e) when (e is CredentialStoreException or ArgumentException)
+            {
+                foreach (var i in good) Again(i, "the credential store did not keep it");
+            }
+        }
+        return new SecretRestore(restored, again);
+    }
+
+    private void RestoreEnv(long teamId, List<SecretItem> envItems, Action<SecretItem> done, Action<SecretItem, string> again)
+    {
+        if (envItems.Count == 0) return;
+        var good = new List<SecretItem>();
+        foreach (var i in envItems)
+        {
+            if (TeamEnv.Problems([new(i.Name, i.Value)]).Count != 0 || i.Value == TeamEnv.UnreadableValue) again(i, "not a valid variable");
+            else good.Add(i);
+        }
+        if (good.Count == 0) return;
+        var stored = store.TeamEnvJson(teamId);
+        // The names already there keep their value (an unreadable one keeps its sealed text); the carried ones replace or join them.
+        var merged = new Dictionary<string, string>(TeamEnvVault.Read(vault, stored).Shown, StringComparer.Ordinal);
+        foreach (var i in good) merged[i.Name] = i.Value;
+        var (json, _) = TeamEnvVault.Write(vault, merged.ToList(), stored);
+        if (json is null)
+        {
+            foreach (var i in good) again(i, "the credential store did not keep the key");
+            return;
+        }
+        store.SetTeamEnv(teamId, json);
+        foreach (var i in good) done(i);
+    }
+
+    /// <summary>
+    /// Test-calls each OAuth token of the team's Connections (only <paramref name="names"/> when given) through the integration
+    /// client. A token that fails gives "sign in again: &lt;name&gt;" for the readiness checklist; no reason is kept, as it could echo the token.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> TestTokens(long teamId, IReadOnlyCollection<string>? names = null, CancellationToken ct = default)
+    {
+        var failed = new List<string>();
+        if (tokenTest is null) return failed;
+        foreach (var (conn, id) in TeamConnections(teamId).Where(c => c.Conn.Kind == "oauth"))
+        {
+            if (names is not null && !names.Any(n => n == conn.Name || n.StartsWith(conn.Name + "/", StringComparison.Ordinal))) continue;
+            try { await tokenTest(id, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                failed.Add("sign in again: " + conn.Name);
+                audit($"secret token test failed: integrationToken '{conn.Name}' (team {teamId}); sign in again");
+            }
+        }
+        return failed;
+    }
+
+    private List<(ManifestConnection Conn, long Id)> TeamConnections(long teamId)
+    {
+        var byName = connections.List().ToDictionary(c => c.Name, c => c.Id, StringComparer.OrdinalIgnoreCase);
+        return store.TeamSecretsManifest(teamId).Connections
+            .Where(c => byName.ContainsKey(c.Name)).Select(c => (c, byName[c.Name])).ToList();
+    }
+
+    private void Line(string what, SecretItem i, string carriedBy, string computer, string via, long teamId) =>
+        audit($"secret {what}: {i.Kind} '{i.Label}' (team {teamId}) carried by {carriedBy} from {computer} via {via}");
+}
