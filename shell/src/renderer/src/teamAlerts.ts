@@ -90,6 +90,8 @@ export const alertsSay = (n: number): string => (n === 1 ? '1 thing needs you' :
 
 /** The alerts answered in the board's Needs You lane (Reply to a blocked report; Nudge, Extend or Close a stall), not on the team's page. */
 export const opensNeedsYou = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'blocked' || a.kind === 'stalled';
+/** A team sync the app could not do is resolved in the team's Git dialog (merge, realign or retry), so it opens there. */
+export const opensGit = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'sync';
 
 /** The kinds the core lets the person remove (BusStore.DismissableKinds); a blocked report stays until it is answered. */
 const DismissableKinds = new Set(['question', 'stalled', 'sync', 'kernelMemoryWarn', 'kernelMemoryHold',
