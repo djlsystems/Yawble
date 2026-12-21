@@ -91,7 +91,11 @@ async function pick() {
   } catch (e) { failure.value = errorText(e); }
 }
 
-const day = () => new Date().toISOString().slice(0, 10);
+// The local date: late evening west of UTC is still today's file name.
+const day = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // The file for one team: none in the remote view (the core picks it), the save picker's answer for a single team (undefined when
 // the person cancelled it), a name in the chosen folder for several.
