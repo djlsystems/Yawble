@@ -141,10 +141,47 @@ public class SecretSealTests
         AssertWrongKey(() => SecretSeal.OpenWithPassphrase(Edit(entry, "ct", v => Convert.ToBase64String(Convert.FromBase64String((string)v).Append((byte)0).ToArray())), Pass));
     }
 
+    [Fact]
+    public void Passphrase_TheBounds_Are256MiB_4Passes_4Lanes()
+    {
+        Assert.Equal(262144, SecretSeal.MaxMemoryKiB);
+        Assert.Equal(4, SecretSeal.MaxIterations);
+        Assert.Equal(4, SecretSeal.MaxParallelism);
+    }
+
+    // Sealed with the costs themselves, so the header authenticates: only the bound can refuse the open.
     [Theory]
-    [InlineData(1048577, 1)] // more than 1 GiB
-    [InlineData(256, 11)]    // more than 10 passes
-    public void Passphrase_CostsBeyondTheBounds_AreRefusedOnOpen(int m, int t)
+    [InlineData(256, 4, 1)] // exactly 4 passes
+    [InlineData(256, 1, 4)] // exactly 4 lanes
+    public void Passphrase_CostsAtTheBounds_AreAccepted(int m, int t, int p)
+    {
+        var entry = SecretSeal.SealWithPassphrase(Items, Pass, m, t, p);
+        Assert.Equal(Items, SecretSeal.OpenWithPassphrase(entry, Pass));
+    }
+
+    [Theory]
+    [InlineData(256, 5, 1)] // one pass over
+    [InlineData(256, 1, 5)] // one lane over
+    public void Passphrase_CostsJustOverTheBounds_AreRefusedOnOpen(int m, int t, int p)
+    {
+        var entry = SecretSeal.SealWithPassphrase(Items, Pass, m, t, p);
+        AssertWrongKey(() => SecretSeal.OpenWithPassphrase(entry, Pass));
+    }
+
+    // The one slow test: three 256 MiB derivations (two seals, the accepted open); the refused open derives nothing.
+    [Fact]
+    public void Passphrase_MemoryAtTheBound_IsAccepted_AndOneKiBOver_IsRefused()
+    {
+        var atCap = SecretSeal.SealWithPassphrase(Items, Pass, 262144, 1, 1);
+        Assert.Equal(Items, SecretSeal.OpenWithPassphrase(atCap, Pass));
+        var over = SecretSeal.SealWithPassphrase(Items, Pass, 262145, 1, 1);
+        AssertWrongKey(() => SecretSeal.OpenWithPassphrase(over, Pass));
+    }
+
+    [Theory]
+    [InlineData(1048577, 1)] // the old 1 GiB bound and more
+    [InlineData(256, 11)]    // the old 10-pass bound and more
+    public void Passphrase_CostsFarBeyondTheBounds_AreRefusedOnOpen(int m, int t)
     {
         var entry = Seal();
         var edited = Edit(Edit(entry, "m", _ => m), "t", _ => t);
