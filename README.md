@@ -218,6 +218,15 @@ above still apply, so a very widely used type such as `BusEngine` can still wide
 each class's `why` is the rule that picked it: `covers <file>` (the map), `type: <Type> in <path>`,
 `namespace: <folder>`, `name: <file>`, `mentions <file>`, `always run`, ...
 
+A changed C# file that the map lists under more than 20 classes selects only the covering classes whose test file names
+a type the file declares, plus its `<FileStem>Tests` classes and the always-run set. If none match, all covering classes
+run. A line per narrowed file shows how many were skipped; those run at release (`selection.json` fields `narrowed`,
+`narrowedLines`):
+
+```
+core/src/Yawble.Core/Bus/BusEngine.cs: covered by 240 classes, ran 31 that name its types; the rest run at release
+```
+
 `-Changed` always prints the map's age and which unmapped files it resolved and how (`selection.json` fields
 `mapLine`, `mapAgeDays`, `unmapped`, `unmappedLines`):
 

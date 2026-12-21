@@ -253,6 +253,8 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date(), e
         mapLine: sel.mapLine,
         mapAgeDays: sel.mapAgeDays,
         unmappedLines: sel.unmappedLines,
+        narrowed: sel.narrowed,
+        narrowedLines: sel.narrowedLines,
         shellFiles,
         shellAll: shell.all,
         shellWhy: shell.why,
@@ -272,6 +274,7 @@ export function main(argv, { git, readFile, listFiles, now = () => new Date(), e
     lines.push(sel.mapLine);
     if (sel.stale) lines.push(sel.staleText);
     for (const l of sel.unmappedLines) lines.push(l);
+    for (const l of sel.narrowedLines) lines.push(l);
     for (const w of shell.why) lines.push(`shell all  ${w}`);
     if (!shell.all) for (const f of shellFiles) lines.push(`shell related  ${f}`);
     const e2e = e2eSelection(changes);

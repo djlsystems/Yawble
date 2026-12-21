@@ -272,6 +272,47 @@ test('a deleted core file resolves by the type names read at the base commit; th
   assert.match(main(['select'], d).stdout, /1 changed core file not in the map: 1 by type names/);
 });
 
+test('a widely covered changed file: narrowed and narrowedLines in the JSON, printed after the unmapped lines', () => {
+  const wide = 'core/src/Yawble.Core/Foo/Wide.cs';
+  const gone = 'core/src/Yawble.Core/Other/Gone.cs';
+  const testFile = (i) => `core/tests/Yawble.Core.Tests/Foo/W${i}Tests.cs`;
+  const files = Array.from({ length: 21 }, (_, i) => testFile(i));
+  const wideMap = { ...map, files: { [wide]: files.map((_, i) => `Yawble.Core.Tests.W${i}Tests`) } };
+  const git = fakeGit({
+    diff: `M\0${wide}\0D\0${gone}\0`,
+    atBase: { [gone]: 'namespace Yawble.Core.Foo;\npublic class GoneThing { }\n' },
+  });
+  const d = deps(git, wideMap);
+  const readFile = d.readFile;
+  d.readFile = (p) => {
+    if (p === wide) return 'namespace Yawble.Core.Foo;\npublic class WideThing { }\n';
+    const i = files.indexOf(p);
+    if (i < 0) return readFile(p);
+    const body = i === 3 ? 'new WideThing(); new GoneThing();' : '';
+    return `namespace Yawble.Core.Tests;\npublic class W${i}Tests { [Fact] void A() { ${body} } }\n`;
+  };
+  d.listFiles = () => files;
+  const line = `${wide}: covered by 21 classes, ran 1 that name its types; the rest run at release`;
+  const out = JSON.parse(main(['select', '--json'], d).stdout);
+  assert.equal(out.all, false);
+  assert.deepEqual(out.narrowed, [wide]);
+  assert.deepEqual(out.narrowedLines, [line]);
+  // the always-run set is added too; of the 21 covering classes only the one naming WideThing runs
+  assert.deepEqual(out.classes.map((c) => c.cls).filter((c) => /\.W\d+Tests$/.test(c)), ['Yawble.Core.Tests.W3Tests']);
+  assert.equal(out.unmappedLines.length, 2);
+  const text = main(['select'], d).stdout.split('\n');
+  const at = text.indexOf(line);
+  assert.ok(at > 0, text.join('\n'));
+  assert.equal(text[at - 1], out.unmappedLines[1]);
+  assert.match(text[at + 1], /^e2e /);
+});
+
+test('a file covered by few classes is not narrowed: empty narrowed fields', () => {
+  const out = JSON.parse(main(['select', '--json'], deps(fakeGit({ diff: 'M\0core/src/Yawble.Core/Foo/Bar.cs\0' }))).stdout);
+  assert.deepEqual(out.narrowed, []);
+  assert.deepEqual(out.narrowedLines, []);
+});
+
 test('e2eSelection: nothing the specs depend on changed skips e2e and says why', () => {
   const none = e2eSelection([]);
   assert.equal(none.mode, 'skip');

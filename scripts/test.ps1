@@ -163,6 +163,7 @@ if ($Changed) {
     if ($selection.mapLine) { Write-Host "$($selection.mapLine)" }
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
     foreach ($l in @($selection.unmappedLines | Where-Object { $_ })) { Write-Host "$l" }
+    foreach ($l in @($selection.narrowedLines | Where-Object { $_ })) { Write-Host "$l" }
 
     # The e2e step: skipped or narrowed to the changed specs, never every spec (those run at release, or with -Only e2e
     # without -Changed). A selection without a known e2e mode skips it, and so does a list of specs none of which is on
