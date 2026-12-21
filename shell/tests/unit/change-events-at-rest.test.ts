@@ -18,6 +18,15 @@ const { default: App } = await import('../../src/renderer/src/App.vue');
 // The places are fetched when first opened (lazy.ts): read here, they are there at once when the window opens on one.
 await import('../../src/renderer/src/components/TeamView.vue');
 await import('../../src/renderer/src/monitor/MonitorView.vue');
+// So are the window's own watchers. Each reads once on mount (link.orgActions, teams.keyClashes.recheck): a file that
+// arrived late, in real time while the clock is fake, put that read inside the counted minute.
+await Promise.all([
+  import('../../src/renderer/src/components/DeviceApprovalDialog.vue'),
+  import('../../src/renderer/src/components/YuriRequestDialog.vue'),
+  import('../../src/renderer/src/components/OrgActionPrompt.vue'),
+  import('../../src/renderer/src/components/TeamKeyClashDialog.vue'),
+  import('../../src/renderer/src/components/TeamKeyNotice.vue'),
+]);
 
 const card = (id: number, name: string) => ({
   member: { id, teamId: 'tm1', team: 'payments', name, role: 'member', cli: 'claude', instructions: '', model: '', credential: 'default' },
