@@ -158,38 +158,127 @@ test('a deleted source file still selects its mapped classes', () => {
   assert.ok(names(r).includes('T.Gone'));
 });
 
-test('an unmapped .cs file under Yawble.Core/Email selects tests/Yawble.Core.Tests/Email/** and lists it as unknown', () => {
+const runSrc = ({ sources = {}, ...rest }) =>
+  select({
+    changes: rest.changes,
+    map: rest.map ?? mkMap(),
+    testFiles: Object.keys(rest.texts ?? {}),
+    readTestFile: (p) => (rest.texts ?? {})[p],
+    readSource: (p, fromBase) => sources[`${fromBase ? 'base:' : ''}${p}`] ?? null,
+    base: rest.b ?? base,
+  });
+
+test('rule namespace: an unmapped file with no references selects the tests/Yawble.Core.Tests/Email/** classes', () => {
   const f = `${S}/Email/NewThing.cs`;
   const texts = {
     [`${T}/Email/A.cs`]: fileText('Yawble.Core.Tests.Email', 'ATests'),
     [`${T}/Email/Sub/B.cs`]: fileText('Yawble.Core.Tests.Email.Sub', 'BTests'),
     [`${T}/Other/C.cs`]: fileText('Yawble.Core.Tests.Other', 'CTests'),
   };
-  const r = run({ changes: [{ status: 'A', path: f }], texts });
+  const r = runSrc({ changes: [{ status: 'A', path: f }], texts, sources: { [f]: 'namespace Yawble.Core.Email;\npublic class NewThing { }\n' } });
   assert.equal(r.all, false);
   assert.deepEqual(r.unknown, [f]);
-  const got = r.classes.filter((c) => c.why.startsWith('not in the map'));
-  assert.deepEqual(
-    got.map((c) => c.cls).sort(),
-    ['Yawble.Core.Tests.Email.ATests', 'Yawble.Core.Tests.Email.Sub.BTests'],
-  );
-  assert.equal(got[0].why, 'not in the map; same-name test folder Email');
+  const got = r.classes.filter((c) => c.why.startsWith('namespace'));
+  assert.deepEqual(got.map((c) => c.cls).sort(), ['Yawble.Core.Tests.Email.ATests', 'Yawble.Core.Tests.Email.Sub.BTests']);
+  assert.equal(got[0].why, 'namespace: Email');
+  assert.equal(r.unmapped[0].how, 'namespace');
+  assert.deepEqual(r.unmappedLines, [
+    '1 changed core file not in the map: 0 by type names, 1 by namespace, 0 fell back to all',
+    `  ${f}: namespace Email (2 classes)`,
+  ]);
 });
 
-test('an unmapped file under a source folder with no test folder runs everything', () => {
-  const r = run({ changes: [{ status: 'A', path: `${S}/Lonely/X.cs` }] });
+test('rule type: an unmapped file whose type one test class mentions selects that class, as a whole word only', () => {
+  const f = `${S}/Lonely/Widget.cs`;
+  const texts = {
+    [`${T}/Other/UsesWidget.cs`]: fileText('Yawble.Core.Tests.Other', 'UsesWidgetTests', 'void A() { new Widget(); } [Fact] public void B() {}'),
+    [`${T}/Other/Near.cs`]: fileText('Yawble.Core.Tests.Other', 'NearTests', 'void A() { var WidgetFactory = 1; } [Fact] public void B() {}'),
+  };
+  const r = runSrc({ changes: [{ status: 'A', path: f }], texts, sources: { [f]: 'namespace Yawble.Core.Lonely;\npublic sealed class Widget { }\n' } });
+  assert.equal(r.all, false);
+  assert.deepEqual(r.classes.filter((c) => c.why !== 'always run'), [
+    { cls: 'Yawble.Core.Tests.Other.UsesWidgetTests', why: `type: Widget in ${f}` },
+  ]);
+  assert.match(r.unmappedLines[1], /: type Widget \(1 classes\)$/);
+  assert.equal(r.unmapped[0].how, 'type');
+});
+
+test('rule type: a partial class file declares its type (BusEngine.Retro.cs -> BusEngine)', () => {
+  const f = `${S}/Bus/BusEngine.Retro.cs`;
+  const texts = { [`${T}/Bus/E.cs`]: fileText('Yawble.Core.Tests.Bus', 'ETests', 'BusEngine e; [Fact] public void B() {}') };
+  const noText = runSrc({ changes: [{ status: 'M', path: f }], texts });
+  assert.ok(names(noText).includes('Yawble.Core.Tests.Bus.ETests'));
+  const withText = runSrc({ changes: [{ status: 'M', path: f }], texts, sources: { [f]: 'namespace Y;\npublic sealed partial class BusEngine { }\n' } });
+  assert.ok(withText.classes.some((c) => c.why === `type: BusEngine in ${f}`));
+});
+
+test('no related tests: all core tests run and the reason is logged', () => {
+  const f = `${S}/Lonely/X.cs`;
+  const r = runSrc({ changes: [{ status: 'A', path: f }], sources: { [f]: 'namespace Y;\npublic class X { }\n' } });
   assert.equal(r.all, true);
+  assert.deepEqual(r.why, [`no related tests for ${f}`]);
+  assert.deepEqual(r.unmappedLines, [
+    '1 changed core file not in the map: 0 by type names, 0 by namespace, 1 fell back to all',
+    `  ${f}: fell back to all (no related tests for ${f})`,
+  ]);
 });
 
-test('an unmapped file under bridge/ runs everything', () => {
+test('a deleted file resolves by the old text at the base; a renamed file by the old path too', () => {
+  const gone = `${S}/Lonely/Gone.cs`;
+  const texts = { [`${T}/Other/G.cs`]: fileText('Yawble.Core.Tests.Other', 'GTests', 'GoneThing g; [Fact] public void B() {}') };
+  const del = runSrc({
+    changes: [{ status: 'D', path: gone }],
+    texts,
+    sources: { [`base:${gone}`]: 'namespace Y;\npublic class GoneThing { }\n', [gone]: 'namespace Y;\npublic class WrongThing { }\n' },
+  });
+  assert.equal(del.all, false);
+  assert.ok(del.classes.some((c) => c.cls === 'Yawble.Core.Tests.Other.GTests' && c.why === `type: GoneThing in ${gone}`));
+  const oldP = `${S}/Lonely/Old.cs`;
+  const newP = `${S}/Lonely/New.cs`;
+  const ren = runSrc({
+    changes: [{ status: 'R', path: newP, oldPath: oldP }],
+    texts: { ...texts, [`${T}/Other/N.cs`]: fileText('Yawble.Core.Tests.Other', 'NTests', 'NewThing n; [Fact] public void B() {}') },
+    sources: { [`base:${oldP}`]: 'namespace Y;\npublic class GoneThing { }\n', [newP]: 'namespace Y;\npublic class NewThing { }\n' },
+  });
+  assert.equal(ren.all, false);
+  assert.ok(ren.classes.some((c) => c.why === `type: GoneThing in ${oldP}`));
+  assert.equal(ren.unmapped.length, 2);
+});
+
+test('a non-cs file under core/src selects by folder and by its name (a skill .md named as a string)', () => {
+  const f = `${S}/Teams/Skills/testing-strategy.md`;
+  const texts = {
+    [`${T}/Teams/HiringAndSkillsTests.cs`]: fileText('Yawble.Core.Tests.Teams', 'HiringAndSkillsTests', 'var s = "testing-strategy"; [Fact] public void B() {}'),
+    [`${T}/Other/Z.cs`]: fileText('Yawble.Core.Tests.Other', 'ZTests', 'var s = "strategy"; [Fact] public void B() {}'),
+  };
+  const r = runSrc({ changes: [{ status: 'M', path: f }], texts });
+  assert.equal(r.all, false);
+  assert.deepEqual(names(r).filter((c) => !ALWAYS_RUN.includes(c)), ['Yawble.Core.Tests.Teams.HiringAndSkillsTests']);
+  const other = runSrc({ changes: [{ status: 'M', path: `${S}/Teams/Skills/other.md` }], texts: { [`${T}/Other/Z.cs`]: texts[`${T}/Other/Z.cs`] } });
+  assert.equal(other.all, true);
+  assert.deepEqual(other.why, [`no related tests for ${S}/Teams/Skills/other.md`]);
+});
+
+test('the share limit still applies to a widely used type', () => {
+  const f = `${S}/Lonely/Wide.cs`;
+  const texts = {};
+  for (let i = 0; i < 400; i++) texts[`${T}/W/${i}.cs`] = fileText('Yawble.Core.Tests.W', `W${i}Tests`, 'Wide w; [Fact] public void B() {}');
+  const r = runSrc({ changes: [{ status: 'M', path: f }], texts, sources: { [f]: 'namespace Y;\npublic class Wide { }\n' } });
+  assert.equal(r.all, true);
+  assert.match(r.why[0], /of 650 classes selected/);
+});
+
+test('the map line counts its age to base.now', () => {
+  const r = run({ changes: [{ status: 'M', path: 'docs/a.md' }], b: { ...base, now: '2026-12-20T12:00:00+00:00' } });
+  assert.equal(r.mapLine, 'coverage map: built on a1b2c3d4, 2026-12-18 (2 days old)');
+  assert.equal(r.mapAgeDays, 2);
+  assert.deepEqual(r.unmappedLines, []);
+});
+
+test('an unmapped file under bridge/ with no related tests runs everything', () => {
   const r = run({ changes: [{ status: 'M', path: 'bridge/src/x.ts' }] });
   assert.equal(r.all, true);
-  assert.deepEqual(r.why, ['not in the map: bridge/src/x.ts']);
-});
-
-test('an unmapped non-cs file under core/src runs everything', () => {
-  const r = run({ changes: [{ status: 'M', path: `${S}/Email/template.html` }] });
-  assert.equal(r.all, true);
+  assert.deepEqual(r.why, ['no related tests for bridge/src/x.ts']);
 });
 
 test('a docs-only change selects only the always-run set', () => {

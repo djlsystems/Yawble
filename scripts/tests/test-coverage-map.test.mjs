@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readCobertura, buildMap, writeMap } from '../test-coverage/map.mjs';
+import { readCobertura, buildMap, writeMap, mapDue } from '../test-coverage/map.mjs';
+import { main as cliMain } from '../test-coverage/cli.mjs';
 
 const xml = (sources, classes) =>
   `<?xml version="1.0"?><coverage><sources>${sources.map((s) => `<source>${s}</source>`).join('')}</sources>` +
@@ -143,4 +144,71 @@ test('dirtyRefusal refuses uncommitted tracked changes, except to the map itself
   assert.match(msg, /--force \(test-coverage-map\.ps1 -Force\)\.$/);
   const many = Array.from({ length: 7 }, (_, i) => ` M f${i}.cs`).join('\r\n');
   assert.match(dirtyRefusal(many), /\(f0\.cs, f1\.cs, f2\.cs, f3\.cs, f4\.cs, and 2 more\)/);
+});
+
+// Map writing from a Cobertura file is covered above: readCobertura (two tests), buildMap and writeMap.
+
+const NOW = '2026-12-20T12:00:00.000Z';
+const ago = (days, extraHours = 0) => new Date(Date.parse(NOW) - (days * 24 + extraHours) * 3600 * 1000).toISOString();
+const due = (days, commits, map = {}) => mapDue({ map: { commit: 'abc12345def', date: ago(days), ...map }, commitsBehind: commits, now: NOW });
+
+test('mapDue by age: 13 days is not due, 14 and 15 are', () => {
+  assert.equal(due(13, 0).due, false);
+  assert.equal(due(13, 0, { date: ago(13, 23) }).due, false);
+  assert.equal(due(14, 0).due, true);
+  assert.equal(due(15, 0).due, true);
+  assert.equal(due(14, 0).reason, '14 days or more');
+});
+
+test('mapDue by commits: 99 is not due, 100 and 101 are', () => {
+  assert.equal(due(1, 99).due, false);
+  assert.equal(due(1, 100).due, true);
+  assert.equal(due(1, 101).due, true);
+  assert.equal(due(1, 100).reason, '100 commits or more');
+});
+
+test('mapDue text names the commit, the age and the commits behind', () => {
+  assert.equal(due(3, 7).text, 'built on abc12345, 3 days old, 7 commits behind');
+  assert.equal(due(1, 1).text, 'built on abc12345, 1 day old, 1 commit behind');
+});
+
+test('mapDue: a map with no commit field, a commit git does not know, or no usable date is due', () => {
+  const noCommit = mapDue({ map: { date: ago(1) }, commitsBehind: 5, now: NOW });
+  assert.equal(noCommit.due, true);
+  assert.equal(noCommit.reason, 'map commit unknown');
+  assert.equal(due(1, null).due, true);
+  assert.equal(due(1, null).reason, 'map commit unknown');
+  assert.equal(due(1, NaN).due, true);
+  assert.equal(due(1, 0, { date: 'soon' }).reason, 'map date unknown');
+  assert.equal(mapDue({ map: null, commitsBehind: null, now: NOW }).due, true);
+});
+
+test('cli due verb: reads the map and counts commits from its commit to HEAD', () => {
+  const run = (map, behind) => {
+    const gitCalls = [];
+    const r = cliMain(['due'], {
+      git: (args) => {
+        gitCalls.push(args.join(' '));
+        if (behind === 'unknown') throw new Error('bad revision');
+        return `${behind}\n`;
+      },
+      readFile: () => {
+        if (map === null) throw new Error('ENOENT');
+        return JSON.stringify(map);
+      },
+      listFiles: () => [],
+      now: () => new Date(NOW),
+    });
+    return { out: JSON.parse(r.stdout), exitCode: r.exitCode, gitCalls };
+  };
+  const ok = run({ commit: 'abc12345def', date: ago(2) }, 99);
+  assert.equal(ok.exitCode, 0);
+  assert.equal(ok.out.due, false);
+  assert.deepEqual(ok.gitCalls, ['rev-list --count abc12345def..HEAD']);
+  assert.equal(run({ commit: 'abc12345def', date: ago(2) }, 100).out.due, true);
+  assert.equal(run({ commit: 'abc12345def', date: ago(2) }, 'unknown').out.reason, 'map commit unknown');
+  const noCommit = run({ date: ago(2) }, 5);
+  assert.equal(noCommit.out.reason, 'map commit unknown');
+  assert.deepEqual(noCommit.gitCalls, []);
+  assert.equal(run(null, 0).out.reason, 'no map');
 });

@@ -7,13 +7,18 @@
 #   scripts\release.ps1 -SkipCore "<who ran the full core suite, on which commit>"
 #                                        # any of the above without the core suite: the team already ran it
 #   scripts\release.ps1 -CoreProgram <name>
-#                                        # skip core when the file named by YAWBLE_PASSED_RUNS (a JSON array of
-#                                        # {program, commit, run, inputHash, result}) holds a passed record of <name>;
-#                                        # no variable, no file or a malformed one: core runs, one line says why
+#                                        # skip core when the file named by -PassedRunsFile (else by YAWBLE_PASSED_RUNS; a
+#                                        # JSON array of {program, commit, run, inputHash, result}) holds a passed record of
+#                                        # <name>; no file, or a missing or malformed one: core runs, one line says why
+#   scripts\release.ps1 -CoreProgram <name> -PassedRunsFile passed.json
 #                                        # -CoreProgram defaults to the YAWBLE_CORE_PROGRAM variable when that is set (a
 #                                        # release program's definition supplies it); a manual run without either is unchanged
 #   scripts\release.ps1 -CoreProgram <name> -RunCore
 #                                        # run core regardless (-SkipCore wins over both)
+#   scripts\release.ps1 -RefreshMap      # also rebuild the coverage map after the suites, due or not
+#   scripts\release.ps1 -NoMapRefresh    # never rebuild it (wins over -RefreshMap)
+#                                        # Without either, the map is rebuilt after the suites when it is 14 days or 100
+#                                        # commits old and core ran; the file is left uncommitted (commit it on main).
 #
 # The suites run through scripts/test.ps1 (build, release-functions, core, typecheck, shell) and are recorded in one
 # run folder with by: release, which ends before anything is tagged.
@@ -33,7 +38,15 @@ param(
     # record there for it skips core. Empty: no lookup.
     [string]$CoreProgram = '',
     # Run core even when a passed record would let it be skipped (-SkipCore still wins).
-    [switch]$RunCore
+    [switch]$RunCore,
+    # The passed-runs file (a JSON array, see README, Release): wins over the YAWBLE_PASSED_RUNS variable. Needs
+    # -CoreProgram to have any effect.
+    [string]$PassedRunsFile = '',
+    # Rebuild the coverage map after the suites even when it is not due (core/tests/coverage-map.json, about 35 minutes;
+    # never committed). Also rebuilds when core was skipped.
+    [switch]$RefreshMap,
+    # Never rebuild the coverage map in this release. Wins over -RefreshMap.
+    [switch]$NoMapRefresh
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-functions.ps1')
@@ -64,6 +77,9 @@ $suiteArgs = @{ Root = $root; Commit = $head }
 if ($PSBoundParameters.ContainsKey('SkipCore')) { $suiteArgs.SkipCore = $SkipCore }
 if ($CoreProgram) { $suiteArgs.CoreProgram = $CoreProgram }
 if ($RunCore) { $suiteArgs.RunCore = $true }
+if ($PassedRunsFile) { $suiteArgs.PassedRunsFile = $PassedRunsFile }
+if ($RefreshMap) { $suiteArgs.RefreshMap = $true }
+if ($NoMapRefresh) { $suiteArgs.NoMapRefresh = $true }
 Invoke-ReleaseSuites @suiteArgs
 
 # 3. The next number, from origin's tags.

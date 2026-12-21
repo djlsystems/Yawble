@@ -86,6 +86,38 @@ public sealed partial class TeamRepos
         SetSyncNote(teamId, note is null ? line : note + "\n" + line);
     }
 
+    /// <summary>
+    /// What the person and the Manager are told when the Manager clone's base branch could not be brought in because the team
+    /// repository's base moved on (the two diverged): nothing was merged or dropped, the clone's tip waits at the staging ref.
+    /// </summary>
+    public static string BaseNotLandedText(string baseBranch, string baseSha) =>
+        $"{baseBranch} not landed: the base moved to {Short7(baseSha)}; merge it into the team branch and move {baseBranch} again";
+
+    private static bool IsBaseNotLandedLine(string line, string baseBranch) =>
+        line.StartsWith(baseBranch + " not landed: the base moved to ", StringComparison.Ordinal);
+
+    /// <summary>Replaces the team's base-not-landed line (any earlier sha) with <paramref name="line"/>, or drops it when null.</summary>
+    private void SetBaseNotLanded(long teamId, string baseBranch, string? line)
+    {
+        var kept = (SyncNote(teamId) ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !IsBaseNotLandedLine(l, baseBranch)).ToList();
+        if (line is not null) kept.Add(line);
+        var next = kept.Count == 0 ? null : string.Join('\n', kept);
+        if (next != SyncNote(teamId)) SetSyncNote(teamId, next);
+    }
+
+    /// <summary>
+    /// The base-not-landed line while the Manager clone's base tip waits at the staging ref and the team repository's base
+    /// is not an ancestor of it (they diverged); null once the base has caught up or nothing is parked.
+    /// </summary>
+    private async Task<string?> BaseNotLandedLineAsync(string path, string baseBranch, CancellationToken ct)
+    {
+        var parked = await RevAsync(path, FetchStagingPrefix + baseBranch, ct);
+        var current = await RevAsync(path, "refs/heads/" + baseBranch, ct);
+        if (parked is null || current is null || parked == current) return null;
+        if (await IsAncestorAsync(path, parked, current, ct) || await IsAncestorAsync(path, current, parked, ct)) return null;
+        return BaseNotLandedText(baseBranch, current);
+    }
+
     /// <summary>The "Sync now" button: the same sync, on demand, whatever the team's setting says.</summary>
     public Task<BranchSyncResult> SyncNowAsync(long teamId, string team, CancellationToken ct = default) =>
         SyncBranchesAsync(teamId, team, "now", ct, force: true);
@@ -165,17 +197,19 @@ public sealed partial class TeamRepos
         var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
-        string? Joined(string? first) => string.Join('\n', new[] { first }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
+        // The Manager clone's base that could not be landed stays asked until the base catches up; a sync never clears it.
+        var baseLine = NoPullRequests(repo.TeamId, null) ? await BaseNotLandedLineAsync(path, baseName, ct) : null;
+        string? Joined(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
 
         if (teamConflict)
         {
             var note = $"{teamBranch} is {behindTeam} commit{(behindTeam == 1 ? "" : "s")} behind {baseName} and could not be synced automatically "
                 + $"(conflicts in: {string.Join(", ", conflicts)}). Merge {baseName} into it first and resolve the conflicts before other work.";
-            SetSyncNote(repo.TeamId, note);
+            SetSyncNote(repo.TeamId, baseLine is null ? note : note + "\n" + baseLine);
             _log?.Invoke($"team {team}: {note}");
             return new BranchSyncResult("conflict", baseName, target, behindTeam, moved, conflicts, Joined(note));
         }
-        SetSyncNote(repo.TeamId, null);
+        SetSyncNote(repo.TeamId, baseLine);
         if (moved.Count > 0) _log?.Invoke($"team {team}: brought {string.Join(", ", moved)} up to {baseName} at {Short(target)}");
         var result = new BranchSyncResult(moved.Count > 0 ? "synced" : "in-step", baseName, target, 0, moved, [], Joined(null));
         if (teamBefore is null || !moved.Contains(teamBranch)) return result;

@@ -76,6 +76,35 @@ public class TeamPublishTests
     }
 
     [Fact]
+    public async Task NeverPullRequests_TheBaseBranchIsPushed_OnlyAsAFastForward()
+    {
+        var (f, manager, _, picked, bare) = await PickedTeam();
+        using (f)
+        {
+            SandboxGit.RequireLocalTransport();
+            f.Repos.SetPullRequestMode(manager.TeamId, null, RepoPullRequests.Never);
+            var before = AgentGit.Host(bare, "rev-parse", "refs/heads/trunk");
+            File.WriteAllText(Path.Combine(picked, "local.txt"), "x");
+            AgentGit.Host(picked, "add", "local.txt");
+            AgentGit.Host(picked, "-c", "user.name=p", "-c", "user.email=p@x", "commit", "-q", "-m", "local");
+            var tip = AgentGit.Host(picked, "rev-parse", "refs/heads/trunk");
+
+            var report = await f.Repos.PublishAsync(manager, Ct);
+            Assert.Equal(TeamPublishResult.Published, report.Result);
+            Assert.Equal(["trunk"], report.Branches);
+            Assert.Equal(tip, AgentGit.Host(bare, "rev-parse", "refs/heads/trunk"));
+
+            // Origin's base moves elsewhere; the team's copy is no fast-forward of it: nothing is pushed, nothing forced.
+            AgentGit.Host(picked, "reset", "-q", "--hard", before);
+            File.WriteAllText(Path.Combine(picked, "other.txt"), "y");
+            AgentGit.Host(picked, "add", "other.txt");
+            AgentGit.Host(picked, "-c", "user.name=p", "-c", "user.email=p@x", "commit", "-q", "-m", "other");
+            Assert.NotEqual(TeamPublishResult.Published, (await f.Repos.PublishAsync(manager, Ct)).Result);
+            Assert.Equal(tip, AgentGit.Host(bare, "rev-parse", "refs/heads/trunk"));
+        }
+    }
+
+    [Fact]
     public async Task ATeamBranchWithNoWorkOfItsOwn_IsNeitherBroughtBackNorPushed()
     {
         var (f, manager, _, picked, bare) = await PickedTeam();

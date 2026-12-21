@@ -114,6 +114,9 @@ function Invoke-Suites([string]$Runs, [object]$SkipCore = $null, [hashtable]$Ext
     try {
         $more = @{}
         if ($null -ne $SkipCore) { $more.SkipCore = $SkipCore }
+        # The coverage-map step never reaches the real due check or rebuild: stand-ins that say "not due" and refuse a rebuild.
+        $more.MapDue = { [pscustomobject]@{ due = $false; reason = ''; text = 'built on 11111111, 1 day old, 1 commit behind' } }
+        $more.MapRebuild = { throw 'a real map rebuild: refused in the tests' }
         foreach ($k in $Extra.Keys) { $more[$k] = $Extra[$k] }
         $env:YAWBLE_PASSED_RUNS = $PassedFile
         Invoke-ReleaseSuites -Root $root -Commit ('b' * 40) @more 3>&1 6>&1 | ForEach-Object { [void]$lines.Add("$_") }
@@ -173,7 +176,7 @@ try {
     }
     $coreMarkers = '^(Core suite skipped: .*|Core suite runs: .*)$'
     $hit = '{"program":"core","commit":"' + ('c' * 40) + '","run":57,"inputHash":"ab12","result":"passed"}'
-    $reuseLine = 'Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run T57, inputs identical'
+    $reuseLine = 'core suite skipped: passed in run T57 on ' + ('c' * 40) + ', inputs identical'
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
     $r = Invoke-Suites (Join-Path $tmp 'runs-reuse') $null @{ CoreProgram = 'core' } (New-PassedFile 'hit' "[$hit]")
     Check 'reuse: a passed entry skips core' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
@@ -183,25 +186,62 @@ try {
         Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
         $caseHit = $hit.Replace('"run":57', '"run":' + $case[1])
         $r = Invoke-Suites (Join-Path $tmp ('runs-shown-' + $case[0].Replace(' ', ''))) $null @{ CoreProgram = 'core' } (New-PassedFile ('shown' + $case[0].Replace(' ', '')) "[$caseHit]")
-        Check ('reuse: run ' + $case[0] + ' prints as given') (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') ('Core suite skipped: reused: passed on ' + ('c' * 40) + ' in run ' + $case[2] + ', inputs identical')
+        Check ('reuse: run ' + $case[0] + ' prints as given') (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') ('core suite skipped: passed in run ' + $case[2] + ' on ' + ('c' * 40) + ', inputs identical')
     }
     Set-ReleaseTable @{}
     $r = Invoke-Suites (Join-Path $tmp 'runs-other') $null @{ CoreProgram = 'core' } (New-PassedFile 'other' ('[' + $hit.Replace('"core"', '"shell"') + ']'))
     Check 'reuse: another program''s entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-failed') $null @{ CoreProgram = 'core' } (New-PassedFile 'failed' ('[' + $hit.Replace('"passed"', '"failed"') + ']'))
     Check 'reuse: a failed entry is ignored, core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
-    Check 'reuse: no match says why' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') 'Core suite runs: no passed run of core with identical inputs.'
+    Check 'reuse: no match says why' (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') 'core suite runs: no passed run on identical inputs (last: none, no run recorded)'
     $r = Invoke-Suites (Join-Path $tmp 'runs-bad') $null @{ CoreProgram = 'core' } (New-PassedFile 'bad' '{not json')
     Check 'reuse: a malformed file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
-    Check 'reuse: a malformed file says why' ((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') -like 'Core suite runs: the passed-runs file * is not valid JSON.') 'True'
+    Check 'reuse: a malformed file says why' ((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') -like 'core suite runs: the passed-runs file * is not valid JSON.') 'True'
     $r = Invoke-Suites (Join-Path $tmp 'runs-notarray') $null @{ CoreProgram = 'core' } (New-PassedFile 'notarray' '[1, 2]')
     Check 'reuse: entries that are not objects run core' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-missing') $null @{ CoreProgram = 'core' } (Join-Path $tmp 'no-such-file.json')
     Check 'reuse: a missing file runs core' $r.Ran 'build;release-functions;core;typecheck;shell'
     $r = Invoke-Suites (Join-Path $tmp 'runs-novar') $null @{ CoreProgram = 'core' }
-    Check 'reuse: no variable runs core, one line says why' "$($r.Ran) | $((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / '))" 'build;release-functions;core;typecheck;shell | Core suite runs: YAWBLE_PASSED_RUNS is not set.'
+    Check 'reuse: no variable runs core, one line says why' "$($r.Ran) | $((@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / '))" 'build;release-functions;core;typecheck;shell | core suite runs: no passed-runs file given (-PassedRunsFile or YAWBLE_PASSED_RUNS).'
     $r = Invoke-Suites (Join-Path $tmp 'runs-noprog') $null @{} (New-PassedFile 'hit2' "[$hit]")
     Check 'reuse: no -CoreProgram means no lookup' "$($r.Ran) | $(@($r.Out | Where-Object { $_ -match $coreMarkers }).Count)" 'build;release-functions;core;typecheck;shell | 0'
+
+    # -PassedRunsFile: a match skips core, a "none" entry says the last run, it wins over the variable.
+    $runsLine = { param($r) (@($r.Out | Where-Object { $_ -match $coreMarkers }) -join ' / ') }
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-hit') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfhit' "[$hit]") }
+    Check '-PassedRunsFile match: core skipped, T and commit in the line' "$($r.Thrown)|$($r.Ran)|$(& $runsLine $r)" ('|build;release-functions;typecheck;shell|' + $reuseLine)
+    Set-ReleaseTable @{}
+    $noneHash = '"inputHash":"ab12","result":"none","why":"last run failed"'
+    $noneLast = '{"program":"core","commit":"' + ('d' * 40) + '",' + $noneHash + ',"last":{"run":"T9","commit":"' + ('e' * 40) + '","inputHash":"zz","result":"failed"}}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-none') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnone' "[$noneLast]") }
+    Check '-PassedRunsFile none with last: core runs, line has last T, commit, why' "$($r.Ran) | $(& $runsLine $r)" ('build;release-functions;core;typecheck;shell | core suite runs: no passed run on identical inputs (last: T9 on ' + ('e' * 40) + ', last run failed)')
+    $noneNull = '{"program":"core","commit":"' + ('d' * 40) + '","inputHash":"ab12","result":"none","why":"no run recorded","last":null}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-nonenull') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnonenull' "[$noneNull]") }
+    Check '-PassedRunsFile none with last null: last: none' (& $runsLine $r) 'core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $noneNoLast = '{"program":"core","commit":"' + ('d' * 40) + '","inputHash":"ab12","result":"none","why":"inputs differ"}'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-nonenolast') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfnonenolast' "[$noneNoLast]") }
+    Check '-PassedRunsFile none without last: no crash, plain line' "$($r.Thrown)|$(& $runsLine $r)" '|core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-unknown') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfunknown' ('[' + $hit.Replace('"passed"', '"weird"') + ']')) }
+    Check '-PassedRunsFile unknown result: no crash, core runs, plain line' "$($r.Thrown)|$($r.Ran)|$(& $runsLine $r)" '|build;release-functions;core;typecheck;shell|core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-other') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfother' ('[' + $noneLast.Replace('"core"', '"shell"') + ',' + $hit.Replace('"core"', '"shell"') + ']')) }
+    Check '-PassedRunsFile entries of another program: ignored' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;core;typecheck;shell | core suite runs: no passed run on identical inputs (last: none, no run recorded)'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-bad') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfbad' '{not json') }
+    Check '-PassedRunsFile malformed: core runs, one line' "$($r.Ran) | $((& $runsLine $r) -like 'core suite runs: the passed-runs file * is not valid JSON.')" 'build;release-functions;core;typecheck;shell | True'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-missing') $null @{ CoreProgram = 'core'; PassedRunsFile = (Join-Path $tmp 'nope.json') }
+    Check '-PassedRunsFile missing: core runs, one line' "$($r.Ran) | $((& $runsLine $r) -like 'core suite runs: the passed-runs file * does not exist.')" 'build;release-functions;core;typecheck;shell | True'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-noprog') $null @{ PassedRunsFile = (New-PassedFile 'pfnoprog' "[$hit]") }
+    Check '-PassedRunsFile without -CoreProgram: no lookup, one line says so' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;core;typecheck;shell | core suite runs: -PassedRunsFile needs -CoreProgram; there is no lookup without it.'
+    # The file wins over the variable: variable holds a pass, the file none (core runs); and the other way round.
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-wins1') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfw1' "[$noneNull]") } (New-PassedFile 'varw1' "[$hit]")
+    Check '-PassedRunsFile wins over the variable (file none, variable pass): core runs' $r.Ran 'build;release-functions;core;typecheck;shell'
+    Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-wins2') $null @{ CoreProgram = 'core'; PassedRunsFile = (New-PassedFile 'pfw2' "[$hit]") } (New-PassedFile 'varw2' "[$noneNull]")
+    Check '-PassedRunsFile wins over the variable (file pass, variable none): core skipped' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-runcore') $null @{ CoreProgram = 'core'; RunCore = $true; PassedRunsFile = (New-PassedFile 'pfrc' "[$hit]") }
+    Check '-RunCore wins over a -PassedRunsFile match' "$($r.Thrown)|$($r.Ran)" '|build;release-functions;core;core (rerun);typecheck;shell'
+    $r = Invoke-Suites (Join-Path $tmp 'runs-pf-skipwins') 'the team ran it' @{ CoreProgram = 'core'; RunCore = $true; PassedRunsFile = (New-PassedFile 'pfsw' "[$hit]") }
+    Check '-SkipCore wins over -RunCore and a -PassedRunsFile match' "$($r.Ran) | $(& $runsLine $r)" 'build;release-functions;typecheck;shell | Core suite skipped: the team ran it'
 
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
     $r = Invoke-Suites (Join-Path $tmp 'runs-skipwins') 'the team ran it' @{ CoreProgram = 'core'; RunCore = $true } (New-PassedFile 'hit3' "[$hit]")
@@ -257,6 +297,65 @@ try {
     Check 'recorder names none: nothing thrown' $r.Thrown ''
     Check 'recorder names none: the names come from the output' (@($r.Out | Where-Object { $_ -like 'Rerunning alone*' }) -join '') 'Rerunning alone, once: Y.D.W, Y.D.X'
     Check 'recorder names none: the rerun is recorded in the run' "$($r.Folders) $($r.Run.exitCode) | $($r.Suites)" '1 0 | build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
+
+    # The coverage-map step after the suites: stand-ins for the due check and the rebuild (no real coverage run).
+    $mapLines = { param($r) (@($r.Out | Where-Object { $_ -like 'Coverage map: *' -or $_ -like '== Coverage map*' }) -join ' / ') }
+    $script:rebuilds = 0
+    $script:rebuildCode = 0
+    $rebuild = { $script:rebuilds++; return $script:rebuildCode }
+    $dueNow = { [pscustomobject]@{ due = $true; reason = '14 days or more'; text = 'built on 22222222, 15 days old, 40 commits behind' } }
+    $notDue = { [pscustomobject]@{ due = $false; reason = ''; text = 'built on 22222222, 3 days old, 7 commits behind' } }
+    $script:dueChecks = 0
+    $countedDue = { $script:dueChecks++; & $dueNow }
+    Set-ReleaseTable @{}
+
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-due') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map due: rebuilt once, nothing thrown' "$($r.Thrown)|$($script:rebuilds)" '|1'
+    Check 'map due: the header and the refreshed line (time, reminder to commit)' (& $mapLines $r) ('== Coverage map (due: built on 22222222, 15 days old, 40 commits behind) == / ' + 'Coverage map: refreshed in 0.0 min (core/tests/coverage-map.json written, not committed): commit it on main right after the release.')
+    $mapAt = @($r.Out | ForEach-Object { $_ }).IndexOf(($r.Out | Where-Object { $_ -like '== Coverage map*' } | Select-Object -First 1))
+    Check 'map due: the step comes after the shell suite, and the run folder is already ended' "$($mapAt -gt [array]::IndexOf($r.Out, '== Shell suite ==')) $($r.Run.exitCode) $($null -ne $r.Run.endedAt)" 'True 0 True'
+    Check 'map due: the suites ran as before' $r.Ran 'build;release-functions;core;typecheck;shell'
+
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-notdue') $null @{ MapDue = $notDue; MapRebuild = $rebuild }
+    Check 'map not due: no rebuild' "$($r.Thrown)|$($script:rebuilds)" '|0'
+    Check 'map not due: one line with the age and the commits' (& $mapLines $r) 'Coverage map: not due (built on 22222222, 3 days old, 7 commits behind; due at 14 days or 100 commits).'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-reuse') $null @{ CoreProgram = 'core'; MapDue = $countedDue; MapRebuild = $rebuild } (New-PassedFile 'maphit' "[$hit]")
+    Check 'map skipped by reuse: core skipped, no check, no rebuild' "$($r.Ran) | $($script:dueChecks) | $($script:rebuilds)" 'build;release-functions;typecheck;shell | 0 | 0'
+    Check 'map skipped by reuse: one line says why' (& $mapLines $r) 'Coverage map: skipped because the core suite was skipped; the map stays as it is.'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-skipcore') 'TesterWren: full suite passed on abc1234' @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map skipped by -SkipCore: due, but no rebuild' "$($script:rebuilds) | $(& $mapLines $r)" '0 | Coverage map: skipped because the core suite was skipped; the map stays as it is.'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-force') $null @{ RefreshMap = $true; MapDue = $countedDue; MapRebuild = $rebuild }
+    Check 'map -RefreshMap: rebuilt without asking if it is due' "$($script:rebuilds) | $($script:dueChecks)" '1 | 0'
+    Check 'map -RefreshMap: the header says forced' ((& $mapLines $r) -like '== Coverage map (forced by -RefreshMap) == / Coverage map: refreshed in *') 'True'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-force-reuse') $null @{ CoreProgram = 'core'; RefreshMap = $true; MapDue = $notDue; MapRebuild = $rebuild } (New-PassedFile 'maphit2' "[$hit]")
+    Check 'map -RefreshMap: also rebuilds when core was skipped by reuse' "$($r.Ran) | $($script:rebuilds)" 'build;release-functions;typecheck;shell | 1'
+
+    $script:rebuilds = 0; $script:dueChecks = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-no') $null @{ NoMapRefresh = $true; MapDue = $countedDue; MapRebuild = $rebuild }
+    Check 'map -NoMapRefresh: due, but nothing runs' "$($script:rebuilds) | $($script:dueChecks)" '0 | 0'
+    Check 'map -NoMapRefresh: one line says so' (& $mapLines $r) 'Coverage map: skipped by -NoMapRefresh; the map stays as it is.'
+    $script:rebuilds = 0
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-no-force') $null @{ NoMapRefresh = $true; RefreshMap = $true; MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'map -NoMapRefresh wins over -RefreshMap' "$($script:rebuilds) | $(& $mapLines $r)" '0 | Coverage map: skipped by -NoMapRefresh; the map stays as it is.'
+
+    $script:rebuilds = 0; $script:rebuildCode = 5
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-fail') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    $script:rebuildCode = 0
+    Check 'map rebuild fails: a warning, the release goes on' "$($r.Thrown)|$($script:rebuilds)|$(@($r.Out | Where-Object { $_ -like '*the rebuild failed (exit code 5)*' }).Count)" '|1|1'
+
+    $script:rebuilds = 0
+    Set-ReleaseTable @{ shell = 7 }
+    $r = Invoke-Suites (Join-Path $tmp 'runs-map-suitefail') $null @{ MapDue = $dueNow; MapRebuild = $rebuild }
+    Check 'a failed suite: no map step' "$($r.Thrown)|$($script:rebuilds)" 'The shell unit tests failed (exit code 7).|0'
+    Set-ReleaseTable @{}
 
     # No run folder (the recorder cannot start one: its root is a file): the suites still run, and the failed names
     # come from the core output.

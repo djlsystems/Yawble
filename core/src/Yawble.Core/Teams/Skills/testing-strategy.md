@@ -12,8 +12,14 @@ command; the heavy-work lease rules in your role text still apply to anything he
 
 1. While working: only the tests your change touches (a file, a class, a single test).
 2. Before hand-back: a changed-test selection, the tests the change can affect, if the project has one (see below).
-3. At the end of the work: the full suite once per tested commit, by the member the Manager named for it.
+3. At the end of the work: the changed-test selection on the merged commit, unless that exact commit was already
+   tested. The full suite belongs to the release. Only a project with no release step runs the full suite once per
+   tested commit at the end of the work, by the member the Manager named for it.
 4. Release: the release run is its own step; nobody repeats the full suite by hand for it.
+
+Outside a release, never run the full suite to check something a few named tests answer. That includes a test that
+can only run on the host (outside the sandbox): ask for a host run filtered to those tests, not the whole suite. If
+the host program has no filter, say so in the request and file a backlog item for one.
 
 ## Never rerun what passed
 
@@ -40,6 +46,8 @@ map, is a build or test-runner file, or you are unsure. Keep the map in the repo
 - A test that fails once: run that test alone, once. If it then passes, report it as flaky and file a backlog item
   naming the test, the first failure and what you saw.
 - Never loop retries, and never rerun the whole suite to check one test.
+- A long run that failed: rerun only the failing tests, once, filtered. The tests that passed are answered; the
+  report names the first run and the filtered rerun together (`ran T<n>, failing tests rerun in T<m>`).
 - Do not hide a failure by adding a retry or a longer sleep; fix the cause or file it.
 
 ## Tests that report well
