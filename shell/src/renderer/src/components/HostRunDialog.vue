@@ -209,7 +209,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
             <BusyLabel :busy="stopping" :text="notStarted(view) ? 'Cancelling…' : 'Stopping…'">{{ notStarted(view) ? 'Cancel' : 'Stop' }}</BusyLabel></button>
         </div>
         <p class="small muted" data-test="host-run-about">
-          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedBy }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="valueParts.length"> · <template v-for="(p, i) in valueParts" :key="p.name">{{ i ? ', ' : '' }}{{ p.name }} <button v-if="p.sha" type="button" class="link mono sha" data-test="host-run-sha" :data-sha="p.value"
+          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedBy }}<template v-if="view.deliverable"> in deliverable <span class="nowrap" data-test="host-run-deliverable">{{ view.deliverable }}</span></template><template v-if="valueParts.length"> · <template v-for="(p, i) in valueParts" :key="p.name">{{ i ? ', ' : '' }}{{ p.name }} <button v-if="p.sha" type="button" class="link mono sha" data-test="host-run-sha" :data-sha="p.value"
             :title="`${p.value} (click to copy)`" :aria-label="`Copy commit ${p.value}`" @click="copySha(p.value)">{{ shortSha(p.value) }}</button><template v-else>{{ p.value }}</template><span
             v-if="p.sha && copied && copied.sha === p.value" class="copied" role="status" data-test="host-run-sha-copied"> {{ copied.ok ? 'copied' : 'copy failed' }}</span></template></template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for {{ runLabel(view.waitsFor) }}</template>
         </p>
@@ -257,11 +257,15 @@ h3 { font-size: 13px; margin: 8px 0 2px; }
 .small { font-size: 12px; margin: 2px 0; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); } .bad { color: var(--bad); }
 .link.sha { white-space: nowrap; font-family: ui-monospace, Consolas, monospace; }
+.nowrap { white-space: nowrap; }
 .copied { color: var(--ok); }
 .danger { color: var(--bad); }
 .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 @media (max-width: 759.98px) {
   .head button { min-height: 44px; }
+  /* The sha inside a sentence is a word of it, not a tap-sized button: the phone's 44 px button minimum would make its
+     line that tall and leave a gap above and below it. */
+  .hrv .link.sha { min-height: 0; min-width: 0; }
   .log { max-height: none; }
 }
 </style>
