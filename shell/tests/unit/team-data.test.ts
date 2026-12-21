@@ -2,6 +2,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamData from '../../src/renderer/src/components/TeamData.vue';
+import { cleanupResult } from '../../src/renderer/src/teamDataCleanup';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
@@ -491,5 +492,147 @@ describe.each([['desktop', false], ['phone', true]] as const)('Team settings > D
     await t.tick(3);
     expect(t.core.calls).toHaveLength(calls);
   });
-//MORE
+
+  it('the result stays on its row until that row is cleaned again; another row does not clear it', async () => {
+    stubConfirm(() => true);
+    const t = await open();
+    await t.click('TesterWren');
+    t.core.cleanups[0].resolve(done());
+    await flushPromises();
+    expect(t.text('result', 'TesterWren')).toBe('Removed 5.2 GB (4,409 entries)');
+    expect(t.w.find('[data-test=data-left-TesterWren-toggle]').exists()).toBe(false);
+    await t.click('TesterBetty');
+    t.core.cleanups[1].resolve(done({ removedEntries: 1, removedBytes: 3 * MB }));
+    await flushPromises();
+    expect(t.text('result', 'TesterBetty')).toBe('Removed 3 MB (1 entry)');
+    expect(t.text('result', 'TesterWren')).toBe('Removed 5.2 GB (4,409 entries)');
+    await t.click('TesterWren');
+    expect(t.text('result', 'TesterWren')).toBeNull();
+    expect(t.text('result', 'TesterBetty')).toBe('Removed 3 MB (1 entry)');
+  });
+
+  it.each([
+    [1, 1, false], [5, 5, false], [6, 5, true], [2711, 5, true],
+  ])('%i left: %i example paths, Show all only when there are more', async (count, examples, more) => {
+    stubConfirm(() => true);
+    const t = await open();
+    await t.click('TesterWren');
+    const links = count === 2711 ? 11 : 0;
+    t.core.cleanups[0].resolve(done({ skipped: [...skips(links, 'a link; links are not followed'), ...skips(count - links, undefined, links)] }));
+    await flushPromises();
+    const n = count.toLocaleString('en-US');
+    expect(t.text('result', 'TesterWren')).toBe(`Removed 5.2 GB (4,409 entries); ${n} left: ${links ? '2,700 locked or in use, 11 links' : `${n} locked or in use`}`);
+    const items = () => t.w.findAll('[data-test=data-left-TesterWren] li');
+    expect(items()).toHaveLength(examples);
+    const toggle = t.w.find('[data-test=data-left-TesterWren-toggle]');
+    expect(toggle.exists()).toBe(more);
+    if (!more) return;
+    expect(toggle.text()).toBe(`Show all (${n})`);
+    await toggle.trigger('click');
+    expect(items()).toHaveLength(count);
+    expect(toggle.text()).toBe('Show fewer');
+    // The long list scrolls in its own box, which the keyboard can reach.
+    expect(t.w.get('[data-test=data-left-TesterWren]').classes()).toContain('all');
+    expect(t.w.get('[data-test=data-left-TesterWren]').attributes('tabindex')).toBe('0');
+    await toggle.trigger('click');
+    expect(items()).toHaveLength(5);
+    expect(t.w.get('[data-test=data-left-TesterWren]').classes()).not.toContain('all');
+  });
+
+  it('a refusal shows on its own row; when another window is cleaning that member, its progress shows too', async () => {
+    stubConfirm(() => true);
+    const t = await open();
+    await t.click('TesterWren');
+    t.core.running = [running('TesterWren', { kinds: ['worktrees'], removedEntries: 7, removedBytes: MB })];
+    t.core.cleanups[0].reject(new Error('TesterWren is being cleaned already.'));
+    await flushPromises();
+    expect(t.text('result', 'TesterWren')).toBe('TesterWren is being cleaned already.');
+    expect(t.w.get('[data-test=data-result-TesterWren]').classes()).toContain('refused');
+    expect(t.w.find('[data-test=team-data-error]').exists()).toBe(false);
+    expect(t.text('result', 'TesterBetty')).toBeNull();
+    expect(t.text('progress', 'TesterWren')).toContain('Removing worktrees…');
+    expect(t.disabled('TesterWren')).toBe(true);
+    expect(t.disabled('TesterBetty')).toBe(false);
+  });
+
+  it('a removed folder takes its row away; the result names the member directly under the list', async () => {
+    stubConfirm(() => true);
+    const t = await open();
+    await t.click('OldDev', 'folder');
+    expect(t.w.find('[data-test=data-rowless]').exists()).toBe(false);
+    t.core.diag = () => { const a = withDeleted(); a.members = a.members.filter((m) => m.member !== 'OldDev'); return a; };
+    t.core.cleanups[0].resolve(done());
+    await flushPromises();
+    expect(t.w.find('[data-test=data-member-OldDev]').exists()).toBe(false);
+    const under = t.w.get('[data-test=data-rowless]');
+    expect(under.get('[data-test=data-result-OldDev]').text()).toBe('OldDev: Removed 5.2 GB (4,409 entries)');
+    const before = under.element.previousElementSibling!;
+    expect(before.matches('[data-test=data-member-cards]') || before.querySelector('[data-test=data-members]') !== null).toBe(true);
+  });
+
+  it('reading again keeps the list element; an older answer never replaces a newer one', async () => {
+    stubConfirm(() => true);
+    const t = await open();
+    const list = () => t.w.get(onPhone ? '[data-test=data-member-cards]' : '[data-test=data-members]').element;
+    const first = list();
+    await t.click('TesterWren');
+    await t.click('TesterBetty');
+    t.core.holdReads = true;
+    t.core.cleanups[0].resolve(done());
+    await flushPromises();
+    t.core.cleanups[1].resolve(done());
+    await flushPromises();
+    expect(t.core.reads).toHaveLength(2);
+    expect(list()).toBe(first);
+    expect(t.w.find('[data-test=loading-note]').exists()).toBe(false);
+    const withTemp = (bytes: number) => { const a = t.core.diag(); for (const m of a.members) m.tempBytes = bytes; return a; };
+    t.core.reads[1].resolve(withTemp(2 * MB));
+    await flushPromises();
+    t.core.reads[0].resolve(withTemp(9 * MB));
+    await flushPromises();
+    expect(t.w.get('[data-test=data-member-TesterWren-temp]').text()).toContain('2 MB');
+    expect(list()).toBe(first);
+  });
+
+  it('a clean-up found running when the tab opens shows on its row; when it ends the diagnostics are read again', async () => {
+    const core = slowCore();
+    core.running = [running('TesterBetty', { kinds: ['profiles'], startedAt: '2026-12-21T09:58:00Z', removedEntries: 12, removedBytes: 4 * MB })];
+    const t = await open(core);
+    expect(t.text('progress', 'TesterBetty')).toBe('Removing profiles… 2m 00s · 4 MB removed (12 entries)');
+    expect(t.disabled('TesterBetty')).toBe(true);
+    expect(t.disabled('TesterWren')).toBe(false);
+    await t.tick(2);
+    expect(core.of('teams.dataDiagnostics')).toHaveLength(1);
+    core.running = [];
+    await t.tick();
+    expect(t.text('progress', 'TesterBetty')).toBeNull();
+    expect(t.disabled('TesterBetty')).toBe(false);
+    expect(core.of('teams.dataDiagnostics')).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a read-only view shows the progress and keeps every button disabled', async () => {
+    applyRemoteAccess('read');
+    const core = slowCore();
+    core.running = [running('TesterBetty')];
+    const t = await open(core);
+    expect(t.text('progress', 'TesterBetty')).toContain('Removing temp…');
+    for (const m of ['TesterWren', 'TesterBetty']) expect(t.disabled(m)).toBe(true);
+  });
+});
+
+describe('the words of a clean-up result', () => {
+  it('groups any reason, the largest group first, singular for one', () => {
+    const text = (skipped: DataCleanupAnswer['skipped'], more: Partial<DataCleanupAnswer> = {}) => cleanupResult(done({ skipped, ...more })).text;
+    expect(text([...skips(1, 'a link; links are not followed'), ...skips(3, 'access denied'), ...skips(2, 'Wren started running')]))
+      .toBe('Removed 5.2 GB (4,409 entries); 6 left: 3 access denied, 2 after Wren started running, 1 link');
+    expect(text(skips(2, 'something new'))).toContain('; 2 left: 2 something new');
+  });
+
+  it('reads naturally when nothing was removed, or only empty entries', () => {
+    const none = { removedBytes: 0, removedEntries: 0 };
+    expect(cleanupResult(done(none)).text).toBe('There was nothing to remove');
+    expect(cleanupResult(done({ ...none, skipped: skips(1) })).text).toBe('Nothing was removed; 1 left: 1 locked or in use');
+    expect(cleanupResult(done({ removedBytes: 0, removedEntries: 3 })).text).toBe('Removed 0 bytes (3 entries)');
+  });
 });

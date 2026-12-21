@@ -25,7 +25,7 @@ export function removedSoFar(op: CleanupOp): string {
   return n > 0 || bytes > 0 ? `${sizeWords(bytes)} removed (${entries(n)})` : '';
 }
 
-/** One reason with its count: "2,700 locked or in use", "11 links", "40 after Wren started running". */
+/** One reason with its count: "2,700 locked or in use", "11 links", "40 after <member> started running". */
 function reasonText(reason: string, n: number): string {
   if (/^a link\b/i.test(reason)) return `${countText(n)} ${n === 1 ? 'link' : 'links'}`;
   if (/ started running$/.test(reason)) return `${countText(n)} after ${reason}`;
