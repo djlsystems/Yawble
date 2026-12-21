@@ -331,11 +331,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// </summary>
     private async Task<JsonNode?> TeamListAsync(CancellationToken ct)
     {
-        var teams = await bus.TeamsAsync(ct);
-        var keys = (await bus.TeamKeysAsync(ct)).ToDictionary(k => k.TeamId);
+        // Polled by the window: read without the bus gate, so a run-slot pass holding it does not stall the list.
+        var teams = await bus.TeamsForScreenAsync(ct);
+        var keys = (await bus.TeamKeysForScreenAsync(ct)).ToDictionary(k => k.TeamId);
         var rows = new JsonArray();
         var moved = bus.MovedAway?.Invoke();
-        var killHeld = await bus.KillHeldAsync(ct);
+        var killHeld = await bus.KillHeldForScreenAsync(ct);
         foreach (var t in teams)
         {
             var row = (JsonObject)S(t)!;
