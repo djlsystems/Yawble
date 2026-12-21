@@ -343,13 +343,12 @@ public static class TeamPackageImport
             }
             Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
             Step("repositories", 65);
-            var rename = renamed ? (SourceBranchPart(manifest), branchPart) : ((string?)null, (string?)null);
-            RestoreRepos(package, teamRoot, ctx.Bundler, rename,
+            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
                 (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
             if (essentials)
             {
                 var maker = ctx.CloneMaker ?? ctx.Bundler as IMemberCloneMaker ?? new GitMemberCloneMaker(ctx.AppRoot);
-                RebuildClones(stagingCs, sourceId, package, teamRoot, finalName, branchPart ?? TeamRepos.SlugOf(finalName), rename, members, maker,
+                RebuildClones(stagingCs, sourceId, package, teamRoot, finalName, branchPart ?? TeamRepos.SlugOf(finalName), members, maker,
                     (n, total) => Step("repositories", 80 + 2 * n / Math.Max(1, total)), ctx.Cancel);
             }
             Step("finishing", 82);
@@ -621,13 +620,12 @@ public static class TeamPackageImport
     /// <summary>
     /// Essentials: each agent member gets a clone of the team's repository and of each writable extra repository, made from
     /// the restored repository at the member's branch (the team branch for the Manager), with the new branch part when the
-    /// team was renamed. The staging rows then name the clones where they are now.
+    /// team was renamed (<paramref name="branchPart"/> is the part after the import).
     /// </summary>
     private static void RebuildClones(string stagingCs, long teamId, PackageFile package, string teamRoot, string teamName, string branchPart,
-        (string? From, string? To) rename, IReadOnlyList<StagedMember> members, IMemberCloneMaker maker, Action<int, int> progress, CancellationToken ct)
+        IReadOnlyList<StagedMember> members, IMemberCloneMaker maker, Action<int, int> progress, CancellationToken ct)
     {
         using var c = Db.OpenBare(stagingCs);
-        c.Exec("PRAGMA foreign_keys=OFF;");
         var restored = (package.Manifest["repos"] as JsonArray ?? []).Select(r => (Name: r?["name"]?.GetValue<string>() ?? "", Role: r?["role"]?.GetValue<string>() ?? "")).ToList();
         // (package name, source path, base branch, extra or the team's own)
         var sources = new List<(string Name, string Path, string Base, bool Extra)>();
@@ -644,27 +642,14 @@ public static class TeamPackageImport
         foreach (var member in members)
         {
             var memberRoot = Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name));
-            var own = member.Manager ? TeamRepos.TeamBranchPrefix + branchPart : TeamRepos.BranchPrefix + branchPart + "/" + TeamRepos.SlugOf(member.Name);
-            var kept = c.ScalarString("SELECT branch FROM member_clones WHERE member_id = $m;", ("$m", member.Id)) is { Length: > 0 } b
-                ? GitRepoBundler.Renamed(b, rename.From, rename.To) : own;
+            // The branch a first run puts the member on; the clone rows are not carried, and the first run records these clones.
+            var branch = member.Manager ? TeamRepos.TeamBranchPrefix + branchPart : TeamRepos.BranchPrefix + branchPart + "/" + TeamRepos.SlugOf(member.Name);
             foreach (var source in sources)
             {
                 ct.ThrowIfCancellationRequested();
                 progress(n++, total);
-                if (!source.Extra)
-                {
-                    maker.CloneMember(new MemberClonePlan(member.Name, teamName, source.Name, source.Path, source.Base, Path.Combine(memberRoot, "repo"), kept), ct);
-                    c.Exec("UPDATE member_clones SET path = $p, branch = $b, last_error = NULL WHERE member_id = $m;",
-                        ("$p", $"members/{member.Name}/repo"), ("$b", kept), ("$m", member.Id));
-                    continue;
-                }
-                var folder = TeamRepos.RepoName(source.Name);
-                var branch = c.ScalarString("SELECT branch FROM member_extra_clones WHERE member_id = $m AND repo_name = $n;", ("$m", member.Id), ("$n", source.Name)) is { Length: > 0 } eb
-                    ? GitRepoBundler.Renamed(eb, rename.From, rename.To) : kept;
-                maker.CloneMember(new MemberClonePlan(member.Name, teamName, source.Name, source.Path, source.Base,
-                    Path.Combine(memberRoot, TeamRepos.ExtraClonesFolder, folder), branch), ct);
-                c.Exec("UPDATE member_extra_clones SET path = $p, branch = $b, last_error = NULL WHERE member_id = $m AND repo_name = $n;",
-                    ("$p", $"members/{member.Name}/{TeamRepos.ExtraClonesFolder}/{folder}"), ("$b", branch), ("$m", member.Id), ("$n", source.Name));
+                var clone = source.Extra ? Path.Combine(memberRoot, TeamRepos.ExtraClonesFolder, TeamRepos.RepoName(source.Name)) : Path.Combine(memberRoot, "repo");
+                maker.CloneMember(new MemberClonePlan(member.Name, teamName, source.Name, source.Path, source.Base, clone, branch), ct);
             }
         }
     }

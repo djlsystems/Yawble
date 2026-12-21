@@ -116,9 +116,6 @@ public class TeamImportProfileTests : IDisposable
         pc.Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($id, 'repo', 1, 'main', 't');", ("$id", id));
         pc.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($id, 'tools', 'repos/tools', 1, 'develop', 't');", ("$id", id));
         pc.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($id, 'docs', 'reference/docs', 0, 'main', 't');", ("$id", id));
-        var ada = pc.Scalar("SELECT id FROM members WHERE team_id = $id AND name = 'Ada';", ("$id", id));
-        pc.Exec("INSERT INTO member_clones (member_id, path, branch, created_at) VALUES ($m, 'members/Ada/repo', 'members/alpha/ada', 't');", ("$m", ada));
-        pc.Exec("INSERT INTO member_extra_clones (member_id, repo_name, path, branch, created_at) VALUES ($m, 'tools', 'members/Ada/repos/tools', 'members/alpha/ada', 't');", ("$m", ada));
         var file = Path.Combine(_dir, "alpha.yawble-team");
         await pc.Engine.ExportTeamAsync(id, file, Ct);
         return file;
@@ -194,10 +191,8 @@ public class TeamImportProfileTests : IDisposable
         Assert.Equal("team/alpha", mgr.Branch);
         Assert.Equal(Path.Combine(root, "members", manager, "repo"), mgr.ClonePath);
         Assert.Equal("members/alpha/ada", File.ReadAllText(Path.Combine(root, "members", "Ada", "repo", "BRANCH")));
-        // The rows name the clones where they are now; nothing of the package's clone was written.
-        var adaId = target.Scalar("SELECT id FROM members WHERE team_id = $t AND name = 'Ada';", ("$t", result.TeamId));
-        Assert.Equal("members/Ada/repo", target.Text("SELECT path FROM member_clones WHERE member_id = $m;", ("$m", adaId)));
-        Assert.Equal("members/Ada/repos/tools", target.Text("SELECT path FROM member_extra_clones WHERE member_id = $m AND repo_name = 'tools';", ("$m", adaId)));
+        // Clone rows are not carried: the first run records the clones it finds. Nothing of the package's clone was written.
+        Assert.Equal(0, target.Scalar("SELECT (SELECT count(*) FROM member_clones) + (SELECT count(*) FROM member_extra_clones);"));
         Assert.False(File.Exists(Path.Combine(root, "members", "Ada", "repo", "stray.txt")));
     }
 
@@ -216,8 +211,6 @@ public class TeamImportProfileTests : IDisposable
         Assert.Equal("members/beta-team/ada", target.Git.Clones.Single(p => p.Member == "Ada" && p.Repo == "tools").Branch);
         Assert.Equal("team/beta-team", target.Git.Clones.Single(p => p.Member == manager && p.Repo == "repo").Branch);
         Assert.All(target.Git.Clones, p => Assert.Equal("Beta Team", p.Team));
-        var adaId = target.Scalar("SELECT id FROM members WHERE team_id = $t AND name = 'Ada';", ("$t", result.TeamId));
-        Assert.Equal("members/beta-team/ada", target.Text("SELECT branch FROM member_clones WHERE member_id = $m;", ("$m", adaId)));
     }
 
     [Fact]
@@ -272,8 +265,6 @@ public class TeamImportProfileTests : IDisposable
         Assert.True(File.Exists(Path.Combine(result.TeamRoot, "members", "Ada", "home", "todo.txt")));
         Assert.Empty(target.Git.Clones);
         Assert.Equal(2, target.Git.Restored.Count);
-        var adaId = target.Scalar("SELECT id FROM members WHERE team_id = $t AND name = 'Ada';", ("$t", result.TeamId));
-        Assert.Equal("members/alpha/ada", target.Text("SELECT branch FROM member_clones WHERE member_id = $m;", ("$m", adaId)));
     }
 
     [Theory]
