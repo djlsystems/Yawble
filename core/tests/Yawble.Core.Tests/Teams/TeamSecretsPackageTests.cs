@@ -270,12 +270,12 @@ public class TeamSecretsPackageTests : IDisposable
     }
 
     [Fact]
-    public void ThePackageAndTreeScans_FindAUtf16Value_ThatTheUtf8TextCheckMisses()
+    public void ThePackageAndTreeScans_FindAPlantedUtf16Value()
     {
         var tree = Path.Combine(_dir, "planted-tree");
         Directory.CreateDirectory(Path.Combine(tree, "sub"));
         File.WriteAllBytes(Path.Combine(tree, "sub", "x.bin"), [.. Encoding.UTF8.GetBytes("head "), .. Encoding.Unicode.GetBytes(OAuthToken)]);
-        AssertNoValue(Everything(tree));
+        Assert.Equal("UTF-16LE OAuthToken", FindValue(File.ReadAllBytes(Path.Combine(tree, "sub", "x.bin"))));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertNoValueInTree(tree));
 
         var file = Path.Combine(_dir, "planted.yawble-team");
@@ -284,7 +284,8 @@ public class TeamSecretsPackageTests : IDisposable
             using var s = zip.CreateEntry("manifest.json", CompressionLevel.Optimal).Open();
             s.Write(Encoding.Unicode.GetBytes("{\"x\":\"" + EnvValue + "\"}"));
         }
-        AssertNoValue(AllText(file));
+        // The entry is compressed: only the per-entry scan of the opened bytes can find the value.
+        Assert.Null(FindValue(File.ReadAllBytes(file)));
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertNoValueInPackage(file));
     }
 
