@@ -246,7 +246,7 @@ public class TeamSyncTests
         SandboxGit.RequireLocalTransport();
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
-        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var checkout = await f.PrepareAsync(ada, Ct);
         var main = AgentGit.Host(f.Repos.RepoOf(ada.TeamId)!.Path, "rev-parse", "main");
         Assert.Equal(main, checkout.CloneBaseCommit);
 
@@ -263,7 +263,7 @@ public class TeamSyncTests
         var newer = Commit(repo, "new.txt", "n\n", "base moves on");
         Assert.Equal("synced", (await f.Repos.SyncBranchesAsync(ada.TeamId, "Alpha", "2", Ct)).Outcome);
         Assert.Equal(newer, AgentGit.Host(repo, "merge-base", "members/alpha/ada", "main"));
-        var again = await f.Repos.PrepareAsync(ada, Ct);
+        var again = await f.PrepareAsync(ada, Ct);
         Assert.Equal(main, again.CloneBaseCommit);
     }
 
@@ -277,11 +277,11 @@ public class TeamSyncTests
         var (_, ada, _) = f.Team();
         var repo = (await f.Repos.EnsureTeamRepoAsync(ada.TeamId, "Alpha", Ct)).Path;
         Commit(repo, "shared.txt", "one\n", "base has shared.txt");
-        var clone = await f.Repos.PrepareAsync(ada, Ct);
+        var clone = await f.PrepareAsync(ada, Ct);
         File.WriteAllText(Path.Combine(clone.ClonePath, "ada.txt"), "ada\n");
         AgentGit.Ok(clone, "add", "ada.txt");
         AgentGit.Ok(clone, "commit", "-q", "-m", "ada's first work");
-        Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+        await f.FetchedAsync(ada, Ct);
         Commit(repo, baseChange ?? "new.txt", "main\n", "base moves on");
         var r = await f.Repos.SyncBranchesAsync(ada.TeamId, "Alpha", "6", Ct);
         Assert.Contains("members/alpha/ada", r.Moved);

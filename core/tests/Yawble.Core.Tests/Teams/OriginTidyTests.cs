@@ -27,11 +27,11 @@ public class OriginTidyTests
     private static async Task Commit(TeamsFixture f, MemberRef member, string file)
     {
         SandboxGit.RequireLocalTransport();
-        var checkout = await f.Repos.PrepareAsync(member, Ct);
+        var checkout = await f.PrepareAsync(member, Ct);
         File.WriteAllText(Path.Combine(checkout.ClonePath, file), file + "\n");
         AgentGit.Ok(checkout, "add", file);
         AgentGit.Ok(checkout, "commit", "-q", "-m", file);
-        Assert.True((await f.Repos.FetchBackAsync(member, Ct)).Fetched);
+        await f.FetchedAsync(member, Ct);
     }
 
     private static string Rev(string repo, string reference) => AgentGit.Host(repo, "rev-parse", reference);
@@ -45,7 +45,7 @@ public class OriginTidyTests
         var (f, manager, ada, picked, bare) = await PickedTeam();
         await Commit(f, manager, "m.txt");
         await Commit(f, ada, "a.txt");
-        Assert.Equal(TeamPublishResult.Published, (await f.Repos.PublishAsync(manager, Ct)).Result);
+        TeamsFixture.AssertPublished(TeamPublishResult.Published, await f.PublishAsync(manager, Ct));
         Assert.Contains("team/alpha", OnOrigin(bare));
         Assert.Contains("members/alpha/ada", OnOrigin(bare));
         return (f, manager, ada, picked, bare);
@@ -96,7 +96,7 @@ public class OriginTidyTests
                 "commit-tree", "trunk^{tree}", "-p", "team/alpha", "-p", "trunk", "-m", "Sync trunk into team/alpha");
             AgentGit.Host(picked, "update-ref", "refs/heads/team/alpha", sync);
 
-            var report = await f.Repos.PublishAsync(manager, Ct);
+            var report = await f.PublishAsync(manager, Ct);
 
             Assert.DoesNotContain("team/alpha", report.Branches);
             Assert.DoesNotContain("team/alpha", OnOrigin(bare));
@@ -116,7 +116,7 @@ public class OriginTidyTests
             AgentGit.Host(other, "push", "-q", "origin", "trunk");
             AgentGit.Host(picked, "fetch", "-q", "origin");
 
-            await f.Repos.PublishAsync(manager, Ct);
+            await f.PublishAsync(manager, Ct);
 
             var origin = OnOrigin(bare);
             Assert.DoesNotContain("team/alpha", origin);
@@ -134,7 +134,7 @@ public class OriginTidyTests
             Assert.DoesNotContain("team/alpha", OnOrigin(bare));
 
             await Commit(f, manager, "next.txt");
-            var report = await f.Repos.PublishAsync(manager, Ct);
+            var report = await f.PublishAsync(manager, Ct);
 
             Assert.Contains("team/alpha", report.Branches);
             Assert.Equal(Rev(picked, "refs/heads/team/alpha"), Rev(bare, "refs/heads/team/alpha"));
@@ -149,7 +149,7 @@ public class OriginTidyTests
         {
             var before = AgentGit.Host(bare, "for-each-ref");
 
-            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.Repos.PublishAsync(manager, Ct)).Result);
+            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.PublishAsync(manager, Ct)).Result);
 
             Assert.Equal(before, AgentGit.Host(bare, "for-each-ref"));
             Assert.Equal(Rev(picked, "refs/heads/team/alpha"), Rev(bare, "refs/heads/team/alpha"));
