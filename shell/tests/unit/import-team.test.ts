@@ -51,6 +51,20 @@ const settle = async (ms = 300) => { await new Promise((r) => setTimeout(r, ms))
 const applyDisabled = (w: VueWrapper) => (w.get('[data-test=import-apply]').element as HTMLButtonElement).disabled;
 
 describe('Import team', () => {
+  it('shows the package profile and parts; a legacy package (everything, no parts) reads Everything', async () => {
+    const a = mountDialog(() => ({ ...base, profile: 'essentials', parts: [{ key: 'transcripts', days: 30, files: [] }, { key: 'logs', days: null, files: [] }, { key: 'homeFiles', days: null, files: ['members/Ann/home/big.bin'] }] }));
+    await a.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    expect(a.w.get('[data-test=import-profile]').text()).toBe('Package: Essentials, with transcripts (last 30 days), logs and 1 large home file');
+    const b = mountDialog(() => ({ ...base, profile: 'essentials', parts: [] }));
+    await b.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    expect(b.w.get('[data-test=import-profile]').text()).toBe('Package: Essentials');
+    const c = mountDialog(() => ({ ...base, profile: 'everything', parts: [] }));
+    await c.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    expect(c.w.get('[data-test=import-profile]').text()).toBe('Package: Everything');
+  });
   it('shows one line per left-out rule with its count and size, and none when leftOut is missing', async () => {
     const withRules = { ...base, leftOut: [{ rule: 'tool caches', count: 12345, bytes: 3.2 * 1024 ** 3 }, { rule: 'build output', count: 1, bytes: 5 * 1024 ** 2 }] };
     const a = mountDialog(() => withRules);

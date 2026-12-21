@@ -88,8 +88,10 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
             switch (type)
             {
                 case BeginType:
+                    // profile and parts: what the export carries, as teams.exportStart takes them (none: essentials).
+                    var options = TeamMoveSource.OptionsOf(message["profile"], message["parts"]);
                     var (state, runs) = await source.BeginAsync(moveId, message["teamUid"]?.GetValue<string>() ?? "",
-                        message["targetName"]?.GetValue<string>() ?? "", ct);
+                        message["targetName"]?.GetValue<string>() ?? "", ct, options);
                     answer["state"] = state;
                     answer["runsNow"] = runs;
                     break;

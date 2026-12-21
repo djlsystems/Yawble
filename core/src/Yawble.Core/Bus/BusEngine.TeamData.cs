@@ -13,10 +13,10 @@ public sealed partial class BusEngine
     /// <summary>The members' profile and temp sweep, whose idle check the clean-up uses; null: nobody counts as running and the clean-up is refused.</summary>
     public RunProfileCleanup? ProfileCleanup { get; set; }
 
-    /// <summary>The profile today's export is: everything the export walk carries.</summary>
-    public const string TodayProfileKey = "today";
-
-    /// <summary>Measures the team's database rows and folder; nothing is changed and the team is not paused.</summary>
+    /// <summary>
+    /// Measures the team's database rows and folder, the essentials profile, each optional part and the large home files an
+    /// export can carry; nothing is changed and the team is not paused.
+    /// </summary>
     public async Task<TeamDataReport> DataDiagnosticsAsync(long teamId, CancellationToken ct = default)
     {
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
@@ -25,13 +25,18 @@ public sealed partial class BusEngine
         var cleanup = ProfileCleanup;
         return await Task.Run(() =>
         {
+            var homeFiles = TeamExportProfile.HomeFileCandidates(source.TeamRoot, ct: ct);
             IReadOnlyList<DataGroupSize> groups;
-            using (var c = Db.OpenReadOnly(_store.ConnectionString)) groups = TeamDataDiagnostics.MeasureDatabase(c, teamId, team.Name, ct);
+            IReadOnlyList<DataExportPart> parts;
+            using (var c = Db.OpenReadOnly(_store.ConnectionString))
+            {
+                groups = TeamDataDiagnostics.MeasureDatabase(c, teamId, team.Name, ct);
+                parts = TeamDataDiagnostics.MeasureParts(c, teamId, team.Name, source.TranscriptsRoot, homeFiles, ct);
+            }
             var folder = TeamDataDiagnostics.MeasureFolder(source.TeamRoot, members, m => cleanup?.IsGoing(team.Name, m) == true, ct);
-            var estimate = TeamPackage.Estimate(source, ct);
-            var today = new DataExportProfile(TodayProfileKey, "Everything (today's export)",
-                ["database", "documents", "member homes", "transcripts", "repositories"], estimate.Bytes);
-            return new TeamDataReport(teamId, _store.Clock.GetUtcNow(), groups, folder.Files, folder.Members, [today]);
+            var estimate = TeamPackage.Estimate(source, ct, ExportOptions.Essentials, _store.Clock);
+            var essentials = new DataExportProfile(TeamPackageImport.ProfileEssentials, TeamExportProfile.EssentialsLabel, TeamExportProfile.EssentialsIncludes, estimate.Bytes);
+            return new TeamDataReport(teamId, _store.Clock.GetUtcNow(), groups, folder.Files, folder.Members, [essentials], parts, homeFiles);
         }, ct);
     }
 

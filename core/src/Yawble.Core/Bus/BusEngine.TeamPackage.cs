@@ -48,10 +48,10 @@ public sealed partial class BusEngine
     /// Writes the team to <paramref name="destFile"/>. The team is paused and drained first (an archived team has nothing to
     /// drain); a drain that does not finish refuses the export. The team stays paused afterwards.
     /// </summary>
-    public Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default) =>
-        ExportCoreAsync(teamId, destFile, ct, null);
+    public Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default, ExportOptions? options = null) =>
+        ExportCoreAsync(teamId, destFile, ct, null, options ?? ExportOptions.Essentials);
 
-    private async Task<ExportResult> ExportCoreAsync(long teamId, string destFile, CancellationToken ct, PackageOps.Entry? op)
+    private async Task<ExportResult> ExportCoreAsync(long teamId, string destFile, CancellationToken ct, PackageOps.Entry? op, ExportOptions options)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
         ReportPackage("export", "pausing", 0);
@@ -74,10 +74,11 @@ public sealed partial class BusEngine
             }
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
             var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+            CheckHomeFiles(source, options);
             PackageHooks? hooks = null;
             if (op is not null)
             {
-                var total = await Task.Run(() => TeamPackage.EstimateBytes(source, team.Name), ct);
+                var total = await Task.Run(() => TeamPackage.EstimateBytes(source, team.Name, options), ct);
                 BackgroundOps.Update(op, e => { e.Total = total; e.Step = "database"; e.StepDetail = null; });
                 hooks = new PackageHooks
                 {
@@ -94,7 +95,7 @@ public sealed partial class BusEngine
                 var pins = await CarriedPinsAsync(teamId, ct);
                 // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
                 var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
-                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, pins), ct);
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, pins, options), ct);
                 Log($"team {team.Name}: exported to {destFile}");
                 ReportPackage("export", "done", 100);
                 return result;
@@ -102,6 +103,10 @@ public sealed partial class BusEngine
             catch (GitStalledException e)
             {
                 throw new BusRefusal("git_stalled", e.Message);
+            }
+            catch (PackageRefusal e)
+            {
+                throw new BusRefusal(e.Code, $"'{team.Name}' was not exported: {e.Message}. It stays paused.");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
             {
@@ -133,12 +138,29 @@ public sealed partial class BusEngine
     }
 
     /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>
-    public async Task<ExportEstimate> ExportEstimateAsync(long teamId, CancellationToken ct = default)
+    public async Task<ExportEstimate> ExportEstimateAsync(long teamId, CancellationToken ct = default, ExportOptions? options = null)
     {
+        options ??= ExportOptions.Essentials;
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
         var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
         var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
-        return await Task.Run(() => TeamPackage.Estimate(source, ct), ct);
+        CheckHomeFiles(source, options);
+        return await Task.Run(() => TeamPackage.Estimate(source, ct, options, _store.Clock), ct);
+    }
+
+    /// <summary>Refuses (<c>bad_parts</c>) home files that are not files of a member's home an export carries.</summary>
+    private static void CheckHomeFiles(ExportSource source, ExportOptions options)
+    {
+        if (options.IsEverything || options.HomeFiles.Count == 0) return;
+        try { TeamExportProfile.CheckHomeFiles(source.TeamRoot, options.HomeFiles); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+    }
+
+    /// <summary>The export options a caller sent (<c>profile</c>, <c>parts</c>); refused as <c>bad_profile</c> or <c>bad_parts</c>.</summary>
+    public static ExportOptions ExportOptionsOf(System.Text.Json.Nodes.JsonNode? profile, System.Text.Json.Nodes.JsonNode? parts)
+    {
+        try { return TeamExportProfile.Parse(profile, parts); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
     }
 
     /// <summary>How often the wait for a pausing team looks at the runs it still waits for. Tests shorten it.</summary>
@@ -159,9 +181,11 @@ public sealed partial class BusEngine
     /// to <see cref="ExportsFolder"/> (made when missing) as <c>&lt;team&gt;-&lt;yyyyMMdd-HHmm&gt;.yawble-team</c> in local time,
     /// with -2, -3 and so on when that name is taken.
     /// </summary>
-    public async Task<(string OpId, string Path)> StartExportToAsync(long teamId, string? destFile, CancellationToken ct = default)
+    public async Task<(string OpId, string Path)> StartExportToAsync(long teamId, string? destFile, CancellationToken ct = default, ExportOptions? options = null)
     {
+        options ??= ExportOptions.Essentials;
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        if (_store.AppDataRoot is { } appRoot) CheckHomeFiles(await WithGate(() => ExportSourceOf(teamId, team.Name, appRoot), ct), options);
         if (string.IsNullOrWhiteSpace(destFile))
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export to");
@@ -176,7 +200,7 @@ public sealed partial class BusEngine
         var op = BackgroundOps.Start("export", teamId, team.Name, destFile);
         ObserveGitWarnings();
         Log($"export {team.Name}: started, to {destFile}");
-        _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile));
+        _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile, options));
         return (op.Id, destFile);
     }
 
@@ -199,12 +223,12 @@ public sealed partial class BusEngine
         return file;
     }
 
-    private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile)
+    private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile, ExportOptions options)
     {
         var watch = Stopwatch.StartNew();
         try
         {
-            var result = await ExportCoreAsync(teamId, destFile, op.Token, op);
+            var result = await ExportCoreAsync(teamId, destFile, op.Token, op, options);
             BackgroundOps.End(op, "done", null, result.Bytes, teamPaused: true);
             Log($"export {teamName}: done, {result.Bytes} bytes, {Seconds(watch)}");
         }

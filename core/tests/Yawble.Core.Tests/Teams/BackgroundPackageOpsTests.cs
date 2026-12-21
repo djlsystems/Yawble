@@ -130,7 +130,8 @@ public class BackgroundPackageOpsTests : IDisposable
         var watcher = new Watcher(engine);
         var file = Path.Combine(_dir, "alpha.yawble-team");
 
-        var opId = await engine.StartExportAsync(id, file, Ct);
+        // Everything, so the homes step runs too (essentials carries no home here).
+        var (opId, _) = await engine.StartExportToAsync(id, file, Ct, ExportOptions.Everything);
         var end = await watcher.End();
 
         Assert.Equal(opId, end.OpId);
@@ -328,7 +329,8 @@ public class BackgroundPackageOpsTests : IDisposable
         var (source, _, _, id) = await Computer("source", true);
         var file = Path.Combine(_dir, "alpha.yawble-team");
         var exporting = new Watcher(source);
-        await source.StartExportAsync(id, file, Ct);
+        // Everything: an essentials import makes the members' clones with git, which this fake does not.
+        await source.StartExportToAsync(id, file, Ct, ExportOptions.Everything);
         Assert.Equal("done", (await exporting.End()).State);
 
         var (target, git, _, _) = await Computer("target", false);
