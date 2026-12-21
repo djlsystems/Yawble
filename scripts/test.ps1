@@ -18,8 +18,8 @@
 # <done>/<n> steps` after each step, and `::yawble result passed|failed [<p> passed, <f> failed, <s> skipped]` (counts
 # when the run folder recorded any) just before the closing blank line. Not printed when YAWBLE_RUN_LINES_BY_CALLER is
 # 1 (release.ps1 reports its own run).
-# A step whose package has no node_modules gets `npm ci --no-audit --no-fund` there first; if that fails, so does the
-# step. Without the build step, the .NET steps build for themselves.
+# A step whose package has no node_modules, or one out of date with its package-lock.json, gets
+# `npm ci --no-audit --no-fund` there first (the log says why); if that fails, so does the step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
 #   scripts\test.ps1 -Changed                         only the tests the change can affect (base: the merge base of HEAD
@@ -50,6 +50,35 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test-steps.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $recorder = Join-Path $PSScriptRoot 'test-run/test-run.mjs'
+
+# Why a package's node_modules is not current with its package-lock.json, or '' when it is. npm writes
+# node_modules/.package-lock.json on every install, listing what is installed. The install is current when every
+# package the lock names (except optional or platform-bound ones, which may be left out) is installed at the same
+# version and nothing installed is missing from the lock. Compared by content, not timestamps: a checkout sets those.
+$nodeModulesCompare = @'
+const fs = require('fs');
+const read = (f) => (JSON.parse(fs.readFileSync(f, 'utf8')).packages || {});
+const want = read(process.argv[1]), have = read(process.argv[2]);
+const bad = [];
+for (const [k, v] of Object.entries(want)) {
+  if (k === '' || v.link || v.optional || v.os || v.cpu) continue;
+  if (!have[k]) bad.push(k + ' is not installed'); else if (have[k].version !== v.version) bad.push(k + ' is ' + have[k].version + ', the lock has ' + v.version);
+}
+for (const k of Object.keys(have)) if (!want[k]) bad.push(k + ' is not in the lock');
+console.log(bad.slice(0, 3).join('; '));
+'@
+function Get-NodeModulesStale([string]$Package) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Package 'node_modules'))) { return 'node_modules is missing' }
+    $lock = Join-Path $Package 'package-lock.json'
+    if (-not (Test-Path -LiteralPath $lock)) { return '' }
+    $hidden = Join-Path $Package 'node_modules/.package-lock.json'
+    if (-not (Test-Path -LiteralPath $hidden)) { return 'node_modules is out of date with package-lock.json: it has no .package-lock.json' }
+    $out = & node -e $nodeModulesCompare $lock $hidden
+    if ($LASTEXITCODE -ne 0) { return 'node_modules could not be compared with package-lock.json' }
+    $why = ("$out").Trim()
+    if ($why) { return "node_modules is out of date with package-lock.json: $why" }
+    return ''
+}
 
 function Get-StepTable {
     param([string]$RunDir, [bool]$NoBuild, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true, [string[]]$E2eSpecs)
@@ -277,8 +306,9 @@ try {
         Write-Host "== $label =="
         $code = 0
         foreach ($package in @($step.Needs)) {
-            if (Test-Path -LiteralPath (Join-Path $package 'node_modules')) { continue }
-            Write-Host "npm ci in $package"
+            $stale = Get-NodeModulesStale $package
+            if (-not $stale) { continue }
+            Write-Host "npm ci in $package ($stale)"
             Push-Location -LiteralPath $package
             # 'Continue' for each program a step runs: when the caller redirects this script's error stream (a log),
             # Windows PowerShell 5.1 makes each stderr line of the program an error record, which 'Stop' would throw
