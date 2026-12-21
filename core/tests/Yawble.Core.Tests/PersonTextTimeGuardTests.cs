@@ -32,8 +32,7 @@ public class PersonTextTimeGuardTests
         new("Concierge/", null, "the Concierge's prompt and tool answers name their zone; the Concierge words them for the person"),
         new("Bus/DeliverableStall.cs", null, "stall texts the Concierge reads; they name their zone"),
         new("Tasks/HostTaskModels.cs", null, "host task status lines the agents and the Concierge read; they name their zone"),
-        // Work in progress elsewhere: its time texts are being moved to instant fields there.
-        new("Logs/LogService.cs", null, "its time texts are being moved to instant fields in their own change"),
+        // Work in progress elsewhere.
         new("Teams/TeamPackage.cs", null, "a package's file name carries its day; being reworked in its own change"),
         // The person approves this sentence as it is, so the time is the computer's local time with the zone named.
         new("Scripts/ScriptTriggerSchedules.cs", "local.ToString(\"yyyy-MM-dd HH:mm\"", "a trigger's time in the local zone, the zone and its offset named"),
