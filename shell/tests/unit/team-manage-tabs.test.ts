@@ -7,8 +7,8 @@ import TeamManageDialog from '../../src/renderer/src/components/TeamManageDialog
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-// Team Settings: every tab, Delete included, is reachable on a desktop and on a phone, and the desktop row wraps
-// rather than scrolling sideways (no layout in jsdom, so the rule the fit relies on is read from the stylesheet).
+// Team Settings: every tab, Delete included, is reachable on a desktop and on a phone, and the desktop row stays on one
+// line, scrolling sideways when too narrow (no layout in jsdom, so the rule the fit relies on is read from the stylesheet).
 const IDS = ['general', 'hiring', 'state', 'repos', 'env', 'network', 'folders', 'integrations', 'scripts', 'programs', 'data', 'reset', 'delete'];
 const team = { id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 };
 const api = { call: async () => { throw new Error('no core'); }, onEvent: () => () => {} } as unknown as YawbleApi;
@@ -45,12 +45,23 @@ describe('Team Settings tabs', () => {
     w.unmount();
   });
 
-  it('lets the desktop row wrap instead of scrolling, with each label on one line', () => {
+  it('keeps the desktop row on one line (never wraps Delete onto a second row): too narrow, it scrolls sideways', () => {
     const tabs = rule('.tabs');
-    expect(tabs).toMatch(/flex-wrap:\s*wrap/);
-    expect(tabs).not.toMatch(/overflow-x:\s*(auto|scroll|hidden)/);
-    expect(rule('.tabs button')).toMatch(/white-space:\s*nowrap/);
+    expect(tabs).toMatch(/flex-wrap:\s*nowrap/);
+    expect(tabs).not.toMatch(/flex-wrap:\s*wrap\b/);
+    expect(tabs).toMatch(/overflow-x:\s*auto/);
+    const button = rule('.tabs button');
+    expect(button).toMatch(/white-space:\s*nowrap/);
+    expect(button).toMatch(/flex:\s*none/);
+    // Tight spacing so all thirteen fit the wide dialog at 1280: at most 6px a side, 13px text.
+    const pad = /padding:\s*(\d+)px\s+(\d+)px/.exec(button);
+    expect(pad).not.toBeNull();
+    expect(Number(pad![1])).toBeGreaterThanOrEqual(6);
+    expect(Number(pad![2])).toBeLessThanOrEqual(6);
+    expect(button).toMatch(/font-size:\s*13px/);
+    // The phone list is still a vertical list that does not scroll sideways.
     expect(css).toMatch(/\.phone \.tabs\.list \{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/\.phone \.tabs\.list \{[^}]*overflow-x:\s*visible/);
   });
 
   it('colours the tabs with theme variables only', () => {
