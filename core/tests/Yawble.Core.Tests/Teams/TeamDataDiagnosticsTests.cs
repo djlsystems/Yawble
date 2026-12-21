@@ -409,7 +409,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         files.Add(folder + @"\linked", "inside", dir: false);
         files.Add(folder, "b", dir: false);
         files.Locked.Add(folder + @"\home\locked");
-        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags());
+        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags(), null, _ => { });
 
         var result = cleanup.RemoveFolder("Alpha", "Old", folder)!;
 
@@ -427,14 +427,14 @@ public class TeamDataDiagnosticsTests : IDisposable
         var files = new FakeFiles();
         var folder = @"C:\t\members\Old";
         files.Add(folder, "a", dir: false);
-        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags());
+        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags(), null, _ => { });
         var done = cleanup.RemoveFolder("Alpha", "Old", folder)!;
         Assert.Equal(["a", "Old"], files.Deleted);
         Assert.Equal(2, done.RemovedEntries);
 
         var again = new FakeFiles();
         again.Add(folder, "a", dir: false);
-        var going = new RunProfileCleanup(again, TimeProvider.System, (_, _) => true, new MemberRunFlags());
+        var going = new RunProfileCleanup(again, TimeProvider.System, (_, _) => true, new MemberRunFlags(), null, _ => { });
         Assert.Null(going.RemoveFolder("Alpha", "Old", folder));
         Assert.Empty(again.Deleted);
     }
@@ -458,6 +458,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         {
             if (Locked.Contains(entry.Path)) throw new IOException("in use");
             Deleted.Add(entry.Name);
+            foreach (var list in Folders.Values) list.RemoveAll(e => e.Path == entry.Path);
         }
     }
 
@@ -473,7 +474,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         files.Add(home, ".claude");
         files.Add(home, "t", dir: false);
         files.Locked.Add(home + @"\yt\locked");
-        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags());
+        var cleanup = new RunProfileCleanup(files, TimeProvider.System, (_, _) => false, new MemberRunFlags(), null, _ => { });
 
         var result = cleanup.CleanKinds("Alpha", "Ada", home, ["temp", "worktrees"])!;
 

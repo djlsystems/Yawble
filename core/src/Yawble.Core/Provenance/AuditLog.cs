@@ -92,7 +92,7 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         // The size an export of a team would have, read from the disk (the export dialog asks when it opens).
         "teams.exportEstimate",
         // Team Settings > Data's measure of a team's rows and files (the clean-up, teams.dataCleanup, is audited).
-        "teams.dataDiagnostics",
+        "teams.dataDiagnostics", "teams.dataCleanupStatus",
         // The Teams list's tile size as kept (app.setTeamTiles is audited).
         "app.teamTiles",
         // The Teams page's view (tiles or details) as kept (app.setTeamsView is audited).

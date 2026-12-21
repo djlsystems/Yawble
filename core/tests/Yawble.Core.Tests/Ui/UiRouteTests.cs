@@ -145,6 +145,7 @@ public class UiRouteTests
         teams.checkRepos: change
         teams.create: change
         teams.dataCleanup: change
+        teams.dataCleanupStatus: read
         teams.dataDiagnostics: read
         teams.dataRemoveMemberFolder: change
         teams.defaults: read
