@@ -33,7 +33,7 @@ export const unneededBytes = (m: DataMemberRow): number => positive(m.tempBytes)
 
 const memberCount = (n: number) => `${countText(n)} ${n === 1 ? 'member' : 'members'}`;
 
-/** "TesterWren (3 of 16), 1.2 GB removed so far"; now: what the member being cleaned has lost up to now. */
+/** "Member (3 of 16), 1.2 GB removed so far"; now: what the member being cleaned has lost up to now. */
 export function teamRunText(run: TeamRun, now: number): string {
   const bytes = run.removedBytes + now;
   return `${run.current} (${countText(run.at)} of ${countText(run.total)})${bytes > 0 ? `, ${sizeWords(bytes)} removed so far` : ''}`;
