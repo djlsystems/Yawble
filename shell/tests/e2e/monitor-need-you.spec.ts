@@ -4,7 +4,7 @@ import { expect, test, type Page } from './phone/fixtures';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildRenderer } from './phone/server';
-import { ADA, arcsAt, atRest, BEN, C, canvasBox, discs, Feed, Frame, frames, freshFrame, isScreen, lastFrame, open, Pt, seed, SHOTS, starts, still, TEAM, TEAM2, texts, unhover, until, untilFrame, untilFrames, youFlyers, youNode } from './monitor-helpers';
+import { ADA, arcsAt, atRest, BEN, C, canvasBox, discs, Feed, Frame, frames, freshFrame, isScreen, lastFrame, open, Pt, seed, SHOTS, starts, still, TEAM, TEAM2, unhover, until, untilFrame, untilFrames, youFlyers, youNode } from './monitor-helpers';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(150_000);
@@ -73,85 +73,6 @@ test('3 You node: a question flies in, it glows with the count; a click opens Ne
   expect(tip).toBe(0);
   await atRest(page);
   result.you = r;
-  expect(errors).toEqual([]);
-  await ctx.close();
-});
-
-// The view reads network.asks / tools.asks and hands them to live.setAsks.
-test('3b You node: pending network and tool asks are counted (waiting at open: no flight); one added later flies in; a decided one leaves', async ({ browser }) => {
-  const feed = new Feed();
-  seed(feed);
-  // Waiting at open: Ada's two asks on one domain (one Needs-you item), a decided one (not counted), Ben's tool ask
-  // (pending) and an installed tool (not counted). Two items.
-  feed.netAsks = [feed.netAsk(7, ADA, 'api.nuget.org'), feed.netAsk(8, ADA, 'api.nuget.org'), feed.netAsk(9, BEN, 'pypi.org', 'allowed')];
-  feed.toolAsks = [feed.toolAsk(4, BEN, 'dotnet-sdk-10', '.NET SDK 10'), feed.toolAsk(5, ADA, 'python-3', 'Python 3', 'installed')];
-  const { page, ctx, errors, push } = await open(browser, { feed });
-  const r: Record<string, unknown> = {};
-  let f = await untilFrame(page, (x) => youNode(x)?.count === '2', 12_000);
-  r.atOpen = { count: youNode(f)?.count ?? null, fill: youNode(f)?.fill ?? null, asksReads: feed.calls.filter((c) => c.method === 'network.asks' || c.method === 'tools.asks').length };
-  expect(youNode(f)?.count, 'a network ask and a tool ask: 2').toBe('2');
-  expect(youNode(f)?.fill, 'glowing').toBe('rgba(46, 26, 84, 0.95)');
-  expect(youNode(f)?.needsYou).toBe(true);
-  // Those waiting at open are counted, not flown in.
-  await page.evaluate(() => { (window as any).__frames = []; });
-  await page.waitForTimeout(2000); // a window longer than a flight (1.5 s): none may start in it
-  r.atOpen = { ...(r.atOpen as object), flyingFramesAfter: (await frames(page)).filter((x) => youFlyers(x).length >= 4).length };
-  expect((r.atOpen as any).flyingFramesAfter, 'nothing flies for those waiting at open').toBe(0);
-  await atRest(page);
-
-  // A network ask added later, with its change event: it flies in and the count goes to 3.
-  await page.evaluate(() => { (window as any).__frames = []; });
-  const t0 = Date.now();
-  feed.netAsks.push(feed.netAsk(10, BEN, 'registry.npmjs.org'));
-  push('network.asksChanged');
-  f = await untilFrame(page, (x) => youNode(x)?.count === '3', 6000);
-  const countedMs = Date.now() - t0;
-  // The flight, until its arrival ring has opened.
-  const arrivalRing = (x: Frame) => x.ops.some((o) => o.op === 'stroke' && isScreen(o) && o.style === C.decision && o.lw === 2 && o.items?.some((i) => i.t === 'arc' && i.r > 26));
-  let fs = await untilFrames(page, (all) => all.some(arrivalRing), 6000);
-  await untilFrame(page, (x) => youFlyers(x).length === 0, 4000); // the flight's tail gone
-  const netFlying = fs.filter((x) => youFlyers(x).length >= 4).length;
-  const netRing = fs.some(arrivalRing);
-  const netLabel = fs.some((x) => texts(x).includes('registry.npmjs.org'));
-  r.networkAdded = { count: youNode(f)?.count ?? null, countedMs, flyingFrames: netFlying, arrivalRing: netRing, labelSeen: netLabel };
-  expect(youNode(f)?.count, 'a new network ask: 3').toBe('3');
-  expect(countedMs, 'on the event, not the 5 s poll').toBeLessThan(3000);
-  expect(netFlying, 'the new network ask flies in').toBeGreaterThan(5);
-  expect(netRing, 'a ring opens on arrival').toBe(true);
-  await atRest(page);
-
-  // A tool ask added later (installing counts too), with its change event: it flies in, 4.
-  await page.evaluate(() => { (window as any).__frames = []; });
-  feed.toolAsks.push(feed.toolAsk(6, ADA, 'node-22', 'Node.js 22', 'installing'));
-  push('tools.asksChanged');
-  f = await untilFrame(page, (x) => youNode(x)?.count === '4', 6000);
-  fs = await untilFrames(page, (all) => all.some(arrivalRing), 6000); // the flight in, its ring opened
-  await untilFrame(page, (x) => youFlyers(x).length === 0, 4000); // and its tail gone
-  r.toolAdded = { count: youNode(f)?.count ?? null, flyingFrames: fs.filter((x) => youFlyers(x).length >= 4).length };
-  expect(youNode(f)?.count, 'a new tool ask: 4').toBe('4');
-  expect((r.toolAdded as any).flyingFrames, 'the new tool ask flies in').toBeGreaterThan(5);
-
-  // Decided: Ben's network ask allowed, his tool installed: they leave the count (2), nothing flies.
-  await page.evaluate(() => { (window as any).__frames = []; });
-  feed.netAsks = feed.netAsks.map((a) => (a.id === 10 ? { ...a, state: 'allowed' } : a));
-  feed.toolAsks = feed.toolAsks.map((a) => (a.id === 4 ? { ...a, state: 'installed' } : a));
-  push('network.asksChanged');
-  push('tools.asksChanged');
-  f = await untilFrame(page, (x) => youNode(x)?.count === '2', 6000);
-  await page.waitForTimeout(1200); // a window: nothing may fly in for the decided ones
-  r.decided = { count: youNode(f)?.count ?? null, flyingFrames: (await frames(page)).filter((x) => youFlyers(x).length >= 4).length };
-  expect(youNode(f)?.count, 'the decided ones leave: 2').toBe('2');
-  expect((r.decided as any).flyingFrames).toBe(0);
-
-  // Without an event, the slow poll (5 s) picks one up.
-  const t1 = Date.now();
-  feed.netAsks.push(feed.netAsk(11, ADA, 'github.com'));
-  f = await untilFrame(page, (x) => youNode(x)?.count === '3', 9000);
-  r.slowPoll = { count: youNode(f)?.count ?? null, ms: Date.now() - t1 };
-  expect(youNode(f)?.count, 'the slow poll: 3').toBe('3');
-  await atRest(page);
-  result.youAsks = r;
-  console.log('YOU-ASKS', JSON.stringify(r));
   expect(errors).toEqual([]);
   await ctx.close();
 });

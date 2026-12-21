@@ -219,11 +219,6 @@ export function wfNode(f: Frame, id: number) {
   const box = wfBoxes(f).filter((b) => b.at < at).at(-1);
   return box ? { ...box, label: f.ops[at]!.style, op: f.ops[at]! } : null;
 }
-/** Dashed lines from a to b (either way). */
-export function dashedBetween(f: Frame, a: Pt, b: Pt, tol = 1.5) {
-  return f.ops.filter((o) => o.op === 'stroke' && o.dash && o.items?.length === 2 && o.items[0].t === 'm' && o.items[1].t === 'l'
-    && ((near(o.items[0], a, tol) && near(o.items[1], b, tol)) || (near(o.items[0], b, tol) && near(o.items[1], a, tol))));
-}
 export function badges(f: Frame) {
   return f.ops.filter((o) => o.op === 'fill' && o.style.startsWith('rgba(7, 11, 20, 0.88)')).flatMap((o) => o.items!.filter((i) => i.t === 'arc' && Math.abs(i.r - 8.5) < 0.01));
 }
