@@ -76,6 +76,8 @@ describe('Teams list names each team by its uid when the row has no id', () => {
     const { w, calls } = mountWith([row()]);
     await w.get('[data-test=card-export]').trigger('click');
     await flushPromises();
+    await w.get('[data-test=export-start]').trigger('click');
+    await flushPromises();
     expect(of(calls, 'teams.exportStart')).toEqual([{ teamId: 'tm-uid-7', path: 'C:\\out\\Alpha.yawble-team' }]);
     w.unmount();
   });

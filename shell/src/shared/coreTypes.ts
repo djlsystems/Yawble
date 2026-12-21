@@ -2716,3 +2716,19 @@ export interface LeftOutRule { rule: string; count: number; bytes: number }
 
 /** teams.exportEstimate: the size an export would have and what it leaves out. */
 export interface ExportEstimateAnswer { bytes: number; files: number; leftOut: LeftOutRule[] }
+
+/** The kinds of files teams.dataDiagnostics measures. */
+export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'profiles' | 'temp' | 'toolCaches' | 'buildOutput' | 'otherHome';
+/** The kinds teams.dataCleanup can remove. */
+export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
+export interface DataGroup { key: string; label: string; rows: number; bytes: number }
+export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
+export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
+export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
+export interface DataDiagnosticsAnswer {
+  teamId: TeamUid; measuredAt: string;
+  groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+}
+/** teams.dataCleanup: what a clean-up removed and what it left. */
+export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }
