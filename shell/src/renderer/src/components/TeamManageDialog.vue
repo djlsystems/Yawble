@@ -555,8 +555,9 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
 </template>
 
 <style scoped>
-/* The tabs stay one row with each label on one line, whatever the system's font: a row wider than the dialog scrolls sideways. */
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; overflow-x: auto; scrollbar-width: thin; }
+/* Each label stays on one line, whatever the system's font; a row wider than the dialog wraps onto another line, so no tab
+   (Delete included) can sit past the edge. Each tab carries its own underline, so the active one reads on any line. */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .tabs button { flex: none; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 8px; font-weight: 600; color: var(--ink-soft); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
