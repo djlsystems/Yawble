@@ -9,7 +9,7 @@ import { hostCounts } from './hostRuns';
 /** A team's size in words: its agents, and its scripts when it has any (a script is a member, not an agent). */
 export function memberCounts(t: Pick<TeamSummary, 'members' | 'scripts'>): string {
   const scripts = t.scripts ?? 0;
-  return `${t.members} agents${scripts ? ` · ${scripts} script${scripts === 1 ? '' : 's'}` : ''}`;
+  return `${t.members} agent${t.members === 1 ? '' : 's'}${scripts ? ` · ${scripts} script${scripts === 1 ? '' : 's'}` : ''}`;
 }
 
 export type TeamState = 'running' | 'waiting' | 'queued' | 'paused' | 'idle';
