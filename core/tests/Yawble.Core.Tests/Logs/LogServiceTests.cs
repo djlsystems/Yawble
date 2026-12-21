@@ -172,11 +172,11 @@ public sealed class LogServiceTests : IDisposable
         string[] Methods(string from, string to) => Rows(Q(new LogQuery("audit", From: from, To: to))).Select(r => r["method"]!.GetValue<string>()).Order().ToArray();
 
         // The window sends the local midnights as UTC instants (UTC-5), the end of the day to the millisecond.
-        Assert.Equal(["late", "lastTick", "teams.setEnv"].Order(), Methods("2026-11-11T05:00:00.000Z", "2026-11-12T04:59:59.999Z"));
+        Assert.Equal(new[] { "late", "lastTick", "teams.setEnv" }.Order(), Methods("2026-11-11T05:00:00.000Z", "2026-11-12T04:59:59.999Z"));
         // The same day with an offset instead of Z.
-        Assert.Equal(["late", "lastTick", "teams.setEnv"].Order(), Methods("2026-11-11T00:00:00-05:00", "2026-11-11T23:59:59.999-05:00"));
+        Assert.Equal(new[] { "late", "lastTick", "teams.setEnv" }.Order(), Methods("2026-11-11T00:00:00-05:00", "2026-11-11T23:59:59.999-05:00"));
         // A zoneless bound is still read as UTC.
-        Assert.Equal(["teams.pause", "teams.setEnv"].Order(), Methods("2026-11-10T00:00:00", "2026-11-11T23:59:59.9999999"));
+        Assert.Equal(new[] { "teams.pause", "teams.setEnv" }.Order(), Methods("2026-11-10T00:00:00", "2026-11-11T23:59:59.9999999"));
     }
 
     [Fact]
