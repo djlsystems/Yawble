@@ -320,6 +320,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 /* A phone, set by usePhone()'s class: no size grips (in the template), tap-sized buttons; the column and the card height are the @media rules below. */
 .phone .team-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0; }
 .phone .tile-btn { height: 44px; min-width: 44px; padding: 0 10px; }
+.phone .icons-only .card-actions.normal { flex-wrap: wrap; row-gap: 4px; }
 .phone .icons-only .card-actions.normal .tile-btn { width: 44px; }
 .phone .link { min-height: 44px; min-width: 0; }
 /* A phone: one column of team cards as tall as their content (the shared tile size and its grips do not
@@ -328,8 +329,10 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
   .team-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 12px; }
   .tile-cell > .team-card { height: auto; }
   .team-card { max-height: 22rem; }
-  /* One row, never wrapped: a wrapped row never overflows, so fit() would never switch a phone to icons-only. */
+  /* The labelled row never wraps, so it overflows and fit() switches a phone to icons-only; only then may the normal row wrap
+     (seven 44 px icons need more than the card's width), the Delete confirm row stays one row. */
   .card-actions { flex-wrap: nowrap; }
+  .icons-only .card-actions.normal { flex-wrap: wrap; row-gap: 4px; }
   .tile-btn { height: 44px; padding: 0 12px; }
   .icons-only .card-actions.normal .tile-btn { width: 44px; }
   .link { min-height: 44px; }

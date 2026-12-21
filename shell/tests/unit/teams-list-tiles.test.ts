@@ -341,11 +341,24 @@ describe('Teams list tiles: the button row', () => {
     expect(desktopNeed).toBeLessThanOrEqual(TILE_MIN_W - 2 * pad);
   });
 
-  // Known defect: with Export the seven 44 px icons need 332 px, the phone card has 301 px (card about 325 px wide, less its
-  // own padding, measured by the teams-buttons e2e). it.fails turns red the moment the row fits, then becomes a plain it().
-  it.fails('icons-only, the seven buttons fit a 375 px phone card', () => {
+  // With Export the seven 44 px icons need 332 px on one row but the phone card has 301 px (card about 325 px wide, less its
+  // own padding): the icons-only normal row wraps, 6 icons (284 px) on the first row and Delete on the second.
+  it('icons-only on a phone, the seven buttons wrap into rows that each fit the 375 px phone card', () => {
+    const css = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
     const { phoneNeed, pad } = iconRowWidths();
-    expect(phoneNeed).toBeLessThanOrEqual(325 - 2 * pad);
+    const inner = 325 - 2 * pad;
+    expect(phoneNeed).toBeGreaterThan(inner); // one row would clip
+    const gap = Number(css.match(/\.card-actions \{[^}]*gap: (\d+)px/)?.[1]);
+    const icon = Number(css.match(/\.phone \.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/)?.[1]);
+    const perRow = Math.floor((inner + gap) / (icon + gap));
+    expect(perRow).toBeGreaterThanOrEqual(4);
+    expect(perRow * icon + (perRow - 1) * gap).toBeLessThanOrEqual(inner);
+    expect(Math.ceil(7 / perRow)).toBe(2);
+    // The stylesheet lets the icons-only normal row wrap on a phone (class rule and media query), and nothing else.
+    expect(css).toMatch(/\.phone \.icons-only \.card-actions\.normal \{ flex-wrap: wrap; row-gap: 4px; \}/);
+    expect(css).toMatch(/@media \(max-width: 759\.98px\) \{[\s\S]*?\.icons-only \.card-actions\.normal \{ flex-wrap: wrap; row-gap: 4px; \}/);
+    expect(css).toMatch(/\.card-actions \{ flex: none; display: flex; flex-wrap: nowrap;/);
+    expect(css).toMatch(/@media \(max-width: 759\.98px\) \{[\s\S]*?\.card-actions \{ flex-wrap: nowrap; \}/);
   });
 
   it('shows Resume instead of Pause for a paused team', async () => {
@@ -381,8 +394,7 @@ describe('Teams list tiles: the button row', () => {
     sw.mockRestore(); cw.mockRestore();
   });
 
-  it('keeps the actions on one row on a phone, so an overflowing row switches to 44 px icons; the Delete confirm keeps its words', async () => {
-
+  it('measures the labelled row as one nowrap row on a phone, so an overflowing row switches to wrapping 44 px icons; the Delete confirm keeps its words', async () => {
     // A 375 px phone: the labelled row needs more than the card's ~325 px, so it overflows and goes icons-only.
     const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 360 : 0; });
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 325 : 0; });
