@@ -465,6 +465,15 @@ public class HostTaskParamsTests
     }
 
     [Fact]
+    public void Shown_CutsALongValueWithAnEllipsis_AndNoGarbledCharacters()
+    {
+        var shown = TaskParams.Shown(new string('a', TaskParams.ShownValueLength + 10));
+        Assert.EndsWith("\u2026'", shown);
+        Assert.DoesNotContain("\u00e2", shown);
+        Assert.Equal("'abc'", TaskParams.Shown("abc"));
+    }
+
+    [Fact]
     public void TheTools_TakeValues_AndRefuseValuesOfTheWrongShape()
     {
         var request = HostTaskRpc.RequestToolDefinition("program_request", forConcierge: false);

@@ -589,10 +589,11 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                     {
                         ["type"] = "string", ["enum"] = new JsonArray([.. ParamKinds.All.Select(k => (JsonNode?)k)]),
                         ["description"] = "commit: a sha (7-40 hex) or a branch or tag of the team, which must be a commit of this repository; it is passed as the full sha. " +
-                                          "int: a whole number from min to max. choice: one of choices. There is no free text.",
+                                          "int: a whole number from min to max. choice: one of choices. " +
+                                          "names (test names): one or more names joined by |, each of letters, digits, _ and . and starting with a letter, at most max names (default 50) and 4000 characters; passed as one argument; values takes a string such as \"ClassA|ClassB.Test1\". There is no free text.",
                     },
                     ["min"] = new JsonObject { ["type"] = "integer", ["description"] = "int only: the smallest value." },
-                    ["max"] = new JsonObject { ["type"] = "integer", ["description"] = "int only: the largest value." },
+                    ["max"] = new JsonObject { ["type"] = "integer", ["description"] = "int: the largest value. names: the most names, 1 to 200 (default 50)." },
                     ["choices"] = new JsonObject
                     {
                         ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" },
@@ -631,7 +632,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static ToolParam ValuesParam() => new("values", new JsonObject
     {
         ["type"] = "object",
-        ["description"] = "For a program with parameters: a value for each, by name, such as {\"commit\": \"team/x\"} or {\"count\": 3}. " +
+        ["description"] = "For a program with parameters: a value for each, by name, such as {\"commit\": \"team/x\"} or {\"count\": 3}; a names (test names) parameter takes one string, the names joined by |, such as {\"tests\": \"ClassA|ClassB\"}. " +
                           "A missing, extra or failing value is refused and nothing runs. Leave out for a program without parameters.",
         ["additionalProperties"] = new JsonObject { ["type"] = new JsonArray("string", "integer") },
     }, false);
