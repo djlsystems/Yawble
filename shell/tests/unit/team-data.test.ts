@@ -203,7 +203,7 @@ describe('Team settings > Data', () => {
     it('has one action, Remove folder, and none of the three', async () => {
       const { w } = await shown(fake({ diag: withDeleted }));
       const buttons = w.findAll('[data-test=data-cleanup-OldDev] button');
-      expect(buttons.map((b) => b.text())).toEqual(['Remove folder']);
+      expect(buttons.map((b) => b.text())).toEqual(['Remove folder (5.5 GB)']);
       expect(buttons[0].attributes('data-test')).toBe('data-cleanup-OldDev-folder');
       expect(buttons[0].attributes('title')).toBe('Everything this deleted member left on this computer.');
       expect(buttons[0].classes()).toContain('danger');
@@ -242,8 +242,30 @@ describe('Team settings > Data', () => {
     it('remote view: the same row; a read-only view disables Remove folder', async () => {
       applyRemoteAccess('read');
       const { w } = await shown(fake({ diag: withDeleted }));
-      expect(w.get(FOLDER).text()).toBe('Remove folder');
+      expect(w.get(FOLDER).text()).toBe('Remove folder (5.5 GB)');
       expect((w.get(FOLDER).element as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('desktop: the button names the whole folder size in the words of the confirm', async () => {
+      const asked = stubConfirm(() => false);
+      const { w } = await shown(fake({ diag: withDeleted }));
+      expect(w.find('[data-test=data-member-cards]').exists()).toBe(false);
+      expect(w.get(`[data-test=data-members] ${FOLDER}`).text()).toBe('Remove folder (5.5 GB)');
+      await w.get(FOLDER).trigger('click');
+      await flushPromises();
+      expect(asked.mock.calls[0][0]).toContain('(5.5 GB)');
+    });
+
+    it('a folder size of 0 or missing leaves the size out of the label', async () => {
+      for (const bytes of [0, undefined]) {
+        const a = withDeleted();
+        if (bytes === undefined) delete (a.members[0] as Partial<(typeof a.members)[number]>).folderBytes;
+        else a.members[0].folderBytes = bytes;
+        const { w } = await shown(fake({ diag: () => a }));
+        expect(w.get(FOLDER).text()).toBe('Remove folder');
+        w.unmount();
+        wrappers = wrappers.filter((x) => x !== w);
+      }
     });
 
     it('on a phone: the card comes last with the chip and only Remove folder, which asks and removes', async () => {
@@ -254,7 +276,7 @@ describe('Team settings > Data', () => {
         const cards = w.findAll('[data-test=data-member-cards] > li');
         expect(cards.map((c) => c.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer', 'data-member-OldDev']);
         expect(cards[2].find('.chip.deleted').text()).toBe('deleted');
-        expect(cards[2].findAll('button').map((b) => b.text())).toEqual(['Remove folder']);
+        expect(cards[2].findAll('button').map((b) => b.text())).toEqual(['Remove folder (5.5 GB)']);
         expect(w.get('[data-test=data-members-help]').text()).toContain('Remove folder');
         await w.get(FOLDER).trigger('click');
         await flushPromises();
@@ -272,6 +294,31 @@ describe('Team settings > Data', () => {
     expect(title('temp')).toBe("The member's temp folder (home\\yt): scratch files from ended runs. Safe; old ones are also cleared by the app.");
     expect(title('profiles')).toBe("The member's sandbox profiles (sandbox.* under home\\AppData\\Local\\Packages): leftovers; every run makes a fresh one. Safe.");
     expect(title('worktrees')).toBe("Extra git working folders the member made in its home (t, wt*): only uncommitted changes in them are lost; the member's clone is not touched.");
+    // Desktop keeps the hover words and the titles; the written-out list is for a phone only.
+    expect(help.text()).toContain('hover a link for what it removes');
+    expect(w.find('[data-test=data-members-explain]').exists()).toBe(false);
+  });
+
+  it('on a phone (no hover): the help line has no "hover" words and every link is explained in the text, titles kept', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} }));
+    try {
+      const { w } = await shown(fake({ diag: withDeleted }));
+      const help = w.get('[data-test=data-members-help]');
+      expect(help.text()).not.toMatch(/hover/i);
+      expect(help.text()).toContain('left behind; sign-in folders');
+      const explain = w.get('[data-test=data-members-explain]');
+      expect(explain.text()).not.toMatch(/hover/i);
+      const items = explain.findAll('[data-test^=data-explain-]');
+      expect(items.map((i) => i.attributes('data-test'))).toEqual(['data-explain-temp', 'data-explain-profiles', 'data-explain-worktrees', 'data-explain-folder']);
+      // Each explanation is the button's own title, written out under its label.
+      for (const k of ['temp', 'profiles', 'worktrees']) {
+        const item = w.get(`[data-test=data-explain-${k}]`);
+        expect(item.get('dt').text()).toBe(w.get(`[data-test=data-cleanup-TesterWren-${k}]`).text());
+        expect(item.get('dd').text()).toBe(w.get(`[data-test=data-cleanup-TesterWren-${k}]`).attributes('title'));
+      }
+      expect(w.get('[data-test=data-explain-folder] dt').text()).toBe('Remove folder');
+      expect(w.get('[data-test=data-explain-folder] dd').text()).toBe(w.get('[data-test=data-cleanup-OldDev-folder]').attributes('title'));
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("shows the core's refusal text", async () => {

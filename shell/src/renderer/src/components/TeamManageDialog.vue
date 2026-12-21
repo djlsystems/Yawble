@@ -555,10 +555,11 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
 </template>
 
 <style scoped>
-/* Each label stays on one line, whatever the system's font; a row wider than the dialog wraps onto another line, so no tab
-   (Delete included) can sit past the edge. Each tab carries its own underline, so the active one reads on any line. */
-.tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.tabs button { flex: none; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 8px; font-weight: 600; color: var(--ink-soft); }
+/* Every tab on one row, each label on one line: spacing tight enough that the whole row fits the wide dialog at 1280; a
+   narrower window or a larger system font scrolls the row sideways instead of wrapping, so Delete is still reachable and
+   each tab keeps its full height. */
+.tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; gap: 0 2px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.tabs button { flex: none; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 5px; font-size: 13px; font-weight: 600; color: var(--ink-soft); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .pane { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .block { border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }

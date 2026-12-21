@@ -94,8 +94,7 @@ const outcome = computed(() => props.report.result?.outcome ?? null);
         <li v-for="(s, i) in report.steps" :key="i" data-test="host-run-step" :data-running="s.endedAt === null" :class="{ running: live && s.endedAt === null }">
           <span v-if="live && s.endedAt === null" class="dot" aria-hidden="true" data-test="host-run-step-dot" />
           <span class="sname">{{ s.name }}</span>
-          <span v-if="live && s.endedAt === null" class="now small" data-test="host-run-step-running">running</span>
-          <span class="muted small" data-test="host-run-step-time">{{ stepTime(s) }}</span>
+          <span v-if="live && s.endedAt === null" class="now small" data-test="host-run-step-running">running</span>{{ ' ' }}<span class="muted small" data-test="host-run-step-time">{{ stepTime(s) }}</span>
         </li>
       </ol>
     </section>
@@ -126,7 +125,7 @@ h3 { font-size: 13px; margin: 8px 0 2px; }
 .sname { margin-right: 8px; }
 .steps li.running .sname { font-weight: 600; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
-.now { color: var(--accent); margin-right: 8px; }
+.now { color: var(--accent); margin-right: 2px; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
 .fmsg { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

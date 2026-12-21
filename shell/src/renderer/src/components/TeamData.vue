@@ -17,7 +17,8 @@ import LoadingNote from './LoadingNote.vue';
  * profiles and worktrees: each asks once with the size, then calls teams.dataCleanup and reads the diagnostics again. The core
  * refuses a member that runs (busy); its words are shown as they are. A deleted member whose folder is still here comes after
  * the current ones with a "deleted" chip and one Remove folder button instead (teams.dataRemoveMemberFolder, asked once with
- * the folder's size). Each button's title says what it removes; a help line under Members says it for a phone. Works the
+ * the folder's size; its label shows that size too). Each button's title says what it removes; on a phone, which has no
+ * hover, the help line drops its "hover" words and each link's explanation is written out under it. Works the
  * same in the remote view. On a phone the members are a stacked card each (name, a label: value line per size, its clean-up
  * buttons) instead of the table.
  */
@@ -91,6 +92,11 @@ const CLEANUP: { kind: DataCleanupKind; label: string; title: string; bytes: (m:
   },
 ];
 const FOLDER_TITLE = 'Everything this deleted member left on this computer.';
+/** "Remove folder (2.3 GB)": the whole folder's size, in the confirm's words; a size the core did not send leaves it out. */
+const folderLabel = (m: DataMemberRow) =>
+  typeof m.folderBytes === 'number' && isFinite(m.folderBytes) && m.folderBytes > 0 ? `Remove folder (${size(m.folderBytes)})` : 'Remove folder';
+/** On a phone there is no hover: each link's title is written out under the help line instead. */
+const EXPLAIN = [...CLEANUP.map((c) => ({ key: c.kind, label: c.label, text: c.title })), { key: 'folder', label: 'Remove folder', text: FOLDER_TITLE }];
 
 function leftNote(r: DataCleanupAnswer | null | undefined) {
   if (alive && r && Array.isArray(r.skipped) && r.skipped.length) note.value = `${r.skipped.length} ${r.skipped.length === 1 ? 'entry was' : 'entries were'} left: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`;
@@ -162,10 +168,13 @@ const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async 
 
       <h4>Members</h4>
       <p v-if="data.members.length" class="muted small help" data-test="data-members-help">
-        Remove temp, profiles and worktrees clear what an idle member's runs left behind (hover a link for what it removes);
+        Remove temp, profiles and worktrees clear what an idle member's runs left behind<template v-if="!phone"> (hover a link for what it removes)</template>;
         sign-in folders (.claude .codex .grok .gemini .yawble) are never removed by them. Remove folder, on a deleted member,
         removes everything it left on this computer.
       </p>
+      <dl v-if="data.members.length && phone" class="explain small" data-test="data-members-explain">
+        <div v-for="x in EXPLAIN" :key="x.key" :data-test="`data-explain-${x.key}`"><dt>{{ x.label }}</dt><dd class="muted">{{ x.text }}</dd></div>
+      </dl>
       <p v-if="!data.members.length" class="muted" data-test="data-members-empty">The team has no members yet.</p>
       <ul v-else-if="phone" class="member-cards" data-test="data-member-cards">
         <li v-for="m in members" :key="m.member" class="member-card" :data-test="`data-member-${m.member}`">
@@ -176,7 +185,7 @@ const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async 
           <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
             <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
             <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
-              :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">Remove folder</button>
+              :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">{{ folderLabel(m) }}</button>
             <template v-else>
               <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
                 :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
@@ -194,7 +203,7 @@ const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async 
               <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
                 <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
                 <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
-                  :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">Remove folder</button>
+                  :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">{{ folderLabel(m) }}</button>
                 <template v-else>
                   <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
                     :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
@@ -247,6 +256,9 @@ tfoot td { font-weight: 600; }
 .chip.deleted { color: var(--muted); }
 .chip + .chip { margin-left: 4px; }
 .help { margin: 0; max-width: 72ch; }
+.explain { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.explain dt { font-weight: 600; }
+.explain dd { margin: 0; overflow-wrap: anywhere; }
 .ghost.danger:not(:disabled) { color: var(--bad); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
