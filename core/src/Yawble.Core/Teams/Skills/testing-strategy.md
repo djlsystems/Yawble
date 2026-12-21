@@ -21,6 +21,15 @@ Outside a release, never run the full suite to check something a few named tests
 can only run on the host (outside the sandbox): ask for a host run filtered to those tests, not the whole suite. If
 the host program has no filter, say so in the request and file a backlog item for one.
 
+When the host program takes test names (a `names` parameter, joined by `|`), pick them from the classes you wrote or
+changed, the failing test names in the last run's results file, or the classes the coverage map lists for the changed
+files. A pick that is too narrow is caught by the full suite at release.
+
+When an always-allowed host program can run the tests (a filter program with the names you chose, or the full suite),
+the Manager or tester runs it itself with `program_request`. Never open a decision asking the person to run tests, or to
+pick between "I'll run them myself", a full-suite run or skipping. Ask only when no program covers the run or it is not
+always allowed, and then ask for the program (`program_request`), not for a manual run.
+
 ## Never rerun what passed
 
 Before any full or long run, read `test_runs` (filter by program, commit, inputHash, result):

@@ -816,7 +816,7 @@ export interface TaskAskSecret { env: string; connection: string; field: string 
  * A checked parameter of a program agents may run: its place is an argument that is exactly "{name}". commit: a commit
  * of the task's own repository (passed as its full sha); int: a whole number from min to max; choice: one of choices.
  */
-export interface TaskParam { name: string; kind: 'commit' | 'int' | 'choice'; min?: number | null; max?: number | null; choices?: string[] | null }
+export interface TaskParam { name: string; kind: 'commit' | 'int' | 'choice' | 'names'; min?: number | null; max?: number | null; choices?: string[] | null }
 /** What a request to run a program shows the person: exactly what would run. */
 export interface TaskAskDetail {
   commit: string; program: string; workdir: string; args: string[]; timeout_s: number; env_names: string[]; pin_mode: 'files' | 'commit';
