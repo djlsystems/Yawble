@@ -90,6 +90,20 @@ public class TestingSkillsTests
     }
 
     [Fact]
+    public void TestHealthReview_CountsProcessesNotRows_AndSplitsReusedFromAttached()
+    {
+        var body = Body("test-health-review");
+        foreach (var point in new[]
+                 {
+                     "Count processes, not rows", "`reused: true` or with `coveredBy` set is not a separate run",
+                     "Never add its duration", "never count its failure as another failed run", "\"T249 attached to T248\"",
+                     "`coveredBy` wins", "reused from an earlier run", "attached to a run going at the time (`coveredBy`)",
+                     "summed only over rows that ran (`reused: false` and no `coveredBy`)",
+                 })
+            Assert.Contains(point, body);
+    }
+
+    [Fact]
     public void TheSkillsAreRepositoryNeutral_AndTheRoleTextsPointToTestingStrategy()
     {
         foreach (var name in new[] { "testing-strategy", "host-programs", "test-health-review" })
