@@ -131,7 +131,7 @@ public sealed partial class TeamRepos
                 if (CloneGitDirProblem(u.ClonePath) is { } problem) { notes.Add($"{u.Member}'s clone was not read: {problem}"); continue; }
                 var gitDir = Path.Combine(u.ClonePath, ".git");
                 var prefix = $"refs/clones/{i}/";
-                var fetched = await Git.TryRunAsync(scratch,
+                var fetched = await Git.FetchLocalAsync(scratch,
                     ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+refs/heads/*:{prefix}*"], ct);
                 if (fetched.ExitCode != 0) { notes.Add($"{u.Member}'s clone was not read: {fetched.Stderr}"); continue; }
                 clones.Add(new CloneRefs(u.Member, prefix, Concierge.CloneHead.Read(gitDir)?.Branch, await RefMapAsync(scratch, prefix, ct)));
@@ -324,7 +324,7 @@ public sealed partial class TeamRepos
                 throw new TeamGitRefusal("running", $"{user.Member} is running ({why}), so its clone may still move: realign after the run ends. Nothing changed.");
             if (CloneGitDirProblem(user.ClonePath) is { } problem) throw new TeamGitRefusal("clone", $"{user.Member}'s clone cannot be read: {problem}. Nothing changed.");
             var gitDir = Path.Combine(user.ClonePath, ".git");
-            var listed = await Git.TryRunAsync(path, ["ls-remote", StrictUploadPack, "--", gitDir, "refs/heads/" + branch], ct);
+            var listed = await Git.FetchLocalAsync(path, ["ls-remote", StrictUploadPack, "--", gitDir, "refs/heads/" + branch], ct);
             if (listed.ExitCode != 0) throw new TeamGitRefusal("clone", $"{user.Member}'s clone cannot be read: {listed.Stderr}. Nothing changed.");
             var cloneSha = listed.Stdout.Split('\t', 2)[0].Trim();
             if (cloneSha.Length == 0) throw new TeamGitRefusal("no_clone_branch", $"{user.Member}'s clone has no branch {branch}. Nothing changed.");
@@ -349,7 +349,7 @@ public sealed partial class TeamRepos
             var staging = RealignStagingPrefix + branch;
             try
             {
-                var fetched = await Git.TryRunAsync(path,
+                var fetched = await Git.FetchLocalAsync(path,
                     ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+refs/heads/{branch}:{staging}"], ct);
                 if (fetched.ExitCode != 0) throw new TeamGitRefusal("clone", $"could not fetch {user.Member}'s {branch}: {fetched.Stderr}. Nothing changed.");
                 // As at every fetch-back: no AI attribution in commits no branch has yet (refused, never stripped).
