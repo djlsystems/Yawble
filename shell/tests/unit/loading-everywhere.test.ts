@@ -261,6 +261,21 @@ describe('a team page', () => {
     expect(w.get('[data-test=team-error]').text()).toContain('the Manager is gone');
   });
 
+  it('the header says "… agents" while loading, then "1 agent" for one and "2 agents" for two', async () => {
+    const agent = (id: number, name: string, role: string) => ({ member: { id, teamId: 'tm1', team: 'payments', name, role }, state: 'idle' });
+    const two = [agent(1, 'Manager', 'manager'), agent(2, 'Ines', 'member')];
+    for (const [cards, says] of [[two.slice(0, 1), '· 1 agent'], [two, '· 2 agents']] as const) {
+      const f = fakeCore(quiet);
+      const w = keep(mount(TeamView, { props: { team, api: f.api, pollMs: 60_000 } }));
+      await flushPromises();
+      expect(w.get('[data-test=kpi-agents]').text()).toBe('· … agents');
+      await f.answer('bus.decisions', []);
+      await f.answer('teams.agents', cards);
+      expect(w.get('[data-test=kpi-agents]').text()).toBe(says);
+      w.unmount();
+    }
+  });
+
   it('a failed first load replaces the note with the error', async () => {
     const f = fakeCore(quiet);
     const w = keep(mount(TeamView, { props: { team, api: f.api, pollMs: 60_000 } }));

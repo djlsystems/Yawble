@@ -87,7 +87,7 @@ describe("each team's card lists its recent deliverables", () => {
     expect(faces[2].attributes('title')).toBe('Tester Wren · member\nWaiting to start (#2 in the queue)');
     expect(card.text()).not.toContain('agents ·');
     // A team whose members are not known (yet) keeps the counts as text.
-    expect(w.findAll('[data-test=team-card]')[1].get('[data-test=team-members-text]').text()).toBe('1 agents · 0 running · 0 queued');
+    expect(w.findAll('[data-test=team-card]')[1].get('[data-test=team-members-text]').text()).toBe('1 agent · 0 running · 0 queued');
     w.unmount();
   });
 
