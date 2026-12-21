@@ -63,10 +63,13 @@ public static class SecretSeal
     public const int DefaultMemoryKiB = 65536;
     public const int DefaultIterations = 3;
     public const int DefaultParallelism = 1;
-    /// <summary>The most an entry may ask Argon2id for on open: 1 GiB (in KiB) and 10 passes.</summary>
-    public const int MaxMemoryKiB = 1024 * 1024;
-    public const int MaxIterations = 10;
-    public const int MaxParallelism = 16;
+    /// <summary>
+    /// The most an entry may ask Argon2id for on open: 256 MiB (in KiB), 4 passes and 4 lanes. Four times the default memory,
+    /// so a hostile file cannot make every passphrase check costly, while entries sealed with the defaults still open.
+    /// </summary>
+    public const int MaxMemoryKiB = 256 * 1024;
+    public const int MaxIterations = 4;
+    public const int MaxParallelism = 4;
 
     private const int KeyBytes = 32;
     private const int SaltBytes = 16;
