@@ -2813,7 +2813,11 @@ export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'p
 export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
 export interface DataGroup { key: string; label: string; rows: number; bytes: number }
 export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
-export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
+/** A member's folders. deleted: the member was deleted but its folder is still on this computer (folderBytes: all of it). */
+export interface DataMemberRow {
+  member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number;
+  deleted: boolean; folderBytes: number;
+}
 export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
 /** An optional part of an export (closedDeliverables, transcripts, scriptRuns, hostRuns, logs, homeFiles); hasDays: a last-N-days limit applies. */
 export interface DataExportPart { key: string; label: string; hasDays: boolean; estimateBytes: number }
@@ -2828,5 +2832,5 @@ export interface DataDiagnosticsAnswer {
   /** The optional parts and the large home files to pick from (absent on an older core). */
   parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
 }
-/** teams.dataCleanup: what a clean-up removed and what it left. */
+/** teams.dataCleanup and teams.dataRemoveMemberFolder: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }
