@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamData from '../../src/renderer/src/components/TeamData.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
@@ -70,10 +70,85 @@ describe('Team settings > Data', () => {
     expect(w.get('[data-test=data-profile-essentials]').text()).toContain('2.5 GB');
   });
 
-  it('hides the clean-up buttons for a running member', async () => {
+  it('a running member has no clean-up buttons, its Clean up cell says it is running', async () => {
     const { w } = await shown();
     expect(w.find(CLEAN).exists()).toBe(true);
-    expect(w.findAll('[data-test^=data-cleanup-DeveloperJennifer-]')).toHaveLength(0);
+    expect(w.findAll('button[data-test^=data-cleanup-DeveloperJennifer-]')).toHaveLength(0);
+    expect(w.get('[data-test=data-member-DeveloperJennifer] [data-test=data-cleanup-DeveloperJennifer-running]').text()).toContain('Running');
+  });
+
+  it('0 bytes shows as 0 in every size cell (not 1 KB); 1 and 1023 bytes are 1 KB, 1024 is 1 KB, 2048 is 2 KB', async () => {
+    const zero = answer();
+    zero.groups = [{ key: 'board', label: 'Board cards', rows: 0, bytes: 0 }];
+    zero.files = [{ kind: 'worktrees', bytes: 0, count: 0, largest: [] }];
+    zero.members = [
+      { member: 'Manager', running: false, homeBytes: 1, cloneBytes: 1023, worktreeBytes: 0, profileBytes: 1024, tempBytes: 2048 },
+    ];
+    zero.profiles = [{ key: 'essentials', label: 'Essentials', includes: [], estimateBytes: 0 }];
+    const f = fake();
+    f.api.call = (async (method: string) => { if (method === 'teams.dataDiagnostics') return zero; throw new Error(method); }) as any;
+    const { w } = await shown(f);
+    const cell = (k: string) => w.get(`[data-test=data-member-Manager-${k}]`).text();
+    expect(cell('worktrees')).toBe('0');
+    expect(cell('home')).toBe('1 KB');
+    expect(cell('clone')).toBe('1 KB');
+    expect(cell('profiles')).toBe('1 KB');
+    expect(cell('temp')).toBe('2 KB');
+    expect(w.get('[data-test=data-group-board]').text()).toBe('Board cards00');
+    expect(w.get('[data-test=data-groups-total]').text()).toBe('Total00');
+    expect(w.get('[data-test=data-file-worktrees]').text()).toBe('Worktrees00');
+    expect(w.get('[data-test=data-profile-essentials]').text()).toBe('Essentials 0');
+    expect(w.text()).not.toContain('0 KB');
+    expect((w.get('[data-test=data-cleanup-Manager-worktrees]').element as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('desktop: each member is one table row holding its own Clean up cell (buttons or the running note), no extra rows', async () => {
+    const { w } = await shown();
+    const rows = w.findAll('[data-test=data-members] tbody > tr');
+    expect(rows.map((r) => r.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer']);
+    const heads = w.findAll('[data-test=data-members] thead th').map((h) => h.text());
+    expect(heads).toEqual(['Member', 'Home', 'Clone', 'Worktrees', 'Profiles', 'Temp', 'Clean up']);
+    for (const r of rows) {
+      const cells = r.findAll(':scope > td');
+      expect(cells).toHaveLength(heads.length);
+      // The last cell holds the clean-up, as a real table cell (not a flex box that leaves the row).
+      expect(cells[cells.length - 1].find('.cleanup').exists()).toBe(true);
+      expect(cells[cells.length - 1].classes()).not.toContain('cleanup');
+    }
+    const wren = rows[0].findAll('button[data-test^=data-cleanup-TesterWren-]').map((b) => b.attributes('data-test'));
+    expect(wren).toEqual(['data-cleanup-TesterWren-temp', 'data-cleanup-TesterWren-profiles', 'data-cleanup-TesterWren-worktrees']);
+    for (const b of w.findAll('button[data-test^=data-cleanup-]')) expect(b.element.closest('tr')).toBe(rows[0].element);
+    expect(rows[1].find('[data-test=data-cleanup-DeveloperJennifer-running]').exists()).toBe(true);
+    expect(w.find('[data-test=data-member-cards]').exists()).toBe(false);
+  });
+
+  describe('on a phone', () => {
+    beforeEach(() => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} })));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('one stacked card per member with every size and its buttons; no members table', async () => {
+      const { w } = await shown();
+      expect(w.find('[data-test=data-members]').exists()).toBe(false);
+      const cards = w.findAll('[data-test=data-member-cards] > li');
+      expect(cards.map((c) => c.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer']);
+      for (const c of cards) {
+        expect(c.find('table').exists()).toBe(false);
+        expect(c.findAll('dt').map((d) => d.text())).toEqual(['Home', 'Clone', 'Worktrees', 'Profiles', 'Temp']);
+      }
+      expect(w.get('[data-test=data-member-TesterWren-temp]').text()).toBe('Temp17.2 GB');
+      expect(cards[0].findAll('button').map((b) => b.attributes('data-test')))
+        .toEqual(['data-cleanup-TesterWren-temp', 'data-cleanup-TesterWren-profiles', 'data-cleanup-TesterWren-worktrees']);
+      expect(cards[1].findAll('button')).toHaveLength(0);
+      expect(cards[1].find('[data-test=data-cleanup-DeveloperJennifer-running]').exists()).toBe(true);
+    });
+
+    it('a card button still asks and cleans up', async () => {
+      stubConfirm(() => true);
+      const { w, f } = await shown();
+      await w.get(CLEAN).trigger('click');
+      await flushPromises();
+      expect(f.of('teams.dataCleanup').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'TesterWren', kinds: ['temp'] }]);
+    });
   });
 
   it('the confirm names the size; Cancel calls nothing', async () => {
