@@ -24,11 +24,11 @@ public class TeamPublishTests
     private static async Task Commit(TeamsFixture f, MemberRef member, string file)
     {
         SandboxGit.RequireLocalTransport();
-        var checkout = await f.Repos.PrepareAsync(member, Ct);
+        var checkout = await f.PrepareAsync(member, Ct);
         File.WriteAllText(Path.Combine(checkout.ClonePath, file), file);
         AgentGit.Ok(checkout, "add", file);
         AgentGit.Ok(checkout, "commit", "-q", "-m", file);
-        Assert.True((await f.Repos.FetchBackAsync(member, Ct)).Fetched);
+        await f.FetchedAsync(member, Ct);
     }
 
     [Fact]
@@ -37,8 +37,8 @@ public class TeamPublishTests
         var (f, manager, ada, _, _) = await PickedTeam();
         using (f)
         {
-            Assert.Equal("team/alpha", (await f.Repos.PrepareAsync(manager, Ct)).Branch);
-            Assert.Equal("members/alpha/ada", (await f.Repos.PrepareAsync(ada, Ct)).Branch);
+            Assert.Equal("team/alpha", (await f.PrepareAsync(manager, Ct)).Branch);
+            Assert.Equal("members/alpha/ada", (await f.PrepareAsync(ada, Ct)).Branch);
         }
     }
 
@@ -49,27 +49,27 @@ public class TeamPublishTests
         using (f)
         {
             var trunkBefore = AgentGit.Host(bare, "rev-parse", "refs/heads/trunk");
-            var mcheck = await f.Repos.PrepareAsync(manager, Ct); // cloned from trunk as it was
+            var mcheck = await f.PrepareAsync(manager, Ct); // cloned from trunk as it was
             await Commit(f, ada, "a.txt");
             // A commit on the person's base branch in the team repository must never be published by the app.
             File.WriteAllText(Path.Combine(picked, "local.txt"), "x");
             AgentGit.Host(picked, "add", "local.txt");
             AgentGit.Host(picked, "-c", "user.name=p", "-c", "user.email=p@x", "commit", "-q", "-m", "local");
 
-            var report = await f.Repos.PublishAsync(ada, Ct);
-            Assert.Equal(TeamPublishResult.Published, report.Result);
+            var report = await f.PublishAsync(ada, Ct);
+            TeamsFixture.AssertPublished(TeamPublishResult.Published, report);
             Assert.Equal(["members/alpha/ada"], report.Branches);
             Assert.Equal(AgentGit.Host(picked, "rev-parse", "refs/heads/members/alpha/ada"), AgentGit.Host(bare, "rev-parse", "refs/heads/members/alpha/ada"));
             Assert.Equal(trunkBefore, AgentGit.Host(bare, "rev-parse", "refs/heads/trunk"));
 
-            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.Repos.PublishAsync(ada, Ct)).Result);
+            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.PublishAsync(ada, Ct)).Result);
 
             // The Manager fast-forwards the team branch to Ada's tip: no new commit, but origin's team branch moves.
             AgentGit.Ok(mcheck, "fetch", "-q", Path.Combine(f.Repos.SharedRepoPath("Alpha"), TeamRepos.SharedBundleFile), "members/alpha/ada");
             AgentGit.Ok(mcheck, "merge", "-q", "--ff-only", "FETCH_HEAD");
-            Assert.True((await f.Repos.FetchBackAsync(manager, Ct)).Fetched);
-            var team = await f.Repos.PublishAsync(manager, Ct);
-            Assert.Equal(TeamPublishResult.Published, team.Result);
+            await f.FetchedAsync(manager, Ct);
+            var team = await f.PublishAsync(manager, Ct);
+            TeamsFixture.AssertPublished(TeamPublishResult.Published, team);
             Assert.Equal(["team/alpha"], team.Branches);
             Assert.Equal(AgentGit.Host(bare, "rev-parse", "refs/heads/members/alpha/ada"), AgentGit.Host(bare, "rev-parse", "refs/heads/team/alpha"));
         }
@@ -89,7 +89,7 @@ public class TeamPublishTests
             AgentGit.Host(picked, "-c", "user.name=p", "-c", "user.email=p@x", "commit", "-q", "-m", "local");
             var tip = AgentGit.Host(picked, "rev-parse", "refs/heads/trunk");
 
-            var report = await f.Repos.PublishAsync(manager, Ct);
+            var report = await f.PublishAsync(manager, Ct);
             Assert.Equal(TeamPublishResult.Published, report.Result);
             Assert.Equal(["trunk"], report.Branches);
             Assert.Equal(tip, AgentGit.Host(bare, "rev-parse", "refs/heads/trunk"));
@@ -99,7 +99,7 @@ public class TeamPublishTests
             File.WriteAllText(Path.Combine(picked, "other.txt"), "y");
             AgentGit.Host(picked, "add", "other.txt");
             AgentGit.Host(picked, "-c", "user.name=p", "-c", "user.email=p@x", "commit", "-q", "-m", "other");
-            Assert.NotEqual(TeamPublishResult.Published, (await f.Repos.PublishAsync(manager, Ct)).Result);
+            Assert.NotEqual(TeamPublishResult.Published, (await f.PublishAsync(manager, Ct)).Result);
             Assert.Equal(tip, AgentGit.Host(bare, "rev-parse", "refs/heads/trunk"));
         }
     }
@@ -111,7 +111,7 @@ public class TeamPublishTests
         using (f)
         {
             // The Manager's clone is made from trunk as it is; then trunk moves on (on origin too).
-            await f.Repos.PrepareAsync(manager, Ct);
+            await f.PrepareAsync(manager, Ct);
             var old = AgentGit.Host(picked, "rev-parse", "refs/heads/trunk");
             File.WriteAllText(Path.Combine(picked, "later.txt"), "x");
             AgentGit.Host(picked, "add", "later.txt");
@@ -123,7 +123,7 @@ public class TeamPublishTests
             Assert.Equal(FetchResult.Nothing, await f.Repos.FetchBackAsync(manager, Ct));
             // ...and a team branch that is only that older point is not pushed either.
             AgentGit.Host(picked, "branch", "team/alpha", old);
-            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.Repos.PublishAsync(manager, Ct)).Result);
+            Assert.Equal(TeamPublishResult.NothingToPublish, (await f.PublishAsync(manager, Ct)).Result);
             Assert.DoesNotContain("team/alpha", AgentGit.Host(bare, "for-each-ref", "--format=%(refname)"));
         }
     }
@@ -135,13 +135,13 @@ public class TeamPublishTests
         using (f)
         {
             await Commit(f, ada, "a.txt");
-            Assert.Equal(TeamPublishResult.Published, (await f.Repos.PublishAsync(ada, Ct)).Result);
+            Assert.Equal(TeamPublishResult.Published, (await f.PublishAsync(ada, Ct)).Result);
             var pushed = AgentGit.Host(bare, "rev-parse", "refs/heads/members/alpha/ada");
             // Ada rewrites her pushed commit: the team repository keeps the pushed one (the rewrite is merged with it,
             // the branch is never moved backwards), so nothing on origin would need a force.
-            var checkout = await f.Repos.PrepareAsync(ada, Ct);
+            var checkout = await f.PrepareAsync(ada, Ct);
             AgentGit.Ok(checkout, "commit", "-q", "--amend", "-m", "rewritten");
-            Assert.True((await f.Repos.FetchBackAsync(ada, Ct)).Fetched);
+            await f.FetchedAsync(ada, Ct);
             Assert.Equal(0, AgentGit.Run(picked, Path.GetTempPath(), "merge-base", "--is-ancestor", pushed, "refs/heads/members/alpha/ada").ExitCode);
             // Someone else moves origin's members/alpha/ada meanwhile: Ada's push is refused (never forced); the Manager's goes.
             var elsewhere = Path.Combine(f.Db.Dir, "elsewhere");
@@ -150,7 +150,7 @@ public class TeamPublishTests
             AgentGit.Host(elsewhere, "push", "-q", "origin", "members/alpha/ada");
             await Commit(f, manager, "m.txt");
 
-            var report = await f.Repos.PublishAsync(ada, Ct);
+            var report = await f.PublishAsync(ada, Ct);
             Assert.Equal(TeamPublishResult.Rejected, report.Result);
             Assert.Equal(["members/alpha/ada"], report.Branches);
             Assert.Equal(["team/alpha"], report.Published);
@@ -166,7 +166,7 @@ public class TeamPublishTests
         {
             AgentGit.Host(picked, "remote", "set-url", "origin", "https://user:s3cret@127.0.0.1:9/nowhere.git");
             await Commit(f, ada, "a.txt");
-            var report = await f.Repos.PublishAsync(ada, Ct);
+            var report = await f.PublishAsync(ada, Ct);
             Assert.Equal(TeamPublishResult.PushFailed, report.Result);
             Assert.Equal(["members/alpha/ada"], report.Branches);
             Assert.DoesNotContain("s3cret", report.Reason);
@@ -179,6 +179,6 @@ public class TeamPublishTests
         using var f = new TeamsFixture();
         var (_, ada, _) = f.Team();
         await Commit(f, ada, "a.txt"); // the managed repository: no origin
-        Assert.Equal(TeamPublishResult.NoRepository, (await f.Repos.PublishAsync(ada, Ct)).Result);
+        Assert.Equal(TeamPublishResult.NoRepository, (await f.PublishAsync(ada, Ct)).Result);
     }
 }

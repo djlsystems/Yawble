@@ -32,6 +32,7 @@ public class RunProfileCleanupTests
         {
             if (Locked.Contains(entry.Path)) throw new IOException("in use: " + entry.Path);
             Deleted.Add(entry.Name);
+            foreach (var list in Folders.Values) list.RemoveAll(e => string.Equals(e.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
         }
     }
 

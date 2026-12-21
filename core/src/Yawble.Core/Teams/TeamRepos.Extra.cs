@@ -282,7 +282,7 @@ public sealed partial class TeamRepos
         {
             DeleteTreeQuietly(dir, []);
             Directory.CreateDirectory(Path.GetDirectoryName(dir)!);
-            await Git.RunAsync(null, ct, "clone", "-q", "--local", "--no-hardlinks", "--no-checkout", "--origin", "source", extra.Path, dir);
+            await Git.CloneLocalOrThrowAsync(dir, ["clone", "-q", "--local", "--no-hardlinks", "--no-checkout", "--origin", "source", extra.Path, dir], ct);
             await Git.RunAsync(dir, ct, "remote", "remove", "source");
         }
         const string tracking = "refs/remotes/source/base";
