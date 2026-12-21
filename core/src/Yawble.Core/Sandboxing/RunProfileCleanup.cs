@@ -52,8 +52,11 @@ public sealed class DiskProfileFiles : IProfileFiles
 
     public void Delete(ProfileEntry entry)
     {
-        if (entry.IsDirectory) Directory.Delete(entry.Path, recursive: true);
-        else File.Delete(entry.Path);
+        var outcome = TreeRemoval.Attempt(entry.Path, entry.IsDirectory);
+        if (outcome.Complete) return;
+        // Something in use is worth another try later; only a pure refusal is access denied.
+        if (outcome.InUse) throw new IOException("in use");
+        throw new UnauthorizedAccessException("access denied");
     }
 }
 
@@ -113,8 +116,10 @@ public sealed record MemberCleanup(long RemovedBytes, int RemovedEntries, IReadO
 /// Nothing else is touched: not the member's CLI sign-in and state folders (.claude, .codex, .grok, .gemini, .yawble),
 /// not t or wt*, not a link. A locked entry is left and counted, never an error; the next sweep retries it.
 /// </summary>
-public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, Func<string, string, bool> hasRun, MemberRunFlags flags, Action<string>? log = null)
+public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, Func<string, string, bool> hasRun, MemberRunFlags flags, Action<string>? log = null, Action<TimeSpan>? wait = null)
 {
+    private readonly Action<TimeSpan> _wait = wait ?? Thread.Sleep;
+
     public const string ProfilePrefix = "sandbox.";
     public const string TempFolder = "yt";
     public static readonly TimeSpan TempAge = TimeSpan.FromDays(2);
