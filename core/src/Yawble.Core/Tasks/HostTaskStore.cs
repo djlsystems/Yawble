@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Tasks;
 
@@ -143,20 +144,67 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     // ------------------------------------------------------------------ the standing approval
 
     public ApprovalRow? Approval(long taskId) => Query(
-        "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at FROM host_task_approvals WHERE task_id = $i;",
-        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8)),
+        "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at, carried_json FROM host_task_approvals WHERE task_id = $i;",
+        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8))
+            { CarriedJson = r.StringOrNull(9) },
         ("$i", taskId)).FirstOrDefault();
 
-    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one.</summary>
+    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one (a carried one too).</summary>
     public void SetApproval(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit, Provenance.Actor? who) =>
         Exec("""
             INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at)
             VALUES ($i, $dh, $fh, $dj, $fj, $c, $by, $via, $now)
             ON CONFLICT(task_id) DO UPDATE SET definition_hash = $dh, files_hash = $fh, definition_json = $dj, files_json = $fj, commit_sha = $c,
-                approved_by = $by, via = $via, approved_at = $now;
+                approved_by = $by, via = $via, approved_at = $now, carried_json = NULL;
             """, ("$i", taskId), ("$dh", defHash), ("$fh", filesHash), ("$dj", defJson), ("$fj", filesJson), ("$c", commit), ("$by", who?.User), ("$via", who?.Via), ("$now", Now()));
 
+    /// <summary>
+    /// Stores an approval carried from another computer: its pin (<see cref="CarriedPin"/>), with who approved it there and
+    /// when. Its hashes match nothing here, so it covers a run only after <see cref="RebindCarried"/> once what would run
+    /// here matched the pin.
+    /// </summary>
+    public void SetCarriedApproval(long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt) =>
+        Exec("""
+            INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at, carried_json)
+            VALUES ($i, $dh, $dh, $dj, $fj, $c, $by, $via, $at, $cj)
+            ON CONFLICT(task_id) DO UPDATE SET definition_hash = $dh, files_hash = $dh, definition_json = $dj, files_json = $fj, commit_sha = $c,
+                approved_by = $by, via = $via, approved_at = $at, carried_json = $cj;
+            """, ("$i", taskId), ("$dh", CarriedPin.Unmatched), ("$dj", pin.Command), ("$fj", TaskPinning.FilesJson(pin.Files)), ("$c", pin.Commit ?? ""),
+            ("$by", approvedBy), ("$via", via), ("$at", approvedAt), ("$cj", pin.ToJson()));
+
+    /// <summary>
+    /// A carried approval whose pin matched what runs here becomes this computer's own, at this computer's hashes; who
+    /// approved it, how and when are kept. False when the row is no longer the carried one.
+    /// </summary>
+    public bool RebindCarried(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit) =>
+        Count("""
+            UPDATE host_task_approvals SET definition_hash = $dh, files_hash = $fh, definition_json = $dj, files_json = $fj, commit_sha = $c, carried_json = NULL
+            WHERE task_id = $i AND carried_json IS NOT NULL;
+            """, ("$i", taskId), ("$dh", defHash), ("$fh", filesHash), ("$dj", defJson), ("$fj", filesJson), ("$c", commit)) > 0;
+
     public void RevokeApproval(long taskId) => Exec("DELETE FROM host_task_approvals WHERE task_id = $i;", ("$i", taskId));
+
+    // ------------------------------------------------------------------ what a program needs on this computer
+
+    /// <summary>What the program needs here (<see cref="TeamProgramNeed"/>), or null when nothing is recorded.</summary>
+    public TeamProgramNeed? Needs(long taskId) => Query("SELECT needs_json FROM host_task_needs WHERE task_id = $i;",
+        r => TeamProgramNeed.Parse(r.GetString(0)), ("$i", taskId)).FirstOrDefault();
+
+    /// <summary>What the program still waits for here ("the toolchain dotnet ..."), or null when it waits for nothing.</summary>
+    public string? Waiting(long taskId) => Query("SELECT waiting FROM host_task_needs WHERE task_id = $i;", r => r.StringOrNull(0), ("$i", taskId)).FirstOrDefault();
+
+    /// <summary>Records what the program needs here, replacing what was recorded; what it waits for is checked again at its next run.</summary>
+    public void SetNeeds(long taskId, TeamProgramNeed need) =>
+        Exec("""
+            INSERT INTO host_task_needs (task_id, needs_json, waiting, checked_at) VALUES ($i, $n, NULL, NULL)
+            ON CONFLICT(task_id) DO UPDATE SET needs_json = $n, waiting = NULL, checked_at = NULL;
+            """, ("$i", taskId), ("$n", need.ToJson()));
+
+    /// <summary>What the last check found missing (null: nothing), and when it checked.</summary>
+    public void SetWaiting(long taskId, string? waiting) =>
+        Exec("UPDATE host_task_needs SET waiting = $w, checked_at = $now WHERE task_id = $i;", ("$i", taskId), ("$w", waiting), ("$now", Now()));
+
+    public void ClearNeeds(long taskId) => Exec("DELETE FROM host_task_needs WHERE task_id = $i;", ("$i", taskId));
 
     // ------------------------------------------------------------------ asks
 

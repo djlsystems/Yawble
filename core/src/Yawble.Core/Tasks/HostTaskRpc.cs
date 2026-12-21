@@ -202,6 +202,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["pinned"] = new JsonArray((preview.Pins?.Files ?? []).Select(f => (JsonNode?)f.Path).ToArray()),
                 ["warnings"] = new JsonArray((preview.Pins?.Warnings ?? []).Select(w => (JsonNode?)w).ToArray()),
                 ["problem"] = preview.Refusal?.Message,
+                // "waiting: <what is missing>" (as the last check found it), and the computer a carried approval was given on until it matched here.
+                ["waiting"] = store.Waiting(t.Id), ["approvalCarriedFrom"] = approval?.CarriedJson is null ? null : approval.Carried?.From ?? "",
                 ["runningRunId"] = store.RunningRun(t.Id)?.Id, ["pendingAskId"] = store.PendingAsk(t.Id)?.Id,
                 // Up to how many of its runs start together, and the ones running now (more than one when that is above 1).
                 ["runsAtOnce"] = t.Def.RunsAtOnce,
@@ -728,7 +730,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         foreach (var t in store.Tasks(teamId))
         {
             var last = store.Runs(t.Id, 1).FirstOrDefault();
-            rows.Add(new JsonObject
+            var row = new JsonObject
             {
                 ["name"] = t.Def.Name, ["description"] = t.Def.Description, ["check_after"] = t.Def.CheckAfter,
                 ["repo"] = t.Def.Repo, ["command"] = CommandLine(t.Def), ["params"] = TaskParams.Json(t.Def.Params), ["workdir"] = t.Def.Workdir, ["timeout_s"] = t.Def.TimeoutSeconds,
@@ -736,7 +738,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["state"] = store.RunningRun(t.Id) is not null ? "running" : store.QueuedRunIds(t.Id).Count > 0 ? "queued"
                     : store.PendingAsk(t.Id) is not null ? "waiting-for-person" : "idle",
                 ["last_run"] = last is null ? null : new JsonObject { ["run"] = last.Id, ["exit"] = last.ExitCode, ["ended"] = last.EndedAt, ["commit"] = last.CommitSha, ["log"] = last.LogPath },
-            });
+            };
+            // A program that waits for a dependency on this computer says what is missing (as its last check found it).
+            if (store.Waiting(t.Id) is { } waiting) row["waiting"] = waiting;
+            rows.Add(row);
         }
         return rows;
     }

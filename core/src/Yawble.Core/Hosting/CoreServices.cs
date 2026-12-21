@@ -635,6 +635,12 @@ public sealed class CoreServices : IAsyncDisposable
     /// </summary>
     private void MakeHostTasks()
     {
+        // The "Ready on this computer" checklist asks this computer on each read: the agent CLIs as found now, the Connections
+        // by name (no secret is read) and the folders.
+        var connections = Connections;
+        Bus.ReadyChecklist.Probe = new Yawble.Core.Teams.DependencyProbe(
+            detectedCli: cli => Clis.DetectOneAsync(cli, CancellationToken.None).GetAwaiter().GetResult(),
+            connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)));
         if (Bus.Repos is not { } taskRepos)
         {
             BindHostTasksToScripts(null);
@@ -677,6 +683,8 @@ public sealed class CoreServices : IAsyncDisposable
                 ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. Policies.TeamFolders(teamId).Select(f => f.Path)]
                 : [],
         };
+        // A program on the checklist is open while it waits for a dependency; a program that is gone is done.
+        Bus.ReadyChecklist.WaitingOf = (teamId, name) => hostTasks.Store.Task(teamId, name) is { } waitingTask ? hostTasks.WaitingFor(waitingTask) : null;
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
             async (name, ct) => Yawble.Core.Bus.TeamNames.Find(await Bus.TeamsAsync(ct), t => t.Name, name)?.Id,

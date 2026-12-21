@@ -243,7 +243,13 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
 }
 
 public sealed record ApprovalRow(long TaskId, string DefinitionHash, string FilesHash, string DefinitionJson, string FilesJson, string CommitSha,
-    string? ApprovedBy, string? Via, string ApprovedAt);
+    string? ApprovedBy, string? Via, string ApprovedAt)
+{
+    /// <summary>Set for an approval carried from another computer, until it matched what runs here (<see cref="CarriedPin"/>).</summary>
+    public string? CarriedJson { get; init; }
+
+    public CarriedPin? Carried => CarriedJson is null ? null : CarriedPin.Parse(CarriedJson);
+}
 
 public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskName, string State, string StartedAt, string? EndedAt, string? CommitSha,
     string? HeadAfter, string? DefinitionHash, string? FilesHash, string? ProgramResolved, int? ExitCode, bool TimedOut, string? KilledBy, long? OutputBytes,

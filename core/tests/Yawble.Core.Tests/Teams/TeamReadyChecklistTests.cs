@@ -1,0 +1,270 @@
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Bus;
+using Yawble.Core.Integrations;
+using Yawble.Core.Ipc;
+using Yawble.Core.Link;
+using Yawble.Core.Policy;
+using Yawble.Core.Provenance;
+using Yawble.Core.Sandboxing;
+using Yawble.Core.Teams;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Launch;
+using Yawble.Core.Tests.Tasks;
+using Yawble.Core.Ui;
+using Xunit;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// The "Ready on this computer" checklist (<see cref="TeamReadyChecklist"/>, team_ready_items, teams.readyChecklist): each
+/// kind appears when it fails and clears itself on the next read once it is done; an empty checklist answers no items; the
+/// route is a read for every viewer. The computer is a <see cref="FakeDependencyProbe"/>; nothing real is probed.
+/// </summary>
+public class TeamReadyChecklistTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed class Rig : IAsyncDisposable
+    {
+        public TempDb Db { get; } = new();
+        public BusEngine Engine { get; private set; } = null!;
+        public RpcDispatcher Rpc { get; private set; } = null!;
+        public FakeDependencyProbe Probe { get; } = new();
+        public long Alpha { get; private set; }
+        public long Beta { get; private set; }
+        public TeamReadyChecklist List => Engine.ReadyChecklist;
+
+        public static async Task<Rig> StartAsync()
+        {
+            var rig = new Rig();
+            rig.Engine = new BusEngine(new BusStore(rig.Db.ConnectionString), new ScriptedRunner(),
+                new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+            await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+            await rig.Engine.CreateTeamAsync("Beta", ct: Ct);
+            await rig.Engine.StartAsync(Ct);
+            var terminals = new TerminalHub(new AppEvents());
+            var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
+            var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
+            var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
+            var ui = new UiRpc(rig.Engine, new PolicyStore(rig.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
+                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384);
+            rig.Rpc = new RpcDispatcher(new SandboxPlatformInfo(), () => [], ui: ui, audit: new AuditLog(rig.Db.ConnectionString));
+            rig.Engine.ReadyChecklist.Probe = rig.Probe;
+            var teams = await rig.Engine.TeamsAsync(Ct);
+            rig.Alpha = teams.Single(t => t.Name == "Alpha").Id;
+            rig.Beta = teams.Single(t => t.Name == "Beta").Id;
+            return rig;
+        }
+
+        public async Task<JsonArray> Items(long teamId, Actor? actor = null) =>
+            (await Rpc.DispatchAsAsync(actor ?? Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = teamId }, Ct))!["items"]!.AsArray();
+
+        public long Rows(long teamId)
+        {
+            using var c = new SqliteConnection(Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"SELECT count(*) FROM team_ready_items WHERE team_id = {teamId};";
+            return (long)cmd.ExecuteScalar()!;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Engine.DisposeAsync();
+            Db.Dispose();
+        }
+    }
+
+    private static List<(string Kind, string Name)> KindsAndNames(JsonArray items) =>
+        [.. items.Select(i => (i!["kind"]!.GetValue<string>(), i["name"]!.GetValue<string>()))];
+
+    [Fact]
+    public async Task ATeamWithNoChecklist_AnswersNoItems()
+    {
+        await using var rig = await Rig.StartAsync();
+        var answer = (await rig.Rpc.DispatchAsAsync(Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = rig.Alpha }, Ct))!.AsObject();
+        Assert.Equal(["items"], answer.Select(p => p.Key));
+        Assert.Empty(answer["items"]!.AsArray());
+
+        rig.List.Write(rig.Alpha, []);
+        Assert.Empty(await rig.Items(rig.Alpha));
+    }
+
+    [Fact]
+    public async Task EachItem_HasKindNameFailsAndFix()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI")]);
+        var item = Assert.Single(await rig.Items(rig.Alpha))!.AsObject();
+        Assert.Equal(["kind", "name", "fails", "fix"], item.Select(p => p.Key));
+        Assert.Equal("Ada cannot run: the claude CLI is not installed", item["fails"]!.GetValue<string>());
+        Assert.Equal("install the claude CLI", item["fix"]!.GetValue<string>());
+        Assert.Empty(await rig.Items(rig.Beta)); // another team's checklist is its own
+    }
+
+    [Fact]
+    public async Task ASecretVariable_AppearsUntilItHasAValue_ThenClears()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(new TeamNeeds(), rig.Probe, rig.Alpha, envToSet: ["API_TOKEN"]));
+        var item = Assert.Single(await rig.Items(rig.Alpha))!;
+        Assert.Equal(("secret", "API_TOKEN"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
+        Assert.Equal("set API_TOKEN in Team settings > Variables", item["fix"]!.GetValue<string>());
+
+        await rig.Engine.SetTeamEnvAsync("Alpha", [new("OTHER", "x")], Ct);
+        Assert.Single(await rig.Items(rig.Alpha)); // another variable does not count
+        await rig.Engine.SetTeamEnvAsync("Alpha", [new("API_TOKEN", "sk-live-123")], Ct);
+        Assert.Empty(await rig.Items(rig.Alpha));
+        Assert.DoesNotContain("sk-live-123", (await rig.Rpc.DispatchAsAsync(Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = rig.Alpha }, Ct))!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task ASecretConnection_AppearsWhenNotHereAndNotCarriedSealed_ThenClearsWhenAdded()
+    {
+        await using var rig = await Rig.StartAsync();
+        var needs = new TeamNeeds { Connections = [new() { Id = "u1", Name = "Billing" }, new() { Id = "u2", Name = "Mail", CarriedSealed = true }] };
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        var item = Assert.Single(await rig.Items(rig.Alpha))!;
+        Assert.Equal(("secret", "Billing"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
+        Assert.Equal("calls through the Connection Billing fail", item["fails"]!.GetValue<string>());
+
+        rig.Probe.Connections.Add((rig.Alpha, "Billing"));
+        Assert.Empty(await rig.Items(rig.Alpha));
+    }
+
+    [Fact]
+    public async Task ACliMissing_ThenASignIn_ThenNothing_AsThePersonInstallsAndSignsIn()
+    {
+        await using var rig = await Rig.StartAsync();
+        var needs = new TeamNeeds { Agents = [new() { Member = "Ada", Cli = "claude" }, new() { Member = "Bo", Cli = "grok" }] };
+        rig.Probe.InstalledClis.Add("grok");
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        Assert.Equal([("cliMissing", "claude"), ("signIn", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
+        Assert.Equal("Ada cannot run: the claude CLI is not installed", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
+
+        rig.Probe.InstalledClis.Add("claude");
+        Assert.Equal([("signIn", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
+        rig.Probe.SignedInClis.Add("grok");
+        Assert.Empty(await rig.Items(rig.Alpha));
+        Assert.Equal(2, rig.Rows(rig.Alpha)); // done items are not shown; the rows stay until the next import writes the list again
+    }
+
+    [Fact]
+    public async Task APathToMap_AppearsUntilTheBindingCanBeMapped()
+    {
+        await using var rig = await Rig.StartAsync();
+        var needs = new TeamNeeds { Folders = [new() { Binding = "work", SourcePath = @"D:\work" }] };
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        var item = Assert.Single(await rig.Items(rig.Alpha))!;
+        Assert.Equal(("path", "work"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
+        Assert.Equal(@"map the folder work (it was D:\work) to a folder on this computer", item["fix"]!.GetValue<string>());
+
+        rig.Probe.MappableFolders.Add("work");
+        Assert.Empty(await rig.Items(rig.Alpha));
+    }
+
+    [Fact]
+    public async Task AProgramWaiting_ShowsWhatItWaitsFor_FromTheHostPrograms_AndClearsWhenItWaitsForNothing()
+    {
+        await using var rig = await Rig.StartAsync();
+        var needs = new TeamNeeds { Programs = [new() { Name = "build", Program = "scripts/b.ps1", Toolchains = [new() { Name = "dotnet", MinVersion = "10" }] }] };
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        Assert.Equal("Waiting: dotnet is not installed (install the .NET SDK 10 or newer)", Assert.Single(rig.List.Stored(rig.Alpha)).Fails);
+
+        // Unwired, the item stays as written; wired, it says what the program waits for now.
+        Assert.Single(await rig.Items(rig.Alpha));
+        string? waiting = "waiting: dotnet 9.0.1 is older than 10";
+        rig.List.WaitingOf = (team, name) => team == rig.Alpha && name == "build" ? waiting : null;
+        var item = Assert.Single(await rig.Items(rig.Alpha))!;
+        Assert.Equal(("programWaiting", "build"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
+        Assert.Equal("Waiting: dotnet 9.0.1 is older than 10", item["fails"]!.GetValue<string>());
+
+        waiting = null;
+        Assert.Empty(await rig.Items(rig.Alpha));
+    }
+
+    [Fact]
+    [Trait("Speed", "Slow")]
+    public async Task AProgramWaiting_ReadsTheWaitingStateOfTheHostProgram()
+    {
+        using var f = new TaskFixture();
+        var probe = new FakeDependencyProbe().WithProgram(StandInTask.ProgramName, "stand-in");
+        f.Svc.Probe = probe;
+        using (Actor.Use(Actor.Window)) await f.SaveAsync(f.Def());
+        var task = f.Svc.Store.Task(f.TeamId, "build")!;
+        var need = new TeamProgramNeed { Name = "build", Program = StandInTask.ProgramName, Repo = "main", Toolchains = [new() { Name = "git" }] };
+        f.Svc.Store.SetNeeds(task.Id, need);
+
+        var list = new TeamReadyChecklist(f.Db.ConnectionString)
+        {
+            Probe = probe,
+            WaitingOf = (team, name) => f.Svc.Store.Task(team, name) is { } t ? f.Svc.WaitingFor(t) : null,
+        };
+        list.Write(f.TeamId, TeamReadyChecklist.Items(new TeamNeeds { Programs = [need] }, probe, f.TeamId));
+        var item = Assert.Single(list.Read(f.TeamId));
+        Assert.Equal(TeamReadyChecklist.ProgramWaitingKind, item.Kind);
+        Assert.Equal("Waiting: git is not installed (install Git)", item.Fails);
+        Assert.StartsWith("waiting: git is not installed", f.Svc.Store.Waiting(task.Id));
+
+        probe.WithToolchain("git", "2.45.1");
+        Assert.Empty(list.Read(f.TeamId));
+        Assert.Null(f.Svc.Store.Waiting(task.Id));
+    }
+
+    [Fact]
+    public void AReadyTeam_GetsNoItems()
+    {
+        var probe = new FakeDependencyProbe().WithToolchain("node", "20.0.0");
+        probe.InstalledClis.Add("claude");
+        probe.SignedInClis.Add("claude");
+        probe.MappableFolders.Add("work");
+        probe.Connections.Add((1, "Billing"));
+        var needs = new TeamNeeds
+        {
+            Programs = [new() { Name = "web", Program = "scripts/w", Toolchains = [new() { Name = "node", MinVersion = "20" }] }],
+            Agents = [new() { Member = "Ada", Cli = "claude" }],
+            Connections = [new() { Id = "u", Name = "Billing" }],
+            Folders = [new() { Binding = "work" }],
+        };
+        Assert.Empty(TeamReadyChecklist.Items(needs, probe, 1));
+    }
+
+    [Fact]
+    public async Task WritingAgain_ReplacesTheChecklist()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.PathToMap, "a", "f", "x"), new ReadyItem(TeamReadyChecklist.PathToMap, "b", "f", "x")]);
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "grok", "f", "x")]);
+        Assert.Equal([("cliMissing", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
+    }
+
+    [Fact]
+    public async Task TheTeamsCleanUp_RemovesItsChecklist()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "f", "x")]);
+        rig.List.Write(rig.Beta, [new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "f", "x")]);
+        new IntegrationService(rig.Db.ConnectionString, rig.Engine).ForgetTeam(rig.Alpha, "Alpha");
+        Assert.Equal(0, rig.Rows(rig.Alpha));
+        Assert.Equal(1, rig.Rows(rig.Beta));
+    }
+
+    [Fact]
+    public async Task EveryViewer_ReadsIt()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.PathToMap, "work", "f", "x")]);
+        foreach (var actor in new[] { Actor.Window, Actor.CloudViewer("vera", RemoteAccess.Read), Actor.CloudViewer("ines") })
+            Assert.Single(await rig.Items(rig.Alpha, actor));
+    }
+
+    [Fact]
+    public void TheRouteIsARead_ForEveryViewer_AndAudited_AsAReadOnlyCall()
+    {
+        Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["teams.readyChecklist"]);
+        Assert.Null(RemoteAccess.Refusal("teams.readyChecklist", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        Assert.True(AuditLog.IsReadOnly("teams.readyChecklist"));
+        Assert.Equal(["secret", "signIn", "path", "programWaiting", "cliMissing"], TeamReadyChecklist.Kinds);
+    }
+}

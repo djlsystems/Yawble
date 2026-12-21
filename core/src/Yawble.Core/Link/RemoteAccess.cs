@@ -111,6 +111,8 @@ public static class RemoteAccess
             "roles.list", "teams.hireList",
             // The names (never values) a team needs re-entered on another computer: a Visitor may read them.
             "teams.secretsManifest",
+            // The "Ready on this computer" checklist after an import or move: what is still to do, never a value.
+            "teams.readyChecklist",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).

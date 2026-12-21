@@ -153,7 +153,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // Team settings > Secrets this team uses: { env: [name], connections: [{uid, name, kind, fields: [{key, label, secret}]}],
         // agentClis: [name] }. Names only, for every caller: no value and no credential-store read.
         routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
-        routes.Read("teams.approvals", async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
+        // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
+        // kind secret, signIn, path, programWaiting or cliMissing. Each item is checked again on every read; empty: nothing to show.
+        routes.Read("teams.readyChecklist", async (p, ct) => Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(await TeamIdAsync(p, ct), ct)));
+        routes.Read("teams.approvals",async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
